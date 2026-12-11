@@ -171,7 +171,7 @@ namespace FFXU.Runtime.SelfTests
         {
             string line = $"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-focus-audio: {why})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
             enabled = false;
         }
 

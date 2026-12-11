@@ -937,7 +937,7 @@ namespace FFXU.Runtime.Looks.FrameGen
             _done = true;
             GameHost.Instance?.HoldPause(this, false);
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-movie-fg: stage={_stage}; {note})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private void OnDestroy()

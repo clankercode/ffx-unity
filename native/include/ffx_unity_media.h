@@ -31,12 +31,14 @@ int32_t ffxu_movie_state(ffxu_game *g, char *buf, uint32_t cap);
  * (not yet completed), 0 if the movie cannot be skipped. */
 int32_t ffxu_request_movie_skip(ffxu_game *g, uint32_t player, uint32_t seq);
 /* Import a stock WebM by basename into the initialized classic cache: the UTF-8
- * path's length, or -1 with the reason in buf. */
+ * path's length, or -1 with the reason in buf. Every stock movie read is
+ * registered by its file (lane B229): never two reads of one file at a time. A
+ * read of a file another read is still copying waits for that one to end. */
 int32_t ffxu_import_movie(const char *name, char *buf, uint32_t cap);
 /* Lane B226. As ffxu_import_movie, a read the player watches by its own number
- * `ask` (never 0). A movie another watched ask is still reading fails at once
- * (-1, "already being read: ..."): never two reads of one file at a time. A
- * read ffxu_movie_read_cancel told to end fails with -1, "cancelled: ...". */
+ * `ask` (never 0). A movie another read, watched or not, is still copying fails
+ * at once (-1, "already being read: ..."). A read ffxu_movie_read_cancel told to
+ * end fails with -1, "cancelled: ...". */
 int32_t ffxu_import_movie_watched(uint64_t ask, const char *name, char *buf, uint32_t cap);
 /* The stock movie read of ask `ask` as "done,total,going,running,most": bytes
  * read and of how many (the whole size at once for a file already in the

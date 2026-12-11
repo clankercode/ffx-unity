@@ -47,7 +47,7 @@ namespace FFXU.Runtime
             _finished = true;
             Debug.Log(ok ? $"FFXU game-stop selftest PASS: {msg}" : $"FFXU game-stop selftest FAIL: {msg}");
 #if !UNITY_EDITOR
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
 #endif
         }
 
@@ -281,7 +281,7 @@ namespace FFXU.Runtime
             _input.ReleaseKeys();
             Debug.Log(ok ? $"FFXU farplane selftest PASS: {msg}" : $"FFXU farplane selftest FAIL: {msg}");
 #if !UNITY_EDITOR
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
 #endif
         }
 

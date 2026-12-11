@@ -79,7 +79,7 @@ namespace FFXU.Runtime.Looks
             _done = true;
             _input.Dispose();
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (live-look: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         // ---- proof ---------------------------------------------------------------------------------------------------

@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use ffx_import::{Importer, Pixels};
 
@@ -229,26 +229,29 @@ pub struct Classic {
     open: Mutex<Option<Arc<Open>>>,
     /// The stock movie reads ([`Classic::import_movie_watched`]).
     movies: Mutex<MovieReads>,
+    /// Woken whenever a stock movie read ends ([`Classic::reading_movie`]).
+    movie_ended: Condvar,
 }
 
 /// A stock movie read the player watches (lane B226): the player's own number for
-/// the ask, the movie as the archive names it (a second watched ask for the same
-/// movie is refused while this one runs: never two reads of one file at a time),
-/// how far it is, and whether it has ended.
+/// the ask, what it tells of how far it is, and whether it has ended (the movie
+/// itself is [`MovieReads::files`]'s to tell apart: never two reads of one file).
 struct WatchedMovie {
     ask: u64,
-    movie: String,
     read: Arc<ffx_import::MovieRead>,
     ended: bool,
 }
 
-/// The stock movie reads of the process: the watched ones by the player's
-/// numbers ([`Classic::import_movie_watched`]; the ones that ended stay, a few,
-/// so that their last count can still be read) and, of every read, how many run
-/// and the most that ever ran at once (the player asks for a movie once at a
-/// time; this tells whether it kept its word).
+/// The stock movie reads of the process: the watched ones by the player's numbers
+/// ([`Classic::import_movie_watched`]; the ones that ended stay, a few, so that their
+/// last count can still be read), every read going on by its file (lane B229: never
+/// two reads of one file at a time, watched or not) and, of every read, how many run
+/// and the most that ever ran at once (the player asks for a movie once at a time;
+/// this tells whether it kept its word).
 #[derive(Default)]
 struct MovieReads {
+    /// The movies being read now, each a [`MovieReads::key`].
+    files: Vec<String>,
     watched: Vec<WatchedMovie>,
     running: usize,
     most: usize,
@@ -258,11 +261,57 @@ struct MovieReads {
 const WATCHED_KEPT: usize = 16;
 
 impl MovieReads {
-    /// A movie's name as the watched asks are told apart by: lower case, without
-    /// `.webm`.
+    /// A movie's name as the reads are told apart by: lower case, without `.webm`.
     fn key(name: &str) -> String {
         let lower = name.to_ascii_lowercase();
         lower.strip_suffix(".webm").unwrap_or(&lower).to_string()
+    }
+
+    /// Whether a read of the file `movie` (a [`Self::key`]) is going on.
+    fn busy(&self, movie: &str) -> bool {
+        self.files.iter().any(|f| f == movie)
+    }
+
+    /// Registers a read of the free file `movie` ([`Self::busy`] false): counted, and a
+    /// watched one (`watched`: its ask's number and what it tells) kept by its number.
+    fn register(&mut self, movie: &str, ask: u64, watched: Option<&Arc<ffx_import::MovieRead>>) {
+        self.files.push(movie.to_string());
+        if let Some(read) = watched {
+            // the number is the player's own: an earlier read with it is gone
+            self.watched.retain(|w| w.ask != ask);
+            self.watched.push(WatchedMovie {
+                ask,
+                read: read.clone(),
+                ended: false,
+            });
+            while self.watched.len() > WATCHED_KEPT {
+                // the oldest one that ended goes
+                match self.watched.iter().position(|w| w.ended) {
+                    Some(oldest) => drop(self.watched.remove(oldest)),
+                    None => break,
+                }
+            }
+        }
+        self.running += 1;
+        self.most = self.most.max(self.running);
+    }
+
+    /// The read of the file `movie` is over: its file is free again, a watched one is
+    /// marked ended by its number, and it is counted out.
+    fn end(&mut self, movie: &str, watched: Option<(u64, &Arc<ffx_import::MovieRead>)>) {
+        if let Some(i) = self.files.iter().position(|f| f == movie) {
+            drop(self.files.swap_remove(i));
+        }
+        if let Some((ask, read)) = watched {
+            let ended = self
+                .watched
+                .iter_mut()
+                .find(|w| w.ask == ask && Arc::ptr_eq(&w.read, read));
+            if let Some(w) = ended {
+                w.ended = true;
+            }
+        }
+        self.running = self.running.saturating_sub(1);
     }
 }
 
@@ -281,23 +330,21 @@ pub struct MovieProgress {
     pub most: usize,
 }
 
-/// Counts a stock movie read as running until dropped, and marks a watched one
-/// ended: also when the read panics, so that one is never taken for going on.
-struct MovieReading<'a>(&'a Mutex<MovieReads>, Option<(u64, Arc<ffx_import::MovieRead>)>);
+/// Counts a stock movie read as running until dropped, frees its file and marks a
+/// watched one ended: also when the read panics, so that the file is never left
+/// taken and one is never taken for going on.
+struct MovieReading<'a> {
+    registry: &'a Mutex<MovieReads>,
+    /// Woken when any read ends: the reads waiting for a file look again.
+    ended: &'a Condvar,
+    movie: String,
+    watched: Option<(u64, Arc<ffx_import::MovieRead>)>,
+}
 
 impl Drop for MovieReading<'_> {
     fn drop(&mut self) {
-        let mut movies = lock(self.0);
-        if let Some((ask, read)) = &self.1 {
-            let ended = movies
-                .watched
-                .iter_mut()
-                .find(|w| w.ask == *ask && Arc::ptr_eq(&w.read, read));
-            if let Some(w) = ended {
-                w.ended = true;
-            }
-        }
-        movies.running = movies.running.saturating_sub(1);
+        lock(self.registry).end(&self.movie, self.watched.as_ref().map(|(ask, read)| (*ask, read)));
+        self.ended.notify_all();
     }
 }
 
@@ -537,6 +584,9 @@ impl Classic {
     }
 
     /// An original movie copied to the local classic cache; the game archive is read only.
+    /// Never two reads of one file at a time (lane B229): a read of a file another
+    /// read is still copying waits for it to end, then goes on (as a rule the file
+    /// is in the cache by then).
     ///
     /// # Errors
     /// Why not: the library is not open, the name is invalid, the archive
@@ -550,8 +600,8 @@ impl Classic {
     /// runs, asks how far it has got ([`Classic::movie_read`]: a read that is
     /// slow keeps growing its bytes, one that is lost does not) and may end it
     /// ([`Classic::cancel_movie_read`]). Never two reads of one file at a time:
-    /// a watched ask for a movie another watched ask is still reading fails at
-    /// once with "already being read".
+    /// a watched ask for a movie another read, watched or not, is still copying
+    /// fails at once with "already being read".
     ///
     /// # Errors
     /// As [`Classic::import_movie`], when the movie is already being read, and
@@ -606,50 +656,65 @@ impl Classic {
         }
     }
 
-    /// [`Classic::import_movie`] and [`Classic::import_movie_watched`]: the read is counted, and a
-    /// watched one (`watched`: its ask's number and what it tells) kept by its number.
+    /// [`Classic::import_movie`] and [`Classic::import_movie_watched`]: the read is
+    /// registered by its file ([`Classic::reading_movie`]) and goes on.
     fn read_movie(
         &self,
         ask: u64,
         name: &str,
         watched: Option<Arc<ffx_import::MovieRead>>,
     ) -> Result<PathBuf, String> {
-        let counting = {
+        let unwatched = ffx_import::MovieRead::default();
+        self.reading_movie(name, ask, watched.as_ref(), || {
+            lock(&self.open)
+                .clone()
+                .ok_or_else(|| "the classic library is not open".to_string())
+                .and_then(|open| {
+                    open.importer
+                        .import_movie_watched(name, &open.cache, watched.as_deref().unwrap_or(&unwatched))
+                        .map_err(|e| e.to_string())
+                })
+        })
+    }
+
+    /// Runs `body` as a read of the stock movie `name` (lane B229: the rule of the
+    /// stock movie reads, with no library needed). Never two reads of one file at a
+    /// time: every read going on is registered by its file ([`MovieReads::key`]).
+    /// A second watched ask (`watched`: its number and what it tells) for a file
+    /// another read is still copying is refused at once, as lane B226 made it; an
+    /// unwatched read waits for that read to end (woken whenever any read ends), then
+    /// goes on. The registry's mutex is held only while it is looked at, never while
+    /// `body` runs or the read waits. The read is counted until `body` is over, also
+    /// when it panics, and a watched one is marked ended by its number then.
+    fn reading_movie<T>(
+        &self,
+        name: &str,
+        ask: u64,
+        watched: Option<&Arc<ffx_import::MovieRead>>,
+        body: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let movie = MovieReads::key(name);
+        let counting = loop {
             let mut movies = lock(&self.movies);
-            if let Some(read) = &watched {
-                let movie = MovieReads::key(name);
-                if movies.watched.iter().any(|w| !w.ended && w.movie == movie) {
+            if movies.busy(&movie) {
+                if watched.is_some() {
                     return Err(format!("already being read: {movie}"));
                 }
-                // the number is the player's own: an earlier read with it is gone
-                movies.watched.retain(|w| w.ask != ask);
-                movies.watched.push(WatchedMovie {
-                    ask,
-                    movie,
-                    read: read.clone(),
-                    ended: false,
-                });
-                while movies.watched.len() > WATCHED_KEPT {
-                    // the oldest one that ended goes
-                    match movies.watched.iter().position(|w| w.ended) {
-                        Some(oldest) => drop(movies.watched.remove(oldest)),
-                        None => break,
-                    }
-                }
+                movies = self
+                    .movie_ended
+                    .wait(movies)
+                    .unwrap_or_else(PoisonError::into_inner);
+                continue;
             }
-            movies.running += 1;
-            movies.most = movies.most.max(movies.running);
-            MovieReading(&self.movies, watched.as_ref().map(|read| (ask, read.clone())))
+            movies.register(&movie, ask, watched);
+            break MovieReading {
+                registry: &self.movies,
+                ended: &self.movie_ended,
+                movie,
+                watched: watched.map(|read| (ask, read.clone())),
+            };
         };
-        let unwatched = ffx_import::MovieRead::default();
-        let result = lock(&self.open)
-            .clone()
-            .ok_or_else(|| "the classic library is not open".to_string())
-            .and_then(|open| {
-                open.importer
-                    .import_movie_watched(name, &open.cache, watched.as_deref().unwrap_or(&unwatched))
-                    .map_err(|e| e.to_string())
-            });
+        let result = body();
         drop(counting);
         result
     }
@@ -1300,6 +1365,236 @@ mod movie_read_tests {
             MovieProgress { done: 0, total: 0, going: false, running: 0, most: 1 }
         );
         assert!(!classic.cancel_movie_read(7));
+        // an unwatched ask is registered and counted too (lane B229)
+        assert_eq!(classic.import_movie("pro_us"), Err("the classic library is not open".to_string()));
+        assert!(!lock(&classic.movies).busy("pro_us"), "its file is free again");
+        assert_eq!(lock(&classic.movies).running, 0);
+    }
+
+    /// A read that begins when `began` is told, and ends when its own `go` says so (the
+    /// channel the test lets it go by; its other end waits for the body to time out on its own).
+    type Began = std::sync::mpsc::Sender<usize>;
+    type Go = Arc<std::sync::Mutex<std::sync::mpsc::Receiver<()>>>;
+
+    fn held(began: &Began, who: usize, go: &Go) -> Result<(), String> {
+        began.send(who).expect("the test is listening");
+        go.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .recv_timeout(Duration::from_secs(10))
+            .map_err(|e| format!("the read was never let end: {e}"))
+    }
+
+    /// The two ends of a read's release: a sender for the test, a receiver the read waits on.
+    fn release() -> (std::sync::mpsc::Sender<()>, Go) {
+        let (send, recv) = std::sync::mpsc::channel();
+        (send, Arc::new(std::sync::Mutex::new(recv)))
+    }
+
+    /// Lane B229: two reads of one file at once never run together. Three unwatched reads of
+    /// one file, named three ways, are asked at once: one goes on, and no other begins while
+    /// it runs; each next one begins only once the one before it ended. When all are over the
+    /// file is free and nothing is counted running.
+    #[test]
+    fn two_reads_of_one_file_never_run_together() {
+        let classic = Arc::new(Classic::default());
+        let (began, saw) = std::sync::mpsc::channel();
+        let releases: Vec<_> = (0..3).map(|_| release()).collect();
+        std::thread::scope(|scope| {
+            for (i, name) in ["lci_us.webm", "LCI_us", "lci_us"].into_iter().enumerate() {
+                let (classic, began, go) = (classic.clone(), began.clone(), releases[i].1.clone());
+                scope.spawn(move || classic.reading_movie(name, 0, None, || held(&began, i, &go)));
+            }
+            let first = saw.recv_timeout(Duration::from_secs(5)).expect("a read began");
+            let registry = lock(&classic.movies);
+            assert_eq!((registry.running, registry.most), (1, 1), "one read of the file runs");
+            drop(registry);
+            assert!(
+                saw.recv_timeout(Duration::from_millis(300)).is_err(),
+                "no second read of the file began while the first runs"
+            );
+            releases[first].0.send(()).expect("the first read is waiting");
+            for _ in 0..2 {
+                let next = saw.recv_timeout(Duration::from_secs(5)).expect("the next read began once the one before ended");
+                assert!(
+                    saw.recv_timeout(Duration::from_millis(100)).is_err(),
+                    "and still one at a time"
+                );
+                releases[next].0.send(()).expect("this read is waiting");
+            }
+        });
+        let registry = lock(&classic.movies);
+        assert!(!registry.busy("lci_us"), "the file is free");
+        assert_eq!((registry.running, registry.most), (0, 1), "none runs, and never two did");
+    }
+
+    /// Reads of other files go on together (the registry tells files apart by their key).
+    #[test]
+    fn reads_of_other_files_run_together() {
+        let classic = Arc::new(Classic::default());
+        let (began, saw) = std::sync::mpsc::channel();
+        let releases: Vec<_> = (0..3).map(|_| release()).collect();
+        std::thread::scope(|scope| {
+            for (i, name) in ["lci_us.webm", "luca_480", "PRO_us"].into_iter().enumerate() {
+                let (classic, began, go) = (classic.clone(), began.clone(), releases[i].1.clone());
+                scope.spawn(move || classic.reading_movie(name, 0, None, || held(&began, i, &go)));
+            }
+            for _ in 0..3 {
+                saw.recv_timeout(Duration::from_secs(5)).expect("three reads of three files begin together");
+            }
+            // one guard: the registry's mutex is not re-entrant, and a temporary guard lives to the statement's end
+            let registry = lock(&classic.movies);
+            assert_eq!((registry.running, registry.most), (3, 3));
+            drop(registry);
+            for (release, _) in &releases {
+                release.send(()).expect("the reads are waiting");
+            }
+        });
+        let registry = lock(&classic.movies);
+        assert_eq!((registry.running, registry.most), (0, 3));
+        assert!(["lci_us", "luca_480", "pro_us"].iter().all(|key| !registry.busy(key)));
+    }
+
+    /// A watched ask for a file another read is still copying is refused at once (lane B226's
+    /// rule, now for every read): by another watched ask, and by an unwatched one. An unwatched
+    /// read of the file waits for the watched one, and goes on once that ended; the refused ask
+    /// is not registered.
+    #[test]
+    fn a_watched_ask_for_a_file_being_read_is_refused_and_an_unwatched_read_waits() {
+        let classic = Arc::new(Classic::default());
+        let (release, go) = release();
+        let watch = Arc::new(ffx_import::MovieRead::default());
+        let first = {
+            let (classic, watch, go) = (classic.clone(), watch.clone(), go.clone());
+            std::thread::spawn(move || {
+                classic.reading_movie("lci_us", 1, Some(&watch), || {
+                    go.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .recv_timeout(Duration::from_secs(10))
+                        .map_err(|e| e.to_string())
+                })
+            })
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !classic.movie_read(1).going {
+            assert!(Instant::now() < deadline, "the watched read never began");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // a second watched ask, named another way: refused at once, with the first still going on
+        assert_eq!(classic.import_movie_watched(2, "LCI_us"), Err("already being read: lci_us".to_string()));
+        assert!(!classic.movie_read(2).going, "the refused ask is not registered");
+        assert!(classic.movie_read(1).going);
+        // an unwatched read of the file: it waits for the first, and ends well once it ended
+        let waited = {
+            let (classic, go) = (classic.clone(), go);
+            std::thread::spawn(move || classic.reading_movie("LCI_us", 0, None, || {
+                go.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv_timeout(Duration::from_secs(10))
+                    .map_err(|e| format!("not let go: {e}"))
+            }))
+        };
+        // nothing can tell it to end while it waits: a watched ask for the file is refused meanwhile
+        assert_eq!(classic.import_movie_watched(3, "lci_us"), Err("already being read: lci_us".to_string()));
+        release.send(()).expect("the first read is waiting");
+        first.join().unwrap().unwrap();
+        release.send(()).expect("the waiting read is going on now");
+        waited.join().unwrap().unwrap();
+        assert!(!classic.movie_read(1).going, "the first ended");
+        assert_eq!(lock(&classic.movies).running, 0);
+        // the file is free: a watched ask goes on (and fails for want of the library, as ever)
+        assert_eq!(classic.import_movie_watched(4, "lci_us"), Err("the classic library is not open".to_string()));
+        let registry = lock(&classic.movies);
+        assert_eq!((registry.running, registry.most), (0, 1));
+    }
+
+    /// The registry's own rules: the key of a name, a file busy while read and free once the
+    /// read ended, a watched ask kept by its number and marked ended by it.
+    #[test]
+    fn the_registry_frees_a_file_when_its_read_ends() {
+        assert_eq!(MovieReads::key("LCI_us.webm"), "lci_us");
+        assert_eq!(MovieReads::key("luca_480"), "luca_480");
+        assert_eq!(MovieReads::key("pro_us.WEBM"), "pro_us");
+        let mut reads = MovieReads::default();
+        let read = Arc::new(ffx_import::MovieRead::default());
+        assert!(!reads.busy("lci_us"));
+        reads.register("lci_us", 5, Some(&read));
+        assert!(reads.busy("lci_us"));
+        assert_eq!((reads.running, reads.most), (1, 1));
+        assert!(!reads.watched[0].ended);
+        reads.end("lci_us", Some((5, &read)));
+        assert!(!reads.busy("lci_us"), "free again");
+        assert_eq!(reads.running, 0);
+        assert!(reads.watched[0].ended, "marked ended by its number and its read");
+        // an unwatched read: counted and freed, nothing kept by number
+        reads.register("lci_us", 0, None);
+        assert!(reads.busy("lci_us"));
+        reads.end("lci_us", None);
+        assert!(!reads.busy("lci_us") && reads.running == 0 && reads.watched.len() == 1);
+    }
+
+    /// Lane B229's review: a read whose body panics frees its file, is marked ended by its number, and
+    /// wakes the read waiting for the file. A watched read of a file holds it and panics; an unwatched
+    /// read of the same file, asked meanwhile, goes on only once the first is over, and never two ran
+    /// together. Neither read is a scoped thread: were the file never freed, this would fail on its
+    /// own deadlines, not hang in a scope's join.
+    #[test]
+    fn a_read_that_panics_frees_its_file_and_the_one_waiting_for_it_goes_on() {
+        let classic = Arc::new(Classic::default());
+        let (holding, held_now) = std::sync::mpsc::channel::<()>();
+        let (panic_now, let_go) = release();
+        let watch = Arc::new(ffx_import::MovieRead::default());
+        let (began, saw) = std::sync::mpsc::channel();
+        let (end_waiting, waiting_go) = release();
+        let (waiting_done, waited) = std::sync::mpsc::channel::<()>();
+        let panicking = {
+            let (classic, watch, let_go) = (classic.clone(), watch.clone(), let_go.clone());
+            std::thread::spawn(move || {
+                // the watched read of the file: in its body until let go, then it panics, unwinding the
+                // way a panic does (nothing is printed to the test log)
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    classic.reading_movie::<()>("lci_us", 1, Some(&watch), || -> Result<(), String> {
+                        holding.send(()).expect("the test is listening");
+                        let_go.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .recv_timeout(Duration::from_secs(10))
+                            .map_err(|e| e.to_string())?;
+                        std::panic::resume_unwind(Box::new("a read that panics"))
+                    })
+                }))
+                .is_err()
+            })
+        };
+        held_now.recv_timeout(Duration::from_secs(5)).expect("the watched read holds the file");
+        // an unwatched read of the same file, named another way, asked meanwhile: it waits for the first
+        {
+            let (classic, began, waiting_go) = (classic.clone(), began.clone(), waiting_go.clone());
+            std::thread::spawn(move || {
+                let _ = classic.reading_movie("LCI_us", 0, None, || held(&began, 0, &waiting_go));
+                let _ = waiting_done.send(());
+            });
+        }
+        // nothing can be seen of a thread that waits: it has had time to ask, and cannot have begun
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(saw.try_recv().is_err(), "the waiting read has not begun while the first holds the file");
+        {
+            let registry = lock(&classic.movies);
+            assert_eq!((registry.running, registry.most), (1, 1));
+        }
+        panic_now.send(()).expect("the panicking read is waiting");
+        assert!(panicking.join().unwrap(), "the read panicked");
+        // the waiting read went on once the panicking one was over, and holds the file now
+        saw.recv_timeout(Duration::from_secs(5)).expect("the read waiting for the panicking one went on");
+        assert!(!classic.movie_read(1).going, "the panicked read is ended by its number");
+        {
+            let registry = lock(&classic.movies);
+            assert!(registry.busy("lci_us"), "the waiting read holds the file");
+            assert_eq!((registry.running, registry.most), (1, 1), "and never two did");
+        }
+        end_waiting.send(()).expect("the waiting read is waiting");
+        waited.recv_timeout(Duration::from_secs(5)).expect("the waiting read ended");
+        let registry = lock(&classic.movies);
+        assert!(!registry.busy("lci_us"), "the file is free");
+        assert_eq!((registry.running, registry.most), (0, 1), "none runs, and never two did");
     }
 }
 

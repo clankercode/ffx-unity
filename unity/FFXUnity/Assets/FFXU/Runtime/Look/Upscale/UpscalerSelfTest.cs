@@ -1078,7 +1078,7 @@ namespace FFXU.Runtime.Looks.Upscale
             if (_done) return;
             _done = true;
             Debug.Log($"ffx selftest: PASS (selftest-upscalers: {note})");
-            Application.Quit(0);
+            SelfTestExit.Quit(0);
         }
 
         private void Fail(string note)
@@ -1086,7 +1086,7 @@ namespace FFXU.Runtime.Looks.Upscale
             if (_done) return;
             _done = true;
             Debug.LogError($"ffx selftest: FAIL (selftest-upscalers: {note})");
-            Application.Quit(1);
+            SelfTestExit.Quit(1);
         }
 
         private void OnDestroy()

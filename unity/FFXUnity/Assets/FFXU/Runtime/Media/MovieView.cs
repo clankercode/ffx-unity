@@ -378,6 +378,12 @@ namespace FFXU.Runtime.Media
             _clipDir = GameSettings.Arg("movie-clip");
             LiveLook.Changed += OnLookChanged;
             MovieFrameGenRuntime.Changed += OnFrameGenModeChanged;
+#if !UNITY_EDITOR
+            // lane B229: the window's close and a stop signal end the player through the same way as the game's own Quit
+            // (the Editor's Play mode has no window close to refuse: its Application.Quit does nothing)
+            Application.wantsToQuit += WantsToQuit;
+            Application.logMessageReceived += OnLogLine;
+#endif
         }
 
         private void OnLookChanged(bool classic)
@@ -471,6 +477,10 @@ namespace FFXU.Runtime.Media
 
         private void LateUpdate()
         {
+            // lane B229: the player asked to quit itself two frames ago and still runs (another hook refused it): a quit
+            // asked from outside is judged again from now, with a movie or without (its review: the line stood behind the
+            // movie's own return below, so after a quit over a movie, which closes it, it never ran)
+            if (_quitThrough && !OwnQuitBeingAsked(_quitFrame, Time.frameCount)) _quitThrough = false;
             var host = GameHost.Instance;
             var game = host?.Game;
             if (game != _game)
@@ -492,6 +502,8 @@ namespace FFXU.Runtime.Media
                     _active = e;
                     _revision = -1;
                     _openedAt = Time.realtimeSinceStartupAsDouble;
+                    _quitAttempts = 0; // lane B229: the quits from outside are counted per movie
+                    QuitFromOutside = false;
                     Debug.Log($"ffx: movies: opened {e.name} (open {e.seq})");
                 }
                 else if (!e.opened && e.player == _active?.player) Close();
@@ -1705,9 +1717,17 @@ namespace FFXU.Runtime.Media
 
         private void OnSeekCompleted(VideoPlayer player)
         {
-            _seek.Landed(Time.realtimeSinceStartupAsDouble);
+            double now = Time.realtimeSinceStartupAsDouble;
+            // lane B229: how long the seek took, for the movie's close line and the checks (the longest real seek)
+            double took = SeekUnlanded(_seekAt) ? now - _seekAt : -1;
+            _seek.Landed(now);
             _seekAt = double.NegativeInfinity;
             _seekLands++;
+            if (took < 0) return;
+            if (took > _longestSeek) _longestSeek = took;
+            if (took > LongestSeek) LongestSeek = took;
+            if (GameSettings.Flag("movie-trace") || GameSettings.Flag("selftest-movie"))
+                Debug.Log(FormattableString.Invariant($"ffx: movies: {MovieName}: the seek landed after {took:F3} s"));
         }
 
         /// <summary>A lead in movie seconds, for a looping movie the nearest way round the loop.</summary>
@@ -1734,6 +1754,12 @@ namespace FFXU.Runtime.Media
         /// replacement's own sound stopped with the player. A muted stock sound stays muted.</summary>
         private void Black()
         {
+            // lane B229: the decoder is stopped with a seek still in flight: a quit asked within QuitSettle of this
+            // moment waits the rest of it (SettleLeft), as the quit that stops it itself does. Any seek the decoder has
+            // not reported landed, however old (SeekStoppedAt; its review)
+            double now = Time.realtimeSinceStartupAsDouble;
+            double seekStoppedAt = SeekStoppedAt(_seekAt, now);
+            if (seekStoppedAt > double.NegativeInfinity) _seekStopAt = seekStoppedAt;
             _video.Stop();
             _watch.NotStarted();
             _stall.Reset();
@@ -1791,6 +1817,7 @@ namespace FFXU.Runtime.Media
             if (_active != null) Debug.Log($"ffx: movies: closed {MovieName} (open {_active.seq}; picture shown {shown}{(shown ? $" from {_pictureAfter:F2} s after the open" : "")}"
                 + (_stillAfter >= 0 ? $"; {(_stillEver == StillKind.Frame ? "a decoded frame" : "a card with the movie's name")} was shown from {_stillAfter:F2} s for {_stillFor:F1} s" : "")
                 + (Stalls > 0 ? $"; the picture stood still {Stalls} time(s)" : "")
+                + (_longestSeek >= 0 ? FormattableString.Invariant($"; its longest seek took {_longestSeek:F3} s") : "")
                 + (StockAsks > 0 ? $"; the stock file asked for {StockAsks} time(s){(StockStops > 0 ? $", {StockStops} read(s) ended" : "")}" : "") + ")");
             // lane B226: a read still going on is not wanted (its thread ends by itself; nothing it brings is used), but it
             // is the one read that goes on until its thread has ended
@@ -1815,6 +1842,7 @@ namespace FFXU.Runtime.Media
             _watch.Reset();
             _stall.Reset();
             _seekAt = double.NegativeInfinity;
+            _longestSeek = -1;
             _stockPath = null;
             _stockStopped = false;
             _asks.NewMovie();
@@ -1834,6 +1862,9 @@ namespace FFXU.Runtime.Media
         internal bool DecoderBusy => _active != null || (_video != null && (_video.isPlaying || _video.isPrepared));
         /// <summary>Lane B226: a seek the view asked for is in flight now (<see cref="SeekInFlight"/>); for the checks.</summary>
         internal bool SeekInFlightNow => SeekInFlight(_seekAt, Time.realtimeSinceStartupAsDouble);
+        /// <summary>Lane B229: the decoder was asked for a seek it has not reported landed, whatever its own time (the
+        /// check's <c>--movie-burn-cpu</c> burns while one goes on); for the checks.</summary>
+        internal bool SeekUnlandedNow => SeekUnlanded(_seekAt);
         /// <summary>Lane B226: the close check's stand-in for a seek the decoder takes longer than its own time to land
         /// (<c>--movie-quit-seek-unlanded</c>): a seek is noted as asked for this moment and none is, so nothing reports
         /// it landed, and a quit asked from here waits the seek's whole time and then takes the way of one that did not
@@ -1850,20 +1881,245 @@ namespace FFXU.Runtime.Media
         /// player still runs and quits on the next frame. A seek that did not land in its own time is still in flight at
         /// that stop, and that is the stop the quit on the next frame did not end (4 of 4): the player then quits
         /// <see cref="QuitSettle"/> seconds after the stop (the lane's runs: 10 of 10 ended). Without a busy decoder the
-        /// quit is made at once. A second ask while the first is under way (<see cref="QuitUnderWay"/>) is left to it.</summary>
+        /// quit is made at once. A second ask while the first is under way (<see cref="QuitUnderWay"/>) is left to it.
+        /// <para>Lane B229: a seek in flight when the quit was asked is waited for until it lands or
+        /// <see cref="QuitSeekMost"/> seconds after it was asked (a slow machine's lands late: before, one that outlived
+        /// its own second was given up on, and the quit may then hang); a decoder stopped with a seek still in flight less
+        /// than <see cref="QuitSettle"/> ago is waited for too (<see cref="SettleLeft"/>), whoever stopped it; and a quit
+        /// asked from outside (<see cref="WantsToQuit"/>) takes this same way.</para></summary>
         internal static void Quit(int exitCode = 0)
         {
             var view = Instance;
-            if (view == null || !view.DecoderBusy) { Application.Quit(exitCode); return; }
+            if (view == null) { Application.Quit(exitCode); return; }
+            view.QuitFrom(FromGame, exitCode, Time.realtimeSinceStartupAsDouble);
+        }
+
+        /// <summary>Who asked the player to quit: its own code (the pause menu, the stopped view, a self-test), or what is
+        /// outside it (the window's close, a stop signal: <see cref="WantsToQuit"/>).</summary>
+        private const string FromGame = "the game's own quit", FromOutside = "a window's close, a stop signal or a raw Application.Quit";
+
+        /// <summary>
+        /// Lane B229: a quit asked (<paramref name="from"/>: who by). With no busy decoder (<see cref="DecoderBusy"/>), and
+        /// none stopped with a seek still in flight for <see cref="QuitSettle"/>, it is <see cref="Application.Quit"/> at
+        /// once, as before lane B226; else the quit over the movie is begun (<see cref="BeginQuit"/>), which ends the player.
+        /// </summary>
+        private void QuitFrom(string from, int exitCode, double now)
+        {
+            if (!DecoderBusy && SettleLeft(_seekStopAt, now) <= 0)
+            {
+                Debug.Log($"ffx: movies: quitting ({from}): no movie's decoder is busy, at once");
+                _quitCode = exitCode;
+                QuitNow();
+                return;
+            }
+            BeginQuit(from, exitCode, now);
+        }
+
+        /// <summary><see cref="Application.Quit"/> with the code of the quit (<see cref="_quitCode"/>), asked by the player's own
+        /// code: the hook (<see cref="WantsToQuit"/>) lets it through, whenever the player raises it for this call.</summary>
+        private void QuitNow()
+        {
+            _quitThrough = true;
+            _quitFrame = Time.frameCount;
+            Application.Quit(_quitCode);
+        }
+
+        /// <summary>
+        /// Lane B229: begins a quit over the movie (<see cref="QuitOverMovie"/>) unless one is under way
+        /// (<see cref="QuitUnderWay"/>): that ask is left to the first (a second coroutine would find the seek forgotten and
+        /// quit on the next frame, inside the first one's wait). An ask already under way keeps its exit code, unless this
+        /// one failed (a 0 lost is nothing; a 1 lost is a failing check taken for passing).
+        /// </summary>
+        private void BeginQuit(string from, int exitCode, double now)
+        {
+            if (QuitUnderWay(_quitAskedAt, now))
+            {
+                if (exitCode != 0) _quitCode = exitCode;
+                return;
+            }
+            _quitAskedAt = now;
+            _quitCode = exitCode;
+            StartCoroutine(QuitOverMovie(from, now));
+        }
+
+        /// <summary>
+        /// Lane B229: <see cref="Application.wantsToQuit"/>. The player is asked from outside to end: the window's close
+        /// (the close button, the window manager) or a stop signal. With no movie it lets the quit through at once, as
+        /// before this lane. While a movie's decoder is busy (or one was stopped with a seek still in flight just now) the
+        /// first ask is refused and the game's own way is run (<see cref="BeginQuit"/>, as the pause menu's Quit does),
+        /// whose own <see cref="Application.Quit"/> is let through (<see cref="_quitThrough"/>). A second ask while that
+        /// one is under way is left to it. The hook never refuses for good: one quitting holds the player at most
+        /// <see cref="QuitBound"/>, and after <see cref="QuitAttemptsMost"/> begun over a movie the next ask goes through
+        /// as it is.
+        /// </summary>
+        private bool WantsToQuit()
+        {
             double now = Time.realtimeSinceStartupAsDouble;
-            // a second coroutine would find the seek forgotten and quit on the next frame, inside the first one's settle
-            if (QuitUnderWay(view._quitAskedAt, now)) return;
-            view._quitAskedAt = now;
-            view.StartCoroutine(view.QuitOverMovie(exitCode));
+            if (_quitThrough) return true; // the quit over the movie's own last call
+            string through = OutsideQuit(DecoderBusy, _seekStopAt, _quitAskedAt, _quitAttempts, isActiveAndEnabled, QuitHookOff, now);
+            if (through.Length > 0) { SayQuit(through); return true; }
+            // refused: a quit over the movie is begun, or one is under way and left to
+            _quitAttempts += QuitUnderWay(_quitAskedAt, now) ? 0 : 1;
+            string state = !DecoderBusy ? "the decoder was stopped with a seek still in flight just now"
+                : $"a movie's decoder is busy ({(SeekInFlightNow ? "a seek in flight" : "no seek in flight")})";
+            SayQuit(QuitUnderWay(_quitAskedAt, now)
+                ? $"refused: a quit is under way, left to it ({state})"
+                : $"refused: {state}; the quit over the movie is begun");
+            QuitFromOutside = true;
+            BeginQuit(FromOutside, OutsideExitCode(_runFailed), now);
+            return false;
+        }
+
+        private void SayQuit(string what) => Debug.Log(FormattableString.Invariant(
+            $"ffx: movies: quit asked from outside ({FromOutside}): {what} (frame {Time.frameCount}; the process exit code reads {Environment.ExitCode}; a failing self-test line was logged: {(_runFailed ? "yes" : "no")}; asked through {AskedThrough()})"));
+
+        /// <summary>Lane B229: the methods above the hook at an ask from outside, the nearest first. Measured on the Linux
+        /// player: a script's own <see cref="Application.Quit"/> and a window manager's close are both raised off the
+        /// script's stack, on the player loop's, and the line names only these two (<c>SayQuit &lt; Internal_ApplicationWantsToQuit</c>),
+        /// so a run tells which of the two it was by what else it logged.</summary>
+        private static string AskedThrough()
+        {
+            var frames = new System.Diagnostics.StackTrace(1, false).GetFrames();
+            if (frames == null) return "?";
+            var names = new System.Text.StringBuilder();
+            for (int i = 0; i < frames.Length && names.Length < 200; i++)
+            {
+                string? name = frames[i].GetMethod()?.Name;
+                if (name == null || name == nameof(WantsToQuit) || name == "CallWantsToQuit") continue;
+                if (names.Length > 0) names.Append(" < ");
+                names.Append(name);
+            }
+            return names.ToString();
+        }
+
+        /// <summary>
+        /// Lane B229: the judgement of a quit asked from outside (<see cref="WantsToQuit"/>) on the view's state alone
+        /// (no Unity objects): why it is let through, or "" when it is refused. With no busy decoder
+        /// (<paramref name="decoderBusy"/>), and none stopped with a seek still in flight less than
+        /// <see cref="QuitSettle"/> ago (<paramref name="stoppedAt"/>; negative infinity: never), it goes through at
+        /// once, as before this lane: a quit with no movie is as it was. <paramref name="hookOff"/> is the check's A/B
+        /// (<see cref="QuitHookOff"/>). A quit under way (<paramref name="askedAt"/>; <see cref="QuitUnderWay"/>) is
+        /// left to it. The refusal never lasts for good: a view that cannot run the wait (<paramref name="canWait"/>)
+        /// lets the quit go, and so does the view after <see cref="QuitAttemptsMost"/> quits were begun over one movie
+        /// (<paramref name="attempts"/>): a begun quit ends the player within <see cref="QuitBound"/>.
+        /// </summary>
+        internal static string OutsideQuit(bool decoderBusy, double stoppedAt, double askedAt, int attempts, bool canWait, bool hookOff, double now)
+        {
+            if (!decoderBusy && SettleLeft(stoppedAt, now) <= 0) return "let through at once: no movie's decoder is busy";
+            if (hookOff) return "let through as it is (--movie-quit-hook=off, as before lane B229)";
+            if (QuitUnderWay(askedAt, now)) return ""; // refused: left to the quit under way
+            if (!canWait) return "let through as it is: the view cannot run its wait";
+            if (attempts >= QuitAttemptsMost) return $"let through as it is: {attempts} quits were begun over this movie and the player still runs";
+            return ""; // refused: a quit over the movie is begun
+        }
+
+        /// <summary>The close check's A/B (lane B229): <c>--movie-quit-hook=off</c> has the hook let every quit through, as before it.</summary>
+        private static readonly bool QuitHookOff = CloseCheck && GameSettings.Arg("movie-quit-hook") == "off";
+
+        /// <summary>
+        /// Lane B229: the exit code of a quit the hook began (<see cref="WantsToQuit"/>) names: 1 when the run logged a
+        /// failing self-test line (<see cref="IsFailVerdict"/>, <see cref="_runFailed"/>), else 0. A window's close and a stop
+        /// signal name no code: the player ends with 0, as before this lane, unless a check had failed. A script's raw
+        /// <see cref="Application.Quit"/>, a self-test's own end, is raised off the script's stack: when the hook refuses it
+        /// over a movie and begins the quit again, the code it asked for is gone (the lane's run on the Linux player asked 1
+        /// and <see cref="Environment.ExitCode"/> read 0 in the hook; the player ended with 0). A raw quit is worth its verdict
+        /// line alone, then: a failing check that logged it first (<see cref="IsFailVerdict"/>) still ends with 1, and one that
+        /// ends without logging it (a watchdog, a crash) with 0. The self-tests that can run over a movie end through
+        /// <see cref="SelfTestExit.Quit"/>, which keeps the code it was given.
+        /// </summary>
+        internal static int OutsideExitCode(bool failed) => failed ? 1 : 0;
+
+        /// <summary>
+        /// Lane B229: whether what was logged is a failing self-test's verdict: a message that names the player (<c>ffx</c>,
+        /// whatever its case: <c>ffx</c>, <c>FFXU</c>) and whose first verdict word is <c>FAIL</c>, on its own and in upper
+        /// case (<see cref="OwnWord"/>). The lane knew one spelling (<c>ffx selftest: FAIL (the check's name: why)</c>); its
+        /// review counted 53 of the 107 files that keep a raw <see cref="Application.Quit"/> writing theirs another way
+        /// (<c>ffx selftest room-warp FAIL: ...</c>, <c>ffx selftest: msg-skip FAIL: ...</c>, <c>ffx map: FAIL (...)</c>,
+        /// <c>FFXU ssao self-test: FAIL (...)</c>), so a message is judged by its words. A message whose first verdict word
+        /// is <c>PASS</c> passes whatever it says after it, and one with no verdict word in upper case is none (<c>failed</c>
+        /// is not a verdict).
+        /// </summary>
+        internal static bool IsFailVerdict(string message)
+        {
+            // most lines end here: no FAIL in them, or not the player's line
+            if (message == null || message.IndexOf("FAIL", StringComparison.Ordinal) < 0
+                || message.IndexOf("ffx", StringComparison.OrdinalIgnoreCase) < 0) return false;
+            int pass = OwnWord(message, "PASS"), fail = OwnWord(message, "FAIL");
+            return fail >= 0 && (pass < 0 || fail < pass);
+        }
+
+        /// <summary>Where <paramref name="word"/> first stands on its own in <paramref name="message"/> (the characters
+        /// next to it are neither letters, digits nor underscores); -1 when it does not.</summary>
+        private static int OwnWord(string message, string word)
+        {
+            for (int at = message.IndexOf(word, StringComparison.Ordinal); at >= 0; at = message.IndexOf(word, at + 1, StringComparison.Ordinal))
+            {
+                int after = at + word.Length;
+                if ((at == 0 || !IsNameChar(message[at - 1])) && (after == message.Length || !IsNameChar(message[after]))) return at;
+            }
+            return -1;
+        }
+
+        private static bool IsNameChar(char c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+
+        /// <summary>Lane B229: every line the player logs, for the verdicts (<see cref="IsFailVerdict"/>): one ordinal
+        /// search of a short literal per line for most of them (no <c>FAIL</c> in it, or not the player's line).</summary>
+        private void OnLogLine(string message, string stack, LogType type)
+        {
+            if (IsFailVerdict(message)) _runFailed = true;
         }
 
         /// <summary>When a quit over a movie was last asked (wall time; negative infinity: never).</summary>
         private double _quitAskedAt = double.NegativeInfinity;
+        /// <summary>Lane B229: the exit code the quit under way ends the player with (<see cref="BeginQuit"/>).</summary>
+        private int _quitCode;
+        /// <summary>Lane B229: a failing self-test line was logged in this run (<see cref="OutsideExitCode"/>).</summary>
+        private bool _runFailed;
+        /// <summary>Lane B229: a quit from outside (<see cref="WantsToQuit"/>) was refused over this movie and begun the
+        /// safe way; the checks read it to say a run passed. Forget a movie's quits when the next opens.</summary>
+        internal bool QuitFromOutside { get; private set; }
+        /// <summary>Lane B229: the quit over the movie's own <see cref="Application.Quit"/> is being asked: the hook
+        /// (<see cref="WantsToQuit"/>) lets it through, whenever the player raises it for that call.</summary>
+        private bool _quitThrough;
+        private int _quitFrame;
+        /// <summary>
+        /// Lane B229: whether the view's own quit (<see cref="QuitNow"/>) is still being asked: it was asked in frame
+        /// <paramref name="asked"/> or the frame after (the player raises the hook for it off the script's stack, on its
+        /// own loop). Two frames later the player still runs only if another hook refused it, and a quit asked from outside
+        /// is judged again from then on, whatever else is true of the view (the review of lane B229: the clearing stood
+        /// behind the movie's own return in <see cref="LateUpdate"/>, so after a quit over a movie, which closes it, it
+        /// never ran).
+        /// </summary>
+        internal static bool OwnQuitBeingAsked(int asked, int now) => asked <= now && now <= asked + 1;
+        /// <summary>Lane B229: how many quits from outside were begun over this movie (<see cref="QuitAttemptsMost"/>).</summary>
+        private int _quitAttempts;
+        /// <summary>Lane B229: when the decoder was last stopped with a seek still in flight (<see cref="Black"/>; wall time;
+        /// negative infinity: never).</summary>
+        private double _seekStopAt = double.NegativeInfinity;
+        /// <summary>Lane B229: the longest seek of this movie in seconds, as the decoder reported it landed (-1: none).</summary>
+        private double _longestSeek = -1;
+        /// <summary>Lane B229: the longest seek of the run in seconds (-1: none); kept past <see cref="Close"/>, for the checks.</summary>
+        internal static double LongestSeek = -1;
+
+        /// <summary>
+        /// Lane B229: how long a quit asked at <paramref name="now"/> must still wait for a decoder that is no longer busy:
+        /// one stopped with a seek still in flight (<see cref="Black"/>) is not done stopping when <c>Stop()</c> returns
+        /// (lane B226: stopped so and quit on the next frame, 0 of 4 players ended; 0.25 s later, 10 of 10), so the rest of
+        /// <see cref="QuitSettle"/> since that stop (<paramref name="stoppedAt"/>; negative infinity: never) is waited.
+        /// </summary>
+        internal static double SettleLeft(double stoppedAt, double now)
+            => stoppedAt > double.NegativeInfinity && now - stoppedAt < QuitSettle ? QuitSettle - (now - stoppedAt) : 0;
+
+        /// <summary>
+        /// Lane B229's review: the decoder is stopped at <paramref name="now"/> while the seek asked for at
+        /// <paramref name="seekAt"/> (wall time; negative infinity: none unlanded) has not been reported landed: the moment
+        /// a quit counts <see cref="QuitSettle"/> from (<see cref="SettleLeft"/>), else negative infinity (the stop leaves no
+        /// seek in flight, and an earlier such moment stands). Any unlanded seek, however old, as the quit's own settle
+        /// judges it (<see cref="QuitWait.Unlanded"/>): by the seek's own time (<see cref="SeekInFlight"/>) a slow machine's
+        /// seek was left out when its movie was skipped or ended more than a second after it was asked, and a quit within
+        /// <see cref="QuitSettle"/> of that stop went at once.
+        /// </summary>
+        internal static double SeekStoppedAt(double seekAt, double now) => SeekUnlanded(seekAt) ? now : double.NegativeInfinity;
 
         /// <summary>True from the quit asked until the player is told to quit: the view asks for no other seek and
         /// starts no other decoder meanwhile (one asked for as another lands would keep the player waiting for good).</summary>
@@ -1887,26 +2143,58 @@ namespace FFXU.Runtime.Media
         internal const double QuitSettle = 0.25;
 
         /// <summary>
+        /// Lane B229: how long a quit waits for a seek that outlives its own time (<see cref="SeekGate.InFlight"/>). A seek
+        /// in flight when the quit was asked is waited for until the decoder reports it landed, or this long after it was
+        /// asked: before, it was given up on at its own second, the decoder was stopped with it still in flight and the quit
+        /// might hang (the way that ended 0 of 4 players in lane B226). The longest real seeks measured (lane B229: a
+        /// catch-up seek of 5 s) are 0.07 to 0.19 s on either box, 0.39 s with 8 threads spinning beside the player,
+        /// 0.97 s with 16 on test-box's 16 cores and 0.73 s with 31 on local-box's 32: only a seek slower than any measured
+        /// waits past its own second, and the quit still always ends, by <see cref="QuitBound"/> at the latest.
+        /// </summary>
+        internal const double QuitSeekMost = 3;
+
+        /// <summary>
+        /// Lane B229: the longest one quitting holds the player: the seek's wait, the settle and a tenth of a second for the
+        /// frames. A seek that lands in its own time ends the player within the old bound (<see cref="SeekGate.InFlight"/>
+        /// and the settle); only one that outlives it holds the window longer, to here.
+        /// </summary>
+        internal const double QuitBound = QuitSeekMost + QuitSettle + .1;
+
+        /// <summary>
+        /// Lane B229: how many quits from outside (<see cref="WantsToQuit"/>) are begun over one movie before the next is let
+        /// through as it is: a begun quit ends the player within <see cref="QuitBound"/>, so one still running after two was
+        /// not run (its wait never got a frame); the hook must not keep refusing for good.
+        /// </summary>
+        internal const int QuitAttemptsMost = 2;
+
+        /// <summary>
         /// Lane B226: the wait of a quit over a movie (no Unity objects; wall times). It begins with the seek asked for
-        /// when the quit was asked (<see cref="SeekAt"/>; negative infinity: none) and with how many landings the decoder
-        /// had reported then (<see cref="Lands"/>). The player runs on while that seek is in flight by its own time and
-        /// not landed (<see cref="Waiting"/>). Then the decoder is stopped: was the seek never reported landed
-        /// (<see cref="Unlanded"/>: it took longer than its own time, or the movie went meanwhile and stopped the decoder
-        /// with it), the player runs on <see cref="QuitSettle"/> more (<see cref="Settle"/>); did it land, or was none
-        /// asked for, the quit is on the next frame.
+        /// when the quit was asked (<see cref="SeekAt"/>; negative infinity: none), with how many landings the decoder
+        /// had reported then (<see cref="Lands"/>) and with when that was (<see cref="Asked"/>). The player runs on while
+        /// that seek is unlanded (<see cref="Waiting"/>). Then the decoder is stopped: was the seek never reported landed
+        /// (<see cref="Unlanded"/>: the movie went meanwhile and stopped the decoder with it), the player runs on
+        /// <see cref="QuitSettle"/> more (<see cref="Settle"/>); did it land, or was none asked for, the quit is on the
+        /// next frame.
         /// </summary>
         internal readonly struct QuitWait
         {
-            internal QuitWait(double seekAt, long lands) { SeekAt = seekAt; Lands = lands; }
+            internal QuitWait(double seekAt, long lands, double asked) { SeekAt = seekAt; Lands = lands; Asked = asked; }
             /// <summary>The wall time of the seek asked for when the quit was asked (negative infinity: none).</summary>
             internal double SeekAt { get; }
             /// <summary>How many landings the decoder had reported when the quit was asked.</summary>
             internal long Lands { get; }
+            /// <summary>When the quit was asked (wall time).</summary>
+            internal double Asked { get; }
             /// <summary>A seek was asked for when the quit was asked.</summary>
             internal bool Sought => SeekUnlanded(SeekAt);
+            /// <summary>Lane B229: the seek was in flight by its own time (<see cref="SeekGate.InFlight"/>) when the quit
+            /// was asked, however old.</summary>
+            private bool Fresh => SeekInFlight(SeekAt, Asked);
             /// <summary>The seek is still to be waited for at <paramref name="now"/> (<paramref name="lands"/>: the
-            /// landings the decoder has reported by then).</summary>
-            internal bool Waiting(double now, long lands) => Sought && lands == Lands && SeekInFlight(SeekAt, now);
+            /// landings the decoder has reported by then): until it lands. Lane B229: one in flight by its own time when
+            /// the quit was asked is waited for until <see cref="QuitSeekMost"/> after it was asked, a slow one to land;
+            /// one older than its own time already only until that time is over (as before: it is given up on).</summary>
+            internal bool Waiting(double now, long lands) => Sought && lands == Lands && now - SeekAt < (Fresh ? QuitSeekMost : SeekGate.InFlight);
             /// <summary>The decoder never reported the seek landed (<paramref name="lands"/>: the landings it has reported
             /// by the stop): it is stopped with it in flight.</summary>
             internal bool Unlanded(long lands) => Sought && lands == Lands;
@@ -1916,31 +2204,55 @@ namespace FFXU.Runtime.Media
         }
 
         /// <summary>Lane B226: whether a quit asked over a movie at <paramref name="askedAt"/> (wall time; negative
-        /// infinity: never) is under way at <paramref name="now"/>: for as long as its wait can last (a seek's own time,
-        /// the settle and a tenth of a second for the frames) and no longer, so that an ask whose wait never ended does
-        /// not keep a later one from quitting.</summary>
+        /// infinity: never) is under way at <paramref name="now"/>: for as long as its wait can last
+        /// (<see cref="QuitBound"/>, lane B229) and no longer, so that an ask whose wait never ended does not keep a later
+        /// one from quitting.</summary>
         internal static bool QuitUnderWay(double askedAt, double now)
-            => askedAt > double.NegativeInfinity && now - askedAt < SeekGate.InFlight + QuitSettle + .1;
+            => askedAt > double.NegativeInfinity && now - askedAt < QuitBound;
 
-        private System.Collections.IEnumerator QuitOverMovie(int exitCode)
+        /// <summary>
+        /// The quit over the movie, asked at <paramref name="asked"/> (<paramref name="from"/>: who by). While a movie's
+        /// decoder is busy, no other seek is asked for (<see cref="_quitting"/>) and the one in flight is waited for
+        /// (<see cref="QuitWait.Waiting"/>); then the movie is closed (its decoder stopped: <see cref="Black"/> notes a seek
+        /// still in flight, <see cref="SettleLeft"/>) and the player quits <see cref="QuitSettle"/> after a stop with a seek
+        /// in flight, else on the next frame. A decoder stopped with a seek still in flight for less than that when the quit
+        /// was asked (the movie had just closed by itself) gets the rest of that time, whoever stopped it (lane B229).
+        /// </summary>
+        private System.Collections.IEnumerator QuitOverMovie(string from, double asked)
         {
-            var wait = new QuitWait(_seekAt, _seekLands);
-            double asked = Time.realtimeSinceStartupAsDouble, now = asked;
+            double now = asked, settle = 0;
             _quitting = true;
-            while (wait.Waiting(now = Time.realtimeSinceStartupAsDouble, _seekLands)) yield return null;
-            double settle = wait.Settle(_seekLands); // asked before Close() forgets the seek
-            // the line names the way taken: a decoder stopped with its seek still in flight is the case that did
-            // not end the player in the lane's runs, so a player that does not end says which way its quit went
-            Debug.Log(!wait.Sought
-                ? $"ffx: movies: quitting over {MovieName}: no seek in flight"
-                : settle > 0
-                    ? FormattableString.Invariant($"ffx: movies: quitting over {MovieName}: the seek in flight did not land in its own {SeekGate.InFlight:0.##} s (this quit waited {now - asked:F2} s); the decoder is stopped with it in flight and the player quits {settle:0.##} s later")
-                    : FormattableString.Invariant($"ffx: movies: quitting over {MovieName}: the seek in flight landed after {now - asked:F2} s"));
-            Close();
-            Mute(true); // the movie's sound stays muted with its picture gone, to the quit
-            if (settle > 0) yield return new WaitForSecondsRealtime((float)settle);
+            while (true)
+            {
+                double left = DecoderBusy ? 0 : SettleLeft(_seekStopAt, now);
+                if (left > 0)
+                {
+                    Debug.Log(FormattableString.Invariant($"ffx: movies: quitting ({from}): the decoder was stopped with a seek still in flight {now - _seekStopAt:F2} s ago: the player quits {left:0.##} s later"));
+                    yield return new WaitForSecondsRealtime((float)left);
+                    yield return null;
+                    now = Time.realtimeSinceStartupAsDouble;
+                    if (!DecoderBusy && SettleLeft(_seekStopAt, now) <= 0) break; // a movie that opened meanwhile is quit over as any other
+                    continue;
+                }
+                if (!DecoderBusy) break;
+                var wait = new QuitWait(_seekAt, _seekLands, asked);
+                while (wait.Waiting(now = Time.realtimeSinceStartupAsDouble, _seekLands)) yield return null;
+                settle = wait.Settle(_seekLands); // asked before Close() forgets the seek
+                // the line names the way taken: a decoder stopped with its seek still in flight is the case that did
+                // not end the player in lane B226's runs, so a player that does not end says which way its quit went
+                Debug.Log(!wait.Sought
+                    ? $"ffx: movies: quitting over {MovieName} ({from}): no seek in flight"
+                    : settle > 0
+                        ? FormattableString.Invariant($"ffx: movies: quitting over {MovieName} ({from}): the seek in flight did not land {QuitSeekMost:0.##} s after it was asked (this quit waited {now - asked:F2} s); the decoder is stopped with it in flight and the player quits {settle:0.##} s later")
+                        : FormattableString.Invariant($"ffx: movies: quitting over {MovieName} ({from}): the seek in flight landed after {now - asked:F2} s"));
+                Close();
+                Mute(true); // the movie's sound stays muted with its picture gone, to the quit
+                settle = Math.Max(settle, SettleLeft(_seekStopAt, Time.realtimeSinceStartupAsDouble));
+                if (settle > 0) yield return new WaitForSecondsRealtime((float)settle);
+                break;
+            }
             yield return null;
-            Application.Quit(exitCode);
+            QuitNow();
             _quitting = false;
         }
 
@@ -2012,6 +2324,10 @@ namespace FFXU.Runtime.Media
             if (Instance == this) Instance = null;
             LiveLook.Changed -= OnLookChanged;
             MovieFrameGenRuntime.Changed -= OnFrameGenModeChanged;
+#if !UNITY_EDITOR
+            Application.wantsToQuit -= WantsToQuit;
+            Application.logMessageReceived -= OnLogLine;
+#endif
             _video.errorReceived -= OnError;
             _video.seekCompleted -= OnSeekCompleted;
             Mute(false);

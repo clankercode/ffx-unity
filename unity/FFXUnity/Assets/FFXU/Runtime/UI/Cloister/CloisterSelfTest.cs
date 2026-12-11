@@ -805,7 +805,7 @@ namespace FFXU.Runtime.UI.Cloister
             if (pass) Debug.Log($"ffx selftest-cloister PASS: {detail}");
             else Debug.LogError($"ffx selftest-cloister FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }
