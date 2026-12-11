@@ -50,7 +50,7 @@ namespace FFXU.Runtime
     /// <see cref="TalksTo"/>) so an event of many talks goes on into its scene; with <c>--camera-cutscene-until-movie</c>
     /// the run goes on until a full-screen movie has opened and closed (<see cref="TrackMovie"/>). A talk counts only
     /// when the walk arrived (<see cref="TalkCounts"/>, lane B240), and the farthest character whose path is clear is
-    /// walked to next (<see cref="NextTalkTarget"/>).</item>
+    /// walked to next (<see cref="NextTalkTarget"/>), or one talked to before beside whom such a path starts.</item>
     /// </list>
     /// </summary>
     internal sealed class CameraCutsceneSelfTest : MonoBehaviour
@@ -102,6 +102,10 @@ namespace FFXU.Runtime
         /// who is passed over for one each time it changes, <see cref="_failSaid"/>).</summary>
         private readonly Dictionary<int, Vector3> _talkFailedFrom = new();
         private int _failVersion, _failSaid = -1;
+        /// <summary>talk-all (lane B240): the characters talked to before that were walked to again since the last talk
+        /// arrived, to bring the leader to a place an un-talked one has a clear path from (<see cref="NextTalkTarget"/>).
+        /// Each is gone to once between two talks: a second walk there would end the same way.</summary>
+        private readonly HashSet<int> _stonesTried = new();
         /// <summary>talk-all: the round (1 or 2; 3: done), how many the round walked to, whether the room's people were ever
         /// walked to, the room <see cref="_talked"/> is for, and since when the player has held the control without a break
         /// (-1: not now).</summary>
@@ -503,15 +507,20 @@ namespace FFXU.Runtime
         /// Offered are the people not talked to in this round (<see cref="TalksTo"/>), and of those not one whose last walk
         /// ended within <see cref="RetryFromElsewhere"/> of the leader (<paramref name="failedFrom"/>). Of the offered:
         /// first a character whose walk failed before, now that <paramref name="pathClear"/> holds for it; else the farthest
-        /// one whose path is clear; and when no path is clear, the farthest of all, tried once. Nearest first (before) took
-        /// c005 across the Great Hall from beside c006, and that walk never arrived; farthest first crosses the room once
-        /// and works back. A failed walk is not made again over a path that is not clear.
+        /// one whose path is clear. When no path is clear, a character talked to before comes next that has a clear path
+        /// from here and one from beside it to an un-talked character (<paramref name="stoneLeads"/>; each once,
+        /// <paramref name="stonesTried"/>): the leader is brought round to a place the path is clear from. When there is
+        /// none, the farthest un-talked is tried once all the same. Nearest first (before) took c005 across the Great Hall
+        /// from beside c006, and that walk never arrived; farthest first crosses the room once and works back. A failed
+        /// walk is not made again over a path that is not clear.
         /// </summary>
         internal static int NextTalkTarget(int count, Func<int, Interop.TalkTargetInfo> target, Func<int, int> kindOf,
-            HashSet<int> talked, IReadOnlyDictionary<int, Vector3> failedFrom, Vector3 me, Func<int, bool> pathClear)
+            HashSet<int> talked, IReadOnlyDictionary<int, Vector3> failedFrom, Vector3 me, Func<int, bool> pathClear,
+            HashSet<int> stonesTried, Func<int, int, bool> stoneLeads)
         {
             int retry = -1, clear = -1, any = -1;
             float retryD2 = -1f, clearD2 = -1f, anyD2 = -1f;
+            List<int> unclear = new();
             for (int i = 0; i < count; i++)
             {
                 var t = target(i);
@@ -521,7 +530,7 @@ namespace FFXU.Runtime
                 float d2 = dx * dx + dz * dz;
                 if (!pathClear(i))
                 {
-                    if (!failedFrom.ContainsKey(t.WorkerId) && d2 > anyD2) { anyD2 = d2; any = i; }
+                    if (!failedFrom.ContainsKey(t.WorkerId)) { unclear.Add(i); if (d2 > anyD2) { anyD2 = d2; any = i; } }
                     continue;
                 }
                 if (failedFrom.ContainsKey(t.WorkerId))
@@ -530,7 +539,38 @@ namespace FFXU.Runtime
                 }
                 else if (d2 > clearD2) { clearD2 = d2; clear = i; }
             }
-            return retry >= 0 ? retry : clear >= 0 ? clear : any;
+            if (retry >= 0) return retry;
+            if (clear >= 0) return clear;
+            int stone = NextStone(count, target, kindOf, talked, me, pathClear, stonesTried, stoneLeads, unclear);
+            return stone >= 0 ? stone : any;
+        }
+
+        /// <summary>The character talked to before that <see cref="NextTalkTarget"/> walks to again: it has a clear path
+        /// from the leader (<paramref name="me"/>) and, from where the walker stands the leader beside it, a clear path to
+        /// one of the un-talked whose own path is not clear (<paramref name="unclear"/>). Of those that lead to the farthest
+        /// un-talked the nearest is taken; -1 when there is none (<paramref name="stoneLeads"/> says which leads where,
+        /// <paramref name="stonesTried"/> which were gone to already).</summary>
+        private static int NextStone(int count, Func<int, Interop.TalkTargetInfo> target, Func<int, int> kindOf,
+            HashSet<int> talked, Vector3 me, Func<int, bool> pathClear, HashSet<int> stonesTried,
+            Func<int, int, bool> stoneLeads, List<int> unclear)
+        {
+            int stone = -1;
+            float ledD2 = -1f, stoneD2 = 0f;
+            foreach (int j in unclear)
+            {
+                var u = target(j);
+                float ux = u.PosX - me.x, uz = u.PosZ - me.z, uD2 = ux * ux + uz * uz;
+                if (uD2 < ledD2) continue;
+                for (int i = 0; i < count; i++)
+                {
+                    var s = target(i);
+                    if (s.WorkerType != 1 || !talked.Contains(s.WorkerId) || stonesTried.Contains(s.WorkerId) || !TalksTo(kindOf(s.ActorSlot))) continue;
+                    if (!stoneLeads(i, j) || !pathClear(i)) continue;
+                    float sx = s.PosX - me.x, sz = s.PosZ - me.z, sD2 = sx * sx + sz * sz;
+                    if (uD2 > ledD2 || sD2 < stoneD2) { stone = i; ledD2 = uD2; stoneD2 = sD2; }
+                }
+            }
+            return stone;
         }
 
         /// <summary>Whether the leader at <paramref name="me"/> is within <see cref="RetryFromElsewhere"/> of the place
@@ -564,6 +604,8 @@ namespace FFXU.Runtime
         private static bool PathClear(GameHost host, ClickToMoveController ctrl, Interop.TalkTargetInfo target, Vector3 me, out string by)
         {
             by = "";
+            // within the character's talk range already: the walker only turns to it and confirms, no path is walked
+            if (InTalkRange(target, me)) return true;
             var nav = ctrl.Nav;
             if (nav == null) return true;
             TalkPath.Clear();
@@ -585,6 +627,23 @@ namespace FFXU.Runtime
             }
             return true;
         }
+
+        /// <summary>Whether the leader at <paramref name="me"/> is within the talk range of <paramref name="target"/> (the
+        /// game's own check): the walker then only turns to the character and confirms.</summary>
+        internal static bool InTalkRange(in Interop.TalkTargetInfo target, Vector3 me) =>
+            ClickToMoveMath.EvaluateTalkReach(target, me, out _, out _);
+
+        /// <summary>Where the walker stands the leader to talk to a character talked to before (a stone of
+        /// <see cref="NextTalkTarget"/>) when it starts from <paramref name="me"/>: where the leader stands now when
+        /// already in range, else the point it is walked to. The path to the next character starts there.</summary>
+        private static Vector3 StandingAt(Interop.TalkTargetInfo stone, Vector3 me, WalkMeshNav? nav) =>
+            InTalkRange(stone, me) || nav == null ? me : ClickToMoveMath.ApproachPointForTalk(stone, me, nav);
+
+        /// <summary>Whether the walker's path from beside <paramref name="stone"/> (walked to from <paramref name="me"/>) to
+        /// the un-talked <paramref name="target"/> is clear (<see cref="PathClear"/>).</summary>
+        private static bool StoneLeads(GameHost host, ClickToMoveController ctrl, Interop.TalkTargetInfo stone,
+            Interop.TalkTargetInfo target, Vector3 me) =>
+            PathClear(host, ctrl, target, StandingAt(stone, me, ctrl.Nav), out _);
 
         /// <summary>The log's name of a talk worker: its model and worker id (w2 alone when the room no longer offers it).</summary>
         private static string TagOf(GameHost host, ClickToMoveController? ctrl, int workerId)
@@ -626,7 +685,8 @@ namespace FFXU.Runtime
 
         /// <summary>Lane B237: walks to the room's un-talked people in turn via ClickToMove's talk-target walker (which
         /// routes over the walk mesh, faces the character and confirms once), with the game's stick when the walk mesh
-        /// gives no path. <see cref="NextTalkTarget"/> says who is next (farthest first over clear paths, lane B240) and
+        /// gives no path. <see cref="NextTalkTarget"/> says who is next (farthest first over clear paths, a character
+        /// talked to before when that brings the leader to a place an un-talked one has a clear path from, lane B240) and
         /// <see cref="NoTarget"/> rules the moments nobody is offered. A talk counts only when the walk arrived (lane
         /// B240, <see cref="TalkCounts"/>): the Confirm at the stand is given only then, a walk that ended anywhere else
         /// leaves the character un-talked and is logged, and a walk the game cuts short is no talk either (lane B239).
@@ -649,6 +709,7 @@ namespace FFXU.Runtime
                 _talked.Clear();
                 _talkSaid.Clear();
                 _talkFailedFrom.Clear();
+                _stonesTried.Clear();
                 _talkRound = 1;
                 _talkedInRound = 0;
                 _talkedEver = false;
@@ -669,7 +730,8 @@ namespace FFXU.Runtime
                     }
                 int pick = ctrl != null
                     ? NextTalkTarget(ctrl.TalkTargetCount, ctrl.GetTalkTarget, slot => KindOf(host, slot), _talked, _talkFailedFrom, me,
-                        i => PathClear(host, ctrl, ctrl.GetTalkTarget(i), me, out _))
+                        i => PathClear(host, ctrl, ctrl.GetTalkTarget(i), me, out _), _stonesTried,
+                        (s, u) => StoneLeads(host, ctrl, ctrl.GetTalkTarget(s), ctrl.GetTalkTarget(u), me))
                     : -1;
                 if (pick < 0)
                 {
@@ -688,6 +750,7 @@ namespace FFXU.Runtime
                             _talkRound++;
                             _talked.Clear();
                             _talkedInRound = 0;
+                            _stonesTried.Clear();
                             Log($"ffx camera-cutscene: talk-all round {_talkRound}");
                             continue;
                         case TalkStep.Finished:
@@ -711,13 +774,22 @@ namespace FFXU.Runtime
                     _talkRound = 2;
                     _talked.Clear();
                     _talkedInRound = 0;
+                    _stonesTried.Clear();
                 }
+                // a character talked to before is walked to again only to bring the leader to a place an un-talked one has a
+                // clear path from (NextTalkTarget); it stays talked to, come what may
+                bool again = _talked.Contains(chosen.WorkerId);
                 bool talkedEverBefore = _talkedEver;
                 _talked.Add(chosen.WorkerId);
                 _talkedInRound++;
                 _talkedEver = true;
                 _controlSteady = -1;
                 string tag = TagOf(host, ctrl, chosen.WorkerId);
+                if (again)
+                {
+                    _stonesTried.Add(chosen.WorkerId);
+                    Log($"ffx camera-cutscene: talk-all: walking to {tag} again, talked to before: nobody un-talked has a clear path from here, and one of them has one from beside it");
+                }
                 // the stick walk gives itself up after ExitWait seconds: the stall watch must outlast it
                 Stage($"talk-all {tag}", ExitWait + 20, $"walking to {tag}");
                 double walkStart = Time.realtimeSinceStartupAsDouble;
@@ -739,8 +811,9 @@ namespace FFXU.Runtime
                     stillWalking = ctrl.IsWalking;
                     // the game took the control while the walk was still on its way (lane B239): the walker had not
                     // reached the character and confirmed nothing, so no talk of ours began
-                    cutShort = TalkCutShort(HasControl(host), stillWalking, chosen.WorkerId, _talked,
-                        ref _talkedInRound, talkedEverBefore, ref _talkedEver);
+                    cutShort = !HasControl(host) && stillWalking;
+                    if (cutShort && !again)
+                        TalkCutShort(false, true, chosen.WorkerId, _talked, ref _talkedInRound, talkedEverBefore, ref _talkedEver);
                     if (stillWalking) ctrl.StopWalk(WalkCancelReason.Stuck);
                 }
                 else
@@ -780,14 +853,28 @@ namespace FFXU.Runtime
                     // no talk (lane B240): the character is not counted, and nothing is tapped at the stand. A walk that
                     // went on for a while could not reach the character from where it began: it is walked to again over a
                     // clear path, from further than RetryFromElsewhere from where this one ended.
-                    Untalk(chosen.WorkerId, _talked, ref _talkedInRound, talkedEverBefore, ref _talkedEver);
                     bool tried = ran >= TriedSeconds;
-                    if (tried)
+                    string left;
+                    if (again)
                     {
-                        _talkFailedFrom[chosen.WorkerId] = endAt;
-                        _failVersion++;
+                        // it stays talked to; gone to again as a way to another only when the game cut this walk short
+                        // at once, and never more between two talks
+                        if (!tried) _stonesTried.Remove(chosen.WorkerId);
+                        left = "talked to before, and it stays so";
                     }
-                    Log($"ffx camera-cutscene: talk-all {tag}: no talk: {NotArrived(started, stillWalking, ctrl, stickEnd)}; the character is left un-talked{(tried ? $" and walked to again over a clear path from further than {RetryFromElsewhere:F0} units from ({endAt.x:F0}, {endAt.z:F0})" : "")}");
+                    else
+                    {
+                        Untalk(chosen.WorkerId, _talked, ref _talkedInRound, talkedEverBefore, ref _talkedEver);
+                        if (tried)
+                        {
+                            _talkFailedFrom[chosen.WorkerId] = endAt;
+                            _failVersion++;
+                        }
+                        left = "the character is left un-talked" + (tried
+                            ? $" and walked to again over a clear path from further than {RetryFromElsewhere:F0} units from ({endAt.x:F0}, {endAt.z:F0})"
+                            : "");
+                    }
+                    Log($"ffx camera-cutscene: talk-all {tag}: no talk: {NotArrived(started, stillWalking, ctrl, stickEnd)}; {left}");
                     if (!HasControl(host) || Media.MovieView.Instance is not { IsActive: true })
                     {
                         // the game's own scene began, with nothing of ours on its way
@@ -798,7 +885,9 @@ namespace FFXU.Runtime
                     if (!tried) yield break;
                     continue;
                 }
-                // arrived: the stand's taps go on while the game has the control
+                // arrived: the stand's taps go on while the game has the control. A talk with somebody new ends the pass
+                // over the characters walked to again as a way to another
+                if (!again) _stonesTried.Clear();
                 double standUntil = Time.realtimeSinceStartupAsDouble + 2.0;
                 while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < standUntil)
                 {
