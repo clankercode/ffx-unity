@@ -513,13 +513,10 @@ namespace FFXU.Runtime
         {
             if (_closeUp == null || _shotDir == null || _closing || _closeUpFrame == Time.frameCount) return;
             string cover = _closeUpUnderCover ? "" : CoverText(s);
-            if (cover.Length > 0 && now - _closeUpWait < 20)
+            bool firstSight = cover.Length > 0 && _closeUpWait < 0;
+            if (CloseUpWaits(cover.Length > 0, now, ref _closeUpWait))
             {
-                if (_closeUpWait < 0)
-                {
-                    _closeUpWait = now;
-                    Debug.Log($"ffx pose: close-up of {_closeUp} waits for the screen: {cover}");
-                }
+                if (firstSight) Debug.Log($"ffx pose: close-up of {_closeUp} waits for the screen: {cover}");
                 return;
             }
             if (cover.Length > 0) Debug.LogError($"ffx pose: close-up under a cover still up after 20 s: {cover}");
@@ -527,6 +524,19 @@ namespace FFXU.Runtime
             _closeUpWait = -1;
             _closeUpFrame = Time.frameCount;
             CloseUp(world, s);
+        }
+
+        /// <summary>
+        /// Lane B227 (review): whether the close-up waits for the screen. A cover holds it for at most 20 s from the first
+        /// frame it was seen: <paramref name="waitStart"/> is that moment (-1 while no wait has begun) and is set here.
+        /// The lane counted the 20 s from -1, so a cover first seen 19 s or later after the player started (a slow first
+        /// load, a room warp) let the close-up go at once, under the fade it was to miss.
+        /// </summary>
+        internal static bool CloseUpWaits(bool coverUp, double now, ref double waitStart)
+        {
+            if (!coverUp) return false;
+            if (waitStart < 0) waitStart = now;
+            return now - waitStart < 20;
         }
 
         /// <summary>
