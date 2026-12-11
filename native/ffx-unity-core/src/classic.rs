@@ -1531,5 +1531,70 @@ mod movie_read_tests {
         reads.end("lci_us", None);
         assert!(!reads.busy("lci_us") && reads.running == 0 && reads.watched.len() == 1);
     }
+
+    /// Lane B229's review: a read whose body panics frees its file, is marked ended by its number, and
+    /// wakes the read waiting for the file. A watched read of a file holds it and panics; an unwatched
+    /// read of the same file, asked meanwhile, goes on only once the first is over, and never two ran
+    /// together. Neither read is a scoped thread: were the file never freed, this would fail on its
+    /// own deadlines, not hang in a scope's join.
+    #[test]
+    fn a_read_that_panics_frees_its_file_and_the_one_waiting_for_it_goes_on() {
+        let classic = Arc::new(Classic::default());
+        let (holding, held_now) = std::sync::mpsc::channel::<()>();
+        let (panic_now, let_go) = release();
+        let watch = Arc::new(ffx_import::MovieRead::default());
+        let (began, saw) = std::sync::mpsc::channel();
+        let (end_waiting, waiting_go) = release();
+        let (waiting_done, waited) = std::sync::mpsc::channel::<()>();
+        let panicking = {
+            let (classic, watch, let_go) = (classic.clone(), watch.clone(), let_go.clone());
+            std::thread::spawn(move || {
+                // the watched read of the file: in its body until let go, then it panics, unwinding the
+                // way a panic does (nothing is printed to the test log)
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    classic.reading_movie::<()>("lci_us", 1, Some(&watch), || -> Result<(), String> {
+                        holding.send(()).expect("the test is listening");
+                        let_go.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .recv_timeout(Duration::from_secs(10))
+                            .map_err(|e| e.to_string())?;
+                        std::panic::resume_unwind(Box::new("a read that panics"))
+                    })
+                }))
+                .is_err()
+            })
+        };
+        held_now.recv_timeout(Duration::from_secs(5)).expect("the watched read holds the file");
+        // an unwatched read of the same file, named another way, asked meanwhile: it waits for the first
+        {
+            let (classic, began, waiting_go) = (classic.clone(), began.clone(), waiting_go.clone());
+            std::thread::spawn(move || {
+                let _ = classic.reading_movie("LCI_us", 0, None, || held(&began, 0, &waiting_go));
+                let _ = waiting_done.send(());
+            });
+        }
+        // nothing can be seen of a thread that waits: it has had time to ask, and cannot have begun
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(saw.try_recv().is_err(), "the waiting read has not begun while the first holds the file");
+        {
+            let registry = lock(&classic.movies);
+            assert_eq!((registry.running, registry.most), (1, 1));
+        }
+        panic_now.send(()).expect("the panicking read is waiting");
+        assert!(panicking.join().unwrap(), "the read panicked");
+        // the waiting read went on once the panicking one was over, and holds the file now
+        saw.recv_timeout(Duration::from_secs(5)).expect("the read waiting for the panicking one went on");
+        assert!(!classic.movie_read(1).going, "the panicked read is ended by its number");
+        {
+            let registry = lock(&classic.movies);
+            assert!(registry.busy("lci_us"), "the waiting read holds the file");
+            assert_eq!((registry.running, registry.most), (1, 1), "and never two did");
+        }
+        end_waiting.send(()).expect("the waiting read is waiting");
+        waited.recv_timeout(Duration::from_secs(5)).expect("the waiting read ended");
+        let registry = lock(&classic.movies);
+        assert!(!registry.busy("lci_us"), "the file is free");
+        assert_eq!((registry.running, registry.most), (0, 1), "none runs, and never two did");
+    }
 }
 
