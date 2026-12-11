@@ -339,6 +339,8 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane B241 (checks): the job was scheduled over the workers in the frame of <see cref="FallbackFrame"/>
         /// (false: the step ran on the main thread, <c>--cloth-job=run</c>).</summary>
         internal static bool FallbackStepScheduled;
+        /// <summary>Lane B241: surfaces in the frame of <see cref="FallbackFrame"/> whose step began again (a cut, a first frame, a warp, a snap), for the checks.</summary>
+        internal static int FallbackStarts;
         internal static int FallbackFrame;
         /// <summary>Lane B240: the last tick's atlas upload, in ms (0 when the tick uploaded nothing).</summary>
         internal static double UploadMs;
@@ -687,7 +689,7 @@ namespace FFXU.Runtime.Effects
             int frame = Time.frameCount;
             FallbackFrame = frame;
             long posed = System.Diagnostics.Stopwatch.GetTimestamp();
-            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0, frameReentries = 0;
+            int surfaces = 0, slots = 0, snaps = 0, handoffs = _handoffs, skipped = 0, frameReentries = 0, starts = 0;
             float stretch = 0f, speed = 0f, slip = 0f;
             // pose every surface on the main thread (transforms), then skin + step them all in one Burst job
             var cam = StateView3D.ClassicCamera != null ? StateView3D.ClassicCamera : Camera.main;
@@ -766,6 +768,7 @@ namespace FFXU.Runtime.Effects
                 ClothFallback.AfterJob(st, r, wasStart, _update, reentry, _roomGeneration);
                 st.LastFrame = frame;
                 if (reentry) FallbackReentryPeakStretch = Mathf.Max(FallbackReentryPeakStretch, st.MaxStretch);
+                if (st.Snapped) starts++;
                 if (!st.Snapped && dt > 0f) FallbackPeakPinSpeed = Mathf.Max(FallbackPeakPinSpeed, st.PinMove / dt);
                 if (TraceStretch > 0 && (st.MaxStretch > 1.5f && reentry || st.MaxStretch > 3f || st.MaxSlip > 300f))
                 {
@@ -817,6 +820,7 @@ namespace FFXU.Runtime.Effects
             FallbackPeakSlip = Mathf.Max(FallbackPeakSlip, slip);
             FallbackShown = (surfaces, slots, stretch, speed, snaps, handoffs);
             FallbackOffScreen = skipped;
+            FallbackStarts = starts;
             if (MeasureFallback && snaps > 0)
             {
                 double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
