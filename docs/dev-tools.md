@@ -140,8 +140,10 @@
   check goes on meanwhile and fails if one of them is not on disk when it ends. The still card is read off the
   window half a second after it came (off `NAME-still-Card.png`, or a picture of the temporary folder without
   `--movie-shots`): the check fails when the card's name is empty, when the card is light (the mean grey over its
-  box is 128 or more) or when its box shows no writing (under 40 pixels far from the card's own grey); a picture
-  that is black all over is not judged while `--movie-fill-pool` fills the pool, only said.
+  box is 128 or more), when its box shows no writing (under 40 pixels far from the card's own grey), or when the
+  picture is black all over (including while `--movie-fill-pool` fills the pool; lane B235 moved frame/room-load work
+  off the .NET thread pool onto `FrameWorkers` and has `OpeningView`'s boot curtain and `LoadingScreen` yield to
+  `MovieView.Showing`).
   `--movie-quit-after-picture=S` (0.1) asks the player to quit S seconds after the movie's picture first showed,
   as the game's own Quit does (`MovieView.Quit`, which the pause menu and the stopped view call): a seek in flight
   lands first (no other is asked for meanwhile; at most 3 s after it was asked, `MovieView.QuitSeekMost`: a slow

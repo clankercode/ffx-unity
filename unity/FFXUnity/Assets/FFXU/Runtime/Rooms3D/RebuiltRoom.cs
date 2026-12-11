@@ -165,7 +165,7 @@ namespace FFXU.Runtime.Rooms3D
             _root = new GameObject("Rebuilt room " + level).transform;
             _pending.AddRange(layers);
             // the game data are parsed off the main thread (the walk pages and cameras of one map file)
-            _loading = Task.Run(() => RoomGameData.Parse(gameData(), map));
+            _loading = FrameWorkers.Run(() => RoomGameData.Parse(gameData(), map));
         }
 
         /// <summary>

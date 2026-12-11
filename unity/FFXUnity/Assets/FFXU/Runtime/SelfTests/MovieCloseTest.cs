@@ -448,7 +448,7 @@ namespace FFXU.Runtime
                     // the card is read off the window as it stands (lane B226: its first picture was a white box with no name)
                     if (view.Still == MovieView.StillKind.Card)
                     {
-                        if (!cardChecked) { cardChecked = true; StartCoroutine(CheckCard(view, name, opened, Volatile.Read(ref _poolHeld))); }
+                        if (!cardChecked) { cardChecked = true; StartCoroutine(CheckCard(view, name, opened)); }
                     }
                     else if (!string.IsNullOrEmpty(_shots) && _shotTaken.Add($"still-{name}-{view.Still}"))
                         StartCoroutine(Shot($"{_shots}/{name}-still-{view.Still}.png", .5f, opened));
@@ -706,10 +706,10 @@ namespace FFXU.Runtime
         /// <c>--movie-shots</c> asks for (<c>NAME-still-Card.png</c>) or one of the temporary folder that is not kept. The
         /// card's name must not be empty, and over the card's own box the picture must be dark and carry writing
         /// (<see cref="MovieView.CardPicture"/>). The lane's first card was white with white writing (its byte colours had
-        /// gone into the float colour constructor), and nothing measured it. A picture that is black all over is not judged
-        /// while the check fills the thread pool (the window's picture is black then; the lane's report), only said. What
-        /// is wrong goes to <see cref="_cardFault"/>, which the check fails on.</summary>
-        private IEnumerator CheckCard(MovieView view, string name, double opened, int poolHeld)
+        /// gone into the float colour constructor), and nothing measured it. Lane B235: a picture that is black all over
+        /// is always judged a fault, including while <c>--movie-fill-pool</c> fills the pool. What is wrong goes to
+        /// <see cref="_cardFault"/>, which the check fails on.</summary>
+        private IEnumerator CheckCard(MovieView view, string name, double opened)
         {
             bool kept = !string.IsNullOrEmpty(_shots);
             string file = kept ? $"{_shots}/{name}-still-Card.png" : Path.Combine(Application.temporaryCachePath, "movie-still-card.png");
@@ -731,8 +731,7 @@ namespace FFXU.Runtime
                     var reading = MovieView.CardPicture.Read(picture.GetPixels32(), picture.width, picture.height, onPicture);
                     Say($"the card '{text}': its box {box.width:F0} x {box.height:F0} px at ({box.x:F0}, {box.y:F0}) of {wide} x {high}; mean grey {reading.Mean:F0}, its own grey {reading.Own:F0}, {reading.Ink} px of writing" +
                         (reading.Black ? "; the picture is black all over" : ""));
-                    fault = MovieView.CardPicture.Fault(text, reading, poolHeld > 0);
-                    if (reading.Black && fault.Length == 0) Say("the window's picture is black all over while the thread pool is filled: the card is not judged");
+                    fault = MovieView.CardPicture.Fault(text, reading);
                 }
             }
             catch (System.Exception e) { fault = $"its picture {Path.GetFileName(file)} could not be read ({e.GetType().Name})"; }

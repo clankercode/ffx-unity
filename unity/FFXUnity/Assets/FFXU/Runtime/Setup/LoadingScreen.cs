@@ -148,7 +148,7 @@ namespace FFXU.Runtime.Setup
                 snapshot.World.Battle,
                 resultsCovering,
                 SetupFlow.Instance is { Covering: true },
-                MovieView.Instance is { PictureVisible: true },
+                MovieView.Instance is { Showing: true },
                 Time.realtimeSinceStartupAsDouble);
             // Lane B148: a load holds the cover from its press until the loaded room is shown (B95's rule), through a
             // battle being left or a scene the load takes over; one that leaves a scene shows it at once.
