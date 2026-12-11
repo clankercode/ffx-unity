@@ -98,7 +98,7 @@ private bool _allocKnown = true;
         {
             _done = true;
             Debug.Log($"ffx selftest effects: {(success ? "PASS" : "FAIL")} ({note})");
-            Application.Quit(success ? 0 : 1);
+            SelfTestExit.Quit(success ? 0 : 1);
         }
     }
 }

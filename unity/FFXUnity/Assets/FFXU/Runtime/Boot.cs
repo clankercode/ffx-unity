@@ -53,7 +53,7 @@ namespace FFXU.Runtime
             // a game that failed to start (a bad --game-dir) exits 1, not a silent 0
             bool failed = GameHost.Instance is { Error: { Length: > 0 } };
             Debug.Log($"FFXU boot quit (-batchmode -quit, exit {(failed ? 1 : 0)})");
-            Application.Quit(failed ? 1 : 0);
+            SelfTestExit.Quit(failed ? 1 : 0);
             enabled = false;
         }
 #endif

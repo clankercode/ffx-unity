@@ -801,7 +801,7 @@ namespace FFXU.Runtime.DebugTools
             if (pass) Debug.Log($"ffx selftest room-warp PASS: {detail}");
             else Debug.LogError($"ffx selftest room-warp FAIL: {detail}");
 #if !UNITY_EDITOR
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
 #endif
         }
     }

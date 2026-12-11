@@ -888,7 +888,7 @@ namespace FFXU.Runtime.SelfTests
             if (_done) return;
             _done = true;
             Debug.Log(Tag + (pass ? "PASS " : "FAIL ") + detail);
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

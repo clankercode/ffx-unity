@@ -701,7 +701,7 @@ namespace FFXU.Runtime.SelfTests
             _finished = true;
             string line = $"ffx selftest fx-reflections: {(ok ? "PASS" : "FAIL")} ({note})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
             enabled = false;
         }
     }

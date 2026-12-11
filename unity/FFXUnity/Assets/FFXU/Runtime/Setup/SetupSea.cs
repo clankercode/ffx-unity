@@ -146,7 +146,7 @@ namespace FFXU.Runtime.Setup
                     foreach (var (name, width) in Stills) Debug.Log($"FFXU setup: sea still {name} against the live sea at time 0: {Compare(name, width)}");
                 }
                 catch (Exception e) { Debug.LogError($"FFXU setup: sea stills failed: {e.Message}"); }
-                Application.Quit(code);
+                SelfTestExit.Quit(code);
             }
         }
     }

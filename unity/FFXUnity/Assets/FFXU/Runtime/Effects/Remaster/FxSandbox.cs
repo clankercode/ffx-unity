@@ -134,7 +134,7 @@ namespace FFXU.Runtime.Effects.Remaster
         private void Finish(bool ok, string note)
         {
             Debug.Log($"{Name}: {(ok ? "DONE" : "FAIL")} ({note})");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
 
         private void OnDestroy()

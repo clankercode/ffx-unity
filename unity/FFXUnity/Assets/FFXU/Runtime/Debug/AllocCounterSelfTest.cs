@@ -143,7 +143,7 @@ namespace FFXU.Runtime.Allocation
         private void Finish(bool ok, string why)
         {
             Debug.Log($"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-alloc-counter): {why}");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
             enabled = false;
         }
 

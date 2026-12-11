@@ -782,7 +782,7 @@ namespace FFXU.Runtime
             if (StateView3D.Instance is { } world) world.CloseUp = null;
             LiveLook.Set(false, "petrify-selftest");
             Debug.Log($"ffx selftest petrify: {(ok ? "PASS" : "FAIL")} — {detail}");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

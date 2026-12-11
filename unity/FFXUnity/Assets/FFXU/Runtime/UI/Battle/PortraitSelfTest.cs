@@ -729,7 +729,7 @@ namespace FFXU.Runtime.UI.Battle
                 Debug.Log($"ffx portraits: clip of {_clipFrame} frames in {_clipDir}");
                 _csv.Dispose();
             }
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

@@ -208,7 +208,7 @@ namespace FFXU.Runtime
         private static IEnumerator Exit(bool pass)
         {
             yield return new WaitForSecondsRealtime(1f); // the last picture is written
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

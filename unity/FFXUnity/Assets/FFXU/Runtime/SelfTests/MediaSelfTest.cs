@@ -652,10 +652,18 @@ namespace FFXU.Runtime
             int code = pass ? 0 : 1;
             SelfTestExit.Quit(code);
 #if !UNITY_EDITOR
-            // Application.Quit stops the native game on the way out (bounded at 2 s); should the quit path still
-            // stall, the verdict is already logged: leave with its code after 15 s.
-            new Thread(() => { Thread.Sleep(15000); Debug.LogWarning("ffx selftest: quit took over 15 s; exiting"); Environment.Exit(code); })
-                { IsBackground = true, Name = "ffx selftest exit" }.Start();
+            // Lane B236: SelfTestExit.Quit stops any movie (bounded at MovieView.QuitBound, 3.35 s) and Unity's
+            // teardown stops the native game (bounded at 2 s). Should the main-thread quit path still stall for 15 s,
+            // this background thread cannot call MovieView/Application.Quit (main-thread-only and the main thread is
+            // wedged), so it sets Environment.ExitCode and calls Environment.Exit(code), which passes code directly to
+            // the OS exit(2) status without re-entering Application.wantsToQuit.
+            new Thread(() =>
+            {
+                Thread.Sleep(15000);
+                Environment.ExitCode = code;
+                Debug.LogWarning($"ffx selftest: quit took over 15 s; exiting with code {code}");
+                Environment.Exit(code);
+            }) { IsBackground = true, Name = "ffx selftest exit" }.Start();
 #endif
         }
 

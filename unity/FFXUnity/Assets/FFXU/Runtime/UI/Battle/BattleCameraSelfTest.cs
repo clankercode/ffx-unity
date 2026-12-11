@@ -989,7 +989,7 @@ namespace FFXU.Runtime.UI.Battle
             DropDevices();
             _phase = Phase.Done;
             Debug.Log($"ffx selftest: {(ok ? "PASS" : "FAIL")} (selftest-battle-cameras: {why})");
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }

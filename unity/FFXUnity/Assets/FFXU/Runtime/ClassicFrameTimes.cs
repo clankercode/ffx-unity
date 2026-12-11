@@ -52,9 +52,9 @@ namespace FFXU.Runtime
                         Directory.CreateDirectory(Path.GetDirectoryName(path));
                         File.WriteAllText(path, result + System.Environment.NewLine);
                     }
-                    catch (System.Exception e) { Debug.LogError(e.Message); Application.Quit(1); return; }
+                    catch (System.Exception e) { Debug.LogError(e.Message); SelfTestExit.Quit(1); return; }
                 }
-                Application.Quit();
+                SelfTestExit.Quit();
             }
         }
 

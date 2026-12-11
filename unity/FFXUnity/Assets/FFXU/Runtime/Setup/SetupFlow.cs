@@ -842,7 +842,7 @@ namespace FFXU.Runtime.Setup
             if (_finished) return;
             _finished = true;
             Debug.Log("FFXU SELFTEST first-run " + (pass ? "PASS" : "FAIL"));
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private void OnDestroy()

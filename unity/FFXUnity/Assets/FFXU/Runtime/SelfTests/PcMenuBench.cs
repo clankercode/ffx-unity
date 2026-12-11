@@ -536,7 +536,7 @@ namespace FFXU.Runtime
             Debug.Log($"ffx pc-menu bench: {(pass ? "PASS" : "FAIL")} ({why})");
             // lane B123: the line every self-check ends with, which tools/release.sh's checks read
             Debug.Log($"ffx selftest: {(pass ? "PASS" : "FAIL")} (pc-menu-bench: {why})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

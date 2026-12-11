@@ -41,7 +41,7 @@ namespace FFXU.Runtime.DebugTools
             if (_finished) return;
             _finished = true;
             Say((pass ? "PASS (" : "FAIL (") + reason + ")");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private IEnumerator Run()

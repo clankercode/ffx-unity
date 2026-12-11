@@ -347,7 +347,7 @@ namespace FFXU.Runtime.Looks.Underwater
             var host = GameHost.Instance;
             if (_held && host?.Game != null) host.Game.ScanInput(Up, false);
             Debug.Log($"ffx selftest underwater: {(pass ? "PASS" : "FAIL")} ({note}; {_taken} picture(s){_costLine})");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
     }
 }

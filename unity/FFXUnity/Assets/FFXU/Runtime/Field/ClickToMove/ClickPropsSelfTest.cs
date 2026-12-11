@@ -375,7 +375,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             Debug.Log(ok ? $"ffx click-props PASS: {message}" : $"ffx click-props FAIL: {message}");
             if (!ok) Debug.LogError($"ffx click-props FAIL: {message}");
 #if !UNITY_EDITOR
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
 #endif
         }
     }

@@ -396,7 +396,7 @@ namespace FFXU.Runtime.SelfTests
             while (System.Threading.Volatile.Read(ref _clipPending) > 0 && Time.realtimeSinceStartupAsDouble < deadline)
                 yield return null;
             yield return new WaitForSecondsRealtime(0.5f);
-            Application.Quit(ok ? 0 : 1);
+            SelfTestExit.Quit(ok ? 0 : 1);
         }
     }
 }
