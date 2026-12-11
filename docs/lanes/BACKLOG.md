@@ -836,6 +836,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   hall); (i) the self-test's x2/x4 accuracy windows vary run to run (x4 0.58-0.76); (j) rerun the hall's Third and
   First table on the landed build, with a First "before".
   Post-land: compile ok, EditMode `Cloth|Camera|BoxHold|HdSleeves` 208/206/0/2, POSTLAND OK.
+  (g) + (j) → **lane B242 `cloth-list`** (glm-5.4; brief `docs/lanes/briefs/B242-cloth-list.md`).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
