@@ -296,7 +296,7 @@ else
         nice -n 15 "\$@" &
         pid=\$!
         printf "%s %s %s\n" "\$pid" "\${DISPLAY:-}" "\${XAUTHORITY:-}" > "\$run/window.pid"
-        trap "kill -TERM \$pid 2>/dev/null || true" TERM INT
+        trap "kill -TERM \$pid 2>/dev/null || true; wait \$pid 2>/dev/null || true" TERM INT
         wait "\$pid"
     ' _ "\$run" "\$PWD/player/FFXUnity.x86_64" $gpu_flags $win_size_flags \
         -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?

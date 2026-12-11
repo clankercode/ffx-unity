@@ -76,7 +76,8 @@ x11.XCloseDisplay.argtypes = [Display]
 
 def verify_exe(pid, expected_exe):
     try:
-        raw = open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            raw = f.read().split(b"\0")
     except OSError as exc:
         sys.exit(f"x11-grab: pid {pid} is not running ({exc})")
     if not raw or os.fsdecode(raw[0]) != expected_exe:
@@ -93,7 +94,7 @@ def win_pid(dpy, win, net_pid):
         ctypes.byref(nitems), ctypes.byref(left), ctypes.byref(prop),
     )
     val = None
-    if nitems.value == 1 and prop:
+    if fmt.value == 32 and nitems.value == 1 and prop:
         val = ctypes.cast(prop, ctypes.POINTER(ctypes.c_ulong)).contents.value
     if prop:
         x11.XFree(prop)
@@ -126,6 +127,8 @@ def main():
         sys.exit(f"x11-grab: cannot open display {display}")
     try:
         net_pid = x11.XInternAtom(dpy, b"_NET_WM_PID", 1)
+        if not net_pid:
+            sys.exit(f"x11-grab: _NET_WM_PID atom not present on {display}")
         root = x11.XDefaultRootWindow(dpy)
         wins = []
         find_windows(dpy, root, net_pid, pid, wins)
