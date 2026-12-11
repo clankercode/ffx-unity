@@ -722,7 +722,7 @@ namespace FFXU.Runtime.Effects
                     entry.Reentry = true;
                     _fallback[k] = entry;
                 }
-                if (item.Renderer == null || !ClothFallback.PoseNow(st))
+                if (item.Renderer == null)
                 {
                     // the skin is unusable this frame: the surface draws skinned (weight 0)
                     Array.Clear(_texels, 2 * entry.At, 2 * st.Topo.Count);
@@ -734,6 +734,37 @@ namespace FFXU.Runtime.Effects
                 ClothFallbackJob.BatchStart.Add(cut || st.LastFrame < frame - 1 || !st.Running || !st.HasSkinPrev);
                 ClothFallbackJob.BatchFresh.Add(entry.Reentry);
                 _batchAt.Add(k);
+            }
+            // lane B241: one read of each renderer's bones for all of them (ClothFallback.PoseShared), then the surfaces
+            // left without a usable skin this frame draw skinned and leave the batch
+            ClothFallback.PoseShared(batch);
+            int kept = 0;
+            for (int b = 0; b < batch.Count; b++)
+            {
+                var st = batch[b];
+                if (ClothFallback.HasScale(st))
+                {
+                    if (kept != b)
+                    {
+                        batch[kept] = st;
+                        ClothFallbackJob.BatchDt[kept] = ClothFallbackJob.BatchDt[b];
+                        ClothFallbackJob.BatchStart[kept] = ClothFallbackJob.BatchStart[b];
+                        ClothFallbackJob.BatchFresh[kept] = ClothFallbackJob.BatchFresh[b];
+                        _batchAt[kept] = _batchAt[b];
+                    }
+                    kept++;
+                    continue;
+                }
+                var entry = _fallback[_batchAt[b]];
+                Array.Clear(_texels, 2 * entry.At, 2 * st.Topo!.Count);
+                st.Running = false;
+            }
+            int dropped = batch.Count - kept;
+            if (dropped > 0)
+            {
+                batch.RemoveRange(kept, dropped); ClothFallbackJob.BatchDt.RemoveRange(kept, dropped);
+                ClothFallbackJob.BatchStart.RemoveRange(kept, dropped); ClothFallbackJob.BatchFresh.RemoveRange(kept, dropped);
+                _batchAt.RemoveRange(kept, dropped);
             }
             FallbackPoseMs = MsSince(posed);
             long job = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -778,7 +809,8 @@ namespace FFXU.Runtime.Effects
                         $"hasGame {st.HasGame} gameAge {_update - st.GameUpdate} pinMove {st.PinMove:F2} limit " +
                         $"{ClothFallback.PinJumpBind(dt):F1}; {ClothFallback.WorstEdge(st)}");
                 }
-                ClothFallback.Write(st, _texels, at);
+                // lane B241: the job wrote the texels; one copy into the atlas (no per-slot work on the main thread)
+                ClothFallbackJob.CopyTexels(b, _texels, at);
                 if (entry.Ci >= 0 && entry.Cur != null && DeviationAfter.Count < 400000)
                 {
                     var t = st.Topo;
