@@ -4,6 +4,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -21,8 +22,20 @@ namespace FFXU.Runtime
     /// </summary>
     internal sealed class FrameWorkerPool : IDisposable
     {
+        private readonly struct WorkItem
+        {
+            internal readonly Action Run;
+            internal readonly Action Cancel;
+
+            internal WorkItem(Action run, Action cancel)
+            {
+                Run = run;
+                Cancel = cancel;
+            }
+        }
+
         private readonly object _gate = new();
-        private readonly Queue<Action> _queue = new();
+        private readonly Queue<WorkItem> _queue = new();
         private readonly Thread[] _threads;
         private bool _started;
         private bool _disposed;
@@ -50,12 +63,37 @@ namespace FFXU.Runtime
             if (cancel.IsCancellationRequested) return Task.FromCanceled<T>(cancel);
 
             var tcs = new TaskCompletionSource<T>();
+            // 0 = queued, 1 = running, 2 = canceled before start.
+            // Only unstarted queued items cancel out-of-band; once running, completion waits for work() to finish
+            // (matching Task.Run so callers like FoliageRuntime.DisposeStaged never free buffers while a worker reads them).
+            int state = 0;
             CancellationTokenRegistration reg = default;
             if (cancel.CanBeCanceled)
-                reg = cancel.Register(() => tcs.TrySetCanceled(cancel));
-
-            if (!Enqueue(() =>
             {
+                reg = cancel.Register(() =>
+                {
+                    if (Interlocked.CompareExchange(ref state, 2, 0) == 0)
+                        tcs.TrySetCanceled(cancel);
+                });
+            }
+
+            if (Volatile.Read(ref state) != 0)
+                return tcs.Task;
+
+            void CancelQueued()
+            {
+                if (Interlocked.CompareExchange(ref state, 2, 0) == 0)
+                {
+                    reg.Dispose();
+                    tcs.TrySetCanceled(cancel);
+                }
+            }
+
+            void Execute()
+            {
+                if (Interlocked.CompareExchange(ref state, 1, 0) != 0)
+                    return;
+                reg.Dispose();
                 try
                 {
                     if (cancel.IsCancellationRequested) { tcs.TrySetCanceled(cancel); return; }
@@ -64,21 +102,20 @@ namespace FFXU.Runtime
                 }
                 catch (OperationCanceledException oce)
                 {
-                    tcs.TrySetCanceled(oce.CancellationToken.CanBeCanceled ? oce.CancellationToken : cancel);
+                    if (cancel.IsCancellationRequested && oce.CancellationToken == cancel)
+                        tcs.TrySetCanceled(cancel);
+                    else
+                        tcs.TrySetException(oce);
                 }
                 catch (Exception ex)
                 {
                     tcs.TrySetException(ex);
                 }
-                finally
-                {
-                    reg.Dispose();
-                }
-            }))
-            {
-                reg.Dispose();
-                tcs.TrySetCanceled(cancel);
             }
+
+            if (!Enqueue(new WorkItem(Execute, CancelQueued)))
+                CancelQueued();
+
             return tcs.Task;
         }
 
@@ -88,7 +125,7 @@ namespace FFXU.Runtime
             return Run(() => { work(); return true; }, cancel);
         }
 
-        private bool Enqueue(Action item)
+        private bool Enqueue(WorkItem item)
         {
             lock (_gate)
             {
@@ -108,33 +145,46 @@ namespace FFXU.Runtime
         {
             while (true)
             {
-                Action item;
+                WorkItem item;
                 lock (_gate)
                 {
                     while (_queue.Count == 0 && !_disposed)
                         Monitor.Wait(_gate);
-                    if (_disposed && _queue.Count == 0) return;
+                    if (_disposed) return;
                     item = _queue.Dequeue();
                 }
-                item();
+                item.Run();
             }
         }
 
         public void Dispose()
         {
             bool started;
+            List<WorkItem>? pending = null;
             lock (_gate)
             {
                 if (_disposed) return;
                 _disposed = true;
                 started = _started;
+                if (_queue.Count > 0)
+                {
+                    pending = new List<WorkItem>(_queue);
+                    _queue.Clear();
+                }
                 Monitor.PulseAll(_gate);
             }
+            if (pending != null)
+            {
+                for (int i = 0; i < pending.Count; i++)
+                    pending[i].Cancel();
+            }
             if (!started) return;
+            long deadline = Stopwatch.GetTimestamp() + (long)(2.0 * Stopwatch.Frequency);
             for (int i = 0; i < _threads.Length; i++)
             {
-                if (_threads[i].IsAlive && !ReferenceEquals(_threads[i], Thread.CurrentThread))
-                    _threads[i].Join(2000);
+                if (!_threads[i].IsAlive || ReferenceEquals(_threads[i], Thread.CurrentThread)) continue;
+                int remainMs = (int)Math.Max(0, (deadline - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency);
+                _threads[i].Join(remainMs);
             }
         }
     }
@@ -149,6 +199,11 @@ namespace FFXU.Runtime
         internal static int DefaultWorkerCount(int processorCount) => Math.Clamp(processorCount / 2, 2, 4);
 
         private static readonly FrameWorkerPool Pool = new(DefaultWorkerCount(Environment.ProcessorCount));
+
+        static FrameWorkers()
+        {
+            AppDomain.CurrentDomain.DomainUnload += (_, _) => Pool.Dispose();
+        }
 
         internal static Task<T> Run<T>(Func<T> work, CancellationToken cancel = default) => Pool.Run(work, cancel);
         internal static Task Run(Action work, CancellationToken cancel = default) => Pool.Run(work, cancel);

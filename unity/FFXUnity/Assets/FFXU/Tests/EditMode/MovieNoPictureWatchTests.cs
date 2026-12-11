@@ -1203,6 +1203,92 @@ namespace FFXU.Tests.EditMode
             preCancelled.Cancel();
             var cancelled = pool.Run(() => 99, preCancelled.Token);
             Assert.That(cancelled.IsCanceled, Is.True);
+
+            // An unrelated OperationCanceledException (not matching this task's token) faults the task, matching Task.Run.
+            using var other = new CancellationTokenSource();
+            other.Cancel();
+            var unrelatedOce = pool.Run<int>(() => { other.Token.ThrowIfCancellationRequested(); return 0; });
+            var oceEx = Assert.Throws<AggregateException>(() => unrelatedOce.Wait(2000));
+            Assert.That(oceEx!.InnerException, Is.TypeOf<OperationCanceledException>());
+            Assert.That(unrelatedOce.IsFaulted, Is.True);
+        }
+
+        [Test]
+        public void FrameWorkersDoNotCompleteRunningTaskOnCancelAndCancelQueuedTasksPromptly()
+        {
+            // Single worker so we can deterministically hold one task running while another waits in the queue.
+            using var pool = new FrameWorkerPool(1, "test frame worker");
+            using var entered = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            using var runningCts = new CancellationTokenSource();
+            using var queuedCts = new CancellationTokenSource();
+
+            var running = pool.Run(() =>
+            {
+                entered.Set();
+                release.Wait(2000);
+                runningCts.Token.ThrowIfCancellationRequested();
+                return 7;
+            }, runningCts.Token);
+
+            Assert.That(entered.Wait(2000), Is.True, "first task must start running");
+
+            bool queuedRan = false;
+            var queued = pool.Run(() => { queuedRan = true; return 11; }, queuedCts.Token);
+
+            // Canceling the queued task completes it immediately without running its delegate.
+            queuedCts.Cancel();
+            Assert.That(queued.IsCanceled, Is.True, "queued task must cancel promptly");
+
+            // Canceling the already-running task must NOT mark it completed while its delegate is still executing
+            // (callers such as FoliageRuntime.DisposeStaged rely on IsCompleted meaning the worker has exited).
+            runningCts.Cancel();
+            Assert.That(running.IsCompleted, Is.False, "running task must stay incomplete until its delegate exits");
+
+            release.Set();
+            try { running.Wait(2000); } catch (AggregateException) { }
+            Assert.That(running.IsCanceled, Is.True, "running task transitions to Canceled once it throws OCE for its token");
+            Assert.That(queuedRan, Is.False, "canceled queued delegate must never run");
+
+            // A running task that does not throw on cancellation finishes with its result, matching Task.Run.
+            entered.Reset();
+            release.Reset();
+            using var ignoreCts = new CancellationTokenSource();
+            var nonCooperative = pool.Run(() =>
+            {
+                entered.Set();
+                release.Wait(2000);
+                return 123;
+            }, ignoreCts.Token);
+            Assert.That(entered.Wait(2000), Is.True);
+            ignoreCts.Cancel();
+            Assert.That(nonCooperative.IsCompleted, Is.False);
+            release.Set();
+            Assert.That(nonCooperative.Wait(2000), Is.True);
+            Assert.That(nonCooperative.IsCompletedSuccessfully, Is.True);
+            Assert.That(nonCooperative.Result, Is.EqualTo(123));
+        }
+
+        [Test]
+        public void FrameWorkerPoolDisposeCancelsUnstartedQueuedItems()
+        {
+            var pool = new FrameWorkerPool(1, "test frame worker");
+            using var entered = new ManualResetEventSlim(false);
+            using var release = new ManualResetEventSlim(false);
+            var blocker = pool.Run(() => { entered.Set(); release.Wait(2000); return 3; });
+            Assert.That(entered.Wait(2000), Is.True);
+
+            bool pendingRan = false;
+            var pending = pool.Run(() => { pendingRan = true; return 4; });
+
+            var disposeTask = Task.Run(() => pool.Dispose());
+            // Pending item is canceled as soon as Dispose drains the queue (before blocker exits).
+            Assert.That(SpinWait.SpinUntil(() => pending.IsCanceled, 2000), Is.True, "Dispose must cancel unstarted queued items");
+            release.Set();
+            Assert.That(disposeTask.Wait(2000), Is.True, "Dispose must join active worker cleanly");
+            Assert.That(blocker.IsCompletedSuccessfully, Is.True);
+            Assert.That(pendingRan, Is.False, "canceled queued item must not run");
+            Assert.That(pool.Run(() => 5).IsCanceled, Is.True, "submitting after Dispose returns a canceled task");
         }
     }
 }
