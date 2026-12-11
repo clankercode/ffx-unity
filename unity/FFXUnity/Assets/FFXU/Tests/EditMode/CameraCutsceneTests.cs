@@ -755,6 +755,11 @@ namespace FFXU.Tests
             // nobody failed yet
             Assert.That(CameraCutsceneSelfTest.TalkGivesUp(0, 1), Is.False);
             Assert.That(CameraCutsceneSelfTest.TalkGivesUp(0, 0), Is.False);
+            // the give-up stands while the game is in the event part of the room it was given up in; in another part of
+            // the event, or another room, the walks start over
+            Assert.That(CameraCutsceneSelfTest.GivenUpStands("guad06 gu/guad0600", "guad06 gu/guad0600"), Is.True);
+            Assert.That(CameraCutsceneSelfTest.GivenUpStands("guad06 gu/guad0600", "guad06 gu/guad0601"), Is.False);
+            Assert.That(CameraCutsceneSelfTest.GivenUpStands("guad06 gu/guad0600", "guad07 gu/guad0600"), Is.False);
         }
 
         [Test]

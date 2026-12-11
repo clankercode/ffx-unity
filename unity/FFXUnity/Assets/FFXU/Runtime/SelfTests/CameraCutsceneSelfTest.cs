@@ -112,9 +112,13 @@ namespace FFXU.Runtime
         /// <summary>talk-all (lane B240's review): walks in a row that did not arrive, nobody talked to between them, since
         /// the last arrival, round or room. Past <see cref="TalkGivesUp"/> talk-all gives the room up.</summary>
         private int _talkFailedInARow;
-        /// <summary>talk-all (lane B240's review): <see cref="TalkGivesUp"/> gave this room up. Talk-all's later calls in it
-        /// return at once, so the failing walks are not started over; another room clears it.</summary>
+        /// <summary>talk-all (lane B240's review): <see cref="TalkGivesUp"/> gave this room up. Talk-all's later calls in
+        /// it return at once, so the failing walks are not started over, while the game is in the event part
+        /// <see cref="_talkGivenUpIn"/> names; another part, or another room, starts the room over.</summary>
         private bool _talkGivenUp;
+        /// <summary>talk-all: the room and the game's event part (<see cref="TalkPlace"/>) in which the room was given
+        /// up.</summary>
+        private string _talkGivenUpIn = "";
         /// <summary>talk-all: the round (1 or 2; 3: done), how many the round walked to, whether the room's people were ever
         /// walked to, the room <see cref="_talked"/> is for, and since when the player has held the control without a break
         /// (-1: not now).</summary>
@@ -534,13 +538,23 @@ namespace FFXU.Runtime
         /// Whether talk-all gives the room up (lane B240's review): <paramref name="failedInARow"/> walks in a row did not
         /// arrive and nobody was talked to between them, more than one for each person not talked to
         /// (<paramref name="unTalked"/>) and <see cref="FailedWalksEach"/> more. So each of them is walked to once before it.
-        /// After that the choice is the last
-        /// resort of <see cref="NextTalkTarget"/>: the character itself, walked to again from where its last walk ended, or
-        /// two characters whose walks failed, walked to in turn. Each of those walks ends as the one before did, several a
-        /// second when the walker refuses a talk at once, and left alone they would go on until the run's time was up. A
-        /// check that walks stops when it is stuck (RULES); the room's people who were never reached are in the log.
+        /// After that the choice is the last resort of <see cref="NextTalkTarget"/>: the character itself, walked to again
+        /// from where its last walk ended, or two characters whose walks failed, walked to in turn. Each of those walks ends
+        /// as the one before did, several a second when the walker refuses a talk at once, and left alone they would go on
+        /// until the run's time was up. A check that walks stops when it is stuck (RULES); the room's people who were never
+        /// reached are in the log. The give-up stands while the game is in the same event part of the room
+        /// (<see cref="GivenUpStands"/>): in another part, or another room, the walks start over.
         /// </summary>
         internal static bool TalkGivesUp(int failedInARow, int unTalked) => failedInARow > unTalked + FailedWalksEach;
+
+        /// <summary>The room and the game's event part that talk-all is in: where a room given up (<see cref="TalkGivesUp"/>)
+        /// was given up, and what must change for the room to be started over (<see cref="GivenUpStands"/>).</summary>
+        internal static string TalkPlace(GameHost host, string level) => level + " " + host.View.Current?.World.Event;
+
+        /// <summary>Whether a room that talk-all gave up (<see cref="TalkGivesUp"/>) stays given up: while the game is in
+        /// the event part it was given up in. In another part of the event in the same room the people may stand elsewhere
+        /// or the game keep the leader off other ground, so there the walks are tried again from the first round.</summary>
+        internal static bool GivenUpStands(string givenUpIn, string place) => givenUpIn == place;
 
         /// <summary>Whether a stick walk's arrival is the walk's arrival by itself (lane B240's review): the stick walk
         /// brought the leader into the character's talk range (<paramref name="stickInRange"/>) and the walker could not
@@ -867,14 +881,28 @@ namespace FFXU.Runtime
                 _stonesTried.Clear();
                 _talkFailedInARow = 0;
                 _talkGivenUp = false;
+                _talkGivenUpIn = "";
                 _talkRound = 1;
                 _talkedInRound = 0;
                 _talkedEver = false;
             }
             while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < deadline)
             {
-                // gave this room up (TalkGivesUp): no walk is started in it again
-                if (_talkGivenUp) yield break;
+                // gave this room up (TalkGivesUp): no walk is started in it again while the game is in the event part it
+                // was given up in. Another part of the event in the same room may stand the people elsewhere: start over
+                if (_talkGivenUp)
+                {
+                    string place = TalkPlace(host, level);
+                    if (GivenUpStands(_talkGivenUpIn, place)) yield break;
+                    Log($"ffx camera-cutscene: talk-all: the game came from {_talkGivenUpIn} to {place} after the room was given up: starting over");
+                    _talkGivenUp = false;
+                    _talkFailedInARow = 0;
+                    _talkRound = 1;
+                    _talked.Clear();
+                    _talkedInRound = 0;
+                    _talkFailedFrom.Clear();
+                    _stonesTried.Clear();
+                }
                 var ctrl = ClickToMoveController.Instance;
                 if (ctrl != null) ctrl.WarmUpNow();
                 Vector3 me = Leader(host);
@@ -1048,6 +1076,7 @@ namespace FFXU.Runtime
                     {
                         string unreached = NeverReached(host, ctrl);
                         _talkGivenUp = true;
+                        _talkGivenUpIn = TalkPlace(host, level);
                         _talkRound = 3;
                         Log($"ffx camera-cutscene: talk-all: {_talkFailedInARow} walks in a row did not arrive in {level} ({UnTalked(host, ctrl)} not talked to): giving up{(unreached.Length > 0 ? "; never reached: " + unreached : "")}");
                         yield break;
