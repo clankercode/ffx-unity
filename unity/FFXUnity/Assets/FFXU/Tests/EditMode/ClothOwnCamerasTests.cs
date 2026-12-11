@@ -573,6 +573,68 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AHeldFrameKeepsItsClothWithAPinThatMoved()
+        {
+            // review B241: the frame between two half-rate steps drew its free slots straight ahead of their state, at the
+            // last step's velocity. A pin that moved since (under the warp's limit: a fast arm or leg) was not in that
+            // velocity, and the edges from it to its cloth drew up to 9x their length (kino07, the orbit): the step's
+            // constraints hold over the places a held frame draws now
+            float dt = 1f / 60f, move = ClothFallback.PinJumpBind(dt) * 0.8f;   // most of a frame's limit: not a warp
+            var (st, bone, slot, _) = ToAHeldFrame();
+            Vector3 was = st.X[slot];
+            float rest = 0f;
+            for (int e = 0; e < st.Topo!.EdgeA.Length; e++)
+                if (st.Topo.EdgeA[e] != slot && st.Topo.EdgeB[e] != slot) continue;
+                else rest = Mathf.Max(rest, st.Topo.EdgeLen[e] * st.Scale);
+            Assert.That(move, Is.GreaterThan(4f * rest), "a move that would stretch the slot's longest edge over 4x, drawn as it was");
+
+            bone.position += new Vector3(move, 0f, 0f);
+            var (drawn, r, kind, _) = Frame(st, dt, true);
+            Assert.AreEqual(ClothFallback.StepKind.FarHold, kind, "the frame between two steps");
+            Assert.AreEqual(0, r.Status & ClothFallbackJob.Started, "under the limit: the half rate goes on");
+            Assert.That(r.PinMove * st.Scale, Is.EqualTo(move).Within(1e-3f), "the pin's move is measured there");
+            Assert.That(drawn[slot].x - was.x, Is.GreaterThan(move * 0.5f), $"the cloth drew with its pin ({drawn[slot].x - was.x:F1} of {move:F1})");
+            Assert.That(r.MaxStretch, Is.LessThan(2f), $"no edge drawn over 2x (the most stretched {r.MaxStretch:F2}x)");
+            Assert.AreEqual(was, st.X[slot], "and the surface's state is not moved: the next step starts from where it was");
+
+            // the half-rate step after it goes on from that state, at its pins: begun again by nothing
+            var (next, r2, kind2, _) = Frame(st, dt, true);
+            Assert.AreEqual(ClothFallback.StepKind.FarStep, kind2);
+            Assert.AreEqual(0, r2.Status & ClothFallbackJob.Started, "the step after a held frame begins nothing");
+            Assert.That(r2.MaxStretch, Is.LessThan(2f), $"nor does it draw an edge over 2x ({r2.MaxStretch:F2}x)");
+            Assert.That((next[slot] - drawn[slot]).magnitude, Is.LessThan(move * 0.5f), "no jump from what the held frame drew");
+        }
+
+        [Test]
+        public void AHeldFrameDrawsItsClothAFrameAheadAtItsVelocity()
+        {
+            // lane B241: between two half-rate steps nothing steps, so the cloth is drawn where its state will be a frame
+            // on, at that state's velocity: cloth that moves on its own (a sleeve after its arm stops) moves every frame,
+            // not every other one. As far as its pins' constraints leave it, which is as far as a step's (the twin here)
+            float dt = 1f / 60f;
+            var (st, _, slot, _) = ToAHeldFrame();
+            var (frame, _) = Rider();
+            var twin = On(RowsOnBones(3, 3, 2), frame);          // the same surface, to take a step over the same frame
+            ClothFallback.StepKind kind = ClothFallback.StepKind.Full;
+            for (int f = 0; f < 16 && kind != ClothFallback.StepKind.FarStep; f++) kind = Frame(twin, dt, true).Kind;
+            Assert.AreEqual(ClothFallback.StepKind.FarStep, kind, "the twin is where the first is");
+            Vector3 was = st.X[slot], twinWas = twin.X[slot];
+            Assert.That((twinWas - was).magnitude, Is.LessThan(1e-3f), "in the same state");
+            var swing = new Vector3(6f, 0f, 0f);                // world units a second: the free slots' own move, sideways
+            for (int i = 0; i < st.Topo!.Count; i++) if (!st.Topo.Pinned[i]) { st.V[i] = swing; twin.V[i] = swing; }
+            var (drawn, r, heldKind, _) = Frame(st, dt, true);
+            var (stepped, r2, stepKind, _) = Frame(twin, dt, false);
+            Assert.AreEqual(ClothFallback.StepKind.FarHold, heldKind, "the frame between two steps");
+            Assert.AreEqual(ClothFallback.StepKind.LeaveFar, stepKind, "the twin steps over the same frame");
+            Assert.AreEqual(0, (r.Status | r2.Status) & ClothFallbackJob.Started, "the pins stood still: nothing begins again");
+            Assert.That(r.PinMove, Is.EqualTo(0f), "what moves here is the cloth's own velocity");
+            float held = drawn[slot].x - was.x, step = stepped[slot].x - twinWas.x;
+            Assert.That(step, Is.GreaterThan(0.01f), $"a step carries the cloth on by its velocity ({step:F3})");
+            Assert.That(held, Is.GreaterThan(step * 0.5f), $"the held frame carries it on too ({held:F3} against {step:F3})");
+            Assert.That(held, Is.LessThan(step * 2f + 0.01f), $"and no further than a step ({held:F3} against {step:F3})");
+        }
+
+        [Test]
         public void AStepInFlightIsCompletedBeforeItsBuffersAreFreed()
         {
             // review B241: the buffers are freed on quit, before a domain reload and when the caches are cleared. A step
