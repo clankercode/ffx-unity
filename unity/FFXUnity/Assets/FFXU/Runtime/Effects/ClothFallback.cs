@@ -640,6 +640,8 @@ namespace FFXU.Runtime.Effects
             public Vector3[] Skin = Array.Empty<Vector3>(), SkinPrev = Array.Empty<Vector3>();
             public Matrix4x4[] SkinM = Array.Empty<Matrix4x4>();
             public int[] SkinBones = Array.Empty<int>();
+            /// <summary>Lane B241: the bones of the renderer as read this frame, shared with its other cloth surfaces (null: none, as a rigid surface or a state built without <see cref="Prepare"/>).</summary>
+            public BoneFrame? Frame;
             public Vector3[] CapA = Array.Empty<Vector3>(), CapB = Array.Empty<Vector3>();
             public float[] CapR = Array.Empty<float>();
             public int CapCount;
@@ -834,6 +836,7 @@ namespace FFXU.Runtime.Effects
                 st.Rigid = renderer.transform;
             }
             st.Capsules = st.Bones != null ? BodyOf(mesh, renderer, modelCloth) : Array.Empty<Capsule>();
+            st.Frame = SharedFrame(st, renderer, modelCloth);
             Allocate(st);
             st.Broken = false;
             return st;
@@ -954,15 +957,92 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// The Burst step's half of <see cref="SkinNow"/>: the skin matrices, scale and capsules of this frame, without
-        /// skinning the slots (the job does). False when the surface has no usable skin.
+        /// Lane B241: the bones of one renderer as drawn this frame, shared by every cloth surface the renderer drives.
+        /// The first surface to ask for a bone reads it (<c>localToWorldMatrix</c> × its bind pose) into <see cref="M"/>;
+        /// the others take the matrix. <see cref="CapA"/>/<see cref="CapB"/> are the capsules' ends likewise (all the
+        /// renderer's cloth surfaces fit the same capsules). A stamp per entry says which pose pass filled it.
+        /// </summary>
+        internal sealed class BoneFrame
+        {
+            public Transform[] Bones = Array.Empty<Transform>();
+            public Matrix4x4[] Bindposes = Array.Empty<Matrix4x4>();
+            public Matrix4x4[] M = Array.Empty<Matrix4x4>();
+            public Vector3[] CapA = Array.Empty<Vector3>(), CapB = Array.Empty<Vector3>();
+            public int[] Stamp = Array.Empty<int>(), CapStamp = Array.Empty<int>();
+        }
+
+        /// <summary>Number of the last pose pass (<see cref="Pose"/>): a frame entry filled in another pass is stale.</summary>
+        private static int _poseSerial;
+        /// <summary>For the checks: skin matrices read from a bone since the last reset (a shared read counts once).</summary>
+        internal static int BoneReads;
+
+        /// <summary>
+        /// The frame the surfaces of <paramref name="renderer"/> share: another binding's, when it has one; else a new one
+        /// sized for this surface's bones and capsules. Null for a rigid surface.
+        /// </summary>
+        private static BoneFrame? SharedFrame(State st, Renderer renderer, List<ClothView.Binding> modelCloth)
+        {
+            if (st.Bones == null || st.Bindposes == null) return null;
+            BoneFrame? frame = null;
+            foreach (var other in modelCloth)
+                if (other.Fallback is { Frame: { } f } && other.Renderer == renderer) { frame = f; break; }
+            if (frame == null) frame = new BoneFrame { Bones = st.Bones, Bindposes = st.Bindposes };
+            int bones = frame.Bones.Length, caps = Math.Max(frame.CapStamp.Length, st.Capsules.Length);
+            if (frame.M.Length < bones) { Array.Resize(ref frame.M, bones); Array.Resize(ref frame.Stamp, bones); }
+            if (frame.CapStamp.Length < caps)
+            {
+                Array.Resize(ref frame.CapA, caps); Array.Resize(ref frame.CapB, caps); Array.Resize(ref frame.CapStamp, caps);
+            }
+            return frame;
+        }
+
+        /// <summary>
+        /// The Burst step's half of <see cref="SkinNow"/> for one surface: the skin matrices, scale and capsules of this
+        /// frame, without skinning the slots (the job does). False when the surface has no usable skin.
         /// </summary>
         internal static bool PoseNow(State st)
+        {
+            Pose(st, ++_poseSerial);
+            return HasScale(st);
+        }
+
+        /// <summary>
+        /// Lane B241: <see cref="PoseNow"/> for every surface of <paramref name="batch"/> with one read of each renderer's
+        /// bones (<see cref="BoneFrame"/>): in one pass a bone is read for the first surface that uses it and shared with
+        /// the rest. A surface without a usable scale is left for the caller to skip (<see cref="HasScale"/>).
+        /// </summary>
+        internal static void PoseShared(List<State> batch)
+        {
+            int serial = ++_poseSerial;
+            for (int k = 0; k < batch.Count; k++) Pose(batch[k], serial);
+        }
+
+        /// <summary>True when <see cref="Pose"/> found a usable scale for the surface (it can be stepped).</summary>
+        internal static bool HasScale(State st) => st.Scale > 1e-6f && float.IsFinite(st.Scale);
+
+        private static void Pose(State st, int serial)
         {
             var t = st.Topo!;
             if (st.Bones != null && st.Bindposes != null)
             {
-                SkinMatrices(st);
+                var frame = st.Frame;
+                if (frame != null)
+                {
+                    // the shared read: a bone this pass has not read yet is read here, for every surface of the renderer
+                    foreach (int b in st.SkinBones)
+                    {
+                        if ((uint)b >= (uint)frame.Bones.Length) continue;
+                        if (frame.Stamp[b] != serial)
+                        {
+                            var bone = frame.Bones[b];
+                            frame.M[b] = bone != null ? bone.localToWorldMatrix * frame.Bindposes[b] : Matrix4x4.identity;
+                            frame.Stamp[b] = serial;
+                            BoneReads++;
+                        }
+                        st.SkinM[b] = frame.M[b];
+                    }
+                }
+                else SkinMatrices(st);
                 float scale = 0f;
                 int k = 0;
                 for (int i = 0; i < t.Count && k < 4; i++)
@@ -975,7 +1055,35 @@ namespace FFXU.Runtime.Effects
                     k++;
                 }
                 st.Scale = k > 0 ? scale / k : 1f;
-                SkinCapsules(st);
+                // the capsules' ends: once a renderer a pass, as the bones
+                var caps = st.Capsules;
+                st.CapCount = 0;
+                for (int c = 0; c < caps.Length; c++)
+                {
+                    if (st.CapsuleRadius[c] <= 0f) continue;
+                    Vector3 a, b;
+                    if (frame != null && c < frame.CapStamp.Length)
+                    {
+                        if (frame.CapStamp[c] != serial)
+                        {
+                            var m = frame.M[caps[c].Bone];
+                            frame.CapA[c] = m.MultiplyPoint3x4(caps[c].A);
+                            frame.CapB[c] = m.MultiplyPoint3x4(caps[c].B);
+                            frame.CapStamp[c] = serial;
+                        }
+                        a = frame.CapA[c]; b = frame.CapB[c];
+                    }
+                    else
+                    {
+                        var m = st.SkinM[caps[c].Bone];
+                        a = m.MultiplyPoint3x4(caps[c].A);
+                        b = m.MultiplyPoint3x4(caps[c].B);
+                    }
+                    st.CapA[st.CapCount] = a;
+                    st.CapB[st.CapCount] = b;
+                    st.CapR[st.CapCount] = st.CapsuleRadius[c] * st.Scale;
+                    st.CapCount++;
+                }
             }
             else if (st.Rigid != null)
             {
@@ -985,8 +1093,11 @@ namespace FFXU.Runtime.Effects
                 st.Scale = new Vector3(m.m00, m.m10, m.m20).magnitude;
                 st.CapCount = 0;
             }
-            else return false;
-            return st.Scale > 1e-6f && float.IsFinite(st.Scale);
+            else
+            {
+                st.Scale = 0f;
+                st.CapCount = 0;
+            }
         }
 
         private static void SkinMatrices(State st)
@@ -996,20 +1107,7 @@ namespace FFXU.Runtime.Effects
                 if ((uint)b >= (uint)st.Bones!.Length) continue;
                 var bone = st.Bones[b];
                 st.SkinM[b] = bone != null ? bone.localToWorldMatrix * st.Bindposes![b] : Matrix4x4.identity;
-            }
-        }
-
-        private static void SkinCapsules(State st)
-        {
-            st.CapCount = 0;
-            for (int c = 0; c < st.Capsules.Length; c++)
-            {
-                if (st.CapsuleRadius[c] <= 0f) continue;
-                var m = st.SkinM[st.Capsules[c].Bone];
-                st.CapA[st.CapCount] = m.MultiplyPoint3x4(st.Capsules[c].A);
-                st.CapB[st.CapCount] = m.MultiplyPoint3x4(st.Capsules[c].B);
-                st.CapR[st.CapCount] = st.CapsuleRadius[c] * st.Scale;
-                st.CapCount++;
+                BoneReads++;
             }
         }
 
@@ -1343,7 +1441,11 @@ namespace FFXU.Runtime.Effects
             return true;
         }
 
-        /// <summary>Writes the surface's slots into the atlas at <paramref name="at"/>: free slots at their place (weight 1), pins skinned (0).</summary>
+        /// <summary>
+        /// Writes the surface's slots into the atlas at <paramref name="at"/>: free slots at their place (weight 1), pins
+        /// skinned (0). The managed twin of the step job's texel write (<see cref="ClothFallbackJob"/> does it in Burst
+        /// for the game, lane B241; an EditMode test keeps the two equal); a slot with no mesh vertex draws skinned.
+        /// </summary>
         internal static void Write(State st, Vector4[] texels, int at)
         {
             var t = st.Topo!;

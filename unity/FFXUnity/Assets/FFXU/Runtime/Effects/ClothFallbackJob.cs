@@ -55,6 +55,8 @@ namespace FFXU.Runtime.Effects
         private static NativeArray<int> _anchor, _edgeA, _edgeB;
         private static NativeArray<float> _tether, _edgeLen, _capR;
         private static NativeArray<float4x4> _matrices;
+        /// <summary>Lane B241: the atlas texels of the batch's surfaces, written by the job (2 per slot, as the atlas).</summary>
+        private static NativeArray<Vector4> _texels;
         private static bool _hooked;
         // the topologies packed last time, in order: their constants are not copied again while the list holds
         private static readonly List<ClothFallback.Topology> _packed = new();
@@ -115,6 +117,7 @@ namespace FFXU.Runtime.Effects
             Ensure(ref _gameCur, slots);
             Ensure(ref _capA, Math.Max(1, caps)); Ensure(ref _capB, Math.Max(1, caps)); Ensure(ref _capR, Math.Max(1, caps));
             Ensure(ref _matrices, Math.Max(1, mats));
+            Ensure(ref _texels, 2 * slots);
 
             bool same = !grown && _packed.Count == n;
             for (int k = 0; same && k < n; k++) same = ReferenceEquals(_packed[k], Batch[k].Topo);
@@ -178,6 +181,7 @@ namespace FFXU.Runtime.Effects
                 Tasks = _tasks, Results = _results, Rest = _rest, Weights = _weights, Flags = _flags, Anchor = _anchor,
                 TetherLen = _tether, EdgeA = _edgeA, EdgeB = _edgeB, EdgeLen = _edgeLen, CapA = _capA, CapB = _capB, CapR = _capR,
                 Matrices = _matrices, GameCur = _gameCur, X = _x, V = _v, P = _p, Skin = _skin, SkinPrev = _skinPrev,
+                Texels = _texels,
             };
             LastScheduled = TakeScheduled();
             if (LastScheduled) job.Schedule(n, 1).Complete();
@@ -197,6 +201,26 @@ namespace FFXU.Runtime.Effects
                 NativeArray<Vector3>.Copy(v, task.Slot, st.V, 0, task.Count);
             }
             PackMs = MsSince(t0); StepMs = MsSince(t1); BackMs = MsSince(t2);
+        }
+
+        /// <summary>
+        /// Lane B241: copies the texels the job wrote for surface <paramref name="b"/> of the last <see cref="Run"/> into
+        /// the managed atlas at <paramref name="at"/> (one copy; the main thread writes no texel itself). Nothing for a
+        /// surface whose skin was bad (the caller clears its slots).
+        /// </summary>
+        internal static void CopyTexels(int b, Vector4[] texels, int at)
+        {
+            var t = _tasks[b];
+            NativeArray<Vector4>.Copy(_texels, 2 * t.Slot, texels, 2 * at, 2 * t.Count);
+        }
+
+        /// <summary>For the checks: the texels the last <see cref="Run"/> wrote for surface <paramref name="b"/>.</summary>
+        internal static Vector4[] TexelsOf(int b)
+        {
+            var t = _tasks[b];
+            var r = new Vector4[2 * t.Count];
+            NativeArray<Vector4>.Copy(_texels, 2 * t.Slot, r, 0, r.Length);
+            return r;
         }
 
         private static bool Ensure<T>(ref NativeArray<T> a, int needed) where T : struct
@@ -226,6 +250,7 @@ namespace FFXU.Runtime.Effects
             Free(ref _tasks); Free(ref _results); Free(ref _rest); Free(ref _x); Free(ref _v); Free(ref _p); Free(ref _skin);
             Free(ref _skinPrev); Free(ref _gameCur); Free(ref _capA); Free(ref _capB); Free(ref _weights); Free(ref _flags); Free(ref _anchor);
             Free(ref _edgeA); Free(ref _edgeB); Free(ref _tether); Free(ref _edgeLen); Free(ref _capR); Free(ref _matrices);
+            Free(ref _texels);
         }
 
         private static void Free<T>(ref NativeArray<T> a) where T : struct { if (a.IsCreated) a.Dispose(); a = default; }
@@ -244,6 +269,8 @@ namespace FFXU.Runtime.Effects
             [ReadOnly] public NativeArray<float4> GameCur;
             [NativeDisableParallelForRestriction] public NativeArray<Result> Results;
             [NativeDisableParallelForRestriction] public NativeArray<float3> X, V, P, Skin, SkinPrev;
+            /// <summary>Lane B241: the surface's atlas texels (its own slots only): both texels of each slot.</summary>
+            [NativeDisableParallelForRestriction] public NativeArray<Vector4> Texels;
 
             private static float3 Mul(float4x4 m, float3 p) => m.c0.xyz * p.x + m.c1.xyz * p.y + m.c2.xyz * p.z + m.c3.xyz;
             private static bool Fin(float3 p) => math.all(math.isfinite(p));
@@ -333,6 +360,17 @@ namespace FFXU.Runtime.Effects
                 r.MaxStretch = stretch;
                 r.MaxSpeed = t.Scale > 0 ? speed / t.Scale : speed;
                 Results[k] = r;
+                // ---- the atlas texels (ClothFallback.Write's): a free slot at its place (weight 1), a pin skinned (0);
+                // a slot with no mesh vertex, or a non-finite one, draws skinned from the origin ----
+                var texels = Texels.Reinterpret<float4>();
+                for (int i = 0; i < n; i++)
+                {
+                    byte f = Flags[o + i];
+                    float4 v = (f & 1) == 0 ? float4.zero : (f & 2) != 0 ? new float4(Skin[o + i], 0f) : new float4(X[o + i], 1f);
+                    if (!Fin4(v)) v = float4.zero;
+                    texels[2 * (o + i)] = v;
+                    texels[2 * (o + i) + 1] = v;
+                }
             }
 
             /// <summary>Lane B208: Burst-compiled equivalent of managed <c>ClothFallback.Start</c> (4 or 36 settle steps).</summary>
