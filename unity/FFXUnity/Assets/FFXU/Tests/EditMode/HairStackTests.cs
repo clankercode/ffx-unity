@@ -83,6 +83,8 @@ namespace FFXU.Tests.EditMode
             public int[] Lower = Array.Empty<int>();
             public int[] Fringe = Array.Empty<int>();
             public int[] Spike = Array.Empty<int>();
+            public int[] CapLeft = Array.Empty<int>();
+            public int[] CapRight = Array.Empty<int>();
 
             public void Dispose()
             {
@@ -96,7 +98,7 @@ namespace FFXU.Tests.EditMode
         /// A skull lattice, a cap card rooted on the crown and hanging down the back of the head, a nape strand rooted
         /// on the skin below it (HD Yuna's cards 15 and 20), and a fringe over the face. Bind space: -y is up.
         /// </summary>
-        private static StackMesh Build(bool withCap, float? napeY, bool withSpike = false)
+        private static StackMesh Build(bool withCap, float? napeY, bool withSpike = false, bool splitCap = false)
         {
             var sm = new StackMesh();
             var verts = new List<Vector3>();
@@ -155,7 +157,19 @@ namespace FFXU.Tests.EditMode
                 return all;
             }
 
-            if (withCap)
+            if (withCap && splitCap)
+            {
+                ScalpPatch(c => CapAt(0, c), 3);
+                // the same cap cut down its middle column, as a UV seam or a card drawn from both sides splits a real
+                // one: two mesh vertices at every place of that column
+                sm.CapLeft = Card((r, c) => CapAt(r, c), 4, 2, out _);
+                sm.CapRight = Card((r, c) => CapAt(r, c + 1), 4, 2, out _);
+                sm.Cap = new int[sm.CapLeft.Length + sm.CapRight.Length];
+                sm.CapLeft.CopyTo(sm.Cap, 0);
+                sm.CapRight.CopyTo(sm.Cap, sm.CapLeft.Length);
+                sm.CapRoots = new[] { sm.CapLeft[0], sm.CapLeft[1], sm.CapRight[0], sm.CapRight[1] };
+            }
+            else if (withCap)
             {
                 ScalpPatch(c => CapAt(0, c), 3);
                 sm.Cap = Card(CapAt, 4, 3, out sm.CapRoots);
@@ -402,6 +416,31 @@ namespace FFXU.Tests.EditMode
             Assert.That(field.W.Length, Is.EqualTo(plain.W.Length));
             for (int v = 0; v < field.W.Length; v++)
                 Assert.That(field.W[v], Is.EqualTo(plain.W[v]).Within(1e-6f), $"vertex {v}: an upright card beside a hanging one changes nothing");
+        }
+
+        [Test]
+        public void ASplitVertexSCopiesGetOneWeight()
+        {
+            // Lane B227 review: a real hair card is split in its mesh (UV seams, a card drawn from both sides), so one
+            // place on it has several mesh vertices. The analysis welds them and the field is computed and written per
+            // welded vertex (ApplyField ends with w2v[...]): the copies get one weight, or a seam would open where the
+            // cards sway. The cap is cut down its middle column and lies over the nape strand.
+            PartyHairMeshPrep.FieldForced = PartyHairMeshPrep.FieldDefaultRadius;
+            using var whole = Build(withCap: true, napeY: -15.40f);
+            using var split = Build(withCap: true, napeY: -15.40f, splitCap: true);
+            PartyHairMeshPrep.FieldForced = 0f;
+            Assert.That(split.Strands.Count, Is.EqualTo(whole.Strands.Count), "the two halves weld into one card: none is added");
+            Assert.That(ComponentOf(split.Strands, split.Cap).FieldVertices, Is.GreaterThan(0), "the field acts on the split cap");
+            for (int r = 0; r < 4; r++)
+            {
+                int left = split.CapLeft[r * 2 + 1], right = split.CapRight[r * 2];
+                Assert.That(split.Prepared.vertices[left], Is.EqualTo(split.Prepared.vertices[right]), $"row {r}: two mesh vertices at one place");
+                Assert.That(split.W[left], Is.EqualTo(split.W[right]).Within(1e-6f), $"row {r}: the copies of a split vertex get one weight");
+                Assert.That(split.W[left], Is.EqualTo(whole.W[whole.Cap[r * 3 + 1]]).Within(1e-6f), $"row {r}: the split cap swings like the whole one");
+            }
+            Assert.That(Max(split.W, split.Cap), Is.EqualTo(Max(whole.W, whole.Cap)).Within(1e-6f), "the same free end");
+            TestContext.WriteLine($"split cap over the nape strand: seam weights {split.W[split.CapLeft[3]]:F3}, {split.W[split.CapLeft[5]]:F3}, " +
+                $"{split.W[split.CapLeft[7]]:F3} on both sides of the cut; free end {Max(split.W, split.Cap):F3}");
         }
 
         /// <summary>
