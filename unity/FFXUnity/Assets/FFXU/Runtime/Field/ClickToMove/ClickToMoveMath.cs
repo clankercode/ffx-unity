@@ -57,6 +57,10 @@ namespace FFXU.Runtime.Field.ClickToMove
         public const double StuckSeconds = 1.1;
         /// <summary>Horizontal movement (units) that resets the stuck timer.</summary>
         public const float ProgressDistance = 1.5f;
+        /// <summary>How far beside a standing actor (<see cref="DeflectAroundObstacle"/>) a walk starts to step aside
+        /// around him. The game keeps the leader out of a circle about a standing character (8.5 units about Auron in
+        /// the Great Hall, lane B240), so a corner of a path nearer to one than this is never reached.</summary>
+        public const float AvoidRadius = 9.5f;
 
         /// <summary>
         /// Evaluates cancel conditions in priority order; returns <see cref="WalkCancelReason.None"/> when the walk may continue.
@@ -148,7 +152,7 @@ namespace FFXU.Runtime.Field.ClickToMove
         /// standing actor at horizontal offset <paramref name="toObstacle"/> so the player steps around NPCs
         /// standing on the open walk mesh instead of stalling against their collision cylinder.
         /// </summary>
-        public static Vector2 DeflectAroundObstacle(Vector2 dir, float distToGoal, Vector2 toObstacle, float avoidRadius = 9.5f)
+        public static Vector2 DeflectAroundObstacle(Vector2 dir, float distToGoal, Vector2 toObstacle, float avoidRadius = AvoidRadius)
         {
             if (dir.sqrMagnitude < 1e-6f || avoidRadius <= 0f) return dir;
             float proj = Vector2.Dot(toObstacle, dir);
