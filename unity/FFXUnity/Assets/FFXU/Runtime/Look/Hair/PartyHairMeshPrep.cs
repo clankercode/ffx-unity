@@ -1,4 +1,4 @@
-// FFXU (lanes B185 hair, B198 hair-roots): load-time per-vertex 4-chain hair weight preparation (UV4/UV5) for party models.
+// FFXU (lanes B185 hair, B198 hair-roots, B227 hair-sway-seam): load-time per-vertex 4-chain hair weight preparation (UV4/UV5) for party models.
 // Pure deterministic per-strand scalp-root geodesic analysis; cached per mesh in ClassicLibrary; zero runtime vertex cost.
 #nullable enable
 using System;
@@ -55,6 +55,13 @@ namespace FFXU.Runtime.Looks.Hair
         public readonly bool IsFront;
         public readonly int SharedOpaqueCount;
         public readonly float MaxGeoDistance;
+        /// <summary>Lane B227, the field: how many of the card's free vertices took it, and by how much they moved on average.</summary>
+        public readonly int FieldVertices;
+        public readonly float FieldShift;
+        /// <summary>Lane B227: every mesh vertex of the card's welded component, roots included (which card a vertex is on).</summary>
+        public readonly int[] Vertices;
+        /// <summary>Lane B227: the surface normal of each of <see cref="Vertices"/> in the bind pose (what lies on what).</summary>
+        public readonly Vector3[] Normals;
 
         public HairStrandComponent(
             int submesh,
@@ -63,7 +70,11 @@ namespace FFXU.Runtime.Looks.Hair
             bool isUpright,
             bool isFront,
             int sharedOpaqueCount,
-            float maxGeoDistance)
+            float maxGeoDistance,
+            int fieldVertices = 0,
+            float fieldShift = 0f,
+            int[]? vertices = null,
+            Vector3[]? normals = null)
         {
             Submesh = submesh;
             RootVertices = rootVertices;
@@ -72,6 +83,10 @@ namespace FFXU.Runtime.Looks.Hair
             IsFront = isFront;
             SharedOpaqueCount = sharedOpaqueCount;
             MaxGeoDistance = maxGeoDistance;
+            FieldVertices = fieldVertices;
+            FieldShift = fieldShift;
+            Vertices = vertices ?? Array.Empty<int>();
+            Normals = normals ?? Array.Empty<Vector3>();
         }
     }
 
@@ -81,6 +96,32 @@ namespace FFXU.Runtime.Looks.Hair
         private const float OpaqueGridCell = 0.25f;
         private const float ExactScalpEps = 0.025f;
         private const float RefStrandGeoLen = 0.75f;
+
+        /// <summary>
+        /// Lane B227, the field: one amplitude for a position. A card's weights were its own (its geodesic distance from its
+        /// own roots over its own length), so two cards at one spot swung by different amounts and the freer one slid over
+        /// the other and bared the dark strip between them (HD Yuna from behind: a dark wedge mid-back with sway on, gone
+        /// with sway off). A hanging card's free vertex that has another hanging card within reach now swings no more than
+        /// the least local average of the weights around it in the bind pose (roots count as 0): a card may not swing more
+        /// than what lies under or beside it, place by place, so cards that overlap or share an edge move together. Every
+        /// vertex votes inversely to the kernel mass around it, so a dense card does not outweigh a sparse one. The hold
+        /// rises smoothly from 5 % of the votes coming from other cards to 35 % of them, so hair that lies alone keeps its
+        /// own weights exactly; nothing ever swings more than before. Roots are never touched and upright cards (the
+        /// fringe) are not in the field (B198). The radius is in bind units, 0 turns the field off; a dev build takes it
+        /// from <c>--hair-field=R</c>. The radius is the trade: 0.10 closes HD Yuna's seam in the close-up (0.05 leaves it
+        /// open and 0.07 leaves a speck in the first frame), and the smaller the radius, the less hair is held to a stiffer
+        /// neighbour. The cards' mean instead of their least was tried three ways (plain, only beyond B198's root band, with
+        /// the band held whole) and left that seam open: a free end lies over a rooted top end there, which stays at 0, so
+        /// only the card over it can give way. Counting only the cards that lie on a vertex (parallel to it, or in front of
+        /// or behind it along a normal) was tried too: at 0.10 it moved the sway kept by one point, so every card within
+        /// reach counts.
+        /// </summary>
+        internal const float FieldDefaultRadius = 0.10f;
+        private const float FieldOtherMin = 0.05f, FieldOtherFull = 0.35f;
+        private static readonly float FieldDev = BuildFlavor.IsDev ? GameSettings.Float("hair-field", FieldDefaultRadius) : FieldDefaultRadius;
+        /// <summary>Tests force a radius (0: off); otherwise the dev flag or the default.</summary>
+        internal static float? FieldForced;
+        internal static float FieldRadius => FieldForced ?? FieldDev;
 
         /// <summary>
         /// Clones <paramref name="source"/> (unless <paramref name="mutateInPlace"/> is true) and writes smooth
@@ -376,6 +417,7 @@ namespace FFXU.Runtime.Looks.Hair
             bool hasOpaque = opaqueCount > 0;
 
             var vertexPinned = new bool[vCount];
+            var hairCards = new List<HairCard>(result.Capacity);
             var heapDist = new List<float>(128);
             var heapNode = new List<int>(128);
 
@@ -475,6 +517,32 @@ namespace FFXU.Runtime.Looks.Hair
                     AddEdge(adj, b, c);
                     AddEdge(adj, c, a);
                 }
+
+                // Lane B227: each welded vertex's surface normal, for the field's test of what lies on what. Faces count
+                // with their area, each turned to the side of the first face met at the vertex, so a card drawn double-sided
+                // (the same triangles wound the other way) does not cancel itself out.
+                var wNormal = new Vector3[wCount];
+                var firstFace = new Vector3[wCount];
+                void AddNormal(int u, Vector3 dir, float area)
+                {
+                    if (firstFace[u].sqrMagnitude < 0.5f) firstFace[u] = dir;
+                    wNormal[u] += Vector3.Dot(dir, firstFace[u]) >= 0f ? dir * area : -dir * area;
+                }
+                for (int ti = 0; ti < tris.Length; ti += 3)
+                {
+                    if (!v2w.TryGetValue(tris[ti], out int a)
+                        || !v2w.TryGetValue(tris[ti + 1], out int b)
+                        || !v2w.TryGetValue(tris[ti + 2], out int c))
+                        continue;
+                    Vector3 face = Vector3.Cross(wPos[b] - wPos[a], wPos[c] - wPos[a]);
+                    float area = face.magnitude;
+                    if (area < 1e-10f) continue;
+                    Vector3 dir = face / area;
+                    AddNormal(a, dir, area);
+                    AddNormal(b, dir, area);
+                    AddNormal(c, dir, area);
+                }
+                for (int i = 0; i < wCount; i++) wNormal[i] = wNormal[i].sqrMagnitude > 1e-12f ? wNormal[i].normalized : firstFace[i];
 
                 var seen = new bool[wCount];
                 var q = new Queue<int>(64);
@@ -696,18 +764,194 @@ namespace FFXU.Runtime.Looks.Hair
                         }
                     }
 
+                    // Lane B227, the field: the card as the pass after this loop reads it; its component is built
+                    // after that pass.
+                    var card = new HairCard(
+                        comp, roots, subOfVertex[w2v[comp[0]][0]], rootOrig.ToArray(), tipOrig.ToArray(), isUpright,
+                        (sumZ / n) < headPosBind.z - 0.15f, sharedIdx.Count, maxGeo);
+                    hairCards.Add(card);
+                }
+
+                // Lane B227, the field: one amplitude for a position.
+                ApplyField(hairCards, wPos, wNormal, w2v, vertexPinned, vertexCantilever);
+                for (int i = 0; i < hairCards.Count; i++)
+                {
+                    var c = hairCards[i];
+                    var cardVertices = new List<int>(c.Comp.Count * 2);
+                    var cardNormals = new List<Vector3>(c.Comp.Count * 2);
+                    for (int k = 0; k < c.Comp.Count; k++)
+                        foreach (int vi in w2v[c.Comp[k]])
+                        {
+                            cardVertices.Add(vi); cardNormals.Add(wNormal[c.Comp[k]]);
+                        }
                     result.Add(new HairStrandComponent(
-                        subOfVertex[w2v[comp[0]][0]],
-                        rootOrig.ToArray(),
-                        tipOrig.ToArray(),
-                        isUpright,
-                        (sumZ / n) < headPosBind.z - 0.15f,
-                        sharedIdx.Count,
-                        maxGeo));
+                        c.Submesh, c.RootOrig, c.TipOrig, c.Upright, c.Front, c.Shared, c.MaxGeo,
+                        c.FieldCount, c.FieldShift, cardVertices.ToArray(), cardNormals.ToArray()));
                 }
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Lane B227: one welded hair card as <see cref="ApplyField"/> reads it, carrying what its
+        /// <see cref="HairStrandComponent"/> is built from.
+        /// </summary>
+        private sealed class HairCard
+        {
+            public readonly List<int> Comp;
+            public readonly HashSet<int> Roots;
+            public readonly int Submesh;
+            public readonly int[] RootOrig;
+            public readonly int[] TipOrig;
+            public readonly bool Upright;
+            public readonly bool Front;
+            public readonly int Shared;
+            public readonly float MaxGeo;
+            /// <summary>Lane B227, the field: the card's free vertices that took it, and the mean of their shifts.</summary>
+            public int FieldCount;
+            public float FieldShift;
+            public HairCard(
+                List<int> comp,
+                HashSet<int> roots,
+                int submesh,
+                int[] rootOrig,
+                int[] tipOrig,
+                bool upright,
+                bool front,
+                int shared,
+                float maxGeo)
+            {
+                Comp = comp;
+                Roots = roots;
+                Submesh = submesh;
+                RootOrig = rootOrig;
+                TipOrig = tipOrig;
+                Upright = upright;
+                Front = front;
+                Shared = shared;
+                MaxGeo = maxGeo;
+            }
+        }
+
+        /// <summary>
+        /// Lane B227, the field (see <see cref="FieldDefaultRadius"/>). <paramref name="cards"/> are the welded hair cards
+        /// with <paramref name="wPos"/> their bind positions, <paramref name="wNormal"/> their surface normals and
+        /// <paramref name="w2v"/> the mesh vertices behind each; <paramref name="cant"/> holds each vertex's own weight and
+        /// takes the field. For every free vertex of a hanging card other hanging card within reach of it gets a
+        /// local average of its weights (roots 0), every vertex voting inversely to the kernel mass around it; the least of
+        /// these averages is what may swing there. The vertex comes down from its own weight to it as the votes from those
+        /// cards rise from <see cref="FieldOtherMin"/> to <see cref="FieldOtherFull"/> of all votes; it never goes up. Roots
+        /// are never touched. Returns the number of vertices changed.
+        /// </summary>
+        private static int ApplyField(
+            IReadOnlyList<HairCard> cards,
+            List<Vector3> wPos,
+            Vector3[] wNormal,
+            List<List<int>> w2v,
+            bool[] pinned,
+            float[] cant)
+        {
+            float sigma = FieldRadius;
+            if (sigma <= 1e-4f || cards.Count < 2) return 0;
+            float reach = 2.5f * sigma, reach2 = reach * reach, cell = 1.25f * sigma, inv = 1f / (2f * sigma * sigma);
+            int n = wPos.Count;
+            var cardOf = new int[n];
+            for (int i = 0; i < n; i++) cardOf[i] = -1;
+            var member = new List<int>(n); var own = new List<float>(n);
+            var grid = new Dictionary<long, List<int>>(n / 4 + 8);
+            for (int ci = 0; ci < cards.Count; ci++)
+            {
+                if (cards[ci].Upright) continue;
+                for (int k = 0; k < cards[ci].Comp.Count; k++)
+                {
+                    int u = cards[ci].Comp[k];
+                    cardOf[u] = ci;
+                    int first = w2v[u][0];
+                    member.Add(u);
+                    own.Add(pinned[first] ? 0f : Mathf.Clamp01(cant[first]));
+                    long key = CellKey(wPos[u], cell);
+                    if (!grid.TryGetValue(key, out var inCell)) grid.Add(key, inCell = new List<int>(8));
+                    inCell.Add(member.Count - 1);
+                }
+            }
+            int count = member.Count;
+            var mass = new float[count];       // the kernel mass around a vertex: its vote is g / mass, so a dense card does not outweigh a sparse one
+            var sumK = new float[count]; var sumOther = new float[count]; var low = new float[count];
+            var cardK = new float[cards.Count]; var cardW = new float[cards.Count]; var touched = new List<int>(16);
+            var near = new List<int>(512);
+            void BuildNear(Vector3 c0)
+            {
+                near.Clear();
+                int cx = Mathf.FloorToInt(c0.x / cell), cy = Mathf.FloorToInt(c0.y / cell), cz = Mathf.FloorToInt(c0.z / cell);
+                for (int dx = -2; dx <= 2; dx++)
+                for (int dy = -2; dy <= 2; dy++)
+                for (int dz = -2; dz <= 2; dz++)
+                    if (grid.TryGetValue(PackCellKey(cx + dx, cy + dy, cz + dz), out var around)) near.AddRange(around);
+            }
+            foreach (var kv in grid)
+            {
+                BuildNear(wPos[member[kv.Value[0]]]);
+                foreach (int i in kv.Value)
+                {
+                    Vector3 p = wPos[member[i]];
+                    for (int j = 0; j < near.Count; j++)
+                    {
+                        float d2 = (p - wPos[member[near[j]]]).sqrMagnitude;
+                        if (d2 <= reach2) mass[near[j]] += Mathf.Exp(-d2 * inv);
+                    }
+                }
+            }
+            foreach (var kv in grid)
+            {
+                BuildNear(wPos[member[kv.Value[0]]]);
+                foreach (int i in kv.Value)
+                {
+                    Vector3 p = wPos[member[i]]; int u = member[i], card = cardOf[u];
+                    float k = 0f, otherK = 0f, least = float.PositiveInfinity;
+                    touched.Clear();
+                    for (int j = 0; j < near.Count; j++)
+                    {
+                        int m = near[j], v = member[m];
+                        Vector3 offset = p - wPos[v];
+                        float d2 = offset.sqrMagnitude;
+                        if (d2 > reach2) continue;
+                        int c = cardOf[v];
+                        float g = Mathf.Exp(-d2 * inv) / Mathf.Max(mass[m], 1e-12f);
+                        if (cardK[c] == 0f) touched.Add(c);
+                        cardK[c] += g; cardW[c] += g * own[m];
+                    }
+                    foreach (int c in touched)
+                    {
+                        float average = cardW[c] / cardK[c];
+                        if (average < least) least = average;
+                        k += cardK[c];
+                        if (c != card) otherK += cardK[c];
+                        cardK[c] = 0f; cardW[c] = 0f;
+                    }
+                    sumK[i] = k; sumOther[i] = otherK;
+                    low[i] = k > 1e-12f ? least : own[i];
+                }
+            }
+            int changed = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (sumK[i] <= 1e-12f) continue;
+                float b = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((sumOther[i] / sumK[i] - FieldOtherMin) / (FieldOtherFull - FieldOtherMin)));
+                if (b <= 1e-4f) continue;
+                var card = cards[cardOf[member[i]]];
+                foreach (int vi in w2v[member[i]])
+                {
+                    if (pinned[vi] || cant[vi] <= 0f) continue;
+                    float before = cant[vi];
+                    float after = before + b * Mathf.Min(0f, low[i] - before);
+                    if (Mathf.Abs(after - before) <= 1e-5f) continue;
+                    cant[vi] = after;
+                    changed++;
+                    card.FieldCount++; card.FieldShift += before - after;
+                }
+            }
+            return changed;
         }
 
         /// <summary>
