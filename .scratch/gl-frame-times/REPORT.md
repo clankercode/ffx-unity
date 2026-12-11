@@ -19,7 +19,7 @@ ready 32f83b7de
 - **No Unity GPU timer works on Linux OpenGLCore** (evidence in `.scratch/gl-frame-times/logs/probe-gl.log` vs `probe-vk.log`, with both `enableFrameTimingStats: 1` and `enableOpenGLProfilerGPURecorders: 1` active):
   - `FrameTimingManager.GetLatestTimings(4, buf)` returns 4 valid timings with real `cpu` (`6.24–6.25 ms`), `main` (`2.01–2.34 ms`), `render` (`0.49–0.62 ms`), and `wait` (`3.90–4.23 ms`), and **`gpuFrameTime = 0.0000`** on every frame (matches Unity 6's platform support table: Linux OpenGL GPU frame time is unsupported).
   - All 69 `ProfilerRecorderHandle`s (53 render/GPU/frame/camera/gfx recorders opened with both `Default` and `ProfilerRecorderOptions.GpuRecorder`) plus 6 legacy `UnityEngine.Profiling.Recorder` markers (`GPU Frame Time`, `Camera.Render`, `RenderLoop.Draw`, `Gfx.PresentFrame`, `Main Camera`, `RenderPipelineManager.DoRenderLoop_Internal`) yielded **0 nonzero GPU time counters** on OpenGLCore (`GPU Frame Time` `last=0`, `FrameTime.GPU` `last=0`, every `GpuRecorder` `count=0`, every legacy `gpuElapsedNanoseconds=0`). In the same probe build on Vulkan, `GPU Frame Time` returned `1.3156 ms`, `FrameTime.GPU` (`GpuRecorder`) returned `1.3388 ms`, and `FrameTimingManager` returned `1.3388 ms`.
-- **Decision:** Kept `enableFrameTimingStats: 0` in `ProjectSettings.asset` (turning it on gives zero GPU samples on OpenGLCore and adds `+0.017 ms` main-thread work on Vulkan for no gain). Added `FrameTimeSnapshot.GpuUnavailableLabel(GraphicsDeviceType)` so bug reports (`report.md`, `snapshot.txt`, `BugReports.Costs.Line()`) and `BenchTest` logs explain why GPU time is missing (`unavailable (Unity provides no GPU timer on OpenGLCore)`) instead of bare `unavailable`, `-1.00`, or fake `0.000`. Note: neither `FpsHud` (`-`) nor `FpsOverlay` (`F9`) reads GPU time (both plot `Time.unscaledDeltaTime` only).
+- **Decision:** Kept `enableFrameTimingStats: 0` in `ProjectSettings.asset` (turning it on gives zero GPU samples on OpenGLCore and adds `+0.017 ms` main-thread work on Vulkan for no gain). Added `FrameTimeSnapshot.GpuUnavailableLabel(GraphicsDeviceType)` so bug reports (`report.md`, `snapshot.txt`, `BugReports.Costs.Line()`) and `BenchTest` logs explain why GPU time is missing (`unavailable (Unity provides no GPU timer on Linux OpenGLCore)`) instead of bare `unavailable`, `-1.00`, or fake `0.000`. Note: neither `FpsHud` (`-`) nor `FpsOverlay` (`F9`) reads GPU time (both plot `Time.unscaledDeltaTime` only).
 
 ## 2. The 3440×1440 hall run (`guad06`, Q-68, ×1, Remastered, x-left windowed)
 
@@ -55,13 +55,13 @@ ready 32f83b7de
 
 - `tools/unity.sh check`: `FFXU compile ok` (`.scratch/gl-frame-times/logs/check-final.log`).
 - `tools/unity.sh test EditMode "Bench|BugReport|FrameTime|Camera"`: **157/157 passed**, 0 failed, 0 skipped (`.scratch/gl-frame-times/logs/editmode-final.log`).
-- Live OpenGL verification (`--api glcore`): `--selftest-bug-report` PASS (`- GPU: unavailable (Unity provides no GPU timer on OpenGLCore)` in `report.md`, `GraphicsApi: OpenGLCore` / `Gpu: unavailable (Unity provides no GPU timer on OpenGLCore)` in `snapshot.txt`); `--bench=besaid` PASS (`gpu unavailable (Unity provides no GPU timer on OpenGLCore)`).
+- Live OpenGL verification (`--api glcore`): `--selftest-bug-report` PASS (`- GPU: unavailable (Unity provides no GPU timer on Linux OpenGLCore)` in `report.md`, `GraphicsApi: OpenGLCore` / `Gpu: unavailable (Unity provides no GPU timer on Linux OpenGLCore)` in `snapshot.txt`); `--bench=besaid` PASS (`gpu unavailable (Unity provides no GPU timer on Linux OpenGLCore)`).
 - `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/gl-frame-times tools/xleft.sh sweep 7 15 27`: **3/3 PASS**, 3 exact map/update matches (`7: 9.263`, `15: 6.891`, `27: 6.681`, median `6.891`, worst `9.263` within `12/255`).
 - `python3 -I tools/check-privacy.py`: `privacy: clean`.
 
 ## Owner check
 
-- Start the player with `-force-glcore`, press **Insert**, and file a bug report: verify `report.md` under `## Frame times` reads `- GPU: unavailable (Unity provides no GPU timer on OpenGLCore)` and `snapshot.txt` has `GraphicsApi: OpenGLCore` and the same GPU note (while Vulkan still shows GPU ms).
+- Start the player with `-force-glcore`, press **Insert**, and file a bug report: verify `report.md` under `## Frame times` reads `- GPU: unavailable (Unity provides no GPU timer on Linux OpenGLCore)` and `snapshot.txt` has `GraphicsApi: OpenGLCore` and the same GPU note (while Vulkan still shows GPU ms).
 - Optionally, on your 3440×1440 desktop, play the Great Hall (`guad06`) from Q-68 at ×1 through the proposal scene and Seymour FMV in Third, First, and Free camera (x-left windowed clamped to 1861×1024; all three stayed within 1 ms of Game at p95 and `PRO_us.webm` played at 29.97 fps).
 
 ## Cleanup & `.scratch/gl-frame-times/`

@@ -251,7 +251,7 @@ namespace FFXU.Runtime
                     : "render thread unavailable",
                 GpuFrames > 0
                     ? string.Format(CultureInfo.InvariantCulture, "GPU mean {0:F3}, p95 {1:F3}, p99 {2:F3}, longest {3:F2} ms", GpuMean, GpuP95, GpuP99, GpuLongest)
-                    : "GPU " + FrameTimeSnapshot.GpuUnavailableLabel(GraphicsApi),
+                    : "GPU " + FrameTimeSnapshot.GpuUnavailableLabel(GraphicsApi, FrameTimeSnapshot.OnLinux),
                 Wall,
                 Held < BoxHold.LeastMs ? "" : string.Format(CultureInfo.InvariantCulture,
                     " (the profiler's {0:F2} ms: the box's hold of up to {1:F2} ms taken out of {2} frame{3}{4})",
