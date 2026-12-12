@@ -1612,13 +1612,12 @@ namespace FFXU.Runtime
             using var recFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
             using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
-            bool counted = false;
             bool hasDraws = false, hasBatches = false, hasSetPass = false, hasTris = false;
             ProfilerRecorder recDraws = default, recBatches = default, recSetPass = default, recTris = default;
             if (_probes)
             {
                 // lane B240: what a camera draws, from Unity's own counters. They are Unity's profiling statistics of a
-                // A release player keeps three of the four and the Editor the same three; Total Batches Count is
+                // frame. A release player keeps three of the four and the Editor the same three; Total Batches Count is
                 // kept nowhere, so lane B240's and-of-four read them all as none (lane B244; said once a run by SayCounters)
                 recDraws = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
                 recBatches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Total Batches Count");
@@ -1626,7 +1625,6 @@ namespace FFXU.Runtime
                 recTris = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
                 // each where it exists (lane B244): the Editor keeps three of the four, a release player none
                 hasDraws = recDraws.Valid; hasBatches = recBatches.Valid; hasSetPass = recSetPass.Valid; hasTris = recTris.Valid;
-                counted = hasDraws || hasBatches || hasSetPass || hasTris;
                 SayCounters(hasDraws, hasBatches, hasSetPass, hasTris);
             }
             var work = new List<double>(512);

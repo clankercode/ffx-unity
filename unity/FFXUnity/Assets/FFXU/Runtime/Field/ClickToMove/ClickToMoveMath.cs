@@ -66,6 +66,11 @@ namespace FFXU.Runtime.Field.ClickToMove
         /// and 2 units net). Three times <see cref="StuckSeconds"/>: turning round at the start of a walk, or stepping aside
         /// round a character, closes on the waypoint all the same and is not circling.</summary>
         public const double CirclingSeconds = StuckSeconds * 3;
+
+        /// <summary>How much closer to its waypoint than it has ever been a leader must come to be still on its way there
+        /// (<see cref="WalkProgress.Settled"/>, the review of lane B244): a small step, where <see cref="ProgressDistance"/>
+        /// is the stuck rule's own.</summary>
+        public const float CloserDistance = 0.1f;
         /// <summary>How far beside a standing actor (<see cref="DeflectAroundObstacle"/>) a walk starts to step aside
         /// around him, and the circle a corner can be kept from the leader by (<see cref="CornerKeptAway"/>, lane B244): the
         /// game keeps the leader out of a circle about a standing character (8.5 units about Auron in the Great Hall), so a
@@ -82,6 +87,9 @@ namespace FFXU.Runtime.Field.ClickToMove
         /// that goes on moving without closing is stuck after <see cref="ClickToMoveMath.CirclingSeconds"/>: long enough to
         /// turn round at a walk's start and to step aside round a character, which closes on its waypoint all along. Before
         /// this, any <see cref="ClickToMoveMath.ProgressDistance"/> of movement was progress, and a walk could circle for good.
+        /// A leader that has for <see cref="ClickToMoveMath.StuckSeconds"/> not moved, or not come
+        /// <see cref="ClickToMoveMath.CloserDistance"/> closer to, the waypoint is settled there (<see cref="Settled"/>):
+        /// a corner a character keeps it from is passed as kept away then (<see cref="CornerKeptAway"/>).
         /// Positions and distances are horizontal (x, z).
         /// </summary>
         public struct WalkProgress
@@ -90,6 +98,8 @@ namespace FFXU.Runtime.Field.ClickToMove
             private double _movedAt;
             private float _closest, _mark;
             private double _closedAt;
+            private float _best;
+            private double _closerAt;
 
             /// <summary>A walk beginning with the leader at <paramref name="leader"/>, <paramref name="distance"/> from its
             /// first waypoint, at <paramref name="now"/> (seconds, one clock for the whole walk).</summary>
@@ -108,6 +118,8 @@ namespace FFXU.Runtime.Field.ClickToMove
             {
                 _closest = _mark = distance;
                 _closedAt = now;
+                _best = distance;
+                _closerAt = now;
             }
 
             /// <summary>
@@ -128,8 +140,24 @@ namespace FFXU.Runtime.Field.ClickToMove
                     _mark = _closest;
                     _closedAt = now;
                 }
+                if (distance < _best - ClickToMoveMath.CloserDistance)
+                {
+                    _best = distance;
+                    _closerAt = now;
+                }
                 return now - _movedAt >= ClickToMoveMath.StuckSeconds || now - _closedAt >= ClickToMoveMath.CirclingSeconds;
             }
+
+            /// <summary>
+            /// Whether the leader has for <see cref="ClickToMoveMath.StuckSeconds"/> not moved
+            /// <see cref="ClickToMoveMath.ProgressDistance"/>, or not come <see cref="ClickToMoveMath.CloserDistance"/>
+            /// closer to the current waypoint than it has ever been: it is not on its way to it. A corner a character keeps
+            /// the leader from is passed then (<see cref="CornerKeptAway"/>); while the leader moves and comes closer, the
+            /// corner may still be reached. Measured against the closest it has ever been, a leader that went away and is
+            /// on its way back is settled until it is closer than that: such a corner is held only once the leader is as
+            /// close to it as the circle allows. The last time the leader came closer is read as <see cref="Stuck"/> is called.
+            /// </summary>
+            public bool Settled(double now) => now - Math.Min(_movedAt, _closerAt) >= ClickToMoveMath.StuckSeconds;
         }
 
         /// <summary>
@@ -250,7 +278,11 @@ namespace FFXU.Runtime.Field.ClickToMove
         /// <see cref="DeflectAroundObstacle"/> steps the walk aside from <paramref name="avoidRadius"/>. A corner inside that
         /// circle is reached no closer than the circle allows: <paramref name="avoidRadius"/> less the corner's distance to
         /// the character, which can be more than <see cref="CornerRadius"/> (the hall: 4.7 against 4.5). So the corner counts
-        /// as passed once the leader is that close to it, and the walk goes on; steered at it, the walker circled instead.
+        /// as passed once the leader is that close to it and has settled (<see cref="WalkProgress.Settled"/>), and the
+        /// walk goes on; steered at it, the walker circled instead.
+        /// Only once the leader has settled (the review of lane B244): the game's circle is each character's own and may be
+        /// narrower than the avoid radius, which leaves such a corner reachable while the leader comes closer to it. Passed
+        /// at once, the walk cut the corner and some walks ended stuck against a wall that the rule of before brought home.
         /// A corner the leader reaches in the ordinary way is never kept away: one with no character within
         /// <paramref name="avoidRadius"/> less <see cref="CornerRadius"/> of it. Positions are horizontal (x, z).
         /// </summary>
