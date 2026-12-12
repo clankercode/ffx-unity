@@ -304,6 +304,7 @@ namespace FFXU.Runtime
             if (host.View.Current is not { } s) return;
             if (_camera == null) StartCamera();
             _library.Poll();
+            PollBattleHair();
             var view = host.View;
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
             if (MapLevel != s.World.Level) PrepareIncoming(view);
@@ -1255,6 +1256,35 @@ namespace FFXU.Runtime
             var (gameModel, visual) = SplitPoolKey(key);
             var clothRetarget = drapeCloth ? BuildClothRetarget(gameModel, visual) : null;
             list.Add(asset.Instantiate(transform, _cancel.Token, drapeCloth, clothRetarget));
+            if (drapeCloth) PrewarmBattleHair(gameModel);
+        }
+
+        /// <summary>Lane B246: the party's battle models whose hair is being made ready (each asked once).</summary>
+        private readonly List<(string Model, Task<ClassicLibrary.Asset?> Load)> _battleHair = new();
+
+        /// <summary>
+        /// Lane B246: a battle draws a party member's own model, which a room of swapped high-detail models never
+        /// shows. Its hair is prepared in the background before a battle needs it, so that a battle does not start
+        /// on the plain meshes.
+        /// </summary>
+        private void PrewarmBattleHair(string gameModel)
+        {
+            if (_library == null || Looks.LiveLook.Classic || string.IsNullOrEmpty(gameModel)) return;
+            if (Looks.Hair.PartyHairProfile.ForModel(gameModel) == null) return;
+            foreach (var entry in _battleHair) if (entry.Model == gameModel) return;
+            var load = _library.Load("chr", gameModel);
+            if (load != null) _battleHair.Add((gameModel, load));
+        }
+
+        private void PollBattleHair()
+        {
+            for (int i = _battleHair.Count - 1; i >= 0; i--)
+            {
+                var entry = _battleHair[i];
+                if (!entry.Load.IsCompleted) continue;
+                _battleHair.RemoveAt(i);
+                if (entry.Load.IsCompletedSuccessfully) entry.Load.Result?.PrewarmHair();
+            }
         }
 
         private void DrainStaging()
@@ -1292,7 +1322,7 @@ namespace FFXU.Runtime
         }
 
         internal static bool SyncReattachedDetailMesh(ClassicLibrary.Instance instance, bool wantSmooth) =>
-            (instance.AppliedSmooth == wantSmooth && instance.AppliedHairSurfaceSetting == (instance.OwnerAsset?.WantsHairSurface ?? false))
+            (instance.HairPending == null && instance.AppliedSmooth == wantSmooth && instance.AppliedHairSurfaceSetting == (instance.OwnerAsset?.WantsHairSurface ?? false))
             || instance.SyncDetailMeshes(wantSmooth);
 
         private void ParkReady(string key, ClassicLibrary.Instance inst)
@@ -1877,7 +1907,10 @@ namespace FFXU.Runtime
                     if (lowReady && visualLoad?.IsCompletedSuccessfully == true && visualLoad.Result != null)
                     {
                         var clothRetarget = swapped ? BuildClothRetarget(a.Model, visual) : null;
-                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, swapped, clothRetarget);
+                        // Lane B246: a room not shown yet waits for its characters' hair under the cover; a character that
+                        // arrives in play is shown on the plain meshes at once and takes its hair when it is ready.
+                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, swapped, clothRetarget,
+                            waitHair: _revealLevel != MapLevel);
                     }
                 }
                 if (n.Instance == null && visual.Length != 0 && !_library!.Failed("chr", visual) && f.Shown) pending++;

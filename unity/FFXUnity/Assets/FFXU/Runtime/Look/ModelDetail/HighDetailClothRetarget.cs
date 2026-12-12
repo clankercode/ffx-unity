@@ -372,6 +372,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// <summary>
         /// Writes <c>TEXCOORD_2</c> (<c>(lowClothSlot, maskWeight)</c>) onto displacement-target submeshes of a
         /// cloned swapped high-detail <paramref name="mesh"/>, preserving existing cloth UVs on all other submeshes.
+        /// Lane B246: the synchronous form of <see cref="DisplacementUvs"/>, over the mesh's arrays.
         /// </summary>
         internal static bool ApplyDisplacementUvs(
             Mesh mesh,
@@ -381,29 +382,52 @@ namespace FFXU.Runtime.Looks.ModelDetail
         {
             if (mesh == null || primitiveIndices == null || map.DisplacementTargets.Count == 0)
                 return false;
+            int subCount = Math.Min(mesh.subMeshCount, primitiveIndices.Length);
+            var triangles = new int[subCount][];
+            for (int s = 0; s < subCount; s++) triangles[s] = mesh.GetTriangles(s);
+            var existing = new List<Vector4>(mesh.vertexCount);
+            mesh.GetUVs(2, existing);
+            var uv2 = DisplacementUvs(mesh.vertices, mesh.boneWeights, mesh.bindposes, triangles, meshIndex,
+                primitiveIndices, map, existing.Count == mesh.vertexCount ? existing.ToArray() : null);
+            if (uv2 == null) return false;
+            mesh.SetUVs(2, uv2);
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B246, worker: <see cref="ApplyDisplacementUvs"/> over arrays already read (<paramref name="triangles"/>
+        /// has one entry per submesh of the mesh). Returns UV2, two components a vertex (<c>(slot, mask)</c>), or
+        /// null when the mesh has no displacement target here.
+        /// </summary>
+        internal static Vector2[]? DisplacementUvs(
+            Vector3[] verts,
+            BoneWeight[]? boneWeights,
+            Matrix4x4[] binds,
+            int[][] triangles,
+            int meshIndex,
+            int[] primitiveIndices,
+            ClothRetargetMap map,
+            Vector4[]? existingUv2)
+        {
+            if (primitiveIndices == null || map.DisplacementTargets.Count == 0 || triangles.Length == 0)
+                return null;
 
             var targetSubmeshes = new HashSet<int>();
-            int subCount = Math.Min(mesh.subMeshCount, primitiveIndices.Length);
+            int subCount = Math.Min(triangles.Length, primitiveIndices.Length);
             for (int s = 0; s < subCount; s++)
             {
                 if (map.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out _))
                     targetSubmeshes.Add(s);
             }
-            if (targetSubmeshes.Count == 0) return false;
+            if (targetSubmeshes.Count == 0) return null;
 
-            var verts = mesh.vertices;
             int vCount = verts.Length;
-            if (vCount == 0) return false;
-            var boneWeights = mesh.boneWeights;
-            bool hasWeights = boneWeights.Length == vCount;
+            if (vCount == 0) return null;
+            bool hasWeights = boneWeights != null && boneWeights.Length == vCount;
 
-            var uv2 = new List<Vector2>(vCount);
-            mesh.GetUVs(2, uv2);
-            if (uv2.Count != vCount)
-            {
-                uv2.Clear();
-                for (int i = 0; i < vCount; i++) uv2.Add(Vector2.zero);
-            }
+            var uv2 = new Vector2[vCount];
+            if (existingUv2 != null && existingUv2.Length == vCount)
+                for (int i = 0; i < vCount; i++) uv2[i] = new Vector2(existingUv2[i].x, existingUv2[i].y);
 
             var visited = new HashSet<int>();
             var boneAccum = new Dictionary<int, float>(8);
@@ -414,7 +438,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     || group.Clusters.Length == 0)
                     continue;
 
-                var tris = mesh.GetTriangles(s);
+                var tris = triangles[s];
                 int domUnityBone = -1;
                 if (hasWeights)
                 {
@@ -423,7 +447,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     {
                         int vi = tris[ti];
                         if ((uint)vi >= (uint)vCount) continue;
-                        var bw = boneWeights[vi];
+                        var bw = boneWeights![vi];
                         if (bw.weight0 > 0f) AccumBone(boneAccum, bw.boneIndex0, bw.weight0);
                         if (bw.weight1 > 0f) AccumBone(boneAccum, bw.boneIndex1, bw.weight1);
                         if (bw.weight2 > 0f) AccumBone(boneAccum, bw.boneIndex2, bw.weight2);
@@ -441,7 +465,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 float[]? rootPinFactors = null;
                 if (domUnityBone >= 0 && !pinCache.TryGetValue(domUnityBone, out rootPinFactors))
                 {
-                    rootPinFactors = PartyHairMeshPrep.ComputeDisplacementRootPinFactors(mesh, domUnityBone, targetSubmeshes);
+                    rootPinFactors = PartyHairMeshPrep.ComputeDisplacementRootPinFactors(
+                        verts, hasWeights ? boneWeights : Array.Empty<BoneWeight>(), binds, triangles, domUnityBone, targetSubmeshes);
                     pinCache[domUnityBone] = rootPinFactors;
                 }
 
@@ -451,7 +476,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     if ((uint)vi >= (uint)vCount || !visited.Add(vi)) continue;
 
                     // Keep stray non-head vertices (e.g. chest strap or face/brow verts in the same submesh) strictly anchored.
-                    if (hasWeights && domUnityBone >= 0 && BoneWeightFor(boneWeights[vi], domUnityBone) < 0.5f)
+                    if (hasWeights && domUnityBone >= 0 && BoneWeightFor(boneWeights![vi], domUnityBone) < 0.5f)
                     {
                         uv2[vi] = Vector2.zero;
                         continue;
@@ -485,8 +510,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 }
             }
 
-            mesh.SetUVs(2, uv2);
-            return true;
+            return uv2;
         }
 
         /// <summary>

@@ -244,19 +244,38 @@ namespace FFXU.Runtime.Looks.Hair
         /// </summary>
         internal static HairWeightsInput? ReadWeights(Mesh source, Material[]? materials, bool[]? clothSubmeshes)
         {
-            var data = HairMeshData.Read(source, materials, clothSubmeshes);
-            var binds = source.bindposes;
+            var uv4List = new List<Vector2>(source.vertexCount);
+            var uv5List = new List<Vector2>(source.vertexCount);
+            source.GetUVs(4, uv4List);
+            source.GetUVs(5, uv5List);
+            var uv4 = new Vector4[uv4List.Count];
+            var uv5 = new Vector4[uv5List.Count];
+            for (int i = 0; i < uv4.Length; i++) uv4[i] = new Vector4(uv4List[i].x, uv4List[i].y, 0f, 0f);
+            for (int i = 0; i < uv5.Length; i++) uv5[i] = new Vector4(uv5List[i].x, uv5List[i].y, 0f, 0f);
+            return ReadWeights(HairMeshData.Read(source, materials, clothSubmeshes), source.bindposes, uv4, uv5);
+        }
+
+        /// <summary>
+        /// Lane B246, worker: <see cref="ReadWeights(Mesh, Material[], bool[])"/> over arrays already read, as
+        /// four-component channels give them back (<paramref name="uv4"/>, <paramref name="uv5"/>: null or shorter than
+        /// the vertex count when the mesh has none there).
+        /// </summary>
+        internal static HairWeightsInput? ReadWeights(HairMeshData data, Matrix4x4[] binds, Vector4[]? uv4, Vector4[]? uv5)
+        {
             int vCount = data.VertexCount;
             if (vCount == 0 || data.Weights.Length != vCount || binds.Length == 0) return null;
 
             // Preserve any existing UV4/UV5 channels on non-hair submeshes (e.g. PS2 cloth index UVs on channels 4/5).
-            var uv4List = new List<Vector2>(vCount);
-            var uv5List = new List<Vector2>(vCount);
-            source.GetUVs(4, uv4List);
-            source.GetUVs(5, uv5List);
             return new HairWeightsInput(data, binds,
-                uv4List.Count == vCount ? uv4List.ToArray() : new Vector2[vCount],
-                uv5List.Count == vCount ? uv5List.ToArray() : new Vector2[vCount]);
+                uv4 != null && uv4.Length == vCount ? ToVector2(uv4) : new Vector2[vCount],
+                uv5 != null && uv5.Length == vCount ? ToVector2(uv5) : new Vector2[vCount]);
+        }
+
+        private static Vector2[] ToVector2(Vector4[] v)
+        {
+            var result = new Vector2[v.Length];
+            for (int i = 0; i < v.Length; i++) result[i] = new Vector2(v[i].x, v[i].y);
+            return result;
         }
 
         /// <summary>Pure work on arrays (lane B246: runs on a worker): the hair weights of one mesh.</summary>
@@ -487,10 +506,40 @@ namespace FFXU.Runtime.Looks.Hair
                 || clothRetarget.DisplacementTargets.Count == 0
                 || meshIndex < 0 || primitiveIndices == null)
                 return Array.Empty<int>();
+            if (source.vertexCount == 0) return Array.Empty<int>();
 
             long read = HairPrepCost.Mark();
             var verts = source.vertices;
             HairPrepCost.Add(HairPrepCost.DisplacedRead, read);
+            int subCount = Math.Min(source.subMeshCount, Math.Min(materials.Length, primitiveIndices.Length));
+            var triangles = new int[subCount][];
+            var alphaCut = new bool[subCount];
+            for (int s = 0; s < subCount; s++)
+            {
+                triangles[s] = source.GetTriangles(s);
+                var mat = materials[s];
+                alphaCut[s] = mat != null && mat.HasProperty("_AlphaThreshold") && mat.GetFloat("_AlphaThreshold") > 0.05f;
+            }
+            return FindDisplacedHairSubmeshes(verts, triangles, clothSubmeshes, alphaCut, meshIndex, primitiveIndices, clothRetarget, modelMinY);
+        }
+
+        /// <summary>
+        /// Lane B246, worker: the same four gates over arrays already read (<paramref name="triangles"/> and
+        /// <paramref name="alphaCut"/>: one entry per submesh of the mesh, the second true where the submesh's material
+        /// is an alpha cut).
+        /// </summary>
+        internal static int[] FindDisplacedHairSubmeshes(
+            Vector3[] verts,
+            int[][] triangles,
+            bool[]? clothSubmeshes,
+            bool[]? alphaCut,
+            int meshIndex,
+            int[] primitiveIndices,
+            ModelDetail.ClothRetargetMap? clothRetarget,
+            float? modelMinY = null)
+        {
+            if (clothRetarget == null || clothRetarget.DisplacementTargets.Count == 0)
+                return Array.Empty<int>();
             int vCount = verts.Length;
             if (vCount == 0) return Array.Empty<int>();
 
@@ -499,19 +548,14 @@ namespace FFXU.Runtime.Looks.Hair
                 if (verts[i].y < globalMinY) globalMinY = verts[i].y;
 
             var found = new List<int>(4);
-            int subCount = Math.Min(source.subMeshCount, Math.Min(materials.Length, primitiveIndices.Length));
+            int subCount = Math.Min(triangles.Length, primitiveIndices.Length);
             for (int s = 0; s < subCount; s++)
             {
                 if (clothSubmeshes != null && s < clothSubmeshes.Length && clothSubmeshes[s]) continue;
                 if (!clothRetarget.TryGetDisplacementTarget(meshIndex, primitiveIndices[s], out _)) continue;
-                var mat = materials[s];
-                if (mat == null || !mat.HasProperty("_AlphaThreshold") || mat.GetFloat("_AlphaThreshold") <= 0.05f)
-                    continue;
-
-                read = HairPrepCost.Mark();
-                var tris = source.GetTriangles(s);
-                HairPrepCost.Add(HairPrepCost.DisplacedRead, read);
-                if (tris.Length < 3) continue;
+                if (alphaCut == null || s >= alphaCut.Length || !alphaCut[s]) continue;
+                var tris = triangles[s];
+                if (tris == null || tris.Length < 3) continue;
 
                 float minY = float.MaxValue, maxY = float.MinValue, maxZ = float.MinValue, maxAbsX = 0f;
                 int uniqueTop = 0;
@@ -1385,14 +1429,29 @@ namespace FFXU.Runtime.Looks.Hair
             int headBone,
             HashSet<int> targetSubmeshes)
         {
-            var verts = source.vertices;
+            int subCount = source.subMeshCount;
+            var triangles = new int[subCount][];
+            for (int s = 0; s < subCount; s++) triangles[s] = source.GetTriangles(s);
+            return ComputeDisplacementRootPinFactors(source.vertices, source.boneWeights, source.bindposes, triangles,
+                headBone, targetSubmeshes);
+        }
+
+        /// <summary>
+        /// Lane B246, worker: the same factors over arrays already read (<paramref name="triangles"/>: one entry per
+        /// submesh of the mesh).
+        /// </summary>
+        internal static float[] ComputeDisplacementRootPinFactors(
+            Vector3[] verts,
+            BoneWeight[] weights,
+            Matrix4x4[] binds,
+            int[][] triangles,
+            int headBone,
+            HashSet<int> targetSubmeshes)
+        {
             int vCount = verts.Length;
             var factors = new float[vCount];
             for (int i = 0; i < vCount; i++) factors[i] = 1f;
             if (vCount == 0 || headBone < 0 || targetSubmeshes.Count == 0) return factors;
-
-            var weights = source.boneWeights;
-            var binds = source.bindposes;
             if (weights.Length != vCount || headBone >= binds.Length) return factors;
 
             Matrix4x4 headInv = binds[headBone].inverse;
@@ -1401,10 +1460,10 @@ namespace FFXU.Runtime.Looks.Hair
             // Collect opaque head/scalp reference vertices from non-target submeshes near the head.
             var opGrid = new Dictionary<long, List<Vector3>>(256);
             int opaqueCount = 0;
-            for (int s = 0; s < source.subMeshCount; s++)
+            for (int s = 0; s < triangles.Length; s++)
             {
                 if (targetSubmeshes.Contains(s)) continue;
-                var tris = source.GetTriangles(s);
+                var tris = triangles[s];
                 var seenOp = new HashSet<int>();
                 for (int ti = 0; ti < tris.Length; ti++)
                 {
@@ -1439,8 +1498,8 @@ namespace FFXU.Runtime.Looks.Hair
             var unionTris = new List<int>(4096);
             foreach (int ts in targetSubmeshes)
             {
-                if ((uint)ts >= (uint)source.subMeshCount) continue;
-                var ttris = source.GetTriangles(ts);
+                if ((uint)ts >= (uint)triangles.Length) continue;
+                var ttris = triangles[ts];
                 if (ttris.Length >= 3) unionTris.AddRange(ttris);
             }
             if (unionTris.Count >= 3)
