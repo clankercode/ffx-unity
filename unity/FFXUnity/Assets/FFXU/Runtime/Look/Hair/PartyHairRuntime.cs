@@ -91,6 +91,7 @@ namespace FFXU.Runtime.Looks.Hair
             private void LateUpdate()
             {
                 using (LiveLookProfile.Enter(LateUpdateSlot)) LateUpdateBody();
+                HairPrepCost.Tick();
             }
 
             private void LateUpdateBody()

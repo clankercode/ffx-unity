@@ -983,6 +983,18 @@ namespace FFXU.Runtime.Effects
                         SetBase(item, int.MinValue, 0);
                         continue;
                     }
+                    // Review B246: the same on the classic path. A low-poly actor waiting for its Remastered variant after F7
+                    // still draws its Classic mesh, without the UV channel the surface reads: it stays skinned, its game
+                    // segment taken (not unmatched), until the swap builds the list again (ClassicLibrary.MeshSwaps).
+                    if (!HasClothUvs(item))
+                    {
+                        int held = cur?.Find(a.Slot, item.Instance, item.Surface) ?? -1;
+                        if (held >= 0) _matched[held] = true;
+                        ClothFallback.Stop(item);
+                        _entries.Add(new Entry { Item = item, Actor = k, Model = model, Source = Source.Hair, Base = int.MinValue });
+                        SetBase(item, int.MinValue, 0);
+                        continue;
+                    }
                     var s = item.Surface;
                     long bind = Mark();
                     int ci = forced ? -1 : cur?.Find(a.Slot, item.Instance, s) ?? -1;
@@ -1844,6 +1856,18 @@ namespace FFXU.Runtime.Effects
                 if (item.HairSurface) { SetBase(item, int.MinValue, 0); continue; }
                 Entry e = default;
                 e.Item = item; e.Actor = actor; e.Model = model; e.Base = int.MinValue;
+                // Review B246: a swapped surface reads its atlas slot (or a hair group its cluster) from a UV channel only
+                // the draped copy of the mesh has. A model drawing its plain meshes (a hair variant still being prepared,
+                // a refused swap) keeps the surface skinned; the swap that brings the draped mesh builds the list again
+                // (ClassicLibrary.MeshSwaps).
+                if (!HasClothUvs(item))
+                {
+                    ClothFallback.Stop(item);
+                    e.Source = Source.Off; e.Group = item.DisplacementGroup;
+                    _entries.Add(e);
+                    SetBase(item, int.MinValue, 0);
+                    continue;
+                }
                 if (item.DisplacementGroup != null)
                 {
                     var group = item.DisplacementGroup;
@@ -2078,6 +2102,43 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         private static bool GroupHasBone(Looks.ModelDetail.ClothRetargetMap.DisplacementGroup group, Api.Actor a) =>
             group.LowBoneElement >= 0 && group.LowBoneElement < a.Bones.Count && group.Clusters.Length != 0;
+
+        /// <summary>
+        /// Review B246: a mesh swap (a hair variant's plain meshes while its job runs, its draped ones when ready) can hand a
+        /// renderer a mesh without the UV channel its cloth surface reads, while the surface still holds the atlas base the
+        /// list gave it for the mesh before. The list is built again on the swap's revision, but not on every frame (a paused
+        /// game: the base stayed on for frames). The base goes off at the swap, so no frame draws a mesh against an atlas
+        /// slot it cannot read; the next list sets it again from the mesh drawn then.
+        /// </summary>
+        internal static void DropBasesWithoutUvs(ClassicLibrary.Instance model)
+        {
+            if (model == null || model.Cloth.Count == 0) return;
+            var block = _resetBlock ??= new MaterialPropertyBlock();
+            foreach (var item in model.Cloth)
+            {
+                if (item.Base == int.MinValue || item.Renderer == null || HasClothUvs(item)) continue;
+                item.Base = int.MinValue;
+                item.Mode = 0;
+                item.Renderer.GetPropertyBlock(block, item.Submesh);
+                block.SetVector(BaseId, Vector4.zero);
+                item.Renderer.SetPropertyBlock(block, item.Submesh);
+            }
+        }
+
+        /// <summary>
+        /// Review B246: whether the mesh <paramref name="item"/>'s renderer draws has the UV channel the surface reads
+        /// (channel 2 for a hair group, the surface's own otherwise), as <see cref="AuditBinding"/> asks. A renderer
+        /// without a mesh is left to the audit (it is not a mesh this decides about).
+        /// </summary>
+        internal static bool HasClothUvs(Binding item)
+        {
+            if (item.Renderer == null) return false;
+            var mesh = ClothFallback.MeshOf(item.Renderer);
+            if (mesh == null) return true;
+            int channel = item.DisplacementGroup != null ? 2 : item.Surface.UV;
+            return channel < 0 || channel > 7
+                || mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0 + channel);
+        }
 
         private int UploadDisplacementGroup(
             Api.Actor a,
