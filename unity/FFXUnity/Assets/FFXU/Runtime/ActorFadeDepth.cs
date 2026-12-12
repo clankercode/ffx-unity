@@ -70,6 +70,10 @@ namespace FFXU.Runtime
         /// <summary>The dev probe's A/B: while set, the pass only clears (nothing of the actor is "in front").</summary>
         internal static bool Suspend;
 
+        /// <summary>Review (B249): the look reads the faded characters' depth (Remastered); Classic draws every layer of a
+        /// faded model as the game does, so the pre-pass is not drawn and the clones' gate stays off.</summary>
+        internal static bool ReadsDepth => !Looks.LiveLook.Classic;
+
         private static Slot[] MakeSlots()
         {
             var slots = new Slot[Slots];
@@ -185,7 +189,7 @@ namespace FFXU.Runtime
         private static void Enqueue(ScriptableRenderContext context, Camera camera)
         {
             // review (B249): Classic reads no depth (ActorFader keeps its clones' gate off there): no pass to draw
-            if (!_hooked || Looks.LiveLook.Classic) return;
+            if (!_hooked || !ReadsDepth) return;
             var data = camera != null ? camera.GetUniversalAdditionalCameraData() : null;
             var renderer = data != null ? data.scriptableRenderer : null;
             if (renderer != null) renderer.EnqueuePass(camera == StateView3D.ClassicCamera ? _depthPass : _clearPass);
