@@ -983,6 +983,18 @@ namespace FFXU.Runtime.Effects
                         SetBase(item, int.MinValue, 0);
                         continue;
                     }
+                    // Review B246: the same on the classic path. A low-poly actor waiting for its Remastered variant after F7
+                    // still draws its Classic mesh, without the UV channel the surface reads: it stays skinned, its game
+                    // segment taken (not unmatched), until the swap builds the list again (ClassicLibrary.MeshSwaps).
+                    if (!HasClothUvs(item))
+                    {
+                        int held = cur?.Find(a.Slot, item.Instance, item.Surface) ?? -1;
+                        if (held >= 0) _matched[held] = true;
+                        ClothFallback.Stop(item);
+                        _entries.Add(new Entry { Item = item, Actor = k, Model = model, Source = Source.Hair, Base = int.MinValue });
+                        SetBase(item, int.MinValue, 0);
+                        continue;
+                    }
                     var s = item.Surface;
                     long bind = Mark();
                     int ci = forced ? -1 : cur?.Find(a.Slot, item.Instance, s) ?? -1;
