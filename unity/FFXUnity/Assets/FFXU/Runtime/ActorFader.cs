@@ -24,6 +24,7 @@ namespace FFXU.Runtime
         private bool _shown;
         // lane B249: the actor's depth pre-pass (a slot of ActorFadeDepth; -1: none) and the clones that read it
         private int _depthSlot = -1, _depthVersion = -1;
+        private bool _depthOn;
         private readonly List<Material> _tested = new();
 
         /// <summary>Live cloned fade materials currently owned by this fader (for lifecycle checks).</summary>
@@ -82,6 +83,13 @@ namespace FFXU.Runtime
         private void BindDepth()
         {
             ActorFadeDepth.Prepare();
+            // review (B249): the rule is the Remastered look's; Classic draws every layer as the game does (F7 live)
+            bool on = !Looks.LiveLook.Classic;
+            if (on != _depthOn)
+            {
+                _depthOn = on;
+                for (int i = 0; i < _tested.Count; i++) _tested[i].SetFloat(ActorFadeDepth.OnId, on ? 1f : 0f);
+            }
             if (_depthVersion == ActorFadeDepth.Version) return;
             _depthVersion = ActorFadeDepth.Version;
             for (int i = 0; i < _tested.Count; i++) _tested[i].SetTexture(ActorFadeDepth.DepthId, ActorFadeDepth.Texture(_depthSlot));
@@ -103,6 +111,7 @@ namespace FFXU.Runtime
             if (_depthSlot >= 0) ActorFadeDepth.Release(_depthSlot);
             _depthSlot = -1;
             _depthVersion = -1;
+            _depthOn = false;
             _tested.Clear();
             _root = null;
             _renderers = System.Array.Empty<Renderer>();
@@ -165,7 +174,7 @@ namespace FFXU.Runtime
                             // a uniform outside the Properties block: HasProperty says no, SetFloat still reaches it
                             if (_faded[i][j] is { } m && m.FindPass(ActorFadeDepth.PassName) >= 0)
                             {
-                                m.SetFloat(ActorFadeDepth.OnId, 1f);
+                                m.SetFloat(ActorFadeDepth.OnId, 0f);
                                 _tested.Add(m);
                             }
             }

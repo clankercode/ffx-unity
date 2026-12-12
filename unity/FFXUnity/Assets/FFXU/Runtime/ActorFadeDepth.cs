@@ -184,7 +184,8 @@ namespace FFXU.Runtime
         // reflections) clears them first, so its fade clones drop nothing.
         private static void Enqueue(ScriptableRenderContext context, Camera camera)
         {
-            if (!_hooked) return;
+            // review (B249): Classic reads no depth (ActorFader keeps its clones' gate off there): no pass to draw
+            if (!_hooked || Looks.LiveLook.Classic) return;
             var data = camera != null ? camera.GetUniversalAdditionalCameraData() : null;
             var renderer = data != null ? data.scriptableRenderer : null;
             if (renderer != null) renderer.EnqueuePass(camera == StateView3D.ClassicCamera ? _depthPass : _clearPass);
