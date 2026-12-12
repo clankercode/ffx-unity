@@ -191,7 +191,7 @@ namespace FFXU.Runtime.UI
         private string _lastStatusDetail = "";
         private string _lastToastShown = "";
         private double _toastUntil;
-        private ulong _hoverKey;
+        private (int Node, ushort Kind, int Character, byte Activation, string? Language)? _hoverKey;
         private bool _lastVanillaBg;
         private float _lastMaxHeightArea = -1f;
         private float _lastDockTop = -1f;
@@ -1611,7 +1611,8 @@ namespace FFXU.Runtime.UI
             var node = _board.Nodes[_hoveredNode];
             if (!node.Valid) { Ui.Show(_hoverBox, false); return; }
 
-            ulong key = Mix(Mix((ulong)_hoveredNode, node.Kind), ((ulong)activeChr << 8) | node.ActMask);
+            // Hashing node and kind with XOR first made (0, 0) and (1, 1) identical.
+            var key = (_hoveredNode, node.Kind, activeChr, node.ActMask, text.Language);
             if (key != _hoverKey)
             {
                 _hoverKey = key;
