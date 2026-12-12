@@ -1744,3 +1744,9 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
   - `clip`: records a 60 fps clip (`FrameClip`, `frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`) of a full 3.0 s autosave lifecycle (fade-in, running cycle, fade-out).
   - `cost`: measures uncapped A-B-A `hidden_before` / `shown_chocobo` / `hidden_after` main-thread work (minus present/FPS waits), render-thread time, and GPU frame time (mean + p95) for `--autosave-cost-s=S` seconds per phase.
 - Tests: `tools/unity.sh test EditMode "Autosave|OpeningView|UiSelfTest|GameSettings"`.
+
+## Hook-fire census (`--hook-census`, lane B255)
+
+- Pass `--hook-census` (or `--selftest-hooks`, or `FFXU_HOOK_CENSUS=1`) alongside any player or `--selftest-*` run (for example `--selftest-pose --devsave=7 --hook-census`, `--selftest-pose --devsave=53 --hook-census`, or `--selftest-pose --devsave=12 --battle=34,0,0 --hook-census`). Off and zero-cost when not passed.
+- At boot, `hook_census::Tracker` records every game address added, wrapped, or chained onto `ffx-host`'s function table by FFXU (`Table::chain`, `Table::wrap`, `Table::register`, `ffx_host::mods::setup`) and chains an outer relaxed atomic counter on each address.
+- At shutdown (or mid-run via `ffxu_hook_census_dump`), it logs `ffxu hook-census:` lines with the exact fire count per hooked address plus a `ZERO (N): ...` summary line so any hook skipped by a direct Rust call or `ffx-script` native shortcut shows as `0`.
