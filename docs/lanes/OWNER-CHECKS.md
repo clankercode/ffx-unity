@@ -1784,6 +1784,36 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - The Thunder Plains Agency counter (kami01, save 0019), both looks: one page at a time, with a blinking down
        mark while more follows and no mark on the last page.
      Result:
+233. **The Farplane** (B249 farplane-look, dd52ad0e9). Your report saves from 2026-12-10:
+     - 2328 (ikai06, Remastered): no pyrefly darts about inside Chappu or the other ghosts, only faint glints; the
+       ghosts read as one translucent surface with no face, arms or legs showing through. Classic is unchanged.
+     - 2330 (ikai06, Third camera looking out): far pyreflies are small dim points with tails and colour; near ones
+       look as before.
+     - 2338 (ikai01, the Jyscal scene), both looks: Jyscal is there, translucent, with the white Farplane glow.
+     Result:
+
+234. **Hair gaps** (B251 hair-gaps, 3ebea6f05). Your reports from 2026-12-13, Remastered, high-detail models on:
+     - `0140_kami01_2` (Thunder Plains Agency): look at Rikku from behind. Both braids end in their red feather
+       tassels, which swing with the tips (they were blunt stubs).
+     - `0139_kami01`: orbit close around Kimahri. His beard is closed under the chin and the ponytail tuft stays on
+       the end of the stick. These two were fixed by B247 (build 144); your reports came from build 143.
+     Result:
+
+235. **Sphere saves load at the sphere** (B254 sphere-load, c0c4400dd). Your report `0201_kami03` (saves 242/246):
+     - Thunder Plains, or any area with a save sphere: enter by a far door, walk to the sphere and save. Load it from
+       Esc → Saves and again from the title; both times the party stands at the sphere (it loaded at the area's
+       start).
+     - Then leave, come back in by the far door and quick save there. That quick save loads at the far door, not at
+       the sphere.
+     Result:
+
+236. **Weapon flames** (B253 weapon-flames, ca3ce3353). Your report `0144_kami00_a` (Auron's fire "kinda look garbage"),
+     Remastered, any battle where a sword is on fire (Auron's Firestrike or a Fire-elemental weapon):
+     - At rest the blade burns as one flame from grip to tip, with separate tongues, an orange body and red tips (it
+       was four separate cones).
+     - Swing it (Overdrive or attack): the flame follows the blade, no white wedge or puff at either end.
+     - F7 to Classic and back mid-battle: Classic shows the game's own sprites.
+     Result:
 
 ## Done
 

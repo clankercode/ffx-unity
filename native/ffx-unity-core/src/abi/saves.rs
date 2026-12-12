@@ -1,7 +1,7 @@
 //! FFX-format saves at an executor boundary. The UI owns storage and thumbnails.
 use std::ffi::c_char;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use ffx_bridge::Mem as _;
 use ffx_host::exec::Exec;
@@ -17,6 +17,11 @@ pub(crate) fn register(table: &mut ffx_host::table::Table, classic: &std::path::
     load::register(table, classic);
     screen::register(table);
     guard::register(table);
+    assert!(table.chain(
+        BACKUP_EVENT_JUMP,
+        ffx_host::table::Link::Rust(on_backup_event_jump)
+    ));
+    assert!(table.chain(INIT_SCENE, ffx_host::table::Link::Rust(on_init_scene)));
     #[cfg(test)]
     assert!(table.chain(
         0x0064_84d0,
@@ -256,6 +261,81 @@ fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     pack_at_boundary(exec)
 }
 
+/// `TkBackupEventJump(record)` (`0x0088e800`): what a script's return point
+/// passes through. The natives that set it, `BackupEventJump` 0x016f
+/// (`0x0085c430`, every save sphere's script) and 0x0170 (`0x0085c530`),
+/// write +0xb8/+0xba and then call this. Hook it rather than the natives: the
+/// script VM runs both natives as Rust (ffx-script's `native_016f` and
+/// `native_0170`) without entering the table at their addresses, but their
+/// call to this goes through it. `TkInitScene`'s autosave also calls it, with
+/// the map's own entrance, which `return_point` would give anyway.
+const BACKUP_EVENT_JUMP: u32 = 0x0088_e800;
+/// `TkInitScene(map)`: a map entry.
+const INIT_SCENE: u32 = 0x0088_e070;
+
+/// The return point a script's `BackupEventJump` last wrote since the last
+/// map entry: `1 << 32 | map << 16 | entrance`, 0 for none.
+static SCRIPT_POINT: AtomicU64 = AtomicU64::new(0);
+
+fn script_point() -> Option<(u16, u16)> {
+    let v = SCRIPT_POINT.load(Ordering::Acquire);
+    (v >> 32 != 0).then_some(((v & 0xffff) as u16, (v >> 16 & 0xffff) as u16))
+}
+
+fn on_backup_event_jump(
+    exec: &mut Exec,
+    args: &ffx_host::table::Args,
+    next: ffx_host::exec::Next,
+) -> ffx_host::table::Ret {
+    let ret = next.call(exec, args);
+    // Only the live record: FFXU's own pack calls this on a scratch copy.
+    if let Ok(record) = call(exec, SAVE_EVENT, &[])
+        && record != 0
+        && args.arg(ffx_host::table::Conv::Cdecl, 0) == record
+        && exec.arena().is_mapped(record, 0xbc)
+    {
+        let mem = exec.mem();
+        let entrance = u64::from(mem.read::<u16>(record + 0xb8));
+        let map = u64::from(mem.read::<u16>(record + 0xba));
+        SCRIPT_POINT.store(1 << 32 | map << 16 | entrance, Ordering::Release);
+    }
+    ret
+}
+
+fn on_init_scene(
+    exec: &mut Exec,
+    args: &ffx_host::table::Args,
+    next: ffx_host::exec::Next,
+) -> ffx_host::table::Ret {
+    SCRIPT_POINT.store(0, Ordering::Release);
+    next.call(exec, args)
+}
+
+/// Where a packed save loads (lane B254 sphere-load): the (entrance, map)
+/// written to record +0xb8/+0xba, which the load's `MapJump(-1, 0)` follows.
+///
+/// The game keeps that return point in the live record. Map entry
+/// (`TkInitScene`) sets it to the entrance just used, and a save sphere's
+/// script sets it to the sphere's own entrance before the save menu opens
+/// (`BackupEventJump`, native 0x016f, in all 104 sphere scripts). The game's
+/// writer (`TkMenuPreSave`) packs it unchanged, so a sphere save loads at the
+/// sphere. Keep the record's point only when it is the one a script wrote
+/// (`script`) on this map since the last map entry. Otherwise use the
+/// current map's entrance: the record can hold a point nothing on this map
+/// wrote, either the previous room's (rooms without a map-entry autosave) or
+/// entrance 0 on this map (the first map entry after the title skips its
+/// autosave, and `TkSetEventJump(-1)` clears +0xb8).
+fn return_point(record: &[u8], script: Option<(u16, u16)>) -> (u16, u16) {
+    let map = u16::from_le_bytes([record[0], record[1]]);
+    let kept_entrance = u16::from_le_bytes([record[0xb8], record[0xb9]]);
+    let kept_map = u16::from_le_bytes([record[0xba], record[0xbb]]);
+    if kept_map == map && script == Some((kept_entrance, kept_map)) {
+        (kept_entrance, map)
+    } else {
+        (u16::from(record[0xc]), map)
+    }
+}
+
 fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     let state = call(exec, SAVE_EVENT, &[])?;
     if !exec.arena().is_mapped(state, 0x68c0) || state == 0 {
@@ -277,8 +357,9 @@ fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
         let mut mem = exec.mem();
         mem.read_bytes(state, &mut copy);
         mem.write_bytes(scratch, &copy);
-        mem.write(scratch + 0xb8, u16::from(copy[0xc]));
-        mem.write(scratch + 0xba, u16::from_le_bytes([copy[0], copy[1]]));
+        let (entrance, map) = return_point(&copy, script_point());
+        mem.write(scratch + 0xb8, entrance);
+        mem.write(scratch + 0xba, map);
         mem.write(
             scratch + 0xa8,
             (u16::from(volume as u8) << 8) | music as u16,
@@ -585,6 +666,45 @@ pub unsafe extern "C" fn ffxu_take_save_load(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn record(map: u16, entered: u8, kept_entrance: u16, kept_map: u16) -> Vec<u8> {
+        let mut r = vec![0u8; 0x100];
+        r[0..2].copy_from_slice(&map.to_le_bytes());
+        r[0xc] = entered;
+        r[0xb8..0xba].copy_from_slice(&kept_entrance.to_le_bytes());
+        r[0xba..0xbc].copy_from_slice(&kept_map.to_le_bytes());
+        r
+    }
+
+    #[test]
+    fn return_point_keeps_a_sphere_entrance_on_this_map() {
+        // kami0300's sphere: entered by entrance 2, BackupEventJump(3).
+        assert_eq!(return_point(&record(162, 2, 3, 162), Some((3, 162))), (3, 162));
+        // Map-entry autosave only: the entrance used.
+        assert_eq!(return_point(&record(70, 2, 2, 70), None), (2, 70));
+        assert_eq!(return_point(&record(140, 0, 8, 140), Some((8, 140))), (8, 140));
+    }
+
+    #[test]
+    fn return_point_drops_a_point_left_by_another_map() {
+        // A room without a map-entry autosave keeps the last room's point.
+        assert_eq!(return_point(&record(0x11a, 1, 3, 162), Some((3, 162))), (1, 0x11a));
+        assert_eq!(return_point(&record(162, 4, 0, 0), None), (4, 162));
+    }
+
+    #[test]
+    fn return_point_ignores_a_point_no_script_wrote() {
+        // B254 review: the first map entry after a title load skips its
+        // autosave and TkSetEventJump(-1) cleared +0xb8, so the record says
+        // entrance 0 of this map. A quick save there loads where the party
+        // arrived (entrance 3), not at entrance 0.
+        assert_eq!(return_point(&record(162, 3, 0, 162), None), (3, 162));
+        // A sphere's point from before the party left and came back by
+        // another door: the map entry cleared the script's mark.
+        assert_eq!(return_point(&record(162, 2, 3, 162), None), (2, 162));
+        // The record no longer holds what the script wrote.
+        assert_eq!(return_point(&record(162, 2, 3, 162), Some((5, 162))), (2, 162));
+    }
 
     #[test]
     fn load_rule_allows_everywhere_but_the_save_screen_battle_and_changes() {

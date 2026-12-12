@@ -1,6 +1,7 @@
 // FFXU (lane B161, fire-fixes): mod API version 5: ffxu.fire (read live Remastered fire state and
 // safely tune brightness, warmth, and battle weapon fire, automatically reset when the mod unloads).
 // Lane B178: blade_fire / gear_fire choose Remastered flames or the game's own sprites per kind of burning gear.
+// Lane B253: blade_style picks how a blade burns: "sheet" (one fire along the blade) or "plumes" (B178's row).
 using System;
 using MoonSharp.Interpreter;
 
@@ -18,10 +19,13 @@ namespace FFXU.Modding
         /// <summary>Lane B178: battle blades and compact gear burn Remastered (false: the game's own sprites).</summary>
         public readonly bool BladeFire;
         public readonly bool GearFire;
+        /// <summary>Lane B253: how a blade burns, "sheet" or "plumes".</summary>
+        public readonly string BladeStyle;
 
         public ModFireState(bool enabled, bool weaponFire, int active, int weaponActive, float brightness, float warmth,
-            bool bladeFire = true, bool gearFire = true)
+            bool bladeFire = true, bool gearFire = true, string bladeStyle = "sheet")
         {
+            BladeStyle = bladeStyle ?? "sheet";
             BladeFire = bladeFire;
             GearFire = gearFire;
             Enabled = enabled;
@@ -71,6 +75,7 @@ namespace FFXU.Modding
             t.Set("warmth", DynValue.NewNumber(s.Warmth));
             t.Set("blade_fire", DynValue.NewBoolean(s.BladeFire));
             t.Set("gear_fire", DynValue.NewBoolean(s.GearFire));
+            t.Set("blade_style", DynValue.NewString(s.BladeStyle));
             return ReadOnly(m, t, "ffxu.fire.state");
         }
 
@@ -82,6 +87,7 @@ namespace FFXU.Modding
             float? brightness = null;
             float? warmth = null;
             bool? weaponFire = null, bladeFire = null, gearFire = null;
+            string bladeStyle = null;
             foreach (var pair in a[0].Table.Pairs)
             {
                 if (pair.Key.Type != DataType.String)
@@ -113,11 +119,16 @@ namespace FFXU.Modding
                             return DynValue.NewTuple(DynValue.False, DynValue.NewString(key + " must be true or false"));
                         if (key == "blade_fire") bladeFire = val.Boolean; else gearFire = val.Boolean;
                         break;
+                    case "blade_style":
+                        if (val.Type != DataType.String || (val.String != "sheet" && val.String != "plumes"))
+                            return DynValue.NewTuple(DynValue.False, DynValue.NewString("blade_style must be \"sheet\" or \"plumes\""));
+                        bladeStyle = val.String;
+                        break;
                     default:
                         return DynValue.NewTuple(DynValue.False, DynValue.NewString($"unknown fire option '{key}'"));
                 }
             }
-            string error = _services.SetFireTuning(m.Id, brightness, warmth, weaponFire, bladeFire, gearFire);
+            string error = _services.SetFireTuning(m.Id, brightness, warmth, weaponFire, bladeFire, gearFire, bladeStyle);
             if (error != null)
                 return DynValue.NewTuple(DynValue.False, DynValue.NewString(error));
             m.HasFireTuning = true;

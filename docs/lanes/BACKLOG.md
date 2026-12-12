@@ -756,11 +756,32 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
 - **Hair gaps** (kami01 0139 Kimahri's beard, 0140 his ponytail, 0140_2 Rikku's braid tassels) → **lane B251
   `hair-gaps`** (Opus; brief `docs/lanes/briefs/B251-hair-gaps.md`). Shares hair files with B246.
+  **B251 landed 3ebea6f05** (owner check 234; Opus-medium review: land, no fixes). Rikku's 4 braid feathers had no
+  pins of their own and were left out of the high-detail hair surface, so each braid ended in a stub; a pin-free card
+  touching a taken hair sheet is now taken with it (`HairSurface.AddHungSheets`; census: only c107, 4 cards). Kimahri's
+  beard and ponytail gaps were already fixed by B247 (build 144). Follow-up: B246 must apply B251's edit to both of
+  its selection loops (`HairSource.cs` and `ApplyHairSurfaces`); the steps are in `.scratch/landed/hair-gaps/REVIEW.md`.
 - **Menu models** (kami04 0142 Rikku's arms and Tidus's sword in the party picker, kami00_a 0147 aeon previews small
   and unposed, plus a "Camera…" debug label over the battle) → **lane B252 `menu-models`** (Opus).
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
+  **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
+  blade are now one flame sheet from grip to tip: ragged tongues, yellow base, orange body, red tips, soft ends with no
+  quad edge or white puff (near-white hilt pixels 346 → 9). The sheet is clipped to the weapon as drawn this frame (it
+  stuck out up to 1.06 of the limit; now 0.19), and a sheet that missed a frame restarts its trail. Compact gear keeps
+  its plume; Classic is unchanged. Cost flat (GPU on−off +0.01 ms), sweep 3/3 exact. Follow-ups: F7 mid-battle and
+  leaving/re-entering a battle checked in code only; red tips look pink over open sky (additive, as the campfires);
+  no enemy with a burning weapon checked.
 - **Sphere save loads at the area's start** (kami03 0201, save 242/246) → **lane B254 `sphere-load`** (Opus).
+  **Landed c0c4400dd** (Opus lane, Opus medium review: land with follow-ups, 3 fixes). The save now keeps the
+  sphere's return point (record +0xb8/+0xba) only when a script wrote it since the last map entry, caught at
+  `TkBackupEventJump` (the script VM runs 0x016f in Rust and never used the table hook); otherwise it uses the
+  entrance the party came in by. Live on devsave 53: sphere save, Esc load and title load all at entrance 3.
+  Follow-ups: (a) a quick save made after the sphere's script ran, before the next map entry, still loads at the
+  sphere, as the game's own record does; (b) non-sphere 0x016f calls with entrance 0 (luca0100, lchb0201/0601/1300,
+  bvyt1200, bsil0000 w0) make a later quick save load at entrance 0, not checked live; (c) upstream: other table hooks
+  on script natives that ffx-script runs in Rust are skipped the same way; census the `table.chain` sites.
+  (c) → **lane B255 `hook-census`** (agy Gemini 4 Neon, 2026-12-13 10:1x; brief `docs/lanes/briefs/B255-hook-census.md`).
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
@@ -788,6 +809,19 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).
+  **B249 landed dd52ad0e9** (owner check 233). glm-5.4 stopped blocked; Opus-high took the lane over and finished
+  it (land with follow-ups).
+  - Glint groups are no longer averaged into a jittering fly: `PyreflyCardTracker` refuses heads spread more than
+    0.05 of the widest head.
+  - Ghosts get a half-res fade-depth pre-pass (Remastered only, +0.04 ms GPU).
+  - Far placed flies follow their card size.
+  - Jyscal and the boundary were hidden by blended map layers writing clear texels into depth (`_TexCut` from
+    `_LayerCut`).
+  Follow-ups:
+  - (a) dark specks on faded silhouettes (half-res depth);
+  - (b) census the 0.05 head-spread rule in other pyrefly rooms;
+  - (c) far-fly hue slightly cool;
+  - (d) the ffx-rust scene-maps doc says blended layers write no depth: fix it upstream.
 - **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
   table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
@@ -2650,6 +2684,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 29: fiend rules gated on Pose caps2** (ffx-multiplayer, 2026-12-13, mod main bb382a5; WIRE change, relay
+  `docs/protocol.md` §3 at 74f87a1; notice `/data/ff33-wt/notes/mp-followups/notice-b29.md`). caps2 (Pose byte 39)
+  gains 0x10 FIEND_MASTER and 0x20 OVERWORLD_FIENDS; read it with mask 0x3F. Desktops always send caps2 (≥ 0x38), so
+  their Poses are 40 bytes (Possess slot 0xFF = not possessing). A Unity client advertises these bits only once it
+  runs the features; until then, in a room already running one: ignore channel 4 and keep native encounters, send no
+  Ready for fiend battles, decline host handovers. Self-view of the Walk-as pick (d2afe01) is local only.
 - **Batch 28: the after-results hash compare is bounded** (ffx-multiplayer, 2026-12-12, mod main f780655; no wire,
   hash or vector change; optional, only if Unity implements After). The post-results (After) save-hash compare ends
   60 s after the first hash; each dropped compare logs one line, "battle sync: after-results compare for <battle>

@@ -307,6 +307,12 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float hue = i.b.x, seed = i.b.y, lit = i.b.z, extent = i.b.w;
                 float2 xy = i.a.xy;
                 float rn = length(xy);
+                // lane B249: a far field fly's glow (its quad's kind in a.w, 1.25) is narrower than a pixel: it is
+                // spread over the pixel (its radius is measured from a little way off centre) and dimmed by the area
+                // that costs, so it fades with distance as the game's own card does instead of sparkling
+                float ppu = 1.0 / max(max(length(ddx(i.a.xy)), length(ddy(i.a.xy))), 1e-5);
+                float lp = i.a.w > 1.1 ? 0.06 * extent * extent / (ppu * ppu) : 0.0;
+                rn = sqrt(rn * rn + lp);
                 float window = smoothstep(1.0, 0.8, rn);
                 if (window <= 0.001 || lit <= 0.001) return 0;
                 float t = _PyreTime;
@@ -331,7 +337,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float a2 = arcs * arcs;
                     col += ring * (a2 * a2 * a2) * 0.02 * Pal(ang * 0.16 + hue);
                 }
-                return FinishCol(col * (lit * pulse * window));
+                return FinishCol(col * (lit * pulse * window / (1.0 + lp)));
             }
             ENDHLSL
         }
