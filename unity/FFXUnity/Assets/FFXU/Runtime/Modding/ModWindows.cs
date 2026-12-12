@@ -520,7 +520,12 @@ namespace FFXU.Modding
                 v.Pin.style.color = Gold;
             }
             if (v.Pin.parent != layer) layer.Add(v.Pin);
-            v.Pin.text = p.Marker.ToString();
+            // a constant string a mark (char.ToString() would allocate one every frame a monster is off-screen)
+            string mark = p.Marker switch
+            {
+                FollowPlacement.Up => "^", FollowPlacement.Down => "v", FollowPlacement.LeftMark => "<", _ => ">",
+            };
+            if (!ReferenceEquals(v.Pin.text, mark)) v.Pin.text = mark;
             float x, y;
             switch (p.Marker)
             {
