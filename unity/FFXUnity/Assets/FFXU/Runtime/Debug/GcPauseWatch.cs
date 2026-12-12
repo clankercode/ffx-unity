@@ -12,8 +12,21 @@ namespace FFXU.Runtime.Allocation
         private static System.Threading.Thread? _thread;
         private static volatile bool _running;
         private static long _pauses, _pauseTicks, _longestTicks, _otherStalls;
+        private static readonly System.Threading.ManualResetEventSlim _ready =
+            new System.Threading.ManualResetEventSlim();
 
-        /// <summary>Starts the spinner (nothing while it runs); the counts start again.</summary>
+        /// <summary>Tests only: the spinner sleeps this long before its first count (a busy box, made sure).</summary>
+        internal static int FirstCountDelayMsForTests;
+
+        /// <summary>How long <see cref="Start"/> waits for the spinner's first count before it gives up.</summary>
+        internal const int ReadyWaitMs = 2000;
+
+        /// <summary>
+        /// Starts the spinner (nothing while it runs); the counts start again. Returns once the spinner has taken its
+        /// first collection count (at most <see cref="ReadyWaitMs"/>), so a collection right after Start is seen: a
+        /// Lowest-priority thread on a busy box may not run for a while, and a first count taken after the collection
+        /// would miss it (release 141's flake).
+        /// </summary>
         public static void Start()
         {
             if (_running) return;
@@ -21,6 +34,7 @@ namespace FFXU.Runtime.Allocation
             System.Threading.Thread? old = _thread;
             if (old != null && old.IsAlive) old.Join();
             _pauses = _pauseTicks = _longestTicks = _otherStalls = 0;
+            _ready.Reset();
             _running = true;
             _thread = new System.Threading.Thread(Loop)
             {
@@ -29,6 +43,7 @@ namespace FFXU.Runtime.Allocation
                 Priority = System.Threading.ThreadPriority.Lowest,
             };
             _thread.Start();
+            _ready.Wait(ReadyWaitMs);
         }
 
         /// <summary>Ends the spinner (it may turn a few more times).</summary>
@@ -48,7 +63,9 @@ namespace FFXU.Runtime.Allocation
         {
             // 0.2 ms: a stop shorter than that is not worth a line
             long minStall = System.Diagnostics.Stopwatch.Frequency / 5000;
+            if (FirstCountDelayMsForTests > 0) System.Threading.Thread.Sleep(FirstCountDelayMsForTests);
             int collections = System.GC.CollectionCount(0);
+            _ready.Set();
             while (_running)
             {
                 long began = System.Diagnostics.Stopwatch.GetTimestamp();

@@ -1892,6 +1892,9 @@ and room). Grouped by cause; started lanes first.
      0 pauses once in a full EditMode run (passed 08:21, 11:21 and on the rerun). Likely cause: the Lowest-priority
      spinner reads its first `GC.CollectionCount` after the test's collect on a busy box. Fix: Start waits until the
      spinner has taken its first count (or the test waits on a ready flag), plus a test that fails without it.
+     **Fixed (lead, 2026-12-12):** `Start` waits (at most 2 s) for the spinner's first count; test
+     `StartWaitsForTheSpinnersFirstCount` delays that count 300 ms and fails without the wait (1 failed
+     with it removed, 11/11 with it).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067

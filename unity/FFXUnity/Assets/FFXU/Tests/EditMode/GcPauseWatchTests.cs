@@ -26,6 +26,26 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void StartWaitsForTheSpinnersFirstCount()
+        {
+            // a slow spinner (a busy box): without Start's wait, the collect comes before the first count and is missed
+            GcPauseWatch.FirstCountDelayMsForTests = 300;
+            try
+            {
+                GcPauseWatch.Start();
+                System.GC.Collect(2, System.GCCollectionMode.Forced, blocking: true, compacting: true);
+                Thread.Sleep(50); // it has turned since
+                Assert.That(GcPauseWatch.Read().Pauses, Is.GreaterThanOrEqualTo(1),
+                    "a collection right after Start is seen");
+            }
+            finally
+            {
+                GcPauseWatch.Stop();
+                GcPauseWatch.FirstCountDelayMsForTests = 0;
+            }
+        }
+
+        [Test]
         public void StartingAgainWhileItRunsKeepsTheCount()
         {
             GcPauseWatch.Start();
