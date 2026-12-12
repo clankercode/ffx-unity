@@ -1321,6 +1321,9 @@ Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` 
 - `--picker-garments[=MODELS]` (lane B247), with `--selftest-party-picker`: measures the cloth surfaces of the staged
   models with each check as `--pose-garments` does (`ffx selftest picker: garments <page> <model>` lines). Nothing
   moves a cloth surface in the picker: each is drawn by its skin.
+- `--picker-closeup=MODEL` (lane B247), with `--selftest-party-picker --picker-shots=DIR`: in the pictures that member's
+  cell is drawn close on the hips (a garment and the legs it hangs over) instead of the whole body; the rest of the
+  picker as the player sees it.
 
 ## Equipment page (lane B153)
 
