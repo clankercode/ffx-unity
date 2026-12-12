@@ -293,6 +293,35 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AnotherRoomFreesTheClothStatesMemory()
+        {
+            // lane B243: every surface begins again in a room, so the state the job kept for a surface is given back
+            // when the room changes (ClothFallbackJob.ReleaseAll)
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f), At(Tidus, 10f, piece: Piece + 1));
+            frames.Add(2, At(Tidus, 20f), At(Tidus, 20f, piece: Piece + 1));
+            frames.Add(3, At(Tidus, 20f), At(Tidus, 20f, piece: Piece + 1));
+            Use(frames);
+            using var rig = new Rig(Tidus, "c001");
+            var one = Snap(1, Character(Tidus, "c001"));
+            var two = Snap(2, Character(Tidus, "c001"));
+            rig.Show(null, one);
+            Assert.That(rig.Tick(), Is.True, "the first update builds the list");
+            var held = ClothJobStateTests.Held();       // a surface stepped in this room: its state is the job's
+            Assert.IsNotNull(held.Mem);
+            Assert.AreEqual(1, ClothFallbackJob.LiveBlocks);
+            rig.Show(one, two, false);
+            Assert.That(rig.Tick(), Is.True);
+            Assert.IsNotNull(held.Mem, "the same room: the state is kept");
+            Assert.AreEqual(1, ClothFallbackJob.LiveBlocks);
+            rig.World.Level = "guad07";
+            rig.Show(two, Snap(3, Character(Tidus, "c001")), false);
+            Assert.That(rig.Tick(), Is.True);
+            Assert.IsNull(held.Mem, "another room: no surface keeps its state");
+            Assert.AreEqual(0, ClothFallbackJob.LiveBlocks);
+        }
+
+        [Test]
         public void WithTheRebuildRuleAPlainUpdateBuildsAgain()
         {
             // --cloth-list=rebuild, the rule before lane B242
