@@ -7,6 +7,29 @@ namespace FFXU.Tests
     public sealed class SphereGridViewTests
     {
         [Test]
+        public void StatsFollowSelectedCharacterAndInPlaceSnapshotUpdates()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var snapshot = new FFXU.Api.Snapshot();
+            snapshot.Save.Valid = true;
+            snapshot.Save.Members.Add(new FFXU.Api.PartyMember { MaxHp = 400, Stats = new byte[] { 10 } });
+            snapshot.Save.Members.Add(new FFXU.Api.PartyMember { MaxHp = 600, Stats = new byte[] { 20 } });
+            var render = typeof(SphereGridView).GetMethod("RenderStats", System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance);
+            Assert.That(render, Is.Not.Null, "Grid should render the selected member's stats");
+            var stats = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-stats");
+            var strength = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(stats, "sphere-stat-2");
+            render.Invoke(view, new object[] { snapshot, 0 });
+            Assert.That(strength.text, Is.EqualTo("10"));
+            render.Invoke(view, new object[] { snapshot, 1 });
+            Assert.That(strength.text, Is.EqualTo("20"));
+            snapshot.Save.Members[1].Stats[0] += 4;
+            render.Invoke(view, new object[] { snapshot, 1 });
+            Assert.That(strength.text, Is.EqualTo("24"));
+        }
+
+        [Test]
         public void HoverSwitchesFromEmptyToUnactivatedStatNode()
         {
             const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
