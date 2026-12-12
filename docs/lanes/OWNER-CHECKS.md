@@ -1748,6 +1748,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (`--battle=34,0,0 --party=01060300020405ff`), Rikku's fringe should sit on her forehead. Toggle F7 both ways:
      Classic hair is the game's own. The first time each model loads there may be a short hitch (follow-up (a)).
      Result:
+227. **Garments hang from their pins** (B247 garment-pins, 3e80a48d0). Developer save 52 (kami01), Remastered:
+     walk behind Yuna (the skirt stays on the dress at the back, no dark slit, and still swings); walk towards
+     Kimahri (the loincloth hangs from his sash, not dragged by his knees); Triangle › party picker (Kimahri's
+     loincloth hangs from his waist). Lulu's skirt and Auron's coat should still swing. F7 Classic: as before.
+     Result:
 
 ## Done
 
