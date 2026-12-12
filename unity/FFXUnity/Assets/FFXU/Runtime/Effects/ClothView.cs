@@ -805,15 +805,22 @@ namespace FFXU.Runtime.Effects
                         segments++; vertices += e.Count;
                         break;
                     }
+                    // a swapped actor's surfaces (as a build stamps the whole actor): their texels are written again too
                     case Source.Transfer:
+                    {
+                        long swap = Mark();
                         weighted += WriteTransfer(e.Item, a.Slot, cur, prev, indices[i], interp, e.Xfer, e.At);
                         AfterGame(e.Item, e.At, e.Count);
+                        Mark(ref ListSwapMs, swap);
                         segments++; vertices += e.Count;
                         break;
+                    }
                     case Source.Group:
                     {
+                        long swap = Mark();
                         int at = e.At;
                         UploadDisplacementGroup(a, e.Model, interp, cur, prev, e.Group, ref at, ref segments, ref vertices, ref weighted);
+                        Mark(ref ListSwapMs, swap);
                         break;
                     }
                     case Source.Fallback:
