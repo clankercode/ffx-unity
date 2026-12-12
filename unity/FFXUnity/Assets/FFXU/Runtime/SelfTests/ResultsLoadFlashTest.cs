@@ -281,7 +281,7 @@ namespace FFXU.Runtime.SelfTests
                     {
                         string phase = battle || end.Open || viewOpen ? "end" : "field";
                         _census.Scan(b + 1, phase, s.Update);
-                        if (phase == "field") _census.ScreenFrame(b + 1, phase, s.Update);
+                        if (phase == "field") { _census.ScreenFrame(b + 1, phase, s.Update); _census.EffectDraws(b + 1, phase); }
                     }
 
                     if (_clipActive && _clip != null)
@@ -409,6 +409,7 @@ namespace FFXU.Runtime.SelfTests
                     {
                         _census.Scan(b + 1, "after", cs.Update);
                         _census.ScreenFrame(b + 1, "after", cs.Update);
+                        _census.EffectDraws(b + 1, "after");
                     }
                 }
             }

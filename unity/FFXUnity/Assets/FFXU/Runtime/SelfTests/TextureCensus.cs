@@ -34,6 +34,11 @@ namespace FFXU.Runtime.SelfTests
         private readonly StreamWriter _log;
         private readonly string _dir;
         private int _shots;
+        private bool _closed;
+        // the effect draws of the last few frames (frame -> text), written out for a frame the screen check flags
+        private readonly Dictionary<int, string> _fx = new();
+        private readonly System.Text.StringBuilder _fxText = new();
+        private StreamWriter? _fxLog;
         internal int NewTextures { get; private set; }
         internal int Remade { get; private set; }
         internal int Saturated { get; private set; }
@@ -102,6 +107,7 @@ namespace FFXU.Runtime.SelfTests
             AsyncGPUReadback.Request(r, 0, TextureFormat.RGBA32, req =>
             {
                 Pending--;
+                if (_closed) return;
                 if (req.hasError) { _log.WriteLine($"{battle},{phase},{frame},0,readback-error,{id},,\"{name}\",{w},{h},,,"); return; }
                 var px = req.GetData<byte>();
                 int sat = 0, lit = 0, total = px.Length / 4;
@@ -146,7 +152,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 Pending--;
                 RenderTexture.ReleaseTemporary(rt);
-                if (req.hasError) return;
+                if (req.hasError || _closed) return;
                 var px = req.GetData<byte>();
                 int sat = 0, total = px.Length / 4;
                 for (int i = 0; i < px.Length; i += 4)
@@ -160,6 +166,12 @@ namespace FFXU.Runtime.SelfTests
                 if (share > 0.002f)
                 {
                     FlaggedFrames++;
+                    // the "after" phase logs at the end of the frame (this frame's capture); the "field" phase logs
+                    // before LateUpdate, so this frame's capture is in the next frame's entry: both are written
+                    _fxLog ??= new StreamWriter(Path.Combine(_dir, "fx-flagged.txt")) { AutoFlush = true };
+                    _fxLog.WriteLine($"=== b{battle} {phase} frame {frame} sat={share:F5}");
+                    for (int f = frame; f <= frame + 1; f++)
+                        if (_fx.TryGetValue(f, out var fx)) { _fxLog.WriteLine($"--- logged at frame {f}"); _fxLog.Write(fx); }
                     if (_frameShots++ < 80)
                     {
                         file = Path.Combine(_dir, $"frame-b{battle}-{phase}-f{frame}.jpg");
@@ -182,8 +194,27 @@ namespace FFXU.Runtime.SelfTests
             });
         }
 
+        /// <summary>The effect draws shown this frame (<see cref="Effects.EffectDrawView.CensusDraws"/>), kept for a few
+        /// frames: written to <c>fx-flagged.txt</c> for a frame the screen check flags, and every 30th frame to
+        /// <c>fx-sample.txt</c> as a clean reference.</summary>
+        internal void EffectDraws(int battle, string phase)
+        {
+            var view = Effects.EffectsRuntime.Instance?.Draw;
+            if (view == null) return;
+            _fxText.Clear();
+            view.CensusDraws(l => _fxText.AppendLine(l));
+            int frame = Time.frameCount;
+            string text = _fxText.ToString();
+            _fx[frame] = text;
+            _fx.Remove(frame - 12);
+            if (frame % 30 == 0)
+                File.AppendAllText(Path.Combine(_dir, "fx-sample.txt"), $"=== b{battle} {phase} frame {frame}\n" + text);
+        }
+
         internal void Close(string summary)
         {
+            _closed = true;
+            _fxLog?.Dispose();
             _log.WriteLine($"0,summary,{Time.frameCount},0,summary,0,,\"{summary}\",,,,,");
             _log.Dispose();
         }
