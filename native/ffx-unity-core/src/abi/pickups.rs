@@ -11,12 +11,14 @@
 //! (`MsFieldItemGet`, `0x00798fd0`), pick the window's text from the battle
 //! end texts (`TkBtlEndGetText`, `0x008bda60`: `0x401d`, item `0x4018`/`0x4019`,
 //! key item `0x4017`, equipment `0x4016`, gil `0x401a`) and open the window
-//! (`Native_MsgOpen`, `0x00858b50`), all in one call of the native. Their
-//! text variables are plain names and numbers (kinds 0 and 1), never the
-//! field pickup variable (`0x37`), so the rule follows those three calls,
-//! not the window's text. The script native itself is a direct Rust call
-//! inside the interpreter's port, so it has no table entry to hook; its
-//! three callees do.
+//! (`Native_MsgOpen`, `0x00858b50` -> `TOOpenWindowAndMessage`, `0x008ade10`),
+//! all in one call of the native. Their text variables are plain names and
+//! numbers (kinds 0 and 1), never the field pickup variable (`0x37`), so the
+//! rule follows those calls, not the window's text. The script VM runs
+//! `Native_MsgOpen` (`0x00858b50`) as Rust (`ffx-script` `native_msg_open`)
+//! without entering the table for script calls, while `native_msg_open` always
+//! calls `TOOpenWindowAndMessage` (`0x008ade10`) through the table, so the
+//! window-open hook sits on `TOOpenWindowAndMessage` (lane B255).
 //!
 //! - `Native_0216` (teach an ability, text `0x401e`) never calls
 //!   `MsFieldItemGet`: not a pickup.
@@ -52,8 +54,10 @@ const FIELD_ITEM_GET: u32 = 0x0079_8fd0;
 const BTL_END_TEXT: u32 = 0x008b_da60;
 /// `MsAddEquipment(record)` (`0x007ab910`): 0 when all 200 slots are used.
 const ADD_EQUIPMENT: u32 = 0x007a_b910;
-/// `Native_MsgOpen(worker, args, stack)` (`0x00858b50`): returns the window.
-const MSG_OPEN: u32 = 0x0085_8b50;
+/// `TOOpenWindowAndMessage(window)` (`0x008ade10`): called through the table
+/// at the end of `Native_MsgOpen` (`ffx-script` `native_msg_open`), even when
+/// the script VM bypasses `0x00858b50` in the table.
+const TO_OPEN_WINDOW_AND_MESSAGE: u32 = 0x008a_de10;
 /// `Msg_CloseWindow(window)` (`0x008640f0`).
 const MSG_CLOSE: u32 = 0x0086_40f0;
 /// `AtelRequestTrigger_008764f0(from, to, kind)`: the talk request.
@@ -453,13 +457,13 @@ fn on_end_text(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 fn on_open(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let window = args.arg(Conv::Cdecl, 0);
     let ret = next.call(e, args);
-    if e.is_main() {
+    if e.is_main() && window < 8 {
         let u = update(e);
         let mut mem = e.mem();
         let bank = mem.read::<i8>(BANK).clamp(0, 1).cast_unsigned();
-        let window = ret.eax;
-        let record = WINDOWS + (u32::from(bank) * 8 + window.min(7)) * WINDOW;
+        let record = WINDOWS + (u32::from(bank) * 8 + window) * WINDOW;
         let text = mem.read::<u32>(record + 8);
         let toast = TOASTS.load(Ordering::Acquire);
         let claim = lock().opened(u, window, bank, text, toast, |treasure, full| {
@@ -482,12 +486,12 @@ fn on_open(e: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
-/// Hooks the three calls of the reward natives (before the boot).
+/// Hooks the calls of the reward natives and window open (before the boot).
 pub(crate) fn register(table: &mut Table) {
     assert!(table.chain(FIELD_ITEM_GET, Link::Rust(on_item_get)));
     assert!(table.chain(ADD_EQUIPMENT, Link::Rust(on_add_equipment)));
     assert!(table.chain(BTL_END_TEXT, Link::Rust(on_end_text)));
-    assert!(table.chain(MSG_OPEN, Link::Rust(on_open)));
+    assert!(table.chain(TO_OPEN_WINDOW_AND_MESSAGE, Link::Rust(on_open)));
 }
 
 /// The close, on the game thread at a boundary: only the window the claim
