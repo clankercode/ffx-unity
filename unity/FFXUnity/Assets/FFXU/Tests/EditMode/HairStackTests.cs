@@ -45,6 +45,16 @@ namespace FFXU.Tests.EditMode
             return w;
         }
 
+        /// <summary>Lane B246: a hair variant is prepared on a worker; this polls until what was asked for is applied.</summary>
+        private static IEnumerator Until(Func<bool> ready)
+        {
+            for (int guard = 0; !ready(); guard++)
+            {
+                if (guard > 20000) Assert.Fail("hair never ready");
+                yield return null;
+            }
+        }
+
         private static float MaxOf(float[] w)
         {
             float m = 0f;
@@ -1199,22 +1209,29 @@ namespace FFXU.Tests.EditMode
                         bool smooth = inst.AppliedSmooth;
                         try
                         {
+                            // Lane B246: a variant is prepared on a worker. Until it is ready the actor keeps what it draws.
                             PartyHairSettings.SetTestOverride(false);
-                            Assert.IsTrue(inst.SyncDetailMeshes(smooth));
+                            Assert.IsFalse(inst.SyncDetailMeshes(smooth), $"{id}: sheets off is not ready at once");
+                            Assert.AreSame(preparedMesh, inst.HairRenderer!.sharedMesh, $"{id} keeps its hair until the new variant is ready");
+                            yield return Until(() => inst.SyncDetailMeshes(smooth));
                             var original = inst.HairRenderer!.sharedMesh;
                             Assert.AreNotSame(preparedMesh, original);
                             LiveLook.Set(true, "test");
                             PartyHairSettings.SetTestOverride(true);
-                            Assert.IsTrue(inst.SyncDetailMeshes(smooth));
-                            Assert.AreSame(original, inst.HairRenderer!.sharedMesh, $"{id} Classic mesh");
+                            Assert.AreSame(original, inst.HairRenderer!.sharedMesh, $"{id} keeps its meshes in Classic until ready");
+                            yield return Until(() => inst.SyncDetailMeshes(smooth));
+                            var classic = inst.HairRenderer!.sharedMesh;
+                            Assert.AreNotSame(preparedMesh, classic, $"{id} Classic mesh");
+                            Assert.AreEqual(original.name, classic.name, $"{id} Classic mesh");
+                            Assert.AreEqual(original.vertexCount, classic.vertexCount, $"{id} Classic mesh");
                             Assert.IsNull(inst.HairDraws);
                             foreach (var binding in inst.Cloth) Assert.IsFalse(binding.HairSurface);
                             LiveLook.Set(false, "test");
-                            Assert.IsTrue(StateView3D.SyncReattachedDetailMesh(inst, smooth));
+                            yield return Until(() => StateView3D.SyncReattachedDetailMesh(inst, smooth));
                             Assert.AreSame(preparedMesh, inst.HairRenderer!.sharedMesh, $"{id} reattached in Remastered");
                             LiveLook.Set(true, "test");
-                            Assert.IsTrue(StateView3D.SyncReattachedDetailMesh(inst, smooth));
-                            Assert.AreSame(original, inst.HairRenderer!.sharedMesh, $"{id} reattached in Classic");
+                            yield return Until(() => StateView3D.SyncReattachedDetailMesh(inst, smooth));
+                            Assert.AreSame(classic, inst.HairRenderer!.sharedMesh, $"{id} reattached in Classic");
                             Assert.IsNull(inst.HairDraws);
                         }
                         finally { LiveLook.Set(false, "test"); PartyHairSettings.ResetForTest(); }

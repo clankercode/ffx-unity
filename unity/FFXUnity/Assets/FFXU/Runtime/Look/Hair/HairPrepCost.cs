@@ -65,6 +65,8 @@ namespace FFXU.Runtime.Looks.Hair
         private static double _frameMs;
         private static double _frameWorkerMs;
         private static readonly double[] _stepMs = new double[Count];
+        /// <summary>The session's main-thread steps, summed over its frames (tests: a step the main thread must not take).</summary>
+        private static readonly double[] _totalSteps = new double[Count];
 
         // The frame that ended last: its steps, for tests that read a step after the frame (StepMs).
         private static int _closedFrame = int.MinValue;
@@ -121,6 +123,7 @@ namespace FFXU.Runtime.Looks.Hair
             {
                 if (Time.frameCount != _frame) CloseFrame();
                 _stepMs[step] += ms;
+                _totalSteps[step] += ms;
                 _frameMs += ms;
                 return;
             }
@@ -274,6 +277,9 @@ namespace FFXU.Runtime.Looks.Hair
         /// <summary>The main-thread hair time of one step in the frame being measured (tests).</summary>
         internal static double StepMs(int step) => _stepMs[step] + _closedSteps[step];
 
+        /// <summary>Tests: what the main thread spent on one step since <see cref="ResetForTest"/>, whatever the frame.</summary>
+        internal static double SessionMs(int step) => _totalSteps[step];
+
         /// <summary>The main thread's hair time of all top-level steps this frame and last (tests).</summary>
         internal static double MainMs
         {
@@ -328,6 +334,9 @@ namespace FFXU.Runtime.Looks.Hair
             Array.Clear(_workerTotal, 0, Count);
             Array.Clear(_stepMs, 0, Count);
             Array.Clear(_closedSteps, 0, Count);
+            Array.Clear(_totalSteps, 0, Count);
+            // The caller is the main thread, whatever a test before this one left running.
+            _mainThread = Environment.CurrentManagedThreadId;
         }
     }
 }
