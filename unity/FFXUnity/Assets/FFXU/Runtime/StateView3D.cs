@@ -179,7 +179,7 @@ namespace FFXU.Runtime
         public bool HideCharacters { get; private set; }
         // lane B116: tracks LiveLook + ModelDetailSettings revisions so Smooth hands swaps live without restart.
         private int _detailLookRev = -1, _detailSettingsRev = -1;
-        private bool _detailMeshSyncPending;
+        private bool _detailMeshSyncPending, _detailHair;
         // lane B231: tracks room, look, model-detail and battle transitions so ModelBounds drops stale swapped entries.
         private string _boundsLevel = "";
         private int _boundsLookRev = -1, _boundsSettingsRev = -1;
@@ -1729,7 +1729,9 @@ namespace FFXU.Runtime
             if (Looks.LiveLook.ClassicOnly) return;
             int lookRev = Looks.LiveLook.Revision;
             int setRev = Looks.ModelDetail.ModelDetailSettings.Revision;
-            if (lookRev == _detailLookRev && setRev == _detailSettingsRev && !_detailMeshSyncPending) return;
+            bool hair = Looks.Hair.PartyHairSettings.Enabled;
+            if (lookRev == _detailLookRev && setRev == _detailSettingsRev && hair == _detailHair && !_detailMeshSyncPending) return;
+            _detailHair = hair;
             _detailLookRev = lookRev;
             _detailSettingsRev = setRev;
             bool wantSmooth = Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;

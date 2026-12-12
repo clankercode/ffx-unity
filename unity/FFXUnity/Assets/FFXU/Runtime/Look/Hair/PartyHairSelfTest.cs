@@ -20,7 +20,7 @@ namespace FFXU.Runtime.Looks.Hair
     /// <summary>
     /// <c>--selftest-hair-cost=S --devsave=N --assume-focus [--hair-cost-warp=MAP,ENTRANCE]</c>:
     /// Uncapped ABAB (<c>off-1, on-1, off-2, on-2</c>) cost measurement of Remastered party hair physics on a real GPU
-    /// (<c>test-box --exclusive</c>), reporting main-thread work minus waits, render thread, GPU, and frame gap (mean &amp; p95).
+    /// (<c>test-box --exclusive</c>), reporting main-thread work minus waits, render thread, GPU, and frame gap (mean, p95 &amp; p99).
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class PartyHairSelfTest : MonoBehaviour
@@ -146,6 +146,9 @@ namespace FFXU.Runtime.Looks.Hair
             var renderRec = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             var gpuRec = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
 
+            bool wasProfiling = LiveLookProfile.Enabled;
+            LiveLookProfile.Enabled = true;
+            int driver = LiveLookProfile.Register("FFXU.LiveLook.PartyHair");
             var phases = new (string Name, bool Enabled)[]
             {
                 ("off-1", false),
@@ -161,6 +164,8 @@ namespace FFXU.Runtime.Looks.Hair
                     PartyHairSettings.SetTestOverride(p.Enabled);
                     yield return Seconds(1.5, $"cost {p.Name}: warm");
 
+                    var driverMs = new List<double>(4096);
+                    long driverBytes = 0;
                     var gapMs = new List<double>(4096);
                     var mainWorkMs = new List<double>(4096);
                     var renderMs = new List<double>(4096);
@@ -172,6 +177,8 @@ namespace FFXU.Runtime.Looks.Hair
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
                         yield return null;
+                        LiveLookProfile.ReadFrame(driver, Time.frameCount - 1, out double ms, out long bytes, out int calls);
+                        if (calls > 0) { driverMs.Add(ms); driverBytes += bytes; }
                         gapMs.Add(Time.unscaledDeltaTime * 1000.0);
                         if (PartyHairRuntime.ActiveActors > maxActors) maxActors = PartyHairRuntime.ActiveActors;
                         if (PartyHairRuntime.LastMaxDisplacement > maxDisp) maxDisp = PartyHairRuntime.LastMaxDisplacement;
@@ -191,12 +198,13 @@ namespace FFXU.Runtime.Looks.Hair
                     }
 
                     string line = FormattableString.Invariant(
-                        $"{p.Name} (actors={maxActors}, maxDisp={maxDisp:F3}, frames={gapMs.Count}, map={StateView3D.Instance?.MapLevel}): mainWork {Stat(mainWorkMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
+                        $"{p.Name} (actors={maxActors}, maxDisp={maxDisp:F3}, frames={gapMs.Count}, map={StateView3D.Instance?.MapLevel}): driver {Stat(driverMs)} ({driverBytes} B/{driverMs.Count} frames), mainWork {Stat(mainWorkMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
                     Debug.Log("ffx party-hair: cost " + line);
                 }
             }
             finally
             {
+                LiveLookProfile.Enabled = wasProfiling;
                 if (mainRec.Valid) mainRec.Dispose();
                 if (waitRec.Valid) waitRec.Dispose();
                 if (gfxWaitRec.Valid) gfxWaitRec.Dispose();
@@ -223,7 +231,8 @@ namespace FFXU.Runtime.Looks.Hair
             values.Sort();
             double mean = sum / values.Count;
             double p95 = values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.95 * values.Count) - 1)];
-            return FormattableString.Invariant($"{mean:F2} ms (p95 {p95:F2})");
+            double p99 = values[(int)Math.Ceiling(0.99 * values.Count) - 1];
+            return FormattableString.Invariant($"{mean:F3} ms (p95 {p95:F3}, p99 {p99:F3})");
         }
 
         private void Finish(bool ok, string detail)
