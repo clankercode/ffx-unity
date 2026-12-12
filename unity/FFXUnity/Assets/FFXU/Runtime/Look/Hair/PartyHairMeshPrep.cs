@@ -455,10 +455,14 @@ namespace FFXU.Runtime.Looks.Hair
         {
             info = null;
             if (weights == null) return source;
+            long clone = HairPrepCost.Mark();
             Mesh dst = mutateInPlace ? source : UnityEngine.Object.Instantiate(source);
             if (!mutateInPlace) dst.name = source.name + " (PartyHair)";
+            long uvs = HairPrepCost.Mark();
+            HairPrepCost.Add(HairPrepCost.WeightsClone, clone);
             dst.SetUVs(4, weights.Uv4);
             dst.SetUVs(5, weights.Uv5);
+            HairPrepCost.Add(HairPrepCost.WeightsUvs, uvs);
             info = weights.Info;
             return dst;
         }
@@ -484,7 +488,9 @@ namespace FFXU.Runtime.Looks.Hair
                 || meshIndex < 0 || primitiveIndices == null)
                 return Array.Empty<int>();
 
+            long read = HairPrepCost.Mark();
             var verts = source.vertices;
+            HairPrepCost.Add(HairPrepCost.DisplacedRead, read);
             int vCount = verts.Length;
             if (vCount == 0) return Array.Empty<int>();
 
@@ -502,7 +508,9 @@ namespace FFXU.Runtime.Looks.Hair
                 if (mat == null || !mat.HasProperty("_AlphaThreshold") || mat.GetFloat("_AlphaThreshold") <= 0.05f)
                     continue;
 
+                read = HairPrepCost.Mark();
                 var tris = source.GetTriangles(s);
+                HairPrepCost.Add(HairPrepCost.DisplacedRead, read);
                 if (tris.Length < 3) continue;
 
                 float minY = float.MaxValue, maxY = float.MinValue, maxZ = float.MinValue, maxAbsX = 0f;
