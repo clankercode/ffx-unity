@@ -472,19 +472,23 @@ namespace FFXU.Modding
             for (int i = 0; i < list.Count; i++)
             {
                 var mb = list[i];
-                bool on = false;
+                bool on = false, front = false;
                 float x = 0, y = 0;
                 if (cam != null && BattlerPoints.Head(s, mb.Index, out var at))
                 {
                     var vp = cam.WorldToViewportPoint(at);
-                    if (vp.z > 0f && float.IsFinite(vp.x) && float.IsFinite(vp.y)
-                        && vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f)
+                    // lane B248: a head in front of the camera has a place even off the screen (its label is pinned to an edge)
+                    if (vp.z > 0f && float.IsFinite(vp.x) && float.IsFinite(vp.y))
                     {
-                        on = true;
+                        front = true;
                         x = vp.x; y = 1f - vp.y;
+                        on = vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f;
                     }
                 }
-                if (mb.OnScreen != on || mb.X != x || mb.Y != y) { mb.OnScreen = on; mb.X = x; mb.Y = y; list[i] = mb; }
+                if (mb.OnScreen != on || mb.X != x || mb.Y != y || mb.InFront != front)
+                {
+                    mb.OnScreen = on; mb.X = x; mb.Y = y; mb.InFront = front; list[i] = mb;
+                }
             }
         }
 

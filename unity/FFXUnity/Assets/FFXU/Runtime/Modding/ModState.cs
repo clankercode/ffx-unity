@@ -49,12 +49,15 @@ namespace FFXU.Modding
         /// behind the camera or not drawn.</summary>
         public bool OnScreen;
         public float X, Y;
+        /// <summary>Lane B248: the head is in front of the camera, so <see cref="X"/> and <see cref="Y"/> say where it is even
+        /// when it is off the screen (they may lie outside 0..1). False: behind the camera or not drawn, and they are 0.</summary>
+        public bool InFront;
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
             && string.Equals(Name, o.Name, System.StringComparison.Ordinal) && string.Equals(Letter, o.Letter, System.StringComparison.Ordinal)
             && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
-            && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y;
+            && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y && InFront == o.InFront;
     }
 
     /// <summary>
