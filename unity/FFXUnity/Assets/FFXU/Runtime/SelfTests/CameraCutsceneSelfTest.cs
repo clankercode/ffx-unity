@@ -1504,6 +1504,13 @@ namespace FFXU.Runtime
             int clothStepFrames = 0;
             double clothRunMs = 0;
             int clothRunFrames = 0, clothOffScreen = 0, clothStarts = 0, clothFar = 0, clothHeld = 0;
+            // lane B242: the cloth list's parts in the frames that built it (ClothView's stamps of the frame)
+            var listMs = new List<double>(512); var listRead = new List<double>(512); var listSwap = new List<double>(512); var listMatch = new List<double>(512);
+            var listDecode = new List<double>(512); var listGame = new List<double>(512); var listBlock = new List<double>(512); var listUnmatched = new List<double>(512);
+            int listBuilt = 0, rebuilds0 = ClothView.ListRebuilds, refreshes0 = ClothView.ListRefreshes;
+            int[] why0 = (int[])ClothView.ListRebuildWhy.Clone();
+            bool wasMeasuringList = ClothView.MeasureList;
+            ClothView.MeasureList = true;
             long draws = 0, batches = 0, setPass = 0, tris = 0;
             double poseMs = 0;
             var drawnNames = new Dictionary<string, int>();
@@ -1549,6 +1556,17 @@ namespace FFXU.Runtime
                             clothFar += ClothView.FallbackFar; clothHeld += ClothView.FallbackFarHeld;
                             clothStarts += ClothView.FallbackStarts;
                             clothWriteMs += ClothView.FallbackWriteMs;
+                        }
+                        // the list's parts as this frame's share: zero in a frame that kept it
+                        if (ClothView.ListFrame == Time.frameCount)
+                        {
+                            listBuilt++;
+                            listMs.Add(ClothView.ListMs); listRead.Add(ClothView.ListReadMs); listSwap.Add(ClothView.ListSwapMs); listMatch.Add(ClothView.ListMatchMs);
+                            listDecode.Add(ClothView.ListDecodeMs); listGame.Add(ClothView.ListGameMs); listBlock.Add(ClothView.ListBlockMs); listUnmatched.Add(ClothView.ListUnmatchedMs);
+                        }
+                        else
+                        {
+                            listMs.Add(0); listRead.Add(0); listSwap.Add(0); listMatch.Add(0); listDecode.Add(0); listGame.Add(0); listBlock.Add(0); listUnmatched.Add(0);
                         }
                     }
                     if (GameHost.Instance is not { View: { Current: { } s } }) continue;
@@ -1615,6 +1633,7 @@ namespace FFXU.Runtime
             }
             finally
             {
+                ClothView.MeasureList = wasMeasuringList;
                 if (clock != null) StopCoroutine(clock);
                 FrameMarks.End();
                 if (_probes)
@@ -1684,7 +1703,10 @@ namespace FFXU.Runtime
                 clothPackMs / stepped, clothStepMs / Math.Max(clothStepFrames, 1), clothBackMs / stepped, clothOffScreen / stepped, clothStarts / stepped,
                 clothWaitMs / Math.Max(clothStepFrames, 1), clothFar / stepped, clothHeld / stepped)
                 + string.Format(CultureInfo.InvariantCulture, " [run: step {0:F2} ms in {1} of {2} frames; {3} workers]",
-                clothRunMs / Math.Max(clothRunFrames, 1), clothRunFrames, clothFrames, ClothFallbackJob.Workers);
+                clothRunMs / Math.Max(clothRunFrames, 1), clothRunFrames, clothFrames, ClothFallbackJob.Workers)
+                // lane B242: the list's own parts (ClothView.Tick outside the C# cloth's step): a frame's share as mean / p95, and
+                // a built frame's mean
+                + ListSplit(listBuilt, ClothView.ListRebuilds - rebuilds0, ClothView.ListRefreshes - refreshes0, ClothView.RebuildsSince(why0), listMs, listRead, listSwap, listMatch, listDecode, listGame, listBlock, listUnmatched);
             Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx camera-cutscene: {0} {1} asked {2} drawn {3}{4} at {5} s, control {6}, event frame {7}: {8}f {9:F1} fps, game {10:F1} upd/s {11:F1} ticks/s ({12:F2}x) | " +
                 "work {13}/{14}/{15}/max {16:F1} ms render {17}/{18}/{19} gpu {20}/{21}/{22} gap {23}/{24}/{25} | " +
@@ -1801,6 +1823,30 @@ namespace FFXU.Runtime
 
         /// <summary>Scene frames both cameras need before the rule judges the p95: under it the percentile rests on a few frames.</summary>
         internal const int P95Frames = 200;
+
+        /// <summary>
+        /// Lane B242: the cloth list's parts of a window (ClothView's stamps of the frames that built the list, as every
+        /// frame's share): each as mean / p95, then the mean of a frame that built the list.
+        /// </summary>
+        private static string ListSplit(int built, int again, int kept, string why, params List<double>[] parts)
+        {
+            if (built == 0 || parts.Length == 0) return "";
+            var frame = new StringBuilder(" [list worked in ").Append(built).Append(" frames: built again in ").Append(again).Append(" (").Append(why).Append("), a plain update kept it in ")
+                .Append(kept).Append("; a frame mean/p95 ms: ");
+            var builtMean = new StringBuilder("; a list frame ms: ");
+            string[] names = { "list", "read", "swapped", "match", "decode", "game", "blocks", "unmatched" };
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string name = i < names.Length ? names[i] : i.ToString();
+                var (mean, p95, _, _) = Stats(parts[i]);
+                double sum = 0;
+                foreach (var x in parts[i]) sum += x;
+                if (i > 0) { frame.Append(", "); builtMean.Append(", "); }
+                frame.Append(name).Append(' ').Append(F(mean)).Append('/').Append(F(p95));
+                builtMean.Append(name).Append(' ').Append(F(sum / built));
+            }
+            return frame.Append(builtMean).Append(']').ToString();
+        }
 
         /// <summary>
         /// The rule's verdict for one own camera against the Game camera, over their scene frames (main-thread work a frame).
