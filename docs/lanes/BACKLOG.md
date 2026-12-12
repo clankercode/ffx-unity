@@ -849,6 +849,7 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   0.13-0.17 and copy back 0.05-0.07 → state in job memory; pose 0.18 → into the job); (l) kino07: HD hair group
   texels 0.40-0.43 ms a list frame (five characters) written again every update; (m) First not rerun after the
   review (lane: +0.77 → +0.59, within).
+  Post-land: compile ok, EditMode `Cloth|Camera|BoxHold|HdSleeves` 232/230/0/2, POSTLAND OK.
   (k) → **lane B243 `cloth-job-state`** (glm-5.4; brief `docs/lanes/briefs/B243-cloth-job-state.md`).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
