@@ -25,8 +25,8 @@ namespace FFXU.Runtime.DebugTools
         private const float TurnSeconds = 10f;
         /// <summary>Lane B252: the fixed three-quarter turn an idling model is shown at (degrees about up).</summary>
         internal const float IdleYaw = -24f;
-        /// <summary>Lane B252: room around the posed bones' extent, as a share of its largest side (skin past the bones).</summary>
-        internal const float IdlePad = 0.12f;
+        /// <summary>Lane B252: room around the posed figure's extent, as a share of its largest side.</summary>
+        internal const float IdlePad = 0.03f;
         /// <summary>Lane B252: the share of the picture the padded figure may fill (the rest is margin).</summary>
         internal const float IdleFill = 0.94f;
         private const int IdleSamples = 8;
@@ -83,6 +83,8 @@ namespace FFXU.Runtime.DebugTools
         private float _idleAge;
         private readonly List<SkinnedMeshRenderer> _skins = new List<SkinnedMeshRenderer>();
         private readonly List<Vector3> _framePoints = new List<Vector3>();
+        private readonly List<Vector3> _bakedVerts = new List<Vector3>();
+        private Mesh? _bakeMesh;
         private Matrix4x4 _view = Matrix4x4.identity;
         private Matrix4x4 _projection = Matrix4x4.identity;
         private Vector3 _eye;
@@ -195,6 +197,11 @@ namespace FFXU.Runtime.DebugTools
                 _target.Release();
                 DestroyObject(_target);
                 _target = null;
+            }
+            if (_bakeMesh != null)
+            {
+                DestroyObject(_bakeMesh);
+                _bakeMesh = null;
             }
             if (_commands != null)
             {
@@ -400,8 +407,10 @@ namespace FFXU.Runtime.DebugTools
         }
 
         /// <summary>
-        /// Lane B252: frames the figure as it idles (its bones over the whole loop, padded for the skin past them)
-        /// to fill the picture from the fixed view, as the party portraits are framed on their bodies.
+        /// Lane B252: frames the figure as it idles (its skinned surface at <see cref="IdleSamples"/> points of the
+        /// loop, rigid parts by their bounds) to fill the picture from the fixed view, as the party portraits are
+        /// framed on their bodies. Bones alone miss what hangs past them (a horn, a wing) and count bones the skin
+        /// never reaches (a root left on the ground under a flier). Runs once per model.
         /// </summary>
         private void FrameIdle()
         {
@@ -410,15 +419,10 @@ namespace FFXU.Runtime.DebugTools
             for (int k = 0; k < samples; k++)
             {
                 if (_clip != null) _bones!.Play(_clip, _clip.Length * k / samples);
-                for (int i = 0; i < _bones!.BoneCount; i++)
-                {
-                    var t = _bones.BoneTransform(i);
-                    if (t == null) continue;
-                    // world space, as the view below (the stage sits at the origin, unturned)
-                    var p = t.position;
-                    if (float.IsFinite(p.x + p.y + p.z)) _framePoints.Add(p);
-                }
+                AddFigurePoints();
             }
+            if (_bakeMesh != null) _bakeMesh.Clear();
+            _bakedVerts.Clear();
             if (_framePoints.Count < 2) return;
             if (!FitView(_framePoints, CameraDir, Fov, IdlePad, IdleFill, _round, out var centre, out float distance, out float reach)) return;
             var eye = centre + CameraDir * distance;
@@ -429,6 +433,39 @@ namespace FFXU.Runtime.DebugTools
             _far = distance + reach * 2f;
             _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
             _framePoints.Clear();
+        }
+
+        /// <summary>Lane B252: the drawn figure's points in world space (the view is built there; the stage sits at the origin, unturned).</summary>
+        private void AddFigurePoints()
+        {
+            if (_instance == null) return;
+            foreach (var part in _instance.Parts)
+            {
+                var renderer = part.Renderer;
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                if (renderer is SkinnedMeshRenderer skin)
+                {
+                    _bakeMesh ??= new Mesh { name = "FFXU aeon frame bake" };
+                    skin.BakeMesh(_bakeMesh, true);
+                    _bakeMesh.GetVertices(_bakedVerts);
+                    var t = skin.transform;
+                    var m = Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
+                    for (int i = 0; i < _bakedVerts.Count; i++) AddFramePoint(m.MultiplyPoint3x4(_bakedVerts[i]));
+                }
+                else if (part.Mesh != null)
+                {
+                    var m = renderer.transform.localToWorldMatrix;
+                    var b = part.Mesh.bounds;
+                    for (int corner = 0; corner < 8; corner++)
+                        AddFramePoint(m.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents, new Vector3(
+                            (corner & 1) == 0 ? -1f : 1f, (corner & 2) == 0 ? -1f : 1f, (corner & 4) == 0 ? -1f : 1f))));
+                }
+            }
+        }
+
+        private void AddFramePoint(Vector3 p)
+        {
+            if (float.IsFinite(p.x + p.y + p.z)) _framePoints.Add(p);
         }
 
         /// <summary>
@@ -617,6 +654,7 @@ namespace FFXU.Runtime.DebugTools
             _idleAge = 0f;
             _skins.Clear();
             _framePoints.Clear();
+            _bakedVerts.Clear();
             _ready = false;
             _failed = false;
             _drawnOnce = false;
