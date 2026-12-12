@@ -609,6 +609,10 @@ namespace FFXU.Runtime
                 ApplyInstanceMeshes(instance, ModelDetailSettings.SmoothHandsEnabled, drapeCloth);
             }
 
+            internal bool WantsHairSurface => _kind == "chr" && PartyHairSettings.Enabled
+                && PartyHairProfile.ForModel(_name) is { } profile && HairSurface.Supports(profile)
+                && PartyHairSettings.Includes(profile) && !(BuildFlavor.IsDev && GameSettings.Flag("hair-old-surface"));
+
             /// <summary>
             /// Applies cached smooth/original (and draped) meshes synchronously to <paramref name="instance"/>.
             /// Returns true if every part's desired mesh was already cached; false if a background worker build
@@ -693,11 +697,11 @@ namespace FFXU.Runtime
                     }
                 }
                 if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs!);
-                if (allReady && PartyHairSettings.Enabled && instance.HairInfo is { } head && HairSurface.Supports(head.Profile)
-                    && PartyHairSettings.Includes(head.Profile) && instance.HairRenderer != null
-                    && !(BuildFlavor.IsDev && GameSettings.Flag("hair-old-surface")))
+                bool wantsHair = WantsHairSurface;
+                if (allReady && wantsHair && instance.HairInfo is { } head && instance.HairRenderer != null)
                     ApplyHairSurfaces(instance, head, instance.HairRenderer, wantSmooth);
                 instance.AppliedSmooth = wantSmooth && allReady;
+                instance.AppliedHairSurfaceSetting = wantsHair && allReady;
                 return allReady;
             }
 
@@ -706,6 +710,7 @@ namespace FFXU.Runtime
                 var key = (primary.sharedMesh, model.DrapeCloth, smooth);
                 if (!_hairSurfaces.TryGetValue(key, out var surfaces))
                 {
+                    long started = System.Diagnostics.Stopwatch.GetTimestamp();
                     var plans = new List<HairSurface.Part>();
                     var indices = new List<int>();
                     Vector3 origin = head.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero);
@@ -756,6 +761,11 @@ namespace FFXU.Runtime
                             HairSurface.PinContacts(surface.Mesh, primary.sharedMaterials, part.ClothSubmeshes, head, surfaces);
                     }
                     _hairSurfaces.Add(key, surfaces);
+                    if (BuildFlavor.IsDev)
+                    {
+                        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d / System.Diagnostics.Stopwatch.Frequency;
+                        Debug.Log($"ffx hair surface prep: {_name} draped={model.DrapeCloth} smooth={smooth} main={ms:F3} ms");
+                    }
                 }
                 var draws = new List<HairSurface.Draw>();
                 foreach (var surface in surfaces)
@@ -1141,7 +1151,7 @@ namespace FFXU.Runtime
             internal readonly Asset? OwnerAsset;
             internal readonly bool DrapeCloth;
             internal readonly ClothRetargetMap? ClothRetarget;
-            internal bool AppliedSmooth;
+            internal bool AppliedSmooth, AppliedHairSurfaceSetting;
             // lane B185 (hair): prepared party hair metadata and target renderer (null on non-party / ClassicOnly).
             internal Looks.Hair.PartyHairMeshInfo? HairInfo;
             internal SkinnedMeshRenderer? HairRenderer;

@@ -1288,9 +1288,12 @@ namespace FFXU.Runtime
             if (n.Instance == null || Looks.LiveLook.ClassicOnly) return;
             if (n.View.IsReplacement) { Animation.RigReadAudit.NoteLoopSubdividerSkipped(); return; }
             bool wantSmooth = Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;
-            if (n.Instance.AppliedSmooth != wantSmooth && !n.Instance.SyncDetailMeshes(wantSmooth))
-                _detailMeshSyncPending = true;
+            if (!SyncReattachedDetailMesh(n.Instance, wantSmooth)) _detailMeshSyncPending = true;
         }
+
+        internal static bool SyncReattachedDetailMesh(ClassicLibrary.Instance instance, bool wantSmooth) =>
+            (instance.AppliedSmooth == wantSmooth && instance.AppliedHairSurfaceSetting == (instance.OwnerAsset?.WantsHairSurface ?? false))
+            || instance.SyncDetailMeshes(wantSmooth);
 
         private void ParkReady(string key, ClassicLibrary.Instance inst)
         {
