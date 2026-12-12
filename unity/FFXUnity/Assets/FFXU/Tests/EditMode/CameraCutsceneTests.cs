@@ -732,8 +732,10 @@ namespace FFXU.Tests
             Assert.That(CameraCutsceneSelfTest.TalkFailed(0.1, true, WalkCancelReason.TalkRefused), Is.True);
             Assert.That(CameraCutsceneSelfTest.TalkFailed(0.5, true, WalkCancelReason.Arrived), Is.True);
             Assert.That(CameraCutsceneSelfTest.TalkFailed(0.8, true, WalkCancelReason.Stuck), Is.True);
-            // a stick walk under a second: not yet
-            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.5, false, WalkCancelReason.None), Is.False);
+            // a stick walk under a second that did not arrive is one too (lane B244): before it was none, and the next
+            // window made it again from the same place until the run's time was up
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.5, false, WalkCancelReason.None), Is.True, "a stick walk under a second");
+            Assert.That(CameraCutsceneSelfTest.TalkFailed(0.1, false, WalkCancelReason.ControlLost), Is.True);
             Assert.That(CameraCutsceneSelfTest.TriedSeconds, Is.EqualTo(1f));
         }
 
@@ -832,6 +834,104 @@ namespace FFXU.Tests
             // under a tenth of the Game camera's updates a second
             Assert.That(CameraCutsceneSelfTest.UnlikeNote("Free", 2.9, 30.0), Is.Not.Null);
             Assert.That(CameraCutsceneSelfTest.UnlikeNote("Free", 3.0, 30.0), Is.Null);
+        }
+
+        [Test]
+        public void TalkAllKeepsWhoWasTalkedAcrossARound()
+        {
+            // Lane B240's First run in the Great Hall: the game took the control for three frames during the walk to c002,
+            // nobody un-talked was offered when it came back, the round ended, and round 2 walked to c003, c007 and c006
+            // again (11 walks; the Third run's 6). A round in the same room keeps who was talked to (NewRound, lane B244).
+            static TalkTargetInfo Person(ushort worker, float x, float z) =>
+                new TalkTargetInfo { WorkerId = worker, WorkerType = 1, ActorSlot = worker, PosX = x, PosZ = z };
+            var people = new List<TalkTargetInfo>
+            {
+                Person(1, 40, -35), Person(2, -49, -61), Person(3, -12, -55), Person(4, 44, -48), Person(5, 8, -24), Person(6, 19, -120),
+            };
+            var talked = new HashSet<int> { 6, 5, 3 };   // c003, c007 and c006
+            int talkedInRound = 3;
+            Vector3 me = new Vector3(-1, 0, -59);       // where the control came back
+            int Pick() => people[CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], _ => 2, talked,
+                new Dictionary<int, Vector3>(), me, _ => true, new HashSet<int>(), (s, u) => false, _ => Vector3.zero)].WorkerId;
+
+            Assert.That(CameraCutsceneSelfTest.NewRound(1, ref talkedInRound, talked), Is.EqualTo(2));
+            Assert.That(talkedInRound, Is.Zero, "the round counts its own talks");
+            Assert.That(talked, Is.EquivalentTo(new[] { 6, 5, 3 }), "who was talked to stays so");
+            // the farthest un-talked from here, never one of the three
+            Assert.That(Pick(), Is.EqualTo(2), "c005: 48 units; c002 is 47.5 and c004 46.3");
+            talked.Add(2);
+            Assert.That(Pick(), Is.EqualTo(1));
+            talked.Add(1);
+            Assert.That(Pick(), Is.EqualTo(4));
+            talked.Add(4);
+            Assert.That(CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], _ => 2, talked,
+                new Dictionary<int, Vector3>(), me, _ => true, new HashSet<int>(), (s, u) => false, _ => Vector3.zero), Is.EqualTo(-1), "everybody talked to: nobody is picked");
+        }
+
+        [Test]
+        public void APickAsksEachPathOnceAndTheSamePlaceNoneAgain()
+        {
+            // Lane B240's review: NextTalkTarget made O(people squared) FindPath calls a pick (in NextStone a stone's own
+            // path once per un-talked it may lead to, beside the leading one). Beside c005 no un-talked has a clear path,
+            // so the three talked to before are tried as ways to the un-talked (lane B244: TalkPaths asks each once).
+            static TalkTargetInfo Person(ushort worker, float x, float z) =>
+                new TalkTargetInfo { WorkerId = worker, WorkerType = 1, ActorSlot = worker, PosX = x, PosZ = z };
+            var people = new List<TalkTargetInfo>
+            {
+                Person(1, 40, -35), Person(2, -49, -61), Person(3, -12, -55), Person(4, 44, -48), Person(5, 8, -24), Person(6, 19, -120),
+            };
+            var talked = new HashSet<int> { 6, 5, 2 };
+            var asked = new Dictionary<string, int>();
+            void Ask(string key) => asked[key] = asked.TryGetValue(key, out int n) ? n + 1 : 1;
+            var paths = new CameraCutsceneSelfTest.TalkPaths(
+                i => { Ask("path " + people[i].WorkerId); return talked.Contains(people[i].WorkerId); },
+                i => { Ask("stand " + people[i].WorkerId); return new Vector3(i, 0, 0); },
+                (s, u) => { Ask("lead " + people[s].WorkerId + ">" + people[u].WorkerId); return true; });
+            Vector3 me = new Vector3(-45, 0, -55);
+            int Pick() => CameraCutsceneSelfTest.NextTalkTarget(people.Count, i => people[i], _ => 2, talked,
+                new Dictionary<int, Vector3>(), me, new HashSet<int>(), paths);
+
+            Assert.That(people[Pick()].WorkerId, Is.EqualTo(2), "c005 beside the leader leads to c004, the farthest un-talked");
+            Assert.That(CameraCutsceneSelfTest.PickWhy, Is.EqualTo("leads"));
+            Assert.That(asked.Values, Is.All.EqualTo(1), "each path once a pick: " + string.Join(", ", asked));
+            Assert.That(asked.Count, Is.EqualTo(15), "6 paths, 6 leading ones, 3 standing places: 24 searches before lane B244");
+            Assert.That(paths.Searches, Is.EqualTo(15));
+            int searches = paths.Searches;
+            Assert.That(people[Pick()].WorkerId, Is.EqualTo(2));
+            Assert.That(paths.Searches, Is.EqualTo(searches), "the same pick at the same place: no path asked again");
+            // the leader moved on: another place
+            Assert.That(CameraCutsceneSelfTest.TalkPathsAt(new Vector3(-45, 0, -55), new Vector3(-45.3f, 0, -55.2f)), Is.True);
+            Assert.That(CameraCutsceneSelfTest.TalkPathsAt(new Vector3(-45, 0, -55), new Vector3(-45.3f, 0, -56.2f)), Is.False);
+        }
+
+        [Test]
+        public void TheWindowLineSaysReleaseCountersAreNotThereInsteadOfZeros()
+        {
+            // Lane B244: B240's window line printed zeros for all four counters in a release player, for it read them only
+            // when all four were kept and Total Batches Count is kept nowhere; zeros would read as a camera that draws
+            // nothing. A release player keeps the other three (the hall run), the Editor the same three.
+            string release = CameraCutsceneSelfTest.CountersText(false, false, false, false, false, 0, 0, 0, 0);
+            Assert.That(release, Is.EqualTo(" | counters: n/a (release)"));
+            Assert.That(release, Does.Not.Contain("draws 0"));
+            Assert.That(CameraCutsceneSelfTest.CountersText(false, false, false, false, true, 0, 0, 0, 0), Does.Contain("development player keeps none"));
+            string kept = CameraCutsceneSelfTest.CountersText(true, true, true, true, false, 135.4, 120, 44, 210.5);
+            Assert.That(kept, Is.EqualTo(" | counters: draws 135 batches 120 setpass 44 tris 211k a frame"));
+            // where some exist and some do not (the Editor): each is read where it is
+            Assert.That(CameraCutsceneSelfTest.CountersText(true, false, true, true, false, 135.4, 0, 44, 210.5),
+                Is.EqualTo(" | counters: draws 135 batches n/a setpass 44 tris 211k a frame"));
+        }
+
+        [Test]
+        public void TheRenderCountersExistWhereTheProfilerDoes()
+        {
+            // Where they exist (lane B244): in the Editor three of the four counters are valid from StartNew on. Total
+            // Batches Count is not, not even there (found by this test's first run), so each counter is read where it
+            // exists. A release player keeps the same three (lane B244's hall run: 122 of 122 window lines read them).
+            foreach (string name in new[] { "Draw Calls Count", "SetPass Calls Count", "Triangles Count" })
+            {
+                using (var recorder = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, name))
+                    Assert.That(recorder.Valid, Is.True, name);
+            }
         }
     }
 }
