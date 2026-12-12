@@ -114,10 +114,11 @@ namespace FFXU.Runtime.SelfTests
 
             // the Triangle menu; its option list prefetches the members' models
             host.TapUpdates(TriangleScan);
-            yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0 && cs.Menus.MainOptionList.Count > 0,
-                "Triangle menu open");
+            yield return MeasureTriangleOpen(host);
             if (_done) yield break;
             yield return WaitSeconds(0.4);
+            // lane B250 review: the Triangle menu alone (party table and option list, no picker cards)
+            if (_costSeconds > 0) { yield return MeasureCost("triangle", _costSeconds); if (_done) yield break; }
 
             // 1. Status: the first open (main-thread work), cards, keyboard, mouse, pictures, the strip, Back
             yield return OpenSelect(host, StatusId, measureFirst: true);
@@ -661,6 +662,38 @@ namespace FFXU.Runtime.SelfTests
                 host.TapUpdates(scan == 0 ? DownScan : scan);
                 yield return WaitUpdates(host, 6);
             }
+        }
+
+        /// <summary>
+        /// Lane B250 review: the Triangle menu's open, from the tap to the menu up plus the 30 frames after it (the
+        /// party table's first fill): main-thread work per frame (minus present waits) and the bytes allocated.
+        /// </summary>
+        private IEnumerator MeasureTriangleOpen(GameHost host)
+        {
+            var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+            var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            bool gcKnown = AllocCounter.Available;
+            long gc0 = AllocCounter.TotalBytes();
+            double t0 = Time.realtimeSinceStartupAsDouble, upAt = -1, worst = 0, sum = 0;
+            int frames = 0, after = 0, worstFrame = 0;
+            while (!_done && after < 30 && Time.realtimeSinceStartupAsDouble - t0 < 20)
+            {
+                yield return null;
+                frames++;
+                double w = main.Valid && main.Count > 0 ? Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6 : 0;
+                sum += w;
+                if (w > worst) { worst = w; worstFrame = frames; }
+                if (upAt < 0 && host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0 && cs.Menus.MainOptionList.Count > 0)
+                    upAt = Time.realtimeSinceStartupAsDouble;
+                if (upAt >= 0) after++;
+            }
+            long gc = gcKnown ? AllocCounter.TotalBytes() - gc0 : -1;
+            main.Dispose(); wait.Dispose();
+            if (upAt < 0) { Finish(false, "Triangle menu open: not up in 20 s"); yield break; }
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx selftest picker: triangle open: menu up {0:F1} ms after the tap ({1} frames in all), main-work worst {2:F2} ms "
+                + "(frame {3}) mean {4:F2} ms, {5}", (upAt - t0) * 1000, frames, worst, worstFrame, frames > 0 ? sum / frames : 0,
+                gc >= 0 ? $"gc {gc} B in all" : AllocCounter.NotMeasurable));
         }
 
         private IEnumerator MeasureCost(string label, double seconds)
