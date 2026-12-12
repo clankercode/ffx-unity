@@ -684,6 +684,70 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AHairGroupStaysOffWhileItsRendererDrawsAMeshWithoutDisplacementUvs()
+        {
+            // Review B246: a high-detail model draws its plain meshes (no drape, so no UV 2) while its hair variant is
+            // prepared; the group must not turn on there (the shader would read a cluster from UVs the mesh has not got)
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f));
+            frames.Add(2, At(Tidus, 12f));
+            Use(frames);
+            var actor = WithBone(Tidus, "c001");
+            var one = Snap(1, actor);
+            var two = Snap(2, actor);
+            var plain = new Mesh { name = "plain" };
+            var draped = new Mesh { name = "draped" };
+            plain.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.forward });
+            draped.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.forward });
+            draped.SetUVs(2, new[] { Vector2.zero, Vector2.zero, Vector2.zero });
+            try
+            {
+                using var rig = new Rig(Tidus, "c001", swapped: true, group: Hair(actor));
+                var filter = rig.Surfaces[1].Renderer.gameObject.AddComponent<MeshFilter>();
+                filter.sharedMesh = plain;
+                rig.Show(null, one);
+                Assert.That(rig.Tick(), Is.True);
+                Assert.That(rig.Surfaces[1].Base, Is.EqualTo(int.MinValue), "the plain mesh has no UV 2: the hair part stays skinned");
+                // the draped mesh comes (a later swap: the effects runtime asks for a build), and the group turns on
+                filter.sharedMesh = draped;
+                rig.Show(one, two);
+                Assert.That(rig.Tick(rebuild: true), Is.True);
+                Assert.That(rig.Surfaces[1].Base, Is.GreaterThanOrEqualTo(0), "the draped mesh has UV 2: the low-poly cloth moves the part");
+                Assert.That(rig.Surfaces[1].Mode, Is.EqualTo(1), "in the displacement mode");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(plain);
+                UnityEngine.Object.DestroyImmediate(draped);
+            }
+        }
+
+        [Test]
+        public void AMeshSwapMovesTheClothRevision()
+        {
+            // Review B246: the swap that brings the draped mesh in, frames after the sync, must reach the cloth list
+            var go = new GameObject("swap");
+            var a = new Mesh { name = "a" };
+            var b = new Mesh { name = "b" };
+            try
+            {
+                var smr = go.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = a;
+                int before = ClassicLibrary.MeshSwaps;
+                Assert.That(ClassicLibrary.SwapSkinnedMesh(smr, a), Is.True);
+                Assert.That(ClassicLibrary.MeshSwaps, Is.EqualTo(before), "the mesh it draws already: no change");
+                Assert.That(ClassicLibrary.SwapSkinnedMesh(smr, b), Is.True);
+                Assert.That(ClassicLibrary.MeshSwaps, Is.EqualTo(before + 1), "another mesh: the cloth revision moves");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(a);
+                UnityEngine.Object.DestroyImmediate(b);
+            }
+        }
+
+        [Test]
         public void ACameraSwitchBuildsTheListAgainWithoutANewUpdate()
         {
             // the game's frames have no cloth for the character (its camera culled it, so it simulates none)

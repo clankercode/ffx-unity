@@ -1437,6 +1437,12 @@ namespace FFXU.Runtime
 
         private static float[] _blendWeightScratch = Array.Empty<float>();
         private static readonly HashSet<Mesh> _refusedSwaps = new();
+        /// <summary>
+        /// Review B246: bumped by every skinned mesh swap that changes what a renderer draws. The cloth list keys on it
+        /// (<see cref="StateView3D.ActorClothRevision"/>): a hair variant swapped in frames after the sync that asked for it
+        /// brings meshes with other UVs (the draped copy's displacement UV 2) that the list must see.
+        /// </summary>
+        internal static int MeshSwaps { get; private set; }
 
         /// <summary>
         /// Lane B188: safely swaps <paramref name="smr"/>'s <c>sharedMesh</c> to <paramref name="target"/>, rejecting
@@ -1471,6 +1477,7 @@ namespace FFXU.Runtime
             }
             smr.sharedMesh = target;
             for (int i = 0; i < saved; i++) smr.SetBlendShapeWeight(i, _blendWeightScratch[i]);
+            MeshSwaps++;
             return true;
         }
 

@@ -1756,7 +1756,7 @@ namespace FFXU.Runtime
             { Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
         }
         /// <summary>Lane B188: bumped whenever an actor slot changes instance, attaches a mesh, swaps pool key, or changes detail mesh.</summary>
-        internal int ActorClothRevision => _actorClothRevision;
+        internal int ActorClothRevision => _actorClothRevision + ClassicLibrary.MeshSwaps;
         private int _actorClothRevision;
 
         private void SyncActorDetailMeshes()

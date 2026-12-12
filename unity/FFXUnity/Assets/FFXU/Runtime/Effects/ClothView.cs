@@ -1847,7 +1847,10 @@ namespace FFXU.Runtime.Effects
                 if (item.DisplacementGroup != null)
                 {
                     var group = item.DisplacementGroup;
-                    if (!gameRuns)
+                    // Review B246: the group reads its cluster from the mesh's UV 2, which only the draped copy has. A model
+                    // drawing its plain meshes (a hair variant still being prepared, a refused swap) keeps the part skinned;
+                    // the swap that brings the draped mesh builds the list again (ClassicLibrary.MeshSwaps).
+                    if (!gameRuns || !HasDisplacementUvs(item))
                     {
                         e.Source = Source.Off; e.Group = group;
                         _entries.Add(e);
@@ -2078,6 +2081,17 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         private static bool GroupHasBone(Looks.ModelDetail.ClothRetargetMap.DisplacementGroup group, Api.Actor a) =>
             group.LowBoneElement >= 0 && group.LowBoneElement < a.Bones.Count && group.Clusters.Length != 0;
+
+        /// <summary>
+        /// Review B246: whether the mesh <paramref name="item"/>'s renderer draws has the displacement UVs (channel 2) a
+        /// hair group reads. A renderer without a mesh is left to the audit (it is not a mesh this decides about).
+        /// </summary>
+        internal static bool HasDisplacementUvs(Binding item)
+        {
+            if (item.Renderer == null) return false;
+            var mesh = ClothFallback.MeshOf(item.Renderer);
+            return mesh == null || mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2);
+        }
 
         private int UploadDisplacementGroup(
             Api.Actor a,
