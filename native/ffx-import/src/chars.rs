@@ -134,6 +134,24 @@ fn resident(dir: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Lane B252: the battle idle a model's `.chr` names, the motion number
+/// (such as `0x109e`) it stands in from a battle's start and goes back to
+/// after its turn. Header word `0x40` points at the model's system motion
+/// table; that table's slot 1 begins `0x20` bytes in, and its first entry is
+/// `character << 16 | motion`. `None` when the table is missing or the entry
+/// names another character (models that borrow motions, or none).
+#[must_use]
+pub fn battle_idle_in(chr: &[u8], character: u16) -> Option<u16> {
+    let u32_at = |o: usize| chr.get(o..o.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let table = usize::try_from(u32_at(0x40)?).ok()?;
+    if table < 0x48 {
+        return None;
+    }
+    let entry = u32_at(table.checked_add(0x20)?)?;
+    let motion = (entry & 0xffff) as u16;
+    (entry >> 16 == u32::from(character) && motion >= 0x1000).then_some(motion)
+}
+
 /// The attachment points in a `.chr` file (empty when it has none or they
 /// do not read).
 #[must_use]
@@ -459,6 +477,15 @@ impl Importer {
             .unwrap_or_default()
     }
 
+    /// Lane B252: model `name`'s battle idle motion number ([`battle_idle_in`]);
+    /// `None` without its `.chr` or when it names none of its own.
+    #[must_use]
+    pub fn battle_idle(&self, name: &str) -> Option<u16> {
+        let character = ffx_motion::character_id(name)?;
+        let chr = self.read(&chr_path(name)?).ok()?;
+        battle_idle_in(&chr, character)
+    }
+
     /// Lane B208: the per-strand cloth parameters of model `name`'s PS2 model
     /// ([`cloth_params_in`]); empty without its `.chr` or when it has no cloth.
     #[must_use]
@@ -680,6 +707,32 @@ mod tests {
             Some("ffx_ps2/ffx/master/jppc/chr/pc/c001/mdl/c001.chr")
         );
         assert_eq!(chr_path("x001"), None);
+    }
+
+    #[test]
+    fn battle_idle_reads_slot_one_of_the_system_motion_table() {
+        let mut chr = vec![0u8; 0x200];
+        chr[0x40..0x44].copy_from_slice(&0x1b4u32.to_le_bytes());
+        chr[0x1d4..0x1d8].copy_from_slice(&0x0001_109eu32.to_le_bytes());
+        assert_eq!(battle_idle_in(&chr, 1), Some(0x109e));
+        // another character's motion (a borrowed table) is not this model's idle
+        assert_eq!(battle_idle_in(&chr, 2), None);
+        // no table, a table pointing into the header, or one past the end
+        chr[0x40..0x44].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(battle_idle_in(&chr, 1), None);
+        chr[0x40..0x44].copy_from_slice(&0x30u32.to_le_bytes());
+        assert_eq!(battle_idle_in(&chr, 1), None);
+        chr[0x40..0x44].copy_from_slice(&0x1f0u32.to_le_bytes());
+        assert_eq!(battle_idle_in(&chr, 1), None);
+        chr[0x40..0x44].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert_eq!(battle_idle_in(&chr, 1), None);
+        assert_eq!(battle_idle_in(&chr[..0x30], 1), None);
+        // an aeon (s001 is character 0x3001): an empty entry is no idle
+        let mut aeon = vec![0u8; 0x200];
+        aeon[0x40..0x44].copy_from_slice(&0x110u32.to_le_bytes());
+        assert_eq!(battle_idle_in(&aeon, 0x3002), None);
+        aeon[0x130..0x134].copy_from_slice(&0x3002_1001u32.to_le_bytes());
+        assert_eq!(battle_idle_in(&aeon, 0x3002), Some(0x1001));
     }
 
     #[test]
