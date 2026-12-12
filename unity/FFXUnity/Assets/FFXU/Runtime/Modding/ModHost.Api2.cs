@@ -111,7 +111,7 @@ namespace FFXU.Modding
 
         // ---- ffxu.ui.window -----------------------------------------------------------------------------------------
 
-        private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right" };
+        private static readonly string[] AnchorNames = { "top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "under_minimap" };
         private static readonly string[] KindNames = { "text", "row", "bar", "image", "button", "list", "space" };
         private static readonly string[] AlignNames = { "left", "center", "right" };
 

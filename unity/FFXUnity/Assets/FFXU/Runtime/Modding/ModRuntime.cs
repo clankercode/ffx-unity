@@ -298,6 +298,22 @@ namespace FFXU.Modding
             _state.Story = w.Story;
             _state.Gil = s.Save.Valid ? s.Save.Gil : 0;
             _state.PlayTime = s.Save.Valid ? s.Save.PlayTime : 0;
+            // API 9 (lane B248): the Thunder Plains' dodge counters, read where its events run (the two plains and the
+            // Agency's rooms); nowhere else does the game touch them
+            if (w.Event != null && w.Event.StartsWith("ka/kami", StringComparison.Ordinal))
+            {
+                var lightning = game.Lightning();
+                _state.LightningKnown = lightning.Known != 0;
+                _state.LightningStrikes = lightning.Strikes;
+                _state.LightningDodged = lightning.Dodged;
+                _state.LightningBest = lightning.Best;
+                _state.LightningStreak = lightning.Streak;
+            }
+            else if (_state.LightningKnown)
+            {
+                _state.LightningKnown = false;
+                _state.LightningStrikes = _state.LightningDodged = _state.LightningBest = _state.LightningStreak = 0;
+            }
             _state.Classic = Runtime.Looks.LiveLook.Classic;
             Battlers(s);
             Motions(s);

@@ -52,6 +52,7 @@ mod media;
 mod message_text;
 mod movie_eof;
 mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
+mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
