@@ -19,11 +19,24 @@ namespace FFXU.Runtime.Looks.ModelDetail
     /// its untouched mesh and live cloth simulation) that pivots qualifying single-bone horizontal strips downward
     /// toward +Y (mesh-space gravity) around their body-side attachment root, keeping slight outward clearance.
     /// </para>
+    /// <para>
+    /// Lane B246: the rule is two pure steps over arrays (<see cref="FindStrips"/>, <see cref="Rotate"/>), so the
+    /// worker path of the hair preparation runs it off the main thread; <see cref="DrapeHorizontalClothStrips"/> is
+    /// the synchronous mesh form of the same two steps.
+    /// </para>
     /// </summary>
     internal static class HighDetailClothDrape
     {
         /// <summary>Drape pitch toward +Y (gravity in FFX mesh space): 78 deg leaves ~12 deg outward clearance.</summary>
         private const float DrapeAngleRad = 78f * Mathf.Deg2Rad;
+
+        private sealed class Strip
+        {
+            internal readonly HashSet<int> Verts;
+            internal readonly Vector3 Anchor;
+            internal readonly float DirSign;
+            internal Strip(HashSet<int> verts, Vector3 anchor, float dirSign) { Verts = verts; Anchor = anchor; DirSign = dirSign; }
+        }
 
         /// <summary>
         /// Clones <paramref name="source"/> with horizontal protruding single-bone cloth strips draped downward,
@@ -38,6 +51,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (source == null || clothSubmeshes == null || clothSubmeshes.Length == 0)
                 return source!;
 
+            long read = Hair.HairPrepCost.Mark();
             var verts = source.vertices;
             int vCount = verts.Length;
             if (vCount == 0) return source;
@@ -45,16 +59,85 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var weights = source.boneWeights;
             var binds = source.bindposes;
             if (weights.Length != vCount || binds.Length == 0) return source;
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeRead, read);
 
             int subCount = Math.Min(source.subMeshCount, clothSubmeshes.Length);
-            var strips = new List<(HashSet<int> Verts, Vector3 Anchor, float DirSign)>();
+            // Only a cloth submesh's triangles are read (a null entry is any other submesh).
+            var triangles = new int[subCount][];
+            for (int s = 0; s < subCount; s++)
+            {
+                if (!clothSubmeshes[s]) continue;
+                read = Hair.HairPrepCost.Mark();
+                triangles[s] = source.GetTriangles(s);
+                Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeRead, read);
+            }
+
+            var strips = FindStrips(verts, weights, binds, subCount, clothSubmeshes, triangles);
+            if (strips.Count == 0)
+                return source;
+
+            long cloneAt = Hair.HairPrepCost.Mark();
+            var clone = UnityEngine.Object.Instantiate(source);
+            clone.name = source.name + " (DrapedCloth)";
+            var outVerts = clone.vertices;
+            var outNorms = clone.normals;
+            var outTangents = clone.tangents;
+            bool hasNorms = outNorms.Length == vCount;
+            bool hasTangents = outTangents.Length == vCount;
+            long arraysAt = Hair.HairPrepCost.Mark();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeClone, cloneAt);
+
+            Rotate(strips, outVerts, outNorms, outTangents);
+
+            long writeAt = Hair.HairPrepCost.Mark();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeCompute, arraysAt);
+            clone.vertices = outVerts;
+            if (hasNorms) clone.normals = outNorms;
+            if (hasTangents) clone.tangents = outTangents;
+            long boundsAt = Hair.HairPrepCost.Mark();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeWrite, writeAt);
+            clone.RecalculateBounds();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeBounds, boundsAt);
+            drapedSubmeshes = strips.Count;
+            return clone;
+        }
+
+        /// <summary>
+        /// Lane B246, worker: <see cref="DrapeHorizontalClothStrips"/> over arrays already read. The strips are rotated
+        /// in place in <paramref name="verts"/>, <paramref name="norms"/> and <paramref name="tangents"/> (a normals or
+        /// tangents array that is not one per vertex is left alone, as a mesh without them is). Returns how many
+        /// strips were draped (0: nothing was changed).
+        /// </summary>
+        internal static int DrapeStrips(
+            Vector3[] verts, Vector3[] norms, Vector4[] tangents, BoneWeight[] weights, Matrix4x4[] binds,
+            int[][] triangles, bool[]? clothSubmeshes)
+        {
+            int vCount = verts.Length;
+            if (clothSubmeshes == null || clothSubmeshes.Length == 0 || vCount == 0) return 0;
+            if (weights.Length != vCount || binds.Length == 0) return 0;
+            var strips = FindStrips(verts, weights, binds, Math.Min(triangles.Length, clothSubmeshes.Length), clothSubmeshes, triangles);
+            if (strips.Count == 0) return 0;
+            Rotate(strips, verts, norms, tangents);
+            return strips.Count;
+        }
+
+        /// <summary>
+        /// The long, narrow, flat-in-Y horizontal single-bone strips among the cloth submeshes, each with the hinge it
+        /// turns on. <paramref name="triangles"/>[s] is read only where <paramref name="clothSubmeshes"/>[s] is set.
+        /// </summary>
+        private static List<Strip> FindStrips(
+            Vector3[] verts, BoneWeight[] weights, Matrix4x4[] binds, int subCount,
+            bool[] clothSubmeshes, int[][] triangles)
+        {
+            int vCount = verts.Length;
+            var strips = new List<Strip>();
             var boneAccum = new Dictionary<int, float>(8);
 
             for (int s = 0; s < subCount; s++)
             {
                 if (!clothSubmeshes[s]) continue;
-                var idx = source.GetTriangles(s);
-                if (idx.Length < 3) continue;
+                var idx = triangles[s];
+                if (idx == null || idx.Length < 3) continue;
 
                 var vset = new HashSet<int>(idx.Length / 2);
                 Vector3 mn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
@@ -128,56 +211,47 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     ? new Vector3(anchorSum.x / anchorCount, anchorSum.y / anchorCount, anchorZ)
                     : new Vector3(0.5f * (mn.x + mx.x), 0.5f * (mn.y + mx.y), anchorZ);
 
-                strips.Add((vset, anchor, dirSign));
+                strips.Add(new Strip(vset, anchor, dirSign));
             }
+            return strips;
+        }
 
-            if (strips.Count == 0)
-                return source;
-
-            var clone = UnityEngine.Object.Instantiate(source);
-            clone.name = source.name + " (DrapedCloth)";
-            var outVerts = clone.vertices;
-            var outNorms = clone.normals;
-            var outTangents = clone.tangents;
-            bool hasNorms = outNorms.Length == vCount;
-            bool hasTangents = outTangents.Length == vCount;
-
+        /// <summary>Turns every strip down toward +Y around its hinge, in place.</summary>
+        private static void Rotate(List<Strip> strips, Vector3[] verts, Vector3[] norms, Vector4[] tangents)
+        {
+            int vCount = verts.Length;
+            bool hasNorms = norms.Length == vCount;
+            bool hasTangents = tangents.Length == vCount;
             float c = Mathf.Cos(DrapeAngleRad);
             float sSin = Mathf.Sin(DrapeAngleRad);
 
             var touched = new HashSet<int>();
-            foreach (var (vset, anchor, dirSign) in strips)
+            foreach (var strip in strips)
             {
+                Vector3 anchor = strip.Anchor;
                 // Proper rigid 2D rotation in (Y, Z) sending (0, 0, dirSign) -> (0, +sin, dirSign * cos),
                 // i.e. pivoting the protruding strip downward toward +Y (gravity in FFX mesh space).
-                float sgnS = dirSign * sSin;
-                foreach (int vi in vset)
+                float sgnS = strip.DirSign * sSin;
+                foreach (int vi in strip.Verts)
                 {
                     if (!touched.Add(vi)) continue;
-                    Vector3 rel = outVerts[vi] - anchor;
+                    Vector3 rel = verts[vi] - anchor;
                     float ny = rel.y * c + rel.z * sgnS;
                     float nz = -rel.y * sgnS + rel.z * c;
-                    outVerts[vi] = new Vector3(anchor.x + rel.x, anchor.y + ny, anchor.z + nz);
+                    verts[vi] = new Vector3(anchor.x + rel.x, anchor.y + ny, anchor.z + nz);
 
                     if (hasNorms)
                     {
-                        Vector3 n = outNorms[vi];
-                        outNorms[vi] = new Vector3(n.x, n.y * c + n.z * sgnS, -n.y * sgnS + n.z * c);
+                        Vector3 n = norms[vi];
+                        norms[vi] = new Vector3(n.x, n.y * c + n.z * sgnS, -n.y * sgnS + n.z * c);
                     }
                     if (hasTangents)
                     {
-                        Vector4 t = outTangents[vi];
-                        outTangents[vi] = new Vector4(t.x, t.y * c + t.z * sgnS, -t.y * sgnS + t.z * c, t.w);
+                        Vector4 t = tangents[vi];
+                        tangents[vi] = new Vector4(t.x, t.y * c + t.z * sgnS, -t.y * sgnS + t.z * c, t.w);
                     }
                 }
             }
-
-            clone.vertices = outVerts;
-            if (hasNorms) clone.normals = outNorms;
-            if (hasTangents) clone.tangents = outTangents;
-            clone.RecalculateBounds();
-            drapedSubmeshes = strips.Count;
-            return clone;
         }
 
         private static void AddBone(Dictionary<int, float> map, int bone, float weight)

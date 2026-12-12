@@ -516,6 +516,15 @@ bounds/edge lengths and bone/bindpose checks, live `ClothView` `MaterialProperty
 atlas range/distance checks, map/foliage mesh bounds checks, and same-look rendered-frame pixel diff checks; any bad
 frame is saved to `DIR/BAD_*.png` and fails the run.
 
+**Hair prepared on a worker** (lane B246). The rebuilt hair of Yuna, Rikku and Kimahri (lane B245) is prepared once per
+model and variant. The main thread reads the meshes and writes them back one small step at a time (`HairPrepBudget`: 1 ms
+a frame while an actor waits for it, 0.25 ms for a prewarm nobody waits for); everything between runs on a worker. A dev
+player logs once per prepared variant `ffx hair prep: done <model> <variant>: capture=.. ms, shapes=.. ms, upload=.. ms,
+materials=.. ms; worker solve=.. ms, build=.. ms` (the main thread's steps first, the worker's time apart), and an
+`ffx hair prep: frame` line for each frame that spent 0.25 ms or more of its main thread on hair. `--hair-sync` (dev
+builds) takes the old synchronous path instead: the reference `HairColdPrepTests` compares the worker path with, on the
+real models (`FFXU_HD_CENSUS_DIR`).
+
 ### The wipe view (designed, not built)
 
 A dev-menu "Look wipe" that splits the screen at a draggable line, Classic left, Remastered right, needs both looks in
