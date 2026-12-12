@@ -340,6 +340,53 @@ public sealed class FxCaptureCostTests
     }
 
     [Test]
+    public void AVertexWithAnUnwrittenUvIsNotDrawn()
+    {
+        // lane B248 review: Thunder Plains' mist sheets grow by vertices whose colour and point look set but whose UV
+        // is memory never written (whole numbers in the hundreds); drawn, they were bars of colour across the screen
+        var sheet = new WireDraw
+        {
+            Key = 21,
+            Positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(5, 1, 0),
+                new Vector3(9, 0, 0), new Vector3(10, 0, 0), new Vector3(9, 1, 0),
+            },
+            Colours = new[]
+            {
+                Color.white, Color.white, Color.white,
+                new Color(0, 1, .125f, 1), new Color(.125f, 1, .25f, 1), new Color(.25f, 1, .375f, 1),
+                Color.white, Color.white, Color.white,
+            },
+            Uvs = new[]
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1),
+                new Vector2(-584, 0), new Vector2(0, 1454), new Vector2(1364, -630),
+                // a scrolling sheet's UVs run past 1 (kami00's reach about 33): still drawn
+                new Vector2(32.5f, -12), new Vector2(33.5f, -12), new Vector2(32.5f, -11),
+            },
+            Indices = new ushort[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 }
+        };
+        var bytes = Wire(70, sheet);
+        var f = new EffectDrawView.Frame();
+        Assert.IsTrue(f.Decode(bytes, bytes.Length));
+        var fast = new int[16]; var old = new int[16];
+        int a = EffectDrawView.AppendPrimitives(f, f.Draws[0], fast, 0, f.VertexFlags());
+        int b = EffectDrawView.AppendPrimitives(f, f.Draws[0], old, 0);
+        Assert.AreEqual(6, a, "the unwritten triangle is dropped, the two others kept");
+        Assert.AreEqual(a, b, "both builders agree");
+        for (int i = 0; i < a; i++)
+        {
+            Assert.AreEqual(old[i], fast[i]);
+            Assert.That(fast[i] < 3 || fast[i] > 5, $"index {fast[i]} is an unwritten vertex");
+        }
+        Assert.IsFalse(EffectDrawView.UvSet(new Vector2(float.NaN, 0)));
+        Assert.IsFalse(EffectDrawView.UvSet(new Vector2(0, 64)));
+        Assert.IsTrue(EffectDrawView.UvSet(new Vector2(-63.9f, 63.9f)));
+    }
+
+    [Test]
     public void AllOutOfRangeCaptureMatchesOldPaths()
     {
         var bad = new WireDraw
