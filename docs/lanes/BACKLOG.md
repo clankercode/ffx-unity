@@ -1876,6 +1876,10 @@ and room). Grouped by cause; started lanes first.
      worker running; cancelled set-up holds snapshots until the worker ends; a throwing worker costs the room its
      foliage (fall back to the main thread); GetVertexAttributes per mesh for one dev log line; cloister skip and
      mini-game hold could use NoteHandSpeed; signed-byte normals one float step off.
+     **Flaky test (release 141, 2026-12-12 14:21):** `GcPauseWatchTests.TheWatchSeesACollectionItRunsThrough` saw
+     0 pauses once in a full EditMode run (passed 08:21, 11:21 and on the rerun). Likely cause: the Lowest-priority
+     spinner reads its first `GC.CollectionCount` after the test's collect on a busy box. Fix: Start waits until the
+     spinner has taken its first count (or the test waits on a ready flag), plus a test that fails without it.
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
