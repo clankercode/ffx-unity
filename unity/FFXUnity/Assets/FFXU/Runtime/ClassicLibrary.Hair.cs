@@ -77,8 +77,7 @@ namespace FFXU.Runtime
                 internal double CaptureMs, ShapesMs, UploadMs, MaterialsMs, SolveMs, BuildMs;
                 internal double SlowReadMs, SlowWriteMs;
                 internal string SlowRead = "", SlowWrite = "";
-                internal long AllocBytes;
-
+                
                 internal HairPrepared(HairVariant variant, HairSource source, Mesh?[] baseMeshes, Mesh?[] meshes,
                     HairSource.PartPlan[] plan, HairSource.Surface[] surfaces, int primary, int serial)
                 {
@@ -116,23 +115,20 @@ namespace FFXU.Runtime
                 internal Mesh?[] Meshes = Array.Empty<Mesh?>();
                 internal int[] MaterialMarks = Array.Empty<int>(), MaterialCopies = Array.Empty<int>();
                 internal double CaptureMs, ShapesMs, UploadMs, MaterialsMs, SolveMs, BuildMs;
-                /// <summary>The job's main-thread steps: what they allocated, and the slowest read and write (the done line names them).</summary>
-                internal long AllocBytes;
-                internal double SlowReadMs, SlowWriteMs;
+                /// <summary>The job's slowest read and write, and whether a collection began inside either (the done line names them).</summary>
+                                internal double SlowReadMs, SlowWriteMs;
                 internal string SlowRead = "", SlowWrite = "";
 
                 internal void Read(StepMark mark, string what)
                 {
-                    AllocBytes += Math.Max(0, GC.GetAllocatedBytesForCurrentThread() - mark.Bytes);
-                    if (Collected(mark)) what += " (gc)";
+                                    if (Collected(mark)) what += " (gc)";
                     double ms = HairPrepCost.MsSince(mark.At);
                     if (ms > SlowReadMs) { SlowReadMs = ms; SlowRead = what; }
                 }
 
                 internal void Write(StepMark mark, string what)
                 {
-                    AllocBytes += Math.Max(0, GC.GetAllocatedBytesForCurrentThread() - mark.Bytes);
-                    if (Collected(mark)) what += " (gc)";
+                                    if (Collected(mark)) what += " (gc)";
                     double ms = HairPrepCost.MsSince(mark.At);
                     if (ms > SlowWriteMs) { SlowWriteMs = ms; SlowWrite = what; }
                 }
@@ -247,6 +243,9 @@ namespace FFXU.Runtime
                 int count = instance.Parts.Count;
                 var partHairSubs = new int[]?[count];
                 bool anyHair = false;
+                var mark = StepAt();
+                double meshMs, castMs, sheetMs, slowMs = 0;
+                string slowPart = "";
                 for (int i = 0; i < count; i++)
                 {
                     var part = instance.Parts[i];
@@ -255,7 +254,10 @@ namespace FFXU.Runtime
                         ?? (i < prepared.Base.Length ? prepared.Base[i] : null) ?? part.Mesh;
                     if (part.Renderer is SkinnedMeshRenderer smr)
                     {
+                        long at = HairPrepCost.Mark();
                         SwapSkinnedMesh(smr, mesh);
+                        double took = HairPrepCost.MsSince(at);
+                        if (took > slowMs) { slowMs = took; slowPart = mesh != null ? mesh.name : "?"; }
                         var subs = i < prepared.Plan.Length ? prepared.Plan[i].HairSubmeshes : null;
                         if (subs != null && subs.Length > 0)
                         {
@@ -274,13 +276,22 @@ namespace FFXU.Runtime
                         if (mesh != null && !ReferenceEquals(mf.sharedMesh, mesh)) mf.sharedMesh = mesh;
                     }
                 }
+                meshMs = HairPrepCost.MsSince(mark.At);
+                long casting = HairPrepCost.Mark();
                 if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs);
+                castMs = HairPrepCost.MsSince(casting);
                 if (prepared.Surfaces.Length > 0) AttachHairSurfaces(instance, prepared);
+                sheetMs = HairPrepCost.MsSince(casting) - castMs;
                 prepared.Uses++;
                 instance.HairApplied = prepared.Variant;
                 instance.AppliedSmooth = prepared.Variant.Smooth;
                 instance.AppliedHairSurfaceSetting = prepared.Variant.Sheets;
                 HairPrepCost.Add(HairPrepCost.Apply, apply);
+                if (HairPrepCost.Logging)
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                        "ffx hair prep: applied {0} {1}: {2:F2} ms{3}: meshes {4:F2} ms (slowest {5} {6:F2} ms), casting {7:F2} ms, sheets {8:F2} ms",
+                        _name, prepared.Variant, HairPrepCost.MsSince(apply), Collected(mark) ? " (a collection began inside)" : "",
+                        meshMs, slowPart, slowMs, castMs, sheetMs));
             }
 
             /// <summary>Main thread: the rebuilt sheets on their renderers; their cloth bindings stop simulating.</summary>
@@ -796,31 +807,29 @@ namespace FFXU.Runtime
                 prepared.MaterialsMs = job.MaterialsMs;
                 prepared.SolveMs = job.SolveMs;
                 prepared.BuildMs = job.BuildMs;
-                        prepared.SlowReadMs = job.SlowReadMs;
-                        prepared.SlowRead = job.SlowRead;
-                        prepared.SlowWriteMs = job.SlowWriteMs;
-                        prepared.SlowWrite = job.SlowWrite;
-                        prepared.AllocBytes = job.AllocBytes;
+                prepared.SlowReadMs = job.SlowReadMs;
+                prepared.SlowRead = job.SlowRead;
+                prepared.SlowWriteMs = job.SlowWriteMs;
+                prepared.SlowWrite = job.SlowWrite;
                 CacheHairPrepared(prepared);
                 LastHairPrepared = prepared;
                 if (_hairJob == job) _hairJob = null;
                 if (BuildFlavor.IsDev)
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx hair prep: done {0} {1}: capture={2:F3} ms, shapes={3:F3} ms, upload={4:F3} ms, materials={5:F3} ms; worker solve={6:F1} ms, build={7:F1} ms; slowest read {8} {9:F2} ms, write {10} {11:F2} ms; allocated {12:F0} KB",
+                "ffx hair prep: done {0} {1}: capture={2:F3} ms, shapes={3:F3} ms, upload={4:F3} ms, materials={5:F3} ms; worker solve={6:F1} ms, build={7:F1} ms; slowest read {8} {9:F2} ms, write {10} {11:F2} ms",
                 _name, job.Variant, job.CaptureMs, job.ShapesMs, job.UploadMs, job.MaterialsMs, job.SolveMs, job.BuildMs,
-                job.SlowRead, job.SlowReadMs, job.SlowWrite, job.SlowWriteMs, job.AllocBytes / 1024d));
+                job.SlowRead, job.SlowReadMs, job.SlowWrite, job.SlowWriteMs));
             }
 
-                /// <summary>The main thread's mark before a step: the time, its allocations and its collections so far.</summary>
+                /// <summary>The main thread's mark before a step: the time and the collections so far.</summary>
                 private readonly struct StepMark
                 {
-                    internal readonly long At, Bytes;
+                    internal readonly long At;
                     internal readonly int Gc;
 
                     internal StepMark(long none)
                     {
-                        Bytes = GC.GetAllocatedBytesForCurrentThread();
-                        Gc = GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2);
+                                        Gc = GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2);
                         At = HairPrepCost.Mark();
                     }
                 }

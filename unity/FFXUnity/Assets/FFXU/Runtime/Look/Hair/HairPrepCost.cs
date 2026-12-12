@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.Profiling;
 
 namespace FFXU.Runtime.Looks.Hair
 {
@@ -76,7 +77,7 @@ namespace FFXU.Runtime.Looks.Hair
         private sealed class Pending
         {
             internal int Frame, Ticks;
-            internal double Ms, WorkerMs;
+            internal double Ms, WorkerMs, GcMs;
             internal double[] Steps = Array.Empty<double>();
         }
         private static readonly List<Pending> _pending = new(16);
@@ -97,6 +98,18 @@ namespace FFXU.Runtime.Looks.Hair
 
         /// <summary>True in a dev player that is playing (tests and the editor stay quiet); set once, by the first Tick.</summary>
         private static bool _log;
+
+        /// <summary>True in a dev player that is playing: the hair lines are written (tests and the editor stay quiet).</summary>
+        internal static bool Logging => _log;
+
+        // The profiler's garbage-collection time of a frame (all threads; -1: no profiler).
+        private static Recorder _gcTime;
+        private static double _worstFrameGcMs = -1d;
+
+        private static double GcTime() => _gcTime != null && _gcTime.isValid ? _gcTime.elapsedNanoseconds / 1e6 : -1d;
+
+        private static string GcText(double ms) =>
+            ms >= 0 ? string.Format(CultureInfo.InvariantCulture, "{0:F2}", ms) : "n/a";
 
         /// <summary>
         /// The time a step took since <paramref name="from"/> (<see cref="Mark"/>). On the main thread it counts
@@ -197,6 +210,8 @@ namespace FFXU.Runtime.Looks.Hair
                 _presentRec = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Present Wait Time", 1);
                 _gfxWaitRec = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 1);
                 _gcRec = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame", 1);
+                _gcTime = Recorder.Get("GarbageCollector.CollectGarbage");
+                _gcTime.enabled = true;
                 Application.quitting += () => UnityEngine.Debug.Log(Summary());
                 _log = true;
             }
@@ -216,6 +231,7 @@ namespace FFXU.Runtime.Looks.Hair
                 {
                     _worstMs = _frameMs;
                     _worstFrame = _frame;
+                    _worstFrameGcMs = GcTime();
                 }
                 if (_frameMs > 0)
                 {
@@ -224,7 +240,7 @@ namespace FFXU.Runtime.Looks.Hair
                 }
                 // The line is written when the profiler has this frame's number (WorkLag Ticks from now).
                 if (_log && _mainRec.Valid && _frameMs >= ReportMs)
-                    _pending.Add(new Pending { Frame = _frame, Ms = _frameMs, WorkerMs = _frameWorkerMs, Steps = (double[])_stepMs.Clone() });
+                    _pending.Add(new Pending { Frame = _frame, Ms = _frameMs, WorkerMs = _frameWorkerMs, GcMs = GcTime(), Steps = (double[])_stepMs.Clone() });
             }
             _frame = Time.frameCount;
             _frameMs = 0;
@@ -266,9 +282,9 @@ namespace FFXU.Runtime.Looks.Hair
                 if (frame.Frame == _worstFrame) _worstFrameWorkMs = work;
                 if (!_log) continue;
                 UnityEngine.Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx hair prep: frame {0} main={1:F3} ms ({2}){3} | frame work {4}, gc {5} B",
+                    "ffx hair prep: frame {0} main={1:F3} ms ({2}){3} | frame work {4}, gc {5} B, GC time {6} ms",
                     frame.Frame, frame.Ms, Describe(frame.Steps), Worker(frame.WorkerMs),
-                    work >= 0 ? string.Format(CultureInfo.InvariantCulture, "{0:F3} ms", work) : "n/a", gc));
+                    work >= 0 ? string.Format(CultureInfo.InvariantCulture, "{0:F3} ms", work) : "n/a", gc, GcText(frame.GcMs)));
             }
         }
 
@@ -294,8 +310,8 @@ namespace FFXU.Runtime.Looks.Hair
         /// <summary>The session so far: the worst hair frame with its own frame work, and the most frame work seen.</summary>
         internal static string Summary() =>
             string.Format(CultureInfo.InvariantCulture,
-                "ffx hair prep: worst hair frame {0} main={1:F3} ms (frame work {2}); most frame work seen {3} ms; {4} hair frames, {5:F1} ms",
-                _worstFrame, _worstMs, Work(_worstFrameWorkMs), Work(_worstWorkMs), _hairFrames, _totalMs);
+                "ffx hair prep: worst hair frame {0} main={1:F3} ms (frame work {2}; GC {6} ms); most frame work seen {3} ms; {4} hair frames, {5:F1} ms",
+                _worstFrame, _worstMs, Work(_worstFrameWorkMs), Work(_worstWorkMs), _hairFrames, _totalMs, GcText(_worstFrameGcMs));
 
         private static string Work(double ms) => ms >= 0 ? string.Format(CultureInfo.InvariantCulture, "{0:F3} ms", ms) : "n/a";
 
@@ -332,6 +348,7 @@ namespace FFXU.Runtime.Looks.Hair
             _totalMs = 0;
             _worstWorkMs = -1d;
             _worstFrameWorkMs = -1d;
+            _worstFrameGcMs = -1d;
             _firstSample = true;
             _pending.Clear();
             Array.Clear(_workerTotal, 0, Count);
