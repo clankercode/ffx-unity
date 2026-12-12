@@ -388,5 +388,158 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }
+            /// <summary>Review B246: one step of <paramref name="asset"/>'s running job a frame (the pass that steps a prewarm
+        /// too; every poll in the editor has the whole share), until <paramref name="done"/>.</summary>
+        private static IEnumerator Poll(HairAsset asset, Func<bool> done, string what)
+        {
+            for (int guard = 0; !done(); guard++)
+            {
+                if (guard > 20000) Assert.Fail(what + ": never");
+                asset.PollHair(backgroundPass: true);
+                yield return null;
+            }
+        }
+
+        private static void AllDestroyed(List<Mesh> meshes, string what)
+        {
+            Assert.IsNotEmpty(meshes, what + ": the job had made meshes");
+            for (int i = 0; i < meshes.Count; i++) Assert.IsTrue(meshes[i] == null, $"{what}: mesh {i} of {meshes.Count} destroyed");
+        }
+
+        [UnityTest]
+        public IEnumerator SyncingAVariantAnInstanceDrawsKeepsItsSheets()
+        {
+            // Review B246: the detail sync runs every frame while any actor waits; one that draws its variant already
+            // keeps its sheet draws (new ones snap its hair to rest) and spends nothing.
+            var root = new GameObject("HairColdPrep");
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                var made = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(made);
+                var instance = made.Result!;
+                try
+                {
+                    var draws = instance.HairDraws;
+                    var materials = instance.HairRenderer!.sharedMaterials;
+                    Assert.IsNotNull(draws, "the sheets are on");
+                    for (int i = 0; i < 3; i++)
+                        Assert.IsTrue(instance.SyncDetailMeshes(ModelDetailSettings.SmoothHandsEnabled), "ready at once");
+                    Assert.AreSame(draws, instance.HairDraws, "the same sheet draws: the hair keeps its motion");
+                    Assert.AreSame(materials[0], instance.HairRenderer!.sharedMaterials[0], "the same materials");
+                    Assert.AreEqual(1, asset.LastHairPrepared!.Uses, "drawn once, counted once");
+                }
+                finally { Release(instance); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [UnityTest]
+        public IEnumerator AJobWhoseInstanceIsGoneDestroysItsMeshes()
+        {
+            // Review B246: an actor despawned mid-job: the job is dropped with what it made, not forgotten with it.
+            var root = new GameObject("HairColdPrep");
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                var made = asset.Instantiate(root.transform, CancellationToken.None, waitHair: false);
+                yield return Until(made);
+                var instance = made.Result!;
+                yield return Poll(asset, () => asset.HairJobMeshesForTest().Count > 0, "meshes written");
+                var meshes = asset.HairJobMeshesForTest();
+                Release(instance);
+                asset.PollHair();
+                AllDestroyed(meshes, "the dropped job");
+                Assert.IsEmpty(asset.HairJobMeshesForTest(), "no job runs");
+                for (int i = 0; i < 5; i++) { asset.PollHair(); yield return null; }
+                Assert.AreEqual(0, asset.HairPreparedCount, "nothing prepared for nobody");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [UnityTest]
+        public IEnumerator APrewarmThatGivesWayStartsOverAndDrawsTheSame()
+        {
+            // Review B246: a begun prewarm gives way to a job an actor waits for. It is dropped with its meshes and
+            // asked again, and what it prepares in the end draws as the synchronous path does.
+            var root = new GameObject("HairColdPrep");
+            Instance? worker = null, synchronous = null;
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                asset.PrewarmHair();
+                yield return Poll(asset, () => asset.HairJobMeshesForTest().Count > 0, "prewarm meshes written");
+                var meshes = asset.HairJobMeshesForTest();
+
+                // Sheets off: another variant, and an actor waiting for it.
+                PartyHairSettings.SetTestOverride(false);
+                var waiting = asset.Instantiate(root.transform, CancellationToken.None, waitHair: false);
+                yield return Until(waiting);
+                asset.PollHair();
+                AllDestroyed(meshes, "the prewarm that gave way");
+                yield return Poll(asset, () => asset.HairPreparedCount >= 2, "both variants prepared");
+                Release(waiting.Result!);
+
+                PartyHairSettings.SetTestOverride(true);
+                int started = asset.HairJobsStarted;
+                var a = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(a);
+                worker = a.Result!;
+                Assert.AreEqual(started, asset.HairJobsStarted, "the prewarmed variant is drawn, not prepared again");
+                HairAsset.ForceSyncHairForTest = true;
+                var b = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(b);
+                HairAsset.ForceSyncHairForTest = false;
+                synchronous = b.Result!;
+                SameLook(worker, synchronous!, "c002 prewarmed after giving way");
+            }
+            finally
+            {
+                HairAsset.ForceSyncHairForTest = false;
+                PartyHairSettings.ResetForTest();
+                if (worker != null) Release(worker);
+                if (synchronous != null) Release(synchronous);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AVariantNobodyWaitsForAnyMoreIsNotFinished()
+        {
+            // Review B246: a switch mid-job (F7, the sheets setting): the actor waits for the new variant only, and
+            // the old one, which nobody waits for now, is dropped instead of prepared.
+            var root = new GameObject("HairColdPrep");
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                var made = asset.Instantiate(root.transform, CancellationToken.None, waitHair: false);
+                yield return Until(made);
+                var instance = made.Result!;
+                try
+                {
+                    Assert.IsNull(instance.HairApplied, "the first variant is not ready yet");
+                    PartyHairSettings.SetTestOverride(false);
+                    Assert.IsFalse(instance.SyncDetailMeshes(ModelDetailSettings.SmoothHandsEnabled), "the second is not ready at once");
+                    yield return Poll(asset, () => instance.SyncDetailMeshes(ModelDetailSettings.SmoothHandsEnabled), "the second variant drawn");
+                    for (int i = 0; i < 5; i++) { asset.PollHair(backgroundPass: true); yield return null; }
+                    Assert.AreEqual(1, asset.HairPreparedCount, "only the variant still wanted was prepared");
+                    Assert.IsFalse(asset.LastHairPrepared!.Variant.Sheets, "and it is the sheets-off one");
+                }
+                finally
+                {
+                    PartyHairSettings.ResetForTest();
+                    Release(instance);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
     }
 }

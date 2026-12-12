@@ -52,6 +52,15 @@ namespace FFXU.Runtime
             internal bool HairBusy => _hairJob != null || _hairQueue.Count > 0;
             /// <summary>Tests: the variant prepared last, with what its job took.</summary>
             internal HairPrepared? LastHairPrepared { get; private set; }
+            /// <summary>Tests: the meshes the running job has made so far (its writer's and its finished parts').</summary>
+            internal List<Mesh> HairJobMeshesForTest()
+            {
+                var meshes = new List<Mesh>();
+                if (_hairJob == null) return meshes;
+                if (_hairJob.Writer?.Mesh != null) meshes.Add(_hairJob.Writer.Mesh);
+                foreach (var mesh in _hairJob.Meshes) if (mesh != null) meshes.Add(mesh);
+                return meshes;
+            }
 
             private bool HasHairProfile => _kind == "chr" && Looks.Hair.PartyHairProfile.ForModel(_name) != null;
 
@@ -181,6 +190,10 @@ namespace FFXU.Runtime
                 var variant = new HairVariant(drapeCloth, wantSmooth, instance.ClothRetarget, WantsHairSurface, GarmentsWanted());
                         if (_hairPrepared.TryGetValue(variant, out var prepared))
                         {
+                            // Review B246: it draws this variant already. Applying it again would make new sheet draws
+                            // (PartyHairRuntime snaps the hair back to rest) and spend the frame's share, every frame
+                            // another actor's job keeps the detail sync pending.
+                            if (instance.HairApplied == variant && instance.HairPending == null) return true;
                             // One actor a frame, as many as stay under the share: a look switch moves the whole party at once.
                             if (!HairPrepBudget.ApplyStep())
                             {
@@ -377,6 +390,10 @@ namespace FFXU.Runtime
                     _hairQueue.Add(job);
                 }
                 var waiting = HairJobFor(variant)!;
+                // Review B246: it no longer waits for what it asked before (a look or setting switch mid-job): a job
+                // nobody else waits for is dropped at the next poll instead of running to the end.
+                if (_hairJob != null && _hairJob != waiting) _hairJob.Waiting.Remove(instance);
+                foreach (var queued in _hairQueue) if (queued != waiting) queued.Waiting.Remove(instance);
                 if (!instance.BackgroundHair) waiting.Background = false;
                 if (!waiting.Waiting.Contains(instance)) waiting.Waiting.Add(instance);
             }
@@ -577,10 +594,12 @@ namespace FFXU.Runtime
                 if (Application.isPlaying && _hairFrame == Time.frameCount) return false;
                 _hairFrame = Time.frameCount;
 
-                // A job somebody waits for goes before one nobody does, even when that one has begun.
+                // A job somebody waits for goes before one nobody does, even when that one has begun. Review B246: the
+                // begun one is dropped, not put back half done (its part, writer, plan and meshes were its last
+                // stage's, and a worker still running would land in the restart); the prewarm asks again.
                 if (_hairJob != null && _hairJob.Background && QueuedHairJob(background: false))
                 {
-                    _hairQueue.Add(_hairJob);
+                    DropHairJob(_hairJob);
                     _hairJob = null;
                 }
                 if (_hairJob == null) StartHairJob();
@@ -598,9 +617,14 @@ namespace FFXU.Runtime
             /// <summary>A waiting instance that is gone, or a job nobody waits for any more, is dropped.</summary>
             private void PruneHairWaiters()
             {
-                if (PruneHairJob(_hairJob) && _hairJob != null) _hairJob = null;
+                // Review B246: dropped, not just forgotten: a begun job's meshes are destroyed and its worker stops.
+                if (_hairJob != null && PruneHairJob(_hairJob))
+                {
+                    DropHairJob(_hairJob);
+                    _hairJob = null;
+                }
                 for (int i = _hairQueue.Count - 1; i >= 0; i--)
-                    if (PruneHairJob(_hairQueue[i])) _hairQueue.RemoveAt(i);
+                    if (PruneHairJob(_hairQueue[i])) DropHairJob(_hairQueue[i]);
             }
 
             private static bool PruneHairJob(HairJob? job)
@@ -823,7 +847,8 @@ namespace FFXU.Runtime
                 }
                 catch (Exception e)
                 {
-                    FailHairJob(job, e);
+                    // Review B246: a dropped job's worker failing is not the variant failing (that would cache it plain).
+                    if (!job.Cancelled) FailHairJob(job, e);
                 }
             }
 
