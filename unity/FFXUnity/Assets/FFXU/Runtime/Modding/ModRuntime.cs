@@ -1012,6 +1012,7 @@ namespace FFXU.Modding
             public bool? WeaponFire;
             public bool? BladeFire;
             public bool? GearFire;
+            public Runtime.Looks.Fire.BladeFireStyle? BladeStyle; // lane B253
         }
 
         private readonly List<FireTuningEntry> _fireTunings = new List<FireTuningEntry>(4);
@@ -1032,9 +1033,11 @@ namespace FFXU.Modding
             Runtime.Looks.Fire.FireLook.BrightnessScale,
             Runtime.Looks.Fire.FireLook.WarmthScale,
             Runtime.Looks.Fire.FireLook.BladeFireEnabled,
-            Runtime.Looks.Fire.FireLook.GearFireEnabled);
+            Runtime.Looks.Fire.FireLook.GearFireEnabled,
+            Runtime.Looks.Fire.FireLook.BladeStyle == Runtime.Looks.Fire.BladeFireStyle.Plumes ? "plumes" : "sheet");
 
-        public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null)
+        public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null,
+            string bladeStyle = null)
         {
             for (int i = 0; i < _fireTunings.Count; i++)
             {
@@ -1052,6 +1055,7 @@ namespace FFXU.Modding
                 WeaponFire = weaponFire,
                 BladeFire = bladeFire,
                 GearFire = gearFire,
+                BladeStyle = Runtime.Looks.Fire.FireLook.ParseStyle(bladeStyle),
             });
             ApplyFireTunings();
             return null;
@@ -1082,6 +1086,7 @@ namespace FFXU.Modding
                 if (t.WeaponFire.HasValue) Runtime.Looks.Fire.FireLook.WeaponFireEnabled = t.WeaponFire.Value;
                 if (t.BladeFire.HasValue) Runtime.Looks.Fire.FireLook.BladeFireEnabled = t.BladeFire.Value;
                 if (t.GearFire.HasValue) Runtime.Looks.Fire.FireLook.GearFireEnabled = t.GearFire.Value;
+                if (t.BladeStyle.HasValue) Runtime.Looks.Fire.FireLook.BladeStyle = t.BladeStyle.Value;
             }
         }
 

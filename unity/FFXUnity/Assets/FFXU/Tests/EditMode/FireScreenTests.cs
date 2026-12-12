@@ -19,6 +19,7 @@ public sealed class FireScreenTests
         FireLook.WeaponFireEnabled = true;
         FireLook.BladeFireEnabled = true;
         FireLook.GearFireEnabled = true;
+        FireLook.BladeStyle = BladeFireStyle.Sheet; // lane B253
         FireLook.Override = null;
         FFXU.Runtime.Effects.Remaster.EffectReplacements.Reset();
     }
@@ -639,6 +640,7 @@ public sealed class FireScreenTests
     [Test]
     public void BladeFireRunsAlongTheBladeAndFollowsItEveryFrame()
     {
+        FireLook.BladeStyle = BladeFireStyle.Plumes; // lane B178's plumes (lane B253 kept them as a style)
         // owner report 2225: Auron's sword burned as blobs off the blade. A blade burns along its own line, plumes from
         // grip to tip, and turns with the sword between game updates.
         using var w = new FakeWeapons();
@@ -799,6 +801,7 @@ public sealed class FireScreenTests
     [Test]
     public void ABladeRunOffTheBladeNeverBecomesAPlumeBesideIt()
     {
+        FireLook.BladeStyle = BladeFireStyle.Plumes; // lane B178's plumes (lane B253 kept them as a style)
         // review must-fix 2: a run that missed the blade (sprites trailing mid-swing) became a large compact plume
         // where the sprites were, 2.6-3.8 units off the weapon. It keeps the settled blade flame, or places none.
         using var w = new FakeWeapons();
@@ -837,6 +840,7 @@ public sealed class FireScreenTests
     [Test]
     public void AShortBladeRunIsOneSmallPlumeOnTheBlade()
     {
+        FireLook.BladeStyle = BladeFireStyle.Plumes; // lane B178's plumes (lane B253 kept them as a style)
         using var w = new FakeWeapons();
         w.Character(4, new Vector3(40f, 0f, 0f));
         var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
@@ -885,6 +889,7 @@ public sealed class FireScreenTests
     [Test]
     public void AScaledWeaponKeepsItsFireRunInWorldUnits()
     {
+        FireLook.BladeStyle = BladeFireStyle.Plumes; // lane B178's plumes (lane B253 kept them as a style)
         // review should-fix 6: the run's length was in the weapon's local units, compared with world sizes
         using var w = new FakeWeapons();
         w.Character(4, new Vector3(40f, 0f, 0f));
@@ -937,6 +942,7 @@ public sealed class FireScreenTests
     [Test]
     public void SwappingWeaponModelOrTransformLeavesNoStaleFire()
     {
+        FireLook.BladeStyle = BladeFireStyle.Plumes; // lane B178's plumes (lane B253 kept them as a style)
         // review fix: equipping a different weapon in battle replaces the ActorNode/model on the same WeaponSlotId;
         // EmitSources must drop stale fire immediately, and a new Firestrike weapon must reset local settling cleanly.
         using var w = new FakeWeapons();
@@ -975,6 +981,7 @@ public sealed class FireScreenTests
     [Test]
     public void AZeroLengthClippedBladeStillUsesBladeStyle()
     {
+        FireLook.BladeStyle = BladeFireStyle.Plumes; // lane B178's plumes (lane B253 kept them as a style)
         // review fix: a tangent ClipRun producing halfLen == 0 must stay in the Blade branch (not fall into Compact style).
         using var w = new FakeWeapons();
         w.Character(4, new Vector3(40f, 0f, 0f));
@@ -1019,5 +1026,179 @@ public sealed class FireScreenTests
         visible = false;
         Assert.That(tracker.EmitSources(w.RootOf, sources, countedShown, fastShown), Is.EqualTo(0));
         Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 1), Is.False, "hidden weapon via fast gate drops flame and restores classic sprites");
+    }
+
+    // ---- Lane B253 (weapon-flames): a blade burns as one continuous sheet -------------------------------------------
+
+    /// <summary>Auron's sword (slot 5, held by 4) with Firestrike sprites along its blade, observed once.</summary>
+    private static (FakeWeapons W, Transform Sword, WeaponFireTracker Tracker) BurningSword(Color? colour = null)
+    {
+        var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
+        var cap = new FakeCapture();
+        uint auron = WeaponOwner(4);
+        Color c = colour ?? FakeCapture.Fire;
+        for (int i = 0; i < 9; i++)
+        {
+            Vector3 p = sword.TransformPoint(new Vector3(0f, 0.1f, -3f + 0.75f * i));
+            cap.Add(auron, (p + new Vector3(-0.3f, -0.3f, 0f), c), (p + new Vector3(0.3f, -0.3f, 0f), c),
+                (p + new Vector3(0.3f, 0.3f, 0f), c), (p + new Vector3(-0.3f, 0.3f, 0f), c));
+        }
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        return (w, sword, tracker);
+    }
+
+    [Test]
+    public void ABladeBurnsAsOneSheetFromGripToTip()
+    {
+        // owner report 2026-12-13_0144: the plumes along Auron's sword read as separate cones. A blade is one source
+        // whose run spans the fire's whole length on the blade's own line; plumes would be several sources.
+        var (w, sword, tracker) = BurningSword();
+        using var _ = w;
+        Assert.That(FireLook.BladeStyle, Is.EqualTo(BladeFireStyle.Sheet), "the sheet is the default");
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.EqualTo(1), "one sheet, not a row of plumes");
+        var s = sources[0];
+        Assert.That(s.BladeSheet, Is.True);
+        Assert.That(s.IsWeaponFire, Is.True);
+        Vector3 grip = sword.InverseTransformPoint(s.Base - s.BladeHalf);
+        Vector3 tip = sword.InverseTransformPoint(s.Base + s.BladeHalf);
+        Assert.That(Mathf.Abs(tip.z - grip.z), Is.InRange(5.0f, 7.2f), "the sheet runs the fire's 6 units, within the blade");
+        foreach (var end in new[] { grip, tip })
+        {
+            Assert.That(Mathf.Abs(end.x), Is.LessThan(0.3f), "both ends on the blade's line");
+            Assert.That(Mathf.Abs(end.z), Is.LessThan(3.6f), "both ends on the blade");
+        }
+        Assert.That(s.Radius, Is.InRange(0.32f, 0.72f), "a tongue as thick as the blade, not a bonfire");
+        Assert.That(s.Height, Is.InRange(0.9f, 2.6f));
+        Assert.That(WeaponFireTracker.Taken(tracker.TakenMask, 4), Is.True, "the classic sprites give way to it");
+
+        // B178's plumes stay a style: several sources
+        FireLook.BladeStyle = BladeFireStyle.Plumes;
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown), Is.InRange(3, WeaponFireTracker.MaxBladePlumes));
+        Assert.That(sources[0].BladeSheet, Is.False);
+    }
+
+    [Test]
+    public void TheSheetFollowsTheBladeEveryFrame()
+    {
+        // the sheet turns with the sword between game updates (no 30 Hz step): its ends keep their place on the blade
+        var (w, sword, tracker) = BurningSword();
+        using var _ = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f);
+        Vector3 grip0 = sword.InverseTransformPoint(sources[0].Base - sources[0].BladeHalf);
+        Vector3 tip0 = sword.InverseTransformPoint(sources[0].Base + sources[0].BladeHalf);
+        sword.SetPositionAndRotation(sword.position + new Vector3(0.2f, 0.1f, -0.3f), Quaternion.Euler(0f, 90f, 30f));
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f), Is.EqualTo(1));
+        Assert.That(Vector3.Distance(sword.InverseTransformPoint(sources[0].Base - sources[0].BladeHalf), grip0), Is.LessThan(1e-3f));
+        Assert.That(Vector3.Distance(sword.InverseTransformPoint(sources[0].Base + sources[0].BladeHalf), tip0), Is.LessThan(1e-3f));
+    }
+
+    [Test]
+    public void TheSheetTrailsTheSwingAndStandsUpAgainWhenStill()
+    {
+        // the tops lean back against the blade's motion; a still or paused blade stands them up, a jump (a camera cut
+        // or a new pose) starts with none
+        var (w, sword, tracker) = BurningSword();
+        using var _ = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        const float dt = 1f / 60f;
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, dt);
+        Assert.That(sources[0].Lean.magnitude, Is.LessThan(1e-4f), "first frame: no lean");
+        // swinging +x at 6 units/s for a quarter second
+        for (int f = 0; f < 15; f++)
+        {
+            sword.position += new Vector3(0.1f, 0f, 0f);
+            tracker.EmitSources(w.RootOf, sources, w.Shown, null, dt);
+        }
+        Vector3 lean = sources[0].Lean;
+        Assert.That(lean.x, Is.LessThan(-0.1f), "the tops trail behind the swing");
+        Assert.That(lean.magnitude, Is.LessThanOrEqualTo(WeaponFireTracker.MaxLeanShare * sources[0].Height + 1e-4f));
+
+        // a paused game (dt 0): the lean holds, the blade has not moved in game time
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 0f);
+        Assert.That(Vector3.Distance(sources[0].Lean, lean), Is.LessThan(1e-4f), "paused: unchanged");
+
+        // the blade stops: within half a second the flames stand up again
+        for (int f = 0; f < 30; f++) tracker.EmitSources(w.RootOf, sources, w.Shown, null, dt);
+        Assert.That(sources[0].Lean.magnitude, Is.LessThan(0.02f), "still: upright");
+
+        // a jump of 20 units in one frame is a cut, not a swing
+        sword.position += new Vector3(20f, 0f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, dt);
+        Assert.That(sources[0].Lean.magnitude, Is.LessThan(1e-4f), "a jump never throws the flames sideways");
+    }
+
+    [Test]
+    public void TheSheetTakesTheClassicSpritesHue()
+    {
+        // Classic's blade fire is pale yellow; the sheet takes part of the sprites' hue, as measured
+        var pale = new Color(0.5f, 0.47f, 0.3f, 0.5f);
+        var (w, _, tracker) = BurningSword(pale);
+        using var __ = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        tracker.EmitSources(w.RootOf, sources, w.Shown);
+        var s = sources[0];
+        Assert.That(s.HasLookStyle, Is.True);
+        Assert.That(s.TintAmount, Is.EqualTo(WeaponFireTracker.SheetTint).Within(1e-4f));
+        Assert.That(s.TintR, Is.EqualTo(1f).Within(1e-3f), "largest channel 1");
+        Assert.That(s.TintG, Is.EqualTo(0.94f).Within(0.01f));
+        Assert.That(s.TintB, Is.EqualTo(0.6f).Within(0.01f));
+        Assert.That(WeaponFireTracker.HueOf(Vector3.zero), Is.EqualTo(Vector3.zero), "black: no hue");
+    }
+
+    [Test]
+    public void BladeStyleParsesAndResets()
+    {
+        Assert.That(FireLook.ParseStyle("sheet"), Is.EqualTo(BladeFireStyle.Sheet));
+        Assert.That(FireLook.ParseStyle("PLUMES"), Is.EqualTo(BladeFireStyle.Plumes));
+        Assert.That(FireLook.ParseStyle("cones"), Is.Null);
+        Assert.That(FireLook.ParseStyle(null), Is.Null);
+        FireLook.BladeStyle = BladeFireStyle.Plumes;
+        FireLook.ResetTuning();
+        Assert.That(FireLook.BladeStyle, Is.EqualTo(BladeFireStyle.Sheet), "a mod's unload gives the default back");
+    }
+
+    [Test]
+    public void ASheetBuildsTwoSheetQuadsAndEmbersWithoutAllocating()
+    {
+        // the sheet is 2 quads (outer + inner, shader kinds 3/4) plus its embers; rebuilding it every frame allocates
+        // nothing
+        var camGo = new GameObject("SheetCam");
+        var cam = camGo.AddComponent<Camera>();
+        camGo.transform.position = new Vector3(0f, 6f, -14f);
+        camGo.transform.LookAt(new Vector3(0f, 5f, 0f));
+        var fire = new FireReplacement();
+        try
+        {
+            var src = new FireSource
+            {
+                Base = new Vector3(0f, 5f, 0f), BladeSheet = true, BladeHalf = new Vector3(3f, 1f, 0.5f),
+                Lean = new Vector3(-0.4f, 0f, 0f), Radius = 0.6f, Height = 1.8f, LightRadius = 8f, LightReach = 6f,
+                LightPower = 0.3f, Intensity = 1.5f, Seed = 7u, Alpha = 0.94f, TempScale = 1f, FlickerAmp = 0.16f,
+                FlameTaper = 0.66f, Turbulence = 1.15f, EmberCount = 6, EmberScale = 0.4f, HasLookStyle = true,
+                IsWeaponFire = true,
+            };
+            fire.BuildForTest(src, cam, 1f / 60f, gamma: true);
+            Assert.That(fire.Vertices, Is.EqualTo(4 * (2 + 6)), "2 sheet quads + 6 embers");
+            Assert.That(fire.SmokeVertices, Is.EqualTo(0));
+            var plume = src;
+            plume.BladeSheet = false;
+            fire.BuildForTest(plume, cam, 1f / 60f, gamma: true);
+            Assert.That(fire.Vertices, Is.GreaterThan(4 * (2 + 6)), "a plume is a coal glow + 5 layers + embers: the sheet is not one");
+
+            fire.BuildForTest(src, cam, 1f / 60f, gamma: true);
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 20; i++) fire.BuildForTest(src, cam, 1f / 60f, gamma: true);
+            Assert.That(GC.GetAllocatedBytesForCurrentThread() - before, Is.EqualTo(0), "0 B per frame");
+        }
+        finally
+        {
+            fire.Dispose();
+            UnityEngine.Object.DestroyImmediate(camGo);
+        }
     }
 }

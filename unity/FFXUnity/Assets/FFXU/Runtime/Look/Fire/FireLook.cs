@@ -65,6 +65,25 @@ namespace FFXU.Runtime.Looks.Fire
 
         internal static bool KindDefault(string kind) => ParseKinds(GameSettings.Arg("weapon-fire"), kind);
 
+        /// <summary>
+        /// Lane B253: how a burning blade is drawn Remastered. <see cref="BladeFireStyle.Sheet"/> (the default): one
+        /// continuous sheet of fire along the whole blade, rising from its edge and trailing the swing.
+        /// <see cref="BladeFireStyle.Plumes"/>: lane B178's row of up to 4 upright plumes. <c>--blade-fire-style=sheet|plumes</c>;
+        /// mods set it with <c>ffxu.fire.tune{blade_style="sheet"|"plumes"}</c>.
+        /// </summary>
+        public static BladeFireStyle BladeStyle { get; set; } = StyleDefault();
+
+        internal static BladeFireStyle StyleDefault() => ParseStyle(GameSettings.Arg("blade-fire-style")) ?? BladeFireStyle.Sheet;
+
+        /// <summary>Lane B253: <c>sheet</c> or <c>plumes</c> (any case); null for anything else.</summary>
+        internal static BladeFireStyle? ParseStyle(string? arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return null;
+            if (arg.Equals("sheet", StringComparison.OrdinalIgnoreCase)) return BladeFireStyle.Sheet;
+            if (arg.Equals("plumes", StringComparison.OrdinalIgnoreCase)) return BladeFireStyle.Plumes;
+            return null;
+        }
+
         /// <summary>Whether <paramref name="kind"/> (blade or gear) burns Remastered under <c>--weapon-fire=ARG</c> (null: all).</summary>
         internal static bool ParseKinds(string? arg, string kind)
         {
@@ -98,8 +117,16 @@ namespace FFXU.Runtime.Looks.Fire
             WeaponFireEnabled = true;
             BladeFireEnabled = KindDefault("blade");
             GearFireEnabled = KindDefault("gear");
+            BladeStyle = StyleDefault();
             _brightnessScale = 1f;
             _warmthScale = 1f;
         }
+    }
+
+    /// <summary>Lane B253: how a burning blade is drawn Remastered (see <see cref="FireLook.BladeStyle"/>).</summary>
+    public enum BladeFireStyle : byte
+    {
+        Sheet,
+        Plumes,
     }
 }
