@@ -204,6 +204,51 @@ namespace FFXU.Runtime.UI
         public static string Clean(string text) => new Markup(false).Format(text);
 
         /// <summary>
+        /// Lane B248: whether a window's text ends in a page break, i.e. another page of its message follows. The
+        /// core keeps the page's last break for that (native message_text.rs: the page the game is on, from its own
+        /// record). The owner, 2026-12-11: the Thunder Plains Agency's record ran together, all four pages on one
+        /// screen, because every page was drawn at once.
+        /// </summary>
+        internal static bool HasMorePages(string text) => text.EndsWith(PageBreak, StringComparison.Ordinal);
+        private const string PageBreak = "{01}";
+        /// <summary>Lane B248: the game's mark that another page follows blinks: half this long on, half off.</summary>
+        internal const double MoreBlink = 0.8;
+        private const int MoreW = 10, MoreH = 6;
+        /// <summary>The mark's inset inside a plate's bottom right corner; how far it sits beside a bare line.</summary>
+        private const float MoreInset = 8f, MoreOutset = 6f;
+        private static Texture2D _moreTexture;
+
+        /// <summary>
+        /// The mark's triangle (white, its point down), built once. A texture, not a font's glyph: the UI's font has
+        /// no triangle of its own and a fallback is not the same on every machine.
+        /// </summary>
+        internal static Texture2D MoreTexture()
+        {
+            if (_moreTexture != null) return _moreTexture;
+            var t = new Texture2D(MoreW, MoreH, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "ffxu-message-more" };
+            var px = new Color32[MoreW * MoreH];
+            for (int y = 0; y < MoreH; y++)
+                for (int x = 0; x < MoreW; x++)
+                {
+                    px[y * MoreW + x] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(255f * MoreAlpha(x, y)));
+                }
+            t.SetPixels32(px);
+            t.Apply(false, true);
+            _moreTexture = t;
+            return t;
+        }
+
+        /// <summary>
+        /// The mark's coverage of pixel (x, y) of its box: the first row is the base (nearly the whole width), the last
+        /// the point, with a soft edge.
+        /// </summary>
+        internal static float MoreAlpha(int x, int y)
+        {
+            float half = 0.5f * (MoreW - 1) * (1f - y / (float)MoreH);
+            return Mathf.Clamp01(half - Mathf.Abs(x - (MoreW - 1) * 0.5f) + 0.5f);
+        }
+
+        /// <summary>
         /// Lane B167: UI points per PS2 x unit at the panel's reference size (1280 wide, a 16:9 frame: 1280 / 512).
         /// </summary>
         internal const float ReferencePenScale = 1280f / 512f;
@@ -716,9 +761,17 @@ namespace FFXU.Runtime.UI
                             if (arg == 0x5e) BeginDigitCursor();
                             else if (arg == 0x5f) EndDigitCursor();
                             break;
-                        // Breaks/timers and choice markers are handled by the window; icon packets
-                        // are not text. 08/0d are no-ops and the other group-4 bytes do not draw.
-                        case 0x01: case 0x02: case 0x05: case 0x06: case 0x08: case 0x09:
+                        // Lane B248: a page break ({01}). The core gives a window one page of a multi-page message at a
+                        // time (native message_text.rs, from the game's own record), so a page ends in its break when
+                        // another follows and the window draws the game's mark that more is coming (SetMore) in its
+                        // place. A break inside the text comes only from a record that does not say where its page
+                        // ends: there the pages are at least paragraphs, never one line running into the next.
+                        case 0x01:
+                            if (i + 1 < text.Length) Glyph('\n');
+                            break;
+                        // Timers and choice markers are handled by the window; icon packets are not text. 08/0d are
+                        // no-ops and the other group-4 bytes do not draw.
+                        case 0x02: case 0x05: case 0x06: case 0x08: case 0x09:
                         case 0x0c: case 0x0d: case 0x0e: case 0x0f: case 0x11:
                         case 0x14: case 0x15: case 0x18:
                         case 0x24: case 0x25: case 0x26: case 0x27: case 0x28: case 0x29: case 0x2a: case 0x2b:
@@ -1209,9 +1262,12 @@ namespace FFXU.Runtime.UI
                 }
                 var decoded = text.Message(snap, m);
                 if (decoded.Length == 0) continue;
+                // Lane B248: a page that is blank while another follows stays up (an empty box with the mark), as the
+                // game keeps it: it must not fade out and in again between two pages of one message.
+                bool more = HasMorePages(decoded);
                 // Lane B154: nothing to read (a log window opened before its first line): not an empty box. Choices
                 // always draw (their rows are what the player picks from).
-                if ((m.Flags >> 8) == 0 && IsBlank(Clean(decoded))) continue;
+                if ((m.Flags >> 8) == 0 && !more && IsBlank(Clean(decoded))) continue;
                 if (!_windows.TryGetValue(m.Window, out var w)) _windows[m.Window] = w = new Window(_root, _ui, m.Window, _partyRect);
                 w.Seen = true;
                 var view = _root.layout.size;
@@ -1251,6 +1307,7 @@ namespace FFXU.Runtime.UI
                     ? frame.Anchor : -1;
                 // Lane B154: no plate where the game draws none (its window kind), in every room
                 w.SetBare(!OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length));
+                w.SetMore(more);
                 w.SyncBand();
                 // Lane B164: outside blitzball, place borderless field labels (route-map place names on
                 // swin02/slik00) inside the centred 16:9 painting rect so they stay aligned at 21:9.
@@ -1287,6 +1344,7 @@ namespace FFXU.Runtime.UI
             foreach (var w in _windows.Values)
             {
                 if (w.Seen || !w.Shown) continue;
+                w.SetMore(false);
                 // gone from the game: it fades out from where it is drawn, its rows no longer the game's to pick
                 if (w.Openness != -2)
                 {
@@ -1353,6 +1411,10 @@ namespace FFXU.Runtime.UI
         /// <param name="bare">Lane B154: drawn as the game's plateless subtitle style (with the band when Settings ›
         /// Interface › "Subtitle background" is on), for the contrast check on scenes where no line is spoken (developer
         /// saves open at a save sphere).</param>
+        /// <summary>Lane B248, for tests: whether a window's text ends in a page break, and whether its mark is drawn.</summary>
+        internal bool MoreWantedForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreWanted;
+        internal bool MoreDrawnForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreDrawn;
+
         internal void ShowForTest(string text, int x, int y, bool bare = false)
         {
             _testLine = text; _testX = x; _testY = y; _testBare = bare;
@@ -1379,9 +1441,11 @@ namespace FFXU.Runtime.UI
             Ui.Show(w.Panel, true);
             w.Seen = true; w.State = 2; w.Openness = 1;
             w.SetBare(_testBare);
+            w.SetMore(HasMorePages(_testLine));
             w.SyncBand();
             w.Fade.Update(2, 1, 1 / 30.0);
             w.Draw();
+            w.ShowMore(true);
             w.X = _testX; w.Y = _testY; w.Place();
         }
 
@@ -1396,6 +1460,7 @@ namespace FFXU.Runtime.UI
                 if (!w.Shown) continue;
                 w.Fade.Advance(seconds);
                 w.Draw();
+                w.ShowMore(Time.realtimeSinceStartupAsDouble % MoreBlink < MoreBlink * 0.5);
                 if (!w.Seen && !w.Fade.Visible) w.HideNow();
             }
         }
@@ -1457,6 +1522,35 @@ namespace FFXU.Runtime.UI
             /// stroke shows only outside it. Lane B216: in both looks.
             /// </summary>
             internal readonly Label Fill;
+            /// <summary>Lane B248: the game's mark that another page of the message follows (a small triangle).</summary>
+            internal readonly VisualElement More;
+            /// <summary>Lane B248: this page ends in a break: the message goes on.</summary>
+            internal bool MoreWanted => _more;
+            /// <summary>Lane B248: the mark is drawn now (it blinks while wanted).</summary>
+            internal bool MoreDrawn => _moreShown;
+            private bool _more, _moreShown;
+
+            /// <summary>Lane B248: whether another page of the message follows this one.</summary>
+            internal void SetMore(bool more)
+            {
+                _more = more;
+                if (!more) ShowMore(false);
+            }
+
+            /// <summary>Lane B248: the mark is shown while a page follows and <paramref name="blinkOn"/>; where, depends on
+            /// the window: inside a plate's corner, or beside a bare line, which has no plate.</summary>
+            internal void ShowMore(bool blinkOn)
+            {
+                bool show = _more && blinkOn;
+                if (show == _moreShown) return;
+                _moreShown = show;
+                if (show)
+                {
+                    More.style.right = Bare ? -(BandOutsetX + MoreW + MoreOutset) : MoreInset;
+                    More.style.bottom = Bare ? 0f : 2f;
+                }
+                Ui.Show(More, show);
+            }
             /// <summary>Lane B200: drawn in the heavy style (<see cref="HeavyStyle"/>): bold, stroke outside, no shadow.</summary>
             internal bool Heavy { get; private set; }
 
@@ -1649,6 +1743,14 @@ namespace FFXU.Runtime.UI
                 Fill.AddToClassList("message-fill");
                 Ui.Show(Fill, false);
                 BodyWrap.Add(Fill);
+                // Lane B248: the game's mark that another page of the message follows, at the plate's bottom right
+                More = new VisualElement { name = "message-more", pickingMode = PickingMode.Ignore };
+                More.style.position = Position.Absolute;
+                More.style.width = MoreW;
+                More.style.height = MoreH;
+                More.style.backgroundImage = new StyleBackground(MoreTexture());
+                Ui.Show(More, false);
+                Panel.Add(More);
                 Rows = ui.Menu(Panel, "choices");
                 Rows.RichText = true;
                 // lane B29: the rows drive the game only while it holds this window open on its choice
@@ -1703,6 +1805,7 @@ namespace FFXU.Runtime.UI
                 _tight = false;
                 AlignBody(false);
                 SetBare(false);
+                SetMore(false);
                 ResetOpening();
                 Openness = -1;
                 _drawn = -1;
