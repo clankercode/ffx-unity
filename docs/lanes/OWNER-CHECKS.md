@@ -1814,6 +1814,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Swing it (Overdrive or attack): the flame follows the blade, no white wedge or puff at either end.
      - F7 to Classic and back mid-battle: Classic shows the game's own sprites.
      Result:
+237. **Hair has no hitch as it appears** (B246 hair-cold-prep, 2de672617). Devsave 52, Remastered, F12 high-detail
+     field models on. Load kami01, press F7 to Classic and back twice, then start a battle (34):
+     - No hitch as Yuna's, Rikku's and Lulu's hair appears or on each F7; at most a one-frame swap from plain hair.
+     - Garments still hang from their pins; no cloth flicker on the plain meshes.
+     Result:
 
 ## Done
 
