@@ -49,6 +49,23 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void InterpolatedTransferPinFixesBothCopiesOfTheEdgeButNotItsFreeEnd()
+        {
+            var transfer = Card(false);
+            transfer.Acquired.Add(0);
+            transfer.Data.Uvs[2] = new[] { Vector4.zero, new Vector4(1, .0015f, 0, 0), Vector4.one };
+            var info = new PartyHairMeshInfo(PartyHairProfile.Rikku, 0, Matrix4x4.identity, Vector3.zero,
+                Array.Empty<Vector3>(), Array.Empty<Vector3>(), new[] { 0 }, 3);
+            var pair = HairSurface.Build(new[] { Card(false), transfer }, info);
+            Assert.LessOrEqual(pair[1].Uvs[2]![3].y, .001f);
+            foreach (var sheet in pair)
+            {
+                Assert.AreEqual(Vector4.zero, sheet.Uvs[4]![3]);
+                Assert.AreEqual(1f, sheet.Uvs[4]![1].x);
+            }
+        }
+
+        [Test]
         public void ContactOnAnotherSheetLimitsBendingNearTheSeamButNotAtTheTip()
         {
             var ordinary = Card(false);
