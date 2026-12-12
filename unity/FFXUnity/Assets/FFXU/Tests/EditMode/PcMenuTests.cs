@@ -215,6 +215,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void WarmUpDrawsTheFallbackGlyphsThenDropsThem()
+        {
+            // Review of B250: the symbols Lato lacks are drawn once from the fallback font in the hidden warm-up tree.
+            _host = new GameObject("PC menu warm test");
+            var ui = _host.AddComponent<Ui>();
+            var root = new VisualElement();
+            _view = new PauseView(root, ui);
+            Assert.That(root.Query<Label>().Where(l => l.text == PauseView.FallbackGlyphs).ToList(), Is.Empty);
+            _view.WarmUp(null);
+            var warming = root.Query<Label>().Where(l => l.text == PauseView.FallbackGlyphs).ToList();
+            Assert.That(warming, Has.Count.EqualTo(1));
+            Assert.That(warming[0].resolvedStyle.display, Is.Not.EqualTo(DisplayStyle.None));
+        }
+
+        [Test]
         public void IdleOpenFrameDoesNotAllocate()
         {
             Build();

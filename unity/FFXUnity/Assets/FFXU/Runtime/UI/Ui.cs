@@ -1502,6 +1502,7 @@ namespace FFXU.Runtime.UI
         private readonly Dictionary<int, string> _kernel = new(), _kernelHelp = new(), _grid = new();
         private readonly Dictionary<long, string> _gear = new();
         private int _glyphs;
+        internal int CacheVersion { get; private set; }
 
         internal void Bind(FfxGame game, byte language)
         {
@@ -1511,6 +1512,7 @@ namespace FFXU.Runtime.UI
             int glyphs = FFXU.Runtime.UI.Text.ButtonGlyphs.Version;
             if (ReferenceEquals(Game, game) && Language == code && _glyphs == glyphs) return;
             Game = game; Language = code; _glyphs = glyphs;
+            CacheVersion++;
             _raw.Clear(); _decoded.Clear(); _kernel.Clear(); _kernelHelp.Clear(); _loc.Clear(); _grid.Clear(); _gear.Clear();
             _help = default; _status = default;
         }

@@ -6,6 +6,17 @@
     border-radius: 4px 4px 12px 4px;
 }
 .ui-title { color: #b1dccc; font-size: 19px; margin-bottom: 8px; -unity-font-style: bold; }
+.field-party-row, .field-party-footer { flex-direction: row; align-items: center; }
+.field-party-row { min-height: 26px; border-bottom-width: 1px; border-bottom-color: #345960; }
+.field-party-cell { font-size: 18px; margin: 0; padding: 2px 5px; white-space: nowrap; }
+.field-party-head { color: #b1dccc; -unity-font-style: bold; }
+.field-party-name { flex-grow: 1; flex-basis: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.field-party-level { width: 54px; flex-shrink: 0; -unity-text-align: middle-right; }
+.field-party-vitals { width: 122px; flex-shrink: 0; -unity-text-align: middle-right; }
+.field-party-status { width: 70px; flex-shrink: 0; -unity-text-align: middle-center; }
+.field-party-ko { color: #ffae9a; }
+.field-party-footer { justify-content: space-between; padding-top: 8px; }
+.field-party-total { font-size: 17px; color: #b1dccc; }
 .ui-page-head { flex-direction: row; align-items: center; justify-content: space-between; }
 .ui-scroll-label { font-size: 13px; color: #8fb8b5; margin-bottom: 8px; }
 .ui-list-row { flex-direction: row; flex-shrink: 1; min-height: 0; overflow: hidden; }
@@ -296,6 +307,19 @@
     -unity-text-outline-width: 3.5px;
     -unity-text-outline-color: rgba(4, 8, 12, 0.94);
     text-shadow: 0 0 0 rgba(0, 0, 0, 0);
+}
+.message-bare.message-heavy .subtitle-speaker {
+    align-self: flex-start; margin: 0 0 2px 0; padding: 0 4px;
+    font-size: 16px; -unity-font-style: bold; color: #c3f6eb;
+    -unity-text-outline-width: 1px; -unity-text-outline-color: #101820;
+}
+.message-bare.message-heavy .subtitle-speaker-badge {
+    background-color: rgba(13, 36, 45, 0.96); border-radius: 4px; padding: 1px 8px;
+    color: #ffffff;
+}
+.message-bare.message-heavy .subtitle-speaker-gold {
+    color: #ffe6a9; font-size: 19px;
+    border-bottom-width: 1px; border-bottom-color: #ffe6a9;
 }
 .message-bare.message-heavy .message-fill {
     position: absolute; left: 0; top: 0; right: 0; bottom: 0; margin: 0; white-space: normal;
