@@ -50,6 +50,19 @@ namespace FFXU.Interop
             try { return Bytes(ffxu_classic_motion_clip(name, (uint)motion, out var bytes), bytes); }
             catch (EntryPointNotFoundException) { _motionClipMissing = true; return Array.Empty<byte>(); }
         }
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_classic_battle_idle([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+        private static bool _battleIdleMissing;
+        /// <summary>
+        /// Lane B252: model <paramref name="name"/>'s battle idle motion number (<c>c001</c> 0x109e, <c>s002</c>
+        /// 0x1001) from its <c>.chr</c>; -1 when the archive is closed, the model names none, or the library is older.
+        /// </summary>
+        public static int ClassicBattleIdle(string name)
+        {
+            if (_battleIdleMissing || string.IsNullOrEmpty(name)) return -1;
+            try { return ffxu_classic_battle_idle(name); }
+            catch (EntryPointNotFoundException) { _battleIdleMissing = true; return -1; }
+        }
         private static bool _itemIconMissing;
         /// <summary>Lane B121: an item's 2D menu icon index (sheet 0x3dc0) from <c>item.bin</c> byte +0x14; -1 if unavailable or not an item.</summary>
         public int ItemIcon(int id)

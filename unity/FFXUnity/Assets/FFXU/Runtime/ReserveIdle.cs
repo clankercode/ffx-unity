@@ -35,13 +35,69 @@ namespace FFXU.Runtime
         };
 
         /// <summary>
+        /// Lane B252: any model's battle idle, the party table first (verified live), then the one the model's own
+        /// <c>.chr</c> names (aeons, monsters; read once per model and kept; <see cref="TryIdleOf"/> reads it off the main thread). -1 when none.
+        /// </summary>
+        internal static int IdleOf(string model)
+        {
+            int known = BattleIdle(model);
+            if (known >= 0) return known;
+            lock (Sync)
+                if (ChrIdles.TryGetValue(model, out int kept)) return kept;
+            int idle = ReadIdle(model);
+            lock (Sync) PutIdleLocked(model, idle);
+            return idle;
+        }
+
+        /// <summary>
+        /// <see cref="IdleOf"/> without blocking the main thread: false while the <c>.chr</c> is read on a worker
+        /// (a menu opening never waits on the archive).
+        /// </summary>
+        internal static bool TryIdleOf(string model, out int idle)
+        {
+            idle = BattleIdle(model);
+            if (idle >= 0) return true;
+            lock (Sync)
+            {
+                if (ChrIdles.TryGetValue(model, out idle)) return true;
+                if (!IdlesInFlight.Add(model)) return false;
+            }
+            int gen = _generation;
+            FrameWorkers.Run(() =>
+            {
+                int read;
+                try { read = ReadIdle(model); }
+                catch (Exception) { read = -1; }
+                lock (Sync)
+                {
+                    IdlesInFlight.Remove(model);
+                    if (gen == _generation) PutIdleLocked(model, read);
+                }
+            });
+            idle = -1;
+            return false;
+        }
+
+        private static int ReadIdle(string model)
+        {
+            int read = IdleReadOverride != null ? IdleReadOverride(model) : Interop.FfxGame.ClassicBattleIdle(model);
+            return read >= 0x1000 && read <= 0xffff ? read : -1;
+        }
+
+        private static void PutIdleLocked(string model, int idle)
+        {
+            if (ChrIdles.Count >= MaxCacheEntries && !ChrIdles.ContainsKey(model)) ChrIdles.Clear();
+            ChrIdles[model] = idle;
+        }
+
+        /// <summary>
         /// The motions to try for a reserve member, best first: its battle idle, then the motion the game left on
         /// the actor (the field idle it stood in before the battle). The caller falls back to the rest pose.
         /// </summary>
         internal static void Candidates(string model, uint actorMotion, List<int> into)
         {
             into.Clear();
-            int battle = BattleIdle(model);
+            int battle = IdleOf(model);
             if (battle >= 0) into.Add(battle);
             int own = (int)(actorMotion & 0xffff);
             // a motion id is `character << 16 | number`; only the actor's own character's motions are in its groups
@@ -183,6 +239,10 @@ namespace FFXU.Runtime
         internal static Func<string, int, byte[]>? ReadOverride;
         /// <summary>For the tests: replaces the background archive read used by <see cref="TryFor"/>.</summary>
         internal static Func<string, int, byte[]>? AsyncReadOverride;
+        /// <summary>For the tests: replaces the <c>.chr</c> idle read (model → motion, -1 none).</summary>
+        internal static Func<string, int>? IdleReadOverride;
+        private static readonly Dictionary<string, int> ChrIdles = new();
+        private static readonly HashSet<string> IdlesInFlight = new();
         internal static int CacheCount { get { lock (Sync) return Cache.Count; } }
 
         private static void PutLocked((string Model, int Motion) key, Clip? clip)
@@ -221,6 +281,7 @@ namespace FFXU.Runtime
         internal static bool TryFor(string model, uint actorMotion, out Clip? clip)
         {
             if (ReadOverride != null) { clip = For(model, actorMotion); return true; }
+            if (!TryIdleOf(model, out _)) { clip = null; return false; }
             Candidates(model, actorMotion, Tried);
             for (int k = 0; k < Tried.Count; k++)
             {
@@ -234,7 +295,7 @@ namespace FFXU.Runtime
                     {
                         if (InFlight.Add(key))
                         {
-                            int kind = k == 0 && BattleIdle(model) == motion ? 0 : 1;
+                            int kind = k == 0 && IdleOf(model) == motion ? 0 : 1;
                             int gen = _generation;
                             var reader = AsyncReadOverride ?? Interop.FfxGame.ClassicMotionClip;
                             FrameWorkers.Run(() => LoadAsync(model, motion, kind, gen, reader));
@@ -271,7 +332,7 @@ namespace FFXU.Runtime
                 {
                     byte[] bytes = ReadOverride != null ? ReadOverride(model, Tried[k]) : Interop.FfxGame.ClassicMotionClip(model, Tried[k]);
                     clip = Clip.Parse(bytes);
-                    if (clip != null) { clip.Motion = Tried[k]; clip.Kind = k == 0 && BattleIdle(model) == Tried[k] ? 0 : 1; }
+                    if (clip != null) { clip.Motion = Tried[k]; clip.Kind = k == 0 && IdleOf(model) == Tried[k] ? 0 : 1; }
                     lock (Sync) PutLocked(key, clip);
                 }
                 if (clip != null)
@@ -294,9 +355,10 @@ namespace FFXU.Runtime
         /// <summary>For the tests.</summary>
         internal static void ResetForTests()
         {
-            lock (Sync) { _generation++; Cache.Clear(); InFlight.Clear(); }
+            lock (Sync) { _generation++; Cache.Clear(); InFlight.Clear(); ChrIdles.Clear(); IdlesInFlight.Clear(); }
             Chosen.Clear();
             ReadOverride = null;
+            IdleReadOverride = null;
             AsyncReadOverride = null;
         }
     }

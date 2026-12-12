@@ -237,5 +237,46 @@ namespace FFXU.Tests
             // URP ran on frame 11 (even though fallback had drawn frame 11): frame 12 uses URP, not fallback
             Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.ShouldUseFallback(11, 10, 11, 12), Is.False);
         }
+    
+        /// <summary>
+        /// Lane B252: an idling aeon is framed to fill its picture. The fitted view holds every point of the figure
+        /// inside the picture (inside its circle for the battle card's round avatar), and the farthest point reaches
+        /// the fill share: so a small aeon is not shown small in its picture, nor a large one cut.
+        /// </summary>
+        [Test]
+        public void TheIdleViewFillsThePictureWithTheWholeFigure()
+        {
+            const float fov = 28f, fill = 0.94f;
+            var dir = new UnityEngine.Vector3(0f, 0.22f, -1f).normalized;
+            foreach (bool round in new[] { false, true })
+            foreach (float scale in new[] { 0.3f, 1f, 6f })
+            {
+                // a tall figure with spread wings, off the origin
+                var pts = new List<UnityEngine.Vector3>();
+                for (int k = 0; k < 40; k++)
+                {
+                    float a = k * 0.7f;
+                    pts.Add(new UnityEngine.Vector3(2f + scale * UnityEngine.Mathf.Sin(a) * 1.4f, 5f + scale * (k / 39f) * 2.2f, -3f + scale * UnityEngine.Mathf.Cos(a) * 0.5f));
+                }
+                Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.FitView(pts, dir, fov, 0f, fill, round, out var centre, out float distance, out float reach), Is.True);
+                Assert.That(reach, Is.GreaterThan(0f));
+                var eye = centre + dir * distance;
+                var view = UnityEngine.Matrix4x4.TRS(eye, UnityEngine.Quaternion.LookRotation(centre - eye, UnityEngine.Vector3.up), UnityEngine.Vector3.one).inverse;
+                float tan = UnityEngine.Mathf.Tan(fov * 0.5f * UnityEngine.Mathf.Deg2Rad);
+                float most = 0f;
+                foreach (var p in pts)
+                {
+                    var v = view.MultiplyPoint3x4(p);
+                    Assert.That(v.z, Is.GreaterThan(0f), "in front of the camera");
+                    float x = v.x / (v.z * tan), y = v.y / (v.z * tan);
+                    float off = round ? UnityEngine.Mathf.Sqrt(x * x + y * y) : UnityEngine.Mathf.Max(UnityEngine.Mathf.Abs(x), UnityEngine.Mathf.Abs(y));
+                    Assert.That(off, Is.LessThanOrEqualTo(fill + 1e-3f), $"round {round} scale {scale}: a point outside the picture");
+                    most = UnityEngine.Mathf.Max(most, off);
+                }
+                Assert.That(most, Is.EqualTo(fill).Within(0.01f), $"round {round} scale {scale}: the figure fills the picture");
+            }
+            Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.FitView(new List<UnityEngine.Vector3>(), dir, fov, 0f, fill, false, out _, out _, out _), Is.False);
+            Assert.That(FFXU.Runtime.DebugTools.EnemyModelPreview.FitView(new List<UnityEngine.Vector3> { UnityEngine.Vector3.zero }, UnityEngine.Vector3.up, fov, 0f, fill, false, out _, out _, out _), Is.False, "straight down has no up");
+        }
     }
 }
