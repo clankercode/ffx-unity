@@ -1175,7 +1175,7 @@ namespace FFXU.Tests.EditMode
                         bool rebuilt = id[3] is '2' or '4' or '7';
                         Assert.AreEqual(rebuilt, inst.HairDraws != null, $"{id} surface selection");
                         if (!rebuilt) continue;
-                        int acquired = 0;
+                        int acquired = 0, hung = 0;
                         foreach (var binding in inst.Cloth)
                         {
                             if (!binding.HairSurface) continue;
@@ -1192,10 +1192,14 @@ namespace FFXU.Tests.EditMode
                                     Assert.AreEqual(0f, weights[vertex], $"{id} unpinned sheet {binding.Submesh}");
                                     pins++;
                                 }
-                            Assert.Greater(pins, 0, $"{id} sheet without anchors");
+                            // A card without its own fixed row is only taken as hung from a taken sheet (B251).
+                            if (pins == 0) hung++;
                         }
                         Assert.Greater(acquired, 0, $"{id} no native sheets");
                         if (id == "c007") Assert.AreEqual(6, acquired, "include the forward fringe");
+                        TestContext.WriteLine($"hair surface census {id}: acquired={acquired} hung={hung}");
+                        // c107's four braid feathers hang pin-free from the braid tips; nothing else is pin-free.
+                        Assert.AreEqual(id == "c107" ? 4 : 0, hung, $"{id} hung cards");
                         bool smooth = inst.AppliedSmooth;
                         try
                         {

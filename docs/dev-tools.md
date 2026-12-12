@@ -400,6 +400,10 @@ turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's wea
 unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
 weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
 `blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+Lane B253: `--blade-fire-style=sheet|plumes` picks how a blade burns: `sheet` (the default) is one fire along the whole
+blade, rising from its edge and trailing the swing; `plumes` is lane B178's row of up to 4 upright plumes. A sheet's census
+line adds `sheet half=` (world units from its middle to each end) and `lean=` (the tops' trail), and its
+`outside-weapon=` is the worst of its middle and both ends.
 `--torch-bob-weapon-cost=S` then measures S seconds each of weapon fire off, on, off, on in the running battle
 (VSync off; attacks go on with `--torch-bob-attack`): main-thread work less present waits, render thread and GPU
 (mean/p50/p95/p99), as `cost weapon-fire=` lines in the census and the log.
@@ -449,6 +453,23 @@ differs by more than 0.02 or a vertex moves more than half a pixel. The same A/B
 (`--selftest-fx-pyreflies --fx-jobs-ab --shot-dir=DIR`: `<effect><tag>-ab-managed.png` and `-jobs.png`) and in the
 opening (`--intro-pyrefly-bench=FILE --intro-jobs-ab`: pauses one second after the start frame, keeps
 `opening-ab-managed.png` and `-jobs.png` next to FILE).
+
+**Farplane probe (lane B249).** `--farplane-probe=DIR` (dev builds) waits for the room of a `--loadpack` save with
+the player's control, or with `--farplane-event=ik/ikai0101:1000` holds a cutscene at that frame of that event (the
+game's camera), traces `--farplane-trace=S` (12) and pauses. `--farplane-cam=fx,fy,fz,ax,ay,az[,fov]` holds a free
+camera there; `--farplane-walk=x,z` first walks the leader to that place with the game's stick, in the camera's frame
+(an Anywhere save loaded with `--loadpack` starts at the room's entrance). `DIR/flies.tsv` has one row per tracked
+fly per game update (place, speed, width, light, the nearest drawn actor and its distance, screen position),
+`DIR/groups.tsv` the capture's pyrefly draws per key (head quads, trail quads, how far apart the heads are),
+`DIR/actors.txt` the actors, the camera and each drawn actor's renderers (on, visible, viewport box, materials with
+their blend, `_ActorAlpha` and `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on
+`DIR/cards.png` the same frame with the game's own cards.
+
+**Faded characters (lane B249).** A character the game fades (ActorFader) blends its front surface only: before the
+transparent pass its opaque parts draw their depth into a private texture (ActorFadeDepth; four faded characters at
+once, the others fade as before the lane) and its fade clones drop the fragments behind it. `--no-fade-depth` draws
+them as before the lane. `--no-far-fly-fade` draws a far field pyrefly as before the lane (its glow held at
+13 px with all its light).
 
 **PyreSmoke's build (lane B202).** Every PyreSmoke user (deaths, the opening, field pyreflies) builds its mesh with
 Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws with the managed reference build
@@ -662,6 +683,20 @@ Classic Save 1 and save at the sphere on the Anywhere tab. Finally, enter a batt
 battle (load-anywhere), and save on the Classic tab at the sphere (verifying book isolation and no Classic `.png`).
 Pictures: `save-books-classic-tab-after-anywhere`, `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`,
 `save-books-anywhere-tab-after-classic`, `save-books-classic-tab-after-battle-load`; 400 s limit (`--selftest-timeout=S`).
+
+`--selftest-sphere-load --devsave=N --start-entrance=S` (lane B254; fresh data folder, `--language=en
+--assume-focus`) checks that a sphere save loads at the sphere. Developer save N must be made at a sphere: it
+loads there, and the leader's place and entrance are the sphere's. S is another entrance of the same room. The
+check turns encounters off and enters by S, so the entrance used differs from the sphere's. Then it walks to the
+sphere and saves on the Classic tab. The file's return point (+0xf8/+0xfa) must be the sphere's map and entrance.
+It enters by S again and loads the save from Esc → Saves, then once more from the title's Load page. After each
+load the arrival must be the sphere's entrance, with the leader within 6 units of the sphere. Every distance is
+logged. Then it checks quick saves (B254 review): a quick save right after the title load must load at the entrance
+the party stands by, and one made after entering by S (away from the sphere) must load at S, not at the sphere; the
+file's +0xf8/+0xfa are checked before each load. Rooms used by B254: `--devsave=53 --start-entrance=2` (Thunder Plains North, sphere entrance 3),
+`--devsave=51 --start-entrance=0` (Thunder Plains South, sphere entrance 3),
+`--devsave=46 --start-entrance=0` (map 82, sphere entrance 7). Pictures: `sphere-load-0-devsave`,
+`sphere-load-1-esc`, `sphere-load-2-title`, `sphere-load-3-quick`; 600 s limit.
 
 ## Room animation check
 

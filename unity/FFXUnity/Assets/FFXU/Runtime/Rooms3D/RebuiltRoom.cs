@@ -268,6 +268,8 @@ namespace FFXU.Runtime.Rooms3D
                         p.Cuts[k] = cut;
                         p.Materials[k].SetFloat(AlphaId, cut);
                     }
+                    // review (B249): and the texture's cut of the map's pass (preTransparent: the layer's own threshold)
+                    p.Materials[k].SetFloat(ClassicMaterials.TexCutId, src.GetFloat(ClassicMaterials.TexCutId));
                 }
             }
         }
@@ -427,6 +429,7 @@ namespace FFXU.Runtime.Rooms3D
                     m.SetFloat(DstId, flat.GetFloat(DstId));
                     m.SetFloat(ZWriteId, flat.GetFloat(ZWriteId));
                     m.SetFloat(AlphaId, cut);
+                    m.SetFloat(ClassicMaterials.TexCutId, flat.GetFloat(ClassicMaterials.TexCutId));
                 }
                 m.SetFloat(CullId, (float)CullMode.Off);
                 m.SetFloat(ZTestId, (float)CompareFunction.LessEqual);

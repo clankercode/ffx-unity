@@ -462,7 +462,8 @@ namespace FFXU.Runtime.Looks.Fire
             var rootOf = GetActorRootOf(world!);
             _weaponFires.ObserveCapture(effects!.Draw.Capture, effects.Draw.Revision, GetFxOwnerOf(effects.Draw), snap!.Actors, rootOf,
                 _cachedWeaponShown);
-            int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources, _cachedWeaponShown, _cachedWeaponIsShown);
+            int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources, _cachedWeaponShown, _cachedWeaponIsShown,
+                Fire.FrameDt);
             // lane B178: only the characters whose flame is placed lose their classic sprites (next capture's build)
             EffectReplacements.WeaponFireTaken = _weaponFires.TakenMask;
             if (NoteTaken(_weaponFires.TakenMask)) effects.Draw.RequestRebuild();

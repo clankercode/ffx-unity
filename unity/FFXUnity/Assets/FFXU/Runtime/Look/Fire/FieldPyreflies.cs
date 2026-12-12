@@ -74,6 +74,8 @@ namespace FFXU.Runtime.Looks.Fire
             + $"{SkippedDraws} draw(s) hidden ({_started} spawned)";
 
         internal int CopyTrackedSnapshot(PyreflyCardTracker.TrackedSnapshot[] dst) => _tracker.CopyTrackedSnapshot(dst);
+        /// <summary>The tracker itself (the dev probe's trace reads its slots).</summary>
+        internal PyreflyCardTracker Tracker => _tracker;
 
         // ---- which draws are ours ---------------------------------------------------------------------------------
 

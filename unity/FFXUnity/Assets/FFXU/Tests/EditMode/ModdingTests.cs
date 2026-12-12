@@ -98,7 +98,8 @@ namespace FFXU.Tests
             public FFXU.Runtime.UI.FieldMenu.ExtraMenusState Extra;
             public FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState() => Extra;
 
-            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null)
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null,
+                string bladeStyle = null)
             {
                 FireTunings[modId] = (brightness, warmth, weaponFire);
                 FireState = new ModFireState(
@@ -109,7 +110,8 @@ namespace FFXU.Tests
                     brightness ?? FireState.Brightness,
                     warmth ?? FireState.Warmth,
                     bladeFire ?? FireState.BladeFire,
-                    gearFire ?? FireState.GearFire);
+                    gearFire ?? FireState.GearFire,
+                    bladeStyle ?? FireState.BladeStyle);
                 return null;
             }
 
@@ -1951,7 +1953,12 @@ ffxu.on('update', function() show('upd') end)");
                 "local st3 = ffxu.fire.state()\n" +
                 "ffxu.log('gear:' .. tostring(ok3) .. ':' .. tostring(st3.blade_fire) .. ':' .. tostring(st3.gear_fire))\n" +
                 "local bad3, e3 = ffxu.fire.tune({ blade_fire = 1 })\n" +
-                "ffxu.log('bad3:' .. tostring(bad3) .. ':' .. tostring(e3))\n",
+                "ffxu.log('bad3:' .. tostring(bad3) .. ':' .. tostring(e3))\n" +
+                "ffxu.log('style:' .. st3.blade_style)\n" +
+                "local ok4 = ffxu.fire.tune({ blade_style = 'plumes' })\n" +
+                "ffxu.log('plumes:' .. tostring(ok4) .. ':' .. ffxu.fire.state().blade_style)\n" +
+                "local bad4, e4 = ffxu.fire.tune({ blade_style = 'cones' })\n" +
+                "ffxu.log('bad4:' .. tostring(bad4) .. ':' .. tostring(e4))\n",
                 Toml("fire-tuner", api: 5));
             Write("api4-check", "ffxu.log('f4:' .. tostring(ffxu.fire))", Toml("api4-check", api: 4));
 
@@ -1969,6 +1976,10 @@ ffxu.on('update', function() show('upd') end)");
             Assert.That(logs, Does.Contain("kinds:true:true"));
             Assert.That(logs, Does.Contain("gear:true:true:false"));
             Assert.That(logs, Does.Contain("bad3:false:blade_fire must be true or false"));
+            // lane B253: how a blade burns
+            Assert.That(logs, Does.Contain("style:sheet"));
+            Assert.That(logs, Does.Contain("plumes:true:plumes"));
+            Assert.That(logs, Does.Contain("bad4:false:blade_style must be \"sheet\" or \"plumes\""));
             Assert.That(_services.FireTunings.ContainsKey("fire-tuner"), Is.True);
 
             // Disabling the mod clears its tuning back to defaults.
