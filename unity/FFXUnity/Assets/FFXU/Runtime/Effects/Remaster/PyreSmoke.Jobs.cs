@@ -367,7 +367,7 @@ namespace FFXU.Runtime.Effects.Remaster
                             Trail[sb + k] = Smoke(it.Fly, it.Centre, it.Radius, Ages[sb + k], age);
                             Lights[sb + k] = Light(it.Fly, Ages[sb + k]);
                         }
-                        Ribbon(n, age, PyreFlight.History, WidthScale(it.Radius), it.Fly.Hue, it.Fly.Seed, 3f, 7f, sb, vb);
+                        Ribbon(n, age, PyreFlight.History, WidthScale(it.Radius), it.Fly.Hue, it.Fly.Seed, 3f, 7f, false, sb, vb);
                         c.x = n;
                     }
                     float light = Light(it.Fly, age);
@@ -391,7 +391,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     int n = GatherPlaced(it, sb, out bool anyInFront, out float maxLight);
                     if (n >= 2 && anyInFront && maxLight > 1e-4f)
                     {
-                        Ribbon(n, it.PlacedAge, it.History, it.TrailScale, it.Hue, it.Seed, 1.6f, 4.2f, sb, vb);
+                        Ribbon(n, it.PlacedAge, it.History, it.TrailScale, it.Hue, it.Seed, 1.6f, 4.2f, true, sb, vb);
                         c.x = n;
                     }
                     if (it.Light > 0.002f)
@@ -403,9 +403,8 @@ namespace FFXU.Runtime.Effects.Remaster
                         {
                             float worldRadius = 0.5f * it.Scale * it.HeroBoost;
                             float vanillaPx = worldRadius / px;
-                            float quadPx = Clamp(vanillaPx * 4.4f * it.Size, 13f, 34f);
-                            float extent = Clamp(quadPx / MaxF(0.6f, it.Size), 20f, 32f);
-                            Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, 1), new float4(it.Hue, it.Seed, it.Light, extent));
+                            PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * it.Size, it.Size, out float quadPx, out float extent);
+                            Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, PyreSmokeMath.PlacedKind), new float4(it.Hue, it.Seed, it.Light, extent));
                             c.y = 1; c.z = 1;
                         }
                     }
@@ -593,7 +592,7 @@ namespace FFXU.Runtime.Effects.Remaster
 
             // PyreSmoke.EmitRibbon into the item's scratch vertices (from vb)
             private void Ribbon(int n, float age, float history, float widthScale, float hue, float seed, float minPxHead,
-                float minPxTail, int sb, int vb)
+                float minPxTail, bool attenuate, int sb, int vb)
             {
                 float invHistory = 1f / history;
                 float3 lastSide = float3.zero;
@@ -653,7 +652,11 @@ namespace FFXU.Runtime.Effects.Remaster
                     float half = MaxF(Half[sb + i], (minPxHead + minPxTail * math.sqrt(share)) * dist * PxPerDist);
                     float3 side = Side[sb + i];
                     var a = new Vector4(-half, share, Ages[sb + i], 0);
-                    var bb = new Vector4(hue, seed, Lights[sb + i], half);
+                    // lane B249: a placed fly's trail keeps its few pixels at any distance; its light follows the width it has
+                    float floorPx = (minPxHead + minPxTail * math.sqrt(share)) * dist * PxPerDist;
+                    float light = Lights[sb + i];
+                    if (attenuate && Half[sb + i] < floorPx) light *= Half[sb + i] / floorPx;
+                    var bb = new Vector4(hue, seed, light, half);
                     int i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
                     float3 delta = Trail[sb + i0] - Trail[sb + i1];
                     float viewSqr = math.lengthsq(view);
@@ -779,6 +782,24 @@ namespace FFXU.Runtime.Effects.Remaster
         /// square cap ended the streak with a hard edge and the corona at ~0.7/255).
         /// </summary>
         internal const float LightQuadReach = 36f;
+
+        /// <summary>
+        /// Lane B249: the kind a placed field fly's light quad carries in a.w: a normal quad (1) whose glow is
+        /// low-passed when narrower than a pixel (the shader's FragLight).
+        /// </summary>
+        internal const float PlacedKind = 1.25f;
+
+        /// <summary>
+        /// Lane B249: a placed field fly's light quad and glow scale, in px of 540. Near, as ever (the quad 4.4 times
+        /// the card, 13..34 px; the scale 20..32). Farther the quad was held at 13 px with all its light, so a far fly
+        /// drew as big and as bright as a near one; now the quad is the card's own size (never under 1.5 px, so the
+        /// raster always keeps it) and the glow shrinks with it, as the game's own card does.
+        /// </summary>
+        internal static void PlacedGlow(float quadPx, float size, out float halfPx, out float extent)
+        {
+            halfPx = Mathf.Clamp(quadPx, 1.5f, 34f);
+            extent = Mathf.Clamp(Mathf.Clamp(quadPx, 13f, 34f) / Mathf.Max(0.6f, size), 20f, 32f);
+        }
 
         internal static float LightQuadYScale(float kind, float extent)
             => kind > 0.5f && kind < 1.5f && extent > LightQuadReach ? LightQuadReach / extent : 1f;

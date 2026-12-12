@@ -1,0 +1,385 @@
+// FFXU (lane B249 farplane-look): a dev probe for a field room reached with --loadpack: its field pyreflies, traced and
+// photographed from a fixed camera. Dev builds only.
+//
+//   --farplane-probe=DIR                    (under the data folder) where the files go
+//   --farplane-cam=fx,fy,fz,ax,ay,az[,fov]  a fixed camera: where it stands and what it looks at (default: the game's)
+//   --farplane-trace=S                      seconds of trace once the room has the player's control (default 12)
+//   --farplane-event=ik/ikai0101:1000       a cutscene instead: holds at that frame of that event (the game's camera)
+//
+// DIR/flies.tsv: one row per tracked fly per game update (the card's place, the fly's, its speed, its width, the
+// nearest drawn actor and its distance, the camera's distance and the fly's width in pixels). DIR/groups.tsv: the
+// capture's pyrefly draws per key (head quads, trail quads, how far apart the heads are). DIR/actors.txt: the actors
+// and the camera. DIR/<look>.png: the held frame; with FFXU's pyreflies on, DIR/cards.png is the same frame with the
+// game's own cards. It passes when the room was reached and leaves with code 0.
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.Cameras;
+using FFXU.Runtime.Field.ClickToMove;
+using FFXU.Runtime.Effects;
+using FFXU.Runtime.Effects.Remaster;
+using FFXU.Runtime.Looks.Fire;
+using UnityEngine;
+
+namespace FFXU.Runtime
+{
+    internal sealed class FarplaneProbe : MonoBehaviour
+    {
+        private const int TitleMap = 0x17;
+        private readonly struct GroupKey
+        {
+            public readonly string Id;
+            public readonly uint Hi;
+            public GroupKey(string id, uint hi) { Id = id; Hi = hi; }
+        }
+        private sealed class Group { public int Head, Trail; public readonly List<Vector3> Heads = new(); }
+
+        private string _dir = "";
+        private float _trace = 12f;
+        private (Vector3 From, Vector3 At)? _cam;
+        private float _fov = 30f;
+        private string? _event;
+        private uint _eventFrame;
+        private readonly StringBuilder _rows = new(), _groups = new();
+        private readonly Dictionary<GroupKey, Group> _acc = new();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            string? dir = GameSettings.Arg("farplane-probe");
+            if (!BuildFlavor.IsDev || string.IsNullOrEmpty(dir)) return;
+            var p = new GameObject("Farplane probe").AddComponent<FarplaneProbe>();
+            p._dir = Path.GetFullPath(Path.Combine(Paths.Data, dir));
+            if (float.TryParse(GameSettings.Arg("farplane-trace"), NumberStyles.Float, CultureInfo.InvariantCulture, out float t) && t > 0) p._trace = t;
+            p.ReadWalk();
+            p.ReadEvent();
+            string[]? cam = GameSettings.Arg("farplane-cam")?.Split(',');
+            if (cam == null || cam.Length < 6) return;
+            var f = new float[cam.Length];
+            bool ok = true;
+            for (int i = 0; i < cam.Length; i++) ok &= float.TryParse(cam[i], NumberStyles.Float, CultureInfo.InvariantCulture, out f[i]);
+            if (!ok) return;
+            p._cam = (new Vector3(f[0], f[1], f[2]), new Vector3(f[3], f[4], f[5]));
+            if (cam.Length >= 7 && f[6] >= 10f && f[6] <= 120f) p._fov = f[6];
+        }
+
+        private Vector2 _walk;
+        private bool _walking;
+
+        /// <summary><c>--farplane-walk=x,z</c>: walks the leader there with the game's stick, in the fixed camera's frame
+        /// (an Anywhere save loaded with --loadpack starts at the room's entrance; the owner stood elsewhere).</summary>
+        private void ReadWalk()
+        {
+            string[]? w = GameSettings.Arg("farplane-walk")?.Split(',');
+            if (w == null || w.Length < 2) return;
+            if (float.TryParse(w[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) && float.TryParse(w[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
+            { _walk = new Vector2(x, z); _walking = true; }
+        }
+
+        private void ReadEvent()
+        {
+            string[]? e = GameSettings.Arg("farplane-event")?.Split(':');
+            if (e == null || e.Length < 2) return;
+            if (uint.TryParse(e[1], NumberStyles.Float, CultureInfo.InvariantCulture, out uint frame)) { _event = e[0]; _eventFrame = frame; }
+        }
+
+        private static Vector3 Leader(GameHost host)
+        {
+            foreach (var f in host.View.Actors()) if (f.Actor.Player) return f.Root.Origin;
+            return Vector3.zero;
+        }
+
+        private IEnumerator Walk(GameHost host, string level)
+        {
+            double began = Time.realtimeSinceStartupAsDouble;
+            string end = "given up";
+            while (true)
+            {
+                yield return null;
+                double now = Time.realtimeSinceStartupAsDouble;
+                Vector3 p = Leader(host);
+                float dx = _walk.x - p.x, dz = _walk.y - p.z, dist = Mathf.Sqrt(dx * dx + dz * dz);
+                var camera = StateView3D.ClassicCamera;
+                Vector2 forward = camera != null ? CameraMath.Flat(camera.transform.forward) : Vector2.zero;
+                Vector2 right = camera != null ? CameraMath.Flat(camera.transform.right) : Vector2.zero;
+                var here = host.View.Current;
+                if (here == null || here.World.Level != level || !here.World.PlayerControl) { end = "the game took the control"; break; }
+                if (dist < 1.2f) { end = "arrived"; break; }
+                if (forward == Vector2.zero || right == Vector2.zero || now - began > 60) { end = "given up"; break; }
+                GameInput.SyntheticStick = ClickToMoveMath.StickForDirection(new Vector2(dx / dist, dz / dist), dist, forward, right, false);
+            }
+            GameInput.SyntheticStick = Vector2.zero;
+            _walking = false;
+            Vector3 at = Leader(host);
+            Log($"walk to {_walk.x:F1},{_walk.y:F1}: {end} at ({at.x:F2}, {at.y:F2}, {at.z:F2})");
+            for (int i = 0; i < 90; i++) yield return null;
+        }
+
+        private void Start() => StartCoroutine(Run());
+
+        private static void Log(string s) => Debug.Log("ffxu farplane-probe: " + s);
+        private static string F(float x) => x.ToString("F3", CultureInfo.InvariantCulture);
+        private static string V(Vector3 v) => F(v.x) + "\t" + F(v.y) + "\t" + F(v.z);
+
+        private static bool Settled(GameHost host)
+        {
+            var s = host.View.Current;
+            var w = StateView3D.Instance;
+            return s != null && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0
+                && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && s.World.Map != TitleMap;
+        }
+
+        private IEnumerator Run()
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 300);
+            bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
+            while (!Late() && (GameHost.Instance is not { Started: true } h0 || h0.StartupPackPending || h0.View.Current == null
+                || FireRuntime.Instance?.FieldPyreflies == null || EffectsRuntime.Instance?.Draw == null)) yield return null;
+            var host = GameHost.Instance!;
+            var world = StateView3D.Instance;
+            // the room the save stands in, with the player's control and every model placed
+            while (!Late())
+            {
+                var w = host.View.Current;
+                if (w != null && Settled(host))
+                {
+                    if (_event == null) { if (w.World.PlayerControl) break; }
+                    else if (w.World.Event == _event)
+                    {
+                        if (w.World.EventFrame >= _eventFrame && w.World.EventFrame <= _eventFrame + 40u) break;
+                        if (w.World.EventFrame > _eventFrame + 40u)
+                        {
+                            Log($"FAIL: event {_event} is past frame {_eventFrame} (at {w.World.EventFrame})");
+                            SelfTestExit.Quit(1);
+                            yield break;
+                        }
+                    }
+                }
+                yield return null;
+            }
+            var s = host.View.Current;
+            if (s == null || world == null) { Log("FAIL: no field with the player's control"); SelfTestExit.Quit(1); yield break; }
+            Directory.CreateDirectory(_dir);
+            if (_cam is { } c) { world.CloseUpFov = _fov; world.CloseUp = c; }
+            for (int i = 0; i < 10; i++) yield return null;
+            if (_walking) yield return Walk(host, s.World.Level);
+            s = host.View.Current;
+            if (s == null) { SelfTestExit.Quit(1); yield break; }
+            var cam0 = StateView3D.ClassicCamera;
+            Log($"room {s.World.Level} (map {s.World.Map}) at update {s.Update}: {FireRuntime.Instance!.FieldPyreflies!.Describe()}; camera "
+                + (cam0 != null ? V(cam0.transform.position) + " / " + F(cam0.transform.eulerAngles.x) + "," + F(cam0.transform.eulerAngles.y) + "," + F(cam0.transform.eulerAngles.z) : "none"));
+
+            _rows.Append("upd\tframe\tslot\thi32\tfly\tcard\tspeed\twidth\talpha\tmiss\thue\tnear\tdist\tdcam\tsx\tsy\tpxw\n");
+            _groups.Append("upd\tprogram\thi32\thead\ttrail\tspread\tcentre\n");
+            uint lastUpdate = uint.MaxValue;
+            double flushAt = 0;
+            for (double t0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - t0 < _trace;)
+            {
+                yield return null;
+                s = host.View.Current;
+                if (s == null || s.Update == lastUpdate) continue;
+                lastUpdate = s.Update;
+                Trace(s);
+                if (Time.realtimeSinceStartupAsDouble >= flushAt)
+                {
+                    flushAt = Time.realtimeSinceStartupAsDouble + 3;
+                    File.WriteAllText(Path.Combine(_dir, "flies.tsv"), _rows.ToString());
+                    File.WriteAllText(Path.Combine(_dir, "groups.tsv"), _groups.ToString());
+                }
+            }
+
+            // held: the actors, a picture, and with FFXU's pyreflies on the same frame with the game's own cards
+            bool paused = host.Game.SetPaused(true);
+            for (int i = 0; i < 6; i++) yield return null;
+            s = host.View.Current;
+            if (s == null) { SelfTestExit.Quit(1); yield break; }
+            WriteActors(Path.Combine(_dir, "actors.txt"), s);
+            string look = Looks.LiveLook.Classic ? "classic" : "remastered";
+            yield return Shot(Path.Combine(_dir, look + ".png"));
+            bool on = !Looks.LiveLook.Classic && EffectReplacements.Master && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
+            if (on)
+            {
+                EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);
+                EffectsRuntime.Instance!.Draw!.RequestRebuild();
+                for (int i = 0; i < 4; i++) yield return null;
+                yield return Shot(Path.Combine(_dir, "cards.png"));
+                EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, true);
+                EffectsRuntime.Instance!.Draw!.RequestRebuild();
+            }
+            if (paused) host.Game.SetPaused(false);
+            File.WriteAllText(Path.Combine(_dir, "flies.tsv"), _rows.ToString());
+            File.WriteAllText(Path.Combine(_dir, "groups.tsv"), _groups.ToString());
+            Log($"PASS: {look}, pyreflies {(on ? "on" : "the game's cards")}, {FireRuntime.Instance!.FieldPyreflies!.Describe()}");
+            yield return null;
+            SelfTestExit.Quit(0);
+        }
+
+        private void Trace(Snapshot s)
+        {
+            var tracker = FireRuntime.Instance!.FieldPyreflies!.Tracker;
+            var cam = StateView3D.ClassicCamera;
+            float pxPerUnit = cam != null ? Screen.height / (2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad)) : 0f;
+            for (int i = 0; i < tracker.Capacity; i++)
+            {
+                ref readonly var t = ref tracker.Slot(i);
+                if (!t.Active) continue;
+                string near = "-";
+                float dist = float.MaxValue;
+                for (int a = 0; a < s.Actors.Count; a++)
+                {
+                    var actor = s.Actors[a];
+                    if (!GameStateView.Drawn(actor)) continue;
+                    float d = Vector3.Distance(t.LastRenderPos, actor.Position);
+                    if (d < dist) { dist = d; near = actor.Model; }
+                }
+                float dcam = 0, sx = -1, sy = -1, pxw = 0;
+                if (cam != null)
+                {
+                    Vector3 v = cam.WorldToViewportPoint(t.LastRenderPos);
+                    dcam = Vector3.Dot(t.LastRenderPos - cam.transform.position, cam.transform.forward);
+                    sx = v.x * Screen.width;
+                    sy = (1f - v.y) * Screen.height;
+                    pxw = dcam > 0.01f ? t.HeadWidth * pxPerUnit / dcam : 0f;
+                }
+                _rows.Append(s.Update).Append('\t').Append(Time.frameCount).Append('\t').Append(i).Append('\t').Append(t.Hi32.ToString("X8"))
+                    .Append('\t').Append(V(t.LastRenderPos)).Append('\t').Append(V(t.CurPos)).Append('\t').Append(F(t.Velocity.magnitude))
+                    .Append('\t').Append(F(t.HeadWidth)).Append('\t').Append(F(t.CurAlpha)).Append('\t').Append(t.MissingUpdates)
+                    .Append('\t').Append(F(t.Hue)).Append('\t').Append(near).Append('\t').Append(dist < float.MaxValue ? F(dist) : "-")
+                    .Append('\t').Append(F(dcam)).Append('\t').Append(F(sx)).Append('\t').Append(F(sy)).Append('\t').Append(F(pxw)).Append('\n');
+            }
+
+            // the capture's pyrefly draws per key
+            var draw = EffectsRuntime.Instance!.Draw!;
+            var frame = draw.Capture;
+            string map = FieldPyreflyArt.MapCodeOf(s.World.Level) ?? "";
+            _acc.Clear();
+            var draws = frame.Draws;
+            for (int i = 0; i < draws.Count; i++)
+            {
+                var d = draws[i];
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                var kind = FieldPyreflyArt.Classify(map, d.Texture);
+                if (kind == FieldPyreflyArt.Kind.Other) continue;
+                string? id = draw.IdOf(i);
+                if (id == null || !FieldPyreflyArt.IsFieldProgram(id)) continue;
+                var key = new GroupKey(id, (uint)(d.Key >> 32));
+                if (!_acc.TryGetValue(key, out var g)) { g = new Group(); _acc[key] = g; }
+                int quads = d.IndexCount / 6;
+                if (kind == FieldPyreflyArt.Kind.Wisp) { g.Trail += quads; continue; }
+                g.Head += quads;
+                for (int q = 0; q < quads; q++)
+                {
+                    int b = d.IndexFirst + q * 6;
+                    if (b + 6 > frame.Indices.Length) break;
+                    Vector3 c = Vector3.zero;
+                    int n = 0;
+                    for (int k = 0; k < 6; k++)
+                    {
+                        int v = frame.Indices[b + k];
+                        if ((uint)v < frame.Positions.Length && v != 0) { c += frame.Positions[v]; n++; }
+                    }
+                    if (n > 0) g.Heads.Add(c / n);
+                }
+            }
+            foreach (var kv in _acc)
+            {
+                var g = kv.Value;
+                float spread = 0;
+                Vector3 mid = Vector3.zero;
+                for (int a = 0; a < g.Heads.Count; a++)
+                {
+                    mid += g.Heads[a];
+                    for (int b = a + 1; b < g.Heads.Count; b++) spread = Mathf.Max(spread, Vector3.Distance(g.Heads[a], g.Heads[b]));
+                }
+                if (g.Heads.Count > 0) mid /= g.Heads.Count;
+                _groups.Append(s.Update).Append('\t').Append(kv.Key.Id).Append('\t').Append(kv.Key.Hi.ToString("X8")).Append('\t')
+                    .Append(g.Head).Append('\t').Append(g.Trail).Append('\t').Append(F(spread)).Append('\t').Append(V(mid)).Append('\n');
+            }
+        }
+
+        private static void WriteActors(string path, Snapshot s)
+        {
+            var sb = new StringBuilder();
+            sb.Append("level ").Append(s.World.Level).Append(" map ").Append(s.World.Map).Append(" update ").Append(s.Update).Append('\n');
+            var cam = StateView3D.ClassicCamera;
+            if (cam != null)
+                sb.Append("camera ").Append(cam.transform.position.ToString("F3")).Append(" euler ").Append(cam.transform.eulerAngles.ToString("F3"))
+                    .Append(" fov ").Append(cam.fieldOfView.ToString("F2")).Append(" near ").Append(cam.nearClipPlane).Append(" far ")
+                    .Append(cam.farClipPlane).Append(" screen ").Append(Screen.width).Append('x').Append(Screen.height).Append('\n');
+            for (int i = 0; i < s.Actors.Count; i++)
+            {
+                var a = s.Actors[i];
+                sb.Append("actor ").Append(a.Slot).Append(' ').Append(a.Model).Append(" id ").Append(a.Id).Append(" kind ").Append(a.Kind)
+                    .Append(" at ").Append(a.Position.ToString("F3")).Append(" yaw ").Append(a.Yaw.ToString("F3")).Append(" hidden ").Append(a.Hidden)
+                    .Append(" alpha ").Append(a.Alpha.ToString("F3")).Append(" drawn ").Append(GameStateView.Drawn(a)).Append('\n');
+            }
+            if (cam != null) DumpRenderers(sb, cam, s);
+            File.WriteAllText(path, sb.ToString());
+        }
+
+        /// <summary>Each drawn actor's renderers: on screen where (viewport 0..1), and the materials they draw with.</summary>
+        private static void DumpRenderers(StringBuilder sb, UnityEngine.Camera cam, Snapshot s)
+        {
+            var roots = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsSortMode.None);
+            for (int i = 0; i < s.Actors.Count; i++)
+            {
+                var a = s.Actors[i];
+                if (!GameStateView.Drawn(a)) continue;
+                int shown = 0;
+                foreach (var t in roots)
+                {
+                    if (t.parent != null || !t.name.StartsWith(a.Model, StringComparison.Ordinal)) continue;
+                    foreach (var r in t.GetComponentsInChildren<Renderer>(false))
+                    {
+                        var b = r.bounds;
+                        float x0 = 9, y0 = 9, x1 = -9, y1 = -9, zmin = 9, zmax = -9;
+                        for (int c = 0; c < 8; c++)
+                        {
+                            Vector3 v = cam.WorldToViewportPoint(b.center + Vector3.Scale(b.extents,
+                                new Vector3((c & 1) == 0 ? -1 : 1, (c & 2) == 0 ? -1 : 1, (c & 4) == 0 ? -1 : 1)));
+                            x0 = Mathf.Min(x0, v.x); x1 = Mathf.Max(x1, v.x); y0 = Mathf.Min(y0, v.y); y1 = Mathf.Max(y1, v.y);
+                            zmin = Mathf.Min(zmin, v.z); zmax = Mathf.Max(zmax, v.z);
+                        }
+                        sb.Append("  renderer ").Append(t.name).Append('/').Append(r.name).Append(" on ").Append(r.enabled && r.gameObject.activeInHierarchy)
+                            .Append(" vis ").Append(r.isVisible).Append(" view x ").Append(x0.ToString("F3")).Append("..").Append(x1.ToString("F3"))
+                            .Append(" y ").Append(y0.ToString("F3")).Append("..").Append(y1.ToString("F3")).Append(" z ").Append(zmin.ToString("F1")).Append("..").Append(zmax.ToString("F1"));
+                        foreach (var m in r.sharedMaterials)
+                        {
+                            if (m == null) { sb.Append(" [null]"); continue; }
+                            var sh = m.shader;
+                            sb.Append(" [").Append(m.name).Append(" | ").Append(sh != null ? sh.name : "-").Append(" q ").Append(m.renderQueue)
+                                .Append(" src ").Append(m.HasProperty(BlendSrc) ? m.GetFloat(BlendSrc).ToString("F0") : "?")
+                                .Append(" dst ").Append(m.HasProperty(BlendDst) ? m.GetFloat(BlendDst).ToString("F0") : "?")
+                                .Append(" zw ").Append(m.HasProperty(ZWrite) ? m.GetFloat(ZWrite).ToString("F0") : "?")
+                                .Append(" a ").Append(m.HasProperty(ActorAlpha) ? m.GetFloat(ActorAlpha).ToString("F2") : "-")
+                                .Append(" fd ").Append(m.HasProperty(FaderOn) ? m.GetFloat(FaderOn).ToString("F0") : "-").Append(']');
+                        }
+                        sb.Append('\n');
+                        shown++;
+                    }
+                }
+                sb.Append("  actor ").Append(a.Model).Append(": ").Append(shown).Append(" renderer(s), event ").Append(s.World.Event).Append(' ').Append(s.World.EventFrame).Append('\n');
+            }
+        }
+
+        private static readonly int BlendSrc = Shader.PropertyToID("_SrcBlend"), BlendDst = Shader.PropertyToID("_DstBlend"),
+            ZWrite = Shader.PropertyToID("_ZWrite"), ActorAlpha = Shader.PropertyToID("_ActorAlpha"), FaderOn = Shader.PropertyToID("_FaderDepthOn");
+
+        private static IEnumerator Shot(string path)
+        {
+            yield return new WaitForEndOfFrame();
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            var rgb = new Texture2D(tex.width, tex.height, TextureFormat.RGB24, false);
+            rgb.SetPixels32(tex.GetPixels32());
+            rgb.Apply();
+            File.WriteAllBytes(path, rgb.EncodeToPNG());
+            Destroy(rgb);
+            Destroy(tex);
+        }
+    }
+}

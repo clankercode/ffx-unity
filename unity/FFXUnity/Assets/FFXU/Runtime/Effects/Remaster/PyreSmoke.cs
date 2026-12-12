@@ -1107,9 +1107,8 @@ namespace FFXU.Runtime.Effects.Remaster
                     if (!(px > 1e-6f)) continue;
                     float worldRadius = 0.5f * s.Scale * s.HeroBoost;
                     float vanillaPx = worldRadius / px;
-                    float quadPx = Mathf.Clamp(vanillaPx * 4.4f * s.Size, 13f, 34f);
-                    float extent = Mathf.Clamp(quadPx / Mathf.Max(0.6f, s.Size), 20f, 32f);
-                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, 1), new Vector4(s.Hue, s.Seed, s.Light, extent));
+                    PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * s.Size, s.Size, out float quadPx, out float extent);
+                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmokeMath.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent));
                     lights++;
                 }
                 PlacedCulledNow = culled;
@@ -1160,7 +1159,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 _trail[i] = PyreFlight.Smoke(f, b.Centre, b.Radius, _ages[i], age);
                 _lights[i] = PyreFlight.Light(f, _ages[i]);
             }
-            EmitRibbon(n, age, PyreFlight.History, SmokeWidthScale(b.Radius), f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f);
+            EmitRibbon(n, age, PyreFlight.History, SmokeWidthScale(b.Radius), f.Hue, f.Seed, eyeAt, forward, pxPerDist, 3f, 7f, false);
         }
 
         private static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
@@ -1344,7 +1343,7 @@ namespace FFXU.Runtime.Effects.Remaster
 
             if (n < 2 || !anyInFront || !(maxLight > 1e-4f)) return;
             if (_vertexCount + 2 * n > MaxVertices || _indexCount + 6 * (n - 1) > MaxIndices) return;
-            EmitRibbon(n, s.Age, s.History, s.TrailScale, s.Hue, s.Seed, eyeAt, forward, pxPerDist, 1.6f, 4.2f);
+            EmitRibbon(n, s.Age, s.History, s.TrailScale, s.Hue, s.Seed, eyeAt, forward, pxPerDist, 1.6f, 4.2f, true);
         }
 
         private void EmitRibbon(
@@ -1358,7 +1357,8 @@ namespace FFXU.Runtime.Effects.Remaster
             Vector3 forward,
             float pxPerDist,
             float minPxHead,
-            float minPxTail)
+            float minPxTail,
+            bool attenuate)
         {
             int first = _vertexCount;
             float invHistory = 1f / history;
@@ -1425,9 +1425,11 @@ namespace FFXU.Runtime.Effects.Remaster
                 float share = Mathf.Clamp01((age - _ages[i]) * invHistory);
                 float dist = Mathf.Max(0.5f, Vector3.Dot(view, forward));
                 // never thinner on the screen than a few pixels, more as the smoke spreads (a far fiend's smoke keeps a body)
-                float half = Mathf.Max(_half[i], (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist);
+                // lane B249: a placed fly's trail keeps its few pixels at any distance; its light follows the width it has
+                float floorPx = (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist;
+                float half = Mathf.Max(_half[i], floorPx);
                 var side = _side[i];
-                float light = _lights[i];
+                float light = attenuate && _half[i] < floorPx ? _lights[i] * _half[i] / floorPx : _lights[i];
                 // across given times the half-width (the shader divides by the interpolated half-width): each piece
                 // of ribbon is a trapezoid, and across interpolated alone kinks at its triangles' diagonal, a saw-tooth
                 // at every trail point
