@@ -836,6 +836,14 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   (d) a few MessageView.cs lines over 120 chars; (e) glyph scan misses Lua mod UI and run-time decoded text.
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
+  **B246 landed 2de672617** (owner check 237; Opus-high review: land with follow-ups, 7 fix commits). Hair is
+  prepared on a worker (one job a variant, cache of eight, plain-then-swap); worst main-thread hair frame on devsave
+  52 (x-left) from 35-545 ms (`--hair-sync`) to 1.0-4.7 ms, rare 6.7-9.4 ms with a collection inside; review fixed
+  pre-empted/pruned jobs, per-frame re-applies (483 → 23) and cloth on plain meshes (BAD CLOTH); 246/246, sweep 3/3,
+  prepared 0 B GC. Follow-ups: (a) rare 5-9 ms first frames (mesh reads through MeshData, casting rule from the
+  job's marks, first sheet build); (b) prepared variants keep full arrays; (c) party picker / loading / spoils
+  stages never sync detail meshes; (d) a worker exception caches plain for the session; (e) `Build` cancels once;
+  (f) dead code + hot-path instrumentation; (g) player-run scripts should sync or check the player sha.
   **B247 landed 3e80a48d0** (owner check 227; Opus-high review: land with follow-ups, no fixes). Free garment
   vertices hang from their pins (`GarmentSkin.Hang`, 914 → 0 deeper than their pin); pinned HD skirt vertices hold
   their skin. Walking clips: Kimahri's loincloth hangs from the sash, Yuna/Lulu/Auron swing as before; Classic
