@@ -2558,6 +2558,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 27: room warns when battle parity falls back** (ffx-multiplayer, 2026-12-12, mod main b560fd9; no wire
+  change, vectors unchanged). The F9 room section shows "Shared battles may drift out of step: …" whenever a
+  member's game lacks the newer parity capability (Pose PARITY_RULES2), so the room uses the older battle sync.
+  Copy it into the Unity lobby; strings are the mod's `room.parity_*` lang keys.
 - **Batch 25: a shared battle ends at Game Over** (ffx-multiplayer, 2026-12-09, desktop mod main e38d36c; no wire
   change; notice `/data/ff33-wt/notes/mp-followups/notice-b25-merge.md`). The host sends End(Defeat, hash 0); a guest
   ends on its own Game Over trigger and sends Dropped 4. Also a per-turn hash-count log line and an after-battle
