@@ -693,7 +693,7 @@ namespace FFXU.Runtime
                     }
                 }
                 if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs!);
-                if (allReady && PartyHairSettings.Enabled && instance.HairInfo is { } head && HairSurface.Supports(head.Profile)
+                if (allReady && PartyHairSettings.Enabled && !GameSettings.Flag("hair-old-surface") && instance.HairInfo is { } head && HairSurface.Supports(head.Profile)
                     && instance.HairRenderer != null)
                     ApplyHairSurfaces(instance, head, instance.HairRenderer, wantSmooth);
                 instance.AppliedSmooth = wantSmooth && allReady;
@@ -708,6 +708,11 @@ namespace FFXU.Runtime
                     var plans = new List<HairSurface.Part>();
                     var indices = new List<int>();
                     Vector3 origin = head.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero);
+                    var hairPoints = new HashSet<Vector3Int>();
+                    var points = primary.sharedMesh.vertices;
+                    foreach (int slot in head.HairSubmeshes)
+                        foreach (int i in primary.sharedMesh.GetTriangles(slot))
+                            hairPoints.Add(Vector3Int.RoundToInt(points[i] * 1000f));
                     for (int k = 0; k < model.Parts.Count; k++)
                     {
                         var part = model.Parts[k];
@@ -727,7 +732,7 @@ namespace FFXU.Runtime
                                 if (model.HairSubmeshesByRenderer == null || !model.HairSubmeshesByRenderer.TryGetValue(skin, out var hair)
                                     || Array.IndexOf(hair, item.Submesh) < 0) continue;
                             }
-                            else if (!HairSurface.IsHeadSheet(data, item.Submesh, head.HeadUnityBone, origin, head.Profile.HeadColliderRadius)) continue;
+                            else if (!HairSurface.IsHeadSheet(data, item.Submesh, head.HeadUnityBone, origin, head.Profile.HeadColliderRadius, hairPoints)) continue;
                             acquired.Add(item.Submesh);
                             slots.Add(item.Submesh);
                         }

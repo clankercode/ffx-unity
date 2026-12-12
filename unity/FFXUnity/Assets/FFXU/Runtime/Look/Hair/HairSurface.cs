@@ -40,11 +40,11 @@ namespace FFXU.Runtime.Looks.Hair
 
         // Only take whole head-supported cards. The exporter marks fixed rows with red <= .3. The
         // lower mane also has neck influences, so test the attachment, not the dominant tip bone.
-        internal static bool IsHeadSheet(Snapshot src, int sub, int head, Vector3 origin, float radius)
+        internal static bool IsHeadSheet(Snapshot src, int sub, int head, Vector3 origin, float radius, HashSet<Vector3Int>? hair = null)
         {
             if (src.Colors.Length != src.Vertices.Length || src.BoneWeights.Length != src.Vertices.Length) return false;
             var indices = src.SubmeshIndices[sub];
-            bool anchor = false, free = false;
+            bool anchor = false, free = false, attached = false;
             float left = float.MaxValue, right = float.MinValue, back = float.MinValue, front = float.MaxValue;
             foreach (int i in indices)
             {
@@ -53,9 +53,15 @@ namespace FFXU.Runtime.Looks.Hair
                 left = Mathf.Min(left, p.x); right = Mathf.Max(right, p.x);
                 front = Mathf.Min(front, p.z); back = Mathf.Max(back, p.z);
                 if (src.Colors[i].r > 76) free = true;
-                else if (src.BoneWeights[i].boneIndex0 == head && p.z > -.1f) anchor = true;
+                else if (src.BoneWeights[i].boneIndex0 == head)
+                {
+                    anchor |= p.z > -.1f;
+                    // Front fringe can be entirely ahead of the head. Require a real card contact there:
+                    // the same envelope also contains earrings and glasses.
+                    attached |= hair != null && hair.Contains(Vector3Int.RoundToInt(src.Vertices[i] * 1000f));
+                }
             }
-            return anchor && free && back > .35f && front > -.55f && right - left > .45f;
+            return free && right - left > .45f && (attached || (anchor && back > .35f && front > -.55f));
         }
 
         internal static Vector3 Curve(Vector3 a, Vector3 b, Vector3 na, Vector3 nb)
