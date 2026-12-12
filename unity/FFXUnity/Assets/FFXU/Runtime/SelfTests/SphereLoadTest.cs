@@ -127,15 +127,17 @@ namespace FFXU.Runtime
             if (_done) yield break;
             _step = "go to the title";
             if (!game.SavesTestHook(1)) { Finish(false, $"the title jump was not queued: {game.LastError}"); yield break; }
-            double tapAt = 0;
-            yield return Until(() =>
+            // The opening (the campfire) ends on Start, held a quarter second as a player would (the title-reload check).
+            double titleBy = Time.realtimeSinceStartupAsDouble + 120;
+            while (!_done && !Late())
             {
                 var s = host.View.Current;
-                if (s == null) return false;
-                double now = Time.realtimeSinceStartupAsDouble;
-                if (s.World.Map == OpeningMap && now >= tapAt) { game.ScanInput(StartScan, true); game.ScanInput(StartScan, false); tapAt = now + 0.7; }
-                return s.World.Map == TitleMap && game.LoadAvailability == 1 && ui.Messages.TitleChoices.Cursor >= 0;
-            }, 120);
+                if (s != null && s.World.Map == TitleMap && game.LoadAvailability == 1 && ui.Messages.TitleChoices.Cursor >= 0) break;
+                if (Time.realtimeSinceStartupAsDouble > titleBy)
+                { Finish(false, $"stuck at '{_step}' for 120 s: map {s?.World.Map}, load {game.LoadAvailability}, cursor {ui.Messages.TitleChoices.Cursor}"); yield break; }
+                if (s != null && s.World.Map == OpeningMap) { yield return Tap(game, StartScan); yield return Wait(0.5); }
+                else yield return null;
+            }
             if (_done) yield break;
             yield return Wait(1);
             _step = "the title's Load row";
