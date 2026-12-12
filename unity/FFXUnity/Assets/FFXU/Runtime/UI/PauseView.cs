@@ -258,10 +258,11 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Printable ASCII and the menus' symbols, added to the text font's atlas at warm-up. A glyph first drawn later
         /// grows the dynamic atlas on that frame: the Triangle table's "—" cost its first open +45 ms and +7.4 MB
-        /// (review of B250). ▸ (the rows' cursor) is not in Lato and comes from a fallback.
+        /// (review of B250). UiWarmGlyphsTests fails on a UI symbol missing here; ▸ and the others it lists as
+        /// not in Lato come from a fallback font this does not warm.
         /// </summary>
         internal const string WarmGlyphs =
-            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×▸…·↑↓←→○%—";
+            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×▸…·↑↓←→○%—±Δ–’•↕−□●";
 
         internal void WarmUp(FontAsset font)
         {
