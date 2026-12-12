@@ -1799,6 +1799,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        the end of the stick. These two were fixed by B247 (build 144); your reports came from build 143.
      Result:
 
+235. **Sphere saves load at the sphere** (B254 sphere-load, c0c4400dd). Your report `0201_kami03` (saves 242/246):
+     - Thunder Plains, or any area with a save sphere: enter by a far door, walk to the sphere and save. Load it from
+       Esc → Saves and again from the title; both times the party stands at the sphere (it loaded at the area's
+       start).
+     - Then leave, come back in by the far door and quick save there. That quick save loads at the far door, not at
+       the sphere.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

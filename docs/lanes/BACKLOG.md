@@ -766,6 +766,14 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
 - **Sphere save loads at the area's start** (kami03 0201, save 242/246) → **lane B254 `sphere-load`** (Opus).
+  **Landed c0c4400dd** (Opus lane, Opus medium review: land with follow-ups, 3 fixes). The save now keeps the
+  sphere's return point (record +0xb8/+0xba) only when a script wrote it since the last map entry, caught at
+  `TkBackupEventJump` (the script VM runs 0x016f in Rust and never used the table hook); otherwise it uses the
+  entrance the party came in by. Live on devsave 53: sphere save, Esc load and title load all at entrance 3.
+  Follow-ups: (a) a quick save made after the sphere's script ran, before the next map entry, still loads at the
+  sphere, as the game's own record does; (b) non-sphere 0x016f calls with entrance 0 (luca0100, lchb0201/0601/1300,
+  bvyt1200, bsil0000 w0) make a later quick save load at entrance 0, not checked live; (c) upstream: other table hooks
+  on script natives that ffx-script runs in Rust are skipped the same way; census the `table.chain` sites.
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
