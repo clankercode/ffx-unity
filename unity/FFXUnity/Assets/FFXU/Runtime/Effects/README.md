@@ -62,7 +62,8 @@ workers save).
 **Lane B243 (cloth-job-state): the state is the job's.** A C# cloth surface's simulation state (its places, velocities,
 skin and texels, its topology's constants and the body's capsules) lives in persistent native ranges in
 `ClothFallbackJob` (three arenas: slots, edges, capsules; grown without a per-frame allocation), taken at the surface's
-first step and given back when it stops, on a room change, on quit and on `OnDisable`. A frame's `Pack` brings the job
+first step and given back when it stops, on a room change, on quit and when the cloth view is disposed (`ClothView.Dispose`,
+which the effects runtime's `OnDestroy` calls). A frame's `Pack` brings the job
 only what changed: the bones as drawn (each renderer's read once and copied once into a native array), the step's time
 and kind. The job skins every slot, takes the surface's scale and places the body's capsules; `Complete` copies nothing
 back. `ClothFallbackJob.ReadState` copies a state into its managed arrays for whoever reads it (the hand-off to the

@@ -750,7 +750,7 @@ namespace FFXU.Runtime.Effects
             /// takes it (<see cref="ClothFallbackJob.Acquire"/>); from then on the job keeps the places, velocities and
             /// skin there, and the arrays above are a copy brought up to date for whoever asks
             /// (<c>ClothFallbackJob.ReadState</c>). A surface without it starts again. Given back when the surface
-            /// stops, on a room change, on quit and on <c>OnDisable</c>.
+            /// stops, on a room change, on quit and when the cloth view is disposed.
             /// </summary>
             internal ClothFallbackJob.Memory? Mem;
             public Vector3[] X = Array.Empty<Vector3>(), V = Array.Empty<Vector3>(), P = Array.Empty<Vector3>();
