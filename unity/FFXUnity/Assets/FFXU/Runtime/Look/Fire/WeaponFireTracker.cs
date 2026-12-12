@@ -98,11 +98,15 @@ namespace FFXU.Runtime.Looks.Fire
             public Vector3 PrevMid;
             public bool HasPrevMid;
             public Vector3 Lean;
+            // B253 review: the EmitSources call that last drew this sheet; a gap (hidden, Plumes, kind off) restarts
+            // the trail, so a stale middle never throws the flames sideways when the sheet comes back
+            public int LastSheetEmit;
             // lane B253: the classic sprites' hue (largest channel 1; zero when unmeasured)
             public Vector3 Hue;
         }
 
         private readonly WeaponSlot[] _slots = new WeaponSlot[MaxTrackedWeapons];
+        private int _emitCount;
         private readonly FireSource[] _sources = new FireSource[MaxWeaponSources];
         private readonly ushort[] _chrs = new ushort[MaxTrackedWeapons];
         private readonly Miss[] _chrMiss = new Miss[MaxTrackedWeapons];
@@ -385,6 +389,7 @@ namespace FFXU.Runtime.Looks.Fire
             Array.Clear(_taken, 0, _taken.Length);
             int count = 0;
             int limit = Math.Min(dest.Length, MaxWeaponSources);
+            int emit = ++_emitCount;
             for (int i = 0; i < _slots.Length && count < limit; i++)
             {
                 ref var s = ref _slots[i];
@@ -410,6 +415,8 @@ namespace FFXU.Runtime.Looks.Fire
                     Vector3 dir = axisLen > 1e-5f ? worldAxis / axisLen : Vector3.up;
                     float worldHalf = Mathf.Max(s.LocalHalfLen * axisLen, MinSheetHalf);
                     float height = SheetHeight(s.Height, worldHalf);
+                    if (s.LastSheetEmit != emit - 1) s.HasPrevMid = false; // not drawn last call: no trail to carry
+                    s.LastSheetEmit = emit;
                     s.Lean = StepLean(ref s, basePos, dt, height);
                     dest[count++] = new FireSource
                     {
