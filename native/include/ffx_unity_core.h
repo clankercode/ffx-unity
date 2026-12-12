@@ -165,8 +165,8 @@ double ffxu_speed_running(ffxu_game *g);
 uint32_t ffxu_minigame_state(ffxu_game *g);
 
 /* ffxu_lightning_record (lane B248): the Thunder Plains' lightning dodge counters, as the game's own event scripts
- * keep them (native/ffx-unity-core/src/lightning.rs: the script variables v15, v16, v17 and v31). Returns 1 and
- * fills *out with a game running and its variables read, else 0. */
+ * keep them (native/ffx-unity-core/src/lightning.rs: each event's own variables, found as AtelGetRealVarAdrs
+ * finds them). Returns 1 and fills *out where a plains or Agency event runs and its variables were read, else 0. */
 typedef struct ffxu_lightning {
     uint32_t known;  /* 1 */
     int32_t strikes; /* every bolt so far */
