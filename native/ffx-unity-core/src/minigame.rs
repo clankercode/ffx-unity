@@ -54,6 +54,11 @@
 //!   junction in no other event (the cloister pedestals and the other cloisters read the pad in a worker's own push
 //!   entries and arm no other trigger).
 
+//! Lane B248 (thunder-plains) gives the lightning dodge its own reason ([`LIGHTNING`], 10): the owner, 2026-12-11, wants
+//! it to keep the player's speed. A raw-pad loop is the dodge when the running event is `ka/kami0000` or `ka/kami0300`
+//! (by `g_EventName`, as the blitzball matches are); the Jecht Shot's loops stay [`RAW_PAD`]. The frontend's setting
+//! "Lightning dodge" decides whether reason 10 holds the speed: off (the default) leaves it at the player's.
+
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -94,6 +99,9 @@ pub const PATROL: u8 = 8;
 /// A conveyor ride runs: a director arms junction triggers that take the held pad only while the floor crosses them
 /// (the Bevelle Cloister's moving floor).
 pub const CONVEYOR: u8 = 9;
+/// The Thunder Plains' lightning dodge (lane B248): a raw-pad loop of the `ka/kami0000` or `ka/kami0300`
+/// event. Its own reason so that the setting can leave it at the player's speed.
+pub const LIGHTNING: u8 = 10;
 
 /// `PadIsHeldRaw` and `PadIsPressedRaw`.
 pub const RAW_PAD_NATIVES: [u16; 2] = [0x0050, 0x0051];
@@ -459,6 +467,21 @@ fn is_blitz_match_event(name: &[u8]) -> bool {
     base == b"bltz0006"
 }
 
+/// Whether `name` (`g_EventName`) is a Thunder Plains event whose raw-pad loop is the lightning dodge
+/// (`ka/kami0000`, the south plains; `ka/kami0300`, the north): the Jecht Shot's `sw/swin0000` and `sw/swin0200`
+/// poll the pad the same way (lane B248).
+fn is_lightning_event(name: &[u8]) -> bool {
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let base = name[..end].rsplit(|&b| b == b'/').next().unwrap_or(&name[..end]);
+    base == b"kami0000" || base == b"kami0300"
+}
+
+/// Whether the lightning dodge's event runs: `g_EventName` names one of the two plains' events.
+fn lightning_event<S: crate::battle::Source>(src: &S) -> bool {
+    let mut name = [0u8; 32];
+    src.read(EVENT_NAME, &mut name) && is_lightning_event(&name)
+}
+
 /// Whether the game's blitzball flag is set (a `bltz*` event is loaded).
 fn blitz_loaded<S: crate::battle::Source>(src: &S) -> bool {
     let mut flag = [0u8; 1];
@@ -594,8 +617,9 @@ impl Watch {
             conveyor: f.conveyor.is_some(),
         };
         let r = reason(&inputs);
+        let r = if r == RAW_PAD && lightning_event(arena) { LIGHTNING } else { r };
         let at = match r {
-            RAW_PAD => f.raw,
+            RAW_PAD | LIGHTNING => f.raw,
             CLOCK => f.clock,
             CHALLENGE => f.challenge,
             PATROL => f.patrol,
@@ -956,6 +980,20 @@ mod tests {
         // the game sets the flag for a few other events too (maps 0x17, 0x5d, 0x123)
         assert!(!blitz_event(&event(1, b"kino/kino0400")));
         assert!(!blitz_event(&event(1, b"genk/genk1000")));
+    }
+
+    #[test]
+    fn the_lightning_dodge_is_its_own_reason_only_in_the_plains() {
+        assert!(lightning_event(&event(0, b"ka/kami0000")), "the south plains");
+        assert!(lightning_event(&event(0, b"ka/kami0300")), "the north plains");
+        // the Jecht Shot polls the pad in a loop the same way: it stays a raw-pad loop
+        assert!(!lightning_event(&event(0, b"sw/swin0000")));
+        assert!(!lightning_event(&event(0, b"sw/swin0200")));
+        // the agency and the other rooms of the plains have no dodge loop
+        assert!(!lightning_event(&event(0, b"ka/kami0100")));
+        assert!(!lightning_event(&event(0, b"")));
+        assert!(!lightning_event(&Mem::default()));
+        assert_eq!(LIGHTNING, 10);
     }
 
     fn base() -> Inputs {
