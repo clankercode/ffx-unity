@@ -611,6 +611,19 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
+        /// <summary>
+        /// Lane B247, for the checks (<c>--picker-closeup=MODEL</c>): that member's cell is drawn close on the hips, where
+        /// a garment and the legs it hangs over are seen, instead of the whole body. Null: as the player sees it.
+        /// </summary>
+        internal string? CloseUpForTest;
+
+        /// <summary>Lane B247: for the checks, every staged member whose model is up (the model's name and its instance).</summary>
+        internal void Staged(Action<string, ClassicLibrary.Instance> visit)
+        {
+            for (int i = 0; i < _cellCount; i++)
+                if (_cells[i] is { Instance: { } instance }) visit(_cells[i]!.Model, instance);
+        }
+
         internal Mark MarkOf(int cell) => (uint)cell < MaxCells ? _marks[cell] : Mark.None;
 
         /// <summary>
@@ -1506,9 +1519,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             ApplyCellLighting(cmd, viewDir, focus);
 
             float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
+            // lane B247, for the checks: one member's cell drawn close on the hips (a garment and the legs it hangs over)
+            bool close = CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
+            if (close) dolly *= 0.42f;
             float distance = m.HalfHeight * dolly / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
             // Slight upward focus shift on hero dolly so head room stays generous while stepping forward.
-            var centre = m.Centre + new Vector3(0f, m.HalfHeight * 0.02f * focus, 0f);
+            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (close ? -0.5f : 0.02f * focus), 0f);
             var eye = centre + viewDir * distance;
             var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
             view.SetRow(2, -view.GetRow(2)); // camera looks along -z
