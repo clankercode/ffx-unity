@@ -1618,8 +1618,8 @@ namespace FFXU.Runtime
             if (_probes)
             {
                 // lane B240: what a camera draws, from Unity's own counters. They are Unity's profiling statistics of a
-                // frame: a development player and the Editor keep them, a release player does not, and there the recorders
-                // are invalid from StartNew on (lane B244; said once a run by SayCounters)
+                // A release player keeps three of the four and the Editor the same three; Total Batches Count is
+                // kept nowhere, so lane B240's and-of-four read them all as none (lane B244; said once a run by SayCounters)
                 recDraws = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
                 recBatches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Total Batches Count");
                 recSetPass = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
@@ -1870,9 +1870,9 @@ namespace FFXU.Runtime
         private static bool _countersSaid;
 
         /// <summary> lane B244: which of the four render counters this player keeps, said once a run: why the window lines
-        /// have counters or not. They are Unity's profiling statistics of a frame: a release player keeps none (its
-        /// recorders are invalid from StartNew on, for Unity records these only for the Profiler, which it has not), the
-        /// Editor three of the four (its EditMode test: Total Batches Count is not among them).</summary>
+        /// have counters or not. They are Unity's profiling statistics of a frame. A release player keeps three of the four
+        /// (the hall run) and the Editor the same three (its EditMode test): Total Batches Count is kept nowhere, and the
+        /// and-of-four of lane B240 read all four as none.</summary>
         private void SayCounters(bool draws, bool batches, bool setPass, bool tris)
         {
             if (_countersSaid) return;
@@ -1888,7 +1888,7 @@ namespace FFXU.Runtime
                         ? "the kept ones are read, the others say n/a in the window lines"
                         : Debug.isDebugBuild
                             ? "none kept: the window lines say so"
-                            : "none kept: Unity records these frame statistics only for the Profiler, which a release player has not, so the window lines say counters: n/a (release)");
+                            : "none kept: the window lines say counters: n/a (release)");
             Log(said);
         }
 
