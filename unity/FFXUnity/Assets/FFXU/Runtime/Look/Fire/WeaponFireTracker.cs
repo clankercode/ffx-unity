@@ -414,13 +414,26 @@ namespace FFXU.Runtime.Looks.Fire
                     float axisLen = worldAxis.magnitude;
                     Vector3 dir = axisLen > 1e-5f ? worldAxis / axisLen : Vector3.up;
                     float worldHalf = Mathf.Max(s.LocalHalfLen * axisLen, MinSheetHalf);
+                    // review B253: the run was clipped to the weapon at capture time, but its smoothed length can
+                    // lag a fast swing; clip it again to the weapon's box as drawn now (+BladeRunSlack), so neither
+                    // end of the sheet sits off the blade (census 04: 1.06 outside). Sheets only: a few per battle.
+                    Vector3 sheetBase = basePos;
+                    if (shown != null && shown(s.WeaponSlotId, out Bounds nowBox, out _))
+                    {
+                        nowBox.Expand(2f * BladeRunSlack);
+                        if (ClipRun(basePos, dir, worldHalf, nowBox, out float c0, out float c1) && c1 - c0 > 1e-3f)
+                        {
+                            sheetBase = basePos + dir * (0.5f * (c0 + c1));
+                            worldHalf = Mathf.Max(0.5f * (c1 - c0), MinSheetHalf);
+                        }
+                    }
                     float height = SheetHeight(s.Height, worldHalf);
                     if (s.LastSheetEmit != emit - 1) s.HasPrevMid = false; // not drawn last call: no trail to carry
                     s.LastSheetEmit = emit;
                     s.Lean = StepLean(ref s, basePos, dt, height);
                     dest[count++] = new FireSource
                     {
-                        Base = basePos,
+                        Base = sheetBase,
                         BladeHalf = dir * worldHalf,
                         Lean = s.Lean,
                         BladeSheet = true,
