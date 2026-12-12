@@ -149,19 +149,24 @@ namespace FFXU.Runtime.Looks.Hair
             bool wasProfiling = LiveLookProfile.Enabled;
             LiveLookProfile.Enabled = true;
             int driver = LiveLookProfile.Register("FFXU.LiveLook.PartyHair");
-            var phases = new (string Name, bool Enabled)[]
+            var phases = new List<(string Name, bool Enabled, PartyHairProfile? Profile)>
             {
-                ("off-1", false),
-                ("on-1", true),
-                ("off-2", false),
-                ("on-2", true),
+                ("off-1", false, null), ("on-1", true, null),
+                ("off-2", false, null), ("on-2", true, null),
             };
+            // Profile changes always go through off, triggering the live mesh swap on both transitions.
+            if (GameSettings.Flag("hair-cost-split"))
+                foreach (var profile in new[] { PartyHairProfile.Yuna, PartyHairProfile.Rikku, PartyHairProfile.Kimahri })
+                {
+                    phases.Add(("off-" + profile.Key, false, null));
+                    phases.Add(("on-" + profile.Key, true, profile));
+                }
 
             try
             {
                 foreach (var p in phases)
                 {
-                    PartyHairSettings.SetTestOverride(p.Enabled);
+                    PartyHairSettings.SetTestOverride(p.Enabled, p.Profile);
                     yield return Seconds(1.5, $"cost {p.Name}: warm");
 
                     var driverMs = new List<double>(4096);

@@ -180,7 +180,7 @@ namespace FFXU.Runtime.Looks.Hair
                     // Skip replacement models (handled via ClothChainDriver bone chains).
                     if (world.RigView(a.Slot) is { IsReplacement: true }) continue;
 
-                    if (!TryFindHairInfo(model, out var smr, out var info)) continue;
+                    if (!TryFindHairInfo(model, out var smr, out var info) || !PartyHairSettings.Includes(info!.Profile)) continue;
 
                     if (!_actors.TryGetValue(a.Slot, out var st))
                     {
