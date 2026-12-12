@@ -538,5 +538,42 @@ namespace FFXU.Tests
             GameInput.ProjectHorizontalStick(ref lx, ref ly);
             Assert.That((lx, ly), Is.EqualTo(((short)3000, (short)-2000)));
         }
+
+        /// <summary>
+        /// Lane B252: a weapon or armour model's root in the picker sits where the world view puts a bound model, under
+        /// the holder's element with the exporter's FlipXY (Rz 180). Before the fix the root took the bone's rotation
+        /// alone, so this failed by 180 degrees (Tidus's sword up his back, Rikku's claw back up her arm).
+        /// </summary>
+        [Test]
+        public void GearRootIsTheElementFrameTurnedByTheExportersFlip()
+        {
+            var node = new UnityEngine.GameObject("element");
+            var model = new UnityEngine.GameObject("model root");
+            try
+            {
+                var bonePos = new UnityEngine.Vector3(1.5f, -20000.2f, 0.7f);
+                var boneRot = UnityEngine.Quaternion.Euler(30f, -70f, 115f);
+                node.transform.SetPositionAndRotation(bonePos, boneRot);
+                model.transform.SetParent(node.transform, false);
+                model.transform.localRotation = UnityEngine.Quaternion.Euler(0f, 0f, 180f); // as StateView3D parents roots
+
+                PartyPickerStage.GearRoot(bonePos, boneRot, UnityEngine.Vector3.zero, out var at, out var turn);
+                Assert.That(UnityEngine.Vector3.Distance(at, model.transform.position), Is.LessThan(1e-4f));
+                Assert.That(UnityEngine.Quaternion.Angle(turn, model.transform.rotation), Is.LessThan(0.01f));
+                // a claw's blade runs along the model's +x: it must leave the element the way the world view's does
+                var blade = turn * UnityEngine.Vector3.right;
+                Assert.That(UnityEngine.Vector3.Dot(blade, model.transform.right), Is.GreaterThan(0.999f));
+
+                // an armour point's offset stays in the element's own frame, unturned by the flip
+                var offset = new UnityEngine.Vector3(-1.6f, 0f, 0.8f);
+                PartyPickerStage.GearRoot(bonePos, boneRot, offset, out var shifted, out _);
+                Assert.That(UnityEngine.Vector3.Distance(shifted, node.transform.TransformPoint(offset)), Is.LessThan(1e-3f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(model);
+                UnityEngine.Object.DestroyImmediate(node);
+            }
+        }
     }
 }

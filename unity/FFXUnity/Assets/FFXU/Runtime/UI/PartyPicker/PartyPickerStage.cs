@@ -1221,15 +1221,30 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (bone == null) m.AllBones.TryGetValue(spec.Element, out bone);
             if (bone == null) return false;
             var pos = bone.position;
-            var rot = bone.rotation;
             if (!float.IsFinite(pos.x + pos.y + pos.z)) return false;
-            if (spec.LocalOffset.sqrMagnitude > 0f)
-                pos += rot * spec.LocalOffset;
+            GearRoot(pos, bone.rotation, spec.LocalOffset, out var at, out var turn);
             var t = g.Instance.Root.transform;
-            t.SetPositionAndRotation(pos, rot);
+            t.SetPositionAndRotation(at, turn);
             t.localScale = Vector3.one;
             return true;
         }
+
+        /// <summary>
+        /// Lane B252: where a bound weapon or armour model's root goes, given the holder's posed element
+        /// (<paramref name="bonePos"/>/<paramref name="boneRot"/>). The game binds the model to the element's matrix
+        /// (<c>Ch_CalcElement</c>), and every model's root sits under its game place with the exporter's FlipXY
+        /// (<c>Rz(180)</c>, as <see cref="StateView3D"/> does and <see cref="StateView3D.GameBone"/> spells out), so the
+        /// root is the element's frame turned by that FlipXY. Without it a held weapon points the wrong way (Tidus's
+        /// sword up his back) and a claw that replaces a forearm (Rikku's) runs back up from her elbow.
+        /// </summary>
+        internal static void GearRoot(Vector3 bonePos, Quaternion boneRot, Vector3 localOffset, out Vector3 at, out Quaternion turn)
+        {
+            at = localOffset.sqrMagnitude > 0f ? bonePos + boneRot * localOffset : bonePos;
+            turn = boneRot * FlipXY;
+        }
+
+        /// <summary>The exporter's FlipXY between a game node and its model's root.</summary>
+        private static readonly Quaternion FlipXY = Quaternion.Euler(0f, 0f, 180f);
 
         private void ApplyRikkuArmHide(Member m, bool hide)
         {
