@@ -73,7 +73,11 @@ pending model count, an actor attachment or pool swap, the look or model detail,
 C# cloth switched on or off, the game's frame is late or a retry, the view cut or the room changed, an actor came,
 went or changed, or the new frame does not fit the list (a segment gone or of another size; the game drawing a
 character again that the list draws skinned or from the C# cloth: building again hands the surface over). The scan
-for the game's unmatched segments is one pass over them. The rule is held by `ClothListTests` (EditMode).
+for the game's unmatched segments is one pass over them, on a kept update as on a built one. A displacement group is
+an entry like the others (it keeps the group, and asks the new frame for the group's segments), and a surface forced
+onto the C# cloth is measured against this update's segment on a kept update too. `ClothView.ListRebuildWhy` counts
+what asked for each list built again on a new update (`ClothView.RebuildsSince`; the self-tests' list lines print
+it). The rule is held by `ClothListTests` (EditMode).
 `--cloth-list=rebuild` builds on every update as before (A/B runs). The B208 and cutscene self-tests print the
 split: `ClothView` stamps the list (native read, swapped, match, decode, game, blocks, unmatched; `MeasureList`
 gates them, so off they cost clock reads) and counts lists built again and kept. Cost in the Great Hall at x1
