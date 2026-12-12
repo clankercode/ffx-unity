@@ -110,11 +110,13 @@ namespace FFXU.Tests.EditMode
             }
             Assert.AreEqual(1, ClothFallbackJob.LiveBlocks, "one surface, one block: nothing is taken a frame");
 
-            // ... and it is the state the job kept: a twin that starts this frame from a copy of it ends where it does
+            // ... and it is the state the job kept, whoever the managed arrays are: a twin starts this frame from a copy
+            // of it, the managed arrays of the first are cleared, and both end the frame in the same places
             ClothFallbackJob.ReadState(st);
             var twin = On(t, bones, bind);
             Array.Copy(st.X, twin.X, t.Count); Array.Copy(st.V, twin.V, t.Count);
             Array.Copy(st.Skin, twin.Skin, t.Count); Array.Copy(st.SkinPrev, twin.SkinPrev, t.Count);
+            Array.Clear(st.X, 0, t.Count); Array.Clear(st.V, 0, t.Count);   // nothing on the main thread keeps the state
             bones[1].position += new Vector3(0.03f, 0.01f, 0f);
             var a = Step(st, Dt, false);
             var b = Step(twin, Dt, false);
