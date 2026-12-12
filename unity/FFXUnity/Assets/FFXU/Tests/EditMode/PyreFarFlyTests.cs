@@ -12,7 +12,7 @@ namespace FFXU.Tests
         {
             void Glow(float cardPx, float size, float quad, float extent)
             {
-                PyreSmokeMath.PlacedGlow(cardPx * 4.4f, size, out float halfPx, out float scale);
+                PyreSmokeMath.PlacedGlow(cardPx * 4.4f, size, farFlyFade: true, out float halfPx, out float scale);
                 Assert.That(halfPx, Is.EqualTo(quad).Within(1e-4f), $"quad at {cardPx} px, size {size}");
                 Assert.That(scale, Is.EqualTo(extent).Within(1e-4f), $"extent at {cardPx} px, size {size}");
             }
@@ -25,7 +25,7 @@ namespace FFXU.Tests
             Glow(0.1f, 1f, 1.5f, 20f);
             Glow(0.25f, 2f, 1.5f, 20f);
             Glow(0.5f, 0.5f, 2.2f, 21.6667f);
-            Assert.That(PyreSmokeMath.LightQuadYScale(PyreSmokeMath.PlacedKind, 100f), Is.EqualTo(PyreSmokeMath.LightQuadYScale(1f, 100f)),
+            Assert.That(PyreSmokeMath.LightQuadYScale(PyreSmoke.PlacedKind, 100f), Is.EqualTo(PyreSmokeMath.LightQuadYScale(1f, 100f)),
                 "a placed fly's quad is a normal light quad to the y scale");
         }
     }

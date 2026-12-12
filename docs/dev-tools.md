@@ -455,7 +455,8 @@ their blend, `_ActorAlpha` and `_FaderDepthOn`); `DIR/<look>.png` is the held fr
 **Faded characters (lane B249).** A character the game fades (ActorFader) blends its front surface only: before the
 transparent pass its opaque parts draw their depth into a private texture (ActorFadeDepth; four faded characters at
 once, the others fade as before the lane) and its fade clones drop the fragments behind it. `--no-fade-depth` draws
-them as before the lane.
+them as before the lane. `--no-far-fly-fade` draws a far field pyrefly as before the lane (its glow held at
+13 px with all its light).
 
 **PyreSmoke's build (lane B202).** Every PyreSmoke user (deaths, the opening, field pyreflies) builds its mesh with
 Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws with the managed reference build
