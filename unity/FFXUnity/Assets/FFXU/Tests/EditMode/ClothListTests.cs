@@ -453,6 +453,24 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ATransferredSegmentOfAnotherSizeBuildsAgain()
+        {
+            // the low-poly segment a swapped surface's points come through came in another layout
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f));
+            frames.Add(2, At(Tidus, 20f, 3));
+            Use(frames);
+            using var rig = new Rig(Tidus, "c001", swapped: true);
+            rig.Show(null, Snap(1, Character(Tidus, "c001")));
+            Assert.That(rig.Tick(), Is.True);
+            var before = Counts;
+            rig.Show(Snap(1, Character(Tidus, "c001")), Snap(2, Character(Tidus, "c001")));
+            Assert.That(rig.Tick(), Is.True);
+            Built(before.Builds, 1, "the transferred segment came in another size");
+            Kept(before.Kept, 0, "the transferred segment came in another size");
+        }
+
+        [Test]
         public void TheUnmatchedScanCountsEachOfTheGamesSegmentsOnce()
         {
             var frames = new Frames();
