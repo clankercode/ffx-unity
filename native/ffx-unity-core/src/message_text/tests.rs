@@ -1013,6 +1013,93 @@ fn a_window_shows_the_line_the_game_lays_out_not_the_scripts_last_one() {
     assert_eq!(shown.windows[0].as_deref(), Some(&[0x36, 0x37][..]), "the script's line");
 }
 
+/// Lane B248 (the owner, 2026-12-11: the Thunder Plains Agency's record ran together, every page on one screen). A
+/// message's pages are split by its `01` codes and the game draws one at a time: its TO message record says which
+/// (`+0x94` the page's start, `+0x98` its end). The window shows that page alone, with its break while another
+/// page follows; a record that does not describe a page of the text leaves the whole message, as before.
+#[test]
+fn a_multi_page_message_shows_the_page_the_game_is_on() {
+    use std::cell::{Cell, RefCell};
+    use std::sync::Arc;
+    let start = Cell::new(0u32);
+    let end = Cell::new(0u32);
+    let in_use = Cell::new(1u16);
+    let bytes: RefCell<BTreeMap<u32, u8>> = RefCell::new(BTreeMap::new());
+    fn put(bytes: &RefCell<BTreeMap<u32, u8>>, addr: u32, data: &[u8]) {
+        for (i, b) in data.iter().enumerate() {
+            bytes.borrow_mut().insert(addr + i as u32, *b);
+        }
+    }
+    // "AB", break, "CD", break, "E", end: at 0x7000
+    let message = [0x41, 0x42, 0x01, 0x43, 0x44, 0x01, 0x45, 0x00];
+    put(&bytes, 0x7000, &message);
+    put(&bytes, super::MSG_WINDOWS + 8, &0x7000u32.to_le_bytes());
+    // the TO message record of window 0 at 0x9100, in use, its line and its page there
+    put(&bytes, super::TO_MSG_WINDOWS, &0x9100u32.to_le_bytes());
+    put(&bytes, 0x915c, &0x7000u32.to_le_bytes());
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            let a = at + i as u32;
+            *b = match a {
+                0x9100 => in_use.get().to_le_bytes()[0],
+                0x9101 => in_use.get().to_le_bytes()[1],
+                0x9194..=0x9197 => start.get().to_le_bytes()[(a - 0x9194) as usize],
+                0x9198..=0x919b => end.get().to_le_bytes()[(a - 0x9198) as usize],
+                _ => *bytes.borrow().get(&a).unwrap_or(&0),
+            };
+        }
+        true
+    };
+    let snap = Arc::new(ffx_state::Snapshot {
+        messages: vec![ffx_state::Message {
+            window: 0,
+            state: 2,
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    let mut cache = super::TextCache::default();
+    let page = |cache: &mut super::TextCache, from: u32, to: u32| {
+        start.set(from);
+        end.set(to);
+        let shown = super::capture(&reader, &snap, cache);
+        shown.windows[0].as_deref().map(<[u8]>::to_vec)
+    };
+    // page 1 ends at its break and keeps it: another page follows
+    assert_eq!(page(&mut cache, 0x7000, 0x7002).as_deref(), Some(&[0x41, 0x42, 0x01][..]));
+    // the same page again is the cached one; the next page is read from its own start
+    assert_eq!(page(&mut cache, 0x7000, 0x7002).as_deref(), Some(&[0x41, 0x42, 0x01][..]));
+    assert_eq!(page(&mut cache, 0x7003, 0x7005).as_deref(), Some(&[0x43, 0x44, 0x01][..]));
+    // the last page ends at the `00`: the whole rest, no break
+    assert_eq!(page(&mut cache, 0x7006, 0x7007).as_deref(), Some(&[0x45][..]));
+    // a break that ends the message (`01` then `00`) is not "more"
+    put(&bytes, 0x7000, &[0x41, 0x01, 0x00]);
+    assert_eq!(page(&mut cache, 0x7000, 0x7001).as_deref(), Some(&[0x41][..]));
+    put(&bytes, 0x7000, &message);
+
+    // a message that starts with its break: an empty first page, as the game's record says, kept with its break
+    put(&bytes, 0x7000, &[0x01, 0x43, 0x00]);
+    assert_eq!(page(&mut cache, 0x7000, 0x7000).as_deref(), Some(&[0x01][..]));
+    put(&bytes, 0x7000, &message);
+
+    // no page pointers, a page before the line, an end before its start, an end past the line's reach, an end that
+    // is not at a break or the end of the text, a page that runs over an end of the text: the whole message
+    let whole = Some(vec![0x41, 0x42, 0x01, 0x43, 0x44, 0x01, 0x45]);
+    for (from, to) in [(0, 0), (0x6f00, 0x7002), (0x7005, 0x7003), (0x7000, 0x7801), (0x7000, 0x7001)] {
+        assert_eq!(page(&mut cache, from, to), whole, "page {from:#x}..{to:#x}");
+    }
+    put(&bytes, 0x7000, &[0x41, 0x00, 0x42, 0x01, 0x43, 0x00]);
+    assert_eq!(
+        page(&mut cache, 0x7000, 0x7004),
+        Some(vec![0x41]),
+        "a page that runs over an end of the text is not one"
+    );
+    put(&bytes, 0x7000, &message);
+    // a record not in use: the whole message
+    in_use.set(0);
+    assert_eq!(page(&mut cache, 0x7000, 0x7002), whole);
+}
+
 #[test]
 fn number_entry_marks_the_selected_digit_and_updates_when_the_cursor_moves() {
     use std::cell::Cell;

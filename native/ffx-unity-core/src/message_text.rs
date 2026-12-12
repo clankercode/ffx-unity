@@ -539,6 +539,51 @@ fn shown_text(mem: &Overlay<'_>, window: u32, script: u32) -> u32 {
     line
 }
 
+/// The page of message window `window` that the game shows now (lane B248; the owner, 2026-12-11: the Thunder Plains
+/// Agency's record "runs together", all four pages on one screen). A message's pages are split by its break code
+/// (`01`), and the game draws one page at a time from its TO message record (`g_MsgWindows[window]`): `+0x94` is the
+/// page's first byte and `+0x98` where the page ends, at its break or at the `00` that ends the message
+/// (`0x008b7f40` skips to the first code of 2 or less; `0x008b89a0` sets both when a text is shown, `0x008de5d0`
+/// starts the next page one byte past the break). FFXU used to expand the whole message from its first byte.
+/// So: the page's bytes (`at`, `limit`), with its break kept at the end while another page follows (the window then
+/// says that more is coming); `None` when the record does not describe a page of the text at `head` (not in use, a
+/// line of another kind, a record left over from an earlier text): then the whole text, as before.
+fn shown_page(mem: &Overlay<'_>, window: u32, head: u32) -> Option<(u32, u32)> {
+    let to: u32 = mem.read(TO_MSG_WINDOWS + window * 4);
+    // a record not in use (as `shown_text` reads it): its page is a leftover
+    if to == 0 || u16::from_le_bytes([mem.read::<u8>(to), mem.read::<u8>(to + 1)]) == 0 {
+        return None;
+    }
+    let start: u32 = mem.read(to + 0x94);
+    let end: u32 = mem.read(to + 0x98);
+    let stop: u8 = mem.read(end);
+    if start < head
+        || start - head > MAX_SOURCE
+        || end < start
+        || end - start > MAX_SOURCE
+        || stop > 2
+        || !page_is_whole(mem, start, end)
+    {
+        return None;
+    }
+    let more = stop != 0 && mem.read::<u8>(end + 1) != 0;
+    Some((start, end - start + u32::from(more)))
+}
+
+/// Whether the text runs from `start` to `end` at code boundaries with no end-of-text before it: the two are a
+/// page of one text, not a record left over from an earlier line in the same buffer.
+fn page_is_whole(mem: &Overlay<'_>, start: u32, end: u32) -> bool {
+    let mut at = start;
+    while at < end {
+        let len = msg::skip_code(|i| mem.read::<u8>(at + i));
+        if len == 0 {
+            return false;
+        }
+        at += len as u32;
+    }
+    at == end
+}
+
 /// `TOGetWindowStructAdrs`' table (`0x01876da8`, ffx-rust's
 /// `ffx-system/src/window.rs`): one pointer per TO window; message window `i`
 /// is TO window `i` (`AtelUpdateWindowStatus` copies `TOGetWindowStatus(i)`
@@ -751,13 +796,15 @@ fn capture_inner(reader: &dyn Reader, snapshot: &Snapshot, cache: &mut TextCache
                 let script = mem.read::<u32>(MSG_WINDOWS + (bank * 8 + window) * 0x2c + 8);
                 let at = shown_text(&mem, window, script);
                 if at != 0 && at != MSG_NONE {
+                    // Lane B248: the page the game is on, when its record says where that page is.
+                    let (at, limit) = shown_page(&mem, window, at).unwrap_or((at, MAX_SOURCE));
                     mem.albhed = text.frames[window as usize].albhed;
                     *slot = cache.resolve_guarded(
                         &mut mem,
                         (bank * 8 + window) as usize,
                         window,
                         at,
-                        MAX_SOURCE,
+                        limit,
                     );
                 }
             }
