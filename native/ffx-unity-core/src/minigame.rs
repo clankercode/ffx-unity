@@ -30,6 +30,11 @@
 //! is the host clock, not the PC booster, so the booster's own table never forced x1 by itself: only this rule
 //! followed it. The chase of Sin (385) and Home's escape keep their x1.
 //!
+//! Lane B248 (thunder-plains) gives the lightning dodge its own reason ([`LIGHTNING`], 10): the owner, 2026-12-11, wants
+//! it to keep the player's speed. A raw-pad loop is the dodge when the running event is `ka/kami0000` or `ka/kami0300`
+//! (by `g_EventName`, as the blitzball matches are); the Jecht Shot's loops stay [`RAW_PAD`]. The frontend's setting
+//! "Lightning dodge" decides whether reason 10 holds the speed: off (the default) leaves it at the player's.
+
 //! Lane B177 (minigames-1x-3) adds the timed scenes with neither a clock nor a raw-pad loop. Two shapes, from a
 //! census of the 329 events and 361 monster scripts:
 //! - a challenge loop ([`CHALLENGE`]): a loop that waits a frame, reads the player live (the held pad, the stick or
@@ -53,11 +58,6 @@
 //!   `WaitFrames`: the wait for the ride's start at the station, the park after the last stop). The census finds the
 //!   junction in no other event (the cloister pedestals and the other cloisters read the pad in a worker's own push
 //!   entries and arm no other trigger).
-
-//! Lane B248 (thunder-plains) gives the lightning dodge its own reason ([`LIGHTNING`], 10): the owner, 2026-12-11, wants
-//! it to keep the player's speed. A raw-pad loop is the dodge when the running event is `ka/kami0000` or `ka/kami0300`
-//! (by `g_EventName`, as the blitzball matches are); the Jecht Shot's loops stay [`RAW_PAD`]. The frontend's setting
-//! "Lightning dodge" decides whether reason 10 holds the speed: off (the default) leaves it at the player's.
 
 use std::collections::HashMap;
 use std::ops::Range;
