@@ -1807,6 +1807,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        the sphere.
      Result:
 
+236. **Weapon flames** (B253 weapon-flames, ca3ce3353). Your report `0144_kami00_a` (Auron's fire "kinda look garbage"),
+     Remastered, any battle where a sword is on fire (Auron's Firestrike or a Fire-elemental weapon):
+     - At rest the blade burns as one flame from grip to tip, with separate tongues, an orange body and red tips (it
+       was four separate cones).
+     - Swing it (Overdrive or attack): the flame follows the blade, no white wedge or puff at either end.
+     - F7 to Classic and back mid-battle: Classic shows the game's own sprites.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

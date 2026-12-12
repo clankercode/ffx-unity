@@ -765,6 +765,13 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   and unposed, plus a "Camera…" debug label over the battle) → **lane B252 `menu-models`** (Opus).
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
+  **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
+  blade are now one flame sheet from grip to tip: ragged tongues, yellow base, orange body, red tips, soft ends with no
+  quad edge or white puff (near-white hilt pixels 346 → 9). The sheet is clipped to the weapon as drawn this frame (it
+  stuck out up to 1.06 of the limit; now 0.19), and a sheet that missed a frame restarts its trail. Compact gear keeps
+  its plume; Classic is unchanged. Cost flat (GPU on−off +0.01 ms), sweep 3/3 exact. Follow-ups: F7 mid-battle and
+  leaving/re-entering a battle checked in code only; red tips look pink over open sky (additive, as the campfires);
+  no enemy with a burning weapon checked.
 - **Sphere save loads at the area's start** (kami03 0201, save 242/246) → **lane B254 `sphere-load`** (Opus).
   **Landed c0c4400dd** (Opus lane, Opus medium review: land with follow-ups, 3 fixes). The save now keeps the
   sphere's return point (record +0xb8/+0xba) only when a script wrote it since the last map entry, caught at
