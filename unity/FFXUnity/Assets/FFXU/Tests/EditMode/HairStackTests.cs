@@ -1210,8 +1210,12 @@ namespace FFXU.Tests.EditMode
                             Assert.IsNull(inst.HairDraws);
                             foreach (var binding in inst.Cloth) Assert.IsFalse(binding.HairSurface);
                             LiveLook.Set(false, "test");
-                            Assert.IsTrue(inst.SyncDetailMeshes(smooth));
-                            Assert.AreSame(preparedMesh, inst.HairRenderer!.sharedMesh, $"{id} cache reuse");
+                            Assert.IsTrue(StateView3D.SyncReattachedDetailMesh(inst, smooth));
+                            Assert.AreSame(preparedMesh, inst.HairRenderer!.sharedMesh, $"{id} reattached in Remastered");
+                            LiveLook.Set(true, "test");
+                            Assert.IsTrue(StateView3D.SyncReattachedDetailMesh(inst, smooth));
+                            Assert.AreSame(original, inst.HairRenderer!.sharedMesh, $"{id} reattached in Classic");
+                            Assert.IsNull(inst.HairDraws);
                         }
                         finally { LiveLook.Set(false, "test"); PartyHairSettings.ResetForTest(); }
                     }
