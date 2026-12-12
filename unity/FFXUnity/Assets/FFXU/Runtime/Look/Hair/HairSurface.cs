@@ -73,6 +73,10 @@ namespace FFXU.Runtime.Looks.Hair
             return (a + b) * .5f + Vector3.ClampMagnitude(lift, Mathf.Min(.055f, d.magnitude * .10f));
         }
 
+        private static bool IsPin(Part part, int sub, Color32[]? colors, Vector4[]? transfer, int i) =>
+            part.Data.ClothSubmeshes is { } mask && sub < mask.Length && mask[sub]
+                ? colors![i].r <= 76 : transfer == null || transfer[i].y <= .001f;
+
         internal static LoopSubdivider.SubdividedMeshData[] Build(Part[] parts, PartyHairMeshInfo info)
         {
             Vector3 origin = info.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero);
@@ -87,7 +91,6 @@ namespace FFXU.Runtime.Looks.Hair
                 foreach (int sub in part.Slots)
                 {
                     bool acquired = part.Acquired.Contains(sub);
-                    bool native = acquired && src.ClothSubmeshes != null && sub < src.ClothSubmeshes.Length && src.ClothSubmeshes[sub];
                     foreach (int i in src.SubmeshIndices[sub])
                     {
                         if (map[i] != null) continue;
@@ -106,7 +109,7 @@ namespace FFXU.Runtime.Looks.Hair
                             knot.HasGuide = true;
                             knot.Fixed |= knot.Guide.sqrMagnitude < 1e-10f;
                         }
-                        else if (native ? src.Colors[i].r <= 76 : src.Uvs[2] == null || src.Uvs[2]![i].y <= .001f)
+                        else if (IsPin(part, sub, src.Colors, src.Uvs[2], i))
                         {
                             knot.Fixed = true;
                             attachments.Add(knot.Point);
@@ -135,7 +138,27 @@ namespace FFXU.Runtime.Looks.Hair
                 knot.Guide *= Mathf.SmoothStep(0f, 1f, Mathf.Sqrt(nearestSq / spanSq));
             }
             var result = new LoopSubdivider.SubdividedMeshData[parts.Length];
-            for (int k = 0; k < parts.Length; k++) result[k] = Refine(parts[k], maps[k]);
+            // Interpolating a mask and thresholding it is not the same as interpolating
+            // already-pinned guides. Resolve new fixed samples before the mesh upload.
+            attachments.Clear();
+            for (int k = 0; k < parts.Length; k++)
+            {
+                var part = parts[k];
+                var data = result[k] = Refine(part, maps[k]);
+                foreach (int sub in part.Acquired)
+                    foreach (int i in data.SubmeshIndices[sub])
+                        if (i >= maps[k].Length && IsPin(part, sub, data.Colors, data.Uvs[2], i))
+                            attachments.Add(data.Vertices[i]);
+            }
+            // Fix every UV/renderer copy, not just the one carrying the mask.
+            if (attachments.Count != 0)
+                for (int k = 0; k < parts.Length; k++)
+                {
+                    var data = result[k];
+                    foreach (int sub in parts[k].Slots)
+                        foreach (int i in data.SubmeshIndices[sub])
+                            if (attachments.Contains(data.Vertices[i])) data.Uvs[4]![i] = data.Uvs[5]![i] = Vector4.zero;
+                }
             return result;
         }
 

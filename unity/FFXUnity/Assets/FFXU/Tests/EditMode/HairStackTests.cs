@@ -1292,6 +1292,23 @@ namespace FFXU.Tests.EditMode
                                 }
                             }
                         }
+                        foreach (var binding in inst.Cloth)
+                        {
+                            if (!binding.HairSurface || binding.DisplacementGroup == null) continue;
+                            var sheet = ((SkinnedMeshRenderer)binding.Renderer).sharedMesh;
+                            var weights = Weights(sheet);
+                            var mask = sheet.uv3;
+                            int originalCount = inst.Parts.Find(p => p.Renderer == binding.Renderer).Mesh.vertexCount;
+                            int looseSource = 0, looseMid = 0;
+                            foreach (int vertex in new HashSet<int>(sheet.GetTriangles(binding.Submesh)))
+                                if (mask[vertex].y <= .001f && weights[vertex] > 1e-5f)
+                                {
+                                    if (vertex < originalCount) looseSource++;
+                                    else looseMid++;
+                                }
+                            Assert.AreEqual(0, looseSource + looseMid,
+                                $"{pair.Item2} transfer pins: {looseSource} loose original, {looseMid} loose refined");
+                        }
                         allNonCastHairPrims.Sort();
                         string actualHairPrims = string.Join(",", allNonCastHairPrims);
                         if (expectedHairPrimsByModel.TryGetValue(pair.Item2, out string? expectedHairPrims) && actualHairPrims != expectedHairPrims)
