@@ -1748,6 +1748,24 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (`--battle=34,0,0 --party=01060300020405ff`), Rikku's fringe should sit on her forehead. Toggle F7 both ways:
      Classic hair is the game's own. The first time each model loads there may be a short hitch (follow-up (a)).
      Result:
+227. **Garments hang from their pins** (B247 garment-pins, 3e80a48d0). Developer save 52 (kami01), Remastered:
+     walk behind Yuna (the skirt stays on the dress at the back, no dark slit, and still swings); walk towards
+     Kimahri (the loincloth hangs from his sash, not dragged by his knees); Triangle › party picker (Kimahri's
+     loincloth hangs from his waist). Lulu's skirt and Auron's coat should still swing. F7 Classic: as before.
+     Result:
+228. **World map place names** (B250 menu-polish, 05eea5e71). Your report save from 2026-12-10 23:51 (kami00,
+     save 233): open the route map at 16:9, 21:9 and 4:3. Each name should sit beside its stop: Moonflow, the
+     Temple, Guadosalam and Kilika Port on or touching it; Luca and Besaid slightly left. Is this how the original
+     game places them?
+     Result:
+229. **Menu polish** (B250 menu-polish, 05eea5e71).
+     - Sphere Grid (devsave 109): the stats row follows the selected character and updates when a node is
+       activated; hovering an empty node, then a neighbouring stat node, changes the text at once.
+     - Triangle (devsave 7): the party table's columns line up at 16:9, 21:9 and 4:3, with no hitch on first open.
+     - Settings › Interface › Subtitle speaker: a party member's named line; Legacy is today's look, the other
+       three put the name above the line, in both looks.
+     - The first open of a menu with ▲/▶/✓ (Settings, Formation, a shop) right after loading has no hitch.
+     Result:
 
 ## Done
 

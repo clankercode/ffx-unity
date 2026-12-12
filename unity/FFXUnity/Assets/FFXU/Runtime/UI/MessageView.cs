@@ -810,33 +810,64 @@ namespace FFXU.Runtime.UI
             && (window > 0 || frame.Anchor != 4);
 
         /// <summary>
-        /// Lane B164 (water-edges): places a borderless PS2 field label at <c>(x, y)</c> in 512x448 coordinates mapped
-        /// into the 16:9 painting rectangle inside <paramref name="view"/> (so route-map place names stay aligned to
-        /// the 16:9 2D map overlay at 21:9 and narrower aspects) using the game's <paramref name="anchor"/> (0 TL,
-        /// 1 BL, 2 TR, 3 BR, 4 centre).
+        /// Review of lane B250: the frame padding of message style 1 (<c>0x00c59ed8</c>: left/right 32, top/bottom 12
+        /// TO units), the style every route-map label sets (<c>Native_MsgSetStyle(w, 1)</c> in ka/kami0000 and
+        /// sw/swin0200). The script's point is the window's corner; its text starts this far inside.
+        /// </summary>
+        internal const float LabelInsetX = 32f, LabelInsetY = 12f;
+
+        /// <summary>
+        /// Review of lane B250: the 2D painting's rectangle in <paramref name="view"/>, as the UI prerender overlay draws
+        /// it (ClassicSurface.hlsl FFX_LAYER: <see cref="MapLayers.HorizontalScale"/> wide, <see cref="Viewport.LayerScaleY"/>
+        /// high, centred): the game's 16:9 scene box. Wider than the view below 16:9 (its sides cropped, as the layers are).
+        /// </summary>
+        internal static Rect PaintingRect(Vector2 view, float windowAspect)
+        {
+            float w = view.x * MapLayers.HorizontalScale(windowAspect);
+            float h = view.y * Viewport.LayerScaleY(Viewport.For(windowAspect));
+            return new Rect((view.x - w) * 0.5f, (view.y - h) * 0.5f, w, h);
+        }
+
+        /// <summary>
+        /// Review of lane B250: UI points per TO unit inside a borderless label (its pen columns <c>{07:xx}</c>): the
+        /// <see cref="AnchorBorderless"/> scale, the painting's height over 416.
+        /// </summary>
+        internal static float LabelPenScale(Vector2 view, float windowAspect) => PaintingRect(view, windowAspect).height / 416f;
+
+        /// <summary>The aspect the 3D and the 2D layers draw at this frame (the classic camera's, else the screen's).</summary>
+        internal static float CurrentWindowAspect()
+        {
+            float aspect = Screen.height > 0 ? Screen.width / (float)Screen.height : MapLayers.PaintingAspect;
+            if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) aspect = cam.aspect;
+            return aspect;
+        }
+
+        /// <summary>
+        /// Lane B164 (water-edges), corrected in the review of lane B250: places a borderless field label (a type-1
+        /// TO window, <c>yiWindowDrawPop</c>) whose script point is <c>(x, y)</c> in the game's 512x416 TO units, as the
+        /// PC game does: <c>TOWideWindowX</c> (<c>0x008b8430</c>) maps a type-1 window's x into a box 512 x H/416 wide
+        /// centred in the 16:9 scene (<c>(W - 512 hs) / 2 + x hs</c>, <c>hs = H / 416</c>), and y is <c>y hs</c>; the
+        /// scene box is <see cref="PaintingRect"/>, so the names keep to the painting at every aspect. The text starts
+        /// <see cref="LabelInsetX"/>, <see cref="LabelInsetY"/> inside the window, on the side the game's
+        /// <paramref name="anchor"/> (0 TL, 1 BL, 2 TR, 3 BR, 4 centre) names. Before, x/512 and y/448 of the painting
+        /// stretched the 4:3 box to 16:9, ignored the padding and clamped the negative x of kami00's labels (map 140
+        /// is one of the maps whose type-1 windows the game leaves unclamped, <c>0x01327104</c>) to the screen edge.
         /// </summary>
         internal static Vector2 AnchorBorderless(Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect)
         {
-            float scaleX = Mathf.Min(1f, MapLayers.HorizontalScale(windowAspect));
-            float paintW = view.x * scaleX;
-            float paintLeft = (view.x - paintW) * 0.5f;
-            float scaleY = Viewport.LayerScaleY(Viewport.For(windowAspect));
-            float paintH = view.y * scaleY;
-            float paintTop = (view.y - paintH) * 0.5f;
-            float px = paintLeft + x / 512f * paintW;
-            float py = paintTop + y / 448f * paintH;
-            float left, top;
-            switch (anchor)
-            {
-                case 1: left = px; top = py - size.y; break;
-                case 2: left = px - size.x; top = py; break;
-                case 3: left = px - size.x; top = py - size.y; break;
-                case 4: left = px - size.x * 0.5f; top = py - size.y * 0.5f; break;
-                default: left = px; top = py; break;
-            }
+            var paint = PaintingRect(view, windowAspect);
+            float hs = paint.height / 416f;
+            float boxLeft = paint.x + (paint.width - 512f * hs) * 0.5f;
+            bool right = anchor == 2 || anchor == 3, bottom = anchor == 1 || anchor == 3, centre = anchor == 4;
+            float insetX = centre ? 0f : right ? -LabelInsetX : LabelInsetX;
+            float insetY = centre ? 0f : bottom ? -LabelInsetY : LabelInsetY;
+            float px = boxLeft + (x + insetX) * hs;
+            float py = paint.y + (y + insetY) * hs;
+            float left = centre ? px - size.x * 0.5f : right ? px - size.x : px;
+            float top = centre ? py - size.y * 0.5f : bottom ? py - size.y : py;
             return new Vector2(
-                Mathf.Clamp(left, 8, Mathf.Max(8, view.x - size.x - 8)),
-                Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
+                Mathf.Clamp(left, 0f, Mathf.Max(0f, view.x - size.x)),
+                Mathf.Clamp(top, 0f, Mathf.Max(0f, view.y - size.y)));
         }
 
         /// <summary>
@@ -1231,6 +1262,41 @@ namespace FFXU.Runtime.UI
         private static readonly bool OldBattlePlate = GameSettings.Flag("old-battle-subtitle");
         private static bool BareHere(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
             !(OldBattlePlate && battle) && IsBare(battle, frame, options);
+        internal static readonly string[] SubtitleNameStyles = { "Tinted", "Badge", "Gold", "Legacy" };
+        internal static int SubtitleNameStyle(int value) => value is >= 0 and < 4 ? value : 0;
+        /// <summary>A run-only <c>--subtitle-name-style=Tinted|Badge|Gold|Legacy</c> (or 0-3), never saved: lets a
+        /// hidden run (fresh settings) show each style; -1 when absent or unknown.</summary>
+        internal static int ParseSubtitleNameStyle(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return -1;
+            string v = value!.Trim();
+            for (int i = 0; i < SubtitleNameStyles.Length; i++)
+                if (string.Equals(v, SubtitleNameStyles[i], StringComparison.OrdinalIgnoreCase)) return i;
+            return int.TryParse(v, out int n) && n >= 0 && n < SubtitleNameStyles.Length ? n : -1;
+        }
+        private static readonly int SubtitleNameStyleArg = ParseSubtitleNameStyle(GameSettings.Arg("subtitle-name-style"));
+
+        // The snapshot already expands character-name macros. A newline is not a name marker:
+        // require a plain first line matching an actual saved name, not just a short first line.
+        internal static (string Speaker, string Body) SubtitleParts(string body, bool subtitle, int style,
+            Snapshot snap, UiText text)
+        {
+            if (!subtitle || SubtitleNameStyle(style) == 3 || !snap.Save.Valid) return ("", body);
+            int br = body.IndexOf('\n');
+            if (br <= 0) return ("", body);
+            var prefix = body.AsSpan(0, br).Trim();
+            if (prefix.IsEmpty || prefix.IndexOf('<') >= 0 || body.AsSpan(br + 1).Trim().IsEmpty) return ("", body);
+            var members = snap.Save.Members;
+            for (int i = 0; i < members.Count; i++)
+            {
+                var raw = members[i].Name;
+                if (raw.Length == 0) continue;
+                string name = text.Raw(raw);
+                if (prefix.SequenceEqual(name.AsSpan())) return (name, body.Substring(br + 1));
+            }
+            return ("", body);
+        }
+
         private double _lastRender = -1;
 
         internal void Render(Snapshot snap, UiText text, uint hidden = 0)
@@ -1272,7 +1338,13 @@ namespace FFXU.Runtime.UI
                 w.Seen = true;
                 var view = _root.layout.size;
                 bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
-                var layout = Layout(decoded, m.Flags >> 8, m.Choice, viewKnown ? PenScale(view) : ReferencePenScale);
+                // review of lane B250: a route-map label's pen columns at the game's type-1 scale (H/416 a TO unit,
+                // TOWideWindowX), the scale its window's point is placed at, not the 16:9 frame's 512 columns
+                var pen = viewKnown ? PenScale(view) : ReferencePenScale;
+                if (viewKnown && !OldPlace && !IsBlitzEvent(snap.World.Event) && m.Window < FFXU.Interop.MessageWindows.Count
+                    && frames && IsBorderlessLabel(snap.World.Battle, m.Window, _frames.Frames[m.Window], 0))
+                    pen = LabelPenScale(view, CurrentWindowAspect());
+                var layout = Layout(decoded, m.Flags >> 8, m.Choice, pen);
                 w.PenReach = PenReach(decoded);
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 bool blitz = IsBlitzEvent(snap.World.Event);
@@ -1280,11 +1352,18 @@ namespace FFXU.Runtime.UI
                 int shownRowCount = layout.Lines != null ? layout.Lines.Text.Length : layout.Options.Length;
                 bool pitched = !OldPlace && !snap.World.Battle && frame.Known
                     && UsesGamePitch(blitz, layout.Body, shownRowCount);
+                // Only the main plateless speech window (not prompts, choices or floating map labels).
+                bool bare = !OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length);
+                int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
+                    : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
+                var parts = w.GetSubtitleParts(layout.Body, bare && m.Window == 0 && frame.Kind == 1
+                    && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text);
+                w.SetSpeaker(parts.Speaker, nameStyle);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
                     GameVerticalPadding(frame.Kind, pitchView, BareHere(snap.World.Battle, frame, layout.Options.Length)));
-                w.SetBodyText(w.Pitched ? w.PitchTag + layout.Body : layout.Body);
-                Ui.Show(w.BodyWrap, layout.Body.Length != 0);
+                w.SetBodyText(w.Pitched ? w.PitchTag + parts.Body : parts.Body);
+                Ui.Show(w.BodyWrap, parts.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
                 // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
@@ -1306,7 +1385,7 @@ namespace FFXU.Runtime.UI
                 w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
                     ? frame.Anchor : -1;
                 // Lane B154: no plate where the game draws none (its window kind), in every room
-                w.SetBare(!OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length));
+                w.SetBare(bare);
                 w.SetMore(more);
                 w.SyncBand();
                 // Lane B164: outside blitzball, place borderless field labels (route-map place names on
@@ -1340,7 +1419,7 @@ namespace FFXU.Runtime.UI
             SeparateBare();
             Ui.Show(_title, title);
             if (!title) _titleRows.Present(Array.Empty<string>(), -1);
-            if (_testLine != null) DrawTestLine();
+            if (_testLine != null) DrawTestLine(snap, text);
             foreach (var w in _windows.Values)
             {
                 if (w.Seen || !w.Shown) continue;
@@ -1425,7 +1504,9 @@ namespace FFXU.Runtime.UI
         private bool _testBare;
 
         // (each render, so the line stays up and takes a change of device or bindings as the game's lines do)
-        private void DrawTestLine()
+        // lane B250 review: a bare test line goes through the speaker split as the game's subtitles do; "{party0}" in
+        // it is the first saved member's name, so a named line can be pictured in every --subtitle-name-style
+        private void DrawTestLine(Snapshot? snap = null, UiText? text = null)
         {
             if (_testLine == null && !_windows.ContainsKey(15)) return;
             if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15, _partyRect);
@@ -1433,9 +1514,17 @@ namespace FFXU.Runtime.UI
             // the live window's pen scale and width rule, so a test line's columns are drawn as a game window's are
             var view = _root.layout.size;
             bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
-            var layout = Layout(_testLine, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
-            w.PenReach = PenReach(_testLine);
-            w.SetBodyText(layout.Body);
+            string line = _testLine;
+            if (snap != null && text != null && line.Contains("{party0}") && snap.Save.Valid && snap.Save.Members.Count > 0)
+                line = line.Replace("{party0}", text.Raw(snap.Save.Members[0].Name));
+            var layout = Layout(line, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
+            w.PenReach = PenReach(line);
+            int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
+                : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
+            var parts = snap != null && text != null
+                ? w.GetSubtitleParts(layout.Body, _testBare, nameStyle, snap, text) : ("", layout.Body);
+            w.SetSpeaker(parts.Item1, nameStyle);
+            w.SetBodyText(parts.Item2);
             Ui.Show(w.BodyWrap, layout.Body.Length != 0);
             Ui.Show(w.Rows.Root, false);
             Ui.Show(w.Panel, true);
@@ -1503,6 +1592,37 @@ namespace FFXU.Runtime.UI
             /// where a kept top left a name tag at the old size's height, off its stat row.
             /// </summary>
             private float _shift = float.NaN;
+
+            private readonly Label _speaker;
+            private int _speakerStyle = -1;
+            private string _subtitleInput;
+            private int _subtitleTextVersion = -1;
+            private (string Speaker, string Body) _subtitleParts;
+
+            internal (string Speaker, string Body) GetSubtitleParts(string body, bool eligible, int style,
+                Snapshot snap, UiText text)
+            {
+                if (!eligible || style == 3 || !snap.Save.Valid)
+                {
+                    _subtitleInput = null;
+                    return ("", body);
+                }
+                if (_subtitleInput == body && _subtitleTextVersion == text.CacheVersion) return _subtitleParts;
+                _subtitleInput = body;
+                _subtitleTextVersion = text.CacheVersion;
+                return _subtitleParts = SubtitleParts(body, true, style, snap, text);
+            }
+
+            internal void SetSpeaker(string name, int style)
+            {
+                Ui.Show(_speaker, name.Length != 0);
+                if (name.Length == 0) return;
+                Ui.Text(_speaker, name);
+                if (style == _speakerStyle) return;
+                _speakerStyle = style;
+                _speaker.EnableInClassList("subtitle-speaker-badge", style == 1);
+                _speaker.EnableInClassList("subtitle-speaker-gold", style == 2);
+            }
 
             internal void SetBare(bool bare)
             {
@@ -1733,6 +1853,9 @@ namespace FFXU.Runtime.UI
                 // to Body's exact box in the same layout pass (no GeometryChangedEvent lag on open, wrap or type-out)
                 BodyWrap = new VisualElement { name = "message-body", pickingMode = PickingMode.Ignore };
                 BodyWrap.AddToClassList("message-body");
+                _speaker = Ui.Label(Panel, "subtitle-speaker");
+                _speaker.enableRichText = false;
+                Ui.Show(_speaker, false);
                 Panel.Add(BodyWrap);
                 Body = Ui.Label(BodyWrap);
                 Body.enableRichText = true;
@@ -1806,6 +1929,8 @@ namespace FFXU.Runtime.UI
                 AlignBody(false);
                 SetBare(false);
                 SetMore(false);
+                _subtitleInput = null;
+                SetSpeaker("", 0);
                 ResetOpening();
                 Openness = -1;
                 _drawn = -1;
@@ -1845,8 +1970,7 @@ namespace FFXU.Runtime.UI
                 var size = Panel.layout.size;
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
-                float windowAspect = Screen.height > 0 ? Screen.width / (float)Screen.height : MapLayers.PaintingAspect;
-                if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) windowAspect = cam.aspect;
+                float windowAspect = CurrentWindowAspect();
                 var at = Borderless
                     ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect)
                     : UseFrameRect
