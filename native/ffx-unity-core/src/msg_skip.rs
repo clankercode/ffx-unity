@@ -45,6 +45,7 @@ const TO_CONTROL_MESSAGE_WINDOW: u32 = 0x008a_b910;
 const TO_OPEN_WINDOW_AND_MESSAGE: u32 = 0x008a_de10;
 const TO_GET_CONTROL_PAD_STATUS: u32 = 0x008b_6b70;
 const TO_GET_MESSAGE_STATUS: u32 = 0x008b_7ca0;
+const TO_IS_MESSAGE_STATUS3_PRESSED: u32 = 0x008b_8530;
 const TO_FUNC_PAD_MESSAGE_NORMAL: u32 = 0x008b_64a0;
 const TO_MESSAGE_CALL_F8: u32 = 0x008b_8ca0;
 const TEXT_SCROLL_DONE: u32 = 0x008e_02c0;
@@ -466,6 +467,10 @@ pub fn register(table: &mut Table) {
         (ATEL_RUN_CTRL_WORKERS, Link::Rust(on_run_ctrl_workers)),
         (ATEL_WINDOWS_BUSY, Link::Rust(on_atel_windows_busy)),
         (TO_GET_MESSAGE_STATUS, Link::Rust(on_get_message_status)),
+        (
+            TO_IS_MESSAGE_STATUS3_PRESSED,
+            Link::Rust(on_is_message_status3_pressed),
+        ),
         (TO_GET_CONTROL_PAD_STATUS, Link::Rust(on_get_control_pad_status)),
         (SND_GET_STREAM_STATE, Link::Rust(on_snd_get_stream_state)),
     ] {
@@ -660,22 +665,40 @@ fn on_open_window_and_message(e: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
+fn is_window_status_held(win: u32) -> bool {
+    if win >= 8 {
+        return false;
+    }
+    let now_ms = wall_ms();
+    let slot = lock().slots[win as usize];
+    slot.active && slot.eligible && !slot.saw_voice && slot.crawl_finished && !slot.unlocked(now_ms)
+}
+
 fn on_get_message_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let mut ret = next.call(e, args);
     if !e.is_main() || !fast_enabled() {
         return ret;
     }
     let win = args.arg(Conv::Cdecl, 0);
-    if win >= 8 || ret.eax < 3 {
-        return ret;
-    }
-    let now_ms = wall_ms();
-    let slot = lock().slots[win as usize];
-    if slot.active && slot.eligible && !slot.saw_voice && slot.crawl_finished && !slot.unlocked(now_ms)
-    {
+    if ret.eax >= 3 && is_window_status_held(win) {
         // Confirm finished the crawl while still inside the lock: keep Native_MsgIsReady
         // gated until both the 1/10 tick lock and 150 ms real-time floor expire.
         ret.eax = 2;
+    }
+    ret
+}
+
+fn on_is_message_status3_pressed(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    let mut ret = next.call(e, args);
+    if !e.is_main() || !fast_enabled() || ret.eax == 0 {
+        return ret;
+    }
+    let win = args.arg(Conv::Cdecl, 0);
+    if is_window_status_held(win) {
+        // `TOIsMessageStatus3Pressed` (`0x008b8530`, ffx-system/src/window.rs:267) calls
+        // `message_status` directly in Rust, bypassing `TOGetMessageStatus` (`0x008b7ca0`).
+        // Keep its answer consistent with the held status `2` (lane B255).
+        ret.eax = 0;
     }
     ret
 }
@@ -1443,5 +1466,55 @@ mod tests {
     fn register_chains_all_ports() {
         let mut table = ffx_host::ports::table();
         register(&mut table);
+    }
+
+    #[test]
+    fn status3_pressed_respects_held_window_lock() {
+        const TO_IS_MESSAGE_STATUS3_PRESSED_ADDR: u32 = 0x008b_8530;
+        let mut table = ffx_host::ports::table();
+        register(&mut table);
+        let mut exec = crate::test_support::test_exec(table);
+
+        reset();
+        set_fast_enabled(true);
+        let mw: u32 = 0x0200_0000;
+        {
+            let mut m = exec.mem();
+            m.write(TO_MSG_WINDOWS, mw);
+            m.write(mw + 0x2e, 3i16);
+            m.write(TO_PAD_TRIG, 0x20u8);
+        }
+        let now = wall_ms();
+        lock().slots[0] = Slot {
+            active: true,
+            eligible: true,
+            saw_voice: false,
+            crawl_finished: true,
+            ticks_open: 0,
+            opened_ms: now,
+            text_ptr: 0x1000,
+            classic_ticks: 100,
+            fast_ticks: 10,
+        };
+
+        // TOGetMessageStatus holds status at 2 while inside the lock.
+        assert_eq!(exec.call_cdecl(TO_GET_MESSAGE_STATUS, &[0]).unwrap(), 2);
+        // TOIsMessageStatus3Pressed (0x008b8530) calls message_status directly in Rust,
+        // bypassing 0x008b7ca0, so it must also report 0 while window 0 is held.
+        assert_eq!(
+            exec.call_cdecl(TO_IS_MESSAGE_STATUS3_PRESSED_ADDR, &[0])
+                .unwrap(),
+            0,
+            "TOIsMessageStatus3Pressed must respect msg_skip's held lock"
+        );
+
+        // Once the hold clears (or Classic mode), TOIsMessageStatus3Pressed reports 1 again.
+        lock().slots[0].crawl_finished = false;
+        assert_eq!(
+            exec.call_cdecl(TO_IS_MESSAGE_STATUS3_PRESSED_ADDR, &[0])
+                .unwrap(),
+            1
+        );
+        reset();
     }
 }
