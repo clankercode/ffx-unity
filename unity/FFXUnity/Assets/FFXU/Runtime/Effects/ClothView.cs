@@ -391,6 +391,26 @@ namespace FFXU.Runtime.Effects
             return dst.Index(game.ClothInto(update, ref dst.Bytes)) && dst.Update == update ? dst : null;
         }
 
+        /// <summary>
+        /// Lane B242: the cloth list's own parts of the frame it was last built in (<see cref="ListFrame"/>), in ms: the
+        /// native read (<see cref="ListReadMs"/>: <c>ClothInto</c> and the frame's index), the swapped high-detail actors
+        /// (<see cref="ListSwapMs"/>), the matching and fallback decisions (<see cref="ListMatchMs"/>), the game's segments
+        /// decoded into the atlas texels (<see cref="ListDecodeMs"/>), the game's texels kept for a later cull and the
+        /// hand-off into them (<see cref="ListGameMs"/>), the property-block writes (<see cref="ListBlockMs"/>) and the
+        /// scan for unmatched segments (<see cref="ListUnmatchedMs"/>). <see cref="ListMs"/> is the whole list: what it
+        /// shows beyond its parts is its own bookkeeping. Stamped only while <see cref="MeasureList"/> is set (the
+        /// self-tests); off, a mark is one branch.
+        /// </summary>
+        internal static bool MeasureList;
+        /// <summary>Lane B242: the frame the cloth list was last built in (-1: none).</summary>
+        internal static int ListFrame = -1;
+        internal static double ListMs, ListReadMs, ListSwapMs, ListMatchMs, ListDecodeMs, ListGameMs, ListBlockMs, ListUnmatchedMs;
+        private static long Mark() => MeasureList ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        private static void Mark(ref double total, long from)
+        {
+            if (MeasureList) total += MsSince(from);
+        }
+
         internal bool Tick(FfxGame game, GameStateView view, StateView3D world, bool rebuild)
         {
             UploadMs = 0;
@@ -415,6 +435,8 @@ namespace FFXU.Runtime.Effects
                 }
                 return true;
             }
+            long list = Mark();
+            ListReadMs = ListSwapMs = ListMatchMs = ListDecodeMs = ListGameMs = ListBlockMs = ListUnmatchedMs = 0;
             _decoded = view.Decoded;
             _update = now.Update;
             _builtWithFallback = ClothFallback.Enabled;
@@ -430,8 +452,10 @@ namespace FFXU.Runtime.Effects
                 _level = world.MapLevel;
             }
             uint priorUpdate = !view.Cut ? view.Previous?.Update ?? now.Update : now.Update;
+            long read = Mark();
             var cur = Ensure(game, now.Update, priorUpdate);
             var prev = priorUpdate != now.Update ? Ensure(game, priorUpdate, now.Update) : null;
+            Mark(ref ListReadMs, read);
             _retry = cur == null;
             if (fresh) { Updates++; if (cur == null) Late++; }
             if (cur == null) { cur = prev; prev = null; }
@@ -449,6 +473,7 @@ namespace FFXU.Runtime.Effects
             foreach (var f in view.Actors())
             {
                 var a = f.Actor;
+                long part = Mark();
                 var model = world.ActorModel(a.Slot);
                 // lane R5 / B85: a body posed away from the game's place (a ragdoll, or a reserve party member staged for
                 // its 0xa portrait) is drawn by its skin, not at the game's cloth points (which are in battle world space).
@@ -458,6 +483,7 @@ namespace FFXU.Runtime.Effects
                     || (model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || !f.Shown))))
                 {
                     DisableActorCloth(model);
+                    Mark(ref ListBlockMs, part);
                     continue;
                 }
                 if (model == null || !f.Shown) continue;
@@ -465,6 +491,7 @@ namespace FFXU.Runtime.Effects
                 {
                     if (TickSwappedActor(game, world, a, f.Previous, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
                         characters++;
+                    Mark(ref ListSwapMs, part);
                     continue;
                 }
                 bool any = false;
@@ -489,6 +516,8 @@ namespace FFXU.Runtime.Effects
                         var p = pi >= 0 ? prev.Segments[pi] : c;
                         offset = next - s.First;
                         Grow(ref _texels, 2 * (next + c.Count));
+                        Mark(ref ListMatchMs, part);
+                        long decode = Mark();
                         cur.DecodeSegment(c, ref _segPosCur, ref _segWtCur);
                         Vector3[] prevPos = _segPosCur;
                         float[] prevWt = _segWtCur;
@@ -514,7 +543,10 @@ namespace FFXU.Runtime.Effects
                             if (distance > .0001f) { moving++; tidus |= a.Model == "c001"; }
                         }
                         any = true; segments++; vertices += c.Count;
+                        Mark(ref ListDecodeMs, decode);
+                        long drew = Mark();
                         AfterGame(item, offset + s.First, c.Count);
+                        Mark(ref ListGameMs, drew);
                     }
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
                     // review B194 (2): only in FFXU's own cameras; in the game's camera an actor it does not draw (B159's
@@ -528,22 +560,18 @@ namespace FFXU.Runtime.Effects
                             int gp = f.Previous != null && view.Interpolates(f.Previous, a) ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
                             Measure(cur, gi, gp >= 0 ? prev : null, gp, null);
                         }
+                        Mark(ref ListMatchMs, part);
                     }
                     else
-                        ClothFallback.Stop(item);
-                    if (item.Base != offset || item.Mode != 0)
                     {
-                        item.Base = offset;
-                        item.Mode = 0;
-                        item.Renderer.GetPropertyBlock(_block, item.Submesh);
-                        // One extra flag distinguishes a disabled surface from a negative base (First > next).
-                        bool on = offset != int.MinValue;
-                        _block.SetVector(BaseId, new Vector4(on ? offset : 0, on ? 1 : 0, 0, 0));
-                        item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                        ClothFallback.Stop(item);
+                        Mark(ref ListMatchMs, part);
                     }
+                    SetBase(item, offset, 0);
                 }
                 if (any) characters++;
                 if (cur == null) continue;
+                long scan = Mark();
                 for (int i = 0; i < cur.Segments.Count; i++)
                 {
                     var s = cur.Segments[i];
@@ -552,7 +580,11 @@ namespace FFXU.Runtime.Effects
                     if (_unmatched.Add((a.Model, s.Instance, s.Piece, s.Model, s.Count)))
                         UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
                 }
+                Mark(ref ListUnmatchedMs, scan);
             }
+            ListMs = 0;
+            Mark(ref ListMs, list);
+            ListFrame = MeasureList ? Time.frameCount : -1;
             StepFallbacks(view, clothDt, clothCut, view.Cut ? 1f : view.Alpha);
             int prevNext = _lastNext;
             _lastNext = next;
@@ -1153,6 +1185,23 @@ namespace FFXU.Runtime.Effects
         internal bool SkipsOffScreen(ushort slot, int frame) => frame == _offScreenFrame && OffScreenNow(slot);
 
 
+        /// <summary>
+        /// Lane B242: a surface's place in the atlas as its renderer draws it (<c>_ClothBase</c>: the base, on, and for a
+        /// displacement group its mode), written only when one of them changed. One extra flag distinguishes a disabled
+        /// surface from a negative base (First > next).
+        /// </summary>
+        private void SetBase(Binding item, int offset, int mode)
+        {
+            if (item.Base == offset && item.Mode == mode) return;
+            item.Base = offset;
+            item.Mode = mode;
+            long block = Mark();
+            item.Renderer.GetPropertyBlock(_block, item.Submesh);
+            _block.SetVector(BaseId, offset != int.MinValue ? new Vector4(offset, 1, mode, 0) : Vector4.zero);
+            item.Renderer.SetPropertyBlock(_block, item.Submesh);
+            Mark(ref ListBlockMs, block);
+        }
+
         private void DisableActorCloth(ClassicLibrary.Instance model)
         {
             foreach (var item in model.Cloth)
@@ -1163,9 +1212,11 @@ namespace FFXU.Runtime.Effects
                 item.Mode = 0;
                 item.InvalidateCache();
                 if (item.Renderer == null) continue;
+                long block = Mark();
                 item.Renderer.GetPropertyBlock(_block, item.Submesh);
                 _block.SetVector(BaseId, Vector4.zero);
                 item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                Mark(ref ListBlockMs, block);
             }
         }
 
@@ -1205,14 +1256,7 @@ namespace FFXU.Runtime.Effects
                     var group = item.DisplacementGroup;
                     if (!gameRuns)
                     {
-                        if (item.Base != int.MinValue || item.Mode != 0)
-                        {
-                            item.Base = int.MinValue;
-                            item.Mode = 0;
-                            item.Renderer.GetPropertyBlock(_block, item.Submesh);
-                            _block.SetVector(BaseId, Vector4.zero);
-                            item.Renderer.SetPropertyBlock(_block, item.Submesh);
-                        }
+                        SetBase(item, int.MinValue, 0);
                         continue;
                     }
                     if (!_dispOffsets.TryGetValue(group, out int dispOffset))
@@ -1222,14 +1266,7 @@ namespace FFXU.Runtime.Effects
                     }
                     int offset = dispOffset >= 0 ? dispOffset : int.MinValue;
                     int mode = dispOffset >= 0 ? 1 : 0;
-                    if (item.Base != offset || item.Mode != mode)
-                    {
-                        item.Base = offset;
-                        item.Mode = mode;
-                        item.Renderer.GetPropertyBlock(_block, item.Submesh);
-                        _block.SetVector(BaseId, dispOffset >= 0 ? new Vector4(dispOffset, 1, 1, 0) : Vector4.zero);
-                        item.Renderer.SetPropertyBlock(_block, item.Submesh);
-                    }
+                    SetBase(item, offset, mode);
                     if (dispOffset >= 0) any = true;
                     continue;
                 }
@@ -1303,15 +1340,7 @@ namespace FFXU.Runtime.Effects
                 else
                     ClothFallback.Stop(item);
 
-                if (item.Base != dirOffset || item.Mode != 0)
-                {
-                    item.Base = dirOffset;
-                    item.Mode = 0;
-                    item.Renderer.GetPropertyBlock(_block, item.Submesh);
-                    bool on = dirOffset != int.MinValue;
-                    _block.SetVector(BaseId, on ? new Vector4(dirOffset, 1, 0, 0) : Vector4.zero);
-                    item.Renderer.SetPropertyBlock(_block, item.Submesh);
-                }
+                SetBase(item, dirOffset, 0);
             }
 
             return any;
