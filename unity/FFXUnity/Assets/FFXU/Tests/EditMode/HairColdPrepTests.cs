@@ -21,7 +21,8 @@ namespace FFXU.Tests.EditMode
 {
     public class HairColdPrepTests
     {
-        /// <summary>The six models whose hair is rebuilt: (model, the low-detail model it stands in for when swapped, or null).</summary>
+        /// <summary>The six models whose hair is rebuilt: (model, the low-detail model it stands in for when swapped, or null).
+        /// A model whose hair is not rebuilt keeps the base-mesh path (lane B246) and is not compared here.</summary>
         private static readonly (string Model, string? Low)[] Rebuilt =
         {
             ("c002", null), ("c007", null), ("c004", null),

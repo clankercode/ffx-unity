@@ -155,8 +155,9 @@ namespace FFXU.Runtime
                 if (_disposed || instance.Root == null) return true;
                 if (SyncHairPath) return ApplyInstanceMeshesSync(instance, wantSmooth, drapeCloth);
                 bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
-                if (!HasHairProfile || LiveLook.ClassicOnly) return ApplyBaseMeshes(instance, wantSmooth, drapeCloth, eligible);
-                var variant = new HairVariant(drapeCloth, wantSmooth, instance.ClothRetarget, WantsHairSurface);
+                if (!HasHairProfile || LiveLook.ClassicOnly)
+                    return ApplyBaseMeshes(instance, wantSmooth, drapeCloth, eligible, garments: true);
+                var variant = new HairVariant(drapeCloth, wantSmooth, instance.ClothRetarget, WantsHairSurface, GarmentsWanted());
                         if (_hairPrepared.TryGetValue(variant, out var prepared))
                         {
                             // One actor a frame, as many as stay under the share: a look switch moves the whole party at once.
@@ -187,7 +188,7 @@ namespace FFXU.Runtime
             /// high-detail model's cloth takes (made on the main thread, once per mesh: for a model whose hair is not
             /// rebuilt the drape and the displacement UVs are all it gets). False while a smoothed copy is still being made.
             /// </summary>
-            private bool ApplyBaseMeshes(Instance instance, bool wantSmooth, bool drapeCloth, bool eligible)
+            private bool ApplyBaseMeshes(Instance instance, bool wantSmooth, bool drapeCloth, bool eligible, bool garments = false)
             {
                 bool allReady = true, hair = HasHairProfile;
                 ForgetHair(instance);
@@ -214,6 +215,11 @@ namespace FFXU.Runtime
                         ? GetOrCreateDraped(baseMesh, part.ClothSubmeshes, part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget)
                         : baseMesh;
                     if (wantSwappedMesh && hair) HairPrepCost.Add(HairPrepCost.Draped, draped);
+                    // Lane B247: a model whose hair is not rebuilt takes this path for good, so its garment hangs here, as the
+                    // synchronous path hangs it; an instance waiting for a worker's variant draws the plain meshes.
+                    if (garments && !LiveLook.Classic && !Effects.GarmentSkin.Old && part.ClothSubmeshes != null
+                        && part.Renderer is SkinnedMeshRenderer garmentSkin)
+                        target = GetOrCreateGarment(target, garmentSkin, instance);
                     if (part.Renderer is SkinnedMeshRenderer smr) SwapSkinnedMesh(smr, target);
                     else if (part.Renderer.TryGetComponent<MeshFilter>(out var mf))
                     {
@@ -396,7 +402,7 @@ namespace FFXU.Runtime
             internal void PrewarmHair()
             {
                 if (_disposed || _prewarming || !HasHairProfile || LiveLook.ClassicOnly) return;
-                var variant = new HairVariant(false, ModelDetailSettings.SmoothHandsEnabled, null, WantsHairSurface);
+                var variant = new HairVariant(false, ModelDetailSettings.SmoothHandsEnabled, null, WantsHairSurface, GarmentsWanted());
                 if (_hairPrepared.ContainsKey(variant)) return;
                 _prewarming = true;
                 _ = PrewarmHairAsync();
@@ -455,8 +461,51 @@ namespace FFXU.Runtime
                             break;
                         }
                 }
-                return new HairSource(variant, Looks.Hair.PartyHairProfile.ForModel(_name)!, ModelDetailSettings.ShouldSmoothModel(_kind, _name),
+                var hair = new HairSource(variant, Looks.Hair.PartyHairProfile.ForModel(_name)!, ModelDetailSettings.ShouldSmoothModel(_kind, _name),
                     modelMinY, source, cloth.ToArray());
+                // Lane B247: in the Remastered look a garment drawn by its skin hangs from its pins, not from the legs. The
+                // hang is the worker's; what it needs of the scene is read here, as GetOrCreateGarment reads it.
+                hair.Garments = CaptureGarments(variant, instance, parts);
+                return hair;
+            }
+
+            private bool? _canHang;
+
+            /// <summary>
+            /// Lane B247: whether a variant asked now hangs its garments from their pins (the Remastered look, not the
+            /// old binding), for a model that can: one with a rig map naming its thighs. Main thread; read once an asset.
+            /// </summary>
+            private bool GarmentsWanted()
+            {
+                if (LiveLook.Classic || Effects.GarmentSkin.Old) return false;
+                if (!_canHang.HasValue)
+                {
+                    bool can = false;
+                    if (GlbPath != null && System.IO.File.Exists(Animation.RigMaps.PathBeside(GlbPath)))
+                        can = Animation.RigMaps.For(_name, GlbPath) is { } map && Effects.GarmentSkin.Thighs(map, out _, out _);
+                    _canHang = can;
+                }
+                return _canHang.Value;
+            }
+
+            /// <summary>Main thread: per part, what the garment hang (lane B247) needs of the instance that asked: its cloth
+            /// bindings to the part's renderer and how deep the model's leg bones are. Null where the part hangs as it came.</summary>
+            private Looks.Hair.HairSource.Garment?[] CaptureGarments(HairVariant variant, Instance instance, List<Part> parts)
+            {
+                var garments = new Looks.Hair.HairSource.Garment?[parts.Count];
+                if (!variant.Garments || GlbPath == null
+                    || !System.IO.File.Exists(Animation.RigMaps.PathBeside(GlbPath))) return garments;
+                var map = Animation.RigMaps.For(_name, GlbPath);
+                if (map == null || !Effects.GarmentSkin.Thighs(map, out int left, out int right)) return garments;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    if (parts[i].ClothSubmeshes == null || parts[i].Renderer is not SkinnedMeshRenderer skin) continue;
+                    var bindings = new List<Effects.ClothView.Binding>();
+                    foreach (var binding in instance.Cloth) if (binding.Renderer == skin) bindings.Add(binding);
+                    garments[i] = new Looks.Hair.HairSource.Garment(bindings.ToArray(),
+                        Effects.GarmentSkin.LegDepth(skin.bones, left, right));
+                }
+                return garments;
             }
 
             private static HairSource.Part CaptureHairPart(Part part)
@@ -553,7 +602,7 @@ namespace FFXU.Runtime
             private void DropHairJobs()
             {
                 if (_hairJob != null) DropHairJob(_hairJob);
-                foreach (var job in _hairQueue) DropHairJob(job);
+                foreach (var job in _hairQueue.ToArray()) DropHairJob(job);
                 _hairJob = null;
                 _hairQueue.Clear();
             }
@@ -602,6 +651,7 @@ namespace FFXU.Runtime
                             wantUv2: displaced && p.MeshIndex >= 0 && p.PrimitiveIndices != null,
                             wantDrape: variant.Drape && p.ClothSubmeshes != null);
                     }
+                    job.Source.Dress(job.Data);
                     return;
                 }
             }

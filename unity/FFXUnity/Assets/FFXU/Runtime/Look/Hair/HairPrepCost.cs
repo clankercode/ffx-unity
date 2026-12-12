@@ -33,7 +33,9 @@ namespace FFXU.Runtime.Looks.Hair
             Read = 12, ReadPoints = 13, ReadSnapshot = 14, Select = 15, Knots = 16, Refine = 17, Mesh = 18, Pins = 19,
             Apply = 20, Cast = 21, Displaced = 22, DisplacedRead = 23,
             // lane B246's worker path: the mesh reads before the worker, the mesh writes after it, the materials made once
-            Capture = 24, Upload = 25, Materials = 26, Count = 27;
+            Capture = 24, Upload = 25, Materials = 26,
+            // the garment hang (lane B247), on the worker between the drape and the hair weights
+            Garment = 27, Count = 28;
 
         private static readonly string[] Names =
         {
@@ -42,6 +44,7 @@ namespace FFXU.Runtime.Looks.Hair
             "read", "readPoints", "readSnapshot", "select", "knots", "refine", "mesh", "pins", "apply", "cast",
             "displaced", "displacedRead",
             "capture", "upload", "materials",
+            "garment",
         };
 
         /// <summary>The steps a line names inside another: write holds clone and uvs, draped its five, read its two,
@@ -53,6 +56,7 @@ namespace FFXU.Runtime.Looks.Hair
             false, true, true, false, false, false, false, false, false, false,
             false, true,
             false, false, false,
+            false,
         };
 
         /// <summary>A frame spending at least this much of the main thread on hair preparation is logged (dev players).</summary>

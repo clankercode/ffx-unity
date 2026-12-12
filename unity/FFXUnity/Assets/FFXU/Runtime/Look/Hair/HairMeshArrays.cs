@@ -18,7 +18,7 @@ namespace FFXU.Runtime.Looks.Hair
     /// starts with instead of from a chain of clones: the solve's changes are made to them in the same order.
     /// </para>
     /// </summary>
-    internal sealed class HairPartData
+    internal sealed class HairPartData : Effects.GarmentSkin.ISource
     {
         internal readonly Mesh Source;
         /// <summary>UV4/UV5 are read in the first pass (the weight solve keeps what is there).</summary>
@@ -47,8 +47,18 @@ namespace FFXU.Runtime.Looks.Hair
         /// <summary>The step just read (the log line names the slowest).</summary>
         internal string StepName = "";
 
-        private bool _normalsRead, _tangentsRead;
-        private int _read, _sub, _shape, _frame, _shapes, _frames;
+        // Lane B247: what the garment hang reads of a mesh. Set before the first pass (HairSource.Dress).
+        /// <summary>True for a part that may hang from its pins: the red of its colours and its bound surfaces' UV channels are read in the first pass.</summary>
+        internal bool HangGarment;
+        /// <summary>The UV channels of the part's bound cloth surfaces.</summary>
+        internal int[] GarmentUvs = Array.Empty<int>();
+        /// <summary>The red of each vertex colour, as <see cref="Mesh.GetColors(List{Color})"/> reads it (null: the mesh has none).</summary>
+        internal float[]? Red;
+        /// <summary>UV2 as the drape wrote it for a swapped part, where the synchronous path's draped clone would carry it.</summary>
+        internal Vector2[]? SwappedUv2;
+
+        private bool _normalsRead, _tangentsRead, _redRead;
+        private int _read, _sub, _u, _shape, _frame, _shapes, _frames;
         private float[][] _frameWeights = Array.Empty<float[]>();
         private string[] _shapeNames = Array.Empty<string>();
 
@@ -65,6 +75,7 @@ namespace FFXU.Runtime.Looks.Hair
         // Main thread only: one buffer a size, whatever many frames are read into it.
         private Vector3[]? _scratchDv, _scratchDn, _scratchDt;
         private static readonly List<Vector4> Scratch = new(1 << 15);
+        private static readonly List<Color> ScratchColour = new(1 << 15);
 
         internal HairPartData(Mesh source, bool wantGuides, bool wantUv2, bool wantDrape)
         {
@@ -74,7 +85,8 @@ namespace FFXU.Runtime.Looks.Hair
             WantDrape = wantDrape;
         }
 
-        /// <summary>One read of the first pass: what the drape, the displacement UVs and the weight solve read. True while more is left.</summary>
+        /// <summary>One read of the first pass: what the drape, the displacement UVs, the weight solve and the garment
+        /// hang read. True while more is left.</summary>
         internal bool ReadStep()
         {
             switch (_read)
@@ -100,9 +112,24 @@ namespace FFXU.Runtime.Looks.Hair
                 case 7: StepName = "uv2"; if (WantUv2) ReadUv(2); _read = 8; break;
                 case 8: StepName = "normals"; if (WantDrape) { Normals = Source.normals; _normalsRead = true; } _read = 9; break;
                 case 9: StepName = "tangents"; if (WantDrape) { Tangents = Source.tangents; _tangentsRead = true; } _read = 10; break;
+                case 10:
+                    // Lane B247's garment hang reads what it does of a mesh: the red of each colour, then a bound surface's UV channel.
+                    if (HangGarment && !_redRead) { StepName = "colours"; ReadRed(); _redRead = true; break; }
+                    if (_u < GarmentUvs.Length) { StepName = "uv" + GarmentUvs[_u]; ReadUv(GarmentUvs[_u++]); break; }
+                    _read = 11;
+                    break;
                 default: return false;
             }
-            return _read < 10;
+            return _read < 11;
+        }
+
+        private void ReadRed()
+        {
+            ScratchColour.Clear();
+            Source.GetColors(ScratchColour);
+            if (ScratchColour.Count != VertexCount) return;
+            Red = new float[VertexCount];
+            for (int i = 0; i < VertexCount; i++) Red[i] = ScratchColour[i].r;
         }
 
         /// <summary>
@@ -210,6 +237,50 @@ namespace FFXU.Runtime.Looks.Hair
             Source.GetUVs(channel, Scratch);
             if (Scratch.Count == VertexCount) Uvs[channel] = Scratch.ToArray();
         }
+
+        // Lane B247: what GarmentSkin.Hang reads of a mesh, from the arrays, filled as the mesh's getters fill their lists.
+
+        int Effects.GarmentSkin.ISource.VertexCount => VertexCount;
+
+        int Effects.GarmentSkin.ISource.SubmeshCount => SubmeshCount;
+
+        BoneWeight[] Effects.GarmentSkin.ISource.Weights => BoneWeights;
+
+        Matrix4x4[] Effects.GarmentSkin.ISource.Bindposes => Bindposes;
+
+        void Effects.GarmentSkin.ISource.Vertices(List<Vector3> into)
+        {
+            into.Clear();
+            for (int i = 0; i < Vertices.Length; i++) into.Add(Vertices[i]);
+        }
+
+        void Effects.GarmentSkin.ISource.Colours(List<Color> into)
+        {
+            into.Clear();
+            if (Red == null) return;
+            for (int i = 0; i < Red.Length; i++) into.Add(new Color(Red[i], 0f, 0f, 0f));
+        }
+
+        void Effects.GarmentSkin.ISource.Uvs(int channel, List<Vector4> into)
+        {
+            into.Clear();
+            if (channel == 2 && SwappedUv2 != null)
+            {
+                for (int i = 0; i < SwappedUv2.Length; i++) into.Add(new Vector4(SwappedUv2[i].x, SwappedUv2[i].y, 0f, 1f));
+                return;
+            }
+            var uvs = Uvs[channel];
+            if (uvs == null) return;
+            for (int i = 0; i < uvs.Length; i++) into.Add(uvs[i]);
+        }
+
+        void Effects.GarmentSkin.ISource.Triangles(int submesh, List<int> into)
+        {
+            into.Clear();
+            if ((uint)submesh >= (uint)Triangles.Length) return;
+            var indices = Triangles[submesh];
+            for (int i = 0; i < indices.Length; i++) into.Add(indices[i]);
+        }
     }
 
     /// <summary>
@@ -266,10 +337,12 @@ namespace FFXU.Runtime.Looks.Hair
                 case 4: StepName = "uv2"; if (plan.Uv2 != null) mesh.SetUVs(2, plan.Uv2); _stage = 5; break;
                 case 5: StepName = "uv4"; if (plan.Weights != null) mesh.SetUVs(4, plan.Weights.Uv4); _stage = 6; break;
                 case 6: StepName = "uv5"; if (plan.Weights != null) mesh.SetUVs(5, plan.Weights.Uv5); _stage = 7; break;
-                case 7: StepName = "bounds"; if (plan.Strips > 0) mesh.RecalculateBounds(); _stage = 8; break;
+                // Lane B247: the weights the garment hang re-bound, as the synchronous path's garment clone carries them.
+                case 7: StepName = "boneWeights"; if (plan.Garment) mesh.boneWeights = data.BoneWeights; _stage = 8; break;
+                case 8: StepName = "bounds"; if (plan.Strips > 0) mesh.RecalculateBounds(); _stage = 9; break;
                 default: return false;
             }
-            return _stage < 8;
+            return _stage < 9;
         }
 
         private bool StepRebuilt(LoopSubdivider.SubdividedMeshData d)
