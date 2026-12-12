@@ -1676,7 +1676,7 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      hair sway on is check 217. Also
      glance at Tidus and other characters in battle: hair and card-made parts should blend, with their ground
      shadows.
-     Result:
+     Result: owner, 2026-12-12 (build 141): hair still needs work. Owner is setting something up first; no lane yet.
 216. **Movies with no picture, and quitting during a movie** (B226 movie-watch, 19407679e).
      - If a movie's picture is late, a dark card with the movie's name shows after about a second (never white,
        never plain black); then the picture comes and the card goes. Skip FMV and Esc work as before.
@@ -1689,13 +1689,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      wedge is not. The hair should still visibly sway (a bit less than before on long layered hair), and the
      fringe should still move. The hair should look a touch lighter on itself (hair no longer shadows the hair);
      ground and body shadows stay.
-     Result:
+     Result: owner, 2026-12-12 (build 141): hair still needs work. Owner is setting something up first; no lane yet.
 
 218. **Wakka's and Rikku's HD hair no longer shades itself** (B230 hair-leftovers, ddf607195). Any room, Remastered,
      high-detail models on, shadows on: close up behind Wakka and Rikku, their hair should not throw dark shadow
      patches onto the hair under it (it did for the cards that move as cloth). Their clothes, sash and scarf should
      still cast shadows. Yuna's back hair stays one clean sheet.
-     Result:
+     Result: owner, 2026-12-12 (build 141): hair still needs work. Owner is setting something up first; no lane yet.
 
 219. **Frame times in bug reports; big bodies don't pop in** (B231 report-frames, 39a8a43fe). Press Insert in normal
      play or a slow scene and file a report: `report.md` should have a `## Frame times` block (main-thread work,
