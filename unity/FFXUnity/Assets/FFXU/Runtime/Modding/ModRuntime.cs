@@ -155,6 +155,21 @@ namespace FFXU.Modding
             catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
             LastFrameBytes = AllocCounter.Since(bytes);
+            if (AllocLog) LogAllocs();
+        }
+
+        // --mods-alloc-log (dev): every 600 frames with a window shown, the mods' own bytes over those frames.
+        private static readonly bool AllocLog = GameSettings.Flag("mods-alloc-log");
+        private int _allocFrames;
+        private long _allocTotal, _allocMax;
+        private void LogAllocs()
+        {
+            if (WindowsShown == 0 || LastFrameBytes < 0) return;
+            _allocTotal += LastFrameBytes;
+            if (LastFrameBytes > _allocMax) _allocMax = LastFrameBytes;
+            if (++_allocFrames < 600) return;
+            Debug.Log($"ffx mods: alloc {_allocFrames} frames with {WindowsShown} window(s) shown: {_allocTotal} B total, {_allocMax} B max a frame");
+            _allocFrames = 0; _allocTotal = _allocMax = 0;
         }
 
         private void Tick()
@@ -206,6 +221,7 @@ namespace FFXU.Modding
                 }
                 Events2(s, deltaUpdates);
                 MotionEvents(s);
+                LightningEvent();
                 _host.Fire(ModEvent.Update);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
@@ -218,6 +234,20 @@ namespace FFXU.Modding
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
+
+        // API 9 (review B248): `lightning` fires when a counter or `known` changes, so a mod that shows them does no work
+        // on the updates in between (reading ffxu.state from an `update` handler costs ~0.5 KB of GC an update).
+        private bool _lightKnown;
+        private int _lightStrikes = -1, _lightDodged = -1, _lightBest = -1, _lightStreak = -1;
+        private void LightningEvent()
+        {
+            var l = _state;
+            if (l.LightningKnown == _lightKnown && l.LightningStrikes == _lightStrikes && l.LightningDodged == _lightDodged
+                && l.LightningBest == _lightBest && l.LightningStreak == _lightStreak) return;
+            _lightKnown = l.LightningKnown; _lightStrikes = l.LightningStrikes; _lightDodged = l.LightningDodged;
+            _lightBest = l.LightningBest; _lightStreak = l.LightningStreak;
+            _host.Fire(ModEvent.Lightning);
+        }
 
         private void TurnOn()
         {

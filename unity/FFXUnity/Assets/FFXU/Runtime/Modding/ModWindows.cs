@@ -176,7 +176,13 @@ namespace FFXU.Modding
             var corner = Runtime.RoomMap.MapView.Corner;
             if (corner != null && corner.resolvedStyle.display != DisplayStyle.None && corner.worldBound.width > 0f)
             {
-                Vector2 at = layer.WorldToLocal(new Vector2(corner.worldBound.xMin, corner.worldBound.yMax));
+                float bottom = corner.worldBound.yMax;
+                // the place's name hangs under the circle: the window goes under it, not over it (review B248)
+                var caption = Runtime.RoomMap.MapView.Caption;
+                if (caption != null && caption.resolvedStyle.display != DisplayStyle.None && caption.resolvedStyle.opacity > 0f
+                    && caption.worldBound.height > 0f)
+                    bottom = Math.Max(bottom, caption.worldBound.yMax);
+                Vector2 at = layer.WorldToLocal(new Vector2(corner.worldBound.xMin, bottom));
                 x = at.x;
                 y = at.y + UnderGap;
             }

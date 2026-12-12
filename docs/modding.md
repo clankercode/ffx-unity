@@ -536,13 +536,17 @@ reports): `strikes` (every bolt so far), `dodged` (every bolt dodged), `best` (t
 plains' rooms and the Agency's); elsewhere it is false and the rest 0. FFXU only reads them: a mod can show the
 counters, never change the game's.
 
+The event `lightning` (no arguments) fires on the update where any of those five changed, so a mod that shows them
+needs no `update` handler: reading `ffxu.state` from one costs garbage on every update, even when nothing changed.
+
 A window with `anchor = "under_minimap"` sits at FFXU's minimap's left edge, under its bottom edge, each frame,
 whatever the minimap's size setting; with no minimap drawn it takes the top left corner.
 
 ### The bundled mod: Lightning dodges
 
-`StreamingAssets/mods/lightning-dodges` shows those counters in a small window under the minimap, in the two open
-plains only (kami00, kami03), and redraws when a counter changes. It is on until Settings › Mods turns it off.
+`StreamingAssets/mods/lightning-dodges` shows those counters in a small window under the minimap (and under the
+place's name hanging below it), in the two open plains only (kami00, kami03). It draws on its first update, on
+`room_enter` and on `lightning`, and runs nothing on the updates in between (0 B of GC a frame while shown). It is on until Settings › Mods turns it off.
 
 ## Live reload
 

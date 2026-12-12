@@ -4,7 +4,8 @@
 
 local PLAINS = { kami00 = true, kami03 = true }   -- the rooms where the bolts fall (ka/kami0000, ka/kami0300)
 
--- redrawn only when what it shows changes: an update that changes no counter compares numbers and does no UI work
+-- redrawn only when what it shows changes: the `lightning` event fires only when a counter changes and `room_enter`
+-- once a room; no handler runs on the updates in between (reading ffxu.state there would cost garbage each update)
 local last = { here = false, known = false, strikes = -1, dodged = -1, best = -1, streak = -1 }
 
 local function draw()
@@ -30,4 +31,12 @@ local function draw()
   })
 end
 
-ffxu.on('update', draw)
+-- the first update draws what is there when the mod (re)loads, then the handler goes
+local function first()
+  draw()
+  ffxu.off('update', first)
+end
+
+ffxu.on('update', first)
+ffxu.on('room_enter', draw)
+ffxu.on('lightning', draw)

@@ -1212,6 +1212,8 @@ Mods are documented in `docs/modding.md`. The run flags:
 - Automated runs (any self-test, benchmark, shot or `--devsave` run, so the sweep too) have mods off unless they pass
   `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
 - `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
+- `--mods-alloc-log` (review B248) logs, every 600 frames with a mod window shown, the bytes the mods' own frame work
+  allocated (`ffx mods: alloc 600 frames with N window(s) shown: T B total, M B max a frame`).
 
 `--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-battle-stay=S] [--mods-cost=S]` checks the samples and
 FFXU's own Lua mod on the game. SAMPLES is a folder holding `hello-ffxu`, `battle-log` and `widgets` (the repo's
