@@ -768,6 +768,13 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
+  **B247 landed 3e80a48d0** (owner check 227; Opus-high review: land with follow-ups, no fixes). Free garment
+  vertices hang from their pins (`GarmentSkin.Hang`, 914 → 0 deeper than their pin); pinned HD skirt vertices hold
+  their skin. Walking clips: Kimahri's loincloth hangs from the sash, Yuna/Lulu/Auron swing as before; Classic
+  within run noise; sweep 3/3; per frame flat, 0 B GC. Follow-ups: (a) load cost 45.6 ms for the party (up to
+  14.5 ms cold) on the main thread → move to `PrepareInstanceMeshesAsync` or cache "nothing to change"; (b) HD
+  skirt seam opens to 0.62, loincloth split edge stretches 2.76; (c) `--pose-closeup` under Classic films the room;
+  (d) no field close-up of c103.
 
 ## Owner bug reports 2026-12-10 afternoon (builds 119/121)
 
