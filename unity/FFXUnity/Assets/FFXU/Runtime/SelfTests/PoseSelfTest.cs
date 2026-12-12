@@ -177,6 +177,7 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
+            _stopTracking?.Invoke();
             _actorTrace?.Dispose(); _actorTrace = null;
         }
 
@@ -681,6 +682,25 @@ namespace FFXU.Runtime
                     }
                     Debug.Log($"ffx pose: close-up materials {a.Model}: {sb} (renderer {(rendererCasts ? "casts" : "does not cast")})");
                 }
+                // --pose-head: follow the actual skinned head, not the bounds of long accessories; distance in tenths of a head radius.
+                if (GameSettings.Flag("pose-head") && model.HairInfo != null && model.HairRenderer != null)
+                {
+                    var info = model.HairInfo;
+                    var bone = model.HairRenderer.bones[info.HeadUnityBone];
+                    void TrackHead(StateView3D view, GameStateView state)
+                    {
+                        if (bone == null || StateView3D.ClassicCamera is not { } cam) return;
+                        var matrix = bone.localToWorldMatrix * info.HeadBindPose;
+                        var at = matrix.MultiplyPoint3x4(info.HeadCenterBind);
+                        var forward = matrix.MultiplyVector(Vector3.back).normalized;
+                        var up = matrix.MultiplyVector(Vector3.down).normalized;
+                        var direction = Quaternion.AngleAxis(_headAngle, up) * forward + up * (_closeLift * .01f);
+                        var eye = at + direction * (matrix.MultiplyVector(Vector3.right).magnitude * info.Profile.HeadColliderRadius * _closeDistance * .1f);
+                        cam.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(at - eye, up));
+                    }
+                    StateView3D.AfterActors += TrackHead;
+                    _stopTracking = () => StateView3D.AfterActors -= TrackHead;
+                }
                 _closeUps++;
                 StartCoroutine(CloseUpShots(world, head, facing, distance, $"closeup-{a.Model}-{++_shots:00}", s.Update));
                 return;
@@ -765,15 +785,19 @@ namespace FFXU.Runtime
         internal static Vector3 CloseUpFrom(Vector3 head, Vector3 facing, float distance, float turn, float lift) =>
             head + Quaternion.AngleAxis(turn, Vector3.up) * facing * distance + Vector3.up * distance * lift;
 
+        private Action? _stopTracking;
+        private float _headAngle;
+
         private IEnumerator CloseUpShots(StateView3D world, Vector3 head, Vector3 facing, float distance, string name, uint update)
         {
             _closing = true;
             float start = _clipStill ? 0f : _closeTurn, lift = _clipStill ? .1f : _closeLift * .01f;
             // the two stills: from the start angle and from its opposite (from the front as before; else named by angle)
-            foreach (float turn in new[] { start, start + 180f })
+            foreach (float turn in _stopTracking == null ? new[] { start, start + 180f } : new[] { start, start + 180f, start + 270f })
             {
-                string side = start == 0f ? (turn == 0f ? "front" : "back") : $"t{turn % 360f:000}";
+                string side = start == 0f && _stopTracking == null ? (turn == 0f ? "front" : "back") : $"t{turn % 360f:000}";
                 Vector3 eye = CloseUpFrom(head, facing, distance, turn, lift);
+                _headAngle = turn;
                 world.CloseUp = (eye, head);
                 yield return null; yield return null;
                 yield return new WaitForEndOfFrame();
@@ -797,6 +821,7 @@ namespace FFXU.Runtime
                 {
                     float turn = start + (_clipStill ? 0f : _closeSweep * k / Math.Max(1, frames - 1));
                     Vector3 eye = CloseUpFrom(head, facing, distance, turn, lift);
+                    _headAngle = turn;
                     world.CloseUp = (eye, head);
                     if (k == 0 || k == frames - 1) LogShot($"{name} clip frame {k}", eye, head, facing, turn, lift);
                     yield return new WaitForEndOfFrame();
@@ -829,6 +854,8 @@ namespace FFXU.Runtime
                 csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}");
                 Debug.Log($"ffx pose: clip {dir}, {frames} frame(s) at update {update}");
             }
+            _stopTracking?.Invoke();
+            _stopTracking = null;
             world.CloseUp = null;
             _closing = false;
         }
