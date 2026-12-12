@@ -136,6 +136,13 @@ namespace FFXU.Runtime.Effects
             internal ClothFallback.State Fallback;
             /// <summary>Lane B194: game updates left in the blend from the C# cloth back to the game's.</summary>
             internal int Handoff;
+            /// <summary>
+            /// Lane B242: the last game texels written for the surface: where in the atlas, of which game update, and whether
+            /// they were blended from the C# cloth (then the next update reads the one before itself).
+            /// </summary>
+            internal int GameAt = int.MinValue;
+            internal uint GameUpdate;
+            internal bool Blended;
             // Lane B201: double-buffered evaluated high-detail texels for previous-update reuse (avoids re-evaluating
             // prev triangles on every update frame under Mono).
             internal bool CacheValid0, CacheValid1;
@@ -244,6 +251,7 @@ namespace FFXU.Runtime.Effects
                 item.Mode = 0;
                 item.Handoff = 0;
                 item.Fallback = null; // lane B194: a re-rented instance starts its C# cloth afresh
+                item.GameAt = int.MinValue; item.GameUpdate = 0; item.Blended = false; // lane B242: not the game's texels of any update
                 item.InvalidateCache();
                 if (item.Renderer == null) continue;
                 item.Renderer.GetPropertyBlock(block, item.Submesh);
@@ -285,6 +293,13 @@ namespace FFXU.Runtime.Effects
         private long _decoded = -1;
         private string _level;
         private bool _retry;
+        // lane B242: the built list (its places in the atlas, and of each actor what the list took), kept over plain updates
+        private readonly List<Entry> _entries = new();
+        private readonly List<ActorKey> _keys = new();
+        private int[] _indices = new int[64];
+        private readonly Dictionary<int, string> _scanned = new();
+        private bool _builtOwnCamera;
+        private int _shownCharacters, _shownUnmatched;
         private uint _lastTidus = uint.MaxValue;
         // lane B194: the surfaces the C# cloth drives this update, and where their slots are in the atlas
         private readonly List<FallbackSlot> _fallback = new();
@@ -392,23 +407,151 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Lane B242: the cloth list's own parts of the frame it was last built in (<see cref="ListFrame"/>), in ms: the
-        /// native read (<see cref="ListReadMs"/>: <c>ClothInto</c> and the frame's index), the swapped high-detail actors
-        /// (<see cref="ListSwapMs"/>), the matching and fallback decisions (<see cref="ListMatchMs"/>), the game's segments
-        /// decoded into the atlas texels (<see cref="ListDecodeMs"/>), the game's texels kept for a later cull and the
-        /// hand-off into them (<see cref="ListGameMs"/>), the property-block writes (<see cref="ListBlockMs"/>) and the
-        /// scan for unmatched segments (<see cref="ListUnmatchedMs"/>). <see cref="ListMs"/> is the whole list: what it
-        /// shows beyond its parts is its own bookkeeping. Stamped only while <see cref="MeasureList"/> is set (the
-        /// self-tests); off, a mark is one branch.
+        /// Lane B242: the cloth list's own parts of the frame it last worked in (<see cref="ListFrame"/>), in ms, whether it was
+        /// built again or a plain update refilled it: the native read (<see cref="ListReadMs"/>: <c>ClothInto</c> and the frame's
+        /// index), the swapped high-detail actors (<see cref="ListSwapMs"/>), the matching (<see cref="ListMatchMs"/>: a segment
+        /// found for each surface and its fallback decision; on a plain update the check that the game's frame still fits the
+        /// list), the game's segments decoded into the atlas texels (<see cref="ListDecodeMs"/>), the game's texels kept for a
+        /// later cull and the hand-off into them (<see cref="ListGameMs"/>), the property-block writes (<see cref="ListBlockMs"/>)
+        /// and the scan for unmatched segments (<see cref="ListUnmatchedMs"/>). <see cref="ListMs"/> is the whole pass. Stamped
+        /// only while <see cref="MeasureList"/> is set (the self-tests); off, a mark is one branch.
         /// </summary>
         internal static bool MeasureList;
-        /// <summary>Lane B242: the frame the cloth list was last built in (-1: none).</summary>
+        /// <summary>Lane B242: the frame the cloth list last worked in (-1: none).</summary>
         internal static int ListFrame = -1;
         internal static double ListMs, ListReadMs, ListSwapMs, ListMatchMs, ListDecodeMs, ListGameMs, ListBlockMs, ListUnmatchedMs;
         private static long Mark() => MeasureList ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         private static void Mark(ref double total, long from)
         {
             if (MeasureList) total += MsSince(from);
+        }
+        /// <summary>
+        /// Lane B242 (the checks): the frames so far in which the list was built again (<see cref="ListRebuilds"/>: the first
+        /// update and every change) and in which a plain update kept it (<see cref="ListRefreshes"/>), and the property blocks
+        /// the list wrote (<see cref="BlockWrites"/>): a plain update writes none.
+        /// </summary>
+        internal static int ListRebuilds, ListRefreshes, BlockWrites;
+        /// <summary>Lane B242: <c>--cloth-list=rebuild</c> builds the list again on every game update, as before the lane.</summary>
+        internal static readonly bool RebuildEveryUpdate = GameSettings.Arg("cloth-list") == "rebuild";
+
+        /// <summary>
+        /// Lane B242: what the cloth list asks the world about the actors. StateView3D in play (<see cref="WorldLens"/>); the
+        /// tests give a stand-in.
+        /// </summary>
+        internal interface IActorWorld
+        {
+            string MapLevel { get; }
+            ClassicLibrary.Instance ActorModel(ushort slot);
+            /// <summary>A replacement model (StandInHumanoid, a content pack): it drives its own cloth chains.</summary>
+            bool IsReplaced(ushort slot);
+            /// <summary>A body posed away from the game's place (a ragdoll, a reserve member staged for its portrait).</summary>
+            bool OwnsRoot(ushort slot);
+            bool IsModelSwapped(ushort slot);
+            string VisualModelName(ushort slot);
+        }
+
+        private sealed class WorldLens : IActorWorld
+        {
+            private StateView3D _world;
+            private static readonly WorldLens Instance = new();
+            internal static WorldLens Of(StateView3D world) { Instance._world = world; return Instance; }
+            public string MapLevel => _world.MapLevel;
+            public ClassicLibrary.Instance ActorModel(ushort slot) => _world.ActorModel(slot);
+            public bool IsReplaced(ushort slot) => _world.RigView(slot) is { IsReplacement: true };
+            public bool OwnsRoot(ushort slot) => _world.OverrideOf(slot) is { OwnsRoot: true };
+            public bool IsModelSwapped(ushort slot) => _world.IsModelSwapped(slot);
+            public string VisualModelName(ushort slot) => _world.VisualModelName(slot);
+        }
+
+        /// <summary>
+        /// Lane B242: what the list takes from the world and the game about one actor (<see cref="Read"/>). A new game update
+        /// keeps the list only while every actor has the key it had when the list was built.
+        /// </summary>
+        internal readonly struct ActorKey : IEquatable<ActorKey>
+        {
+            private readonly ushort _slot;
+            private readonly string _model, _visual;
+            private readonly ClassicLibrary.Instance _instance;
+            private readonly bool _shown, _drawn, _replaced, _away, _swapped, _forced;
+
+            private ActorKey(ushort slot, string model, string visual, ClassicLibrary.Instance instance, bool shown, bool drawn, bool replaced, bool away, bool swapped, bool forced)
+            {
+                _slot = slot; _model = model; _visual = visual; _instance = instance;
+                _shown = shown; _drawn = drawn; _replaced = replaced; _away = away; _swapped = swapped; _forced = forced;
+            }
+
+            /// <summary>
+            /// The key of one actor of the view: the three places the list can put it (disabled, not matched, swapped), taken
+            /// in the order <see cref="BuildList"/> takes them, and what only a matched actor's decisions read (drawn by the
+            /// game's camera, forced onto the C# cloth, and for a swapped model the name of the model it shows).
+            /// </summary>
+            internal static ActorKey Read(in GameStateView.ActorFrame f, ClassicLibrary.Instance model, IActorWorld world)
+            {
+                var a = f.Actor;
+                bool replaced = model != null && world.IsReplaced(a.Slot);
+                bool away = !replaced && model != null && model.Cloth.Count != 0 && (world.OwnsRoot(a.Slot) || !f.Shown);
+                bool matched = !replaced && !away && model != null && f.Shown;
+                bool swapped = matched && world.IsModelSwapped(a.Slot);
+                bool drawn = matched && a.Drawn;
+                bool forced = matched && ClothFallback.Forced.Count != 0 && ClothFallback.Forced.Contains(a.Model);
+                return new ActorKey(a.Slot, a.Model, swapped ? world.VisualModelName(a.Slot) : null, model, f.Shown, drawn, replaced, away, swapped, forced);
+            }
+
+            /// <summary>Lane B242 (tests): the key of an actor the list matches (its cloth surfaces are bound).</summary>
+            internal static ActorKey ForTest(ushort slot, string model, ClassicLibrary.Instance instance, bool shown, bool drawn, bool swapped = false, bool forced = false) =>
+                new ActorKey(slot, model, null, instance, shown, drawn, false, false, swapped, forced);
+
+            internal bool Replaced => _replaced;
+            internal bool Away => _away;
+            internal bool Swapped => _swapped;
+            internal bool Forced => _forced;
+            internal string Visual => _visual ?? string.Empty;
+
+            public bool Equals(ActorKey o) =>
+                _slot == o._slot && _shown == o._shown && _drawn == o._drawn && _replaced == o._replaced && _away == o._away
+                && _swapped == o._swapped && _forced == o._forced && _model == o._model && _visual == o._visual
+                && ReferenceEquals(_instance, o._instance);
+            public override bool Equals(object o) => o is ActorKey k && Equals(k);
+            public override int GetHashCode() => _slot;
+        }
+
+        /// <summary>Lane B242: where the texels of one place in a built cloth list (<see cref="Entry"/>) come from.</summary>
+        private enum Source : byte
+        {
+            /// <summary>The game's cloth of a classic surface: its segment in the game's frame.</summary>
+            Game,
+            /// <summary>A swapped high-detail surface through its transfer from the low-poly actor's cloth (lane B158).</summary>
+            Transfer,
+            /// <summary>A swapped model's hair clusters from the low-poly cloth around one bone (lane B158).</summary>
+            Group,
+            /// <summary>The C# cloth drives the surface (lane B194).</summary>
+            Fallback,
+            /// <summary>The surface draws skinned: no segment in the game's frame, and the C# cloth does not drive it.</summary>
+            Off,
+        }
+
+        /// <summary>
+        /// Lane B242: one place of a built cloth list: <see cref="At"/>..<see cref="At"/> + <see cref="Count"/> slots of the atlas
+        /// and what fills them (<see cref="Source"/>). A plain update walks the entries in order and refills them.
+        /// </summary>
+        private struct Entry
+        {
+            public Binding Item;
+            public Source Source;
+            /// <summary>The actor's place in the view's actor list when the list was built.</summary>
+            public int Actor;
+            public int At, Count;
+            public ClassicLibrary.Instance Model;
+            /// <summary>What <see cref="SetBase"/> gave the surface: set again only when something reset it.</summary>
+            public int Base, Mode;
+            public Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer Xfer;
+            public Looks.ModelDetail.ClothRetargetMap.DisplacementGroup Group;
+            /// <summary>Transfer: the segment's vertex count when the list was built.</summary>
+            public int Vertices;
+            /// <summary>Fallback or Off: the game's frame must still have no segment for the surface, else the list is built again.</summary>
+            public bool Check;
+            /// <summary>Fallback: the surface is forced onto the C# cloth while the game simulates it too (the checks).</summary>
+            public bool Forced;
         }
 
         internal bool Tick(FfxGame game, GameStateView view, StateView3D world, bool rebuild)
@@ -421,10 +564,30 @@ namespace FFXU.Runtime.Effects
             if (now == null || world.MapLevel != now.World.Level) return false;
             Shader.SetGlobalFloat(AlphaId, view.Cut ? 1 : view.Alpha);
             float clothDt = FallbackClock(view, now, world.MapLevel, out bool clothCut);
+            return TickList(game, view, WorldLens.Of(world), rebuild, clothDt, clothCut);
+        }
+
+        /// <summary>
+        /// Lane B242 (tests): the list's frame with the world, the game's frames of the view's current and previous update, and
+        /// the cloth clock's step given directly (the frames are what <see cref="Ensure"/> would read from the game).
+        /// </summary>
+        internal bool TickListForTest(GameStateView view, IActorWorld world, Frame cur, Frame prev, bool rebuild, float clothDt = 1f / 60f)
+        {
+            UploadMs = 0;
+            _frames[0] = cur ?? new Frame();
+            _frames[1] = prev ?? new Frame();
+            return TickList(null, view, world, rebuild, clothDt, false);
+        }
+
+        private bool TickList(FfxGame game, GameStateView view, IActorWorld world, bool rebuild, float clothDt, bool clothCut)
+        {
+            var now = view.Current;
+            if (now == null) return false;
             bool fresh = view.Decoded != _decoded;
             // lane B218: the C# cloth switched on or off since the list was built (the cost passes) rebuilds it too; a held
             // game (Free) brings no new update, and the list built while it was off would stay empty
-            if (ClothFallback.Enabled != _builtWithFallback) rebuild = true;
+            // lane B242: so does FFXU's own camera switching: it decides which undrawn characters run the C# cloth
+            if (ClothFallback.Enabled != _builtWithFallback || GameStateView.OwnCamera != _builtOwnCamera) rebuild = true;
             if (!fresh && !rebuild && !_retry)
             {
                 // lane B194: the C# cloth steps every drawn frame (the game's cloth only on updates, interpolated)
@@ -435,12 +598,195 @@ namespace FFXU.Runtime.Effects
                 }
                 return true;
             }
+            // lane B242: a plain new update keeps the list (same room, no cut, the actors as they were, the game's new frame
+            // fitting the list) and only refills the game's texels; anything else builds the list again
+            if (fresh && !rebuild && !_retry && !RebuildEveryUpdate && !view.Cut && _level == world.MapLevel && RefreshList(game, view, world, clothDt, clothCut))
+                return true;
+            BuildList(game, view, world, fresh, clothDt, clothCut);
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B242: a plain new update on the list built before it. The list is kept (every surface's place in the atlas, its
+        /// base and the C# cloth driving it) while the actors are the ones it was built for (<see cref="ActorKey"/>) and the
+        /// game's new frame still fits it: each surface the game's cloth drives finds its segment, of the same size, and none
+        /// the list draws skinned or from the C# cloth finds one (the game draws the character again: building again hands the
+        /// surface over). Then only the game's texels are read again. False: only frames were read (the list is built again).
+        /// </summary>
+        private bool RefreshList(FfxGame game, GameStateView view, IActorWorld world, float clothDt, bool clothCut)
+        {
+            var now = view.Current;
+            var actors = view.Actors();
+            ListReadMs = ListSwapMs = ListMatchMs = ListDecodeMs = ListGameMs = ListBlockMs = ListUnmatchedMs = 0;
+            long list = Mark();
+            if (actors.Count != _keys.Count) return false;
+            for (int i = 0; i < actors.Count; i++)
+                if (!_keys[i].Equals(ActorKey.Read(actors[i], world.ActorModel(actors[i].Actor.Slot), world))) return false;
+            uint priorUpdate = view.Previous?.Update ?? now.Update;
+            long read = Mark();
+            var cur = Ensure(game, now.Update, priorUpdate);
+            var prev = priorUpdate != now.Update ? Ensure(game, priorUpdate, now.Update) : null;
+            Mark(ref ListReadMs, read);
+            // the game's cloth frame is late: the list is built again, and tried again next frame
+            if (cur == null) return false;
+            long match = Mark();
+            Grow(ref _indices, _entries.Count);
+            var indices = _indices;
+            int n = _entries.Count, fallback = 0;
+            Renderer renderer = null;
+            Mesh mesh = null;
+            for (int i = 0; i < n; i++)
+            {
+                var e = _entries[i];
+                int ci = SegmentOf(cur, e, actors[e.Actor].Actor);
+                indices[i] = ci;
+                switch (e.Source)
+                {
+                    case Source.Game:
+                        if (ci < 0 || cur.Segments[ci].Count != e.Count) return false;
+                        break;
+                    case Source.Transfer:
+                        if (ci < 0 || cur.Segments[ci].Count != e.Vertices) return false;
+                        break;
+                    case Source.Group:
+                        if (ci < 0) return false;
+                        break;
+                    case Source.Fallback:
+                        if (fallback >= _fallback.Count || !ReferenceEquals(_fallback[fallback].Item, e.Item)) return false;
+                        fallback++;
+                        // the game draws the character again, or the renderer or its mesh went
+                        if (e.Check && ci >= 0 || e.Item.Renderer == null) return false;
+                        if (!ReferenceEquals(renderer, e.Item.Renderer)) { renderer = e.Item.Renderer; mesh = ClothFallback.MeshOf(renderer); }
+                        var st = e.Item.Fallback;
+                        if (st == null || st.Broken || !ReferenceEquals(st.Source, mesh)) return false;
+                        break;
+                    default:
+                        if (e.Check && ci >= 0) return false;
+                        break;
+                }
+            }
+            Mark(ref ListMatchMs, match);
+            // kept
+            _decoded = view.Decoded;
+            _update = now.Update;
+            _handoffs = 0;
+            Updates++;
+            _last = cur; _lastPrev = prev; _lastLate = false;
+            Grow(ref _matched, cur.Segments.Count);
+            bool measure = MeasureMotion;
+            int next = 0, segments = 0, vertices = 0, weighted = 0, moving = 0;
+            float most = 0;
+            bool tidus = false, interp = false;
+            int k = -1;
+            Api.Actor a = null, before = null;
+            Matrix4x4 inverse = Matrix4x4.identity, beforeInverse = Matrix4x4.identity;
+            fallback = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var e = _entries[i];
+                if (e.Actor != k)
+                {
+                    k = e.Actor;
+                    var f = actors[k];
+                    a = f.Actor; before = f.Previous;
+                    interp = before != null && prev != null && view.Interpolates(before, a);
+                    if (measure)
+                    {
+                        inverse = GameStateView.FieldTransform(a.World).Matrix.inverse;
+                        beforeInverse = before != null && interp ? GameStateView.FieldTransform(before.World).Matrix.inverse : inverse;
+                    }
+                }
+                switch (e.Source)
+                {
+                    case Source.Game:
+                    {
+                        int pi = interp ? prev.Find(a.Slot, e.Item.Instance, e.Item.Surface) : -1;
+                        long decode = Mark();
+                        weighted += WriteGame(e.Item, cur, prev, indices[i], pi, e.At, measure, a.Model, inverse, beforeInverse, ref moving, ref most, ref tidus);
+                        Mark(ref ListDecodeMs, decode);
+                        long drew = Mark();
+                        AfterGame(e.Item, e.At, e.Count);
+                        Mark(ref ListGameMs, drew);
+                        segments++; vertices += e.Count;
+                        break;
+                    }
+                    case Source.Transfer:
+                        weighted += WriteTransfer(e.Item, a.Slot, cur, prev, indices[i], interp, e.Xfer, e.At);
+                        AfterGame(e.Item, e.At, e.Count);
+                        segments++; vertices += e.Count;
+                        break;
+                    case Source.Group:
+                    {
+                        int at = e.At;
+                        UploadDisplacementGroup(a, e.Model, interp, cur, prev, e.Group, ref at, ref segments, ref vertices, ref weighted);
+                        break;
+                    }
+                    case Source.Fallback:
+                    {
+                        // a kept C# cloth surface starts the update as a new one would
+                        var kept = _fallback[fallback++];
+                        kept.Reentry = false;
+                        _fallback[fallback - 1] = kept;
+                        // the checks: the game's own cloth of a forced surface the game simulates too
+                        if (e.Forced && MeasureFallback && indices[i] >= 0)
+                        {
+                            int gp = interp ? SegmentOf(prev, e, a) : -1;
+                            Measure(cur, indices[i], gp >= 0 ? prev : null, gp, e.Xfer);
+                        }
+                        break;
+                    }
+                }
+                if (e.Count != 0) next = Math.Max(next, e.At + e.Count);
+                SetBase(e.Item, e.Base, e.Mode);
+            }
+            ListMs = 0;
+            Mark(ref ListMs, list);
+            ListFrame = MeasureList ? Time.frameCount : -1;
+            StepFallbacks(view, clothDt, clothCut, view.Cut ? 1f : view.Alpha);
+            int prevNext = _lastNext;
+            _lastNext = next;
+            UploadAfterStep(next, prevNext);
+            if (moving > 0) MovingUpdates++;
+            if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
+            Shown = (_shownCharacters, segments, vertices, weighted, moving, most, _shownUnmatched);
+            ListRefreshes++;
+            return true;
+        }
+
+        /// <summary>Lane B242: the segment of <paramref name="frame"/> an entry reads (-1: none): a classic surface's own, a swapped surface's low-poly counterpart, the first of a group's.</summary>
+        private static int SegmentOf(Frame frame, in Entry e, Api.Actor a)
+        {
+            var group = e.Group;
+            if (group != null)
+            {
+                var segments = group.Segments;
+                for (int si = 0; si < segments.Length; si++)
+                {
+                    int ci = frame.Find(a.Slot, -1, segments[si].LowSurface);
+                    if (ci >= 0) return ci;
+                }
+                return -1;
+            }
+            return frame.Find(a.Slot, e.Source == Source.Game ? e.Item.Instance : -1, e.Xfer != null ? e.Xfer.LowSurface : e.Item.Surface);
+        }
+
+        /// <summary>
+        /// Builds the cloth list: every surface's place in the atlas, what drives it and its property block, from the world's
+        /// actors and the game's frame of this update (the first update, and every change: <see cref="RefreshList"/> kept none).
+        /// Records what it took of each actor (<see cref="ActorKey"/>) and of the atlas (<see cref="Entry"/>).
+        /// </summary>
+        private void BuildList(FfxGame game, GameStateView view, IActorWorld world, bool fresh, float clothDt, bool clothCut)
+        {
+            var now = view.Current;
             long list = Mark();
             ListReadMs = ListSwapMs = ListMatchMs = ListDecodeMs = ListGameMs = ListBlockMs = ListUnmatchedMs = 0;
             _decoded = view.Decoded;
             _update = now.Update;
             _builtWithFallback = ClothFallback.Enabled;
+            _builtOwnCamera = GameStateView.OwnCamera;
             _fallback.Clear();
+            _entries.Clear();
+            _keys.Clear();
             _far.Clear();
             _handoffs = 0;
             if (_level != world.MapLevel)
@@ -459,94 +805,78 @@ namespace FFXU.Runtime.Effects
             _retry = cur == null;
             if (fresh) { Updates++; if (cur == null) Late++; }
             if (cur == null) { cur = prev; prev = null; }
-            _last = cur;
-            _lastPrev = prev;
-            _lastLate = _retry;
+            _last = cur; _lastPrev = prev; _lastLate = _retry;
             int next = 0, characters = 0, segments = 0, vertices = 0, weighted = 0, moving = 0, unmatched = 0;
             float most = 0;
-            bool tidus = false;
+            bool tidus = false, measure = MeasureMotion;
             if (cur != null)
             {
                 Grow(ref _matched, cur.Segments.Count);
                 Array.Clear(_matched, 0, cur.Segments.Count);
             }
-            foreach (var f in view.Actors())
+            // lane B242: the actors the unmatched scan covers (those whose surfaces were matched), once for the whole scan
+            _scanned.Clear();
+            var actors = view.Actors();
+            for (int k = 0; k < actors.Count; k++)
             {
+                var f = actors[k];
                 var a = f.Actor;
                 long part = Mark();
                 var model = world.ActorModel(a.Slot);
+                var key = ActorKey.Read(f, model, world);
+                _keys.Add(key);
                 // lane R5 / B85: a body posed away from the game's place (a ragdoll, or a reserve party member staged for
                 // its 0xa portrait) is drawn by its skin, not at the game's cloth points (which are in battle world space).
                 // lane B173: replacement models (StandInHumanoid / content packs) drive their own cloth chains through
                 // ClothChainDriver and never bind classic PS2 cloth vertex surfaces or pollute _unmatched.
-                if (model != null && (world.RigView(a.Slot) is { IsReplacement: true }
-                    || (model.Cloth.Count != 0 && (world.OverrideOf(a.Slot) is { OwnsRoot: true } || !f.Shown))))
+                if (key.Replaced || key.Away)
                 {
                     DisableActorCloth(model);
                     Mark(ref ListBlockMs, part);
                     continue;
                 }
                 if (model == null || !f.Shown) continue;
-                if (world.IsModelSwapped(a.Slot))
+                if (key.Swapped)
                 {
-                    if (TickSwappedActor(game, world, a, f.Previous, view, model, cur, prev, ref next, ref segments, ref vertices, ref weighted))
+                    if (TickSwappedActor(game, a, f.Previous, view, model, cur, prev, k, key, ref next, ref segments, ref vertices, ref weighted))
                         characters++;
                     Mark(ref ListSwapMs, part);
                     continue;
                 }
                 bool any = false;
                 if (model.Cloth.Count == 0 && cur == null) continue;
-                bool measure = MeasureMotion;
                 Matrix4x4 inverse = measure ? GameStateView.FieldTransform(a.World).Matrix.inverse : Matrix4x4.identity;
                 Matrix4x4 beforeInverse = measure && f.Previous != null ? GameStateView.FieldTransform(f.Previous.World).Matrix.inverse : inverse;
-                if (f.Previous == null || !view.Interpolates(f.Previous, a)) beforeInverse = inverse;
-                bool forced = ClothFallback.Forced.Count != 0 && ClothFallback.Forced.Contains(a.Model);
+                bool interp = f.Previous != null && view.Interpolates(f.Previous, a);
+                if (!interp) beforeInverse = inverse;
+                bool forced = key.Forced;
+                _scanned[a.Slot] = a.Model;
                 foreach (var item in model.Cloth)
                 {
                     var s = item.Surface;
+                    long bind = Mark();
                     int ci = forced ? -1 : cur?.Find(a.Slot, item.Instance, s) ?? -1;
                     // Capture and exporter use the same model and piece. When an instance was not
                     // preserved by the export, match those keys and the vertex count alone.
                     int offset = int.MinValue;
+                    Entry e = default;
+                    e.Item = item; e.Actor = k; e.Model = model; e.Base = int.MinValue;
                     if (ci >= 0)
                     {
-                        _matched[ci] = true;
-                        int pi = f.Previous != null && view.Interpolates(f.Previous, a) ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
                         var c = cur.Segments[ci];
-                        var p = pi >= 0 ? prev.Segments[pi] : c;
+                        int pi = interp ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
                         offset = next - s.First;
-                        Grow(ref _texels, 2 * (next + c.Count));
-                        Mark(ref ListMatchMs, part);
+                        Mark(ref ListMatchMs, bind);
                         long decode = Mark();
-                        cur.DecodeSegment(c, ref _segPosCur, ref _segWtCur);
-                        Vector3[] prevPos = _segPosCur;
-                        float[] prevWt = _segWtCur;
-                        if (pi >= 0)
-                        {
-                            prev.DecodeSegment(p, ref _segPosPrev, ref _segWtPrev);
-                            prevPos = _segPosPrev;
-                            prevWt = _segWtPrev;
-                        }
-                        var curPos = _segPosCur;
-                        var curWt = _segWtCur;
-                        for (int i = 0; i < c.Count; i++, next++)
-                        {
-                            Vector3 q = curPos[i], old = prevPos[i];
-                            float w = curWt[i], wb = prevWt[i];
-                            _texels[2 * next] = Texel(old, wb);
-                            _texels[2 * next + 1] = Texel(q, w);
-                            if (w <= 0 || !Finite(q)) continue;
-                            weighted++;
-                            if (!measure || pi < 0 || wb <= 0 || !Finite(old)) continue;
-                            float distance = Vector3.Distance(inverse.MultiplyPoint3x4(q), beforeInverse.MultiplyPoint3x4(old));
-                            most = Mathf.Max(most, distance);
-                            if (distance > .0001f) { moving++; tidus |= a.Model == "c001"; }
-                        }
-                        any = true; segments++; vertices += c.Count;
+                        weighted += WriteGame(item, cur, prev, ci, pi, next, measure, a.Model, inverse, beforeInverse, ref moving, ref most, ref tidus);
                         Mark(ref ListDecodeMs, decode);
                         long drew = Mark();
-                        AfterGame(item, offset + s.First, c.Count);
+                        AfterGame(item, next, c.Count);
                         Mark(ref ListGameMs, drew);
+                        e.Source = Source.Game; e.At = next; e.Count = c.Count; e.Base = offset;
+                        _entries.Add(e);
+                        any = true; segments++; vertices += c.Count;
+                        next += c.Count;
                     }
                     // lane B194: a character the game did not draw (hidden only for its camera) runs none of its cloth
                     // review B194 (2): only in FFXU's own cameras; in the game's camera an actor it does not draw (B159's
@@ -557,31 +887,41 @@ namespace FFXU.Runtime.Effects
                         // a forced surface the game still simulates is not an unmatched segment
                         if (forced && cur != null && cur.Find(a.Slot, item.Instance, s) is var gi && gi >= 0 && (_matched[gi] = true) && MeasureFallback)
                         {
-                            int gp = f.Previous != null && view.Interpolates(f.Previous, a) ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
+                            int gp = interp ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
                             Measure(cur, gi, gp >= 0 ? prev : null, gp, null);
                         }
-                        Mark(ref ListMatchMs, part);
+                        Mark(ref ListMatchMs, bind);
+                        e.Source = Source.Fallback; e.At = offset + s.First; e.Count = item.Fallback.Topo.Count; e.Base = offset; e.Check = !forced; e.Forced = forced;
+                        _entries.Add(e);
                     }
                     else
                     {
                         ClothFallback.Stop(item);
-                        Mark(ref ListMatchMs, part);
+                        Mark(ref ListMatchMs, bind);
+                        e.Source = Source.Off; e.Check = true;
+                        _entries.Add(e);
                     }
                     SetBase(item, offset, 0);
                 }
                 if (any) characters++;
-                if (cur == null) continue;
-                long scan = Mark();
+            }
+            // lane B242: the scan for the game's segments no surface took, once over the frame (it was an actor's scan over
+            // every segment, for every actor)
+            long scan = Mark();
+            if (cur != null)
                 for (int i = 0; i < cur.Segments.Count; i++)
                 {
+                    if (_matched[i]) continue;
                     var s = cur.Segments[i];
-                    if (s.Actor != a.Slot || _matched[i]) continue;
+                    if (!_scanned.TryGetValue(s.Actor, out string model)) continue;
                     unmatched++;
-                    if (_unmatched.Add((a.Model, s.Instance, s.Piece, s.Model, s.Count)))
-                        UnityEngine.Debug.LogWarning($"ffx cloth: {a.Model}#{a.Slot}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
+                    if (_unmatched.Add((model, s.Instance, s.Piece, s.Model, s.Count)))
+                        UnityEngine.Debug.LogWarning($"ffx cloth: {model}#{s.Actor}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
                 }
-                Mark(ref ListUnmatchedMs, scan);
-            }
+            Mark(ref ListUnmatchedMs, scan);
+            _shownCharacters = characters;
+            _shownUnmatched = unmatched;
+            ListRebuilds++;
             ListMs = 0;
             Mark(ref ListMs, list);
             ListFrame = MeasureList ? Time.frameCount : -1;
@@ -592,7 +932,123 @@ namespace FFXU.Runtime.Effects
             if (fresh && moving > 0) MovingUpdates++;
             if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
             Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
-            return true;
+        }
+
+        /// <summary>
+        /// The game's cloth of a classic surface (<paramref name="item"/>) into the atlas at <paramref name="at"/>: segment
+        /// <paramref name="ci"/> of <paramref name="cur"/> and, when the character is interpolated, <paramref name="pi"/> of
+        /// <paramref name="prev"/> (else the surface holds: both texels are this update's), in one pass over the game's bytes.
+        /// Lane B242: when the update before is the one whose points were written at this place last (not blended from the C#
+        /// cloth), its texel already is that update's own, and only this update's points are read. Lane B71: with
+        /// <paramref name="measure"/>, how far each point moved in its character's space. Returns the weighted points.
+        /// </summary>
+        private int WriteGame(
+            Binding item, Frame cur, Frame prev, int ci, int pi, int at, bool measure, string model,
+            Matrix4x4 inverse, Matrix4x4 beforeInverse, ref int moving, ref float most, ref bool tidus)
+        {
+            var c = cur.Segments[ci];
+            int n = c.Count;
+            bool kept = pi >= 0 && !measure && item.GameAt == at && item.GameUpdate == prev.Update && !item.Blended;
+            Grow(ref _texels, 2 * (at + n));
+            var texels = _texels;
+            bool flip = BitConverter.IsLittleEndian; // the game's space mirrors x
+            ReadOnlySpan<Vector3> q, oldq = default;
+            ReadOnlySpan<float> w, oldw = default;
+            if (flip)
+            {
+                q = MemoryMarshal.Cast<byte, Vector3>(cur.Bytes.AsSpan(c.PosAt, 12 * n));
+                w = MemoryMarshal.Cast<byte, float>(cur.Bytes.AsSpan(c.WeightAt, 4 * n));
+                if (pi >= 0 && !kept)
+                {
+                    var b = prev.Segments[pi];
+                    oldq = MemoryMarshal.Cast<byte, Vector3>(prev.Bytes.AsSpan(b.PosAt, 12 * n));
+                    oldw = MemoryMarshal.Cast<byte, float>(prev.Bytes.AsSpan(b.WeightAt, 4 * n));
+                }
+            }
+            else
+            {
+                cur.DecodeSegment(c, ref _segPosCur, ref _segWtCur);
+                q = _segPosCur.AsSpan(0, n);
+                w = _segWtCur.AsSpan(0, n);
+                if (pi >= 0 && !kept)
+                {
+                    prev.DecodeSegment(prev.Segments[pi], ref _segPosPrev, ref _segWtPrev);
+                    oldq = _segPosPrev.AsSpan(0, n);
+                    oldw = _segWtPrev.AsSpan(0, n);
+                }
+            }
+            int weighted = 0;
+            for (int i = 0; i < n; i++, at++)
+            {
+                var g = q[i];
+                var point = flip ? new Vector3(-g.x, g.y, g.z) : g;
+                float weight = w[i];
+                bool finite = Finite(point);
+                var texel = finite && Good(weight) ? new Vector4(point.x, point.y, point.z, weight) : Vector4.zero;
+                Vector4 before;
+                if (kept) before = texels[2 * at + 1];
+                else if (pi < 0) before = texel;
+                else
+                {
+                    var o = oldq[i];
+                    before = Texel(flip ? new Vector3(-o.x, o.y, o.z) : o, oldw[i]);
+                }
+                texels[2 * at] = before;
+                texels[2 * at + 1] = texel;
+                if (!finite || weight <= 0) continue;
+                weighted++;
+                if (!measure || pi < 0) continue;
+                var old = oldq[i];
+                old = flip ? new Vector3(-old.x, old.y, old.z) : old;
+                float wb = oldw[i];
+                if (wb <= 0 || !Finite(old)) continue;
+                float distance = Vector3.Distance(inverse.MultiplyPoint3x4(point), beforeInverse.MultiplyPoint3x4(old));
+                most = Mathf.Max(most, distance);
+                if (distance > .0001f) { moving++; tidus |= model == "c001"; }
+            }
+            _matched[ci] = true;
+            return weighted;
+        }
+
+        private static bool Good(float w) => !float.IsNaN(w) && !float.IsInfinity(w);
+
+        /// <summary>
+        /// A swapped high-detail surface's (<paramref name="item"/>) texels at <paramref name="at"/>: the low-poly segment
+        /// <paramref name="ci"/> of <paramref name="cur"/> through its transfer <paramref name="xfer"/> and, when the
+        /// character is interpolated (<paramref name="interp"/>), of <paramref name="prev"/>. Returns the weighted slots of the
+        /// current one. Lane B242: the rebuild and a plain update's refresh write the same texels through it.
+        /// </summary>
+        private int WriteTransfer(Binding item, int actorSlot, Frame cur, Frame prev, int ci, bool interp, Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer xfer, int at)
+        {
+            int pi = interp ? prev.Find(actorSlot, -1, xfer.LowSurface) : -1;
+            var c = cur.Segments[ci];
+            var p = pi >= 0 ? prev.Segments[pi] : c;
+            var binds = xfer.Binds;
+            int bindCount = binds.Length;
+            Grow(ref _texels, 2 * (at + bindCount));
+            uint keepForCur = pi >= 0 ? prev.Update : cur.Update;
+            Vector4[] curOut = EnsureSwappedTexels(item, actorSlot, cur.Update, keepForCur, cur, c, binds, out int curWeighted);
+            Vector4[] prevOut = pi >= 0 ? EnsureSwappedTexels(item, actorSlot, prev.Update, cur.Update, prev, p, binds, out _) : curOut;
+            var texels = _texels;
+            int dst = 2 * at;
+            for (int k = 0; k < bindCount; k++, dst += 2)
+            {
+                var ct = curOut[k];
+                if (ct.w < 0f)
+                {
+                    texels[dst] = Vector4.zero;
+                    texels[dst + 1] = Vector4.zero;
+                }
+                else
+                {
+                    var pt = prevOut[k];
+                    // Match legacy behavior: if prev evaluated non-finite (w == -1 sentinel), fall back to cur.
+                    texels[dst] = pt.w < 0f ? ct : pt;
+                    texels[dst + 1] = ct;
+                }
+            }
+            _matched[ci] = true;
+            return curWeighted;
         }
 
         private void Upload(int next, int prevNext)
@@ -703,7 +1159,10 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         private void AfterGame(Binding item, int at, int count)
         {
-            if (ClothFallback.GameDrew(item, _update, _texels, at, count, Time.frameCount, _roomGeneration)) _handoffs++;
+            item.GameAt = at;
+            item.GameUpdate = _update;
+            item.Blended = ClothFallback.GameDrew(item, _update, _texels, at, count, Time.frameCount, _roomGeneration);
+            if (item.Blended) _handoffs++;
         }
 
         /// <summary>For the checks: the game's cloth of the surface just given to the C# cloth.</summary>
@@ -1199,6 +1658,7 @@ namespace FFXU.Runtime.Effects
             item.Renderer.GetPropertyBlock(_block, item.Submesh);
             _block.SetVector(BaseId, offset != int.MinValue ? new Vector4(offset, 1, mode, 0) : Vector4.zero);
             item.Renderer.SetPropertyBlock(_block, item.Submesh);
+            BlockWrites++;
             Mark(ref ListBlockMs, block);
         }
 
@@ -1216,23 +1676,26 @@ namespace FFXU.Runtime.Effects
                 item.Renderer.GetPropertyBlock(_block, item.Submesh);
                 _block.SetVector(BaseId, Vector4.zero);
                 item.Renderer.SetPropertyBlock(_block, item.Submesh);
+                BlockWrites++;
                 Mark(ref ListBlockMs, block);
             }
         }
 
         /// <summary>
-        /// Lane B158: drives swapped high-detail <c>c10x</c> cloth and hair submeshes from the low-poly <c>c00x</c>
-        /// actor's live PS2 cloth simulation (barycentric surface transfer + bone-local displacement transfer).
+        /// Lane B158: drives swapped high-detail <c>c10x</c> cloth and hair submeshes from the low-poly <c>c00x</c> actor's
+        /// live PS2 cloth simulation (barycentric surface transfer + bone-local displacement transfer). Lane B242: records
+        /// each place it gives the atlas as an <see cref="Entry"/>; a plain update refills them (<see cref="RefreshList"/>).
         /// </summary>
         private bool TickSwappedActor(
             FfxGame game,
-            StateView3D world,
             Api.Actor a,
             Api.Actor prevActor,
             GameStateView view,
             ClassicLibrary.Instance model,
             Frame cur,
             Frame prev,
+            int actor,
+            in ActorKey key,
             ref int next,
             ref int segments,
             ref int vertices,
@@ -1242,8 +1705,9 @@ namespace FFXU.Runtime.Effects
             if (model.Cloth.Count == 0) return false;
             // lane B194: the game's cloth drives a high-detail surface through its c00x counterpart; a part with none
             // (cr has no transfer for it), and every part of a character the game did not draw, is driven by the C# cloth
-            bool forced = ClothFallback.Forced.Count != 0 && ClothFallback.Forced.Contains(a.Model);
+            bool forced = key.Forced;
             bool gameRuns = !forced && cur != null && cr != null;
+            string visual = key.Visual;
 
             bool interp = prevActor != null && prev != null && view.Interpolates(prevActor, a);
             bool any = false;
@@ -1251,18 +1715,27 @@ namespace FFXU.Runtime.Effects
 
             foreach (var item in model.Cloth)
             {
+                Entry e = default;
+                e.Item = item; e.Actor = actor; e.Model = model; e.Base = int.MinValue;
                 if (item.DisplacementGroup != null)
                 {
                     var group = item.DisplacementGroup;
                     if (!gameRuns)
                     {
+                        e.Source = Source.Off; e.Group = group;
+                        _entries.Add(e);
                         SetBase(item, int.MinValue, 0);
                         continue;
                     }
                     if (!_dispOffsets.TryGetValue(group, out int dispOffset))
                     {
+                        int first = next;
                         dispOffset = UploadDisplacementGroup(a, model, interp, cur, prev, group, ref next, ref segments, ref vertices, ref weighted);
                         _dispOffsets[group] = dispOffset;
+                        // the first surface of the group holds the group's place; the others share its base
+                        if (dispOffset >= 0) { e.Source = Source.Group; e.At = dispOffset; e.Count = next - first; e.Base = dispOffset; e.Mode = 1; }
+                        else { e.Source = Source.Off; e.Group = group; e.Check = true; }
+                        _entries.Add(e);
                     }
                     int offset = dispOffset >= 0 ? dispOffset : int.MinValue;
                     int mode = dispOffset >= 0 ? 1 : 0;
@@ -1280,55 +1753,22 @@ namespace FFXU.Runtime.Effects
                 int dirOffset = int.MinValue;
                 if (ci >= 0 && xfer != null)
                 {
-                    _matched[ci] = true;
-                    int pi = interp ? prev.Find(a.Slot, -1, xfer.LowSurface) : -1;
-                    var c = cur.Segments[ci];
-                    var p = pi >= 0 ? prev.Segments[pi] : c;
-                    var binds = xfer.Binds;
-                    int bindCount = binds.Length;
+                    int binds = xfer.Binds.Length;
                     dirOffset = next - item.Surface.First;
-                    Grow(ref _texels, 2 * (next + bindCount));
-                    uint keepForCur = pi >= 0 ? prev.Update : cur.Update;
-                    Vector4[] curOut = EnsureSwappedTexels(item, a.Slot, cur.Update, keepForCur, cur, c, binds, out int curWeighted);
-                    Vector4[] prevOut;
-                    if (pi >= 0)
-                    {
-                        prevOut = EnsureSwappedTexels(item, a.Slot, prev.Update, cur.Update, prev, p, binds, out _);
-                    }
-                    else
-                    {
-                        prevOut = curOut;
-                    }
-                    var texels = _texels;
-                    int dst = 2 * next;
-                    for (int k = 0; k < bindCount; k++, dst += 2)
-                    {
-                        var ct = curOut[k];
-                        if (ct.w < 0f)
-                        {
-                            texels[dst] = Vector4.zero;
-                            texels[dst + 1] = Vector4.zero;
-                        }
-                        else
-                        {
-                            var pt = prevOut[k];
-                            // Match legacy behavior: if prev evaluated non-finite (w == -1 sentinel), fall back to cur.
-                            texels[dst] = pt.w < 0f ? ct : pt;
-                            texels[dst + 1] = ct;
-                        }
-                    }
-                    next += bindCount;
-                    weighted += curWeighted;
+                    weighted += WriteTransfer(item, a.Slot, cur, prev, ci, interp, xfer, next);
+                    AfterGame(item, next, binds);
+                    e.Source = Source.Transfer; e.At = next; e.Count = binds; e.Base = dirOffset; e.Xfer = xfer; e.Vertices = cur.Segments[ci].Count;
+                    _entries.Add(e);
+                    next += binds;
                     any = true;
                     segments++;
-                    vertices += bindCount;
-                    AfterGame(item, dirOffset + item.Surface.First, bindCount);
+                    vertices += binds;
                 }
                 else if ((forced || !a.Drawn && GameStateView.OwnCamera || !transfers) && TryFallback(
                     item, model, a.Model, a.Slot, ref next, out dirOffset, game,
-                    transfers && xfer != null ? a.Model : (world.VisualModelName(a.Slot) ?? a.Model),
-                    transfers && xfer != null ? xfer.LowSurface.Model : item.Surface.Model,
-                    transfers && xfer != null ? xfer.LowSurface.Piece : item.Surface.Piece))
+                    transfers ? a.Model : (visual != "" ? visual : a.Model),
+                    transfers ? xfer.LowSurface.Model : item.Surface.Model,
+                    transfers ? xfer.LowSurface.Piece : item.Surface.Piece))
                 {
                     any = true;
                     if (forced && MeasureFallback && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0)
@@ -1336,9 +1776,16 @@ namespace FFXU.Runtime.Effects
                         int gp = interp ? prev.Find(a.Slot, -1, xfer.LowSurface) : -1;
                         Measure(cur, gi, gp >= 0 ? prev : null, gp, xfer);
                     }
+                    e.Source = Source.Fallback; e.At = dirOffset + item.Surface.First; e.Count = item.Fallback.Topo.Count; e.Base = dirOffset;
+                    e.Xfer = transfers ? xfer : null; e.Check = !forced && transfers; e.Forced = forced;
+                    _entries.Add(e);
                 }
                 else
+                {
                     ClothFallback.Stop(item);
+                    e.Source = Source.Off; e.Xfer = transfers ? xfer : null; e.Check = transfers;
+                    _entries.Add(e);
+                }
 
                 SetBase(item, dirOffset, 0);
             }
@@ -1953,6 +2400,6 @@ namespace FFXU.Runtime.Effects
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
         private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
-        public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); ClothFallbackJob.Dispose(); if (_texture) Free(_texture); }
+        public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); _entries.Clear(); _keys.Clear(); ClothFallbackJob.Dispose(); if (_texture) Free(_texture); }
     }
 }

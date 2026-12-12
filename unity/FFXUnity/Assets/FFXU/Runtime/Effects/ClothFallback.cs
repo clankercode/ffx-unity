@@ -893,6 +893,13 @@ namespace FFXU.Runtime.Effects
             return byStrand.TryGetValue((ps2Model, strand), out var p) ? p : ClothParams.Default;
         }
 
+        /// <summary>The mesh a cloth surface's renderer shows (lane B242: the cloth list asks it of a surface the C# cloth keeps driving).</summary>
+        internal static Mesh? MeshOf(Renderer renderer)
+        {
+            var smr = renderer as SkinnedMeshRenderer;
+            return smr != null ? smr.sharedMesh : renderer.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+        }
+
         /// <summary>
         /// The state that drives <paramref name="item"/> this frame, built or rebuilt when the renderer's mesh changed;
         /// null when the surface cannot be driven (no readable mesh, or no free slot).
@@ -908,7 +915,7 @@ namespace FFXU.Runtime.Effects
             var renderer = item.Renderer;
             if (renderer == null) return null;
             var smr = renderer as SkinnedMeshRenderer;
-            Mesh? mesh = smr != null ? smr.sharedMesh : renderer.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+            Mesh? mesh = MeshOf(renderer);
             var st = item.Fallback ??= new State();
             if (mesh == null) return null;
             if (ReferenceEquals(st.Source, mesh) && st.Topo != null && !st.Broken)
