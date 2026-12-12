@@ -6,7 +6,7 @@ FXDR reuses one ordered mesh and its staging buffers; CLTH reuses two capture fr
 
 Use the Linux player with `FFX_NO_STEAM=1`, an isolated display and `--documents` under `.scratch/`; see [the reference runner](../../../../../../docs/reference-oracle.md). `--selftest-effects --devsave=7` checks the owned save-sphere draw and moving, matched cloth. `--selftest-effects-battle --devsave=7 --shot=.scratch/battle-fx.png --shots=3` requests formation (3,0,0) and captures drawn effects during the fight. Use the usual `--shot ... --hold-shot --hold-update=...` for field pictures (use `--shot=PATH` syntax).
 
-## C# cloth (lanes B194, B208, B241, `ClothFallback.cs` / `ClothFallbackJob.cs`)
+## C# cloth (lanes B194, B208, B241, B242; `ClothFallback.cs` / `ClothFallbackJob.cs`)
 
 When a cloth surface has no segment in the game's CLTH frame, the C# cloth drives it. That happens to a character
 the game hid for its own camera (own camera modes draw it; `Ch_UpdateClothHideFlag` then skips its cloth), and to
@@ -58,6 +58,27 @@ A surface that began again (a cut, a first frame, a warp, a non-finite step) is 
 speed from it. Two surfaces of one renderer share a bone frame only over one skeleton, the same bones and bind poses
 (`ClothFallback.SameSkeleton`). `--cloth-job=run|abab` steps on the main thread instead (a check of what the
 workers save).
+
+The cloth list (B242, `ClothView.TickList` / `RefreshList` / `BuildList`) binds each drawn surface to what drives
+it: the game's cloth (a segment of the CLTH frame, with its place in the atlas), a transferred or swapped segment, a
+displacement group, the C# cloth, or nothing. It was built again on every game update, the game's frame read and
+decoded twice each time (0.67 ms a list frame in the hall). It is kept now. An entry (`ClothView.Entry`) keeps its
+source, place, base and the C# cloth driving it, and the actors it was built for are kept as `ActorKey`s (slot,
+model instance, drawn and shown, replaced, away, swapped, forced, visual model). On a plain new update
+(`RefreshList`) the actors' keys and the room are compared, every entry finds its segment in the new frame, only
+the game's texels are read again (its points once; the frame before from the texel they replace when that is the
+update written last) and no property block is written (`SetBase` writes one only when a base or mode changed). The
+list is built again when the effects runtime asks (`ClothView.Tick`'s `rebuild`, from `ClothView.NeedsRebuild`: a posed or
+pending model count, an actor attachment or pool swap, the look or model detail, or FFXU's own camera changed), the
+C# cloth switched on or off, the game's frame is late or a retry, the view cut or the room changed, an actor came,
+went or changed, or the new frame does not fit the list (a segment gone or of another size; the game drawing a
+character again that the list draws skinned or from the C# cloth: building again hands the surface over). The scan
+for the game's unmatched segments is one pass over them. The rule is held by `ClothListTests` (EditMode).
+`--cloth-list=rebuild` builds on every update as before (A/B runs). The B208 and cutscene self-tests print the
+split: `ClothView` stamps the list (native read, swapped, match, decode, game, blocks, unmatched; `MeasureList`
+gates them, so off they cost clock reads) and counts lists built again and kept. Cost in the Great Hall at x1
+(B242): the list is 0.19-0.21 ms a frame under the Game and Third person cameras, built again in 1-2 % of the
+frames that work on it.
 
 ## Recreated effects (the replacement seam)
 
