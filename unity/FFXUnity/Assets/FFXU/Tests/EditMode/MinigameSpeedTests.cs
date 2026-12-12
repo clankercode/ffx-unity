@@ -1,5 +1,10 @@
+using System;
+using System.IO;
+using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -104,7 +109,98 @@ namespace FFXU.Tests
             Assert.AreEqual("a challenge loop", MinigameSpeed.ReasonName(7));
             Assert.AreEqual("a patrol", MinigameSpeed.ReasonName(8));
             Assert.AreEqual("the conveyor", MinigameSpeed.ReasonName(9));
+            Assert.AreEqual("the lightning dodge", MinigameSpeed.ReasonName(10));
             Assert.AreEqual("none", MinigameSpeed.ReasonName(0));
+        }
+
+        // Lane B248 (thunder-plains): the owner, 2026-12-11: the lightning dodge dropped the speed to x1; it is a setting
+        // now, off by default. The rule itself is native/ffx-unity-core/src/minigame.rs (reason 10 by the event's name).
+        [Test]
+        public void TheLightningDodgeKeepsThePlayersSpeedUnlessItsSettingIsOn()
+        {
+            Assert.AreEqual(0, MinigameSpeed.Effective(10, false), "off: the dodge's reason is no hold");
+            Assert.AreEqual(10, MinigameSpeed.Effective(10, true), "on: the dodge holds like the other mini-games");
+            for (int r = 0; r <= 12; r++)
+            {
+                if (r == 10) continue;
+                Assert.AreEqual(r, MinigameSpeed.Effective(r, false), "reason " + r + " is the game's own marker");
+                Assert.AreEqual(r, MinigameSpeed.Effective(r, true), "reason " + r + " is the game's own marker");
+            }
+
+            var off = new Fake { Speed = 2 };
+            for (int i = 0; i < 300; i++) Assert.AreEqual(MinigameSpeed.Action.None, off.Frame(MinigameSpeed.Effective(10, false)));
+            Assert.AreEqual(2, off.Speed, "the dodge never dropped the player's x2");
+            Assert.IsFalse(off.Rule.Held);
+
+            var on = new Fake { Speed = 2 };
+            Assert.AreEqual(MinigameSpeed.Action.Drop, on.Frame(MinigameSpeed.Effective(10, true)));
+            Assert.AreEqual(1, on.Speed);
+            Assert.AreEqual(10, on.Rule.Reason);
+            on.Quiet(MinigameSpeed.ReleaseSeconds + 0.2);
+            Assert.AreEqual(2, on.Speed, "on: the speed comes back as after any mini-game");
+
+            // the Jecht Shot is not the dodge: its raw-pad loop still holds with the setting off
+            var shot = new Fake { Speed = 2 };
+            Assert.AreEqual(MinigameSpeed.Action.Drop, shot.Frame(MinigameSpeed.Effective(1, false)));
+            Assert.AreEqual(1, shot.Speed);
+        }
+
+        [Test]
+        public void LightningDodgeSettingDefaultsOffPersistsAndTakesTheCommandLine()
+        {
+            var defaults = new UserSettings();
+            Assert.IsFalse(defaults.LightningDodgeAtOne, "the dodge keeps the player's speed by default");
+            Assert.IsTrue(defaults.WithOverrides(n => n == "lightning-dodge-1x" ? "on" : null, _ => false).LightningDodgeAtOne,
+                "--lightning-dodge-1x=on");
+            var saved = new UserSettings { LightningDodgeAtOne = true };
+            Assert.IsFalse(saved.WithOverrides(n => n == "lightning-dodge-1x" ? "off" : null, _ => false).LightningDodgeAtOne,
+                "--lightning-dodge-1x=off overrides the saved setting");
+            Assert.IsTrue(saved.WithOverrides(n => n == "lightning-dodge-1x" ? "bogus" : null, _ => false).LightningDodgeAtOne,
+                "an unknown value keeps the saved setting");
+            Assert.IsTrue(saved.WithOverrides(n => n == "lightning-dodge-1x" ? "1" : null, _ => false).LightningDodgeAtOne);
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-lightning-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                saved.Save(dir);
+                Assert.IsTrue(UserSettings.Load(dir).LightningDodgeAtOne, "the choice persists through Save/Load");
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void GamePageHasALightningDodgeRowThatToggles()
+        {
+            bool savedBefore = UserSettings.Current.LightningDodgeAtOne;
+            GameObject host = null;
+            try
+            {
+                UserSettings.Current.LightningDodgeAtOne = false;
+                host = new GameObject("Lightning dodge options test");
+                var ui = host.AddComponent<Ui>();
+                var view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GamePage);
+
+                Assert.IsTrue(options.TryRowTextForTest(OptionsPanel.GamePage, "Lightning dodge", out string initial),
+                    "Settings › Game has the Lightning dodge row");
+                StringAssert.Contains("Player's speed", initial);
+                Assert.IsTrue(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Lightning dodge", 1));
+                Assert.IsTrue(UserSettings.Current.LightningDodgeAtOne, "stepping switches the setting on");
+                Assert.IsTrue(options.TryRowTextForTest(OptionsPanel.GamePage, "Lightning dodge", out string on));
+                StringAssert.Contains("x1", on);
+                Assert.IsTrue(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Lightning dodge", 1));
+                Assert.IsFalse(UserSettings.Current.LightningDodgeAtOne, "stepping again switches it back off");
+            }
+            finally
+            {
+                UserSettings.Current.LightningDodgeAtOne = savedBefore;
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
         }
     }
 }

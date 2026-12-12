@@ -449,6 +449,23 @@ differs by more than 0.02 or a vertex moves more than half a pixel. The same A/B
 opening (`--intro-pyrefly-bench=FILE --intro-jobs-ab`: pauses one second after the start frame, keeps
 `opening-ab-managed.png` and `-jobs.png` next to FILE).
 
+**Farplane probe (lane B249).** `--farplane-probe=DIR` (dev builds) waits for the room of a `--loadpack` save with
+the player's control, or with `--farplane-event=ik/ikai0101:1000` holds a cutscene at that frame of that event (the
+game's camera), traces `--farplane-trace=S` (12) and pauses. `--farplane-cam=fx,fy,fz,ax,ay,az[,fov]` holds a free
+camera there; `--farplane-walk=x,z` first walks the leader to that place with the game's stick, in the camera's frame
+(an Anywhere save loaded with `--loadpack` starts at the room's entrance). `DIR/flies.tsv` has one row per tracked
+fly per game update (place, speed, width, light, the nearest drawn actor and its distance, screen position),
+`DIR/groups.tsv` the capture's pyrefly draws per key (head quads, trail quads, how far apart the heads are),
+`DIR/actors.txt` the actors, the camera and each drawn actor's renderers (on, visible, viewport box, materials with
+their blend, `_ActorAlpha` and `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on
+`DIR/cards.png` the same frame with the game's own cards.
+
+**Faded characters (lane B249).** A character the game fades (ActorFader) blends its front surface only: before the
+transparent pass its opaque parts draw their depth into a private texture (ActorFadeDepth; four faded characters at
+once, the others fade as before the lane) and its fade clones drop the fragments behind it. `--no-fade-depth` draws
+them as before the lane. `--no-far-fly-fade` draws a far field pyrefly as before the lane (its glow held at
+13 px with all its light).
+
 **PyreSmoke's build (lane B202).** Every PyreSmoke user (deaths, the opening, field pyreflies) builds its mesh with
 Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws with the managed reference build
 instead (before/after costs from one player), and `--pyre-smoke-verify` builds every frame both ways and logs
@@ -769,6 +786,11 @@ and in six times. Now each such hold pauses the sound only once it has lasted 0.
 old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
 pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
 (`startPauses`, `startUnderruns` on each battle line), and fails on any.
+`--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
+end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
+texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
+with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
+saved). All in `DIR/census.csv`; costly, for diagnosis only.
 
 ## Master and Background volume
 
@@ -1229,6 +1251,8 @@ Mods are documented in `docs/modding.md`. The run flags:
 - Automated runs (any self-test, benchmark, shot or `--devsave` run, so the sweep too) have mods off unless they pass
   `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
 - `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
+- `--mods-alloc-log` (review B248) logs, every 600 frames with a mod window shown, the bytes the mods' own frame work
+  allocated (`ffx mods: alloc 600 frames with N window(s) shown: T B total, M B max a frame`).
 
 `--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-battle-stay=S] [--mods-cost=S]` checks the samples and
 FFXU's own Lua mod on the game. SAMPLES is a folder holding `hello-ffxu`, `battle-log` and `widgets` (the repo's
@@ -1397,8 +1421,8 @@ own table never slowed a match by itself. The rest of this section is the rule f
 While a timed mini-game runs, the game's speed drops to x1 with a toast ("Game speed ×1 for the mini-game") and comes
 back 2 s after it ends, unless the player changed it meanwhile; the setting is never written (`PauseView.TickMinigame`,
 `MinigameSpeed`). The native observer (`native/ffx-unity-core/src/minigame.rs`, `ffxu_minigame_state`) reads the
-reason from the game's own markers, read-only, in this order: 1 a field worker in a raw-pad loop (the Jecht Shot, the
-Thunder Plains), 2 an Overdrive window, 3 a map the game's speed booster leaves alone (blitzball pool 62 and 355, the
+reason from the game's own markers, read-only, in this order: 1 a field worker in a raw-pad loop (the Jecht Shot
+`swin0000`/`swin0200`), 2 an Overdrive window, 3 a map the game's speed booster leaves alone (blitzball pool 62 and 355, the
 chase of Sin 385, Home's escape), 4 battle magic the booster leaves alone, 5 a game clock (a worker in a loop that sets
 a window's digits with `MsgSetValue` and then waits: the Calm Lands trainer and race, Remiem, the butterfly and cactuar
 hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_clock_loop`), 6 a blitzball match or
@@ -1417,6 +1441,16 @@ director's first `WorkerTriggerSetActive(junction, 1)` to its entry's end, excep
 waits with the player in control and the park after the last stop). Stepping on (hold a direction 20 frames) and the
 cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_bevelle_conveyor_is_a_conveyor_ride`
 (bvyt1100 w15 only). `FFXU_MINIGAME_PROFILE=b177` drops only the conveyor's marker (the "before" of its cost).
+10 the lightning dodge (lane B248, the owner, 2026-12-11: the Thunder Plains' dodge dropped the speed to x1): the same
+raw-pad loop while the running event is `ka/kami0000` (the south plains) or `ka/kami0300` (the north; `g_EventName`,
+like the blitzball events). It is the one mini-game with a setting of its own: Settings › Game, "Lightning dodge:
+Player's speed / Speed x1" (`--lightning-dodge-1x=on|off`), off by default, so the dodge keeps the player's speed;
+on, it holds at x1 and comes back like the others (`MinigameSpeed.Effective`; census
+`minigame::tests::the_lightning_dodge_is_its_own_reason_only_in_the_plains`). The timed scenes that share the x1 rule
+and keep it: the Jecht Shot, every Overdrive window, the booster's maps (the chase of Sin, Home's escape), timed battle
+magic, the game clocks (chocobo trainer and race, Remiem, the butterfly and cactuar hunts), the challenge loops
+(Gagazet's ring throw, the icicles inside Sin), the Macalania escape guards and the Bevelle conveyor. Blitzball stays at
+the player's speed (B190).
 
 - `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
   [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]

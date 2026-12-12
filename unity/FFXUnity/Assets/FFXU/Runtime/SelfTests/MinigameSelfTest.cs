@@ -144,7 +144,8 @@ namespace FFXU.Runtime.SelfTests
                 if (host.Error.Length != 0) { Finish(false, $"host error: {host.Error}"); yield break; }
                 if (host.View.Current is not { } s) continue;
                 uint state = game.MinigameState();
-                int reason = (int)(state & 0xff);
+                // lane B248: the dodge's own setting decides whether its reason (10) is a hold
+                int reason = MinigameSpeed.Effective((int)(state & 0xff), MinigameSpeed.LightningAtOne);
                 double speed = game.Speed;
                 if (reason > maxReason) maxReason = reason;
                 minSpeed = Math.Min(minSpeed, speed);

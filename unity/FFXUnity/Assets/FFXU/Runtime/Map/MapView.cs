@@ -35,6 +35,8 @@ namespace FFXU.Runtime.RoomMap
         public static bool Active => Instance != null && (Instance._state.Active || Instance._holding);
         /// <summary>The minimap's container: 22 units from the top-right corner until a safe area takes it in.</summary>
         public static VisualElement? Corner => Instance?._corner;
+        /// <summary>The place's name under the minimap (lane B248: a mod window under the minimap goes under it too).</summary>
+        public static VisualElement? Caption => Instance?._caption;
 
         private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
         private const int MaxLabels = 24;

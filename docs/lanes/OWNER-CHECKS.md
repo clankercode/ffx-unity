@@ -1766,6 +1766,38 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        three put the name above the line, in both looks.
      - The first open of a menu with ▲/▶/✓ (Settings, Formation, a shop) right after loading has no hitch.
      Result:
+230. **Thunder Plains colour bars** (B248 thunder-plains, 76d10cf34). Your Q-72 save, 21:9, Remastered: fight a
+     few battles, then watch the first second after each return to the field, and walk past the mist at the cave
+     mouth. There should be no green or purple bars.
+     Result:
+231. **Thunder Plains lightning** (B248). Your kami00 save 2356 at ×2 or ×4:
+     - When a bolt falls and the dodge prompt shows, the game speed stays as it was. With Settings › Game ›
+       "Lightning dodge at 1×" on, it drops to ×1 instead.
+     - Under the minimap's place name, a "Lightning dodges" window shows: dodged, in a row, best run and bolts so
+       far. The numbers go up after a dodge.
+     Result:
+232. **Battle and message fixes** (B248).
+     - Auron's Guard lists only Auron. The original game does the same: its kernel record marks Guard as
+       self-only, as it does Defend, Sentinel and Shield. Nothing to change unless you want it changed.
+     - HP labels: with a tall or far monster (save 51, or your own case) at 16:9 and 21:9, the label stays inside
+       the picture, and an off-screen monster gets a pin at the edge.
+     - The Thunder Plains Agency counter (kami01, save 0019), both looks: one page at a time, with a blinking down
+       mark while more follows and no mark on the last page.
+     Result:
+233. **The Farplane** (B249 farplane-look, dd52ad0e9). Your report saves from 2026-12-10:
+     - 2328 (ikai06, Remastered): no pyrefly darts about inside Chappu or the other ghosts, only faint glints; the
+       ghosts read as one translucent surface with no face, arms or legs showing through. Classic is unchanged.
+     - 2330 (ikai06, Third camera looking out): far pyreflies are small dim points with tails and colour; near ones
+       look as before.
+     - 2338 (ikai01, the Jyscal scene), both looks: Jyscal is there, translucent, with the white Farplane glow.
+     Result:
+
+234. **Hair gaps** (B251 hair-gaps, 3ebea6f05). Your reports from 2026-12-13, Remastered, high-detail models on:
+     - `0140_kami01_2` (Thunder Plains Agency): look at Rikku from behind. Both braids end in their red feather
+       tassels, which swing with the tips (they were blunt stubs).
+     - `0139_kami01`: orbit close around Kimahri. His beard is closed under the chin and the ponytail tuft stays on
+       the end of the stick. These two were fixed by B247 (build 144); your reports came from build 143.
+     Result:
 
 ## Done
 
