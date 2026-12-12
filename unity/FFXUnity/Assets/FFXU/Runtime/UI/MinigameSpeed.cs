@@ -9,6 +9,9 @@ namespace FFXU.Runtime.UI
     /// window, the PC speed booster's own maps and magic). While one runs a speed above ×1 drops to ×1; when it has been
     /// over for <see cref="ReleaseSeconds"/> the player's speed comes back, unless they chose another speed meanwhile. Only
     /// the game's running speed changes: the saved setting (<see cref="UserSettings.Speed"/>) is never written.
+    /// <para>Lane B248: the Thunder Plains' lightning dodge (reason 10) is a setting of its own, "Lightning dodge: Player's
+    /// speed" by default (<see cref="UserSettings.LightningDodgeAtOne"/>, off): only with it on does the dodge hold the speed
+    /// at ×1 like the other mini-games (<see cref="Effective"/>).</para>
     /// </summary>
     internal sealed class MinigameSpeed
     {
@@ -25,8 +28,24 @@ namespace FFXU.Runtime.UI
         internal bool Held => _held;
         /// <summary>The speed to give back (the player's, when the hold began).</summary>
         internal double Saved => _saved;
-        /// <summary>The reason the hold began (<c>ffxu_minigame_state</c>'s low byte).</summary>
+        /// <summary>The reason the hold began (<c>ffxu_minigame_state</c>'s low byte, after <see cref="Effective"/>).</summary>
         internal int Reason { get; private set; }
+
+        private static readonly string? LightningArgument = GameSettings.Arg("lightning-dodge-1x");
+
+        /// <summary>For tests: forces the dodge's setting (null: the command line, or Settings › Game).</summary>
+        internal static bool? LightningForced;
+
+        /// <summary>Whether the lightning dodge runs at ×1: Settings › Game, "Lightning dodge" (<c>--lightning-dodge-1x=on|off</c>
+        /// for a run). Read every frame, so the row takes effect at once.</summary>
+        internal static bool LightningAtOne =>
+            LightningForced ?? (LightningArgument != null ? UserSettings.Switch(LightningArgument, false) : UserSettings.Current.LightningDodgeAtOne);
+
+        /// <summary>
+        /// The reason the rule acts on: the lightning dodge's (10) is none while its setting is off, so the dodge keeps the
+        /// player's speed; every other reason is the game's own marker.
+        /// </summary>
+        internal static int Effective(int reason, bool lightningAtOne) => reason == 10 && !lightningAtOne ? 0 : reason;
 
         /// <summary>
         /// One frame: <paramref name="reason"/> is the newest update's (0: none), <paramref name="speed"/> the game's speed
@@ -77,6 +96,7 @@ namespace FFXU.Runtime.UI
             7 => "a challenge loop",
             8 => "a patrol",
             9 => "the conveyor",
+            10 => "the lightning dodge",
             _ => "none",
         };
     }

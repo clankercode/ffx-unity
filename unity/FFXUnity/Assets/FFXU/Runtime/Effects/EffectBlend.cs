@@ -116,6 +116,20 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
+        /// Lane B248 review: vertices <paramref name="first"/>.. (<paramref name="count"/> of them) of the capture just
+        /// kept were held back (<see cref="GrowthHold"/>: slots the game had not written yet), so the next capture never
+        /// blends from them: they start at their own place and colour. Without this the next capture, the same size,
+        /// matched and blended its new slots in from the stale colours for one more frame of bars.
+        /// </summary>
+        internal void Withhold(int first, int count)
+        {
+            if (!_hasKept || first < 0 || count <= 0) return;
+            int end = Math.Min(first + count, Math.Min(_keptFlags.Length, _keptPositions.Length));
+            var never = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue); // not EffectDrawView.ValidPoint
+            for (int i = first; i < end; i++) { _keptFlags[i] = 0; _keptPositions[i] = never; }
+        }
+
+        /// <summary>
         /// Matches the draws of <paramref name="now"/> to those of <paramref name="before"/>: the n-th draw of a key to
         /// the n-th of the same key, when both have the same vertex count and texture (a key of 0 never matches). Writes
         /// each draw's match's first vertex (-1: none) and returns how many matched.

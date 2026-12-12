@@ -340,6 +340,53 @@ public sealed class FxCaptureCostTests
     }
 
     [Test]
+    public void AVertexWithAnUnwrittenUvIsNotDrawn()
+    {
+        // lane B248 review: Thunder Plains' mist sheets grow by vertices whose colour and point look set but whose UV
+        // is memory never written (whole numbers in the hundreds); drawn, they were bars of colour across the screen
+        var sheet = new WireDraw
+        {
+            Key = 21,
+            Positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(5, 1, 0),
+                new Vector3(9, 0, 0), new Vector3(10, 0, 0), new Vector3(9, 1, 0),
+            },
+            Colours = new[]
+            {
+                Color.white, Color.white, Color.white,
+                new Color(0, 1, .125f, 1), new Color(.125f, 1, .25f, 1), new Color(.25f, 1, .375f, 1),
+                Color.white, Color.white, Color.white,
+            },
+            Uvs = new[]
+            {
+                new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1),
+                new Vector2(-584, 0), new Vector2(0, 1454), new Vector2(1364, -630),
+                // a scrolling sheet's UVs run past 1 (kami00's reach about 33): still drawn
+                new Vector2(32.5f, -12), new Vector2(33.5f, -12), new Vector2(32.5f, -11),
+            },
+            Indices = new ushort[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 }
+        };
+        var bytes = Wire(70, sheet);
+        var f = new EffectDrawView.Frame();
+        Assert.IsTrue(f.Decode(bytes, bytes.Length));
+        var fast = new int[16]; var old = new int[16];
+        int a = EffectDrawView.AppendPrimitives(f, f.Draws[0], fast, 0, f.VertexFlags());
+        int b = EffectDrawView.AppendPrimitives(f, f.Draws[0], old, 0);
+        Assert.AreEqual(6, a, "the unwritten triangle is dropped, the two others kept");
+        Assert.AreEqual(a, b, "both builders agree");
+        for (int i = 0; i < a; i++)
+        {
+            Assert.AreEqual(old[i], fast[i]);
+            Assert.That(fast[i] < 3 || fast[i] > 5, $"index {fast[i]} is an unwritten vertex");
+        }
+        Assert.IsFalse(EffectDrawView.UvSet(new Vector2(float.NaN, 0)));
+        Assert.IsFalse(EffectDrawView.UvSet(new Vector2(0, 64)));
+        Assert.IsTrue(EffectDrawView.UvSet(new Vector2(-63.9f, 63.9f)));
+    }
+
+    [Test]
     public void AllOutOfRangeCaptureMatchesOldPaths()
     {
         var bad = new WireDraw
@@ -532,5 +579,85 @@ public sealed class FxCaptureCostTests
             BenchProbe.On = false;
             BenchProbe.Reset();
         }
+    }
+
+    [Test]
+    public void ADrawsNewVerticesWaitOneUpdate()
+    {
+        // lane B248 review: kami00's mist sheets grow (16 -> 32, 736 -> 768 vertices) and the update they grow in can hold
+        // the new slots before the game wrote them (colours like (0, 1, 0.25, 1) that pass every vertex check): the
+        // bars of colour. A grown draw draws only what it had for that one update; then all of it.
+        var g = new GrowthHold();
+        g.Begin(100);
+        Assert.AreEqual(16, g.Visible(7, "mist", 16), "a new draw is drawn whole");
+        Assert.AreEqual(8, g.Visible(7, "mist", 8), "the second draw of a key is its own");
+        Assert.AreEqual(4, g.Visible(0, "x", 4));
+        g.End();
+
+        g.Begin(101);
+        Assert.AreEqual(16, g.Visible(7, "mist", 32), "grown: only the vertices it had");
+        Assert.AreEqual(8, g.Visible(7, "mist", 8), "the same size: whole");
+        Assert.AreEqual(9, g.Visible(0, "x", 9), "a key of 0 is never held");
+        Assert.AreEqual(1, g.Held);
+        g.End();
+
+        // the same capture built again (a look change) holds back the same draw
+        g.Begin(101);
+        Assert.AreEqual(16, g.Visible(7, "mist", 32), "a rebuild of the same capture holds the same");
+        g.End();
+
+        g.Begin(102);
+        Assert.AreEqual(32, g.Visible(7, "mist", 32), "one update later: whole");
+        Assert.AreEqual(4, g.Visible(7, "mist", 4), "shrunk: whole");
+        g.End();
+
+        g.Begin(103);
+        Assert.AreEqual(48, g.Visible(7, "other", 48), "another texture is another draw");
+        g.End();
+
+        // too far apart (a pause, a skip): not compared
+        g.Begin(110);
+        Assert.AreEqual(64, g.Visible(7, "other", 64));
+        g.End();
+
+        g.Reset();
+        g.Begin(111);
+        Assert.AreEqual(80, g.Visible(7, "other", 80), "after a reset: whole");
+        g.End();
+    }
+
+    [Test]
+    public void HeldVerticesAreNotBlendedFromByTheNextCapture()
+    {
+        // lane B248 review (census 8): the held update was kept whole by the blend, so the next capture (the same size,
+        // matched) blended its new slots in from the stale colours: one more frame of bars. Withheld vertices start at
+        // their own place and colour; the others still start from the capture before.
+        var first = Capture(40, 0, false);
+        var second = Capture(41, .3f, false);
+        var f = new EffectDrawView.Frame();
+        var blend = new EffectBlend();
+        Assert.IsTrue(f.Decode(first, first.Length));
+        blend.Begin(f, true);
+        var d0 = f.Draws[0];
+        int held = d0.First + 8;
+        blend.Withhold(held, 4);
+        Assert.IsTrue(f.Decode(second, second.Length));
+        blend.Begin(f, true);
+        Assert.IsTrue(blend.Blending);
+        blend.Starts(f);
+        var p = Array.Empty<Vector3>(); var c = Array.Empty<Vector4>();
+        blend.StartsReference(f, ref p, ref c);
+        Assert.IsTrue(Same(p, blend.StartPositions, f.VertexCount), "start positions: flags and reference agree");
+        Assert.IsTrue(Same(c, blend.StartColours, f.VertexCount), "start colours: flags and reference agree");
+        for (int k = held; k < held + 4; k++)
+        {
+            Assert.AreEqual(f.Positions[k], blend.StartPositions[k], $"withheld vertex {k} starts at its own place");
+            Assert.AreEqual((Vector4)f.Colours[k], blend.StartColours[k], $"withheld vertex {k} starts at its own colour");
+        }
+        int fromBefore = 0;
+        for (int k = d0.First; k < held; k++) if (blend.StartPositions[k] != f.Positions[k]) fromBefore++;
+        Assert.Greater(fromBefore, 0, "the vertices not held still blend from the capture before");
+        blend.Blend(f, 0);
+        for (int k = held; k < held + 4; k++) Assert.AreEqual(f.Colours[k], blend.Colours[k], "the CPU blend agrees");
     }
 }

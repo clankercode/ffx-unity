@@ -826,6 +826,7 @@ namespace FFXU.Runtime
                     var slots = new List<int>();
                     if (skin == primary) { slots.AddRange(head.HairSubmeshes); primaryPlan = plans.Count; }
                     var acquired = new HashSet<int>();
+                    var loose = new List<int>();
                     long select = HairPrepCost.Mark();
                     foreach (var item in model.Cloth)
                     {
@@ -835,10 +836,16 @@ namespace FFXU.Runtime
                             if (model.HairSubmeshesByRenderer == null || !model.HairSubmeshesByRenderer.TryGetValue(skin, out var hair)
                                 || Array.IndexOf(hair, item.Submesh) < 0) continue;
                         }
-                        else if (!HairSurface.IsHeadSheet(data, item.Submesh, head.HeadUnityBone, origin, head.Profile.HeadColliderRadius, hairPoints)) continue;
+                        else if (!HairSurface.IsHeadSheet(data, item.Submesh, head.HeadUnityBone, origin, head.Profile.HeadColliderRadius, hairPoints))
+                        {
+                            loose.Add(item.Submesh);
+                            continue;
+                        }
                         acquired.Add(item.Submesh);
                         slots.Add(item.Submesh);
                     }
+                    // Lane B251: a free card hung from a taken sheet (Rikku's braid feathers) joins the surface.
+                    HairSurface.AddHungSheets(data, loose, acquired, slots, HairSurface.HungReach * head.Profile.HeadColliderRadius);
                     HairPrepCost.Add(HairPrepCost.Select, select);
                     if (slots.Count == 0) continue;
                     plans.Add(new HairSurface.Part(data, slots.ToArray(), acquired));

@@ -1336,7 +1336,20 @@ namespace FFXU.Tests
                     int sEnd = smoke.SmokeIndices;
                     int lEnd = sEnd + smoke.LightIndices;
                     for (int i = 0; i < sEnd; i++) Assert.That(a[idx[i]].w, Is.EqualTo(0f), $"submesh 0 idx[{i}] is smoke");
-                    for (int i = sEnd; i < lEnd; i++) Assert.That(a[idx[i]].w, Is.EqualTo(1f), $"submesh 1 idx[{i}] is light");
+                    // lane B249: a burst's light quads carry kind 1; the placed fly's own quad carries 1.25, the kind that
+                    // switches its glow's low-pass on. The fly is known by its seed, wherever the builder puts its quad.
+                    float placedSeed = PyreFlight.Rand(77u, 0, 9);
+                    var placedQuad = new HashSet<int>(); int burstIndices = 0;
+                    for (int i = sEnd; i < lEnd; i++)
+                    {
+                        bool placed = b[idx[i]].y == placedSeed;
+                        if (placed) placedQuad.Add(idx[i]); else burstIndices++;
+                        // review (B249): the literal kinds, not PlacedKind (a test against the rule's own value can't fail)
+                        Assert.That(a[idx[i]].w, Is.EqualTo(placed && PyreSmoke.FarFlyFade ? 1.25f : 1f),
+                            $"submesh 1 idx[{i}]: {(placed ? "the placed fly's" : "a burst's")} light quad");
+                    }
+                    Assert.That(placedQuad.Count, Is.EqualTo(4), "the placed fly drew one light quad (known by its seed): the one with kind 1.25");
+                    Assert.That(burstIndices, Is.GreaterThan(0), "the burst drew light quads, all kind 1");
                     for (int i = lEnd; i < idx.Count; i++) Assert.That(a[idx[i]].w, Is.EqualTo(2f), $"submesh 2 idx[{i}] is flash");
 
                     if (useJobs) { jobsCounts = new[] { smoke.SmokeIndices, smoke.LightIndices, smoke.FlashIndices }; jobsIdx = idx; }

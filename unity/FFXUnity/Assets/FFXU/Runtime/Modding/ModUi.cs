@@ -6,7 +6,8 @@ using MoonSharp.Interpreter;
 namespace FFXU.Modding
 {
     /// <summary>Where a window sits: a corner, an edge's middle or the centre of its area.</summary>
-    public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight }
+    /// <summary><see cref="UnderMinimap"/> (API 9): at FFXU's minimap's left edge, under its bottom edge, each frame.</summary>
+    public enum ModAnchor { TopLeft, Top, TopRight, Left, Center, Right, BottomLeft, Bottom, BottomRight, UnderMinimap }
 
     /// <summary>The kinds of element a window lays out, top to bottom.</summary>
     public enum ModItemKind { Text, Row, Bar, Image, Button, List, Space }
