@@ -49,6 +49,33 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ContactOnAnotherSheetLimitsBendingNearTheSeamButNotAtTheTip()
+        {
+            var ordinary = Card(false);
+            var cloth = Card(true);
+            ordinary.Data.Vertices[0] += .05f * Vector3.up;
+            var info = new PartyHairMeshInfo(PartyHairProfile.Yuna, 0, Matrix4x4.identity, Vector3.zero,
+                Array.Empty<Vector3>(), Array.Empty<Vector3>(), new[] { 0 }, 3);
+            var rebuilt = HairSurface.Build(new[] { ordinary, cloth }, info);
+            Assert.That(rebuilt[0].Uvs[4]![0].x, Is.InRange(.0001f, .03f));
+            Assert.AreEqual(1f, rebuilt[0].Uvs[4]![2].x);
+        }
+
+        [Test]
+        public void ForwardFringeNeedsAHeadFixedContactNotJustAFreeCornerOverACard()
+        {
+            var data = Card(true).Data;
+            for (int i = 0; i < 3; i++) data.Vertices[i].z = -.7f;
+            var points = new HashSet<Vector3Int> { Vector3Int.RoundToInt(data.Vertices[1] * 1000f) };
+            bool Selected() => HairSurface.IsHeadSheet(data, 0, 0, Vector3.zero, 1, points);
+            Assert.IsFalse(Selected());
+            points.Add(Vector3Int.RoundToInt(data.Vertices[0] * 1000f));
+            Assert.IsTrue(Selected());
+            data.BoneWeights[0].boneIndex0 = 1;
+            Assert.IsFalse(Selected());
+        }
+
+        [Test]
         public void WholeSheetNeedsAHeadAnchorFreeRowsAndAHeadSizedEnvelope()
         {
             var data = Card(true).Data;
