@@ -446,6 +446,63 @@ fn headless_real_clock_and_besaid_devsave() {
         }
     });
     assert_eq!(&sphere_pack[0xfa..0xfc], &packed[0xfa..0xfc]);
+    // Lane B254 (sphere-load): a save sphere's script calls the game's
+    // BackupEventJump (native 0x016f) with the sphere's own entrance before
+    // the save menu opens; the game's writer keeps it, so the save loads at
+    // the sphere. Do here what that native does with an entrance other than
+    // the one used to enter (Besaid entered by 2), pack, and check the file
+    // keeps it. The live script VM runs 0x016f as Rust (ffx-script's
+    // `native_016f`), which never enters the table at 0x0085c430: it writes
+    // +0xb8/+0xba and calls TkBackupEventJump (0x0088e800) itself, so do the
+    // same rather than call 0x0085c430.
+    let entered = u16::from_le_bytes([packed[0xf8], packed[0xf9]]);
+    let sphere_entrance: u16 = if entered == 0 { 1 } else { 0 };
+    let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept_in = kept.clone();
+    assert!(unsafe { &mut *g }.enqueue_boundary_job(move |exec| {
+        use ffx_bridge::Mem as _;
+        let record = exec.call_cdecl(0x0088_c830, &[]).map_err(|e| e.to_string())?;
+        let mut before = vec![0u8; 0x18];
+        exec.mem().read_bytes(record + 0xb8, &mut before);
+        *kept_in.lock().unwrap() = before;
+        let map = exec.mem().read::<u16>(record);
+        let mut mem = exec.mem();
+        mem.write(record + 0xb8, sphere_entrance);
+        mem.write(record + 0xba, map);
+        exec.call_cdecl(0x0088_e800, &[record]).map_err(|e| e.to_string())?;
+        Ok("sphere BackupEventJump".into())
+    }));
+    wait_for(g, || text(g, ffxu_request_results).contains("sphere BackupEventJump"));
+    assert_eq!(unsafe { ffxu_request_save_pack(g) }, 1);
+    wait_for(g, || {
+        match unsafe {
+            ffxu_take_save_pack(
+                g,
+                sphere_pack.as_mut_ptr(),
+                sphere_pack.len() as u32,
+                sphere_metadata.as_mut_ptr(),
+                sphere_metadata.len() as u32,
+            )
+        } {
+            0 => false,
+            1 => true,
+            other => panic!("sphere save did not pack: {other}"),
+        }
+    });
+    assert_eq!(&sphere_pack[0xfa..0xfc], &packed[0xfa..0xfc]);
+    assert_eq!(
+        u16::from_le_bytes([sphere_pack[0xf8], sphere_pack[0xf9]]),
+        sphere_entrance,
+        "a sphere save must load at the sphere's entrance, not the one used to enter"
+    );
+    let before = kept.lock().unwrap().clone();
+    assert!(unsafe { &mut *g }.enqueue_boundary_job(move |exec| {
+        use ffx_bridge::Mem as _;
+        let record = exec.call_cdecl(0x0088_c830, &[]).map_err(|e| e.to_string())?;
+        exec.mem().write_bytes(record + 0xb8, &before);
+        Ok("sphere return point restored".into())
+    }));
+    wait_for(g, || text(g, ffxu_request_results).contains("sphere return point restored"));
     assert_eq!(unsafe { ffxu_close_save_screen(g) }, 1);
     wait_for(g, || unsafe { ffxu_save_screen(g) } == 0);
     // Lane R1: the effect hooks are in, and a walk on the beach gives footsteps.
