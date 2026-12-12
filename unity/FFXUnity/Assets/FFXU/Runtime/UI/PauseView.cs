@@ -255,16 +255,19 @@ namespace FFXU.Runtime.UI
         /// builds the blur's pipeline state. Spread over frames; <see cref="ReadOpenInput"/> waits for it.
         /// Call once the gameplay panel exists (Ui builds at scene load or deferred after the setup flow).
         /// </summary>
+        /// <summary>
+        /// Printable ASCII and the menus' symbols, added to the text font's atlas at warm-up. A glyph first drawn later
+        /// grows the dynamic atlas on that frame: the Triangle table's "—" cost its first open +45 ms and +7.4 MB
+        /// (review of B250). ▸ (the rows' cursor) is not in Lato and comes from a fallback.
+        /// </summary>
+        internal const string WarmGlyphs =
+            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×▸…·↑↓←→○%—";
+
         internal void WarmUp(FontAsset font)
         {
             if (_warm || _warmStep >= 0) return;
             _warmStep = 0;
-            if (font != null)
-            {
-                // Printable ASCII and the menu's symbols; ▸ (the rows' cursor) is not in Lato and comes from a fallback.
-                string glyphs = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×▸…·↑↓←→○%";
-                font.TryAddCharacters(glyphs, out _);
-            }
+            if (font != null) font.TryAddCharacters(WarmGlyphs, out _);
             _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
             // Nearly transparent, not 0: an opacity-0 tree is skipped by the renderer, so its meshes and shaders would
             // first be built on the first real open.
