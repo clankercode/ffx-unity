@@ -756,6 +756,11 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
 Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
 - **Hair gaps** (kami01 0139 Kimahri's beard, 0140 his ponytail, 0140_2 Rikku's braid tassels) → **lane B251
   `hair-gaps`** (Opus; brief `docs/lanes/briefs/B251-hair-gaps.md`). Shares hair files with B246.
+  **B251 landed 3ebea6f05** (owner check 234; Opus-medium review: land, no fixes). Rikku's 4 braid feathers had no
+  pins of their own and were left out of the high-detail hair surface, so each braid ended in a stub; a pin-free card
+  touching a taken hair sheet is now taken with it (`HairSurface.AddHungSheets`; census: only c107, 4 cards). Kimahri's
+  beard and ponytail gaps were already fixed by B247 (build 144). Follow-up: B246 must apply B251's edit to both of
+  its selection loops (`HairSource.cs` and `ApplyHairSurfaces`); the steps are in `.scratch/landed/hair-gaps/REVIEW.md`.
 - **Menu models** (kami04 0142 Rikku's arms and Tidus's sword in the party picker, kami00_a 0147 aeon previews small
   and unposed, plus a "Camera…" debug label over the battle) → **lane B252 `menu-models`** (Opus).
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →

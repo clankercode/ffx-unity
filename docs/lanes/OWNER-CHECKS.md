@@ -1792,6 +1792,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - 2338 (ikai01, the Jyscal scene), both looks: Jyscal is there, translucent, with the white Farplane glow.
      Result:
 
+234. **Hair gaps** (B251 hair-gaps, 3ebea6f05). Your reports from 2026-12-13, Remastered, high-detail models on:
+     - `0140_kami01_2` (Thunder Plains Agency): look at Rikku from behind. Both braids end in their red feather
+       tassels, which swing with the tips (they were blunt stubs).
+     - `0139_kami01`: orbit close around Kimahri. His beard is closed under the chin and the ponytail tuft stays on
+       the end of the stick. These two were fixed by B247 (build 144); your reports came from build 143.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
