@@ -118,6 +118,7 @@ namespace FFXU.Runtime
             if (ctrl != null && ctrl.HasNav && ctrl.Nav!.NearestOpenPoint(goal, 60f, out Vector3 open, out int tri))
                 started = ctrl.StartWalkToWorldPoint(open, tri);
             Log($"walk to {_walk.x:F1},{_walk.y:F1}: click-to-move started {started}");
+            bool paused = false;
             while (true)
             {
                 yield return null;
@@ -125,9 +126,24 @@ namespace FFXU.Runtime
                 Vector3 p = Leader(host);
                 float dx = _walk.x - p.x, dz = _walk.y - p.z, dist = Mathf.Sqrt(dx * dx + dz * dz);
                 var here = host.View.Current;
-                if (here == null || here.World.Level != level || !here.World.PlayerControl) { end = "the game took the control"; break; }
+                if (here == null || here.World.Level != level) { end = "the room changed"; break; }
+                if (now - began > 300) { end = "given up"; break; }
+                // review (B249): the room's entry scene takes the control for minutes; wait it out, then walk again
+                if (!here.World.PlayerControl || Leader(host) == Vector3.zero)
+                {
+                    GameInput.SyntheticStick = Vector2.zero;
+                    if (!paused) Log($"walk: the game took the control at event frame {here.World.EventFrame}; waiting");
+                    paused = true;
+                    continue;
+                }
+                if (paused)
+                {
+                    paused = false;
+                    Log($"walk: control back at event frame {here.World.EventFrame}");
+                    started = ctrl != null && ctrl.HasNav && ctrl.Nav!.NearestOpenPoint(goal, 60f, out Vector3 open2, out int tri2)
+                        && ctrl.StartWalkToWorldPoint(open2, tri2);
+                }
                 if (dist < 1.5f) { end = "arrived"; break; }
-                if (now - began > 120) { end = "given up"; break; }
                 if (now >= _walkLogAt)
                 {
                     _walkLogAt = now + 10;
