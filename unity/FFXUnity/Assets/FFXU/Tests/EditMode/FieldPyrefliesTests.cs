@@ -517,8 +517,8 @@ public sealed class FieldPyrefliesTests
                 new Color(0.6f, 0.55f, 0.4f, 0.6f), appendToLastDraw: true);
         var fly = new Vector3(-90f, 18f, 40f);
         IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly, 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
-        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly + new Vector3(0.1f, 0.05f, 0f), 0.4f, new Color(0.6f, 0.55f, 0.4f, 0.6f), appendToLastDraw: true);
-        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly + new Vector3(-0.1f, 0f, 0.05f), 2.5f, new Color(0.4f, 0.4f, 0.3f, 0.2f), appendToLastDraw: true);
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly + new Vector3(0.02f, 0.01f, 0f), 0.4f, new Color(0.6f, 0.55f, 0.4f, 0.6f), appendToLastDraw: true);
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly + new Vector3(-0.02f, 0f, 0.01f), 2.5f, new Color(0.4f, 0.4f, 0.3f, 0.2f), appendToLastDraw: true);
         var tracker = new PyreflyCardTracker(capacity: 8, maxObserved: 8, evictWhenFull: false,
             id => id == "ikai06-fp10" ? 0 : -1, (_, _) => PyreflyCardTracker.DrawKind.Head, 0x249u, allowUnkeyed: false);
         tracker.Ingest(frame, i => ids[i], 10u, cut: false);
@@ -526,8 +526,10 @@ public sealed class FieldPyrefliesTests
         Assert.That(tracker.ScatteredGroups, Is.EqualTo(1));
         Assert.That(tracker.DrawTracked(0), Is.False, "the glints' draw stays the game's");
         Assert.That(tracker.DrawTracked(1), Is.True, "the real fly's draw is hidden behind its tracked fly");
-        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(1.2f, 0f, 0f), 0.6f), Is.False, "within two widths: one fly");
-        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(3.2f, 0f, 0f), 0.6f), Is.True, "past two of the 0.75 floor");
-        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(1.4f, 0f, 0f), 0.1f), Is.False, "tiny sparkles count at the floor's width");
+        // ikai06 measured: real flies spread at most 0.0102 of their widest head, glint groups at least 0.1
+        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(0.08f, 0f, 0f), 8f), Is.False, "a fly's heads share a centre");
+        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(0.8f, 0f, 0f), 8f), Is.True, "glints a tenth of the glow apart");
+        // the widest head decides: a zero-width glint in the group (seen at ikai06 every other update) changes nothing
+        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(3f, 2f, 0f), 8f), Is.True, "glints over the body");
     }
 }
