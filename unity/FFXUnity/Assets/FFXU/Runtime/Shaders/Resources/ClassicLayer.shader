@@ -15,6 +15,8 @@ Shader "FFXU/Classic/Layer"
         _Emissiveness("Emissiveness", Vector) = (0,0,0,0)
         _FogEffect("Fog", Float) = 1
         _AlphaThreshold("Cut", Float) = 0
+        [HideInInspector] _LayerCut("The layer's own AlphaThreshold (review B249)", Float) = 0
+        [HideInInspector] _TexCut("Texture alpha cut of the preTransparent pass (review B249)", Float) = 0
         _Scroll("Scroll", Vector) = (0,0,0,0)
         _UvMorphSet("Morph set", Float) = 1
         _Morph("Weight", Float) = 0
