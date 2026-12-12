@@ -126,6 +126,9 @@ namespace FFXU.Runtime.Effects
 
             public int Take(int n)
             {
+                // review B243: nothing to hold (a surface without edges) takes no entry, so every entry's place is its own, as
+                // Give's search needs: a second entry at a place would let it give back the other's range
+                if (n <= 0) return 0;
                 int start = 0, i = 0;
                 while (i < _at.Count && _at[i] - start < n) start = _at[i] + _size[i++];
                 if (start + n > Capacity) Capacity = Math.Max(256, Mathf.NextPowerOfTwo(start + n));
@@ -426,6 +429,8 @@ namespace FFXU.Runtime.Effects
             var radii = st.CapsuleRadius;
             int caps = 0;
             for (int c = 0; c < radii.Length; c++) if (radii[c] > 0f) caps++;
+            // review B243: rebuilt for another topology while it still held memory (the pack's Fits): the old ranges go back first
+            if (st.Mem != null) Release(st);
             if (InFlight) { _pending.Complete(); InFlight = false; }
             if (!_spare.TryPop(out var mem)) mem = new Memory();
             mem.Owner = st;
@@ -433,7 +438,7 @@ namespace FFXU.Runtime.Effects
             mem.EdgeCount = t.EdgeA.Length;
             mem.CapCount = caps;
             mem.Slot = Slots.Take(mem.Count);
-            mem.Edge = Edges.Take(mem.EdgeCount);
+            mem.Edge = mem.EdgeCount > 0 ? Edges.Take(mem.EdgeCount) : 0;
             mem.Cap = caps > 0 ? Capsules.Take(caps) : 0;
             FitArenas();
             int slot = mem.Slot, edge = mem.Edge;
@@ -514,7 +519,10 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < _live.Count; i++)
             {
                 var mem = _live[i];
-                if (mem.Owner != null) mem.Owner.Mem = null;
+                // review B243: one released since the step was scheduled (Release: it waits to be given back) is not taken twice,
+                // or its block would be in the spare list twice and two surfaces would hold one range
+                if (mem.Owner == null) continue;
+                mem.Owner.Mem = null;
                 mem.Owner = null;
                 _retired.Add(mem);
             }
@@ -526,8 +534,9 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < _retired.Count; i++)
             {
                 var mem = _retired[i];
-                Slots.Give(mem.Slot);
-                Edges.Give(mem.Edge);
+                // what it took is given back, range for range (nothing of no length took an entry: review B243)
+                if (mem.Count > 0) Slots.Give(mem.Slot);
+                if (mem.EdgeCount > 0) Edges.Give(mem.Edge);
                 if (mem.CapCount > 0) Capsules.Give(mem.Cap);
                 _live.Remove(mem);
                 _spare.Push(mem);
