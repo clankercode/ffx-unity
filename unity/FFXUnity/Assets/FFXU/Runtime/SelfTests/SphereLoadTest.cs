@@ -155,7 +155,34 @@ namespace FFXU.Runtime
             page.Accept();
             yield return Loaded(host, ui, game, map, sphereEntrance, sphere, "the title");
             if (_done) yield break;
-            Finish(true, $"map {map}: a sphere save made after entering by {start} loads at the sphere's entrance {sphereEntrance}, from the Esc menu and from the title");
+
+            // ---- 5. quick saves (B254 review): they load where the party came in, never at a stale point ----
+            // Right after a title load the game skips the map entry's autosave and has cleared +0xb8, so the
+            // record reads entrance 0 of this map: a quick save here must still load at the entrance used.
+            yield return QuickSave(host, ui, game, map, game.State.Entrance, "right after the title load");
+            if (_done) yield break;
+            yield return Enter(host, ui, game, map, start, sphere, "before a quick save away from the sphere");
+            if (_done) yield break;
+            Vector3 door = Leader(host);
+            yield return QuickSave(host, ui, game, map, start, "away from the sphere after entering by another door");
+            if (_done) yield break;
+            yield return Enter(host, ui, game, map, sphereEntrance, sphere, "before the quick save's load");
+            if (_done) yield break;
+            _step = "Esc → Saves → the newest quick save";
+            ui.Pause.Open(host, game, false);
+            yield return Until(() => ui.Pause.Blocking, 5);
+            yield return Wait(0.6);
+            Keys(ui, down: true); Keys(ui, confirm: true);
+            yield return Until(() => ui.SavesPageOpen && page.Listed, 8);
+            if (_done) yield break;
+            yield return Until(() => page.SelectForTest(false, false, ""), 10);
+            if (_done) yield break;
+            page.Submit();
+            if (!page.Confirming) { Finish(false, "the quick save's load asked for no confirmation"); yield break; }
+            page.Accept();
+            yield return Loaded(host, ui, game, map, start, door, "the quick save");
+            if (_done) yield break;
+            Finish(true, $"map {map}: a sphere save made after entering by {start} loads at the sphere's entrance {sphereEntrance}, from the Esc menu and from the title; quick saves load at the entrance used");
         }
 
         /// <summary>Sends the party to <paramref name="entrance"/> of <paramref name="map"/> and logs how far that is from the sphere.</summary>
@@ -178,7 +205,27 @@ namespace FFXU.Runtime
             if (now != entrance) Finish(false, $"the jump to {map}/{entrance} arrived by entrance {now}");
         }
 
-        /// <summary>Waits for a load to finish and checks it put the leader back at the sphere.</summary>
+        /// <summary>Makes a quick save where the party stands and checks the file loads at map/<paramref name="entrance"/>.</summary>
+        private IEnumerator QuickSave(GameHost host, Ui ui, FfxGame game, int map, int entrance, string why)
+        {
+            _step = $"a quick save {why}";
+            yield return Settled(host, ui, 60);
+            if (_done) yield break;
+            yield return Until(() => game.SaveAvailability == 1, 10);
+            if (_done) yield break;
+            long before = ui.SaveLibrary.Read().Find(e => !e.Stock)?.sequence ?? 0;
+            ui.SaveHere(game);
+            yield return Until(() => !ui.SaveBusy && (ui.SaveLibrary.Read().Find(e => !e.Stock)?.sequence ?? 0) > before, 15);
+            if (_done) yield break;
+            var entry = ui.SaveLibrary.Read().Find(e => !e.Stock)!;
+            byte[] bytes = File.ReadAllBytes(entry.File);
+            int fileEntrance = bytes[0xf8] | bytes[0xf9] << 8, fileMap = bytes[0xfa] | bytes[0xfb] << 8;
+            Log($"quick save {entry.ShortName} {why} (entered by {game.State.Entrance}) loads at map {fileMap} entrance {fileEntrance}");
+            if (fileMap != map || fileEntrance != entrance)
+                Finish(false, $"the quick save {why} loads at map {fileMap} entrance {fileEntrance}, not {map}/{entrance}");
+        }
+
+        /// <summary>Waits for a load to finish and checks it put the leader back at the expected entrance and place.</summary>
         private IEnumerator Loaded(GameHost host, Ui ui, FfxGame game, int map, int sphereEntrance, Vector3 sphere, string from)
         {
             _step = $"the load from {from}";
@@ -189,12 +236,12 @@ namespace FFXU.Runtime
             var state = game.State;
             Vector3 at = Leader(host);
             float near = Vector3.Distance(at, sphere);
-            Log($"loaded from {from}: map {state.Map} entrance {state.Entrance}, the leader at {Fmt(at)}, {near:F1} from the sphere");
-            Shot($"sphere-load-{(from == "the title" ? "2-title" : "1-esc")}");
+            Log($"loaded from {from}: map {state.Map} entrance {state.Entrance}, the leader at {Fmt(at)}, {near:F1} from where it should stand");
+            Shot($"sphere-load-{(from == "the title" ? "2-title" : from == "the quick save" ? "3-quick" : "1-esc")}");
             if (state.Map != map || state.Entrance != sphereEntrance)
                 Finish(false, $"the load from {from} arrived at map {state.Map} entrance {state.Entrance}, not the sphere's {map}/{sphereEntrance}");
             else if (near > 6f)
-                Finish(false, $"the load from {from} put the leader {near:F1} from the sphere");
+                Finish(false, $"the load from {from} put the leader {near:F1} from where it should stand");
         }
 
         /// <summary>Walks to the talk target nearest the sphere's place and talks to it.</summary>

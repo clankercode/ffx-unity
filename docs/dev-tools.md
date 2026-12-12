@@ -686,10 +686,12 @@ check turns encounters off and enters by S, so the entrance used differs from th
 sphere and saves on the Classic tab. The file's return point (+0xf8/+0xfa) must be the sphere's map and entrance.
 It enters by S again and loads the save from Esc → Saves, then once more from the title's Load page. After each
 load the arrival must be the sphere's entrance, with the leader within 6 units of the sphere. Every distance is
-logged. Rooms used by B254: `--devsave=53 --start-entrance=2` (Thunder Plains North, sphere entrance 3),
+logged. Then it checks quick saves (B254 review): a quick save right after the title load must load at the entrance
+the party stands by, and one made after entering by S (away from the sphere) must load at S, not at the sphere; the
+file's +0xf8/+0xfa are checked before each load. Rooms used by B254: `--devsave=53 --start-entrance=2` (Thunder Plains North, sphere entrance 3),
 `--devsave=51 --start-entrance=0` (Thunder Plains South, sphere entrance 3),
 `--devsave=46 --start-entrance=0` (map 82, sphere entrance 7). Pictures: `sphere-load-0-devsave`,
-`sphere-load-1-esc`, `sphere-load-2-title`; 600 s limit.
+`sphere-load-1-esc`, `sphere-load-2-title`, `sphere-load-3-quick`; 600 s limit.
 
 ## Room animation check
 
