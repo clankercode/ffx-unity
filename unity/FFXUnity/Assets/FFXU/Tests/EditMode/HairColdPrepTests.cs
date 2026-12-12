@@ -306,6 +306,7 @@ namespace FFXU.Tests.EditMode
                 var b = second.Result!;
                 try
                 {
+                    Assert.AreEqual(1, asset.HairJobsAsked, "two requests for one variant ask for one job");
                     Assert.AreEqual(1, asset.HairJobsStarted, "two requests for one variant start one job");
                     Assert.IsNotNull(a.HairApplied, "the first instance has its hair");
                     Assert.AreEqual(a.HairApplied, b.HairApplied, "both draw the same variant");
@@ -321,6 +322,7 @@ namespace FFXU.Tests.EditMode
                         asset.PrewarmHair();
                         for (int i = 0; i < 5; i++) yield return null;
                         Assert.AreEqual(1, asset.HairJobsStarted, "a prepared variant is not prepared again");
+                        Assert.AreEqual(1, asset.HairJobsAsked, "nor asked for again");
                     }
                     finally { if (third.Result != null) Release(third.Result); }
                 }

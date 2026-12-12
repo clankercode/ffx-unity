@@ -44,6 +44,8 @@ namespace FFXU.Runtime
 
             /// <summary>Tests: how many hair jobs this model started.</summary>
             internal int HairJobsStarted { get; private set; }
+            /// <summary>Tests: how many jobs were asked for (two requests for one variant ask once).</summary>
+            internal int HairJobsAsked { get; private set; }
             /// <summary>Tests: the variants prepared and kept.</summary>
             internal int HairPreparedCount => _hairPrepared.Count;
             /// <summary>Tests: whether a job is running or waiting.</summary>
@@ -292,6 +294,7 @@ namespace FFXU.Runtime
                 {
                     // It waits its turn (<see cref="PollHair"/> begins it: the smoothed meshes it starts from are found there).
                     var job = new HairJob(variant, CaptureHairSource(instance, variant), _assetCancel.Token, instance.BackgroundHair);
+                    HairJobsAsked++;
                     while (_hairQueue.Count >= 2)
                     {
                         // At most two wait: a prewarm nobody asks for gives way first, else the oldest (its waiters ask again).
