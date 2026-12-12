@@ -431,8 +431,18 @@ namespace FFXU.Runtime.Effects
         /// the list wrote (<see cref="BlockWrites"/>): a plain update writes none.
         /// </summary>
         internal static int ListRebuilds, ListRefreshes, BlockWrites;
-        /// <summary>Lane B242: <c>--cloth-list=rebuild</c> builds the list again on every game update, as before the lane.</summary>
-        internal static readonly bool RebuildEveryUpdate = GameSettings.Arg("cloth-list") == "rebuild";
+        /// <summary>Lane B242: <c>--cloth-list=rebuild</c> builds the list again on every game update, as before the lane (the tests set it).</summary>
+        internal static bool RebuildEveryUpdate = GameSettings.Arg("cloth-list") == "rebuild";
+        /// <summary>Lane B242 (tests): the game's cloth frame of an update, in place of <see cref="Ensure"/>'s read (null: late).</summary>
+        internal static Func<uint, uint, Frame> FetchForTest;
+        /// <summary>Lane B242 (tests): an atlas texel of the last tick (<paramref name="cur"/> 0: the update before's, 1: this update's).</summary>
+        internal Vector4 TexelForTest(int slot, int cur) => _texels[2 * slot + cur];
+
+        private Frame Fetch(FfxGame game, uint update, uint keep)
+        {
+            var fetch = FetchForTest;
+            return fetch != null ? fetch(update, keep) : Ensure(game, update, keep);
+        }
 
         /// <summary>
         /// Lane B242: what the cloth list asks the world about the actors. StateView3D in play (<see cref="WorldLens"/>); the
@@ -568,14 +578,12 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>
-        /// Lane B242 (tests): the list's frame with the world, the game's frames of the view's current and previous update, and
-        /// the cloth clock's step given directly (the frames are what <see cref="Ensure"/> would read from the game).
+        /// Lane B242 (tests): the list's frame with the world and the cloth clock's step given directly; the game's frames
+        /// come from <see cref="FetchForTest"/>.
         /// </summary>
-        internal bool TickListForTest(GameStateView view, IActorWorld world, Frame cur, Frame prev, bool rebuild, float clothDt = 1f / 60f)
+        internal bool TickListForTest(GameStateView view, IActorWorld world, bool rebuild, float clothDt = 1f / 60f)
         {
             UploadMs = 0;
-            _frames[0] = cur ?? new Frame();
-            _frames[1] = prev ?? new Frame();
             return TickList(null, view, world, rebuild, clothDt, false);
         }
 
@@ -624,8 +632,8 @@ namespace FFXU.Runtime.Effects
                 if (!_keys[i].Equals(ActorKey.Read(actors[i], world.ActorModel(actors[i].Actor.Slot), world))) return false;
             uint priorUpdate = view.Previous?.Update ?? now.Update;
             long read = Mark();
-            var cur = Ensure(game, now.Update, priorUpdate);
-            var prev = priorUpdate != now.Update ? Ensure(game, priorUpdate, now.Update) : null;
+            var cur = Fetch(game, now.Update, priorUpdate);
+            var prev = priorUpdate != now.Update ? Fetch(game, priorUpdate, now.Update) : null;
             Mark(ref ListReadMs, read);
             // the game's cloth frame is late: the list is built again, and tried again next frame
             if (cur == null) return false;
@@ -799,8 +807,8 @@ namespace FFXU.Runtime.Effects
             }
             uint priorUpdate = !view.Cut ? view.Previous?.Update ?? now.Update : now.Update;
             long read = Mark();
-            var cur = Ensure(game, now.Update, priorUpdate);
-            var prev = priorUpdate != now.Update ? Ensure(game, priorUpdate, now.Update) : null;
+            var cur = Fetch(game, now.Update, priorUpdate);
+            var prev = priorUpdate != now.Update ? Fetch(game, priorUpdate, now.Update) : null;
             Mark(ref ListReadMs, read);
             _retry = cur == null;
             if (fresh) { Updates++; if (cur == null) Late++; }
