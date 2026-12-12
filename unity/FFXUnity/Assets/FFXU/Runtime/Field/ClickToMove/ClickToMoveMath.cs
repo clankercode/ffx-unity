@@ -53,15 +53,84 @@ namespace FFXU.Runtime.Field.ClickToMove
         public const float CornerRadius = 4.5f;
         /// <summary>Minimum analog stick magnitude kept above the game's 0.2 deadzone while braking near arrival.</summary>
         public const float MinStickMagnitude = 0.55f;
-        /// <summary>Seconds without meaningful horizontal progress before a walk stops as stuck.</summary>
+        /// <summary>Seconds without horizontal movement before a walk stops as stuck (a leader against a wall, or held off
+        /// by a standing character). Moving without getting closer to the waypoint ends a walk by
+        /// <see cref="CirclingSeconds"/> (<see cref="WalkProgress"/>).</summary>
         public const double StuckSeconds = 1.1;
-        /// <summary>Horizontal movement (units) that resets the stuck timer.</summary>
+        /// <summary>Horizontal distance (units) that counts as progress: moved from where the leader last made it
+        /// (<see cref="StuckSeconds"/>), or come closer to the walk's current waypoint (<see cref="CirclingSeconds"/>).</summary>
         public const float ProgressDistance = 1.5f;
+        /// <summary>Seconds a walk may go on while the leader moves without coming <see cref="ProgressDistance"/> closer to
+        /// its current waypoint before the walk stops as stuck (lane B244). Before, any movement was progress: by a corner the
+        /// game kept the leader from, the walker steered round and round for as long as the walk lasted (the Great Hall, 15 s
+        /// and 2 units net). Three times <see cref="StuckSeconds"/>: turning round at the start of a walk, or stepping aside
+        /// round a character, closes on the waypoint all the same and is not circling.</summary>
+        public const double CirclingSeconds = StuckSeconds * 3;
         /// <summary>How far beside a standing actor (<see cref="DeflectAroundObstacle"/>) a walk starts to step aside
-        /// around him. Named for the camera self-test's talk-all (lane B240), which leaves a path for later while one of
-        /// its corners stands within this distance of a standing character that is not its target: in the Great Hall the
-        /// walker steered at such a corner round and round, the game keeping the leader 8.5 units off Auron beside it.</summary>
+        /// around him, and the circle a corner can be kept from the leader by (<see cref="CornerKeptAway"/>, lane B244): the
+        /// game keeps the leader out of a circle about a standing character (8.5 units about Auron in the Great Hall), so a
+        /// path corner inside it is reached no closer than this circle allows. The camera self-test's talk-all (lane B240)
+        /// leaves a path for later while one of its corners stands within this distance of a standing character that is not
+        /// its target.</summary>
         public const float AvoidRadius = 9.5f;
+
+        /// <summary>
+        /// A walk's progress toward its current waypoint, for the stuck rule (lane B244). Progress is coming
+        /// <see cref="ClickToMoveMath.ProgressDistance"/> closer to the waypoint: a leader that only moves, round and round a
+        /// standing character the game keeps it off, makes none. Two limits. A leader that stops moving altogether is stuck
+        /// after <see cref="ClickToMoveMath.StuckSeconds"/> (the rule of before: a click a wall is in the way of). A leader
+        /// that goes on moving without closing is stuck after <see cref="ClickToMoveMath.CirclingSeconds"/>: long enough to
+        /// turn round at a walk's start and to step aside round a character, which closes on its waypoint all along. Before
+        /// this, any <see cref="ClickToMoveMath.ProgressDistance"/> of movement was progress, and a walk could circle for good.
+        /// Positions and distances are horizontal (x, z).
+        /// </summary>
+        public struct WalkProgress
+        {
+            private Vector2 _anchor;
+            private double _movedAt;
+            private float _closest, _mark;
+            private double _closedAt;
+
+            /// <summary>A walk beginning with the leader at <paramref name="leader"/>, <paramref name="distance"/> from its
+            /// first waypoint, at <paramref name="now"/> (seconds, one clock for the whole walk).</summary>
+            public static WalkProgress Begin(Vector2 leader, float distance, double now)
+            {
+                var progress = new WalkProgress();
+                progress._anchor = leader;
+                progress._movedAt = now;
+                progress.Waypoint(distance, now);
+                return progress;
+            }
+
+            /// <summary>The walk's target is another waypoint (a corner was passed): its closing starts at
+            /// <paramref name="distance"/>, at <paramref name="now"/>. Where the leader last moved stays.</summary>
+            public void Waypoint(float distance, double now)
+            {
+                _closest = _mark = distance;
+                _closedAt = now;
+            }
+
+            /// <summary>
+            /// The leader at <paramref name="leader"/>, <paramref name="distance"/> from the current waypoint, at
+            /// <paramref name="now"/>: true when the walk is stuck. Called once a frame while the walk goes on.
+            /// </summary>
+            public bool Stuck(Vector2 leader, float distance, double now)
+            {
+                float dx = leader.x - _anchor.x, dz = leader.y - _anchor.y;
+                if (dx * dx + dz * dz >= ClickToMoveMath.ProgressDistance * ClickToMoveMath.ProgressDistance)
+                {
+                    _anchor = leader;
+                    _movedAt = now;
+                }
+                if (distance < _closest) _closest = distance;
+                if (_closest <= _mark - ClickToMoveMath.ProgressDistance)
+                {
+                    _mark = _closest;
+                    _closedAt = now;
+                }
+                return now - _movedAt >= ClickToMoveMath.StuckSeconds || now - _closedAt >= ClickToMoveMath.CirclingSeconds;
+            }
+        }
 
         /// <summary>
         /// Evaluates cancel conditions in priority order; returns <see cref="WalkCancelReason.None"/> when the walk may continue.
@@ -172,6 +241,26 @@ namespace FFXU.Runtime.Field.ClickToMove
             Vector2 steered = dir + right * (side * weight * 1.45f);
             float len = steered.magnitude;
             return len > 1e-5f ? steered / len : dir;
+        }
+
+        /// <summary>
+        /// Lane B244: whether the standing character at <paramref name="standing"/> keeps the leader (<paramref name="leader"/>)
+        /// from reaching the path's corner <paramref name="corner"/>, as far as the leader has come. The game keeps the
+        /// leader out of a circle about a standing character (8.5 units about Auron in the Great Hall) and
+        /// <see cref="DeflectAroundObstacle"/> steps the walk aside from <paramref name="avoidRadius"/>. A corner inside that
+        /// circle is reached no closer than the circle allows: <paramref name="avoidRadius"/> less the corner's distance to
+        /// the character, which can be more than <see cref="CornerRadius"/> (the hall: 4.7 against 4.5). So the corner counts
+        /// as passed once the leader is that close to it, and the walk goes on; steered at it, the walker circled instead.
+        /// A corner the leader reaches in the ordinary way is never kept away: one with no character within
+        /// <paramref name="avoidRadius"/> less <see cref="CornerRadius"/> of it. Positions are horizontal (x, z).
+        /// </summary>
+        public static bool CornerKeptAway(Vector2 leader, Vector2 corner, Vector2 standing, float avoidRadius = AvoidRadius)
+        {
+            float sx = standing.x - corner.x, sz = standing.y - corner.y;
+            float allowed = avoidRadius - Mathf.Sqrt(sx * sx + sz * sz);
+            if (allowed <= CornerRadius) return false;
+            float lx = leader.x - corner.x, lz = leader.y - corner.y;
+            return lx * lx + lz * lz <= allowed * allowed;
         }
 
         /// <summary>

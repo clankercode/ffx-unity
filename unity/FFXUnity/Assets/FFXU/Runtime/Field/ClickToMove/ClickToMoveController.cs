@@ -72,8 +72,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         private readonly List<Vector3> _waypoints = new List<Vector3>(32);
         private int _waypointIndex;
         private Vector3 _destination;
-        private Vector3 _progressAnchor;
-        private double _lastProgressTime;
+        /// <summary>The walk's progress toward its current waypoint, for the stuck rule (<see cref="ClickToMoveMath.WalkProgress"/>).</summary>
+        private ClickToMoveMath.WalkProgress _progress;
         private WalkCancelReason _lastStopReason;
         private bool _dragging;
         private Vector2 _dragOriginScreen;
@@ -145,6 +145,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         internal TalkTargetInfo GetTalkTarget(int i) => _talkBuf[i];
         internal int RaycastsDone { get; private set; }
         internal int WalksStarted { get; private set; }
+        /// <summary>Path corners passed as kept from the leader by a standing character (<see cref="AdvanceCorners"/>; lane B244).</summary>
+        internal int KeptCorners { get; private set; }
         internal int ConfirmsSent { get; private set; }
         /// <summary>Talks refused because the game's own check would not pick the clicked worker (review).</summary>
         internal int TalksRefused { get; private set; }
@@ -582,8 +584,8 @@ namespace FFXU.Runtime.Field.ClickToMove
             _hasTalkGoal = isTalk;
             _talkGoal = talkTarget;
             _phase = Phase.Walking;
-            _progressAnchor = playerPos;
-            _lastProgressTime = Time.realtimeSinceStartupAsDouble;
+            _progress = ClickToMoveMath.WalkProgress.Begin(new Vector2(playerPos.x, playerPos.z), HorizontalDistance(playerPos, _waypoints[0]),
+                Time.realtimeSinceStartupAsDouble);
             _lastStopReason = WalkCancelReason.None;
             _lastTalkHadDifferentWinner = false;
             _lastPredictedWinner = -1;
@@ -670,7 +672,13 @@ namespace FFXU.Runtime.Field.ClickToMove
             bool menuOpen = IsMenuOrOverlayOpen(s);
             bool hasPlayer = TryFindPlayer(host.View, out Vector3 playerPos, out float playerFacing);
 
-            bool stuck = _phase == Phase.Walking && (now - _lastProgressTime) >= ClickToMoveMath.StuckSeconds;
+            bool stuck = false;
+            if (_phase == Phase.Walking && hasPlayer)
+            {
+                // Corners first, then the stuck rule on the corner the walk is at (lane B244).
+                AdvanceCorners(host.View.Actors(), playerPos, now);
+                stuck = _progress.Stuck(new Vector2(playerPos.x, playerPos.z), HorizontalDistance(playerPos, _waypoints[_waypointIndex]), now);
+            }
             var cancelState = new WalkCancelState
             {
                 Enabled = Enabled,
@@ -693,15 +701,6 @@ namespace FFXU.Runtime.Field.ClickToMove
 
             if (_phase == Phase.Walking)
             {
-                // Update stuck progress tracker.
-                float progDx = playerPos.x - _progressAnchor.x;
-                float progDz = playerPos.z - _progressAnchor.z;
-                if (progDx * progDx + progDz * progDz >= ClickToMoveMath.ProgressDistance * ClickToMoveMath.ProgressDistance)
-                {
-                    _progressAnchor = playerPos;
-                    _lastProgressTime = now;
-                }
-
                 // If walking to talk, refresh target & check whether we entered talk range.
                 if (_hasTalkGoal)
                 {
@@ -727,18 +726,6 @@ namespace FFXU.Runtime.Field.ClickToMove
                     }
                 }
 
-                // Advance through funnel corners.
-                while (_waypointIndex < _waypoints.Count - 1)
-                {
-                    Vector3 wp = _waypoints[_waypointIndex];
-                    float dx = wp.x - playerPos.x;
-                    float dz = wp.z - playerPos.z;
-                    if (dx * dx + dz * dz <= ClickToMoveMath.CornerRadius * ClickToMoveMath.CornerRadius)
-                        _waypointIndex++;
-                    else
-                        break;
-                }
-
                 bool isFinal = _waypointIndex >= _waypoints.Count - 1;
                 Vector3 currentTarget = _waypoints[_waypointIndex];
 
@@ -759,10 +746,8 @@ namespace FFXU.Runtime.Field.ClickToMove
                     for (int i = 0; i < actors.Count; i++)
                     {
                         var af = actors[i];
-                        if (!af.Shown || af.Actor.Player || af.Actor.Parent >= 0) continue;
-                        if (talkSlot >= 0 && af.Actor.Slot == talkSlot) continue;
+                        if (!StepsAside(af, playerPos.y, talkSlot)) continue;
                         Vector3 ap = af.Root.Origin;
-                        if (Mathf.Abs(ap.y - playerPos.y) > 16f) continue;
                         dir = ClickToMoveMath.DeflectAroundObstacle(dir, distGoal, new Vector2(ap.x - playerPos.x, ap.z - playerPos.z));
                     }
                     stick = ClickToMoveMath.StickForDirection(dir, distGoal, viewFwd, viewRight, isFinal);
@@ -846,6 +831,65 @@ namespace FFXU.Runtime.Field.ClickToMove
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Passes the path's corners the leader has come to (<see cref="ClickToMoveMath.CornerRadius"/>) or is kept from by a
+        /// standing character (<see cref="ClickToMoveMath.CornerKeptAway"/>), up to the last one but not the goal, and starts
+        /// the stuck rule's measure afresh at the corner the walk is at next. Lane B244: steered at a corner a character
+        /// keeps it from, the walker circled it instead of reaching it.
+        /// </summary>
+        private void AdvanceCorners(GameStateView.ActorFrameList actors, Vector3 playerPos, double now)
+        {
+            int talkSlot = _hasTalkGoal ? _talkGoal.ActorSlot : -1;
+            while (_waypointIndex < _waypoints.Count - 1)
+            {
+                Vector3 wp = _waypoints[_waypointIndex];
+                int passed = _waypointIndex;
+                if (HorizontalDistance(playerPos, wp) > ClickToMoveMath.CornerRadius)
+                {
+                    int keeper = KeptBy(actors, playerPos, wp, talkSlot);
+                    if (keeper < 0) break;
+                    KeptCorners++;
+                    Debug.Log(FormattableString.Invariant(
+                        $"ffx click-move: corner {passed} of {_waypoints.Count} at ({wp.x:F1},{wp.z:F1}) is kept by actor {keeper}: passed with the leader at ({playerPos.x:F1},{playerPos.z:F1})"));
+                }
+                _waypointIndex++;
+                _progress.Waypoint(HorizontalDistance(playerPos, _waypoints[_waypointIndex]), now);
+            }
+        }
+
+        /// <summary>The slot of the first character the walk steps aside from that keeps the leader from the corner, or -1.</summary>
+        private static int KeptBy(GameStateView.ActorFrameList actors, Vector3 playerPos, Vector3 corner, int talkSlot)
+        {
+            var leader = new Vector2(playerPos.x, playerPos.z);
+            var at = new Vector2(corner.x, corner.z);
+            foreach (var af in actors)
+            {
+                if (!StepsAside(af, playerPos.y, talkSlot)) continue;
+                Vector3 ap = af.Root.Origin;
+                if (ClickToMoveMath.CornerKeptAway(leader, at, new Vector2(ap.x, ap.z))) return af.Actor.Slot;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// Whether the walk steps aside from this character (<see cref="ClickToMoveMath.DeflectAroundObstacle"/>,
+        /// <see cref="KeptBy"/>): one drawn on the leader's floor that is neither the leader, a held part, nor the walk's own
+        /// talk target.
+        /// </summary>
+        private static bool StepsAside(GameStateView.ActorFrame af, float playerY, int talkSlot)
+        {
+            if (!af.Shown || af.Actor.Player || af.Actor.Parent >= 0) return false;
+            if (talkSlot >= 0 && af.Actor.Slot == talkSlot) return false;
+            return Mathf.Abs(af.Root.Origin.y - playerY) <= 16f;
+        }
+
+        /// <summary>Distance on the floor between two points.</summary>
+        private static float HorizontalDistance(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x, dz = a.z - b.z;
+            return Mathf.Sqrt(dx * dx + dz * dz);
         }
 
         internal void StopWalk(WalkCancelReason reason)
