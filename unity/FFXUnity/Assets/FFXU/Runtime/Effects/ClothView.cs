@@ -431,12 +431,86 @@ namespace FFXU.Runtime.Effects
         /// the list wrote (<see cref="BlockWrites"/>): a plain update writes none.
         /// </summary>
         internal static int ListRebuilds, ListRefreshes, BlockWrites;
+        /// <summary>
+        /// Lane B242 (review, the checks): the lists built again on new game updates, by what asked for it (<see cref="ListRebuildWhy"/>:
+        /// one count for each <see cref="RebuildReason"/>). A build on a frame without an update (the effects runtime's rebuild, the
+        /// first frames of a room) is not counted. <see cref="RebuildsSince"/> prints them.
+        /// </summary>
+        internal enum RebuildReason : byte
+        {
+            /// <summary>The effects runtime asked (a model came, a pool swap, the look, the C# cloth switched, the camera), or <see cref="GameStateView.OwnCamera"/> changed.</summary>
+            Asked,
+            /// <summary>The update before's game frame was late (<see cref="_retry"/>).</summary>
+            Retry,
+            /// <summary>The view cut.</summary>
+            Cut,
+            /// <summary>Another room.</summary>
+            Room,
+            /// <summary><c>--cloth-list=rebuild</c>.</summary>
+            Rule,
+            /// <summary>A character came or went.</summary>
+            Actors,
+            /// <summary>A character is not as when the list was built (<see cref="ActorKey"/>).</summary>
+            Keys,
+            /// <summary>The game's cloth frame is late.</summary>
+            Late,
+            /// <summary>A surface the game's cloth drives lost its segment, or it came in another size.</summary>
+            Game,
+            /// <summary>A swapped surface's low-poly segment went, or came in another size.</summary>
+            Transfer,
+            /// <summary>A displacement group lost the game's segments, or the actor its bone.</summary>
+            Group,
+            /// <summary>The C# cloth surfaces are not in the list's order.</summary>
+            Order,
+            /// <summary>The game draws a character again: a surface the list draws from the C# cloth has a segment.</summary>
+            Taken,
+            /// <summary>A C# cloth surface's renderer went.</summary>
+            Renderer,
+            /// <summary>A C# cloth surface's state went, broke, or its mesh changed.</summary>
+            State,
+            /// <summary>The game has a segment for a surface the list draws skinned.</summary>
+            Skinned,
+            Count,
+        }
+        internal static readonly int[] ListRebuildWhy = new int[(int)RebuildReason.Count];
+        private static void CountRebuild(RebuildReason why) => ListRebuildWhy[(int)why]++;
+        /// <summary>
+        /// Lane B242 (review, the checks): the lists built again on new updates since <paramref name="since"/>, a copy of
+        /// <see cref="ListRebuildWhy"/> taken then, by reason; only those that did (allocates).
+        /// </summary>
+        internal static string RebuildsSince(int[] since)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < (int)RebuildReason.Count; i++)
+            {
+                int n = ListRebuildWhy[i] - (i < since.Length ? since[i] : 0);
+                if (n <= 0) continue;
+                if (sb.Length != 0) sb.Append(", ");
+                sb.Append(((RebuildReason)i).ToString().ToLowerInvariant()).Append(' ').Append(n);
+            }
+            return sb.Length != 0 ? sb.ToString() : "none";
+        }
+        // lane B242 (review): a plain update's attempt to keep the list that was refused: its time is the frame's (the build's stamps)
+        private long _attempt;
+        private double _attemptMs, _attemptReadMs;
+        private bool Refused(RebuildReason why)
+        {
+            CountRebuild(why);
+            if (MeasureList) { _attemptMs = MsSince(_attempt); _attemptReadMs = ListReadMs; }
+            return false;
+        }
         /// <summary>Lane B242: <c>--cloth-list=rebuild</c> builds the list again on every game update, as before the lane (the tests set it).</summary>
         internal static bool RebuildEveryUpdate = GameSettings.Arg("cloth-list") == "rebuild";
         /// <summary>Lane B242 (tests): the game's cloth frame of an update, in place of <see cref="Ensure"/>'s read (null: late).</summary>
         internal static Func<uint, uint, Frame> FetchForTest;
         /// <summary>Lane B242 (tests): an atlas texel of the last tick (<paramref name="cur"/> 0: the update before's, 1: this update's).</summary>
         internal Vector4 TexelForTest(int slot, int cur) => _texels[2 * slot + cur];
+        /// <summary>Lane B242 (tests): the game's cloth a C# cloth surface is measured against (<see cref="Measure"/>; Cur null: none is).</summary>
+        internal (Frame Cur, int Ci, Frame Prev, int Pi) ReferenceForTest(int slot)
+        {
+            var e = _fallback[slot];
+            return (e.Cur, e.Ci, e.Prev, e.Pi);
+        }
 
         private Frame Fetch(FfxGame game, uint update, uint keep)
         {
@@ -608,8 +682,15 @@ namespace FFXU.Runtime.Effects
             }
             // lane B242: a plain new update keeps the list (same room, no cut, the actors as they were, the game's new frame
             // fitting the list) and only refills the game's texels; anything else builds the list again
-            if (fresh && !rebuild && !_retry && !RebuildEveryUpdate && !view.Cut && _level == world.MapLevel && RefreshList(game, view, world, clothDt, clothCut))
-                return true;
+            if (fresh && !rebuild)
+            {
+                if (_retry) CountRebuild(RebuildReason.Retry);
+                else if (RebuildEveryUpdate) CountRebuild(RebuildReason.Rule);
+                else if (view.Cut) CountRebuild(RebuildReason.Cut);
+                else if (_level != world.MapLevel) CountRebuild(RebuildReason.Room);
+                else if (RefreshList(game, view, world, clothDt, clothCut)) return true;
+            }
+            else if (fresh) CountRebuild(RebuildReason.Asked);
             BuildList(game, view, world, fresh, clothDt, clothCut);
             return true;
         }
@@ -619,24 +700,25 @@ namespace FFXU.Runtime.Effects
         /// base and the C# cloth driving it) while the actors are the ones it was built for (<see cref="ActorKey"/>) and the
         /// game's new frame still fits it: each surface the game's cloth drives finds its segment, of the same size, and none
         /// the list draws skinned or from the C# cloth finds one (the game draws the character again: building again hands the
-        /// surface over). Then only the game's texels are read again. False: only frames were read (the list is built again).
+        /// surface over). Then only the game's texels are read again, and the game's unmatched segments are counted again. False:
+        /// only frames were read (the list is built again; <see cref="Refused"/> counts why).
         /// </summary>
         private bool RefreshList(FfxGame game, GameStateView view, IActorWorld world, float clothDt, bool clothCut)
         {
             var now = view.Current;
             var actors = view.Actors();
             ListReadMs = ListSwapMs = ListMatchMs = ListDecodeMs = ListGameMs = ListBlockMs = ListUnmatchedMs = 0;
-            long list = Mark();
-            if (actors.Count != _keys.Count) return false;
+            long list = _attempt = Mark();
+            if (actors.Count != _keys.Count) return Refused(RebuildReason.Actors);
             for (int i = 0; i < actors.Count; i++)
-                if (!_keys[i].Equals(ActorKey.Read(actors[i], world.ActorModel(actors[i].Actor.Slot), world))) return false;
+                if (!_keys[i].Equals(ActorKey.Read(actors[i], world.ActorModel(actors[i].Actor.Slot), world))) return Refused(RebuildReason.Keys);
             uint priorUpdate = view.Previous?.Update ?? now.Update;
             long read = Mark();
             var cur = Fetch(game, now.Update, priorUpdate);
             var prev = priorUpdate != now.Update ? Fetch(game, priorUpdate, now.Update) : null;
             Mark(ref ListReadMs, read);
             // the game's cloth frame is late: the list is built again, and tried again next frame
-            if (cur == null) return false;
+            if (cur == null) return Refused(RebuildReason.Late);
             long match = Mark();
             Grow(ref _indices, _entries.Count);
             var indices = _indices;
@@ -646,30 +728,34 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < n; i++)
             {
                 var e = _entries[i];
-                int ci = SegmentOf(cur, e, actors[e.Actor].Actor);
+                var actor = actors[e.Actor].Actor;
+                int ci = SegmentOf(cur, e, actor);
                 indices[i] = ci;
                 switch (e.Source)
                 {
                     case Source.Game:
-                        if (ci < 0 || cur.Segments[ci].Count != e.Count) return false;
+                        if (ci < 0 || cur.Segments[ci].Count != e.Count) return Refused(RebuildReason.Game);
                         break;
                     case Source.Transfer:
-                        if (ci < 0 || cur.Segments[ci].Count != e.Vertices) return false;
+                        if (ci < 0 || cur.Segments[ci].Count != e.Vertices) return Refused(RebuildReason.Transfer);
                         break;
                     case Source.Group:
-                        if (ci < 0) return false;
+                        // the game's frame lost the group's segments, or the actor the bone they hang from
+                        if (ci < 0 || !GroupHasBone(e.Group, actor)) return Refused(RebuildReason.Group);
                         break;
                     case Source.Fallback:
-                        if (fallback >= _fallback.Count || !ReferenceEquals(_fallback[fallback].Item, e.Item)) return false;
+                        if (fallback >= _fallback.Count || !ReferenceEquals(_fallback[fallback].Item, e.Item)) return Refused(RebuildReason.Order);
                         fallback++;
                         // the game draws the character again, or the renderer or its mesh went
-                        if (e.Check && ci >= 0 || e.Item.Renderer == null) return false;
+                        if (e.Check && ci >= 0) return Refused(RebuildReason.Taken);
+                        if (e.Item.Renderer == null) return Refused(RebuildReason.Renderer);
                         if (!ReferenceEquals(renderer, e.Item.Renderer)) { renderer = e.Item.Renderer; mesh = ClothFallback.MeshOf(renderer); }
                         var st = e.Item.Fallback;
-                        if (st == null || st.Broken || !ReferenceEquals(st.Source, mesh)) return false;
+                        if (st == null || st.Broken || !ReferenceEquals(st.Source, mesh)) return Refused(RebuildReason.State);
                         break;
                     default:
-                        if (e.Check && ci >= 0) return false;
+                        // the game has a segment for a surface the list draws skinned (for a hair group that stayed off: and the actor has its bone)
+                        if (e.Check && ci >= 0 && (e.Group == null || GroupHasBone(e.Group, actor))) return Refused(RebuildReason.Skinned);
                         break;
                 }
             }
@@ -681,6 +767,7 @@ namespace FFXU.Runtime.Effects
             Updates++;
             _last = cur; _lastPrev = prev; _lastLate = false;
             Grow(ref _matched, cur.Segments.Count);
+            Array.Clear(_matched, 0, cur.Segments.Count);
             bool measure = MeasureMotion;
             int next = 0, segments = 0, vertices = 0, weighted = 0, moving = 0;
             float most = 0;
@@ -732,14 +819,21 @@ namespace FFXU.Runtime.Effects
                     case Source.Fallback:
                     {
                         // a kept C# cloth surface starts the update as a new one would
-                        var kept = _fallback[fallback++];
+                        var kept = _fallback[fallback];
                         kept.Reentry = false;
-                        _fallback[fallback - 1] = kept;
-                        // the checks: the game's own cloth of a forced surface the game simulates too
-                        if (e.Forced && MeasureFallback && indices[i] >= 0)
+                        _fallback[fallback] = kept;
+                        fallback++;
+                        // a forced surface the game still simulates (the checks): its segment is taken, as the build takes it, and it is
+                        // the surface's own reference for this update
+                        int gi = indices[i];
+                        if (e.Forced && gi >= 0)
                         {
-                            int gp = interp ? SegmentOf(prev, e, a) : -1;
-                            Measure(cur, indices[i], gp >= 0 ? prev : null, gp, e.Xfer);
+                            _matched[gi] = true;
+                            if (MeasureFallback)
+                            {
+                                int gp = interp ? SegmentOf(prev, e, a) : -1;
+                                Measure(fallback - 1, cur, gi, gp >= 0 ? prev : null, gp, e.Xfer);
+                            }
                         }
                         break;
                     }
@@ -747,6 +841,9 @@ namespace FFXU.Runtime.Effects
                 if (e.Count != 0) next = Math.Max(next, e.At + e.Count);
                 SetBase(e.Item, e.Base, e.Mode);
             }
+            long scan = Mark();
+            int unmatched = ScanUnmatched(cur);
+            Mark(ref ListUnmatchedMs, scan);
             ListMs = 0;
             Mark(ref ListMs, list);
             ListFrame = MeasureList ? Time.frameCount : -1;
@@ -756,12 +853,12 @@ namespace FFXU.Runtime.Effects
             UploadAfterStep(next, prevNext);
             if (moving > 0) MovingUpdates++;
             if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
-            Shown = (_shownCharacters, segments, vertices, weighted, moving, most, _shownUnmatched);
+            Shown = (_shownCharacters, segments, vertices, weighted, moving, most, unmatched);
             ListRefreshes++;
             return true;
         }
 
-        /// <summary>Lane B242: the segment of <paramref name="frame"/> an entry reads (-1: none): a classic surface's own, a swapped surface's low-poly counterpart, the first of a group's.</summary>
+        /// <summary>Lane B242: the segment of <paramref name="frame"/> an entry reads (-1: none): a classic surface's own, a swapped surface's low-poly counterpart, a hair group's first.</summary>
         private static int SegmentOf(Frame frame, in Entry e, Api.Actor a)
         {
             var group = e.Group;
@@ -787,7 +884,9 @@ namespace FFXU.Runtime.Effects
         {
             var now = view.Current;
             long list = Mark();
-            ListReadMs = ListSwapMs = ListMatchMs = ListDecodeMs = ListGameMs = ListBlockMs = ListUnmatchedMs = 0;
+            // a plain update's refused attempt to keep the list (RefreshList) is this frame's time too: its read is the native read's
+            ListReadMs = _attemptReadMs; _attemptReadMs = 0;
+            ListSwapMs = ListMatchMs = ListDecodeMs = ListGameMs = ListBlockMs = ListUnmatchedMs = 0;
             _decoded = view.Decoded;
             _update = now.Update;
             _builtWithFallback = ClothFallback.Enabled;
@@ -814,7 +913,7 @@ namespace FFXU.Runtime.Effects
             if (fresh) { Updates++; if (cur == null) Late++; }
             if (cur == null) { cur = prev; prev = null; }
             _last = cur; _lastPrev = prev; _lastLate = _retry;
-            int next = 0, characters = 0, segments = 0, vertices = 0, weighted = 0, moving = 0, unmatched = 0;
+            int next = 0, characters = 0, segments = 0, vertices = 0, weighted = 0, moving = 0;
             float most = 0;
             bool tidus = false, measure = MeasureMotion;
             if (cur != null)
@@ -896,7 +995,7 @@ namespace FFXU.Runtime.Effects
                         if (forced && cur != null && cur.Find(a.Slot, item.Instance, s) is var gi && gi >= 0 && (_matched[gi] = true) && MeasureFallback)
                         {
                             int gp = interp ? prev?.Find(a.Slot, item.Instance, s) ?? -1 : -1;
-                            Measure(cur, gi, gp >= 0 ? prev : null, gp, null);
+                            Measure(_fallback.Count - 1, cur, gi, gp >= 0 ? prev : null, gp, null);
                         }
                         Mark(ref ListMatchMs, bind);
                         e.Source = Source.Fallback; e.At = offset + s.First; e.Count = item.Fallback.Topo.Count; e.Base = offset; e.Check = !forced; e.Forced = forced;
@@ -916,21 +1015,12 @@ namespace FFXU.Runtime.Effects
             // lane B242: the scan for the game's segments no surface took, once over the frame (it was an actor's scan over
             // every segment, for every actor)
             long scan = Mark();
-            if (cur != null)
-                for (int i = 0; i < cur.Segments.Count; i++)
-                {
-                    if (_matched[i]) continue;
-                    var s = cur.Segments[i];
-                    if (!_scanned.TryGetValue(s.Actor, out string model)) continue;
-                    unmatched++;
-                    if (_unmatched.Add((model, s.Instance, s.Piece, s.Model, s.Count)))
-                        UnityEngine.Debug.LogWarning($"ffx cloth: {model}#{s.Actor}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
-                }
+            int unmatched = ScanUnmatched(cur);
             Mark(ref ListUnmatchedMs, scan);
             _shownCharacters = characters;
             _shownUnmatched = unmatched;
             ListRebuilds++;
-            ListMs = 0;
+            ListMs = _attemptMs; _attemptMs = 0;
             Mark(ref ListMs, list);
             ListFrame = MeasureList ? Time.frameCount : -1;
             StepFallbacks(view, clothDt, clothCut, view.Cut ? 1f : view.Alpha);
@@ -940,6 +1030,27 @@ namespace FFXU.Runtime.Effects
             if (fresh && moving > 0) MovingUpdates++;
             if (tidus && _lastTidus != now.Update) { TidusMovingUpdates++; _lastTidus = now.Update; }
             Shown = (characters, segments, vertices, weighted, moving, most, unmatched);
+        }
+
+        /// <summary>
+        /// Lane B242: the game's segments of the actors whose surfaces were matched (<see cref="_scanned"/>) that none took
+        /// (<see cref="_matched"/>): <see cref="Shown"/>'s Unmatched, and a warning once for each. The build and a kept update
+        /// both scan, so a segment that comes in the middle of a scene is counted the update it comes.
+        /// </summary>
+        private int ScanUnmatched(Frame cur)
+        {
+            if (cur == null) return 0;
+            int unmatched = 0;
+            for (int i = 0; i < cur.Segments.Count; i++)
+            {
+                if (_matched[i]) continue;
+                var s = cur.Segments[i];
+                if (!_scanned.TryGetValue(s.Actor, out string model)) continue;
+                unmatched++;
+                if (_unmatched.Add((model, s.Instance, s.Piece, s.Model, s.Count)))
+                    UnityEngine.Debug.LogWarning($"ffx cloth: {model}#{s.Actor}: segment of PS2 model {s.Model} piece {s.Piece} ({s.Count} vertices, instance {s.Instance}) matches no surface");
+            }
+            return unmatched;
         }
 
         /// <summary>
@@ -1173,12 +1284,16 @@ namespace FFXU.Runtime.Effects
             if (item.Blended) _handoffs++;
         }
 
-        /// <summary>For the checks: the game's cloth of the surface just given to the C# cloth.</summary>
-        private void Measure(Frame cur, int ci, Frame prev, int pi, Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer xfer)
+        /// <summary>
+        /// For the checks (<see cref="MeasureFallback"/>): the game's cloth of the forced C# cloth surface at <paramref name="slot"/> in
+        /// <see cref="_fallback"/> (the build: the surface it just added; a kept update: its own entry), to measure the C# cloth
+        /// against this update.
+        /// </summary>
+        private void Measure(int slot, Frame cur, int ci, Frame prev, int pi, Looks.ModelDetail.ClothRetargetMap.SurfaceTransfer xfer)
         {
-            var e = _fallback[_fallback.Count - 1];
+            var e = _fallback[slot];
             e.Cur = cur; e.Ci = ci; e.Prev = prev; e.Pi = pi; e.Xfer = xfer;
-            _fallback[_fallback.Count - 1] = e;
+            _fallback[slot] = e;
         }
 
         /// <summary>The game's cloth position (and weight) of slot <paramref name="k"/> of a measured surface, drawn at <paramref name="alpha"/>.</summary>
@@ -1740,8 +1855,9 @@ namespace FFXU.Runtime.Effects
                         int first = next;
                         dispOffset = UploadDisplacementGroup(a, model, interp, cur, prev, group, ref next, ref segments, ref vertices, ref weighted);
                         _dispOffsets[group] = dispOffset;
-                        // the first surface of the group holds the group's place; the others share its base
-                        if (dispOffset >= 0) { e.Source = Source.Group; e.At = dispOffset; e.Count = next - first; e.Base = dispOffset; e.Mode = 1; }
+                        // the first surface of the group holds the group's place; the others share its base. The group stays on the
+                        // entry (review B242): a plain update asks the game's frame for the group's segments, as this did
+                        if (dispOffset >= 0) { e.Source = Source.Group; e.Group = group; e.At = dispOffset; e.Count = next - first; e.Base = dispOffset; e.Mode = 1; }
                         else { e.Source = Source.Off; e.Group = group; e.Check = true; }
                         _entries.Add(e);
                     }
@@ -1779,10 +1895,12 @@ namespace FFXU.Runtime.Effects
                     transfers ? xfer.LowSurface.Piece : item.Surface.Piece))
                 {
                     any = true;
-                    if (forced && MeasureFallback && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0)
+                    // the segment of a forced surface is taken, as a classic one's is (not unmatched)
+                    if (forced && transfers && cur != null && cur.Find(a.Slot, -1, xfer.LowSurface) is var gi && gi >= 0 && (_matched[gi] = true)
+                        && MeasureFallback)
                     {
                         int gp = interp ? prev.Find(a.Slot, -1, xfer.LowSurface) : -1;
-                        Measure(cur, gi, gp >= 0 ? prev : null, gp, xfer);
+                        Measure(_fallback.Count - 1, cur, gi, gp >= 0 ? prev : null, gp, xfer);
                     }
                     e.Source = Source.Fallback; e.At = dirOffset + item.Surface.First; e.Count = item.Fallback.Topo.Count; e.Base = dirOffset;
                     e.Xfer = transfers ? xfer : null; e.Check = !forced && transfers; e.Forced = forced;
@@ -1946,6 +2064,13 @@ namespace FFXU.Runtime.Effects
             return weighted;
         }
 
+        /// <summary>
+        /// Lane B242 (review): whether <see cref="UploadDisplacementGroup"/> can write for <paramref name="group"/> on the character
+        /// <paramref name="a"/>: the actor has the bone the group hangs from, and the group has clusters.
+        /// </summary>
+        private static bool GroupHasBone(Looks.ModelDetail.ClothRetargetMap.DisplacementGroup group, Api.Actor a) =>
+            group.LowBoneElement >= 0 && group.LowBoneElement < a.Bones.Count && group.Clusters.Length != 0;
+
         private int UploadDisplacementGroup(
             Api.Actor a,
             ClassicLibrary.Instance owner,
@@ -1958,8 +2083,7 @@ namespace FFXU.Runtime.Effects
             ref int vertices,
             ref int weighted)
         {
-            if (group.LowBoneElement < 0 || group.LowBoneElement >= a.Bones.Count || group.Clusters.Length == 0)
-                return -1;
+            if (!GroupHasBone(group, a)) return -1;
 
             bool anySeg = false;
             for (int si = 0; si < group.Segments.Length; si++)

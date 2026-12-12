@@ -1508,6 +1508,7 @@ namespace FFXU.Runtime
             var listMs = new List<double>(512); var listRead = new List<double>(512); var listSwap = new List<double>(512); var listMatch = new List<double>(512);
             var listDecode = new List<double>(512); var listGame = new List<double>(512); var listBlock = new List<double>(512); var listUnmatched = new List<double>(512);
             int listBuilt = 0, rebuilds0 = ClothView.ListRebuilds, refreshes0 = ClothView.ListRefreshes;
+            int[] why0 = (int[])ClothView.ListRebuildWhy.Clone();
             bool wasMeasuringList = ClothView.MeasureList;
             ClothView.MeasureList = true;
             long draws = 0, batches = 0, setPass = 0, tris = 0;
@@ -1705,7 +1706,7 @@ namespace FFXU.Runtime
                 clothRunMs / Math.Max(clothRunFrames, 1), clothRunFrames, clothFrames, ClothFallbackJob.Workers)
                 // lane B242: the list's own parts (ClothView.Tick outside the C# cloth's step): a frame's share as mean / p95, and
                 // a built frame's mean
-                + ListSplit(listBuilt, ClothView.ListRebuilds - rebuilds0, ClothView.ListRefreshes - refreshes0, listMs, listRead, listSwap, listMatch, listDecode, listGame, listBlock, listUnmatched);
+                + ListSplit(listBuilt, ClothView.ListRebuilds - rebuilds0, ClothView.ListRefreshes - refreshes0, ClothView.RebuildsSince(why0), listMs, listRead, listSwap, listMatch, listDecode, listGame, listBlock, listUnmatched);
             Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx camera-cutscene: {0} {1} asked {2} drawn {3}{4} at {5} s, control {6}, event frame {7}: {8}f {9:F1} fps, game {10:F1} upd/s {11:F1} ticks/s ({12:F2}x) | " +
                 "work {13}/{14}/{15}/max {16:F1} ms render {17}/{18}/{19} gpu {20}/{21}/{22} gap {23}/{24}/{25} | " +
@@ -1827,10 +1828,11 @@ namespace FFXU.Runtime
         /// Lane B242: the cloth list's parts of a window (ClothView's stamps of the frames that built the list, as every
         /// frame's share): each as mean / p95, then the mean of a frame that built the list.
         /// </summary>
-        private static string ListSplit(int built, int again, int kept, params List<double>[] parts)
+        private static string ListSplit(int built, int again, int kept, string why, params List<double>[] parts)
         {
             if (built == 0 || parts.Length == 0) return "";
-            var frame = new StringBuilder(" [list worked in ").Append(built).Append(" frames: built again in ").Append(again).Append(", a plain update kept it in ").Append(kept).Append("; a frame mean/p95 ms: ");
+            var frame = new StringBuilder(" [list worked in ").Append(built).Append(" frames: built again in ").Append(again).Append(" (").Append(why).Append("), a plain update kept it in ")
+                .Append(kept).Append("; a frame mean/p95 ms: ");
             var builtMean = new StringBuilder("; a list frame ms: ");
             string[] names = { "list", "read", "swapped", "match", "decode", "game", "blocks", "unmatched" };
             for (int i = 0; i < parts.Length; i++)
