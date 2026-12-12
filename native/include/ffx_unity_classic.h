@@ -121,6 +121,9 @@ int32_t ffxu_item_icon(ffxu_game *g, int64_t id);
  * (u32 frames, u32 bones, f32 fps, then frames*bones*10 floats: t[3], r[4], s[3]);
  * 0 and empty buf when closed, unknown or missing. */
 int32_t ffxu_classic_motion_clip(const char *name, uint32_t motion, ffxu_buf *out);
+/* Lane B252: a model's battle idle motion number (e.g. "c001" 0x109e, "s002" 0x1001) from its
+ * .chr system motion table (header 0x40, slot 1 at +0x20); -1 when closed, unknown or none. */
+int32_t ffxu_classic_battle_idle(const char *name);
 /* Lane B208: per-strand cloth parameters from a character's PS2 .chr file
  * ([{model,strand,gravity,damping,fixedPts,totalPts,anchors,collisions,maxRods,minRods,fixRods}]). */
 int32_t ffxu_classic_cloth_params(ffxu_game *g, const char *name, char *buf, uint32_t cap);

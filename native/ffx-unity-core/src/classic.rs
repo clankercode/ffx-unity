@@ -547,6 +547,14 @@ impl Classic {
         open.importer.motion_clip(name, number).map(|c| c.to_bytes())
     }
 
+    /// Lane B252: model `name`'s battle idle motion number from its `.chr`
+    /// (`ffx_import::Importer::battle_idle`); `None` when unavailable.
+    #[must_use]
+    pub fn battle_idle(&self, name: &str) -> Option<u16> {
+        let open = lock(&self.open).clone()?;
+        open.importer.battle_idle(name)
+    }
+
     /// A piece of gear's 3D model id (`0x4001..0x4062`, weapon or armour) from
     /// `w_name.bin` (`ffx_import::Importer::weapon_model`, lane B107); 0 when
     /// unavailable.
