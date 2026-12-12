@@ -105,6 +105,49 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(Selected());
         }
 
+        // Four submeshes: 0 a pinned braid, 1 a pin-free feather touching its tip, 2 a pin-free feather touching
+        // only the first feather, 3 a pin-free card elsewhere. 4 is a pinned card touching the braid tip.
+        private static LoopSubdivider.MeshSnapshot Braid()
+        {
+            var v = new List<Vector3>(); var colors = new List<Color32>(); var subs = new List<int[]>();
+            void Tri(Vector3 o, bool pinned)
+            {
+                int b = v.Count;
+                v.Add(o); v.Add(o + new Vector3(.1f, 0, 0)); v.Add(o + new Vector3(0, -.3f, 0));
+                colors.Add(pinned ? new Color32(26,26,26,255) : new Color32(255,255,255,255));
+                colors.Add(new Color32(255,255,255,255)); colors.Add(new Color32(255,255,255,255));
+                subs.Add(new[] { b, b + 1, b + 2 });
+            }
+            Tri(Vector3.zero, true);
+            Tri(new Vector3(0, -.3f, .018f), false);
+            Tri(new Vector3(0, -.6f, .018f), false);
+            Tri(new Vector3(2, 0, 0), false);
+            Tri(new Vector3(0, -.3f, -.018f), true);
+            var skin = new BoneWeight { boneIndex0 = 0, weight0 = 1 };
+            var bones = new BoneWeight[v.Count]; for (int i = 0; i < bones.Length; i++) bones[i] = skin;
+            return new LoopSubdivider.MeshSnapshot("braid", v.ToArray(), new Vector3[v.Count], Array.Empty<Vector4>(),
+                colors.ToArray(), bones, new[] { Matrix4x4.identity }, new Vector4[]?[8], subs.ToArray(),
+                Array.Empty<LoopSubdivider.BlendShapeData>(), new[] { true, true, true, true, true }, null);
+        }
+
+        [Test]
+        public void FreeCardsHungFromATakenSheetAreTakenTransitivelyButPinnedAndDistantCardsAreNot()
+        {
+            var data = Braid();
+            var acquired = new HashSet<int> { 0 };
+            var slots = new List<int> { 0 };
+            int added = HairSurface.AddHungSheets(data, new[] { 3, 2, 1, 4 }, acquired, slots, HairSurface.HungReach * .84f);
+            Assert.AreEqual(2, added);
+            CollectionAssert.AreEquivalent(new[] { 0, 1, 2 }, acquired);
+            CollectionAssert.AreEquivalent(new[] { 0, 1, 2 }, slots);
+            // Nothing taken, nothing hangs.
+            acquired = new HashSet<int>(); slots = new List<int>();
+            Assert.AreEqual(0, HairSurface.AddHungSheets(data, new[] { 1, 2, 3, 4 }, acquired, slots, HairSurface.HungReach * .84f));
+            // Too short a reach: the .018 gap is not crossed.
+            acquired = new HashSet<int> { 0 }; slots = new List<int> { 0 };
+            Assert.AreEqual(0, HairSurface.AddHungSheets(data, new[] { 1, 2 }, acquired, slots, .01f));
+        }
+
         [Test]
         public void CostIsolationEndsWithTheOverride()
         {
