@@ -1737,6 +1737,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      person, through the talk and an orbit: sleeves, hems and hair drape as before, with no pop when a character
      comes back on screen or after a room change. Third person should feel as smooth as the game camera there.
      Result:
+225. **Click-to-move near people** (B244 selftest-walker, 548b2421a). In a busy room (the Great Hall, guad06, or
+     Luca), click to walk past or round standing characters, and click to talk to someone with others close by.
+     Walks should still arrive, never circle for seconds or give up early, and never cut through a person. Where
+     someone stands right by a corner, the walk may pause about a second before going on.
+     Result:
 
 ## Done
 

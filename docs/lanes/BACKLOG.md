@@ -863,6 +863,20 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   mesh is untested); (p) the hall margin is 0.09 ms in run 2: a lane adding Third-camera main-thread work measures
   the hall.
   Post-land: compile ok, EditMode `Cloth|Camera|BoxHold|HdSleeves` 244/242/0/2, POSTLAND OK.
+  (b)-(d) → **lane B244 `selftest-walker`** (glm-5.4; brief `docs/lanes/briefs/B244-selftest-walker.md`).
+  **Landed 548b2421a** (B244, lane ff5950284; glm-5.4 lane + glm-5.4 high review: land with follow-ups, 1 fix
+  6da22cc78). The walker: a corner a standing character keeps the leader from is passed once the leader has settled
+  (1.1 s without moving or closing on it; the lane's "at once" rule cut corners: 75 of 723 modelled walks lost),
+  and `Stuck` also fires after 3.3 s without closing on the waypoint. Model sweep: 0 walks lost, 416 rescued (each
+  about 1.1 s slower). talk-all keeps who was talked to across rounds, asks each path once a place (dropped on a
+  room stamp change or a 0.5-unit move), and counts a short stick walk that did not arrive as failed. Release
+  players read 3 of 4 render counters (Total Batches Count shows n/a). Hall run reached the FMV, longest walk
+  2.1 s (was 15 s), no re-walks; neither new walker rule fired live (kept corners 0): model + EditMode only.
+  173/173, sweep 3/3 exact. Owner check 225. Evidence: `.scratch/landed/selftest-walker/`.
+  Follow-ups: (q) **`ClickToMoveSelfTest` fails its idle-allocation gate** (stage 0) on the base player as well
+  (base 32944/48 bytes, lane 18576/640/17536, fixed 1760): the gate measures idle-second noise and stops the
+  self-test before any walk stage; with it bypassed all 5 walk stages pass in bsil00; (r) report imprecisions
+  (61 not 122 counter lines; c003 re-walked as a stone).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
