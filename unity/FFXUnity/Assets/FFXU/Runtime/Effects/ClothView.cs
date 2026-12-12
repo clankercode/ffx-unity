@@ -129,6 +129,7 @@ namespace FFXU.Runtime.Effects
             public Renderer Renderer;
             public int Submesh, Instance, Base = int.MinValue, Mode;
             public Surface Surface;
+            internal bool HairSurface; // Rebuilt card: individual new corners do not index the simulation atlas.
             public Material Material;
             /// <summary>Lane B158: non-null for swapped high-detail non-cloth hair driven by c00x cloth displacement.</summary>
             public Looks.ModelDetail.ClothRetargetMap.DisplacementGroup DisplacementGroup;
@@ -969,6 +970,7 @@ namespace FFXU.Runtime.Effects
                 _scanned[a.Slot] = a.Model;
                 foreach (var item in model.Cloth)
                 {
+                    if (item.HairSurface) { SetBase(item, int.MinValue, 0); continue; }
                     var s = item.Surface;
                     long bind = Mark();
                     int ci = forced ? -1 : cur?.Find(a.Slot, item.Instance, s) ?? -1;
@@ -1825,6 +1827,7 @@ namespace FFXU.Runtime.Effects
 
             foreach (var item in model.Cloth)
             {
+                if (item.HairSurface) { SetBase(item, int.MinValue, 0); continue; }
                 Entry e = default;
                 e.Item = item; e.Actor = actor; e.Model = model; e.Base = int.MinValue;
                 if (item.DisplacementGroup != null)

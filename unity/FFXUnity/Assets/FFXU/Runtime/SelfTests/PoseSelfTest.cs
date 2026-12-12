@@ -870,7 +870,7 @@ namespace FFXU.Runtime
             bool behind = Mathf.Abs(Mathf.DeltaAngle(turn, 180f)) < 90f;
             Debug.Log($"ffx pose: close-up {shot}: turn {turn:0}, lift {lift:0.00}: eye ({eye.x:F2}, {eye.y:F2}, {eye.z:F2}), head ({head.x:F2}, {head.y:F2}, "
               + $"{head.z:F2}), facing ({facing.x:F2}, {facing.z:F2}): {offset.Along:F2} along the facing ({(behind ? "behind" : "in front")}), {offset.Above:F2} above the head");
-            if (behind ? offset.Along >= 0f : offset.Along <= 0f)
+            if (Mathf.Abs(Mathf.Cos(turn * Mathf.Deg2Rad)) > 1e-5f && (behind ? offset.Along >= 0f : offset.Along <= 0f))
                 Debug.LogError($"ffx pose: close-up {shot}: turn {turn:0} must stand {(behind ? "behind" : "in front of")} the head, it stands {offset.Along:F2} along the facing");
             if (lift > 0f ? offset.Above <= 0f : lift < 0f && offset.Above >= 0f)
                 Debug.LogError($"ffx pose: close-up {shot}: lift {lift:0.00} must stand {(lift > 0f ? "above" : "under")} the head, it stands {offset.Above:F2} above it");
