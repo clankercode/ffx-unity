@@ -785,13 +785,17 @@ namespace FFXU.Runtime.Looks.Fire
             Vector2 rb = new Vector2(bdir.y, Mathf.Max(n.y, 0.35f)).normalized;
             float leanX = Vector3.Dot(s.Lean, ex);
             float leanReach = Mathf.Abs(leanX) * 1.7f;
+            // as the shader's tongue width: a steep blade burns wider (B253 review round 2: the box widens with it, and
+            // the shader fades to nothing inside this box, so no quad edge shows)
+            float steepW = Mathf.Lerp(1.9f, 1f, Mathf.Clamp01(n.y));
 
             float gain = effIntensity * alpha * 0.5f;
             for (int layer = 0; layer < 2; layer++)
             {
                 bool inner = layer == 1;
                 float h = s.Height * (inner ? 0.62f : 1f);
-                float w = s.Radius * (inner ? 0.6f : 1f);
+                float w0 = s.Radius * (inner ? 0.6f : 1f);
+                float w = w0 * steepW;
                 float rise = h * 1.55f; // tallest tongue (1.12 of h) plus its wisps
                 // an oriented box around the run and its rising flames, so no pixel outside the fire is shaded
                 float a0 = -len - w * 2f - leanReach - Mathf.Max(0f, -rb.x) * rise;
@@ -799,7 +803,7 @@ namespace FFXU.Runtime.Looks.Fire
                 float n0 = -w * 1.6f - leanReach;
                 float n1 = rb.y * rise + w * 2f + leanReach;
                 var b = new Vector4(gain * (inner ? 0.85f : 1.05f), tempScale, e.x, e.y);
-                var c = new Vector4(flickerAmp, h, w, leanX);
+                var c = new Vector4(flickerAmp, h, w0, leanX);
                 float kind = inner ? 4f : 3f;
                 float seed = seedF + (inner ? 0.46f : 0f);
                 AddSheetQuad(s.Base, ex, ey, bdir, n, a0, a1, n0, n1, seed, kind, b, c);

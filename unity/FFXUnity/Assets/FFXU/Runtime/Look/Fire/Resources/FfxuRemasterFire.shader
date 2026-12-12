@@ -215,10 +215,10 @@ Shader "FFXU/Look/RemasterFire"
             // the run), h above it along the rise r, lat across the rise. Each point belongs to the edge point it rises
             // from, so the whole edge burns, not a few cones.
             void SheetFrame(float2 p, float2 bdir, float2 n, float2 rb, float2 r, float L,
-                            out float q, out float h, out float lat)
+                            out float q, out float h, out float lat, out float along)
             {
                 float w = dot(p, n);
-                float along = dot(p, bdir) - (w / rb.y) * rb.x;
+                along = dot(p, bdir) - (w / rb.y) * rb.x;
                 q = clamp(along, -L, L);
                 float2 dx = p - q * bdir;
                 h = dot(dx, r);
@@ -252,47 +252,72 @@ Shader "FFXU/Look/RemasterFire"
                 float t = _FireTime * (0.9 + 0.3 * frac(seed * 7.13));
 
                 // the tops trail the swing: shift by the lean, more the higher the point
-                float q, h, lat;
-                SheetFrame(p0, bdir, n, rb, r, L, q, h, lat);
+                float q, h, lat, al;
+                SheetFrame(p0, bdir, n, rb, r, L, q, h, lat, al);
                 float hn0 = clamp(h / H, 0.0, 1.3);
                 float2 p = p0 - float2(leanX, 0.0) * (hn0 * hn0);
-                SheetFrame(p, bdir, n, rb, r, L, q, h, lat);
+                SheetFrame(p, bdir, n, rb, r, L, q, h, lat, al);
 
                 float k = 0.9 / width;
-                // tongue heights wander along the run and drop at its two ends
-                float endT = saturate((L - abs(q)) / (width * 1.5));
-                float hv = Noise3(float3(q * k * 0.35 + seed * 3.7, t * 0.35, seed * 2.1));
-                float hLoc = H * (0.62 + 0.5 * saturate(0.5 + hv * 1.4)) * (0.55 + 0.45 * endT);
+                // tongue heights wander along the run and drop low towards its two ends (B253 review round 2: the
+                // noise follows the unclamped position al, so past an end the flame keeps its tongues, never a
+                // smooth frozen puff)
+                float endT = saturate((L - abs(q)) / (width * 2.5));
+                float hv = Noise3(float3(al * k * 0.35 + seed * 3.7, t * 0.35, seed * 2.1));
+                float hLoc = H * (0.62 + 0.5 * saturate(0.5 + hv * 1.4)) * (0.35 + 0.65 * endT);
                 float hn = h / hLoc;
 
-                float3 np = float3(q * k * 0.8 + seed * 17.3, h * k * 0.55 - t * 2.3, t * 0.6 + seed * 9.1);
+                float3 np = float3(al * k * 0.8 + seed * 17.3, h * k * 0.55 - t * 2.3, t * 0.6 + seed * 9.1);
                 float wx = Fbm2(np + float3(3.1, 0.0, 5.7)) * 1.15;
                 float wy = Fbm2(np * 1.13 + float3(8.4, 2.3, 1.9)) * 1.15;
                 float v = hn + wy * 0.14;
                 float vs = saturate(v);
                 // B253 review: separate tongues, not one band. Streaks advected up along the run part the sheet
                 // into tongues higher up (dark gaps between them) while the base stays whole and continuous.
-                float tq = q * k * 1.15 + wx * (0.35 + 0.9 * vs) + seed * 11.1;
+                float tq = al * k * 1.15 + wx * (0.35 + 0.9 * vs) + seed * 11.1;
                 float tongue = Fbm2(float3(tq, v * 2.2 - t * 2.6, t * 0.75 + seed * 5.3));
                 float streak = Fbm2(float3(tq * 1.7 + 4.2, h * k * 0.9 - t * 3.1, t * 0.9 + seed * 2.7));
                 float latW = lat / width + wx * (0.25 + 1.2 * vs);
                 float r2 = latW * latW * 0.6 + pow(max(0.0, v - 0.02), 1.35) * 1.05;
                 float shape = 1.0 - r2 + tongue * (0.55 + 0.75 * vs) * 1.05 + streak * (0.35 + 1.25 * vs);
                 float edgeBot = smoothstep(-0.22, 0.06, hn);
-                float density = smoothstep(0.10, 0.70, shape) * edgeBot;
-                // a soft, broken core low on the edge that follows the tongues, not a continuous hot line
+                // B253 review round 2: the flame always dies out with height (no dense top for the quad to cut) and
+                // past the run's ends it thins out over about a tongue's width, ragged by the tongues
+                float topFade = 1.0 - smoothstep(0.85, 1.45, v);
+                float excess = max(abs(al) - L, 0.0);
+                float cap = 1.0 - smoothstep(0.0, width * 1.1, excess + tongue * 0.3 * width);
+                float density = smoothstep(0.10, 0.70, shape) * edgeBot * topFade * cap;
+                // a soft, broken core low on the edge that follows the tongues, not a continuous hot line; none at
+                // the ends, so a run's end fades in as low flame, not a hot puff
                 float coreMask = smoothstep(-0.05, 0.35, tongue + 0.6 * streak);
-                float core = exp(-(latW * latW * 3.5 + pow(max(v - 0.04, 0.0), 2.0) * 14.0)) * coreMask * 0.75 * edgeBot;
-                float wisp = smoothstep(0.18, 0.78, shape + 0.15 * tongue) * smoothstep(0.35, 0.95, v) * 0.30 * edgeBot;
+                float core = exp(-(latW * latW * 3.5 + pow(max(v - 0.04, 0.0), 2.0) * 14.0)) * coreMask * 0.75 * edgeBot
+                    * cap * endT;
+                float wisp = smoothstep(0.18, 0.78, shape + 0.15 * tongue) * smoothstep(0.35, 0.95, v)
+                    * (1.0 - smoothstep(1.0, 1.6, v)) * 0.30 * edgeBot * cap;
                 // the campfires' ramp: yellow low in the tongues, orange body, red tips
+                // review round 2: the run's two ends burn low and cool (orange-red), never a white-yellow puff
                 float temp = saturate((0.14 + density * 0.50 + core * 0.6 - vs * 0.50 + (inner ? 0.08 : 0.0) + 0.04 * streak)
-                    * tempScale);
+                    * tempScale * (0.6 + 0.4 * endT));
 
                 // the blade itself glows where it burns
                 float2 off = p0 - clamp(dot(p0, bdir), -L, L) * bdir;
                 float hug = exp(-dot(off, off) / (width0 * width0) * 2.2) * 0.22;
 
-                float3 col = FireRamp(temp) * (density * 0.85 + core * 0.55 + wisp) * 1.4 + FireRamp(0.55 * tempScale) * hug;
+                // B253 review round 2: a soft, ragged window well inside the quad (BuildBladeSheet's box, rebuilt
+                // from the same numbers), so no straight quad edge can ever show, whatever the lean or blade angle
+                float rise = H * 1.55;
+                float lr = abs(leanX) * 1.7;
+                float a0 = -L - width * 2.0 - lr - max(0.0, -rb.x) * rise;
+                float a1 = L + width * 2.0 + lr + max(0.0, rb.x) * rise;
+                float n0 = -width * 1.6 - lr;
+                float n1 = rb.y * rise + width * 2.0 + lr;
+                float pa = dot(p0, bdir), pn = dot(p0, n);
+                float boxD = min(min(pa - a0, a1 - pa), min(pn - n0, n1 - pn));
+                float fw = width0 * 1.2;
+                float win = smoothstep(0.0, fw, boxD - fw * 0.15 + (tongue + 0.4 * streak) * fw * 0.35);
+
+                float3 col = FireRamp(temp) * (density * 0.85 + core * 0.55 + wisp) * 1.4 * win * (0.4 + 0.6 * endT)
+                    + FireRamp(0.55 * tempScale) * hug;
                 float flicker = (1.0 - flickerAmp) + flickerAmp * sin(t * 5.3 + seed * 19.0) * sin(t * 8.7 + seed * 7.0);
                 return col * intensity * flicker;
             }
