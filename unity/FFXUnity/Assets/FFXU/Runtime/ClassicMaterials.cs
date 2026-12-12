@@ -257,6 +257,7 @@ namespace FFXU.Runtime
             var fog = x.Floats("fgEff", One);
             m.SetFloat("_FogEffect", (fog[0] + fog[1] + fog[2]) / 3);
             m.SetFloat("_AlphaThreshold", character ? CharacterCut(x) : Value(x, "AlphaThreshold"));
+            if (layer) m.SetFloat(LayerCutId, Value(x, "AlphaThreshold"));
             m.SetVector("_Scroll", Scroll(x, "ScrollSpeed"));
             m.SetFloat("_UvMorphSet", UV(x, "TEXCOORD5", 1));
             Keyword(m, "FFX_FOG", pass?.PsReads?.Contains("fgEff") != false);
@@ -308,6 +309,13 @@ namespace FFXU.Runtime
         internal const string LayerDepthWriteTag = "FFXU.LayerDepthWrite";
 
         /// <summary>
+        /// Review (B249): a layer's own <c>AlphaThreshold</c> (<c>_LayerCut</c>, kept from the import; <see cref="Apply"/>
+        /// writes it) and the cut the layer pass applies to the texture's alpha (<c>_TexCut</c>: that threshold in the
+        /// game's <c>preTransparent</c> pass, 0 in <c>preTransparentATC</c>).
+        /// </summary>
+        internal static readonly int LayerCutId = Shader.PropertyToID("_LayerCut"), TexCutId = Shader.PropertyToID("_TexCut");
+
+        /// <summary>
         /// <c>LayerVariant(Material, string, FfxGame)</c> with the variant's switches known: added
         /// (<paramref name="additive"/>), depth not written (<paramref name="maskDepth"/>, <c>MASK_DEPTH</c>).
         /// </summary>
@@ -331,6 +339,12 @@ namespace FFXU.Runtime
 
         public static void LayerPass(Material m, bool atc, int queue, bool uiOverlay)
         {
+            // review (B249): the game's preTransparent fragment programs (all ten phyreprerenderedshader variants'
+            // ForwardRenderFP) discard where the texture's alpha is below the material's own AlphaThreshold, and the pass
+            // still blends and writes depth; the ATC programs have no discard. Without the cut a blended map's clear
+            // texels wrote depth and hid every faded actor and effect drawn later behind them (ikai01: Jyscal, the
+            // Farplane's light).
+            m.SetFloat(TexCutId, atc && !uiOverlay ? 0f : m.GetFloat(LayerCutId));
             if (uiOverlay)
             {
                 m.SetFloat("_AlphaThreshold", 0f);

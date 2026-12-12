@@ -2,6 +2,7 @@
 // ordinary characters were drawn opaque until the update alpha reached zero, which made a boss's body vanish
 // instead of fading. Fade clones exist only while needed, so other characters sharing a model keep their materials.
 #nullable enable
+using System.Collections.Generic;
 using FFXU.Api;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -21,6 +22,10 @@ namespace FFXU.Runtime
         private Material?[][] _original = System.Array.Empty<Material?[]>();
         private Material?[][] _faded = System.Array.Empty<Material?[]>();
         private bool _shown;
+        // lane B249: the actor's depth pre-pass (a slot of ActorFadeDepth; -1: none) and the clones that read it
+        private int _depthSlot = -1, _depthVersion = -1;
+        private bool _depthOn;
+        private readonly List<Material> _tested = new();
 
         /// <summary>Live cloned fade materials currently owned by this fader (for lifecycle checks).</summary>
         internal int CloneCount { get; private set; }
@@ -41,17 +46,21 @@ namespace FFXU.Runtime
         /// clones are destroyed immediately. While below 1 only its character materials are cloned, switched to
         /// alpha-over, and kept out of the opaque depth write. Non-character renderers are left alone.
         /// </summary>
-        internal void Apply(ClassicLibrary.Instance model, float opacity)
+        internal void Apply(ClassicLibrary.Instance model, float opacity) => Apply(model.Root, opacity);
+
+        /// <summary><see cref="Apply(ClassicLibrary.Instance, float)"/> for the model rooted at <paramref name="root"/>.</summary>
+        internal void Apply(GameObject root, float opacity)
         {
-            if (_root != model.Root) Dispose();
+            if (_root != root) Dispose();
             if (opacity >= .999f)
             {
                 Dispose();
                 return;
             }
-            _root = model.Root;
+            _root = root;
             if (_original.Length == 0) Capture();
             if (_original.Length == 0) return;
+            if (_depthSlot >= 0) BindDepth();
             if (!_shown)
             {
                 for (int i = 0; i < _renderers.Length; i++)
@@ -68,6 +77,24 @@ namespace FFXU.Runtime
                     if (_faded[i][j] is { } m) m.SetFloat(ActorAlphaId, opacity);
         }
 
+        /// <summary>
+        /// Lane B249: the depth texture follows the frame's size; a clone reads the texture of the moment it was bound.
+        /// </summary>
+        private void BindDepth()
+        {
+            ActorFadeDepth.Prepare();
+            // review (B249): the rule is the Remastered look's; Classic draws every layer as the game does (F7 live)
+            bool on = ActorFadeDepth.ReadsDepth;
+            if (on != _depthOn)
+            {
+                _depthOn = on;
+                for (int i = 0; i < _tested.Count; i++) _tested[i].SetFloat(ActorFadeDepth.OnId, on ? 1f : 0f);
+            }
+            if (_depthVersion == ActorFadeDepth.Version) return;
+            _depthVersion = ActorFadeDepth.Version;
+            for (int i = 0; i < _tested.Count; i++) _tested[i].SetTexture(ActorFadeDepth.DepthId, ActorFadeDepth.Texture(_depthSlot));
+        }
+
         /// <summary>Restores the model's own materials and destroys all fade clones.</summary>
         internal void Dispose()
         {
@@ -81,6 +108,11 @@ namespace FFXU.Runtime
 
         private void Reset()
         {
+            if (_depthSlot >= 0) ActorFadeDepth.Release(_depthSlot);
+            _depthSlot = -1;
+            _depthVersion = -1;
+            _depthOn = false;
+            _tested.Clear();
             _root = null;
             _renderers = System.Array.Empty<Renderer>();
             _original = System.Array.Empty<Material?[]>();
@@ -102,6 +134,7 @@ namespace FFXU.Runtime
             _original = new Material?[_renderers.Length][];
             _faded = new Material?[_renderers.Length][];
             bool any = false;
+            var depth = new List<ActorFadeDepth.Draw>();
             for (int i = 0; i < _renderers.Length; i++)
             {
                 var source = _renderers[i].sharedMaterials;
@@ -121,6 +154,9 @@ namespace FFXU.Runtime
                         copy.SetFloat(ZWriteId, 0f);
                         copy.SetFloat(AlphaToMaskId, 0f);
                         copy.renderQueue = Mathf.Clamp(copy.renderQueue + 1000, 2501, 3999);
+                        // lane B249: an opaque part goes to the actor's depth pre-pass; cards and lenses only read it
+                        int depthPass = copy.FindPass(ActorFadeDepth.PassName);
+                        if (depthPass >= 0) depth.Add(new ActorFadeDepth.Draw(_renderers[i], copy, j, depthPass));
                     }
                     copy.SetFloat(ActorAlphaId, 1f);
                     copies[j] = copy;
@@ -128,6 +164,19 @@ namespace FFXU.Runtime
                     any = true;
                 }
                 _faded[i] = copies;
+            }
+            if (depth.Count > 0 && ActorFadeDepth.Supported)
+            {
+                _depthSlot = ActorFadeDepth.Take(depth.ToArray());
+                if (_depthSlot >= 0)
+                    for (int i = 0; i < _faded.Length; i++)
+                        for (int j = 0; j < _faded[i].Length; j++)
+                            // a uniform outside the Properties block: HasProperty says no, SetFloat still reaches it
+                            if (_faded[i][j] is { } m && m.FindPass(ActorFadeDepth.PassName) >= 0)
+                            {
+                                m.SetFloat(ActorFadeDepth.OnId, 0f);
+                                _tested.Add(m);
+                            }
             }
             if (!any)
             {

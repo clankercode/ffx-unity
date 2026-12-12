@@ -22,8 +22,14 @@ float4 _SceneTan, _LayerRect, _LayerUV, _LayerTransform;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
 float _LayerAlpha, _LayerOverlay; // lane B164: runtime 2D layer alpha (0..1) and UI prerender overlay flag
+// review (B249): a 2D layer's own AlphaThreshold and the cut on its texture's alpha (the game's preTransparent pass)
+float _LayerCut, _TexCut;
 float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
 float _ActorAlpha; // the game's actor fade (1: opaque; set on a character's own fade material)
+// lane B249 (farplane-look): a faded character hides what stands behind its own nearest surface (ActorFadeDepth). The
+// texture holds the eye depth of the nearest opaque fragment of the same actor at each pixel (far where it drew
+// nothing); the forward pass reads it at the pixel's centre while _FaderDepthOn is 1.
+TEXTURE2D(_FaderDepth); SAMPLER(sampler_FaderDepth); float _FaderDepthOn;
 // lane R11 (water, Remastered only, FFXU_WATER_CLEAR): x 1/clear length (per world unit), y most of the scene behind shown,
 // z the path beyond which there is no floor (the game's look stays), w the game's blend (0 premultiplied, 1 by alpha, 2 other)
 float4 _WaterClarity;
@@ -257,7 +263,9 @@ float4 Frag(Varyings i):SV_Target {
     #endif
     #if FFX_LAYER || FFX_PROJECTEDLAYER
     if (_FfxuWaterMirror>.5) clip(-1);
-    float4 lc=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv)*_MaterialColour;
+    float4 lc=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
+    clip(lc.a-_TexCut);
+    lc*=_MaterialColour;
     #if FFX_LAYER
     lc*=i.colour;
     #else
@@ -278,6 +286,14 @@ float4 Frag(Varyings i):SV_Target {
     float2 t=(px-_LayerRect.xy)/max(_LayerRect.zw-_LayerRect.xy,.001);
     clip(min(t,1-t)); uv=lerp(_LayerUV.xy,_LayerUV.zw,t);
     } else uv=i.uv.xy/max(i.uv.z,1e-5);
+#endif
+#if FFX_CHARACTER || FFX_CLOTH
+    // lane B249: behind the actor's own nearest surface (a faded character's inner layers): not drawn
+    if (_FaderDepthOn > .5) {
+        float2 fuv = (floor(i.clip.xy) + .5) / _ScreenParams.xy;
+        // the margin grows with the distance (0.4% of the eye depth): a half-resolution depth is a pixel off on a slope
+        clip(SAMPLE_TEXTURE2D_LOD(_FaderDepth, sampler_FaderDepth, fuv, 0).r + .02 + .004 * depth - depth);
+    }
 #endif
     float4 c=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
 #if FFX_ALPHA_TEST || FFX_CHARACTER
@@ -319,6 +335,7 @@ float4 Frag(Varyings i):SV_Target {
     #endif
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
     if (_FfxuWaterMirror>.5) clip(-1); // lane R11: not in the water's mirrored view
+    clip(c.a-_TexCut); // review (B249): the game's preTransparent discard, on the texture's own alpha
     c*=_MaterialColour;
     #if FFX_LAYER
     c*=i.colour;
@@ -377,3 +394,16 @@ float4 Frag(Varyings i):SV_Target {
     return saturate(c);
 #endif
 }
+
+#if FFXU_FADE_DEPTH
+// lane B249 (ActorFadeDepth): the actor fade's depth pre-pass. Each opaque-origin fragment of a faded character writes
+// its eye depth, cut as the forward pass cuts it; the material's blend keeps the nearest. Nothing goes to the scene.
+float FragFadeDepth(Varyings i):SV_Target {
+    float2 uv=i.uv.xy;
+#if FFX_UV_ANIM
+    uv+=Scroll(_Scroll.xy);
+#endif
+    clip(SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv).a-_AlphaThreshold);
+    return -TransformWorldToView(i.world).z;
+}
+#endif

@@ -1784,6 +1784,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - The Thunder Plains Agency counter (kami01, save 0019), both looks: one page at a time, with a blinking down
        mark while more follows and no mark on the last page.
      Result:
+233. **The Farplane** (B249 farplane-look, dd52ad0e9). Your report saves from 2026-12-10:
+     - 2328 (ikai06, Remastered): no pyrefly darts about inside Chappu or the other ghosts, only faint glints; the
+       ghosts read as one translucent surface with no face, arms or legs showing through. Classic is unchanged.
+     - 2330 (ikai06, Third camera looking out): far pyreflies are small dim points with tails and colour; near ones
+       look as before.
+     - 2338 (ikai01, the Jyscal scene), both looks: Jyscal is there, translucent, with the white Farplane glow.
+     Result:
 
 ## Done
 

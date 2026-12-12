@@ -79,6 +79,33 @@ namespace FFXU.Runtime
         internal TextureAnimations? Animations => _animations;
         /// <summary>Lane B11: true while this room has 2D painted layers (so CutsceneCap stays off).</summary>
         internal bool HasLayers => _layers.Count > 0;
+
+        /// <summary>Checks only (lane B249): each layer's renderer, view depth (10 z), on, queue, depth write and cut.</summary>
+        internal string DescribeLayers()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var l in _layers)
+            {
+                if (l.Renderer == null) continue;
+                var m = l.Renderer.sharedMaterial;
+                sb.Append("  layer ").Append(l.Renderer.name).Append(" depth ").Append((10 * l.Depth).ToString("F1"))
+                    .Append(" on ").Append(l.Renderer.enabled && l.Renderer.gameObject.activeInHierarchy);
+                if (m != null)
+                    sb.Append(" q ").Append(m.renderQueue).Append(" zw ").Append(m.GetFloat("_ZWrite").ToString("F0"))
+                        .Append(" cut ").Append(m.GetFloat("_AlphaThreshold").ToString("F2")).Append(" dst ").Append(m.GetFloat("_DstBlend").ToString("F0"));
+                sb.Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Checks only (lane B249): the layers' materials (the x-ray's depth-write switch).</summary>
+        internal IEnumerable<Material> LayerMaterials()
+        {
+            foreach (var l in _layers)
+                if (l.Renderer != null)
+                    foreach (var m in l.Renderer.sharedMaterials)
+                        if (m != null) yield return m;
+        }
         internal bool Ready(string level) => level == _ready;
         /// <summary>
         /// Lane B19: the layers of <paramref name="level"/> are still imported or read, or are read and not shown yet.
