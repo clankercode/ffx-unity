@@ -54,6 +54,14 @@ namespace FFXU.Runtime.Looks.Fire
         public int PlumeCount;
         /// <summary>Lane B161: true for battle weapon/gear fires (smaller ember scale and softer local light).</summary>
         public bool IsWeaponFire;
+        /// <summary>
+        /// Lane B253: a blade's fire as one continuous sheet along the blade instead of a plume. <see cref="Base"/> is
+        /// the run's middle, <see cref="BladeHalf"/> the world vector from it to the tip end (grip end at
+        /// <c>Base - BladeHalf</c>), <see cref="Lean"/> where the flames' tops trail as the blade moves (world units).
+        /// </summary>
+        public bool BladeSheet;
+        public Vector3 BladeHalf;
+        public Vector3 Lean;
     }
 
     /// <summary>Per-draw summary used by <see cref="MeasureCataloguedFire"/> (zero allocation).</summary>

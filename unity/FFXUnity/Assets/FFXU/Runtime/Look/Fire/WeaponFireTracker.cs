@@ -19,6 +19,12 @@
 // whose shown box holds the most drawn fire points wins; a blade stays a blade (its kind comes from its mesh only), a
 // run that misses the blade keeps the settled flame instead of a large plume off it; a character whose fire is drawn
 // but not placed this capture (too few points, hidden, no weapon) is dropped at once, so its classic sprites return.
+//
+// Lane B253 (owner report 2026-12-13 kami00_a, "the flames on Auron's sword kinda look garbage"): the blade's up to 4
+// plumes read as separate upright cones along the blade and at the hilt. A blade now burns as one continuous sheet
+// (FireSource.BladeSheet): one source spanning grip to tip, drawn by FireReplacement as a single ribbon whose tongues
+// rise from the whole edge along world up and lean back against the blade's measured motion (the swing trails fire).
+// The B178 plumes stay as BladeFireStyle.Plumes (--blade-fire-style=plumes, ffxu.fire.tune{blade_style="plumes"}).
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -55,6 +61,16 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float BladeRunSlack = 0.25f;
         /// <summary>A blade's fire run shorter than this (world units, end to end) burns as one small plume.</summary>
         internal const float ShortBladeRun = 1.5f;
+        /// <summary>Lane B253: how far a blade sheet takes on the classic sprites' hue (0: the flame ramp's orange).</summary>
+        internal const float SheetTint = 0.3f;
+        /// <summary>Lane B253: a blade sheet is never shorter than this each side of its middle (world units).</summary>
+        internal const float MinSheetHalf = 0.45f;
+        /// <summary>Lane B253: how far (world units) the sheet's tops trail per unit/s of the blade's motion.</summary>
+        internal const float LeanPerSpeed = 0.045f;
+        /// <summary>Lane B253: the trail never reaches past this share of the flames' height.</summary>
+        internal const float MaxLeanShare = 0.85f;
+        /// <summary>Lane B253: a blade that moves farther than this in one frame was cut to, not swung (no trail).</summary>
+        internal const float LeanJump = 6f;
 
         internal enum Kind : byte { None, Compact, Blade }
 
@@ -78,9 +94,19 @@ namespace FFXU.Runtime.Looks.Fire
             public int Samples;
             public int MissedCaptures;
             public bool SeenThisCapture;
+            // lane B253: the sheet's middle last frame and its trail (world), for the lean against the swing
+            public Vector3 PrevMid;
+            public bool HasPrevMid;
+            public Vector3 Lean;
+            // B253 review: the EmitSources call that last drew this sheet; a gap (hidden, Plumes, kind off) restarts
+            // the trail, so a stale middle never throws the flames sideways when the sheet comes back
+            public int LastSheetEmit;
+            // lane B253: the classic sprites' hue (largest channel 1; zero when unmeasured)
+            public Vector3 Hue;
         }
 
         private readonly WeaponSlot[] _slots = new WeaponSlot[MaxTrackedWeapons];
+        private int _emitCount;
         private readonly FireSource[] _sources = new FireSource[MaxWeaponSources];
         private readonly ushort[] _chrs = new ushort[MaxTrackedWeapons];
         private readonly Miss[] _chrMiss = new Miss[MaxTrackedWeapons];
@@ -171,6 +197,7 @@ namespace FFXU.Runtime.Looks.Fire
                 Vector3 wMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 wMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
                 float lumSum = 0f, peakLum = 0f;
+                Vector3 colSum = Vector3.zero; // lane B253: the classic sprites' colour, for the sheet's hue
                 int kept = 0, rejected = 0;
                 int vertLimit = Math.Min(frame.VertexCount, Math.Min(frame.Positions.Length, frame.Colours.Length));
                 for (int i = 0; i < frame.Draws.Count; i++)
@@ -196,8 +223,9 @@ namespace FFXU.Runtime.Looks.Fire
                         if (p.y < minWorldY) minWorldY = p.y;
                         if (p.y > maxWorldY) maxWorldY = p.y;
                         sumWorldY += p.y;
-                        float lum = FireDetector.Luminance(Mathf.Clamp01(c.r * 2f), Mathf.Clamp01(c.g * 2f), Mathf.Clamp01(c.b * 2f))
-                            * Mathf.Max(Mathf.Clamp01(c.a * 2f), 0.35f);
+                        float cr = Mathf.Clamp01(c.r * 2f), cg = Mathf.Clamp01(c.g * 2f), cb = Mathf.Clamp01(c.b * 2f);
+                        colSum += new Vector3(cr, cg, cb);
+                        float lum = FireDetector.Luminance(cr, cg, cb) * Mathf.Max(Mathf.Clamp01(c.a * 2f), 0.35f);
                         lumSum += lum;
                         if (lum > peakLum) peakLum = lum;
                     }
@@ -217,6 +245,7 @@ namespace FFXU.Runtime.Looks.Fire
                 // the slot's smoothing)
                 Kind kind = elongation >= BladeElongation ? Kind.Blade : Kind.Compact;
                 float meanLum = lumSum / kept;
+                Vector3 hue = HueOf(colSum / kept);
                 float brightness = Mathf.Clamp01(0.55f * meanLum + 0.45f * peakLum);
                 Vector3 localBase;
                 float radius, height, halfLen = 0f;
@@ -312,6 +341,7 @@ namespace FFXU.Runtime.Looks.Fire
                     s.Radius = radius;
                     s.Height = height;
                     s.Brightness = brightness;
+                    s.Hue = hue;
                 }
                 else
                 {
@@ -324,6 +354,7 @@ namespace FFXU.Runtime.Looks.Fire
                     s.Radius = Mathf.Lerp(s.Radius, radius, w);
                     s.Height = Mathf.Lerp(s.Height, height, w);
                     s.Brightness = Mathf.Lerp(s.Brightness, brightness, w);
+                    s.Hue = Vector3.Lerp(s.Hue, hue, w);
                 }
             }
             LastRejectedVertices = rejectedTotal;
@@ -353,11 +384,12 @@ namespace FFXU.Runtime.Looks.Fire
         /// is left out of <see cref="TakenMask"/>, so the game's own sprites stay.
         /// </summary>
         internal int EmitSources(Func<ushort, Transform?> actorRootOf, FireSource[] dest, WeaponShownFn? shown = null,
-            Func<ushort, bool>? isShown = null)
+            Func<ushort, bool>? isShown = null, float dt = 0f)
         {
             Array.Clear(_taken, 0, _taken.Length);
             int count = 0;
             int limit = Math.Min(dest.Length, MaxWeaponSources);
+            int emit = ++_emitCount;
             for (int i = 0; i < _slots.Length && count < limit; i++)
             {
                 ref var s = ref _slots[i];
@@ -375,7 +407,60 @@ namespace FFXU.Runtime.Looks.Fire
                 float lightReach = Mathf.Clamp(Mathf.Max(s.Radius, 1f) * 3.8f, 6.0f, 14.0f);
                 Vector3 basePos = wep.TransformPoint(s.LocalBase);
 
-                if (s.Kind == Kind.Blade)
+                if (s.Kind == Kind.Blade && FireLook.BladeStyle == BladeFireStyle.Sheet)
+                {
+                    // lane B253: one continuous sheet along the whole run, grip to tip
+                    Vector3 worldAxis = wep.TransformVector(s.LocalAxis);
+                    float axisLen = worldAxis.magnitude;
+                    Vector3 dir = axisLen > 1e-5f ? worldAxis / axisLen : Vector3.up;
+                    float worldHalf = Mathf.Max(s.LocalHalfLen * axisLen, MinSheetHalf);
+                    // review B253: the run was clipped to the weapon at capture time, but its smoothed length can
+                    // lag a fast swing; clip it again to the weapon's box as drawn now (+BladeRunSlack), so neither
+                    // end of the sheet sits off the blade (census 04: 1.06 outside). Sheets only: a few per battle.
+                    Vector3 sheetBase = basePos;
+                    if (shown != null && shown(s.WeaponSlotId, out Bounds nowBox, out _))
+                    {
+                        nowBox.Expand(2f * BladeRunSlack);
+                        if (ClipRun(basePos, dir, worldHalf, nowBox, out float c0, out float c1) && c1 - c0 > 1e-3f)
+                        {
+                            sheetBase = basePos + dir * (0.5f * (c0 + c1));
+                            worldHalf = Mathf.Max(0.5f * (c1 - c0), MinSheetHalf);
+                        }
+                    }
+                    float height = SheetHeight(s.Height, worldHalf);
+                    if (s.LastSheetEmit != emit - 1) s.HasPrevMid = false; // not drawn last call: no trail to carry
+                    s.LastSheetEmit = emit;
+                    s.Lean = StepLean(ref s, basePos, dt, height);
+                    dest[count++] = new FireSource
+                    {
+                        Base = sheetBase,
+                        BladeHalf = dir * worldHalf,
+                        Lean = s.Lean,
+                        BladeSheet = true,
+                        Radius = SheetTongueWidth(s.Radius),
+                        Height = height,
+                        LightRadius = lightRad,
+                        LightReach = lightReach,
+                        LightPower = 0.30f,
+                        Seed = seed,
+                        Intensity = intensity,
+                        TintR = s.Hue.x,
+                        TintG = s.Hue.y,
+                        TintB = s.Hue.z,
+                        TintAmount = s.Hue.sqrMagnitude > 0f ? SheetTint : 0f,
+                        Alpha = 0.94f,
+                        TempScale = 1.00f,
+                        SmokeShare = 0f,
+                        FlickerAmp = 0.16f,
+                        FlameTaper = 0.66f,
+                        Turbulence = 1.15f,
+                        EmberCount = Mathf.Clamp(Mathf.RoundToInt(worldHalf * 1.2f), 3, 9),
+                        EmberScale = 0.40f,
+                        HasLookStyle = true,
+                        IsWeaponFire = true,
+                    };
+                }
+                else if (s.Kind == Kind.Blade)
                 {
                     Vector3 worldAxis = wep.TransformVector(s.LocalAxis);
                     float worldHalf = s.LocalHalfLen * worldAxis.magnitude;
@@ -442,6 +527,44 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         internal FireSource[] ScratchSources => _sources;
+
+        /// <summary>Lane B253: a colour's hue with its largest channel at 1 (zero for black).</summary>
+        internal static Vector3 HueOf(Vector3 c)
+        {
+            float m = Mathf.Max(c.x, Mathf.Max(c.y, c.z));
+            return m > 1e-3f ? c / m : Vector3.zero;
+        }
+
+        /// <summary>Lane B253: a sheet's flame height: the blade's measured height, never taller than the run is long.</summary>
+        internal static float SheetHeight(float measured, float worldHalf) =>
+            Mathf.Clamp(Mathf.Min(measured * 0.85f, 0.75f + worldHalf * 0.55f), 0.9f, 2.6f);
+
+        /// <summary>Lane B253: one tongue's width in a sheet (the blade's measured thickness; tongues overlap along it).</summary>
+        internal static float SheetTongueWidth(float measuredRadius) => Mathf.Clamp(measuredRadius * 0.62f, 0.32f, 0.72f);
+
+        /// <summary>
+        /// Lane B253: the sheet's trail this frame. The tops lean back against the blade's motion (a swing trails fire),
+        /// smoothed over about a tenth of a second, at most <see cref="MaxLeanShare"/> of the flame's height. A paused or
+        /// still blade stands its flames up again; a jump (a camera cut or a new pose) starts over with none.
+        /// </summary>
+        private static Vector3 StepLean(ref WeaponSlot s, Vector3 mid, float dt, float height)
+        {
+            if (!s.HasPrevMid || dt <= 0f || float.IsNaN(dt))
+            {
+                if (!s.HasPrevMid) s.Lean = Vector3.zero;
+                s.PrevMid = mid;
+                s.HasPrevMid = true;
+                return s.Lean;
+            }
+            Vector3 moved = mid - s.PrevMid;
+            s.PrevMid = mid;
+            if (moved.sqrMagnitude > LeanJump * LeanJump) return Vector3.zero;
+            Vector3 target = -moved / Mathf.Max(dt, 1e-3f) * LeanPerSpeed;
+            float max = MaxLeanShare * height;
+            if (target.sqrMagnitude > max * max) target = target.normalized * max;
+            float k = 1f - Mathf.Exp(-dt * 12f);
+            return Vector3.Lerp(s.Lean, target, k);
+        }
 
         /// <summary>Lane B178 (census): one line per character with weapon fire in the last capture.</summary>
         internal void Describe(StringBuilder sb)

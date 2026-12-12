@@ -158,6 +158,7 @@ public sealed class RealDataIsolation
         ModKeys.ClearForTest();
         AlwaysAtOne.Forced = null;
         FireLook.Override = null;
+        FireLook.BladeStyle = BladeFireStyle.Sheet; // lane B253
         MovieFrameGenRuntime.ResetForTest(null, false);
         MovieFrameGenResources.SetSupportedForTest(null);
         ModelDetailSettings.ResetForTest();
