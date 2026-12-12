@@ -97,6 +97,15 @@ namespace FFXU.Modding
         /// <summary>Each <see cref="Party"/> member's and each <see cref="Battlers"/> entry's motion, by the same index.</summary>
         public readonly List<ModMotion> PartyMotion = new List<ModMotion>();
         public readonly List<ModMotion> BattlerMotion = new List<ModMotion>();
+
+        // ---- API 9 (lane B248) ----
+        /// <summary>
+        /// The Thunder Plains' lightning dodges, as the game's own event scripts count them: every bolt, every bolt
+        /// dodged, the longest run and the run in progress (<see cref="FFXU.Interop.FfxGame.Lightning"/>).
+        /// <see cref="LightningKnown"/> is false where they are not read (outside the plains' rooms).
+        /// </summary>
+        public bool LightningKnown;
+        public int LightningStrikes, LightningDodged, LightningBest, LightningStreak;
     }
 }
 

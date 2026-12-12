@@ -93,6 +93,7 @@ namespace FFXU.Modding
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
                 if (want && w.Follow >= 0) want = Follow(v, s);
+                else if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
                 if (want != v.Shown)
                 {
                     v.Shown = want;
@@ -157,6 +158,37 @@ namespace FFXU.Modding
 
         // ---- layout --------------------------------------------------------------------------------------------------
 
+        /// <summary>The gap between the minimap's bottom edge and a window anchored under it.</summary>
+        private const float UnderGap = 6f;
+
+        /// <summary>
+        /// Lane B248: a window anchored under FFXU's minimap sits at the minimap's left edge, under its bottom edge,
+        /// each frame (the minimap's size is a setting and it may not be drawn), kept whole inside its layer. With no
+        /// minimap drawn it takes the top left corner, as <c>top_left</c> would.
+        /// </summary>
+        private void UnderMinimap(View v)
+        {
+            var w = v.Window;
+            var layer = w.Full ? _full : _safe;
+            if (layer == null) return;
+            const float margin = 16f;
+            float x = margin, y = margin;
+            var corner = Runtime.RoomMap.MapView.Corner;
+            if (corner != null && corner.resolvedStyle.display != DisplayStyle.None && corner.worldBound.width > 0f)
+            {
+                Vector2 at = layer.WorldToLocal(new Vector2(corner.worldBound.xMin, corner.worldBound.yMax));
+                x = at.x;
+                y = at.y + UnderGap;
+            }
+            x += w.X;
+            y += w.Y;
+            float width = v.Root.layout.width;
+            if (width > 0f && x + width > layer.layout.width - margin) x = Math.Max(margin, layer.layout.width - margin - width);
+            var st = v.Root.style;
+            if (Math.Abs(st.left.value.value - x) > 0.01f) st.left = x;
+            if (Math.Abs(st.top.value.value - y) > 0.01f) st.top = y;
+        }
+
         private void Layout(View v)
         {
             var w = v.Window;
@@ -168,7 +200,9 @@ namespace FFXU.Modding
             st.left = auto; st.right = auto; st.top = auto; st.bottom = auto;
             st.translate = new Translate(0, 0);
             const float margin = 16;
-            int col = (int)w.Anchor % 3, row = (int)w.Anchor / 3;
+            // Lane B248: under the minimap is laid out from the top left corner and moved there each frame (Tick)
+            bool under = w.Anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)w.Anchor % 3, row = under ? 0 : (int)w.Anchor / 3;
             if (w.Follow < 0)
             {
                 if (col == 0) st.left = margin + w.X; else if (col == 2) st.right = margin - w.X; else st.left = Length.Percent(50);

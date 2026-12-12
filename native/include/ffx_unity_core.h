@@ -163,6 +163,18 @@ double ffxu_speed_running(ffxu_game *g);
  * frontend keeps the player's speed there unless Settings > Game says otherwise).
  * For 1, 5, 7, 8, 9 and 10, bits 8..15 hold the controller and bits 16..31 the worker. 0 without a game. */
 uint32_t ffxu_minigame_state(ffxu_game *g);
+
+/* ffxu_lightning_record (lane B248): the Thunder Plains' lightning dodge counters, as the game's own event scripts
+ * keep them (native/ffx-unity-core/src/lightning.rs: the script variables v15, v16, v17 and v31). Returns 1 and
+ * fills *out with a game running and its variables read, else 0. */
+typedef struct ffxu_lightning {
+    uint32_t known;  /* 1 */
+    int32_t strikes; /* every bolt so far */
+    int32_t dodged;  /* every bolt dodged */
+    int32_t best;    /* the longest run of dodged bolts */
+    int32_t streak;  /* the run in progress */
+} ffxu_lightning;
+uint32_t ffxu_lightning_record(ffxu_game *g, ffxu_lightning *out);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */

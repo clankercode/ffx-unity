@@ -148,6 +148,7 @@ read the update. They never run during a reload or while another mod runs.
 | `party[i]` | 1 | the front line in order: `name`, `index`, `hp`, `max_hp`, `mp`, `max_mp` |
 | `battlers[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
+| `lightning` | 9 | the Thunder Plains' lightning dodges: `known`, `strikes`, `dodged`, `best`, `streak` (see [API version 9](#api-version-9)) |
 
 A party member's `index` is the character (0 Tidus, 1 Yuna, ...); in a battle its HP and MP are the live values.
 `#ffxu.state.party`, `#ffxu.state.battlers`, `ipairs` and `pairs` work on the read-only tables as on plain ones.
@@ -185,7 +186,8 @@ the middle, laid out top to bottom. A mod has 16 windows at most, a window 48 el
 ```lua
 ffxu.ui.window("counter", {
   title = "Encounters",
-  anchor = "top_right",      -- top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right
+  anchor = "top_right",      -- top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right,
+                             -- under_minimap (API 9: under FFXU's minimap)
   area = "safe",             -- "safe": FFXU's safe area (the box the HUD and menus use); "full": the whole window
   x = 0, y = 60,             -- an offset from the anchor, in UI pixels (1280×720 reference)
   width = 230,               -- 0 or none: as wide as its contents; height likewise
@@ -522,6 +524,25 @@ ffxu.on("update", function()
   end
 end)
 ```
+
+## API version 9
+
+`api = 9` in `mod.toml` (lane B248). Everything in API 1 to 8 stays.
+
+`ffxu.state.lightning` is a read-only table with the Thunder Plains' lightning dodges, as the game's own event scripts
+count them (the variables `ka/kami0000` and `ka/kami0300` add to for every bolt, the ones the Agency's record message
+reports): `strikes` (every bolt so far), `dodged` (every bolt dodged), `best` (the longest run of dodged bolts) and
+`streak` (the run in progress: back to 0 when a bolt hits). `known` is true where the game's variables were read (the
+plains' rooms and the Agency's); elsewhere it is false and the rest 0. FFXU only reads them: a mod can show the
+counters, never change the game's.
+
+A window with `anchor = "under_minimap"` sits at FFXU's minimap's left edge, under its bottom edge, each frame,
+whatever the minimap's size setting; with no minimap drawn it takes the top left corner.
+
+### The bundled mod: Lightning dodges
+
+`StreamingAssets/mods/lightning-dodges` shows those counters in a small window under the minimap, in the two open
+plains only (kami00, kami03), and redraws when a counter changes. It is on until Settings › Mods turns it off.
 
 ## Live reload
 

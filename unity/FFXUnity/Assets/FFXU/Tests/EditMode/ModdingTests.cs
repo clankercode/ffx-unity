@@ -260,7 +260,7 @@ namespace FFXU.Tests
         [TestCase("id = \"m\"\nversion = \"1\"\napi = 1\n", "name")]
         [TestCase("id = \"m\"\nname = \"x\"\napi = 1\n", "version")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\n", "api")]
-        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 9\n", "API 9")]
+        [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 10\n", "API 10")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = 0\n", "api")]
         [TestCase("id = \"m\"\nname = \"x\"\nversion = \"1\"\napi = \"1\"\n", "api")]
         [TestCase("id = \"other\"\nname = \"x\"\nversion = \"1\"\napi = 1\n", "folder")]
@@ -831,7 +831,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
         public void AnErrorStopsOnlyItsMod()
         {
             Write("a-bad", "ffxu.on('update', function() error('boom') end) ffxu.ui.panel('Bad', 'x') ffxu.request.pause(true)");
-            Write("b-api2", "", Toml("b-api2", 9));
+            Write("b-api2", "", Toml("b-api2", 10));
             Write("c-syntax", "this is not lua");
             Write("d-good", "ffxu.on('update', function() ffxu.log('ok') end)");
             Write("e-nomain", null);
@@ -842,7 +842,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(host.Find("a-bad").Error, Does.Contain("boom"));
             Assert.That(_services.Panels.ContainsKey("a-bad"), Is.False, "its panel went");
             Assert.That(_services.Calls, Does.Contain("pause False"), "its pause was let go");
-            Assert.That(host.Find("b-api2").Error, Does.Contain("API 9"));
+            Assert.That(host.Find("b-api2").Error, Does.Contain("API 10"));
             Assert.That(host.Find("c-syntax").Running, Is.False);
             Assert.That(host.Find("e-nomain").Error, Does.Contain("main.lua"));
             Assert.That(host.Find("d-good").Running, Is.True);
@@ -933,6 +933,92 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
 
         // ---- API version 2 (lane B91) -------------------------------------------------------------------------------
 
+        // ---- API 9 (lane B248, thunder-plains) ----
+
+        [Test]
+        public void TheLightningCountersReachModsReadOnlyAndOnlyWhenTheyChange()
+        {
+            Write("lt", @"
+ffxu.on('update', function()
+  local l = ffxu.state.lightning
+  ffxu.log(tostring(l.known) .. ' ' .. tostring(l.strikes) .. ' ' .. tostring(l.dodged) .. ' ' .. tostring(l.best) .. ' ' .. tostring(l.streak))
+  ffxu.log(tostring(pcall(function() l.dodged = 1 end)))
+end)", Toml("lt", 9));
+            var host = Load();
+            _state.LightningKnown = true; _state.LightningStrikes = 15; _state.LightningDodged = 7;
+            _state.LightningBest = 5; _state.LightningStreak = 3;
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            var logs = _services.Logs("lt");
+            Assert.That(logs[0], Does.StartWith("loaded"));
+            Assert.That(logs[1], Is.EqualTo("true 15 7 5 3"));
+            Assert.That(logs[2], Is.EqualTo("false"), "the table is read-only");
+            // a bolt dodged: the run in progress and the total go on
+            _state.LightningDodged = 8; _state.LightningStreak = 4;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("lt")[3], Is.EqualTo("true 15 8 5 4"), "the next update shows the new counters");
+            // outside the plains: not known, all zero
+            _state.LightningKnown = false; _state.LightningStrikes = _state.LightningDodged = _state.LightningBest = _state.LightningStreak = 0;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("lt")[4], Is.EqualTo("false"), "still read-only");
+            Assert.That(_services.Logs("lt")[5], Is.EqualTo("false 0 0 0 0"));
+        }
+
+        [Test]
+        public void AModBeforeApi9HasNoLightningTableAndTheAnchorIsApi9()
+        {
+            Write("old", "ffxu.on('update', function() ffxu.log(tostring(ffxu.state.lightning)) end)", Toml2("old"));
+            Write("um", "ffxu.ui.window('w', { anchor = 'under_minimap', items = { {'text', 'under'} } })", Toml("um", 9));
+            var host = Load();
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("old"), Does.Contain("nil"), "API 2 does not publish it");
+            Assert.That(Window(host, "um", "w").Anchor, Is.EqualTo(ModAnchor.UnderMinimap));
+        }
+
+        [Test]
+        public void BundledLightningDodgesShowsTheCountersInThePlainsOnly()
+        {
+            string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, "lightning-dodges"))) Assert.Ignore("StreamingAssets/mods/lightning-dodges not present");
+            var host = new ModHost(_services, _state, id => id == "encounters" ? true : (bool?)null, () => 0);
+            host.LoadAll(_dir, bundledRoot);
+            var mod = host.Find("lightning-dodges");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            _state.LightningKnown = true; _state.LightningStrikes = 9; _state.LightningDodged = 4;
+            _state.LightningBest = 4; _state.LightningStreak = 4;
+            // the Agency's room: no bolts fall there, no window
+            _state.Level = "/map/ka/kami0100/";
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Null, "not in the Agency");
+            // the south plains: the counters, under the minimap
+            _state.Level = "/map/ka/kami00/";
+            _state.Update = 3;
+            host.Fire(ModEvent.Update);
+            var w = Window(host, "lightning-dodges", "dodges");
+            Assert.That(w, Is.Not.Null);
+            Assert.That(w.Anchor, Is.EqualTo(ModAnchor.UnderMinimap));
+            Assert.That(w.Items[0].Value, Is.EqualTo("4"), "dodged");
+            Assert.That(w.Items[1].Value, Is.EqualTo("4"), "in a row");
+            Assert.That(w.Items[2].Value, Is.EqualTo("4"), "best run");
+            Assert.That(w.Items[3].Value, Is.EqualTo("9"), "bolts so far");
+            // a bolt hits: the run is over, the window says so
+            _state.LightningStrikes = 10; _state.LightningStreak = 0;
+            _state.Update = 4;
+            host.Fire(ModEvent.Update);
+            Assert.That(Window(host, "lightning-dodges", "dodges").Items[1].Value, Is.EqualTo("0"));
+            // the north plains too, another room not
+            _state.Level = "/map/ka/kami03/";
+            _state.Update = 5;
+            host.Fire(ModEvent.Update);
+            Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Not.Null);
+            _state.Level = "/map/ka/kami0200/";
+            _state.Update = 6;
+            host.Fire(ModEvent.Update);
+            Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Null, "elsewhere the window is closed");
+        }
+
         private static string Toml2(string id, string extra = "") => Toml(id, 2, extra);
 
         private ModWindow Window(ModHost host, string mod, string id)
@@ -957,7 +1043,7 @@ ffxu.log(tostring(pcall(ffxu.on, 'no_such_event', print)))");
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(8));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(9));
         }
 
         [Test]

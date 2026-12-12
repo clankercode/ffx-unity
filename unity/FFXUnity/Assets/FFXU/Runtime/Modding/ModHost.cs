@@ -154,7 +154,7 @@ end";
             internal int WarmCalls = WarmUpCalls;
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
-            internal Table State, Room, Leader, PartyData;
+            internal Table State, Room, Leader, PartyData, Lightning;
             internal readonly List<Table> Members = new List<Table>();
             internal readonly ModState Pushed = new ModState();
             internal bool PushedOnce, PauseHeld, HandlersDirty;
@@ -521,6 +521,12 @@ end";
             m.Leader = new Table(script);
             m.PartyData = new Table(script);
             m.State.Set("room", ReadOnly(m, m.Room, "ffxu.state.room"));
+            // API 9 (lane B248): a mod written for an older API does not see the lightning table
+            if (m.Manifest.Api >= 9)
+            {
+                m.Lightning = new Table(script);
+                m.State.Set("lightning", ReadOnly(m, m.Lightning, "ffxu.state.lightning"));
+            }
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -959,6 +965,7 @@ end";
             }
             if (m.Battlers != null) PushBattlers(m, all);
             if (m.Manifest.Api >= 2) PushState2(m, all);
+            if (m.Manifest.Api >= 9) PushState9(m, all);
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 
