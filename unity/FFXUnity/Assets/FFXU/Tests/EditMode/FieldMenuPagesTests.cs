@@ -44,6 +44,32 @@ namespace FFXU.Tests
             return s;
         }
 
+        [Test]
+        public void PartyTableShowsAlignedFieldsAndUpdatesReusedRows()
+        {
+            var s = Snap();
+            s.Save.Frontline = new byte[] { 1, 255, 0 };
+            s.Save.Backline = new byte[] { 0, 2, 255 };
+            s.Save.Gil = 120;
+            s.Save.PlayTime = 3720;
+            var root = new VisualElement();
+            var type = typeof(FieldMenuView).GetNestedType("PartyTable", System.Reflection.BindingFlags.NonPublic);
+            Assert.That(type, Is.Not.Null, "Field menu should render a party table");
+            var table = System.Activator.CreateInstance(type!, new object[] { root });
+            var render = type!.GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var args = new object[] { s, new UiText() };
+            render.Invoke(table, args);
+            var first = root.Q("field-party-row-0");
+            Assert.That(first.Children().Cast<Label>().Select(x => x.text),
+                Is.EqualTo(new[] { "#1", "3", "101 / 200", "10 / 20", "—" }));
+            Assert.That(root.Q("field-party-row-2").Q<Label>().text, Is.EqualTo("#2"));
+            Assert.That(root.Q("field-party-row-3").style.display.value, Is.EqualTo(DisplayStyle.None));
+            s.Save.Members[1].Hp = 0;
+            render.Invoke(table, args);
+            Assert.That(first.Children().Cast<Label>().Select(x => x.text),
+                Is.EqualTo(new[] { "#1", "3", "0 / 200", "10 / 20", "KO" }));
+        }
+
         private static List<string> Rows<T>(T page, Snapshot s) where T : FieldMenuPage
         {
             var rows = new FieldMenuRows();

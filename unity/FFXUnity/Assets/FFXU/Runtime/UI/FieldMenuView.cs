@@ -21,9 +21,10 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B196: the story tutorial controller's bit (slot 0x16, <c>TkMenuCtrlTuto</c>).</summary>
         internal const int TutorialBit = 0x16;
         private readonly VisualElement _party, _menu;
-        private readonly Label _partyText, _footer;
+        private readonly PartyTable _partyTable;
+        private readonly List<CachedName> _optionNames = new();
         private readonly MenuList _choices;
-        private readonly List<string> _names = new(), _members = new();
+        private readonly List<string> _names = new();
         private readonly List<bool> _enabled = new();
         private readonly SphereGridView _grid;
         private readonly FormationView _formation;
@@ -100,7 +101,7 @@ namespace FFXU.Runtime.UI
             _party = Ui.Panel(safe, "field-party", 545);
             _party.style.right = Length.Percent(5); _party.style.top = Length.Percent(8);
             Ui.Label(_party, "ui-title", "Party");
-            _partyText = Ui.Label(_party); _footer = Ui.Label(_party);
+            _partyTable = new PartyTable(_party);
             _menu = Ui.Panel(safe, "field-menu", 280);
             _menu.style.left = Length.Percent(6); _menu.style.bottom = Length.Percent(6);
             Ui.Label(_menu, "ui-title", "Menu"); _choices = ui.Menu(_menu, "field-choices");
@@ -196,24 +197,142 @@ namespace FFXU.Runtime.UI
             if (formationOpen) return;
             if (open != null) { if (!cards) open.Render(s, game, text); return; }
             if (!_main) return;
-            _members.Clear();
-            Span<bool> seen = stackalloc bool[256]; seen.Clear();
-            foreach (byte id in s.Save.Frontline) AddMember(s, text, seen, id);
-            foreach (byte id in s.Save.Backline) AddMember(s, text, seen, id);
+            _partyTable.Render(s, text);
             _names.Clear(); _enabled.Clear();
             foreach (var o in s.Menus.MainOptionList)
-            { _names.Add(o.Name.Length > 0 ? text.Raw(o.Name) : text.Kernel(o.Id)); _enabled.Add(o.Enabled); }
+            {
+                int slot = _names.Count;
+                if (slot == _optionNames.Count) _optionNames.Add(new CachedName());
+                _names.Add(_optionNames[slot].Read(text, o.Id, o.Name, member: false));
+                _enabled.Add(o.Enabled);
+            }
             _choices.Present(_names, s.Menus.MainCursor, 2, _enabled);
-            Ui.Text(_partyText, string.Join("\n", _members));
-            Ui.Text(_footer, $"Gil {s.Save.Gil:N0}    Time {s.Save.PlayTime / 3600}:{s.Save.PlayTime / 60 % 60:00}");
         }
 
-        private void AddMember(Snapshot s, UiText t, Span<bool> seen, byte id)
+        // Snapshot byte arrays are reused in place. Keep an independent copy and only decode on change.
+        private sealed class CachedName
         {
-            if (id == 255 || id >= s.Save.Members.Count || seen[id]) return;
-            seen[id] = true;
-            var m = s.Save.Members[id];
-            _members.Add($"{t.Member(s, id)}    HP {m.Hp}/{m.MaxHp}    MP {m.Mp}/{m.MaxMp}    S.Lv {m.SphereLevels}");
+            private byte[] _bytes = Array.Empty<byte>();
+            private int _id = -1, _version;
+            private UiText _source;
+            private string _value;
+
+            internal string Read(UiText text, int id, byte[] bytes, bool member)
+            {
+                if (_source == text && _version == text.CacheVersion && _id == id && bytes.AsSpan().SequenceEqual(_bytes))
+                    return _value;
+                _source = text;
+                _version = text.CacheVersion;
+                _id = id;
+                if (_bytes.Length != bytes.Length) _bytes = new byte[bytes.Length];
+                bytes.CopyTo(_bytes, 0);
+                _value = bytes.Length == 0 && !member ? text.Kernel(id) : text.Raw(bytes);
+                if (member && _value.Length == 0) _value = $"#{id}";
+                return _value;
+            }
+        }
+
+        private sealed class PartyTable
+        {
+            private readonly Row[] _rows = new Row[18]; // Save.Members has one slot per character index.
+            private readonly Label _gil, _time;
+            private uint? _shownGil, _shownMinutes;
+
+            public PartyTable(VisualElement root)
+            {
+                var header = new Row(root, "field-party-head");
+                header.Element.AddToClassList("field-party-head");
+                string[] columns = { "Name", "S.Lv", "HP", "MP", "Status" };
+                for (int i = 0; i < columns.Length; i++) Ui.Text(header.Cells[i], columns[i]);
+                for (int i = 0; i < _rows.Length; i++) _rows[i] = new Row(root, $"field-party-row-{i}");
+                var footer = new VisualElement { name = "field-party-footer" };
+                footer.AddToClassList("field-party-footer");
+                root.Add(footer);
+                _gil = Ui.Label(footer, "field-party-total");
+                _time = Ui.Label(footer, "field-party-total");
+            }
+
+            internal void Render(Snapshot s, UiText text)
+            {
+                Span<bool> seen = stackalloc bool[256];
+                seen.Clear();
+                int count = 0;
+                AddMembers(s, text, s.Save.Frontline, seen, ref count);
+                AddMembers(s, text, s.Save.Backline, seen, ref count);
+                for (int i = count; i < _rows.Length; i++) Ui.Show(_rows[i].Element, false);
+                if (_shownGil != s.Save.Gil)
+                {
+                    _shownGil = s.Save.Gil;
+                    Ui.Text(_gil, $"Gil  {s.Save.Gil:N0}");
+                }
+                uint minutes = s.Save.PlayTime / 60;
+                if (_shownMinutes != minutes)
+                {
+                    _shownMinutes = minutes;
+                    Ui.Text(_time, $"Time  {minutes / 60}:{minutes % 60:00}");
+                }
+            }
+
+            private void AddMembers(Snapshot s, UiText text, byte[] ids, Span<bool> seen, ref int count)
+            {
+                foreach (byte id in ids)
+                {
+                    if (count == _rows.Length) return;
+                    if (id == 255 || id >= s.Save.Members.Count || seen[id]) continue;
+                    seen[id] = true;
+                    _rows[count++].Render(s.Save.Members[id], id, text);
+                }
+            }
+
+            private sealed class Row
+            {
+                internal readonly VisualElement Element;
+                internal readonly Label[] Cells = new Label[5];
+                private readonly CachedName _name = new();
+                private byte? _level;
+                private (uint Current, uint Max)? _hp, _mp;
+
+                internal Row(VisualElement parent, string name)
+                {
+                    Element = new VisualElement { name = name };
+                    Element.AddToClassList("field-party-row");
+                    parent.Add(Element);
+                    for (int i = 0; i < Cells.Length; i++)
+                    {
+                        var cell = Cells[i] = Ui.Label(Element, "field-party-cell");
+                        cell.enableRichText = false;
+                        cell.AddToClassList(i switch
+                        {
+                            0 => "field-party-name", 1 => "field-party-level",
+                            4 => "field-party-status", _ => "field-party-vitals",
+                        });
+                    }
+                }
+
+                internal void Render(PartyMember m, int id, UiText text)
+                {
+                    Ui.Show(Element, true);
+                    Ui.Text(Cells[0], _name.Read(text, id, m.Name, member: true));
+                    if (_level != m.SphereLevels)
+                    {
+                        _level = m.SphereLevels;
+                        Ui.Text(Cells[1], m.SphereLevels.ToString());
+                    }
+                    if (_hp != (m.Hp, m.MaxHp))
+                    {
+                        _hp = (m.Hp, m.MaxHp);
+                        Ui.Text(Cells[2], $"{m.Hp} / {m.MaxHp}");
+                        bool ko = m.Hp == 0 && m.MaxHp != 0; // No other field ailment is in the save snapshot.
+                        Ui.Text(Cells[4], ko ? "KO" : "—");
+                        Cells[4].EnableInClassList("field-party-ko", ko);
+                    }
+                    if (_mp != (m.Mp, m.MaxMp))
+                    {
+                        _mp = (m.Mp, m.MaxMp);
+                        Ui.Text(Cells[3], $"{m.Mp} / {m.MaxMp}");
+                    }
+                }
+            }
         }
     }
 }
