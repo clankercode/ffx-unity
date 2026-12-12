@@ -335,16 +335,56 @@ namespace FFXU.Tests
             Assert.That(MessageView.IsBorderlessLabel(battle: false, window: 1, labelFrame, optionCount: 2), Is.False);
             Assert.That(MessageView.IsBorderlessLabel(battle: true, window: 1, labelFrame, optionCount: 0), Is.False);
 
-            // At 16:9 (1280x720), top-left anchor maps (150, 165) linearly into 1280x720
+            // At 16:9 (1280x720) the 4:3 TO box (512 x 720/416) is centred in the painting; the text starts 32/12 in
+            float hs = 720f / 416f, box = (1280f - 512f * hs) * 0.5f;
             var pos16 = MessageView.AnchorBorderless(new Vector2(1280, 720), new Vector2(120, 32), 150, 165, 0, 16f / 9f);
-            Assert.That(pos16.x, Is.EqualTo(150f / 512f * 1280f).Within(1e-2f));
-            Assert.That(pos16.y, Is.EqualTo(165f / 448f * 720f).Within(1e-2f));
+            Assert.That(pos16.x, Is.EqualTo(box + (150f + 32f) * hs).Within(1e-2f));
+            Assert.That(pos16.y, Is.EqualTo((165f + 12f) * hs).Within(1e-2f));
 
-            // At 21:9 (1680x720), the 16:9 route map is centered with left margin 200 px and width 1280 px
+            // At 21:9 (1680x720), the same place in the 16:9 painting, which is centered with left margin 200
             float aspect21 = 1680f / 720f;
             var pos21 = MessageView.AnchorBorderless(new Vector2(1680, 720), new Vector2(120, 32), 150, 165, 0, aspect21);
-            Assert.That(pos21.x, Is.EqualTo(200f + 150f / 512f * 1280f).Within(1e-1f));
+            Assert.That(pos21.x, Is.EqualTo(200f + pos16.x).Within(1e-1f));
             Assert.That(pos21.y, Is.EqualTo(pos16.y).Within(1e-2f));
+        }
+
+        /// <summary>
+        /// Review of lane B250 (owner report 2026-12-10_2351_kami00, "the text and the map aren't aligned
+        /// horizontally"): ka/kami0000's labels are type-1 TO windows at negative x (window 1 at (-25, 70), 3 at
+        /// (-55, 80), anchor 0, style 1). The game places them with <c>TOWideWindowX</c> in a 512 x H/416 box centred
+        /// in the 16:9 scene and leaves them unclamped on map 140; the painting fills that scene box at every aspect.
+        /// The old transform stretched x/512 over the painting, used y/448, ignored the frame padding and clamped the
+        /// windows to x = 8, so every name moved off its stop.
+        /// </summary>
+        [Test]
+        public void BorderlessLabelsFollowTheGamesTypeOneWindowBoxInThePainting()
+        {
+            var size = new Vector2(100, 20);
+            foreach (var (vw, vh) in new[] { (1280f, 720f), (1680f, 720f), (960f, 720f) })
+            {
+                var view = new Vector2(vw, vh);
+                float aspect = vw / vh;
+                var paint = MessageView.PaintingRect(view, aspect);
+                // the label frame is the painting's rectangle (the shader's FFX_LAYER block): 16:9, the view's height
+                Assert.That(paint.width / paint.height, Is.EqualTo(16f / 9f).Within(1e-3f), $"{vw}x{vh} painting aspect");
+                Assert.That(paint.center.x, Is.EqualTo(vw * 0.5f).Within(1e-2f), $"{vw}x{vh} painting centred");
+                float hs = paint.height / 416f;
+                float box = paint.x + (paint.width - 512f * hs) * 0.5f;
+
+                // kami00 window 1 (-25, 70): left of the 4:3 box's edge, not clamped to the screen's
+                var w1 = MessageView.AnchorBorderless(view, size, -25, 70, 0, aspect);
+                Assert.That(w1.x, Is.EqualTo(box + (-25f + 32f) * hs).Within(1e-2f), $"{vw}x{vh} window 1 x");
+                Assert.That(w1.y, Is.EqualTo(paint.y + (70f + 12f) * hs).Within(1e-2f), $"{vw}x{vh} window 1 y");
+
+                // the TO box's centre column (256) is the painting's centre whatever the aspect
+                var mid = MessageView.AnchorBorderless(view, size, 256 - 32, 208 - 12, 0, aspect);
+                Assert.That(mid.x, Is.EqualTo(paint.center.x).Within(1e-2f), $"{vw}x{vh} centre column");
+                Assert.That(mid.y, Is.EqualTo(paint.center.y).Within(1e-2f), $"{vw}x{vh} centre row");
+
+                // a right-anchored window's text ends 32 units inside its point
+                var tr = MessageView.AnchorBorderless(view, size, 400, 100, 2, aspect);
+                Assert.That(tr.x + size.x, Is.EqualTo(box + (400f - 32f) * hs).Within(1e-2f), $"{vw}x{vh} anchor 2");
+            }
         }
     }
 }

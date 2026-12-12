@@ -78,6 +78,12 @@ namespace FFXU.Runtime.UI
         /// <summary>The Esc menu's layer (glass, pages, prompts). Later siblings paint on top of game messages.</summary>
         internal VisualElement Layer => _dim;
         private readonly Label _title, _help, _noteLabel;
+        // Review of B250: drawn only while warming, so the fallback font's atlas holds FallbackGlyphs before any menu.
+        private readonly Label _warmGlyphs = new Label(FallbackGlyphs)
+        {
+            pickingMode = PickingMode.Ignore,
+            style = { position = Position.Absolute, left = 0, top = 0 },
+        };
         private readonly MenuList _menu, _categories;
         /// <summary>Lane B111 (pause-info): the left rail's room map and place.</summary>
         private readonly PauseInfoView _info;
@@ -255,22 +261,32 @@ namespace FFXU.Runtime.UI
         /// builds the blur's pipeline state. Spread over frames; <see cref="ReadOpenInput"/> waits for it.
         /// Call once the gameplay panel exists (Ui builds at scene load or deferred after the setup flow).
         /// </summary>
+        /// <summary>
+        /// Printable ASCII and the menus' symbols, added to the text font's atlas at warm-up. A glyph first drawn later
+        /// grows the dynamic atlas on that frame: the Triangle table's "—" cost its first open +45 ms and +7.4 MB
+        /// (review of B250). UiWarmGlyphsTests fails on a UI symbol missing from here and from FallbackGlyphs.
+        /// </summary>
+        internal const string WarmGlyphs =
+            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×…·↑↓←→○%—±Δ–’•↕−□●";
+
+        /// <summary>
+        /// The menus' symbols Lato lacks: UI Toolkit draws them from its text settings' fallback font, which FFXU does
+        /// not hold, so they are warmed by drawing them once in the hidden warm-up tree (<see cref="_warmGlyphs"/>).
+        /// </summary>
+        internal const string FallbackGlyphs = "▸␣▲△▶▼◀◂◆★✓✚";
+
         internal void WarmUp(FontAsset font)
         {
             if (_warm || _warmStep >= 0) return;
             _warmStep = 0;
-            if (font != null)
-            {
-                // Printable ASCII and the menu's symbols; ▸ (the rows' cursor) is not in Lato and comes from a fallback.
-                string glyphs = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×▸…·↑↓←→○%";
-                font.TryAddCharacters(glyphs, out _);
-            }
+            if (font != null) font.TryAddCharacters(WarmGlyphs, out _);
             _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
             // Nearly transparent, not 0: an opacity-0 tree is skipped by the renderer, so its meshes and shaders would
             // first be built on the first real open.
             _dim.style.opacity = 0.01f;
             _dim.pickingMode = PickingMode.Ignore;
             _box.pickingMode = PickingMode.Ignore; // invisible while warming: it must not take clicks
+            _box.Add(_warmGlyphs);
             Shown(_dim, true); Shown(_box, true); Shown(_pause, true);
         }
 
@@ -320,6 +336,7 @@ namespace FFXU.Runtime.UI
                 _info.Place();
                 _background.WarmResting(false);
                 Shown(_box, false); Shown(_dim, false);
+                _warmGlyphs.RemoveFromHierarchy();
                 _dim.style.opacity = 1;
                 _box.pickingMode = PickingMode.Position;
                 _warm = true;

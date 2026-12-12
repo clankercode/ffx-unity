@@ -266,6 +266,9 @@ namespace FFXU.Runtime
         // Command line: --subtitle-background=on|off (MessageView.SubtitleBackgroundArg).
         public bool SubtitleBackground;
 
+        // Interface › Subtitle speaker: Tinted (default), Badge, Gold, Legacy.
+        public int SubtitleNameStyle;
+
         // lane B217 (autosave-chocobo): Settings › Interface › "Autosave indicator" (0 Chocobo, 1 Text, 2 Off; default 0).
         // Command line: --autosave-indicator=chocobo|text|off.
         public int AutosaveIndicator;
