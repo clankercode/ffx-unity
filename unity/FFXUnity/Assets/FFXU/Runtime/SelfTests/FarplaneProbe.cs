@@ -25,6 +25,7 @@ using FFXU.Runtime.Effects;
 using FFXU.Runtime.Effects.Remaster;
 using FFXU.Runtime.Looks.Fire;
 using UnityEngine;
+using Unity.Profiling;
 
 namespace FFXU.Runtime
 {
@@ -94,24 +95,39 @@ namespace FFXU.Runtime
             return Vector3.zero;
         }
 
+        /// <summary>
+        /// Walks the leader to <c>--farplane-walk=x,z</c> (a snapshot position; the world mirrors its x): on the game's
+        /// own walk mesh when click-to-move holds one, else with the game's stick.
+        /// </summary>
         private IEnumerator Walk(GameHost host, string level)
         {
             double began = Time.realtimeSinceStartupAsDouble;
             string end = "given up";
+            Vector3 goal = new Vector3(-_walk.x, 0f, _walk.y);
+            var ctrl = ClickToMoveController.Instance;
+            bool started = false;
+            if (ctrl != null && ctrl.HasNav && ctrl.Nav.NearestOpenPoint(goal, 60f, out Vector3 open, out int tri))
+                started = ctrl.StartWalkToWorldPoint(open, tri);
+            Log($"walk to {_walk.x:F1},{_walk.y:F1}: click-to-move started {started}");
             while (true)
             {
                 yield return null;
                 double now = Time.realtimeSinceStartupAsDouble;
                 Vector3 p = Leader(host);
                 float dx = _walk.x - p.x, dz = _walk.y - p.z, dist = Mathf.Sqrt(dx * dx + dz * dz);
-                var camera = StateView3D.ClassicCamera;
-                Vector2 forward = camera != null ? CameraMath.Flat(camera.transform.forward) : Vector2.zero;
-                Vector2 right = camera != null ? CameraMath.Flat(camera.transform.right) : Vector2.zero;
                 var here = host.View.Current;
                 if (here == null || here.World.Level != level || !here.World.PlayerControl) { end = "the game took the control"; break; }
-                if (dist < 1.2f) { end = "arrived"; break; }
-                if (forward == Vector2.zero || right == Vector2.zero || now - began > 60) { end = "given up"; break; }
-                GameInput.SyntheticStick = ClickToMoveMath.StickForDirection(new Vector2(dx / dist, dz / dist), dist, forward, right, false);
+                if (dist < 1.5f) { end = "arrived"; break; }
+                if (now - began > 120 || (now - began > 3 && !started)) { end = "given up"; break; }
+                if (!started)
+                {
+                    // the goal's direction in the game camera's frame (the world mirrors the snapshot's x)
+                    var camera = StateView3D.ClassicCamera;
+                    Vector2 forward = camera != null ? CameraMath.Flat(camera.transform.forward) : Vector2.zero;
+                    Vector2 right = camera != null ? CameraMath.Flat(camera.transform.right) : Vector2.zero;
+                    if (forward != Vector2.zero && right != Vector2.zero)
+                        GameInput.SyntheticStick = ClickToMoveMath.StickForDirection(new Vector2(-dx / dist, dz / dist), dist, forward, right, false);
+                }
             }
             GameInput.SyntheticStick = Vector2.zero;
             _walking = false;
@@ -148,7 +164,7 @@ namespace FFXU.Runtime
                 var w = host.View.Current;
                 if (w != null && Settled(host))
                 {
-                    if (_event == null) { if (w.World.PlayerControl) break; }
+                    if (_event == null || _walking) { if (w.World.PlayerControl) break; }
                     else if (w.World.Event == _event)
                     {
                         if (w.World.EventFrame >= _eventFrame && w.World.EventFrame <= _eventFrame + 40u) break;
@@ -167,7 +183,21 @@ namespace FFXU.Runtime
             Directory.CreateDirectory(_dir);
             if (_cam is { } c) { world.CloseUpFov = _fov; world.CloseUp = c; }
             for (int i = 0; i < 10; i++) yield return null;
+            bool walked = _walking;
             if (_walking) yield return Walk(host, s.World.Level);
+            // with a walk the event frame is waited for afterwards (the game reaches it once the leader stands there)
+            if (walked && _event != null)
+            {
+                double until = Time.realtimeSinceStartupAsDouble + 150;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < until)
+                {
+                    var w = host.View.Current;
+                    if (w != null && w.World.Event == _event && w.World.EventFrame >= _eventFrame) break;
+                    yield return null;
+                }
+                var w1 = host.View.Current;
+                Log(w1 != null ? $"event {w1.World.Event} at frame {w1.World.EventFrame}" : "no field");
+            }
             s = host.View.Current;
             if (s == null) { SelfTestExit.Quit(1); yield break; }
             var cam0 = StateView3D.ClassicCamera;
@@ -201,6 +231,14 @@ namespace FFXU.Runtime
             WriteActors(Path.Combine(_dir, "actors.txt"), s);
             string look = Looks.LiveLook.Classic ? "classic" : "remastered";
             yield return Shot(Path.Combine(_dir, look + ".png"));
+            if (ActorFadeDepth.Active > 0)
+            {
+                // the same held frame with the depth pre-pass suspended (lane B249): what the front-surface rule changes
+                ActorFadeDepth.Suspend = true;
+                for (int i = 0; i < 4; i++) yield return null;
+                yield return Shot(Path.Combine(_dir, look + "-nodepth.png"));
+                ActorFadeDepth.Suspend = false;
+            }
             bool on = !Looks.LiveLook.Classic && EffectReplacements.Master && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
             if (on)
             {
@@ -215,8 +253,68 @@ namespace FFXU.Runtime
             File.WriteAllText(Path.Combine(_dir, "flies.tsv"), _rows.ToString());
             File.WriteAllText(Path.Combine(_dir, "groups.tsv"), _groups.ToString());
             Log($"PASS: {look}, pyreflies {(on ? "on" : "the game's cards")}, {FireRuntime.Instance!.FieldPyreflies!.Describe()}");
+
+            // the cost of the held view once the trace's own work is over: the frames of the trace's seconds, unpaused
+            CostBegin();
+            for (double c0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - c0 < _trace;)
+            {
+                yield return null;
+                CostSample();
+            }
+            CostLog();
             yield return null;
             SelfTestExit.Quit(0);
+        }
+
+        // ---- cost (lane B249): the held view's frames, cited as the benches cite theirs ------------------------------------
+        private readonly List<double> _costMain = new(2048), _costRender = new(2048), _costGpu = new(2048);
+        private ProfilerRecorder _costRecMain, _costRecPresent, _costRecGfx, _costRecFps, _costRecRender, _costRecGpu;
+        private long _costGcAt;
+
+        private static ProfilerRecorder CostRecorder(ProfilerCategory category, string name)
+        {
+            try { return ProfilerRecorder.StartNew(category, name, 1); }
+            catch { return default; }
+        }
+
+        private void CostBegin()
+        {
+            _costRecMain = CostRecorder(ProfilerCategory.Render, "CPU Main Thread Frame Time");
+            _costRecPresent = CostRecorder(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+            _costRecGfx = CostRecorder(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+            _costRecFps = CostRecorder(ProfilerCategory.Internal, "WaitForTargetFPS");
+            _costRecRender = CostRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+            _costRecGpu = CostRecorder(ProfilerCategory.Render, "GPU Frame Time");
+            _costGcAt = GC.GetAllocatedBytesForCurrentThread();
+        }
+
+        private static double CostMs(ProfilerRecorder r) => r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1;
+
+        /// <summary>One frame: the main thread's work without its waits, the render thread and the GPU, in ms.</summary>
+        private void CostSample()
+        {
+            double main = CostMs(_costRecMain), present = CostMs(_costRecPresent), gfx = CostMs(_costRecGfx), fps = CostMs(_costRecFps);
+            if (main > 0) _costMain.Add(Math.Max(0, main - (Math.Max(present, gfx) + fps)));
+            double render = CostMs(_costRecRender), gpu = CostMs(_costRecGpu);
+            if (render > 0) _costRender.Add(render);
+            if (gpu > 0) _costGpu.Add(gpu);
+        }
+
+        private static string CostMeanP95P99(List<double> values)
+        {
+            if (values.Count == 0) return "n/a";
+            var sorted = values.ToArray();
+            Array.Sort(sorted);
+            double mean = 0;
+            foreach (var v in sorted) mean += v;
+            return $"{mean / sorted.Length:F2} / {sorted[(int)(0.95 * (sorted.Length - 1))]:F2} / {sorted[(int)(0.99 * (sorted.Length - 1))]:F2}";
+        }
+
+        private void CostLog()
+        {
+            int frames = Math.Max(_costMain.Count, 1);
+            Log($"cost over {_costMain.Count} frame(s) of the held view (mean / p95 / p99, ms): main work {CostMeanP95P99(_costMain)}; "
+                + $"render thread {CostMeanP95P99(_costRender)}; GPU {CostMeanP95P99(_costGpu)}; GC {(GC.GetAllocatedBytesForCurrentThread() - _costGcAt) / (double)frames:F0} B/frame");
         }
 
         private void Trace(Snapshot s)
@@ -326,6 +424,20 @@ namespace FFXU.Runtime
         private static void DumpRenderers(StringBuilder sb, UnityEngine.Camera cam, Snapshot s)
         {
             var roots = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsSortMode.None);
+            // every model root the state view holds ("Actor <model>"), drawn or not: world x is the snapshot's mirrored
+            foreach (var t in roots)
+            {
+                if (t.parent != null || !t.name.StartsWith("Actor ", StringComparison.Ordinal)) continue;
+                int all = 0, on = 0, vis = 0;
+                foreach (var r in t.GetComponentsInChildren<Renderer>(true))
+                {
+                    all++;
+                    if (r.enabled && r.gameObject.activeInHierarchy) on++;
+                    if (r.isVisible) vis++;
+                }
+                sb.Append("  model-root ").Append(t.name).Append(" world ").Append(t.position.ToString("F2")).Append(" scale ").Append(t.lossyScale.x.ToString("F2"))
+                    .Append(": ").Append(all).Append(" renderer(s), ").Append(on).Append(" on, ").Append(vis).Append(" visible").Append('\n');
+            }
             for (int i = 0; i < s.Actors.Count; i++)
             {
                 var a = s.Actors[i];
@@ -333,7 +445,8 @@ namespace FFXU.Runtime
                 int shown = 0;
                 foreach (var t in roots)
                 {
-                    if (t.parent != null || !t.name.StartsWith(a.Model, StringComparison.Ordinal)) continue;
+                    // the state view names a model's root "Actor <model>" (StateView3D)
+                    if (t.parent != null || !(t.name == "Actor " + a.Model || t.name.StartsWith("Actor " + a.Model + " ", StringComparison.Ordinal))) continue;
                     foreach (var r in t.GetComponentsInChildren<Renderer>(false))
                     {
                         var b = r.bounds;
