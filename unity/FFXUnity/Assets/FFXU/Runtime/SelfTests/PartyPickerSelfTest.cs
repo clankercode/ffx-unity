@@ -20,7 +20,8 @@ namespace FFXU.Runtime.SelfTests
     /// <summary>
     /// The party picker's self-check (lane B150):
     /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N] [--picker-garments[=MODELS]]</c>
-    /// (<c>--picker-garments</c>, lane B247: logs each staged model's cloth as the picker draws it).
+    /// (<c>--picker-garments</c>, lane B247: logs each staged model's cloth as the picker draws it;
+    /// <c>--picker-closeup=MODEL</c> with <c>--picker-shots</c>: that member's cell drawn close on the hips).
     /// <para>
     /// From field control it opens the Triangle menu and, for every option that asks for a member (Abilities,
     /// Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's
@@ -48,6 +49,7 @@ namespace FFXU.Runtime.SelfTests
         private readonly SelfTestProgress _stall = new("Party picker");
         private readonly List<string> _passed = new();
         private string? _garmentModels;
+        private string? _closeUp;
         private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -66,6 +68,7 @@ namespace FFXU.Runtime.SelfTests
             _cycles = Math.Clamp(GameSettings.Int("picker-cycles", 20), 0, 100);
             // lane B247: --picker-garments[=MODELS] logs each staged model's cloth as the picker draws it
             _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
+            _closeUp = GameSettings.Arg("picker-closeup");
         }
 
         private IEnumerator Start()
@@ -654,6 +657,8 @@ namespace FFXU.Runtime.SelfTests
         private IEnumerator Pictures(PartyPickerView picker, string name)
         {
             if (string.IsNullOrEmpty(_shotsDir)) yield break;
+            // lane B247: --picker-closeup=MODEL draws that member's cell close on the hips in the pictures
+            picker.Stage.CloseUpForTest = _closeUp;
             bool saved = LiveLook.Classic;
             foreach (bool classic in new[] { false, true })
             {
