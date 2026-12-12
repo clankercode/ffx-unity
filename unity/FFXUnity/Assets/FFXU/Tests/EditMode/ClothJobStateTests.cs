@@ -325,6 +325,75 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ARoomChangeWhileAStepIsInFlightGivesEachBlockBackOnce()
+        {
+            // review B243: a surface stops while a step is in flight, and the room changes before the step ends. The block it
+            // let go of waits once to be given back (the room change must not take it again): in the spare list twice, it
+            // would be handed to two surfaces of the new room, and they would hold one range
+            var bones = new[] { Bone(Vector3.zero), Bone(new Vector3(0f, 1f, 0f)) };
+            var bind = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            var a = On(ClothOwnCamerasTests.RowsOnBones(3, 3, 2), bones, bind);
+            var b = On(ClothOwnCamerasTests.RowsOnBones(3, 4, 2), bones, bind);
+            Step(a, Dt, true);
+            Step(b, Dt, true);
+            var results = new List<ClothFallbackJob.Result>();
+            ClothFallbackJob.Batch.Clear(); ClothFallbackJob.BatchDt.Clear(); ClothFallbackJob.BatchStart.Clear(); ClothFallbackJob.BatchFresh.Clear();
+            ClothFallbackJob.BatchFar.Clear(); ClothFallbackJob.BatchLag.Clear();
+            foreach (var s in new[] { a, b }) { ClothFallbackJob.Batch.Add(s); ClothFallbackJob.BatchDt.Add(Dt); ClothFallbackJob.BatchStart.Add(false); ClothFallbackJob.BatchFresh.Add(false); }
+            Assert.AreEqual(2, ClothFallbackJob.Pack(0, 0));
+            ClothFallbackJob.Schedule();
+            ClothFallbackJob.Release(a);      // its binding is reset before the step ends
+            ClothFallbackJob.ReleaseAll();    // and the room changes meanwhile
+            Assert.IsNull(b.Mem, "the room change: no surface keeps its memory");
+            Assert.AreEqual(2, ClothFallbackJob.LiveBlocks, "nothing is given while the step writes it");
+            ClothFallbackJob.Complete(results);
+            Assert.AreEqual(2, results.Count);
+            Assert.AreEqual(0, ClothFallbackJob.LiveBlocks, "each block once: the step ended");
+
+            // three surfaces of the new room take blocks: three, each its own
+            var fresh = new ClothFallback.State[3];
+            for (int k = 0; k < fresh.Length; k++)
+            {
+                fresh[k] = On(ClothOwnCamerasTests.RowsOnBones(3 + k, 3, 2), bones, bind);
+                Step(fresh[k], Dt, true);
+            }
+            Assert.AreEqual(3, ClothFallbackJob.LiveBlocks);
+            for (int i = 0; i < fresh.Length; i++)
+                for (int j = 0; j < i; j++)
+                {
+                    Assert.AreNotSame(fresh[j].Mem, fresh[i].Mem, $"surfaces {j} and {i} do not share a block");
+                    Assert.AreNotEqual(fresh[j].Mem!.Slot, fresh[i].Mem!.Slot, $"surfaces {j} and {i} do not share a slot range");
+                }
+            foreach (var s in fresh)
+            {
+                var r = Step(s, Dt, false);
+                Assert.AreEqual(0, r.Status & (ClothFallbackJob.Started | ClothFallbackJob.NotFinite | ClothFallbackJob.SkinBad), "each steps on in its own range");
+            }
+        }
+
+        [Test]
+        public void ASurfaceRebuiltForAnotherMeshTakesNewMemoryAndGivesTheOldBack()
+        {
+            // review B243: a surface that still holds memory is rebuilt for another topology (the pack's Fits finds the old
+            // block the wrong size): it takes a block for the new one, and the old one is given back, not kept
+            var bones = new[] { Bone(Vector3.zero), Bone(new Vector3(0f, 1f, 0f)) };
+            var bind = new[] { Matrix4x4.identity, Matrix4x4.identity };
+            var st = On(ClothOwnCamerasTests.RowsOnBones(3, 3, 2), bones, bind);
+            Step(st, Dt, true);
+            Assert.AreEqual(1, ClothFallbackJob.LiveBlocks);
+            var rebuilt = ClothOwnCamerasTests.RowsOnBones(5, 6, 2);
+            st.Topo = rebuilt;
+            ClothFallback.Allocate(st);   // as Prepare does for the new mesh
+            Step(st, Dt, true);
+            Assert.IsNotNull(st.Mem, "it takes memory for the new topology");
+            Assert.AreEqual(rebuilt.Count, st.Mem!.Count, "a block of the new topology's size");
+            // (the block may be the old one, back from the spare list: what must not stay is a second held block)
+            Assert.AreEqual(1, ClothFallbackJob.LiveBlocks, "the old block went back: none is kept for it");
+            ClothFallbackJob.Release(st);
+            Assert.AreEqual(0, ClothFallbackJob.LiveBlocks, "and the new one with it");
+        }
+
+        [Test]
         public void GrowingTheMemoryKeepsTheEarlierSurfacesState()
         {
             // the arenas grow as surfaces come (never a frame's allocation), and what they held is carried over
