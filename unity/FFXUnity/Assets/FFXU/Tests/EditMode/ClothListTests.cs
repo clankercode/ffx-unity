@@ -19,6 +19,8 @@ namespace FFXU.Tests.EditMode
         public void TearDown()
         {
             ClothView.FetchForTest = null;
+            GameStateView.OwnCameraForTest = null;
+            ClothView.MeasureFallback = GameSettings.Flag("selftest-hd-sleeves");
             ClothView.RebuildEveryUpdate = GameSettings.Arg("cloth-list") == "rebuild";
             ClothFallback.Forced.Clear();
             ClothFallback.Enabled = !GameSettings.Flag("no-cloth-fallback");
@@ -114,7 +116,9 @@ namespace FFXU.Tests.EditMode
 
         /// <summary>
         /// A character's cloth model and the view the list reads: two classic surfaces of <see cref="Points"/> points on one
-        /// renderer, or (swapped) one high-detail surface of 2 points through a transfer from the low-poly segment.
+        /// renderer, or (swapped) one high-detail surface of 2 points through a transfer from the low-poly segment. With
+        /// <paramref name="drivable"/> the renderer shows a mesh the C# cloth can drive (<see cref="Drivable"/>); with a
+        /// <paramref name="group"/> (swapped) a hair part the low-poly cloth moves by displacement (lane B158).
         /// </summary>
         private sealed class Rig : IDisposable
         {
@@ -123,20 +127,22 @@ namespace FFXU.Tests.EditMode
             public readonly World World = new();
             public readonly List<ClothView.Binding> Surfaces = new();
             private readonly List<GameObject> _made = new();
+            private Mesh _mesh;
             private int _frame = 100;
 
-            public Rig(ushort slot, string model, bool swapped = false)
+            public Rig(ushort slot, string model, bool swapped = false, Retarget.DisplacementGroup group = null, bool drivable = false)
             {
-                ClassicLibrary.Instance instance = Model(model, swapped);
+                ClassicLibrary.Instance instance = Model(model, swapped, group, drivable);
                 World.Models[slot] = instance;
                 if (swapped) World.Swapped.Add(slot);
             }
 
-            private ClassicLibrary.Instance Model(string name, bool swapped)
+            private ClassicLibrary.Instance Model(string name, bool swapped, Retarget.DisplacementGroup group, bool drivable)
             {
                 var root = new GameObject("model " + name); _made.Add(root);
                 var node = new GameObject("sleeve"); _made.Add(node); node.transform.SetParent(root.transform, false);
                 var renderer = node.AddComponent<MeshRenderer>();
+                if (drivable) { _mesh = Drivable(); node.AddComponent<MeshFilter>().sharedMesh = _mesh; }
                 ClassicLibrary.Instance instance;
                 if (swapped)
                 {
@@ -166,11 +172,20 @@ namespace FFXU.Tests.EditMode
                         Surfaces.Add(item);
                     }
                 }
+                if (group != null)
+                {
+                    var item = new ClothView.Binding
+                    {
+                        Renderer = renderer, Instance = Instance, Surface = new ClothView.Surface(0, 0, 0, group.TotalSlots, 2), DisplacementGroup = group,
+                    };
+                    instance.Cloth.Add(item);
+                    Surfaces.Add(item);
+                }
                 return instance;
             }
 
             /// <summary>Another model instance for the same character (a pool's swap).</summary>
-            public ClassicLibrary.Instance AnotherModel() => Model("another", false);
+            public ClassicLibrary.Instance AnotherModel() => Model("another", false, null, false);
 
             /// <summary>The view shows the game's update <paramref name="current"/> (after <paramref name="previous"/>) in a new frame.</summary>
             public void Show(Snapshot previous, Snapshot current, bool cut = false)
@@ -186,7 +201,52 @@ namespace FFXU.Tests.EditMode
             {
                 Cloth.Dispose();
                 foreach (var go in _made) if (go != null) UnityEngine.Object.DestroyImmediate(go);
+                if (_mesh != null) UnityEngine.Object.DestroyImmediate(_mesh);
             }
+        }
+
+        /// <summary>
+        /// A mesh the C# cloth drives (as ClothFallbackTests'): 4 slots, the first two pinned, whose UV 2 is their atlas slot.
+        /// </summary>
+        private static Mesh Drivable()
+        {
+            var mesh = new Mesh { name = "sleeve cloth" };
+            mesh.SetVertices(new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 0, 1), new Vector3(1, 0, 1) });
+            mesh.SetUVs(2, new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(2, 0), new Vector2(3, 0) });
+            mesh.SetColors(new[] { new Color(0.2f, 0, 0, 1), new Color(0.2f, 0, 0, 1), Color.white, Color.white });
+            mesh.SetTriangles(new[] { 0, 2, 1, 1, 2, 3 }, 0);
+            return mesh;
+        }
+
+        /// <summary>A character the game hid for its camera alone (outside its frustum, may be culled: the hide byte's frustum bit, the cull's flag, a bone): it does not draw it.</summary>
+        private static Actor Culled(ushort slot, string model)
+        {
+            var a = WithBone(slot, model);
+            a.Drawn = false; a.Hidden = GameStateView.FrustumHideBit; a.Flags = GameStateView.CullApplies;
+            return a;
+        }
+
+        /// <summary>A character posed at the origin's bone 0 (an identity matrix): the bone a hair group hangs from.</summary>
+        private static Actor WithBone(ushort slot, string model)
+        {
+            var a = Character(slot, model);
+            a.Bones.Add(new Bone { Matrix = new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 } });
+            return a;
+        }
+
+        /// <summary>
+        /// A swapped model's hair part, moved as one cluster by the low-poly cloth segment (<see cref="Low"/>, <see cref="Piece"/>)
+        /// round bone 0 of <paramref name="a"/>. Its bind pose is where update 1's points are (at x 10), in the bone's space.
+        /// </summary>
+        private static Retarget.DisplacementGroup Hair(Actor a)
+        {
+            Matrix4x4 bone = StateView3D.GameBone(a, 0).inverse;
+            var rest = new Vector3[Points];
+            var weights = new float[Points];
+            for (int i = 0; i < Points; i++) { rest[i] = bone.MultiplyPoint3x4(Point(10 + i)); weights[i] = 1f; }
+            var segment = new Retarget.DisplacementSegment(new ClothView.Surface(Low, Piece, 0, Points, 2), 0, 0, rest, rest, weights, 0f, 1f, Vector3.zero, Vector3.one);
+            var cluster = new Retarget.DisplacementCluster(0, new[] { 0 }, Vector3.zero, Vector3.one, false, 0f, -1f, Vector3.up, 1f, 0.5f);
+            return new Retarget.DisplacementGroup(0, 0, new[] { segment }, new[] { cluster });
         }
 
         private static Vector4 Point(int x) => new Vector4(x, 2f, 3f, 1f);
@@ -357,6 +417,48 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheGameSimulatingACClothSurfacesClothBuildsAgain()
+        {
+            // update 1: the game's camera culled the character, so it simulates none of its cloth; under FFXU's own camera
+            // (the character shown) the C# cloth drives its two surfaces
+            var frames = new Frames();
+            frames.Add(1);
+            frames.Add(2, At(Tidus, 20f), At(Tidus, 20f, piece: Piece + 1));
+            Use(frames);
+            GameStateView.OwnCameraForTest = true;
+            using var rig = new Rig(Tidus, "c001", drivable: true);
+            var culled = Culled(Tidus, "c001");
+            var one = Snap(1, culled);
+            rig.Show(null, one);
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Assert.That(rig.Surfaces[0].Base, Is.GreaterThanOrEqualTo(0), "the C# cloth drives the first surface");
+            Assert.That(rig.Surfaces[1].Base, Is.GreaterThanOrEqualTo(0), "and the second");
+            // update 2: the game simulates the character's cloth again (the character as it was): the game's cloth takes over,
+            // blended from where the C# cloth left the surfaces (B194's hand-off, ClothFallback.HandoffUpdates updates)
+            var two = Snap(2, culled);
+            rig.Show(one, two);
+            var before = Counts;
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Built(before.Builds, 1, "the game's cloth came back for a surface the C# cloth drove: the list is built again");
+            Kept(before.Kept, 0, "nothing kept");
+            Assert.That(rig.Cloth.FallbackShown.Surfaces, Is.EqualTo(0), "no surface is driven by the C# cloth now");
+            Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(0), "the game's two segments are taken");
+            // the plain updates after keep the list; the hand-off over, the surfaces show the game's points
+            Snapshot prev = two;
+            for (uint u = 3; u <= 2 + ClothFallback.HandoffUpdates; u++)
+            {
+                frames.Add(u, At(Tidus, 20f + u), At(Tidus, 20f + u, piece: Piece + 1));
+                rig.Show(prev, prev = Snap(u, culled));
+                Assert.That(rig.Tick(), Is.True);
+            }
+            Built(before.Builds, 1, "the plain updates after keep the list");
+            Kept(before.Kept, ClothFallback.HandoffUpdates, "the plain updates after keep the list");
+            Assert.That(rig.Texel(rig.Surfaces[0].Base, 1), Is.EqualTo(Point(20 + 2 + ClothFallback.HandoffUpdates)), "and the game's cloth drives it");
+        }
+
+        [Test]
         public void ALateFrameBuildsAgainAndSoDoesTheNextUpdate()
         {
             var frames = new Frames();
@@ -484,6 +586,152 @@ namespace FFXU.Tests.EditMode
             Assert.That(rig.Tick(), Is.True);
             Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(3), "three of the game's segments match no surface: counted once each");
             Assert.That(rig.Cloth.Shown.Segments, Is.EqualTo(4), "the four that match were taken");
+        }
+
+        [Test]
+        public void AKeptUpdateCountsTheGamesUnmatchedSegmentsAgain()
+        {
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f), At(Tidus, 10f, piece: Piece + 1));
+            frames.Add(2, At(Tidus, 20f), At(Tidus, 20f, piece: Piece + 1), At(Tidus, 20f, piece: 99));
+            Use(frames);
+            using var rig = new Rig(Tidus, "c001");
+            var one = Snap(1, Character(Tidus, "c001"));
+            rig.Show(null, one);
+            Assert.That(rig.Tick(), Is.True);
+            Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(0), "update 1: the game's two segments match the two surfaces");
+            rig.Show(one, Snap(2, Character(Tidus, "c001")));
+            var before = Counts;
+            Assert.That(rig.Tick(), Is.True);
+            Kept(before.Kept, 1, "the list is kept");
+            Built(before.Builds, 0, "the list is kept");
+            Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(1), "a segment the update brought that matches no surface is counted the update it comes");
+            Assert.That(rig.Cloth.Shown.Segments, Is.EqualTo(2), "the two that match are taken");
+        }
+
+        [Test]
+        public void AHairGroupKeepsItsPlaceOverAPlainUpdateAndWritesWhatABuildWrites()
+        {
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f));
+            frames.Add(2, At(Tidus, 12f));
+            Use(frames);
+            var actor = WithBone(Tidus, "c001");
+            var one = Snap(1, actor);
+            var two = Snap(2, actor);
+            // the same two updates, the second kept by the rule, then the second built again: what the rule kept must be the same
+            Vector4 first, keptCur, keptPrev;
+            int place;
+            using (var rig = new Rig(Tidus, "c001", swapped: true, group: Hair(actor)))
+            {
+                rig.Show(null, one);
+                Assert.That(rig.Tick(), Is.True);
+                place = rig.Surfaces[1].Base;
+                Assert.That(place, Is.GreaterThanOrEqualTo(0), "the low-poly cloth moves the hair part");
+                Assert.That(rig.Surfaces[1].Mode, Is.EqualTo(1), "in the displacement mode");
+                Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(0), "the group's segment is taken, not unmatched");
+                first = rig.Texel(place, 1);
+                rig.Show(one, two);
+                var before = Counts;
+                Assert.That(rig.Tick(), Is.True);
+                Built(before.Builds, 0, "a plain update keeps the hair group's place");
+                Kept(before.Kept, 1, "a plain update keeps the hair group's place");
+                Assert.That(ClothView.BlockWrites - before.Blocks, Is.EqualTo(0), "and writes no property block");
+                Assert.That(rig.Surfaces[1].Base, Is.EqualTo(place));
+                keptCur = rig.Texel(place, 1); keptPrev = rig.Texel(place, 0);
+                Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(0), "the kept update counts the group's segment as taken");
+            }
+            using (var rig = new Rig(Tidus, "c001", swapped: true, group: Hair(actor)))
+            {
+                rig.Show(null, one);
+                Assert.That(rig.Tick(), Is.True);
+                rig.Show(one, two);
+                Assert.That(rig.Tick(rebuild: true), Is.True);
+                Assert.That(rig.Surfaces[1].Base, Is.EqualTo(place), "both lists give the group the same place");
+                Assert.That((rig.Texel(place, 1) - keptCur).magnitude, Is.LessThanOrEqualTo(1e-5f), "the kept update's texel is the built one's");
+                Assert.That((rig.Texel(place, 0) - keptPrev).magnitude, Is.LessThanOrEqualTo(1e-5f), "and the one before's");
+            }
+            Assert.That((keptCur - first).magnitude, Is.GreaterThanOrEqualTo(1e-3f), "the game's cloth moved the part between the updates");
+        }
+
+        [Test]
+        public void ACameraSwitchBuildsTheListAgainWithoutANewUpdate()
+        {
+            // the game's frames have no cloth for the character (its camera culled it, so it simulates none)
+            var frames = new Frames();
+            frames.Add(1);
+            frames.Add(2);
+            Use(frames);
+            using var rig = new Rig(Tidus, "c001", drivable: true);
+            var culled = Culled(Tidus, "c001");
+            var one = Snap(1, culled);
+            rig.Show(null, one);
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Assert.That(rig.Surfaces[0].Base, Is.EqualTo(int.MinValue), "under the game's camera the character is not shown: its cloth is off");
+
+            // FFXU's own camera takes over while the game is held (Free): no new update
+            GameStateView.OwnCameraForTest = true;
+            var before = Counts;
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Built(before.Builds, 1, "the camera switched: the list is built again on the frame without an update");
+            Kept(before.Kept, 0, "nothing kept");
+            Assert.That(rig.Surfaces[0].Base, Is.GreaterThanOrEqualTo(0), "and the C# cloth drives the surface");
+            Assert.That(rig.Surfaces[0].Fallback, Is.Not.Null, "the surface has a C# cloth");
+            // a held frame with the camera as it was keeps the list and only steps the cloth
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Built(before.Builds, 1, "the camera as it was builds nothing");
+            // the next game update under the own camera is a plain update
+            rig.Show(one, Snap(2, culled));
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Kept(before.Kept, 1, "a plain update under the own camera keeps the list");
+
+            // back to the game's camera, the game still held: the character is not shown again, its cloth is off
+            GameStateView.OwnCameraForTest = false;
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Built(before.Builds, 2, "the camera switched back: built again without an update");
+            Assert.That(rig.Surfaces[0].Base, Is.EqualTo(int.MinValue), "and the surface's cloth is off again");
+            // what else asks between updates (F7's look, a model swapped, the C# cloth switched) builds again too
+            Assert.That(rig.Tick(rebuild: true), Is.True);
+            Built(before.Builds, 3, "the effects runtime's ask builds the list on a held frame");
+        }
+
+        [Test]
+        public void AKeptUpdateMeasuresAForcedSurfaceAgainstThisUpdatesSegment()
+        {
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f), At(Tidus, 10f, piece: Piece + 1));
+            frames.Add(2, At(Tidus, 12f), At(Tidus, 12f, piece: Piece + 1));
+            Use(frames);
+            ClothFallback.Forced.Add("c001");
+            ClothView.MeasureFallback = true;
+            using var rig = new Rig(Tidus, "c001", drivable: true);
+            var one = Snap(1, Character(Tidus, "c001"));
+            rig.Show(null, one);
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Assert.That(rig.Surfaces[0].Base, Is.GreaterThanOrEqualTo(0), "the forced surfaces are driven by the C# cloth");
+            Assert.That(rig.Surfaces[1].Base, Is.GreaterThanOrEqualTo(0), "both of them");
+            Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(0), "the game's segments of forced surfaces are taken, not unmatched");
+            rig.Show(one, Snap(2, Character(Tidus, "c001")));
+            var before = Counts;
+            Assert.That(rig.Tick(), Is.True);
+            rig.Cloth.CompleteStep();
+            Built(before.Builds, 0, "a plain update keeps the forced surfaces' list");
+            Kept(before.Kept, 1, "a plain update keeps the forced surfaces' list");
+            Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(0), "the kept update counts them as taken");
+            for (int k = 0; k < 2; k++)
+            {
+                var r = rig.Cloth.ReferenceForTest(k);
+                Assert.That(r.Cur, Is.Not.Null, $"surface {k} is measured");
+                Assert.That(r.Cur.Update, Is.EqualTo(2u), $"surface {k} is measured against this update's frame");
+                Assert.That(r.Ci, Is.EqualTo(k), "at its own segment");
+                Assert.That(r.Prev == null || r.Prev.Update == 1u && r.Pi == k, Is.True, "and the update before's, when the character is interpolated");
+            }
         }
     }
 }

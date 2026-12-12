@@ -811,7 +811,10 @@ public sealed class GameStateView
     /// characters the game hid only for its camera are shown (<see cref="Shows"/>). False with the game's camera, and
     /// while an own mode gives way to it.
     /// </summary>
-    public static bool OwnCamera => !GameCameraCull && Cameras.CameraModes.Instance is { } m && m.Drawn != Cameras.CameraMode.Game;
+    public static bool OwnCamera => OwnCameraForTest ?? !GameCameraCull && Cameras.CameraModes.Instance is { } m && m.Drawn != Cameras.CameraMode.Game;
+
+    /// <summary>Lane B242 (tests): FFXU's own camera as the view and the cloth list read it (null: the camera modes').</summary>
+    internal static bool? OwnCameraForTest;
 
     /// <summary>
     /// The old rule in every mode (<c>--game-camera-cull</c>, or the camera-cull check's "before" pictures): characters
