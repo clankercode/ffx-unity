@@ -39,6 +39,10 @@ namespace FFXU.Runtime.Effects
         internal string IdOf(int draw) => _owners.IdAt(draw, _level);
         // lane B197: IdOf as one delegate for the per-draw replacements (made once, not a frame)
         private Func<int, string> _idOfFn;
+        // lane B248 review: the vertices a draw gained since the update before, held back one update
+        private readonly GrowthHold _growth = new();
+        /// <summary>Lane B248 review: draws of the shown capture drawn without the vertices they gained this update.</summary>
+        internal int GrowthHeld => _growth.Held;
         /// <summary>Lane R8/B93: the shown capture's draws of the game's underwater overlay (listed + found by kind).</summary>
         internal int UnderwaterDraws { get; private set; }
         /// <summary>Lane B93: the shown capture's draws matched by the static list (<see cref="Looks.Underwater.UnderwaterSense.Overlays"/>) only.</summary>
@@ -191,7 +195,7 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = true;
                 _seen = -1;
                 _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
-                _cursor.Reset(); _blend.Reset();
+                _cursor.Reset(); _blend.Reset(); _growth.Reset();
                 AtOneReset();
                 Shown = (0, 0, 0);
                 return;
@@ -206,7 +210,7 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = false;
                 _seen = -1;
             }
-            if (levelChanged) { _cursor.Reset(); _blend.Reset(); }
+            if (levelChanged) { _cursor.Reset(); _blend.Reset(); _growth.Reset(); }
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
             // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)
             bool hidesFalls = Looks.FallingWater.FallingWaterRuntime.Hides;
@@ -369,9 +373,12 @@ namespace FFXU.Runtime.Effects
             byte[] flags = Capture.VertexFlags();
             // lane B197: the per-draw replacements see the capture before its draws are gone through
             Remaster.EffectReplacements.CaptureDraws(Capture, _idOfFn ??= IdOf, _level);
+            // lane B248 review: a draw grown since the update before draws only the vertices it had then (GrowthHold)
+            _growth.Begin(Capture.Update);
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
+                d.Vertices = _growth.Visible(d.Key, d.Texture, d.Vertices);
                 int stride = d.LineList ? 2 : 3;
                 var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
                 if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < stride) continue;
@@ -425,6 +432,7 @@ namespace FFXU.Runtime.Effects
                     _parts[last] = (material, d.Pass, p.First, used - p.First, topology);
                 else _parts.Add((material, d.Pass, first, used - first, topology));
             }
+            _growth.End();
             falls?.End();
             Shown = (drawn, textured, update);
             _usedIndices = used;
@@ -927,7 +935,7 @@ namespace FFXU.Runtime.Effects
         {
             var c = Capture;
             line($"capture update={c.Update} draws={c.Draws.Count} verts={c.VertexCount} parts={_parts.Count} "
-                + $"atParts={_atParts.Count} blending={_blend.Blending} matched={_blend.Matched} weight={BlendWeight:F3} level={_level}");
+                + $"atParts={_atParts.Count} blending={_blend.Blending} matched={_blend.Matched} weight={BlendWeight:F3} level={_level} growthHeld={_growth.Held}");
             for (int i = 0; i < c.Draws.Count; i++)
             {
                 var d = c.Draws[i];

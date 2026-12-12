@@ -580,4 +580,49 @@ public sealed class FxCaptureCostTests
             BenchProbe.Reset();
         }
     }
+
+    [Test]
+    public void ADrawsNewVerticesWaitOneUpdate()
+    {
+        // lane B248 review: kami00's mist sheets grow (16 -> 32, 736 -> 768 vertices) and the update they grow in can hold
+        // the new slots before the game wrote them (colours like (0, 1, 0.25, 1) that pass every vertex check): the
+        // bars of colour. A grown draw draws only what it had for that one update; then all of it.
+        var g = new GrowthHold();
+        g.Begin(100);
+        Assert.AreEqual(16, g.Visible(7, "mist", 16), "a new draw is drawn whole");
+        Assert.AreEqual(8, g.Visible(7, "mist", 8), "the second draw of a key is its own");
+        Assert.AreEqual(4, g.Visible(0, "x", 4));
+        g.End();
+
+        g.Begin(101);
+        Assert.AreEqual(16, g.Visible(7, "mist", 32), "grown: only the vertices it had");
+        Assert.AreEqual(8, g.Visible(7, "mist", 8), "the same size: whole");
+        Assert.AreEqual(9, g.Visible(0, "x", 9), "a key of 0 is never held");
+        Assert.AreEqual(1, g.Held);
+        g.End();
+
+        // the same capture built again (a look change) holds back the same draw
+        g.Begin(101);
+        Assert.AreEqual(16, g.Visible(7, "mist", 32), "a rebuild of the same capture holds the same");
+        g.End();
+
+        g.Begin(102);
+        Assert.AreEqual(32, g.Visible(7, "mist", 32), "one update later: whole");
+        Assert.AreEqual(4, g.Visible(7, "mist", 4), "shrunk: whole");
+        g.End();
+
+        g.Begin(103);
+        Assert.AreEqual(48, g.Visible(7, "other", 48), "another texture is another draw");
+        g.End();
+
+        // too far apart (a pause, a skip): not compared
+        g.Begin(110);
+        Assert.AreEqual(64, g.Visible(7, "other", 64));
+        g.End();
+
+        g.Reset();
+        g.Begin(111);
+        Assert.AreEqual(80, g.Visible(7, "other", 80), "after a reset: whole");
+        g.End();
+    }
 }
