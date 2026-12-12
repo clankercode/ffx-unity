@@ -152,6 +152,34 @@ pub fn battle_idle_in(chr: &[u8], character: u16) -> Option<u16> {
     (entry >> 16 == u32::from(character) && motion >= 0x1000).then_some(motion)
 }
 
+/// Lane B252: each model's base element in a PS2 `.chr` archive, in model
+/// order: the element a rigid (unskinned) model's vertices are in (the first
+/// `u16` of its model-table entry, ffx-rust's `ffx_chara` `base()`), as the
+/// game draws it (`Ch_ModelMapping`). The table is the one
+/// [`cloth_params_in`] reads: 40-byte entries from model version `0x1314`,
+/// 24-byte ones before. Empty when the archive does not read.
+#[must_use]
+pub fn model_bases_in(chr: &[u8]) -> Vec<u16> {
+    let u16_at = |o: usize| -> Option<u16> { Some(u16::from_le_bytes(chr.get(o..o.checked_add(2)?)?.try_into().ok()?)) };
+    let u32_at = |o: usize| -> Option<u32> { Some(u32::from_le_bytes(chr.get(o..o.checked_add(4)?)?.try_into().ok()?)) };
+    let read = || -> Option<Vec<u16>> {
+        let (self_ptr, entries, e0) = (u32_at(0)?, u32_at(4)?, u32_at(0x10)?);
+        if entries == 0 || entries > 64 || e0 == 0 || e0 < self_ptr {
+            return None;
+        }
+        let hdr = usize::try_from(e0 - self_ptr).ok()?;
+        let (h_self, ver, count) = (u32_at(hdr)?, u16_at(hdr.checked_add(4)?)?, u16_at(hdr.checked_add(6)?)?);
+        let table = u32_at(hdr.checked_add(0x10)?)?;
+        if count == 0 || count > 64 || table < h_self {
+            return None;
+        }
+        let table = hdr.checked_add(usize::try_from(table - h_self).ok()?)?;
+        let size = if ver >= 0x1314 { 40 } else { 24 };
+        (0..usize::from(count)).map(|m| u16_at(table.checked_add(m * size)?)).collect()
+    };
+    read().unwrap_or_default()
+}
+
 /// The attachment points in a `.chr` file (empty when it has none or they
 /// do not read).
 #[must_use]
@@ -486,6 +514,16 @@ impl Importer {
         battle_idle_in(&chr, character)
     }
 
+    /// Lane B252: model `name`'s base element per model ([`model_bases_in`]);
+    /// empty without its `.chr`.
+    #[must_use]
+    pub fn model_bases(&self, name: &str) -> Vec<u16> {
+        chr_path(name)
+            .and_then(|p| self.read(&p).ok())
+            .map(|b| model_bases_in(&b))
+            .unwrap_or_default()
+    }
+
     /// Lane B208: the per-strand cloth parameters of model `name`'s PS2 model
     /// ([`cloth_params_in`]); empty without its `.chr` or when it has no cloth.
     #[must_use]
@@ -707,6 +745,34 @@ mod tests {
             Some("ffx_ps2/ffx/master/jppc/chr/pc/c001/mdl/c001.chr")
         );
         assert_eq!(chr_path("x001"), None);
+    }
+
+    #[test]
+    fn model_bases_read_the_first_word_of_each_model_entry() {
+        // header at 0x20 (self pointer 0x100), version 0x1314, two models, table 0x40 bytes in
+        let mut chr = vec![0u8; 0x100];
+        chr[0..4].copy_from_slice(&0x100u32.to_le_bytes());
+        chr[4..8].copy_from_slice(&1u32.to_le_bytes());
+        chr[0x10..0x14].copy_from_slice(&0x120u32.to_le_bytes());
+        chr[0x20..0x24].copy_from_slice(&0x500u32.to_le_bytes());
+        chr[0x24..0x26].copy_from_slice(&0x1314u16.to_le_bytes());
+        chr[0x26..0x28].copy_from_slice(&2u16.to_le_bytes());
+        chr[0x30..0x34].copy_from_slice(&0x540u32.to_le_bytes());
+        chr[0x60..0x62].copy_from_slice(&4u16.to_le_bytes());
+        chr[0x88..0x8a].copy_from_slice(&2u16.to_le_bytes());
+        assert_eq!(model_bases_in(&chr), vec![4, 2]);
+        // an older model has 24-byte entries
+        chr[0x24..0x26].copy_from_slice(&0x1300u16.to_le_bytes());
+        chr[0x78..0x7a].copy_from_slice(&7u16.to_le_bytes());
+        assert_eq!(model_bases_in(&chr), vec![4, 7]);
+        // a table past the end, no models, a broken header: nothing
+        chr[0x30..0x34].copy_from_slice(&0x5f8u32.to_le_bytes());
+        assert_eq!(model_bases_in(&chr), Vec::<u16>::new());
+        chr[0x30..0x34].copy_from_slice(&0x540u32.to_le_bytes());
+        chr[0x26..0x28].copy_from_slice(&0u16.to_le_bytes());
+        assert_eq!(model_bases_in(&chr), Vec::<u16>::new());
+        assert_eq!(model_bases_in(&chr[..0x10]), Vec::<u16>::new());
+        assert_eq!(model_bases_in(&[]), Vec::<u16>::new());
     }
 
     #[test]

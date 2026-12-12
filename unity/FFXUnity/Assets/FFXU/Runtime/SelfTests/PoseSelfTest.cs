@@ -102,6 +102,8 @@ namespace FFXU.Runtime
         /// </summary>
         private const uint CutsceneUpdates = 3600;
         private bool _sizeCheck;
+        /// <summary>Lane B252 (<c>--pose-gear</c>): each bound weapon's elements in its holder's element frame, from the game's matrices.</summary>
+        private bool _gear;
         private readonly HashSet<string> _sized = new();
         private readonly List<string> _sizeFails = new();
         /// <summary>Lane B227: hair submeshes of the close-up model that still cast (0 unless the hair's cast state is wrong).</summary>
@@ -150,6 +152,7 @@ namespace FFXU.Runtime
             _clipFrames = Math.Max(0, GameSettings.Int("pose-clip", 0));
             if (_clipFrames > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
             _sizeCheck = GameSettings.Flag("pose-size");
+            _gear = GameSettings.Flag("pose-gear");
             _spikes = GameSettings.Int("pose-spikes", 0);
             _spikesAll = GameSettings.Flag("pose-spikes-all");
             _idle = GameSettings.Flag("pose-idle");
@@ -1123,6 +1126,7 @@ namespace FFXU.Runtime
                     if (WantsGarments(a.Model)) Garments(a, instance, cloth);
                 }
                 Debug.Log(_line.ToString());
+                if (_gear && a.Parent >= 0) GearFrames(world, s, a);
                 if (_sizeCheck && shown && model && (a.Kind == 1 || a.Kind == 3)) CheckSize(world, a, s, tag);
             }
             // the people and objects left out above, with the game's own flags: a model that is missing has its reason
@@ -1142,6 +1146,45 @@ namespace FFXU.Runtime
             string file = Path.Combine(Path.GetFullPath(_shotDir), $"{tag}-{++_shots:00}.png");
             ScreenCapture.CaptureScreenshot(file);
             Debug.Log($"ffx pose: picture {file} at update {s.Update}");
+        }
+
+        /// <summary>
+        /// Lane B252 (<c>--pose-gear</c>): a bound part's root and each model's base element in the holder's element frame
+        /// (the game's matrices), beside the model's own rest frame of that element: what a menu must rebuild to hold it so.
+        /// </summary>
+        private static void GearFrames(StateView3D world, Snapshot s, Actor w)
+        {
+            Actor? holder = null;
+            foreach (var p in s.Actors) if (p.Slot == w.Parent) { holder = p; break; }
+            if (holder == null || w.ParentBone >= holder.Bones.Count) return;
+            var flip = Matrix4x4.Rotate(Quaternion.Euler(0, 0, 180));
+            var hand = StateView3D.GameBone(holder, w.ParentBone);
+            var root = StateView3D.GameRoot(w) * flip;
+            var inst = world.ActorModel(w.Slot);
+            var modelRoot = world.ActorRoot(w.Slot);
+            var sb = new StringBuilder();
+            sb.Append($"ffx pose: gear {w.Model} on {holder.Model} element {w.ParentBone} motion 0x{w.Motion:x}: root {Frame(hand.inverse * root)}");
+            for (int k = 0; k < w.Models.Count; k++)
+            {
+                int b = w.Models[k].Base;
+                sb.Append($"; model {k} base {b} {(w.Models[k].Skinned ? "skinned" : "rigid")}");
+                if (b >= w.Bones.Count) continue;
+                var game = root.inverse * StateView3D.GameBone(w, b);
+                sb.Append($" game {Frame(game)}");
+                if (inst != null && modelRoot != null)
+                    foreach (var t in modelRoot.GetComponentsInChildren<Transform>(true))
+                        if (t.name == "SkeletonNode_" + b) { sb.Append($" rest {Frame(modelRoot.worldToLocalMatrix * t.localToWorldMatrix)}"); break; }
+            }
+            for (int e = 0; e < w.Bones.Count; e++) sb.Append(e == 0 ? "; elements " : " ").Append($"{e}:{Frame(root.inverse * StateView3D.GameBone(w, e))}");
+            Debug.Log(sb.ToString());
+        }
+
+        private static string Frame(Matrix4x4 m)
+        {
+            var p = (Vector3)m.GetColumn(3);
+            var r = m.rotation.eulerAngles;
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture, "[p {0:F2},{1:F2},{2:F2} r {3:F0},{4:F0},{5:F0} s {6:F2}]",
+                p.x, p.y, p.z, r.x, r.y, r.z, ((Vector3)m.GetColumn(0)).magnitude);
         }
 
         /// <summary>Lane B247 (<c>--pose-garments[=MODELS]</c>): whether a character's cloth is logged where it is drawn.</summary>

@@ -547,6 +547,13 @@ impl Classic {
         open.importer.motion_clip(name, number).map(|c| c.to_bytes())
     }
 
+    /// Lane B252: model `name`'s base element per model from its `.chr`
+    /// (`ffx_import::Importer::model_bases`); empty when unavailable.
+    #[must_use]
+    pub fn model_bases(&self, name: &str) -> Vec<u16> {
+        lock(&self.open).clone().map(|open| open.importer.model_bases(name)).unwrap_or_default()
+    }
+
     /// Lane B252: model `name`'s battle idle motion number from its `.chr`
     /// (`ffx_import::Importer::battle_idle`); `None` when unavailable.
     #[must_use]
