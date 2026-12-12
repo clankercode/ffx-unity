@@ -71,6 +71,7 @@ namespace FFXU.Runtime
 
         private Vector2 _walk;
         private bool _walking;
+        private double _walkLogAt;
 
         /// <summary><c>--farplane-walk=x,z</c>: walks the leader there with the game's stick, in the fixed camera's frame
         /// (an Anywhere save loaded with --loadpack starts at the room's entrance; the owner stood elsewhere).</summary>
@@ -96,17 +97,25 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Walks the leader to <c>--farplane-walk=x,z</c> (a snapshot position; the world mirrors its x): on the game's
+        /// Walks the leader to <c>--farplane-walk=x,z</c> (a snapshot position: Unity x and z are the field's): on the game's
         /// own walk mesh when click-to-move holds one, else with the game's stick.
         /// </summary>
         private IEnumerator Walk(GameHost host, string level)
         {
             double began = Time.realtimeSinceStartupAsDouble;
             string end = "given up";
-            Vector3 goal = new Vector3(-_walk.x, 0f, _walk.y);
+            // review (B249): Unity space is the field's (x, -y, z) (actors.txt vs the leader's root), not a mirrored x
+            Vector3 start = Leader(host);
+            Vector3 goal = new Vector3(_walk.x, start.y, _walk.y);
             var ctrl = ClickToMoveController.Instance;
             bool started = false;
-            if (ctrl != null && ctrl.HasNav && ctrl.Nav.NearestOpenPoint(goal, 60f, out Vector3 open, out int tri))
+            if (ctrl != null)
+            {
+                ctrl.WarmUpNow();
+                for (double until = Time.realtimeSinceStartupAsDouble + 10; !ctrl.HasNav && Time.realtimeSinceStartupAsDouble < until;)
+                    yield return null;
+            }
+            if (ctrl != null && ctrl.HasNav && ctrl.Nav!.NearestOpenPoint(goal, 60f, out Vector3 open, out int tri))
                 started = ctrl.StartWalkToWorldPoint(open, tri);
             Log($"walk to {_walk.x:F1},{_walk.y:F1}: click-to-move started {started}");
             while (true)
@@ -118,15 +127,22 @@ namespace FFXU.Runtime
                 var here = host.View.Current;
                 if (here == null || here.World.Level != level || !here.World.PlayerControl) { end = "the game took the control"; break; }
                 if (dist < 1.5f) { end = "arrived"; break; }
-                if (now - began > 120 || (now - began > 3 && !started)) { end = "given up"; break; }
+                if (now - began > 120) { end = "given up"; break; }
+                if (now >= _walkLogAt)
+                {
+                    _walkLogAt = now + 10;
+                    Log($"walk: at ({p.x:F1}, {p.z:F1}), {dist:F1} to go, click-to-move {(ctrl != null && ctrl.IsWalking ? "walking" : "idle")}");
+                }
+                // a click-to-move walk that stopped short hands over to the stick
+                if (started && ctrl != null && !ctrl.IsWalking) started = false;
                 if (!started)
                 {
-                    // the goal's direction in the game camera's frame (the world mirrors the snapshot's x)
+                    // the goal's direction in the game camera's frame
                     var camera = StateView3D.ClassicCamera;
                     Vector2 forward = camera != null ? CameraMath.Flat(camera.transform.forward) : Vector2.zero;
                     Vector2 right = camera != null ? CameraMath.Flat(camera.transform.right) : Vector2.zero;
                     if (forward != Vector2.zero && right != Vector2.zero)
-                        GameInput.SyntheticStick = ClickToMoveMath.StickForDirection(new Vector2(-dx / dist, dz / dist), dist, forward, right, false);
+                        GameInput.SyntheticStick = ClickToMoveMath.StickForDirection(new Vector2(dx / dist, dz / dist), dist, forward, right, false);
                 }
             }
             GameInput.SyntheticStick = Vector2.zero;
@@ -181,10 +197,11 @@ namespace FFXU.Runtime
             var s = host.View.Current;
             if (s == null || world == null) { Log("FAIL: no field with the player's control"); SelfTestExit.Quit(1); yield break; }
             Directory.CreateDirectory(_dir);
-            if (_cam is { } c) { world.CloseUpFov = _fov; world.CloseUp = c; }
             for (int i = 0; i < 10; i++) yield return null;
             bool walked = _walking;
+            // review (B249): walk in the game's own camera; the stick and click-to-move steer by the drawn camera
             if (_walking) yield return Walk(host, s.World.Level);
+            if (_cam is { } c) { world.CloseUpFov = _fov; world.CloseUp = c; }
             // with a walk the event frame is waited for afterwards (the game reaches it once the leader stands there)
             if (walked && _event != null)
             {
@@ -238,6 +255,23 @@ namespace FFXU.Runtime
                 for (int i = 0; i < 4; i++) yield return null;
                 yield return Shot(Path.Combine(_dir, look + "-nodepth.png"));
                 ActorFadeDepth.Suspend = false;
+            }
+            if (GameSettings.Flag("farplane-xray"))
+            {
+                // review (B249): the faded actors' clones drawn over everything (ZTest Always): is a faded actor
+                // hidden by the depth of what is in front of him, or not drawn at all?
+                var xray = new List<(Material M, float Z)>();
+                var view = StateView3D.Instance;
+                if (view != null)
+                    foreach (var r in view.GetComponentsInChildren<Renderer>(false))
+                        foreach (var m in r.sharedMaterials)
+                            if (m != null && m.name.EndsWith("(actor fade)", StringComparison.Ordinal) && m.HasProperty("_ZTest"))
+                            { xray.Add((m, m.GetFloat("_ZTest"))); m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always); }
+                Log($"x-ray: {xray.Count} fade material(s) drawn with ZTest Always");
+                for (int i = 0; i < 4; i++) yield return null;
+                yield return Shot(Path.Combine(_dir, look + "-xray.png"));
+                foreach (var (m, z) in xray) if (m != null) m.SetFloat("_ZTest", z);
+                for (int i = 0; i < 2; i++) yield return null;
             }
             bool on = !Looks.LiveLook.Classic && EffectReplacements.Master && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
             if (on)
@@ -423,11 +457,14 @@ namespace FFXU.Runtime
         /// <summary>Each drawn actor's renderers: on screen where (viewport 0..1), and the materials they draw with.</summary>
         private static void DumpRenderers(StringBuilder sb, UnityEngine.Camera cam, Snapshot s)
         {
-            var roots = UnityEngine.Object.FindObjectsByType<Transform>(FindObjectsSortMode.None);
-            // every model root the state view holds ("Actor <model>"), drawn or not: world x is the snapshot's mirrored
+            // the state view's model roots ("Actor <model>", children of StateView3D), drawn or not (world = the field's x, -y, z)
+            var roots = new List<Transform>();
+            var view = StateView3D.Instance;
+            if (view != null)
+                for (int c = 0; c < view.transform.childCount; c++)
+                    if (view.transform.GetChild(c).name.StartsWith("Actor ", StringComparison.Ordinal)) roots.Add(view.transform.GetChild(c));
             foreach (var t in roots)
             {
-                if (t.parent != null || !t.name.StartsWith("Actor ", StringComparison.Ordinal)) continue;
                 int all = 0, on = 0, vis = 0;
                 foreach (var r in t.GetComponentsInChildren<Renderer>(true))
                 {
@@ -446,7 +483,7 @@ namespace FFXU.Runtime
                 foreach (var t in roots)
                 {
                     // the state view names a model's root "Actor <model>" (StateView3D)
-                    if (t.parent != null || !(t.name == "Actor " + a.Model || t.name.StartsWith("Actor " + a.Model + " ", StringComparison.Ordinal))) continue;
+                    if (!t.gameObject.activeInHierarchy || !(t.name == "Actor " + a.Model || t.name.StartsWith("Actor " + a.Model + " ", StringComparison.Ordinal))) continue;
                     foreach (var r in t.GetComponentsInChildren<Renderer>(false))
                     {
                         var b = r.bounds;
