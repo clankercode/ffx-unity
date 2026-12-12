@@ -761,6 +761,7 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   touching a taken hair sheet is now taken with it (`HairSurface.AddHungSheets`; census: only c107, 4 cards). Kimahri's
   beard and ponytail gaps were already fixed by B247 (build 144). Follow-up: B246 must apply B251's edit to both of
   its selection loops (`HairSource.cs` and `ApplyHairSurfaces`); the steps are in `.scratch/landed/hair-gaps/REVIEW.md`.
+  **Done in B246** (2de672617): both loops carry the edit; census c107 acquired=6 hung=4, worker = sync path.
 - **Menu models** (kami04 0142 Rikku's arms and Tidus's sword in the party picker, kami00_a 0147 aeon previews small
   and unposed, plus a "Camera…" debug label over the battle) → **lane B252 `menu-models`** (Opus).
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
