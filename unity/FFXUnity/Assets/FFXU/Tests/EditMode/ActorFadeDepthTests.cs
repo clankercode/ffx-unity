@@ -67,6 +67,7 @@ namespace FFXU.Tests
         [Test]
         public void AFadedModelTakesADepthSlotForItsOpaquePartsAndGivesItBack()
         {
+            if (!ActorFadeDepth.Supported) Assert.Ignore("no R32F depth texture with a min blend on this device (the Editor's null device has none)");
             var root = new GameObject("fade root");
             _keep.Add(root);
             var (_, _, nearR) = Quad("near", -1f, root);
@@ -74,86 +75,143 @@ namespace FFXU.Tests
             var card = Quad("card", -.5f, root);
             card.Renderer.sharedMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
             var fader = new ActorFader();
-            fader.Apply(root, .5f);
-            if (ActorFadeDepth.Supported)
+            try
             {
-                Assert.That(ActorFadeDepth.Active, Is.EqualTo(1), "the opaque parts go to the depth pre-pass");
-                Assert.That(nearR.sharedMaterial.GetFloat(ActorFadeDepth.OnId), Is.EqualTo(1f));
-                Assert.That(farR.sharedMaterial.GetFloat(ActorFadeDepth.OnId), Is.EqualTo(1f));
-                Assert.That(card.Renderer.sharedMaterial.GetFloat(ActorFadeDepth.OnId), Is.EqualTo(1f), "a card reads the depth too");
-                Assert.That(card.Renderer.sharedMaterial.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha), "and keeps its own blend");
+                fader.Apply(root, .5f);
+                if (ActorFadeDepth.Supported)
+                {
+                    Assert.That(ActorFadeDepth.Active, Is.EqualTo(1), "the opaque parts go to the depth pre-pass");
+                    Assert.That(nearR.sharedMaterial.GetFloat(ActorFadeDepth.OnId), Is.EqualTo(1f));
+                    Assert.That(farR.sharedMaterial.GetFloat(ActorFadeDepth.OnId), Is.EqualTo(1f));
+                    Assert.That(card.Renderer.sharedMaterial.GetFloat(ActorFadeDepth.OnId), Is.EqualTo(1f), "a card reads the depth too");
+                    Assert.That(card.Renderer.sharedMaterial.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.OneMinusSrcAlpha), "and keeps its own blend");
+                }
+                fader.Apply(root, 1f);
+                Assert.That(ActorFadeDepth.Active, Is.EqualTo(0));
+                Assert.That(ActorFadeDepth.Hooked, Is.False);
             }
-            fader.Apply(root, 1f);
-            Assert.That(ActorFadeDepth.Active, Is.EqualTo(0));
-            Assert.That(ActorFadeDepth.Hooked, Is.False);
-        }
+            finally { fader.Dispose(); }
+            }
 
-        /// <summary>Two full quads at half alpha: drawn far to near, the front one's fragments are dropped behind the
-        /// back one's only when the depth is on (the game's translucent characters write their depth as they blend).</summary>
+        /// <summary>
+        /// The depth of a faded character keeps its nearest surface whichever way round the surfaces come (a clear,
+        /// then a min blend), and the front pass drops a fragment that stands behind that surface only while it reads
+        /// the depth: a far surface is drawn over the near one's depth with the test off (it shows) and on (nothing).
+        /// </summary>
         [Test]
-        public void AFadedCharacterBlendsItsFrontSurfaceOnce()
+        public void TheDepthKeepsTheNearestSurfaceAndTheFrontPassDropsWhatStandsBehindIt()
         {
-            if (!ActorFadeDepth.Supported) Assert.Ignore("R32F cannot be rendered here");
+            if (!ActorFadeDepth.Supported) Assert.Ignore("no R32F depth texture with a min blend on this device (the Editor's null device has none)");
             var root = new GameObject("fade root");
             _keep.Add(root);
             var (_, nearMesh, nearR) = Quad("near", -1f, root);
             var (_, farMesh, farR) = Quad("far", -2f, root);
-            var fader = new ActorFader();
-            fader.Apply(root, .5f);
-            var nearClone = nearR.sharedMaterial;
-            var farClone = farR.sharedMaterial;
-            int depthPass = nearClone.FindPass(ActorFadeDepth.PassName);
-            Assert.That(depthPass, Is.GreaterThanOrEqualTo(0), "the fade clone draws the depth pass");
-            var clear = new Material(Shader.Find("FFXU/ActorFadeDepthClear")) { name = "test clear" };
-            _keep.Add(clear);
-            clear.SetFloat("_FaderDepthClear", 1e30f);
-
-            Color Render(float alpha, bool tested)
+            // scaled three times (so at z -3 and -6) both cover the whole 16x16 target: whatever texel the front pass
+            // reads holds one of them
+            foreach (var mesh in new[] { nearMesh, farMesh })
             {
-                var depth = new RenderTexture(16, 16, 0, GraphicsFormat.R32_SFloat);
-                depth.Create();
-                var colour = new RenderTexture(16, 16, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
-                colour.Create();
-                foreach (var m in new[] { nearClone, farClone })
-                {
-                    m.SetFloat("_ActorAlpha", alpha);
-                    m.SetFloat(ActorFadeDepth.OnId, tested ? 1f : 0f);
-                    m.SetTexture(ActorFadeDepth.DepthId, depth);
-                }
-                var cmd = new CommandBuffer();
-                cmd.SetViewProjectionMatrices(Matrix4x4.identity, Matrix4x4.Ortho(-1, 1, -1, 1, .1f, 10f));
-                cmd.SetGlobalVector("_ScreenParams", new Vector4(16, 16, 1 + 1f / 16, 1 + 1f / 16));
-                cmd.SetRenderTarget(depth);
-                cmd.ClearRenderTarget(false, true, Color.clear);
-                cmd.DrawProcedural(Matrix4x4.identity, clear, 0, MeshTopology.Triangles, 3, 1);
-                cmd.DrawMesh(farMesh, Matrix4x4.identity, farClone, 0, depthPass);
-                cmd.DrawMesh(nearMesh, Matrix4x4.identity, nearClone, 0, depthPass);
-                cmd.SetRenderTarget(colour);
-                cmd.ClearRenderTarget(false, true, Color.black);
-                cmd.DrawMesh(farMesh, Matrix4x4.identity, farClone, 0, 0);
-                cmd.DrawMesh(nearMesh, Matrix4x4.identity, nearClone, 0, 0);
-                Graphics.ExecuteCommandBuffer(cmd);
-                cmd.Release();
-                var tex = new Texture2D(16, 16, TextureFormat.RGB24, false, true);
-                RenderTexture.active = colour;
-                tex.ReadPixels(new Rect(0, 0, 16, 16), 0, 0);
-                tex.Apply();
-                RenderTexture.active = null;
-                Color c = tex.GetPixel(8, 8);
-                Object.DestroyImmediate(tex);
-                depth.Release();
-                colour.Release();
-                Object.DestroyImmediate(depth);
-                Object.DestroyImmediate(colour);
-                return c;
+                var v = mesh.vertices;
+                for (int k = 0; k < v.Length; k++) v[k] *= 3f;
+                mesh.vertices = v;
             }
+            var fader = new ActorFader();
+            try
+            {
+                fader.Apply(root, .5f);
+                var nearClone = nearR.sharedMaterial;
+                var farClone = farR.sharedMaterial;
+                int depthPass = nearClone.FindPass(ActorFadeDepth.PassName);
+                Assert.That(depthPass, Is.GreaterThanOrEqualTo(0), "the fade clone draws the depth pass");
+                var clear = new Material(Shader.Find("FFXU/ActorFadeDepthClear")) { name = "test clear" };
+                _keep.Add(clear);
+                clear.SetFloat("_FaderDepthClear", 1e30f);
+                var depth = Target(GraphicsFormat.R32_SFloat);
+                var colour = Target(GraphicsFormat.R8G8B8A8_UNorm);
+                farClone.SetFloat("_ActorAlpha", 1f);
+                farClone.SetTexture(ActorFadeDepth.DepthId, depth);
 
-            Color opaque = Render(1f, false), once = Render(.5f, true), twice = Render(.5f, false);
-            Assert.That(opaque.r, Is.GreaterThan(.05f), "the quad is lit");
-            // the far quad over black: c/2; the near one over that: c/2 + c/4
-            Assert.That(twice.r, Is.EqualTo(opaque.r * .75f).Within(.02f), "without the depth both surfaces blend (the inner layers show)");
-            Assert.That(once.r, Is.EqualTo(opaque.r * .5f).Within(.02f), "with the depth the front surface blends once");
-            fader.Apply(root, 1f);
+                CommandBuffer Begin()
+                {
+                    var cmd = new CommandBuffer();
+                    // an SRP shader reads the view matrix from unity_MatrixV, which URP sets beside the built-ins
+                    // (RenderPipeline.SetViewAndProjectionMatrices): so does this
+                    Matrix4x4 view = Matrix4x4.identity, projection = Matrix4x4.Ortho(-1, 1, -1, 1, .1f, 10f);
+                    cmd.SetViewProjectionMatrices(view, projection);
+                    cmd.SetGlobalMatrix("unity_MatrixV", view);
+                    cmd.SetGlobalMatrix("unity_MatrixInvV", view);
+                    cmd.SetGlobalMatrix("unity_MatrixVP", projection * view);
+                    cmd.SetGlobalMatrix("unity_MatrixInvVP", (projection * view).inverse);
+                    cmd.SetGlobalVector("_ScreenParams", new Vector4(16, 16, 1 + 1f / 16, 1 + 1f / 16));
+                    cmd.SetRenderTarget(depth);
+                    cmd.ClearRenderTarget(false, true, Color.clear);
+                    cmd.DrawProcedural(Matrix4x4.identity, clear, 0, MeshTopology.Triangles, 3, 1);
+                    return cmd;
+                }
+
+                // the depth pass in one order (the far surface first or last), then one surface's front pass over it:
+                // the centre's red. (ReadPixels cannot read the depth's R32F, so the front pass is what reports it.)
+                float Front(bool depthFarFirst, bool frontIsFar, bool tested)
+                {
+                    var cmd = Begin();
+                    if (depthFarFirst)
+                    {
+                        cmd.DrawMesh(farMesh, Matrix4x4.identity, farClone, 0, depthPass);
+                        cmd.DrawMesh(nearMesh, Matrix4x4.identity, nearClone, 0, depthPass);
+                    }
+                    else
+                    {
+                        cmd.DrawMesh(nearMesh, Matrix4x4.identity, nearClone, 0, depthPass);
+                        cmd.DrawMesh(farMesh, Matrix4x4.identity, farClone, 0, depthPass);
+                    }
+                    nearClone.SetFloat(ActorFadeDepth.OnId, tested ? 1f : 0f);
+                    farClone.SetFloat(ActorFadeDepth.OnId, tested ? 1f : 0f);
+                    cmd.SetRenderTarget(colour);
+                    cmd.ClearRenderTarget(false, true, Color.black);
+                    cmd.DrawMesh(frontIsFar ? farMesh : nearMesh, Matrix4x4.identity, frontIsFar ? farClone : nearClone, 0, 0);
+                    Graphics.ExecuteCommandBuffer(cmd);
+                    cmd.Release();
+                    return Read(colour, TextureFormat.RGB24).r;
+                }
+
+                // This platform cannot read an R32F texture back (Unity: "'R32_SFloat' doesn't support ReadPixels
+                // usage"), so the front pass reports the depth: a depth of all zeros drops every fragment of the actor's
+                // own surface (the front pass reads the texture), and the pre-pass's own depth keeps the nearer surface.
+                string depths = $"{SystemInfo.graphicsDeviceType}: R32F render {ActorFadeDepth.Supported}, R32F blend "
+                    + $"{SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Blend)}";
+                farClone.SetTexture(ActorFadeDepth.DepthId, Texture2D.blackTexture);
+                float nothingInFront = Front(depthFarFirst: false, frontIsFar: true, tested: true);
+                farClone.SetTexture(ActorFadeDepth.DepthId, depth);
+                Assert.That(nothingInFront, Is.LessThan(.02f), "a depth texture of zeros drops the actor's fragment: the front pass reads it (" + depths + ")");
+                float free = Front(depthFarFirst: false, frontIsFar: true, tested: false);
+                float behind = Front(depthFarFirst: false, frontIsFar: true, tested: true);
+                float behindFarLast = Front(depthFarFirst: true, frontIsFar: true, tested: true);
+                float nearer = Front(depthFarFirst: true, frontIsFar: false, tested: true);
+                Assert.That(free, Is.GreaterThan(.05f), "with the depth test off the far surface draws over the near one's depth; " + depths);
+                Assert.That(behind, Is.LessThan(.02f), "behind the actor's nearest surface, with the depth test on: not drawn; " + depths);
+                Assert.That(behindFarLast, Is.LessThan(.02f), "and not when the far surface was drawn last into the depth: it keeps the nearer one (a min blend); " + depths);
+                Assert.That(nearer, Is.GreaterThan(.05f), "the nearer surface itself is kept, whichever was drawn last into the depth; " + depths);
+            }
+            finally { fader.Dispose(); }
+        }
+
+        private RenderTexture Target(GraphicsFormat format)
+        {
+            var rt = new RenderTexture(16, 16, 0, format);
+            rt.Create();
+            _keep.Add(rt);
+            return rt;
+        }
+
+        private Color Read(RenderTexture from, TextureFormat format)
+        {
+            var tex = new Texture2D(16, 16, format, false, true);
+            RenderTexture.active = from;
+            tex.ReadPixels(new Rect(0, 0, 16, 16), 0, 0);
+            tex.Apply();
+            RenderTexture.active = null;
+            Color c = tex.GetPixel(8, 8);
+            UnityEngine.Object.DestroyImmediate(tex);
+            return c;
         }
     }
 }

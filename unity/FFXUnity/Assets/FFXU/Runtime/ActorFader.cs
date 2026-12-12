@@ -162,7 +162,8 @@ namespace FFXU.Runtime
                 if (_depthSlot >= 0)
                     for (int i = 0; i < _faded.Length; i++)
                         for (int j = 0; j < _faded[i].Length; j++)
-                            if (_faded[i][j] is { } m && m.HasProperty(ActorFadeDepth.OnId))
+                            // a uniform outside the Properties block: HasProperty says no, SetFloat still reaches it
+                            if (_faded[i][j] is { } m && m.FindPass(ActorFadeDepth.PassName) >= 0)
                             {
                                 m.SetFloat(ActorFadeDepth.OnId, 1f);
                                 _tested.Add(m);

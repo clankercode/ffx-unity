@@ -287,7 +287,8 @@ float4 Frag(Varyings i):SV_Target {
     // lane B249: behind the actor's own nearest surface (a faded character's inner layers): not drawn
     if (_FaderDepthOn > .5) {
         float2 fuv = (floor(i.clip.xy) + .5) / _ScreenParams.xy;
-        clip(SAMPLE_TEXTURE2D_LOD(_FaderDepth, sampler_FaderDepth, fuv, 0).r + .02 - depth);
+        // the margin grows with the distance (0.4% of the eye depth): a half-resolution depth is a pixel off on a slope
+        clip(SAMPLE_TEXTURE2D_LOD(_FaderDepth, sampler_FaderDepth, fuv, 0).r + .02 + .004 * depth - depth);
     }
 #endif
     float4 c=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
