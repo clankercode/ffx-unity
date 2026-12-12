@@ -1178,6 +1178,30 @@ namespace FFXU.Runtime.UI
         private static readonly bool OldBattlePlate = GameSettings.Flag("old-battle-subtitle");
         private static bool BareHere(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
             !(OldBattlePlate && battle) && IsBare(battle, frame, options);
+        internal static readonly string[] SubtitleNameStyles = { "Tinted", "Badge", "Gold", "Legacy" };
+        internal static int SubtitleNameStyle(int value) => value is >= 0 and < 4 ? value : 0;
+
+        // The snapshot already expands character-name macros. A newline is not a name marker:
+        // require a plain first line matching an actual saved name, not just a short first line.
+        internal static (string Speaker, string Body) SubtitleParts(string body, bool subtitle, int style,
+            Snapshot snap, UiText text)
+        {
+            if (!subtitle || SubtitleNameStyle(style) == 3 || !snap.Save.Valid) return ("", body);
+            int br = body.IndexOf('\n');
+            if (br <= 0) return ("", body);
+            var prefix = body.AsSpan(0, br).Trim();
+            if (prefix.IsEmpty || prefix.IndexOf('<') >= 0 || body.AsSpan(br + 1).Trim().IsEmpty) return ("", body);
+            var members = snap.Save.Members;
+            for (int i = 0; i < members.Count; i++)
+            {
+                var raw = members[i].Name;
+                if (raw.Length == 0) continue;
+                string name = text.Raw(raw);
+                if (prefix.SequenceEqual(name.AsSpan())) return (name, body.Substring(br + 1));
+            }
+            return ("", body);
+        }
+
         private double _lastRender = -1;
 
         internal void Render(Snapshot snap, UiText text, uint hidden = 0)
@@ -1224,11 +1248,17 @@ namespace FFXU.Runtime.UI
                 int shownRowCount = layout.Lines != null ? layout.Lines.Text.Length : layout.Options.Length;
                 bool pitched = !OldPlace && !snap.World.Battle && frame.Known
                     && UsesGamePitch(blitz, layout.Body, shownRowCount);
+                // Only the main plateless speech window (not prompts, choices or floating map labels).
+                bool bare = !OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length);
+                int nameStyle = SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
+                var parts = w.GetSubtitleParts(layout.Body, bare && m.Window == 0 && frame.Kind == 1
+                    && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text);
+                w.SetSpeaker(parts.Speaker, nameStyle);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
                     GameVerticalPadding(frame.Kind, pitchView, BareHere(snap.World.Battle, frame, layout.Options.Length)));
-                w.SetBodyText(w.Pitched ? w.PitchTag + layout.Body : layout.Body);
-                Ui.Show(w.BodyWrap, layout.Body.Length != 0);
+                w.SetBodyText(w.Pitched ? w.PitchTag + parts.Body : parts.Body);
+                Ui.Show(w.BodyWrap, parts.Body.Length != 0);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
                 // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
@@ -1250,7 +1280,7 @@ namespace FFXU.Runtime.UI
                 w.PointAnchor = !OldPlace && !snap.World.Battle && blitz && frame.Known && IsBlitzAnchor(frame.Anchor)
                     ? frame.Anchor : -1;
                 // Lane B154: no plate where the game draws none (its window kind), in every room
-                w.SetBare(!OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length));
+                w.SetBare(bare);
                 w.SyncBand();
                 // Lane B164: outside blitzball, place borderless field labels (route-map place names on
                 // swin02/slik00) inside the centred 16:9 painting rect so they stay aligned at 21:9.
@@ -1373,6 +1403,7 @@ namespace FFXU.Runtime.UI
             bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
             var layout = Layout(_testLine, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
             w.PenReach = PenReach(_testLine);
+            w.SetSpeaker("", 0);
             w.SetBodyText(layout.Body);
             Ui.Show(w.BodyWrap, layout.Body.Length != 0);
             Ui.Show(w.Rows.Root, false);
@@ -1438,6 +1469,37 @@ namespace FFXU.Runtime.UI
             /// where a kept top left a name tag at the old size's height, off its stat row.
             /// </summary>
             private float _shift = float.NaN;
+
+            private readonly Label _speaker;
+            private int _speakerStyle = -1;
+            private string _subtitleInput;
+            private int _subtitleTextVersion = -1;
+            private (string Speaker, string Body) _subtitleParts;
+
+            internal (string Speaker, string Body) GetSubtitleParts(string body, bool eligible, int style,
+                Snapshot snap, UiText text)
+            {
+                if (!eligible || style == 3 || !snap.Save.Valid)
+                {
+                    _subtitleInput = null;
+                    return ("", body);
+                }
+                if (_subtitleInput == body && _subtitleTextVersion == text.CacheVersion) return _subtitleParts;
+                _subtitleInput = body;
+                _subtitleTextVersion = text.CacheVersion;
+                return _subtitleParts = SubtitleParts(body, true, style, snap, text);
+            }
+
+            internal void SetSpeaker(string name, int style)
+            {
+                Ui.Show(_speaker, name.Length != 0);
+                if (name.Length == 0) return;
+                Ui.Text(_speaker, name);
+                if (style == _speakerStyle) return;
+                _speakerStyle = style;
+                _speaker.EnableInClassList("subtitle-speaker-badge", style == 1);
+                _speaker.EnableInClassList("subtitle-speaker-gold", style == 2);
+            }
 
             internal void SetBare(bool bare)
             {
@@ -1639,6 +1701,9 @@ namespace FFXU.Runtime.UI
                 // to Body's exact box in the same layout pass (no GeometryChangedEvent lag on open, wrap or type-out)
                 BodyWrap = new VisualElement { name = "message-body", pickingMode = PickingMode.Ignore };
                 BodyWrap.AddToClassList("message-body");
+                _speaker = Ui.Label(Panel, "subtitle-speaker");
+                _speaker.enableRichText = false;
+                Ui.Show(_speaker, false);
                 Panel.Add(BodyWrap);
                 Body = Ui.Label(BodyWrap);
                 Body.enableRichText = true;
@@ -1703,6 +1768,8 @@ namespace FFXU.Runtime.UI
                 _tight = false;
                 AlignBody(false);
                 SetBare(false);
+                _subtitleInput = null;
+                SetSpeaker("", 0);
                 ResetOpening();
                 Openness = -1;
                 _drawn = -1;

@@ -10,6 +10,25 @@ namespace FFXU.Tests
         [SetUp]
         public void ForgetLoggedCodes() => MessageView.ResetUnknownLogForTest();
 
+        [TestCase("Ari\nWe should go.", true, 0, "Ari", "We should go.")]
+        [TestCase("Ari\nWe should go.", true, 1, "Ari", "We should go.")]
+        [TestCase("Ari\nWe should go.", true, 2, "Ari", "We should go.")]
+        [TestCase("Ari\nWe should go.", true, 3, "", "Ari\nWe should go.")]
+        [TestCase("Ari\nWe should go.", false, 0, "", "Ari\nWe should go.")]
+        [TestCase("Wait!\nWe should go.", true, 0, "", "Wait!\nWe should go.")]
+        [TestCase("Ari", true, 0, "", "Ari")]
+        public void SubtitleSeparatesOnlyAnExistingSpeaker(string body, bool subtitle, int style, string name, string line)
+        {
+            var snap = new FFXU.Api.Snapshot();
+            snap.Save.Valid = true;
+            snap.Save.Members.Add(new FFXU.Api.PartyMember { Name = new byte[] { 1 } });
+            var text = new UiText { DecodeOverrideForTest = (_, _) => "Ari" };
+            var split = typeof(MessageView).GetMethod("SubtitleParts",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(split, Is.Not.Null, "The subtitle renderer should separate an existing name");
+            Assert.That(split!.Invoke(null, new object[] { body, subtitle, style, snap, text }), Is.EqualTo((name, line)));
+        }
+
         [Test]
         public void DialogueStripsControlCodesWithoutLosingExpandedNames()
         {
