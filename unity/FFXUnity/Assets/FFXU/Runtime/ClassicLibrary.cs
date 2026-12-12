@@ -1273,6 +1273,8 @@ namespace FFXU.Runtime
             internal bool AppliedSmooth, AppliedHairSurfaceSetting;
             // lane B246: the hair variant the instance draws and the one it waits for (null: none); a prewarm's hidden instance
             internal Looks.Hair.HairVariant? HairApplied, HairPending;
+            /// <summary>Lane B246: draws its plain meshes (no variant) while the one it asked for is prepared.</summary>
+            internal bool HairPlain;
             internal bool BackgroundHair;
             // lane B185 (hair): prepared party hair metadata and target renderer (null on non-party / ClassicOnly).
             internal Looks.Hair.PartyHairMeshInfo? HairInfo;

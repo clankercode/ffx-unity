@@ -48,6 +48,8 @@ namespace FFXU.Runtime
             internal int HairPreparedCount => _hairPrepared.Count;
             /// <summary>Tests: whether a job is running or waiting.</summary>
             internal bool HairBusy => _hairJob != null || _hairQueue.Count > 0;
+            /// <summary>Tests: the variant prepared last, with what its job took.</summary>
+            internal HairPrepared? LastHairPrepared { get; private set; }
 
             private bool HasHairProfile => _kind == "chr" && Looks.Hair.PartyHairProfile.ForModel(_name) != null;
 
@@ -69,6 +71,8 @@ namespace FFXU.Runtime
                 internal readonly int Serial;
                 /// <summary>Instances drawing it now.</summary>
                 internal int Uses;
+                /// <summary>What its job took: the main thread's steps and the worker's passes (the log line, tests).</summary>
+                internal double CaptureMs, ShapesMs, UploadMs, MaterialsMs, SolveMs, BuildMs;
 
                 internal HairPrepared(HairVariant variant, HairSource source, Mesh?[] baseMeshes, Mesh?[] meshes,
                     HairSource.PartPlan[] plan, HairSource.Surface[] surfaces, int primary, int serial)
@@ -138,8 +142,12 @@ namespace FFXU.Runtime
                     return true;
                 }
                 // Not ready: an instance without a variant draws the plain meshes (no drape, no hair) until it is; one that
-                // draws another variant keeps it.
-                if (instance.HairApplied == null) ApplyBaseMeshes(instance, wantSmooth, drapeCloth: false, eligible);
+                // draws another variant keeps it. The plain meshes go on once, not at every ask.
+                if (instance.HairApplied == null && !instance.HairPlain)
+                {
+                    ApplyBaseMeshes(instance, wantSmooth, drapeCloth: false, eligible);
+                    instance.HairPlain = true;
+                }
                 AskHair(instance, variant);
                 instance.HairPending = variant;
                 return false;
@@ -267,6 +275,7 @@ namespace FFXU.Runtime
                     prepared.Uses = Math.Max(0, prepared.Uses - 1);
                 instance.HairApplied = null;
                 instance.HairPending = null;
+                instance.HairPlain = false;
             }
 
             // ------------------------------------------------------------------ asking
@@ -279,22 +288,32 @@ namespace FFXU.Runtime
             {
                 PollHair();
                 if (_disposed || _hairPrepared.ContainsKey(variant)) return;
-                HairJob? job = _hairJob is { } active && active.Variant == variant ? active : null;
-                if (job == null)
-                    foreach (var queued in _hairQueue)
-                        if (queued.Variant == variant) { job = queued; break; }
-                if (job == null)
+                if (HairJobFor(variant) == null)
                 {
-                    job = new HairJob(variant, CaptureHairSource(instance, variant), _assetCancel.Token, instance.BackgroundHair);
-                    if (_hairJob == null) _hairJob = job;
-                    else
+                    // It waits its turn (<see cref="PollHair"/> begins it: the smoothed meshes it starts from are found there).
+                    var job = new HairJob(variant, CaptureHairSource(instance, variant), _assetCancel.Token, instance.BackgroundHair);
+                    while (_hairQueue.Count >= 2)
                     {
-                        if (_hairQueue.Count >= 2) _hairQueue.RemoveAt(0);
-                        _hairQueue.Add(job);
+                        // At most two wait: a prewarm nobody asks for gives way first, else the oldest (its waiters ask again).
+                        int victim = 0;
+                        for (int i = 0; i < _hairQueue.Count; i++)
+                            if (_hairQueue[i].Background) { victim = i; break; }
+                        DropHairJob(_hairQueue[victim]);
                     }
+                    _hairQueue.Add(job);
                 }
-                else if (!instance.BackgroundHair) job.Background = false;
-                if (!job.Waiting.Contains(instance)) job.Waiting.Add(instance);
+                var waiting = HairJobFor(variant)!;
+                if (!instance.BackgroundHair) waiting.Background = false;
+                if (!waiting.Waiting.Contains(instance)) waiting.Waiting.Add(instance);
+            }
+
+            /// <summary>The job running or waiting for <paramref name="variant"/>, if any.</summary>
+            private HairJob? HairJobFor(HairVariant variant)
+            {
+                if (_hairJob is { } active && active.Variant == variant) return active;
+                foreach (var queued in _hairQueue)
+                    if (queued.Variant == variant) return queued;
+                return null;
             }
 
             /// <summary>
@@ -311,6 +330,10 @@ namespace FFXU.Runtime
                 {
                     PollHair();
                     if (_hairPrepared.ContainsKey(variant)) break;
+                    // Forgotten on the way (another variant asked for, the instance reset): what it draws is no longer this wait's.
+                    if (instance.HairPending != variant) return;
+                    // Dropped from the queue while it waited, or its job came to nothing: ask again.
+                    if (HairJobFor(variant) == null) AskHair(instance, variant);
                     if (Time.realtimeSinceStartupAsDouble > deadline) { timedOut = true; break; }
                     await Task.Yield();
                 }
@@ -525,6 +548,7 @@ namespace FFXU.Runtime
                     var variant = job.Variant;
                     bool displaced = variant.Drape && variant.Retarget != null && variant.Retarget.DisplacementTargets.Count > 0;
                     job.Data = new HairPartData[parts.Length];
+                    job.Meshes = new Mesh?[parts.Length];
                     for (int i = 0; i < parts.Length; i++)
                     {
                         var p = parts[i];
@@ -724,7 +748,14 @@ namespace FFXU.Runtime
                 for (int i = 0; i < count; i++) bases[i] = job.Source.Parts[i].Base;
                 var prepared = new HairPrepared(job.Variant, job.Source, bases, job.Meshes, job.Plan, job.Surfaces, job.Primary, ++_hairSerial);
                 foreach (var mesh in job.Meshes) if (mesh != null) prepared.Owned.Add(mesh);
+                prepared.CaptureMs = job.CaptureMs;
+                prepared.ShapesMs = job.ShapesMs;
+                prepared.UploadMs = job.UploadMs;
+                prepared.MaterialsMs = job.MaterialsMs;
+                prepared.SolveMs = job.SolveMs;
+                prepared.BuildMs = job.BuildMs;
                 CacheHairPrepared(prepared);
+                LastHairPrepared = prepared;
                 if (_hairJob == job) _hairJob = null;
                 if (BuildFlavor.IsDev)
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
@@ -735,6 +766,7 @@ namespace FFXU.Runtime
             /// <summary>A job that failed leaves the variant plain (the meshes it started with), so that nobody waits for it for ever.</summary>
             private void FailHairJob(HairJob job, Exception e)
             {
+                if (_disposed) return;
                 Debug.LogWarning($"ffx hair prep: {_name} {job.Variant} failed ({e.Message}); the model keeps its plain meshes");
                 int count = job.Source.Parts.Length;
                 var bases = new Mesh?[count];
@@ -742,7 +774,9 @@ namespace FFXU.Runtime
                 for (int i = 0; i < count; i++) { bases[i] = job.Source.Parts[i].Base; plan[i] = new HairSource.PartPlan(); }
                 DropHairJob(job);
                 if (_hairJob == job) _hairJob = null;
-                CacheHairPrepared(new HairPrepared(job.Variant, job.Source, bases, new Mesh?[count], plan, Array.Empty<HairSource.Surface>(), -1, ++_hairSerial));
+                var plain = new HairPrepared(job.Variant, job.Source, bases, new Mesh?[count], plan, Array.Empty<HairSource.Surface>(), -1, ++_hairSerial);
+                CacheHairPrepared(plain);
+                LastHairPrepared = plain;
             }
 
             private void CacheHairPrepared(HairPrepared prepared)
