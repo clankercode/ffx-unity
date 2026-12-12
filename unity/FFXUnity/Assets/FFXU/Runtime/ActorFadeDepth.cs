@@ -61,9 +61,14 @@ namespace FFXU.Runtime
         internal static int Version { get; private set; }
         internal static bool Hooked => _hooked;
         /// <summary>The depth texture's format can be drawn here (R32F rendered and blended).</summary>
-        internal static bool Supported => SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, FormatUsage.Render);
+        /// <summary>The depth needs the min blend on an R32F target: where the device cannot (the Editor's null device
+        /// too), a faded character takes no depth and draws as it did.</summary>
+        internal static bool Supported => SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Render)
+            && SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Blend);
         /// <summary>How many faded characters found every slot taken (they fade as before this lane).</summary>
         internal static int Refused { get; private set; }
+        /// <summary>The dev probe's A/B: while set, the pass only clears (nothing of the actor is "in front").</summary>
+        internal static bool Suspend;
 
         private static Slot[] MakeSlots()
         {
@@ -189,6 +194,7 @@ namespace FFXU.Runtime
         {
             if (_clear == null || p.Draws == null) return;
             cmd.DrawProcedural(Matrix4x4.identity, _clear, 0, MeshTopology.Triangles, 3, 1);
+            if (Suspend) return;
             var draws = p.Draws;
             for (int i = 0; i < draws.Length; i++)
             {
