@@ -44,6 +44,27 @@ namespace FFXU.Modding
         /// head as a fraction of the screen (0..1 on it); <paramref name="w"/> and <paramref name="h"/> the window's size.
         /// </summary>
         public static FollowPlacement Place(bool inFront, float headX, float headY, float fx, float fy, float w, float h,
+            float layerW, float layerH) => Place(inFront, headX, headY, fx, fy, w, h, layerW, layerH, default);
+
+        /// <summary>
+        /// Lane B252 (the owner, 2026-12-13: "Camera3053ato3600" at the top centre): as <see cref="Place(bool,float,float,float,float,float,float,float,float)"/>,
+        /// kept clear of <paramref name="keepOut"/> (in the layer's pixels; empty: nothing), the part of the screen FFXU's
+        /// own battle HUD draws there (the battle camera indicator). A window that would cross it is moved under it, so
+        /// a label pinned to the top edge never sits on that HUD's text.
+        /// </summary>
+        public static FollowPlacement Place(bool inFront, float headX, float headY, float fx, float fy, float w, float h,
+            float layerW, float layerH, UnityEngine.Rect keepOut)
+        {
+            var p = PlaceFree(inFront, headX, headY, fx, fy, w, h, layerW, layerH);
+            if (!p.Shown || !(keepOut.width > 0f) || !(keepOut.height > 0f)) return p;
+            w = Math.Max(w, 0f); h = Math.Max(h, 0f);
+            bool crosses = p.X < keepOut.xMax && p.X + w > keepOut.xMin && p.Y < keepOut.yMax && p.Y + h > keepOut.yMin;
+            if (!crosses) return p;
+            float y = Clamp(keepOut.yMax + Margin * 0.5f, Margin, Math.Max(Margin, layerH - Margin - h));
+            return new FollowPlacement(true, p.X, y, p.Below || y > headY - h, p.Marker);
+        }
+
+        private static FollowPlacement PlaceFree(bool inFront, float headX, float headY, float fx, float fy, float w, float h,
             float layerW, float layerH)
         {
             if (!inFront || !(layerW > 0f) || !(layerH > 0f) || !Finite(headX) || !Finite(headY) || !Finite(fx) || !Finite(fy)) return Hidden;

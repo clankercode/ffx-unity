@@ -52,6 +52,13 @@ namespace FFXU.Runtime.UI.Battle
         internal static bool? ForcedSetting(string? arg, bool selftest) =>
             arg == null ? selftest ? true : null : UserSettings.Switch(arg, false);
 
+        /// <summary>
+        /// Lane B252: where the toolbar is drawn, in panel space (empty while it is hidden). Windows that follow a battler
+        /// (<c>FFXU.Modding.ModWindows</c>) keep clear of it, so a label pinned to the top edge never lies over its text
+        /// (the owner's "Camera3053ato3600": "Camera · auto" under "Iron Giant 3053 / 3600").
+        /// </summary>
+        internal static Rect DrawnBound { get; private set; }
+
         private readonly BattleCameras _cameras;
         private readonly VisualElement _tool, _bar;
         private readonly Label _indicator, _name, _keyCap, _padCap;
@@ -187,6 +194,7 @@ namespace FFXU.Runtime.UI.Battle
                 _pinned = false;
                 Ui.Show(_tool, false);
                 _shown = long.MinValue;
+                DrawnBound = default;
                 return;
             }
             double now = Time.realtimeSinceStartupAsDouble;
@@ -217,6 +225,8 @@ namespace FFXU.Runtime.UI.Battle
                 Ui.Show(_padCap, pad != null);
             }
             Ui.Show(_tool, true);
+            var bound = _tool.worldBound;
+            DrawnBound = bound.width > 0f && bound.height > 0f && float.IsFinite(bound.x + bound.y) ? bound : default;
         }
 
         /// <summary>
