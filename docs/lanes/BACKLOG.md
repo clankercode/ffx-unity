@@ -2217,6 +2217,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   across both renderers; `HairCopy` in `MaterialsOf`; strand geometry only for tests (c101 Prepare -3 ms); pose
   run fails if a cover outlasts the watch. Found: cloth-driven hair cards on swapped HD Wakka (3) and Rikku (1)
   still cast; now 0 on all 7 swapped pairs, 61/61 native cloth parts still cast. 101/101, sweep 3/3. Owner check 218.
+  Owner, 2026-12-12 (build 141): "hair still needs work" (report 2026-12-12_1813_kami01: crown gap, slits, facets)
+  → **lane B245 `hair-rebuild`** (gpt-astra; brief `docs/lanes/briefs/B245-hair-rebuild.md`; free to rebuild).
+  **Landed f105f6f9e** (B245, lane f3138defe; gpt-astra lane + gpt-sol high review: land with follow-ups, 1 fix
+  0fd31d80e: a pooled actor missed F7 and kept the wrong hair mesh). Cause: cards and native cloth pieces that
+  share an edge in the source were split across drivers (Yuna 22 edges, Rikku 21; Kimahri's mane open even at
+  idle). New `HairSurface` rebuilds the HD (c102/c107/c104) and battle (c002/c007/c004) hair at load: shared bind
+  positions, tangent planes, subdivided curves and spring guides; scalp and mask contacts fixed across draws; bends
+  eased near pins. Crown gap and slits gone (Yuna dark-wedge proxy 6917 → 3.8 px/frame), Kimahri's mane slots
+  closed, Rikku's braids back. Roots and 812 pins 0 drift at x1/x2/x4. Driver 0.086 ms for six actors, 0 B GC.
+  220/220, F7 120 switches clean, sweep 3/3. Owner check 226. Evidence: `.scratch/landed/hair-rebuild/`.
+  Follow-ups: (a) **cold hair prep on the main thread**: HD Yuna 113 ms, Rikku 58, Kimahri 9; battle c002 19,
+  c007 10, c004 6 (first load of each model; cached after): move off the main thread or prepare at load time;
+  (b) a joined seam is matched at rest, not sealed in every pose; pointed tips and some card bands remain;
+  (c) real walking (world-space cloth) and a pre-lane Classic pixel A/B not checked; (d) Yuna's dress tear and
+  Kimahri's loincloth at the knees are cloth, not hair (pins match body joints): own lane; (e) HD Lulu's roots
+  still drift .020 (old path, unchanged).
 - **Character `ALPHA_ENABLED` materials blend as the game does** (from B40, 2026-12-05; done by B225 for the field and battle: dev-tools "Character cards". Left: a sweep picture check in a room with
   characters: saves 7, 15 and 27 pose none, so their pictures did not move). 98 of 276 character
   materials across the 60 cached models carry `ALPHA_ENABLED`: hair cards for the whole party (c001:11, c041:3-7),

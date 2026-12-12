@@ -1742,6 +1742,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Walks should still arrive, never circle for seconds or give up early, and never cut through a person. Where
      someone stands right by a corner, the walk may pause about a second before going on.
      Result:
+226. **Rebuilt hair: Yuna, Rikku, Kimahri** (B245 hair-rebuild, f105f6f9e; replaces 215/217/218). Developer
+     save 52 (kami01), Remastered, free camera behind and above while they turn and walk: Yuna's crown should show
+     no dark gap or slits, Rikku's braids should stay attached, Kimahri's mane should be one piece. In a battle
+     (`--battle=34,0,0 --party=01060300020405ff`), Rikku's fringe should sit on her forehead. Toggle F7 both ways:
+     Classic hair is the game's own. The first time each model loads there may be a short hitch (follow-up (a)).
+     Result:
 
 ## Done
 
