@@ -3,29 +3,25 @@ ready a769a45a6
 # B242 cloth-list: report
 
 The cloth list is kept over plain game updates and built again only when something it depends on changes. In the
-Great Hall it now costs 0.18 ms a frame under the Game camera and 0.21 under Third person (was 0.34 and 0.38), and
-is built again in 1-2 % of the frames that work on it. **The aim is not met:** Third person is +1.13 and +1.28 over
-Game in two runs on the lane's builds (+1.03 before, B241: +1.10; the old rule on the final build: +1.22). The list
-costs the same under both cameras, so it never was what set them apart: the stamps show the difference is the C#
-cloth step, which only runs under FFXU's own cameras (0.58 ms a frame under Third: pose 0.18, job 0.29, texels
-about 0.06, upload 0.05), then render (+0.19 before, +0.32 after), other late work (+0.15, +0.23) and the rest (+0.07, +0.10).
+Great Hall it costs 0.18 ms a frame under Game and 0.21 under Third person (was 0.34 and 0.38), built again in 1-2 %
+of the frames that work on it. **The aim is not met:** Third person is +1.13 and +1.28 over Game on the lane's
+builds (+1.03 before; the old rule on the final build: +1.22). The list costs the same under both cameras; what
+sets them apart is the C# cloth step, which runs under FFXU's own cameras only (0.58 ms a frame under Third: pose
+0.18, job 0.29, texels about 0.06, upload 0.05), then render (+0.19 before, +0.32 after) and other work (+0.22,
++0.33).
 
-kino07 did not get cheaper: its cost run still builds the list on every list frame there (449 of 449; the hall
-keeps 98-99 %). I did not find which rule asks for it; that is the first follow-up.
+kino07 did not get cheaper: its cost run still builds the list on every list frame (449 of 449; the hall keeps
+98-99 %). I did not find which rule asks for it.
 
 ## Changes
 
-- `Runtime/Effects/ClothView.cs`: the kept list (`_entries`, `_keys`, `_scanned`, 297-300); stamps, gated by
-  `MeasureList` (416-435); `ActorKey` / `IActorWorld` / `Entry` (451, 480, 547); the rule in `TickList` (590-615);
-  `RefreshList` (624), `SegmentOf` (765), `BuildList` (786), `TickSwappedActor` (1697) record entries;
-  `WriteGame` decodes once (953), `WriteTransfer` (1029), `AfterGame` (1168), `SetBase` writes a block only on a
-  change (1660), `DisableActorCloth` (1673). `--cloth-list=rebuild` is the old rule (A/B).
-- `Runtime/Effects/ClothFallback.cs:897`: `MeshOf` (a renderer's mesh, cached).
-- `Runtime/SelfTests/HdSleevesSelfTest.cs`, `CameraCutsceneSelfTest.cs` (1708, 1830): the list's split in the
-  window lines; `Tests/EditMode/ClothListTests.cs`: 19 tests.
-- `Runtime/Effects/README.md`: the list's section.
-- Stays in C#: it binds renderers' property blocks and decodes the native frame inside LateUpdate, next to the
-  rest of `ClothView`; Lua reaches neither, and there is no owner-tunable constant.
+- `Runtime/Effects/ClothView.cs`: the kept list and its stamps (297-300, 416-435); `ActorKey`, `IActorWorld`,
+  `Entry` (451, 480, 547); the rule in `TickList` (590), `RefreshList` (624), `SegmentOf` (765), `BuildList` (786),
+  `TickSwappedActor` (1697), `WriteGame` decoding once (953), `AfterGame` (1168), `SetBase` on change only (1660).
+  `--cloth-list=rebuild` keeps the old rule.
+- `Runtime/Effects/ClothFallback.cs:897` (`MeshOf`); `HdSleevesSelfTest.cs`, `CameraCutsceneSelfTest.cs` (1708,
+  1830): the split; `Tests/EditMode/ClothListTests.cs`: 19 tests; the Effects README.
+- C#, not Lua: the list binds property blocks and decodes the native frame in LateUpdate; Lua reaches neither.
 
 ## Stamps: the list, hall, like for like, ms a frame (mean / p95)
 
@@ -40,14 +36,10 @@ keeps 98-99 %). I did not find which rule asks for it; that is the first follow-
 | unmatched scan | 0.001 / 0.005 | 0.000 / 0.000 | 0.001 / 0.006 | 0.000 / 0.000 |
 | built again / kept (frames) | 970 / 0 | 17 / 956 | 782 / 0 | 9 / 778 |
 
-Before = ffxu-dev 8dc89e9db with stamps (ee80d26e2); after = final build. Per frame that works on the list: Game
-0.672 -> 0.367 (read 0.084 -> 0.086, decode 0.396 -> 0.179), Third 0.769 -> 0.422 (0.084 -> 0.085, 0.388 -> 0.180).
-The old rule on the final build (`--cloth-list=rebuild`) costs 0.189 (Game) and 0.242 (Third) a frame: half of the
-gain is the single decode in `BuildList`, half the kept list. Stamps off cost clock reads only.
-
-kino07 (`--sleeves-cost-only`, Third camera, 13 C# surfaces): cloth tick with the C# cloth on 0.368-0.376 ms before,
-0.376-0.389 after (off: 0.09 both); mean p95 0.78-0.81. The before stamps run put the list at 0.097 ms a frame
-there (0.627 a built frame: swapped 0.494, read 0.091).
+Before = ffxu-dev 8dc89e9db with stamps (ee80d26e2); after = the final build. A frame that works on the list:
+Game 0.672 -> 0.367 ms (decode 0.396 -> 0.179), Third 0.769 -> 0.422 (0.388 -> 0.180). The old rule on the final
+build costs 0.189 (Game) and 0.242 (Third): half the gain is decoding once in `BuildList`, half the kept list.
+kino07 (`--sleeves-cost-only`, 13 C# surfaces): cloth tick on 0.368-0.376 ms before, 0.376-0.389 after (off 0.09).
 
 ## The hall (B240's `hall.sh`, Q-68 save, x1, Remastered): rule's numbers, all scene frames, mean / p95 / p99 ms
 
@@ -66,10 +58,8 @@ there (0.627 a built frame: swapped 0.494, read 0.091).
 | final a769a45a6 | Game | 5.31 / 8.32 / 9.47 | 1.13 / 1.42 / 1.68 | 4.68 / 5.34 / 5.67 | |
 | final a769a45a6 | First person | 5.90 / 8.74 / 9.77 | 1.22 / 1.57 / 2.05 | 4.16 / 4.59 / 4.94 | +0.59 within (p95 +0.42) |
 
-The cloth tick a frame (like for like): Game 0.37 -> 0.22, Third 0.94 -> 0.79, First 0.60 (34 C# cloth surfaces).
-Under Third that is list 0.21 and the C# cloth step 0.58. Other players' GPU: 0.7-0.9 % in every run (limit 2 %).
-Game's work fell by the list's saving; Third's did not in these runs (other late work and render came out 0.1-0.2 ms
-higher than in the before run, under the old rule too).
+The cloth tick a frame: Game 0.37 -> 0.22, Third 0.94 -> 0.79, First 0.60. Other players' GPU 0.7-0.9 % (limit
+2 %). Third's work beyond cloth is 0.1-0.2 ms higher than in the before run, the old rule included.
 
 ## Look (B208's `--selftest-hd-sleeves` in kino07; all PASS)
 
@@ -81,29 +71,27 @@ higher than in the before run, under the old rule too).
 | after 2 (final) | 0.72 / 0.66 / 2.07 | 3.57 | 1.65 | 169 | 164 | 1.51, 31 |
 | after 3 (final) | 0.72 / 0.66 / 2.07 | 3.58 | 1.53 | 169 | 164 | 1.51, 61 |
 
-Stretch, speed, slip (edges over 1.3x in 0.10-0.11 % of x1 steps), the fastest pin and re-entry (6 surfaces each
-run) are within run-to-run spread. The x1 mean and median sit 0.02-0.03 and 0.02-0.06 higher after; the bind-pose
-reference, which the C# cloth does not touch, is 0.02-0.03 higher too. Watch it in the next cloth run.
+Stretch, speed, slip (edges over 1.3x in 0.10-0.11 % of x1 steps), the fastest pin and the re-entries (6) are
+within run-to-run spread. The x1 mean and median are 0.02-0.03 and 0.02-0.06 higher after; so is the bind-pose
+reference (+0.02-0.03), which the C# cloth does not touch.
 
 ## Checks (final build a769a45a6)
 
-- `tools/unity.sh check`: FFXU compile ok.
-- `tools/unity.sh test EditMode "Cloth|Camera|BoxHold|HdSleeves"`: 227 run, 225 passed, 0 failed, 2 skipped
-  (`ClothList` 19/19).
-- Each test fails with its rule broken (the lane's `mut.py`, one rule at a time): keys 3 tests, actor count 2,
-  surface taken over 1, segment gone or resized 2, cut 1, room 1, late frame 1, texel refill 3. The ninth (a
-  transferred segment of another size) changes nothing the tests can see: `Frame.Find` already keys on the point
-  count, so the lookup misses and the list is built again.
-- `tools/xleft.sh sweep 7 15 27`: 3/3 PASS, 3 exact map/update matches, 3/3 within 12/255. Mean RGB difference
-  6.68-9.22 before, 6.68-9.30 after: same build pair, within B208's tolerance.
+- `tools/unity.sh check`: compile ok.
+- `tools/unity.sh test EditMode "Cloth|Camera|BoxHold|HdSleeves"`: 227 run, 225 passed, 0 failed, 2 skipped.
+- Each rule broken in turn (`mut.py`) fails its tests (keys 3, actor count 2, surface taken over 1, segment gone
+  or resized 2, cut 1, room 1, late frame 1, texel refill 3); a transferred segment of another size changes nothing
+  (`Frame.Find` already keys on the point count).
+- `tools/xleft.sh sweep 7 15 27`: 3/3 PASS, exact map/update matches, 3/3 within 12/255 (mean RGB difference
+  6.68-9.22 before, 6.68-9.30 after): within B208's tolerance.
 
 ## Follow-ups
 
-1. kino07 builds the list on every list frame (449 of 449); a counter a rule would show which one.
-2. Third within 1 ms of Game needs the C# cloth step down: B241's follow-up 3 (a surface's state in job memory:
-   pack 0.13-0.17 and the copy back 0.05-0.07) and the pose in the job (0.18).
+1. Which rule builds kino07's list on every update.
+2. Third within 1 ms needs the C# cloth step down: B241's follow-up 3 (pack 0.13-0.17, copy back 0.05-0.07) and
+   the pose in the job (0.18).
 
 ## Owner check
 
-Nothing new to look at: the cloth draws the same texels (look numbers above). The hall self-test still prints
-OVER for Third person. Logs: `.scratch/cloth-list/logs/` (`report.py` prints the tables).
+Nothing new: the cloth draws the same texels; the hall self-test still prints OVER for Third person. Logs and the
+scripts that print these tables: `.scratch/cloth-list/`.
