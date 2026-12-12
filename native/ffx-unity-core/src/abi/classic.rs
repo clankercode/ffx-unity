@@ -282,6 +282,26 @@ pub unsafe extern "C" fn ffxu_classic_battle_idle(name: *const c_char) -> i32 {
     })
 }
 
+/// Lane B252: model `name`'s base element per model (the element a rigid part's vertices are in:
+/// `w002` gives 2, 3) from its `.chr` ([`ffx_import::chars::model_bases_in`]), the first `cap` of them
+/// written to `out`. Returns how many the model has (more than `cap` when `out` is short); -1 when the
+/// archive is closed, the name unknown or the table unreadable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_model_bases(name: *const c_char, out: *mut u16, cap: i32) -> i32 {
+    boundary(-1, || unsafe {
+        let Ok(name) = string(name) else { return -1 };
+        let bases = classic().model_bases(name);
+        if bases.is_empty() {
+            return -1;
+        }
+        if !out.is_null() {
+            let n = bases.len().min(usize::try_from(cap).unwrap_or(0));
+            std::ptr::copy_nonoverlapping(bases.as_ptr(), out, n);
+        }
+        i32::try_from(bases.len()).unwrap_or(i32::MAX)
+    })
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_item_icon(_: *mut Game, id: i64) -> i32 {
     boundary(-1, || {
@@ -946,6 +966,16 @@ mod tests {
             assert_eq!(unsafe { ffxu_classic_battle_idle(name.as_ptr()) }, motion, "{name:?}");
         }
         assert_eq!(unsafe { ffxu_classic_battle_idle(c"x001".as_ptr()) }, -1);
+        // Lane B252: a rigid weapon's parts sit on the elements the game bound them to (B252's live dump)
+        for (name, want) in [(c"w002", &[2u16, 3][..]), (c"w045", &[3, 4]), (c"w098", &[4, 7, 10, 13, 16, 17]), (c"w068", &[1])] {
+            let mut got = [0u16; 8];
+            let n = unsafe { ffxu_classic_model_bases(name.as_ptr(), got.as_mut_ptr(), 8) };
+            assert_eq!(&got[..usize::try_from(n).unwrap()], want, "{name:?}");
+        }
+        let mut one = [0u16; 1];
+        assert_eq!(unsafe { ffxu_classic_model_bases(c"w098".as_ptr(), one.as_mut_ptr(), 1) }, 6);
+        assert_eq!(one[0], 4);
+        assert_eq!(unsafe { ffxu_classic_model_bases(c"w098".as_ptr(), std::ptr::null_mut(), 0) }, 6);
         let mut empty = Buf::default();
         assert_eq!(unsafe { ffxu_classic_motion_clip(c"c001".as_ptr(), 0x0fff, &raw mut empty) }, 0);
         assert_eq!(empty.len, 0);
@@ -990,6 +1020,8 @@ mod tests {
             assert_eq!(ffxu_classic_battle_idle(std::ptr::null()), -1);
             assert_eq!(ffxu_classic_battle_idle(c"".as_ptr()), -1);
             assert_eq!(ffxu_classic_battle_idle(c"no-such-model".as_ptr()), -1);
+            assert_eq!(ffxu_classic_model_bases(std::ptr::null(), std::ptr::null_mut(), 0), -1);
+            assert_eq!(ffxu_classic_model_bases(c"no-such-model".as_ptr(), std::ptr::null_mut(), 0), -1);
         }
     }
 }

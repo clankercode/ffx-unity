@@ -63,6 +63,29 @@ namespace FFXU.Interop
             try { return ffxu_classic_battle_idle(name); }
             catch (EntryPointNotFoundException) { _battleIdleMissing = true; return -1; }
         }
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_classic_model_bases([MarshalAs(UnmanagedType.LPUTF8Str)] string name, ushort[] output, int cap);
+        private static bool _modelBasesMissing;
+        /// <summary>
+        /// Lane B252: model <paramref name="name"/>'s base element per model (the element a rigid part's vertices are in:
+        /// <c>w002</c> gives 2, 3) from its <c>.chr</c>; empty when the archive is closed, the model unknown, or the
+        /// library older. Static: it needs only the open archive.
+        /// </summary>
+        public static ushort[] ClassicModelBases(string name)
+        {
+            if (_modelBasesMissing || string.IsNullOrEmpty(name)) return Array.Empty<ushort>();
+            try
+            {
+                var buf = new ushort[16];
+                int n = ffxu_classic_model_bases(name, buf, buf.Length);
+                if (n <= 0) return Array.Empty<ushort>();
+                if (n > buf.Length) { buf = new ushort[n]; n = ffxu_classic_model_bases(name, buf, buf.Length); }
+                if (n <= 0 || n > buf.Length) return Array.Empty<ushort>();
+                if (n < buf.Length) Array.Resize(ref buf, n);
+                return buf;
+            }
+            catch (EntryPointNotFoundException) { _modelBasesMissing = true; return Array.Empty<ushort>(); }
+        }
         private static bool _itemIconMissing;
         /// <summary>Lane B121: an item's 2D menu icon index (sheet 0x3dc0) from <c>item.bin</c> byte +0x14; -1 if unavailable or not an item.</summary>
         public int ItemIcon(int id)
