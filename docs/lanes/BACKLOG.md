@@ -766,6 +766,15 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
 - **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
   table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
+  **B250 landed 05eea5e71** (owner checks 228-229; Opus-high review: land with follow-ups, 7 fix commits).
+  Grid stats row + exact hover key; Triangle party table (first-open spike from an unwarmed "—" fixed, 23 vs 26 ms
+  base; `UiWarmGlyphsTests` scans UI sources, 9 more glyphs warmed, 12 fallback-font symbols drawn once at boot);
+  subtitle speaker styles (run flag `--subtitle-name-style`). World map: place names are type-1 TO windows; FFXU
+  stretched x over the 16:9 painting and clamped x ≥ 8. Now the game's `TOWideWindowX` box (hs = H/416, 32/12
+  padding) inside the painting rect, for every borderless label; test fails on the old transform. Sweep 3/3.
+  Follow-ups: (a) 4:3 "[V] status" hint overlaps the grid stats row; (b) grid stats are base, not equipment;
+  (c) Luca/Besaid still 33/46 px left of their stops, text ~16 px low: compare with a real kami0000 capture;
+  (d) a few MessageView.cs lines over 120 chars; (e) glyph scan misses Lua mod UI and run-time decoded text.
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
   **B247 landed 3e80a48d0** (owner check 227; Opus-high review: land with follow-ups, no fixes). Free garment
