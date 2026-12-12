@@ -155,6 +155,21 @@ namespace FFXU.Modding
             catch (Exception e) { Debug.LogException(e); }
             LastFrameTicks = Stopwatch.GetTimestamp() - began;
             LastFrameBytes = AllocCounter.Since(bytes);
+            if (AllocLog) LogAllocs();
+        }
+
+        // --mods-alloc-log (dev): every 600 frames with a window shown, the mods' own bytes over those frames.
+        private static readonly bool AllocLog = GameSettings.Flag("mods-alloc-log");
+        private int _allocFrames;
+        private long _allocTotal, _allocMax;
+        private void LogAllocs()
+        {
+            if (WindowsShown == 0 || LastFrameBytes < 0) return;
+            _allocTotal += LastFrameBytes;
+            if (LastFrameBytes > _allocMax) _allocMax = LastFrameBytes;
+            if (++_allocFrames < 600) return;
+            Debug.Log($"ffx mods: alloc {_allocFrames} frames with {WindowsShown} window(s) shown: {_allocTotal} B total, {_allocMax} B max a frame");
+            _allocFrames = 0; _allocTotal = _allocMax = 0;
         }
 
         private void Tick()
@@ -206,6 +221,7 @@ namespace FFXU.Modding
                 }
                 Events2(s, deltaUpdates);
                 MotionEvents(s);
+                LightningEvent();
                 _host.Fire(ModEvent.Update);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
@@ -218,6 +234,20 @@ namespace FFXU.Modding
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
+
+        // API 9 (review B248): `lightning` fires when a counter or `known` changes, so a mod that shows them does no work
+        // on the updates in between (reading ffxu.state from an `update` handler costs ~0.5 KB of GC an update).
+        private bool _lightKnown;
+        private int _lightStrikes = -1, _lightDodged = -1, _lightBest = -1, _lightStreak = -1;
+        private void LightningEvent()
+        {
+            var l = _state;
+            if (l.LightningKnown == _lightKnown && l.LightningStrikes == _lightStrikes && l.LightningDodged == _lightDodged
+                && l.LightningBest == _lightBest && l.LightningStreak == _lightStreak) return;
+            _lightKnown = l.LightningKnown; _lightStrikes = l.LightningStrikes; _lightDodged = l.LightningDodged;
+            _lightBest = l.LightningBest; _lightStreak = l.LightningStreak;
+            _host.Fire(ModEvent.Lightning);
+        }
 
         private void TurnOn()
         {
@@ -298,6 +328,22 @@ namespace FFXU.Modding
             _state.Story = w.Story;
             _state.Gil = s.Save.Valid ? s.Save.Gil : 0;
             _state.PlayTime = s.Save.Valid ? s.Save.PlayTime : 0;
+            // API 9 (lane B248): the Thunder Plains' dodge counters, read where its events run (the two plains and the
+            // Agency's rooms); nowhere else does the game touch them
+            if (w.Event != null && w.Event.StartsWith("ka/kami", StringComparison.Ordinal))
+            {
+                var lightning = game.Lightning();
+                _state.LightningKnown = lightning.Known != 0;
+                _state.LightningStrikes = lightning.Strikes;
+                _state.LightningDodged = lightning.Dodged;
+                _state.LightningBest = lightning.Best;
+                _state.LightningStreak = lightning.Streak;
+            }
+            else if (_state.LightningKnown)
+            {
+                _state.LightningKnown = false;
+                _state.LightningStrikes = _state.LightningDodged = _state.LightningBest = _state.LightningStreak = 0;
+            }
             _state.Classic = Runtime.Looks.LiveLook.Classic;
             Battlers(s);
             Motions(s);
@@ -472,19 +518,23 @@ namespace FFXU.Modding
             for (int i = 0; i < list.Count; i++)
             {
                 var mb = list[i];
-                bool on = false;
+                bool on = false, front = false;
                 float x = 0, y = 0;
                 if (cam != null && BattlerPoints.Head(s, mb.Index, out var at))
                 {
                     var vp = cam.WorldToViewportPoint(at);
-                    if (vp.z > 0f && float.IsFinite(vp.x) && float.IsFinite(vp.y)
-                        && vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f)
+                    // lane B248: a head in front of the camera has a place even off the screen (its label is pinned to an edge)
+                    if (vp.z > 0f && float.IsFinite(vp.x) && float.IsFinite(vp.y))
                     {
-                        on = true;
+                        front = true;
                         x = vp.x; y = 1f - vp.y;
+                        on = vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f;
                     }
                 }
-                if (mb.OnScreen != on || mb.X != x || mb.Y != y) { mb.OnScreen = on; mb.X = x; mb.Y = y; list[i] = mb; }
+                if (mb.OnScreen != on || mb.X != x || mb.Y != y || mb.InFront != front)
+                {
+                    mb.OnScreen = on; mb.X = x; mb.Y = y; mb.InFront = front; list[i] = mb;
+                }
             }
         }
 
