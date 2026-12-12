@@ -1050,14 +1050,27 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = n - weapons; i < n; i++)
             {
                 var s = buf[i];
-                float best = float.MaxValue;
-                foreach (var b in shown) best = Mathf.Min(best, Mathf.Sqrt(b.SqrDistance(s.Base)));
+                float best = OutsideShown(shown, s.Base);
+                // lane B253: a blade sheet's two ends must be on the weapon too, not only its middle
+                if (s.BladeSheet)
+                    best = Mathf.Max(best, Mathf.Max(OutsideShown(shown, s.Base - s.BladeHalf), OutsideShown(shown, s.Base + s.BladeHalf)));
                 if (best > 1f) outside++;
-                sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                sb.Append(string.Format(CultureInfo.InvariantCulture,
                     "flame base=({0:F2},{1:F2},{2:F2}) r={3:F2} h={4:F2} outside-weapon={5}",
                     s.Base.x, s.Base.y, s.Base.z, s.Radius, s.Height, shown.Count == 0 ? "no-weapon-shown" : best.ToString("F2", CultureInfo.InvariantCulture)));
+                if (s.BladeSheet)
+                    sb.Append(string.Format(CultureInfo.InvariantCulture, " sheet half={0:F2} lean=({1:F2},{2:F2},{3:F2})",
+                        s.BladeHalf.magnitude, s.Lean.x, s.Lean.y, s.Lean.z));
+                sb.AppendLine();
             }
             return (weapons, outside);
+        }
+
+        private static float OutsideShown(List<Bounds> shown, Vector3 p)
+        {
+            float best = float.MaxValue;
+            foreach (var b in shown) best = Mathf.Min(best, Mathf.Sqrt(b.SqrDistance(p)));
+            return best;
         }
 
         private static IEnumerator CapturePng(string path)

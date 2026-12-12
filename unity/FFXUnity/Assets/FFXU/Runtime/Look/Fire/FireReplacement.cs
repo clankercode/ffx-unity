@@ -82,6 +82,8 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly FireSource[] _weaponFires = new FireSource[WeaponFireTracker.MaxWeaponSources];
         private int _weaponFireCount;
         internal Action? RefreshWeaponFires;
+        /// <summary>Lane B253: this frame's fire-clock step (game time; 0 while paused), for the blade sheet's trail.</summary>
+        internal float FrameDt { get; private set; }
         internal int ActiveWeaponFires => _weaponFireCount;
 
         /// <summary>Lane B97: consecutive captures without an effect's draws before its anchored flame is dropped.</summary>
@@ -437,6 +439,7 @@ namespace FFXU.Runtime.Looks.Fire
             if (id != null && id != CampfireKey) return;
 
             _clock += c.Dt;
+            FrameDt = c.Dt;
 
             if (!FireLook.On)
             {
@@ -630,7 +633,12 @@ namespace FFXU.Runtime.Looks.Fire
                     : default;
 
                 int plumes = s.PlumeCount > 1 ? Mathf.Clamp(s.PlumeCount, 2, FireCatalogue.MaxWallPlumes) : 1;
-                if (plumes > 1)
+                if (s.BladeSheet)
+                {
+                    BuildBladeSheet(in s, seedF, effIntensity, alpha, tempScale, flickerAmp, emberCount, emberScale, cStyle,
+                        right, up, flatRight, eye.forward, t);
+                }
+                else if (plumes > 1)
                 {
                     BuildWideFire(in s, seedF, effIntensity, alpha, tempScale, smokeShare, emberCount, emberScale, cStyle,
                         right, up, flatRight, flatForward, t, plumes);
@@ -749,6 +757,95 @@ namespace FFXU.Runtime.Looks.Fire
             }
             _material!.SetFloat(TimeId, t);
             _material.SetFloat(GammaId, gamma ? 1f : 0f);
+        }
+
+        /// <summary>
+        /// Lane B253: a burning blade as one sheet of fire (shader kinds 3 and 4): two quads in the camera-facing
+        /// plane, each laid along the blade from grip to tip and as tall as its flames, an outer sheet and a smaller
+        /// hotter inner one. The shader raises tongues from every point of the edge, so the run reads as one fire,
+        /// not separate cones. The tops lean by <see cref="FireSource.Lean"/> (the swing's trail). Embers rise from
+        /// points along the run.
+        /// </summary>
+        private void BuildBladeSheet(in FireSource s, float seedF, float effIntensity, float alpha, float tempScale,
+            float flickerAmp, int emberCount, float emberScale, Vector4 cStyle,
+            Vector3 right, Vector3 up, Vector3 flatRight, Vector3 forward, float t)
+        {
+            // the plane: x level across the view, y world up as seen from the camera
+            Vector3 ex = flatRight;
+            Vector3 ey = Vector3.Cross(forward, flatRight);
+            if (ey.sqrMagnitude < 1e-6f) ey = up; else ey.Normalize();
+            var e = new Vector2(Vector3.Dot(s.BladeHalf, ex), Vector3.Dot(s.BladeHalf, ey));
+            if (e.y < 0f) e = -e; // grip and tip swap freely: the sheet is the same either way
+            float len = e.magnitude;
+            Vector2 bdir = len > 1e-4f ? e / len : new Vector2(1f, 0f);
+            if (len < 1e-4f) e = Vector2.zero;
+            Vector2 n = new Vector2(-bdir.y, bdir.x);
+            if (n.y < 0f) n = -n;
+            // as the shader's rise: up, tilted off a steep blade
+            Vector2 rb = new Vector2(bdir.y, Mathf.Max(n.y, 0.35f)).normalized;
+            float leanX = Vector3.Dot(s.Lean, ex);
+            float leanReach = Mathf.Abs(leanX) * 1.7f;
+
+            float gain = effIntensity * alpha * 0.5f;
+            for (int layer = 0; layer < 2; layer++)
+            {
+                bool inner = layer == 1;
+                float h = s.Height * (inner ? 0.62f : 1f);
+                float w = s.Radius * (inner ? 0.6f : 1f);
+                float rise = h * 1.55f; // tallest tongue (1.12 of h) plus its wisps
+                // an oriented box around the run and its rising flames, so no pixel outside the fire is shaded
+                float a0 = -len - w * 2f - leanReach - Mathf.Max(0f, -rb.x) * rise;
+                float a1 = len + w * 2f + leanReach + Mathf.Max(0f, rb.x) * rise;
+                float n0 = -w * 1.6f - leanReach;
+                float n1 = rb.y * rise + w * 2f + leanReach;
+                var b = new Vector4(gain * (inner ? 0.85f : 1.05f), tempScale, e.x, e.y);
+                var c = new Vector4(flickerAmp, h, w, leanX);
+                float kind = inner ? 4f : 3f;
+                float seed = seedF + (inner ? 0.46f : 0f);
+                AddSheetQuad(s.Base, ex, ey, bdir, n, a0, a1, n0, n1, seed, kind, b, c);
+            }
+
+            // embers rise from points along the run
+            Vector3 axis = s.BladeHalf;
+            for (int k = 0; k < emberCount; k++)
+            {
+                float r0 = Hash01(s.Seed, (uint)k, 10);
+                float r1 = Hash01(s.Seed, (uint)k, 11);
+                float r2 = Hash01(s.Seed, (uint)k, 12);
+                float r3 = Hash01(s.Seed, (uint)k, 13);
+                float life = 0.7f + 0.8f * r0;
+                float phase = ((t / life) + r1) % 1.0f;
+                if (phase < 0f) phase += 1f;
+                float along = r3 * 2f - 1f;
+                float rise = s.Height * (0.25f + (1.1f + 0.6f * r0) * phase);
+                Vector3 pos = s.Base + axis * along + Vector3.up * rise + s.Lean * (phase * phase)
+                    + flatRight * ((r2 - 0.5f) * s.Radius * 1.2f * phase);
+                float fadeIn = Mathf.Clamp01(phase * 6f);
+                float fadeOut = Mathf.Clamp01((1f - phase) * 2.5f);
+                float size = Mathf.Clamp(s.Radius * (0.10f + 0.08f * r2) * emberScale, 0.04f, 0.16f) * (0.65f + 0.35f * fadeOut);
+                AddCenteredQuad(pos, right, up, size, size,
+                    new Vector4(0, 0, r1 + r2, 1f),
+                    new Vector4(0.90f * effIntensity * alpha * fadeIn * fadeOut, 1f, 1f - phase * 0.85f, tempScale),
+                    cStyle);
+            }
+        }
+
+        /// <summary>Lane B253: one sheet quad, its corners given along the blade (a) and across it (n) in the plane.</summary>
+        private void AddSheetQuad(Vector3 mid, Vector3 ex, Vector3 ey, Vector2 bdir, Vector2 n,
+            float a0, float a1, float n0, float n1, float seed, float kind, Vector4 b, Vector4 c)
+        {
+            if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
+            int v = _vertexCount;
+            SheetCorner(v + 0, mid, ex, ey, bdir * a0 + n * n0, seed, kind, b, c);
+            SheetCorner(v + 1, mid, ex, ey, bdir * a1 + n * n0, seed, kind, b, c);
+            SheetCorner(v + 2, mid, ex, ey, bdir * a1 + n * n1, seed, kind, b, c);
+            SheetCorner(v + 3, mid, ex, ey, bdir * a0 + n * n1, seed, kind, b, c);
+            EmitQuadIndices(v);
+        }
+
+        private void SheetCorner(int v, Vector3 mid, Vector3 ex, Vector3 ey, Vector2 p, float seed, float kind, Vector4 b, Vector4 c)
+        {
+            _vertices[v] = new Vertex { Pos = mid + ex * p.x + ey * p.y, A = new Vector4(p.x, p.y, seed, kind), B = b, C = c, D = _tint };
         }
 
         /// <summary>

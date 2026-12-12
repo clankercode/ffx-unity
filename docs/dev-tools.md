@@ -399,6 +399,10 @@ turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's wea
 unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
 weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
 `blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+Lane B253: `--blade-fire-style=sheet|plumes` picks how a blade burns: `sheet` (the default) is one fire along the whole
+blade, rising from its edge and trailing the swing; `plumes` is lane B178's row of up to 4 upright plumes. A sheet's census
+line adds `sheet half=` (world units from its middle to each end) and `lean=` (the tops' trail), and its
+`outside-weapon=` is the worst of its middle and both ends.
 `--torch-bob-weapon-cost=S` then measures S seconds each of weapon fire off, on, off, on in the running battle
 (VSync off; attacks go on with `--torch-bob-attack`): main-thread work less present waits, render thread and GPU
 (mean/p50/p95/p99), as `cost weapon-fire=` lines in the census and the log.
