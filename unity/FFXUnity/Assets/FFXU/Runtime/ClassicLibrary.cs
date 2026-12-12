@@ -1092,6 +1092,7 @@ namespace FFXU.Runtime
             internal void ApplyHairCasting(List<Part> parts, int[]?[] partHairSubmeshes)
             {
                 int count = parts.Count;
+                long at = Looks.Hair.HairPrepCost.Mark();
                 var indexSpecs = new (int[] Submeshes, int[] MaterialIndices)[count];
                 var matSpecs = new (UnityEngine.Material[] Materials, int[] Submeshes, int[] MaterialIndices)[count];
                 for (int i = 0; i < count; i++)
@@ -1102,15 +1103,27 @@ namespace FFXU.Runtime
                     var mats = p.Renderer != null ? p.Renderer.sharedMaterials : Array.Empty<UnityEngine.Material>();
                     matSpecs[i] = (mats, subs, p.MaterialIndices);
                 }
+                CastSplit[0] = Looks.Hair.HairPrepCost.MsSince(at);
+                at = Looks.Hair.HairPrepCost.Mark();
                 MarkHairMaterials(indexSpecs);
+                CastSplit[1] = Looks.Hair.HairPrepCost.MsSince(at);
+                at = Looks.Hair.HairPrepCost.Mark();
                 var replaced = new bool[count];
-                if (StopHairCasting(matSpecs, HairCopy, replaced, out _))
+                bool any = StopHairCasting(matSpecs, HairCopy, replaced, out _);
+                CastSplit[2] = Looks.Hair.HairPrepCost.MsSince(at);
+                at = Looks.Hair.HairPrepCost.Mark();
+                if (any)
                 {
                     for (int i = 0; i < count; i++)
                         if (replaced[i] && parts[i].Renderer != null)
                             parts[i].Renderer.sharedMaterials = matSpecs[i].Materials;
                 }
+                CastSplit[3] = Looks.Hair.HairPrepCost.MsSince(at);
             }
+
+            /// <summary>Review B246 (the log line of a swap): the last <see cref="ApplyHairCasting"/> in four parts, ms:
+            /// reading the renderers' materials, marking the hair-only ones, the slot rule, setting the materials.</summary>
+            internal static readonly double[] CastSplit = new double[4];
 
             /// <summary>
             /// Lane B227 / B230: the materials that only hair submeshes draw with across all renderers of the model

@@ -119,18 +119,39 @@ namespace FFXU.Runtime
                                 internal double SlowReadMs, SlowWriteMs;
                 internal string SlowRead = "", SlowWrite = "";
 
+                /// <summary>Review B246: bytes the process allocated during the main thread's read and write steps (every thread's, Boehm's count; -1: no counter).</summary>
+                internal long ReadBytes, WriteBytes;
+
                 internal void Read(StepMark mark, string what)
                 {
-                                    if (Collected(mark)) what += " (gc)";
+                    long bytes = Bytes(mark);
+                    ReadBytes += bytes;
                     double ms = HairPrepCost.MsSince(mark.At);
-                    if (ms > SlowReadMs) { SlowReadMs = ms; SlowRead = what; }
+                    if (ms > SlowReadMs) { SlowReadMs = ms; SlowRead = Describe(mark, what, bytes); }
                 }
 
                 internal void Write(StepMark mark, string what)
                 {
-                                    if (Collected(mark)) what += " (gc)";
+                    long bytes = Bytes(mark);
+                    WriteBytes += bytes;
                     double ms = HairPrepCost.MsSince(mark.At);
-                    if (ms > SlowWriteMs) { SlowWriteMs = ms; SlowWrite = what; }
+                    if (ms > SlowWriteMs) { SlowWriteMs = ms; SlowWrite = Describe(mark, what, bytes); }
+                }
+
+                // Review B246: what a slow step was doing: whether a collection began inside it, the main thread's own CPU
+                // time in it (wall time far above it = blocked or not scheduled), every thread's allocations, and how many
+                // hair workers were running.
+                private static string Describe(StepMark mark, string what, long bytes)
+                {
+                    if (Collected(mark)) what += " (gc)";
+                    if (!HairPrepCost.Logging) return what;
+                    var now = BoxHold.Take();
+                    long queued = HairPrepCost.RunQueueNs();
+                    return string.Format(CultureInfo.InvariantCulture, "{0} [cpu {1}, run queue {5}, box hold {2}, {3:F0} KB, workers {4}]",
+                        what, now.ThreadNs > 0 && mark.Box.ThreadNs > 0 ? ((now.ThreadNs - mark.Box.ThreadNs) / 1e6).ToString("F2", CultureInfo.InvariantCulture) + " ms" : "?",
+                        now.Known && mark.Box.Known ? ((now.StallUs - mark.Box.StallUs) / 1000.0).ToString("F2", CultureInfo.InvariantCulture) + " ms" : "?",
+                        bytes / 1024.0, Math.Max(mark.Workers, HairWorkersBusy),
+                        queued >= 0 && mark.QueuedNs >= 0 ? ((queued - mark.QueuedNs) / 1e6).ToString("F2", CultureInfo.InvariantCulture) + " ms" : "?");
                 }
 
                 internal HairJob(HairVariant variant, HairSource source, CancellationToken token, bool background)
@@ -284,6 +305,7 @@ namespace FFXU.Runtime
                 }
                 meshMs = HairPrepCost.MsSince(mark.At);
                 long casting = HairPrepCost.Mark();
+                Array.Clear(CastSplit, 0, CastSplit.Length);
                 if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs);
                 castMs = HairPrepCost.MsSince(casting);
                 if (prepared.Surfaces.Length > 0) AttachHairSurfaces(instance, prepared);
@@ -295,9 +317,10 @@ namespace FFXU.Runtime
                 HairPrepCost.Add(HairPrepCost.Apply, apply);
                 if (HairPrepCost.Logging)
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                        "ffx hair prep: applied {0} {1}: {2:F2} ms{3}: meshes {4:F2} ms (slowest {5} {6:F2} ms), casting {7:F2} ms, sheets {8:F2} ms",
+                        "ffx hair prep: applied {0} {1}: {2:F2} ms{3}: meshes {4:F2} ms (slowest {5} {6:F2} ms), casting {7:F2} ms (get {9:F2}, mark {10:F2}, rule {11:F2}, set {12:F2}), sheets {8:F2} ms",
                         _name, prepared.Variant, HairPrepCost.MsSince(apply), Collected(mark) ? " (a collection began inside)" : "",
-                        meshMs, slowPart, slowMs, castMs, sheetMs));
+                        meshMs, slowPart, slowMs, castMs, sheetMs,
+                        CastSplit[0], CastSplit[1], CastSplit[2], CastSplit[3]));
             }
 
             /// <summary>Main thread: the rebuilt sheets on their renderers; their cloth bindings stop simulating.</summary>
@@ -765,11 +788,16 @@ namespace FFXU.Runtime
                 {
                     var result = await FrameWorkers.Run(() =>
                     {
+                        Interlocked.Increment(ref HairWorkersBusy);
+                        try
+                        {
                         var clock = Stopwatch.StartNew();
                         if (solve)
                             return (Solved: source.Solve(data, () => job.Cancelled), Built: Array.Empty<HairSource.Surface>(), Ms: clock.Elapsed.TotalMilliseconds, Steps: HairPrepCost.TakeWorker());
                         var built = source.Build(data, plan, primary, () => { if (job.Cancelled) throw new OperationCanceledException(); });
                         return (Solved: plan, Built: built, Ms: clock.Elapsed.TotalMilliseconds, Steps: HairPrepCost.TakeWorker());
+                        }
+                        finally { Interlocked.Decrement(ref HairWorkersBusy); }
                     }, job.Token);
                     if (_disposed || job.Cancelled || (_hairJob != job && !_hairQueue.Contains(job))) return;
                     HairPrepCost.AddWorker(result.Steps);
@@ -866,9 +894,9 @@ namespace FFXU.Runtime
                 if (_hairJob == job) _hairJob = null;
                 if (BuildFlavor.IsDev)
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx hair prep: done {0} {1}: capture={2:F3} ms, shapes={3:F3} ms, upload={4:F3} ms, materials={5:F3} ms; worker solve={6:F1} ms, build={7:F1} ms; slowest read {8} {9:F2} ms, write {10} {11:F2} ms",
+                "ffx hair prep: done {0} {1}: capture={2:F3} ms, shapes={3:F3} ms, upload={4:F3} ms, materials={5:F3} ms; worker solve={6:F1} ms, build={7:F1} ms; slowest read {8} {9:F2} ms, write {10} {11:F2} ms; allocated during reads {12:F2} MB, writes {13:F2} MB",
                 _name, job.Variant, job.CaptureMs, job.ShapesMs, job.UploadMs, job.MaterialsMs, job.SolveMs, job.BuildMs,
-                job.SlowRead, job.SlowReadMs, job.SlowWrite, job.SlowWriteMs));
+                job.SlowRead, job.SlowReadMs, job.SlowWrite, job.SlowWriteMs, job.ReadBytes / 1048576.0, job.WriteBytes / 1048576.0));
             }
 
                 /// <summary>The main thread's mark before a step: the time and the collections so far.</summary>
@@ -876,15 +904,29 @@ namespace FFXU.Runtime
                 {
                     internal readonly long At;
                     internal readonly int Gc;
+                    internal readonly long Allocated;
+                    internal readonly BoxHold.Reading Box;
+                    internal readonly long QueuedNs;
+                    internal readonly int Workers;
 
                     internal StepMark(long none)
                     {
                                         Gc = GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2);
+                        Allocated = HairPrepCost.Logging ? Allocation.AllocCounter.TotalBytes() : -1;
+                        Box = HairPrepCost.Logging ? BoxHold.Take() : default;
+                        QueuedNs = HairPrepCost.Logging ? HairPrepCost.RunQueueNs() : -1;
+                        Workers = HairWorkersBusy;
                         At = HairPrepCost.Mark();
                     }
                 }
 
                 private static StepMark StepAt() => new StepMark(0);
+
+                /// <summary>Review B246: hair workers running now, every model's (the slow-step lines name it).</summary>
+                private static int HairWorkersBusy;
+
+                private static long Bytes(StepMark mark) =>
+                    mark.Allocated < 0 ? 0 : Math.Max(0, Allocation.AllocCounter.Since(mark.Allocated));
 
                 private static bool Collected(StepMark mark) =>
                     GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2) != mark.Gc;
