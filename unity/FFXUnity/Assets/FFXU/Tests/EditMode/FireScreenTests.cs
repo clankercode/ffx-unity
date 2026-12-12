@@ -1098,6 +1098,32 @@ public sealed class FireScreenTests
     }
 
     [Test]
+    public void TheSheetsEndsStayOnTheWeaponAsDrawnNow()
+    {
+        // review B253 (census 04, outside-weapon=1.06): the run's smoothed length lags a fast swing, so an end could
+        // sit off the weapon as drawn this frame. Each frame the run is clipped to the weapon's shown box (+slack).
+        var (w, sword, tracker) = BurningSword();
+        using var _ = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        w.Info[5] = (true, new Vector3(0.3f, 0.5f, 3f), 12f); // drawn shorter than the run seen at capture (6 units)
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f), Is.EqualTo(1));
+        Assert.That(w.Shown(5, out Bounds box, out float _e), Is.True);
+        var s = sources[0];
+        foreach (var end in new[] { s.Base - s.BladeHalf, s.Base + s.BladeHalf })
+            Assert.That(Mathf.Sqrt(box.SqrDistance(end)), Is.LessThanOrEqualTo(WeaponFireTracker.BladeRunSlack + 1e-3f),
+                "each end on the weapon as drawn now");
+        Assert.That(s.BladeHalf.magnitude, Is.InRange(1.5f, 1.5f + WeaponFireTracker.BladeRunSlack + 1e-3f),
+            "the run keeps the drawn blade's whole length");
+        Assert.That(sword.InverseTransformPoint(s.Base).z, Is.InRange(-0.3f, 0.3f), "centred on the drawn blade");
+        Assert.That(s.Height, Is.InRange(0.9f, 2.6f), "height follows the clipped run");
+
+        // a weapon whose box holds the whole run keeps it unchanged
+        w.Info[5] = (true, new Vector3(0.3f, 0.5f, 7f), 12f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f);
+        Assert.That(sources[0].BladeHalf.magnitude, Is.GreaterThan(2.5f));
+    }
+
+    [Test]
     public void TheSheetTrailsTheSwingAndStandsUpAgainWhenStill()
     {
         // the tops lean back against the blade's motion; a still or paused blade stands them up, a jump (a camera cut
