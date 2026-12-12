@@ -575,7 +575,7 @@ fn shown_page(mem: &Overlay<'_>, window: u32, head: u32) -> Option<(u32, u32)> {
 fn page_is_whole(mem: &Overlay<'_>, start: u32, end: u32) -> bool {
     let mut at = start;
     while at < end {
-        let len = msg::skip_code(|i| mem.read::<u8>(at + i as u32));
+        let len = msg::skip_code(|i| mem.read::<u8>(at + i));
         if len == 0 {
             return false;
         }
