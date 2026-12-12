@@ -75,6 +75,9 @@ namespace FFXU.Runtime
                 internal int Uses;
                 /// <summary>What its job took: the main thread's steps and the worker's passes (the log line, tests).</summary>
                 internal double CaptureMs, ShapesMs, UploadMs, MaterialsMs, SolveMs, BuildMs;
+                internal double SlowReadMs, SlowWriteMs;
+                internal string SlowRead = "", SlowWrite = "";
+                internal long AllocBytes;
 
                 internal HairPrepared(HairVariant variant, HairSource source, Mesh?[] baseMeshes, Mesh?[] meshes,
                     HairSource.PartPlan[] plan, HairSource.Surface[] surfaces, int primary, int serial)
@@ -113,6 +116,26 @@ namespace FFXU.Runtime
                 internal Mesh?[] Meshes = Array.Empty<Mesh?>();
                 internal int[] MaterialMarks = Array.Empty<int>(), MaterialCopies = Array.Empty<int>();
                 internal double CaptureMs, ShapesMs, UploadMs, MaterialsMs, SolveMs, BuildMs;
+                /// <summary>The job's main-thread steps: what they allocated, and the slowest read and write (the done line names them).</summary>
+                internal long AllocBytes;
+                internal double SlowReadMs, SlowWriteMs;
+                internal string SlowRead = "", SlowWrite = "";
+
+                internal void Read(StepMark mark, string what)
+                {
+                    AllocBytes += Math.Max(0, GC.GetAllocatedBytesForCurrentThread() - mark.Bytes);
+                    if (Collected(mark)) what += " (gc)";
+                    double ms = HairPrepCost.MsSince(mark.At);
+                    if (ms > SlowReadMs) { SlowReadMs = ms; SlowRead = what; }
+                }
+
+                internal void Write(StepMark mark, string what)
+                {
+                    AllocBytes += Math.Max(0, GC.GetAllocatedBytesForCurrentThread() - mark.Bytes);
+                    if (Collected(mark)) what += " (gc)";
+                    double ms = HairPrepCost.MsSince(mark.At);
+                    if (ms > SlowWriteMs) { SlowWriteMs = ms; SlowWrite = what; }
+                }
 
                 internal HairJob(HairVariant variant, HairSource source, CancellationToken token, bool background)
                 {
@@ -138,11 +161,19 @@ namespace FFXU.Runtime
                 bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
                 if (!HasHairProfile || LiveLook.ClassicOnly) return ApplyBaseMeshes(instance, wantSmooth, drapeCloth, eligible);
                 var variant = new HairVariant(drapeCloth, wantSmooth, instance.ClothRetarget, WantsHairSurface);
-                if (_hairPrepared.TryGetValue(variant, out var prepared))
-                {
-                    ApplyPrepared(instance, prepared);
-                    return true;
-                }
+                        if (_hairPrepared.TryGetValue(variant, out var prepared))
+                        {
+                            // One actor a frame, as many as stay under the share: a look switch moves the whole party at once.
+                            if (!HairPrepBudget.ApplyStep())
+                            {
+                                instance.HairPending = variant;
+                                return false;
+                            }
+                            long at = HairPrepCost.Mark();
+                            ApplyPrepared(instance, prepared);
+                            HairPrepBudget.SpendApply(at);
+                            return true;
+                        }
                 // Not ready: an instance without a variant draws the plain meshes (no drape, no hair) until it is; one that
                 // draws another variant keeps it. The plain meshes go on once, not at every ask.
                 if (instance.HairApplied == null && !instance.HairPlain)
@@ -332,7 +363,8 @@ namespace FFXU.Runtime
                 while (!_disposed && !cancel.IsCancellationRequested && instance.Root != null)
                 {
                     PollHair();
-                    if (_hairPrepared.ContainsKey(variant)) break;
+                    // Ready: on it goes, unless the frame has already swapped its share of actors (then the next frame).
+                    if (_hairPrepared.ContainsKey(variant) && ApplyInstanceMeshes(instance, wantSmooth, drapeCloth)) break;
                     // Forgotten on the way (another variant asked for, the instance reset): what it draws is no longer this wait's.
                     if (instance.HairPending != variant) return;
                     // Dropped from the queue while it waited, or its job came to nothing: ask again.
@@ -573,10 +605,12 @@ namespace FFXU.Runtime
                         while (job.Part < job.Data.Length)
                         {
                             if (!HairPrepBudget.Step(background)) return;
-                            long at = HairPrepCost.Mark();
-                            bool more = job.Data[job.Part].ReadStep();
-                            job.CaptureMs += HairPrepBudget.Spend(at, background);
-                            HairPrepCost.Add(HairPrepCost.Capture, at);
+                    var mark = StepAt();
+                    var data = job.Data[job.Part];
+                    bool more = data.ReadStep();
+                    job.CaptureMs += HairPrepBudget.Spend(mark.At, background);
+                    HairPrepCost.Add(HairPrepCost.Capture, mark.At);
+                    job.Read(mark, data.StepName);
                             if (!more) job.Part++;
                         }
                         job.Part = 0;
@@ -590,10 +624,11 @@ namespace FFXU.Runtime
                             var data = job.Data[job.Part];
                             if (data.Shapes || !job.Source.MayRebuild(job.Part, job.Primary)) { job.Part++; continue; }
                             if (!HairPrepBudget.Step(background)) return;
-                            long at = HairPrepCost.Mark();
-                            data.ReadShapeStep();
-                            job.ShapesMs += HairPrepBudget.Spend(at, background);
-                            HairPrepCost.Add(HairPrepCost.Capture, at);
+                    var mark = StepAt();
+                    data.ReadShapeStep();
+                    job.ShapesMs += HairPrepBudget.Spend(mark.At, background);
+                    HairPrepCost.Add(HairPrepCost.Capture, mark.At);
+                    job.Read(mark, data.StepName);
                             if (data.Shapes) job.Part++;
                         }
                         job.Part = 0;
@@ -614,10 +649,12 @@ namespace FFXU.Runtime
                                 else { job.Part++; continue; }
                             }
                             if (!HairPrepBudget.Step(background)) return;
-                            long at = HairPrepCost.Mark();
-                            bool more = job.Writer.Step();
-                            job.UploadMs += HairPrepBudget.Spend(at, background);
-                            HairPrepCost.Add(HairPrepCost.Upload, at);
+                    var mark = StepAt();
+                    var writer = job.Writer;
+                    bool more = writer.Step();
+                    job.UploadMs += HairPrepBudget.Spend(mark.At, background);
+                    HairPrepCost.Add(HairPrepCost.Upload, mark.At);
+                    job.Write(mark, writer.StepName);
                             if (more) continue;
                             var mesh = job.Writer.Mesh;
                             job.Writer = null;
@@ -633,12 +670,14 @@ namespace FFXU.Runtime
                         while (job.Index < job.MaterialMarks.Length + job.MaterialCopies.Length)
                         {
                             if (!HairPrepBudget.Step(background)) return;
-                            long at = HairPrepCost.Mark();
-                            int index = job.Index++;
-                            if (index < job.MaterialMarks.Length) MarkHairMaterial(job.MaterialMarks[index]);
-                            else HairCopy(job.MaterialCopies[index - job.MaterialMarks.Length]);
-                            job.MaterialsMs += HairPrepBudget.Spend(at, background);
-                            HairPrepCost.Add(HairPrepCost.Materials, at);
+                    var mark = StepAt();
+                    int index = job.Index++;
+                    bool marking = index < job.MaterialMarks.Length;
+                    if (marking) MarkHairMaterial(job.MaterialMarks[index]);
+                    else HairCopy(job.MaterialCopies[index - job.MaterialMarks.Length]);
+                    job.MaterialsMs += HairPrepBudget.Spend(mark.At, background);
+                    HairPrepCost.Add(HairPrepCost.Materials, mark.At);
+                    job.Write(mark, marking ? "material mark" : "material copy");
                         }
                         FinishHairJob(job);
                         break;
@@ -757,14 +796,40 @@ namespace FFXU.Runtime
                 prepared.MaterialsMs = job.MaterialsMs;
                 prepared.SolveMs = job.SolveMs;
                 prepared.BuildMs = job.BuildMs;
+                        prepared.SlowReadMs = job.SlowReadMs;
+                        prepared.SlowRead = job.SlowRead;
+                        prepared.SlowWriteMs = job.SlowWriteMs;
+                        prepared.SlowWrite = job.SlowWrite;
+                        prepared.AllocBytes = job.AllocBytes;
                 CacheHairPrepared(prepared);
                 LastHairPrepared = prepared;
                 if (_hairJob == job) _hairJob = null;
                 if (BuildFlavor.IsDev)
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                        "ffx hair prep: done {0} {1}: capture={2:F3} ms, shapes={3:F3} ms, upload={4:F3} ms, materials={5:F3} ms; worker solve={6:F1} ms, build={7:F1} ms",
-                        _name, job.Variant, job.CaptureMs, job.ShapesMs, job.UploadMs, job.MaterialsMs, job.SolveMs, job.BuildMs));
+                "ffx hair prep: done {0} {1}: capture={2:F3} ms, shapes={3:F3} ms, upload={4:F3} ms, materials={5:F3} ms; worker solve={6:F1} ms, build={7:F1} ms; slowest read {8} {9:F2} ms, write {10} {11:F2} ms; allocated {12:F0} KB",
+                _name, job.Variant, job.CaptureMs, job.ShapesMs, job.UploadMs, job.MaterialsMs, job.SolveMs, job.BuildMs,
+                job.SlowRead, job.SlowReadMs, job.SlowWrite, job.SlowWriteMs, job.AllocBytes / 1024d));
             }
+
+                /// <summary>The main thread's mark before a step: the time, its allocations and its collections so far.</summary>
+                private readonly struct StepMark
+                {
+                    internal readonly long At, Bytes;
+                    internal readonly int Gc;
+
+                    internal StepMark(long none)
+                    {
+                        Bytes = GC.GetAllocatedBytesForCurrentThread();
+                        Gc = GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2);
+                        At = HairPrepCost.Mark();
+                    }
+                }
+
+                private static StepMark StepAt() => new StepMark(0);
+
+                private static bool Collected(StepMark mark) =>
+                    GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2) != mark.Gc;
+
 
             /// <summary>A job that failed leaves the variant plain (the meshes it started with), so that nobody waits for it for ever.</summary>
             private void FailHairJob(HairJob job, Exception e)

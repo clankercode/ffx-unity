@@ -304,6 +304,9 @@ namespace FFXU.Runtime.Looks.Hair
 
         internal static long Mark() => Stopwatch.GetTimestamp();
 
+        /// <summary>Milliseconds since <paramref name="from"/> (<see cref="Mark"/>).</summary>
+        internal static double MsSince(long from) => (Stopwatch.GetTimestamp() - from) * 1000d / Stopwatch.Frequency;
+
         private static string Describe(double[] steps)
         {
             var text = new StringBuilder();

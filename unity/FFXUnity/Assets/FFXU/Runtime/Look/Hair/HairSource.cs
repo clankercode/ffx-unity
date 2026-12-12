@@ -217,6 +217,8 @@ namespace FFXU.Runtime.Looks.Hair
         /// </summary>
         internal Surface[] Build(HairPartData[] data, PartPlan[] plan, int primary, Action cancelled)
         {
+            // The blend shapes were read as the run a frame moves; the full arrays are made here, off the main thread.
+            for (int i = 0; i < data.Length; i++) data[i].ExpandShapes();
             cancelled();
             var head = plan[primary].Weights!.Info;
             Vector3 origin = head.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero);
