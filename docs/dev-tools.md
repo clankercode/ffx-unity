@@ -777,6 +777,11 @@ and in six times. Now each such hold pauses the sound only once it has lasted 0.
 old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
 pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
 (`startPauses`, `startUnderruns` on each battle line), and fails on any.
+`--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
+end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
+texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
+with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
+saved). All in `DIR/census.csv`; costly, for diagnosis only.
 
 ## Master and Background volume
 
@@ -1237,6 +1242,8 @@ Mods are documented in `docs/modding.md`. The run flags:
 - Automated runs (any self-test, benchmark, shot or `--devsave` run, so the sweep too) have mods off unless they pass
   `--mods` or `--selftest-mods`: a mod in a data folder never changes a test.
 - `--mods-dir=PATH` loads the mods of PATH instead of `<data>/mods`.
+- `--mods-alloc-log` (review B248) logs, every 600 frames with a mod window shown, the bytes the mods' own frame work
+  allocated (`ffx mods: alloc 600 frames with N window(s) shown: T B total, M B max a frame`).
 
 `--selftest-mods=SAMPLES --devsave=7 [--battle=3,0,0] [--mods-battle-stay=S] [--mods-cost=S]` checks the samples and
 FFXU's own Lua mod on the game. SAMPLES is a folder holding `hello-ffxu`, `battle-log` and `widgets` (the repo's
@@ -1405,8 +1412,8 @@ own table never slowed a match by itself. The rest of this section is the rule f
 While a timed mini-game runs, the game's speed drops to x1 with a toast ("Game speed ×1 for the mini-game") and comes
 back 2 s after it ends, unless the player changed it meanwhile; the setting is never written (`PauseView.TickMinigame`,
 `MinigameSpeed`). The native observer (`native/ffx-unity-core/src/minigame.rs`, `ffxu_minigame_state`) reads the
-reason from the game's own markers, read-only, in this order: 1 a field worker in a raw-pad loop (the Jecht Shot, the
-Thunder Plains), 2 an Overdrive window, 3 a map the game's speed booster leaves alone (blitzball pool 62 and 355, the
+reason from the game's own markers, read-only, in this order: 1 a field worker in a raw-pad loop (the Jecht Shot
+`swin0000`/`swin0200`), 2 an Overdrive window, 3 a map the game's speed booster leaves alone (blitzball pool 62 and 355, the
 chase of Sin 385, Home's escape), 4 battle magic the booster leaves alone, 5 a game clock (a worker in a loop that sets
 a window's digits with `MsgSetValue` and then waits: the Calm Lands trainer and race, Remiem, the butterfly and cactuar
 hunts; ten workers in all, `minigame::tests::only_the_timed_field_games_run_a_clock_loop`), 6 a blitzball match or
@@ -1425,6 +1432,16 @@ director's first `WorkerTriggerSetActive(junction, 1)` to its entry's end, excep
 waits with the player in control and the park after the last stop). Stepping on (hold a direction 20 frames) and the
 cloister pedestals stay at the chosen speed; census `minigame::tests::only_the_bevelle_conveyor_is_a_conveyor_ride`
 (bvyt1100 w15 only). `FFXU_MINIGAME_PROFILE=b177` drops only the conveyor's marker (the "before" of its cost).
+10 the lightning dodge (lane B248, the owner, 2026-12-11: the Thunder Plains' dodge dropped the speed to x1): the same
+raw-pad loop while the running event is `ka/kami0000` (the south plains) or `ka/kami0300` (the north; `g_EventName`,
+like the blitzball events). It is the one mini-game with a setting of its own: Settings › Game, "Lightning dodge:
+Player's speed / Speed x1" (`--lightning-dodge-1x=on|off`), off by default, so the dodge keeps the player's speed;
+on, it holds at x1 and comes back like the others (`MinigameSpeed.Effective`; census
+`minigame::tests::the_lightning_dodge_is_its_own_reason_only_in_the_plains`). The timed scenes that share the x1 rule
+and keep it: the Jecht Shot, every Overdrive window, the booster's maps (the chase of Sin, Home's escape), timed battle
+magic, the game clocks (chocobo trainer and race, Remiem, the butterfly and cactuar hunts), the challenge loops
+(Gagazet's ring throw, the icicles inside Sin), the Macalania escape guards and the Bevelle conveyor. Blitzball stays at
+the player's speed (B190).
 
 - `--selftest-minigame --devsave=N --assume-focus --speed=2 --minigame-expect=REASON|none
   [--minigame-talk=MAP:WORKER|MAP@X;Y;Z] [--minigame-rows=R,...] [--minigame-warp=MAP,ENT] [--minigame-leave=MAP,ENT]

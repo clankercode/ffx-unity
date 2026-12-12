@@ -35,6 +35,10 @@ namespace FFXU.Modding
             internal readonly List<VisualElement> Items = new List<VisualElement>();
             internal readonly List<ModItemKind> Kinds = new List<ModItemKind>();
             internal bool Shown;
+            /// <summary>Lane B248: the mark beside a window that follows a battler which is off the screen.</summary>
+            internal TextElement Pin;
+            /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
+            internal float W, H;
         }
 
         private readonly ModHost _host;
@@ -89,7 +93,14 @@ namespace FFXU.Modding
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
                 if (want && w.Follow >= 0) want = Follow(v, s);
-                if (want != v.Shown) { v.Shown = want; v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None; SyncHover(); }
+                else if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
+                if (want != v.Shown)
+                {
+                    v.Shown = want;
+                    v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None;
+                    if (!want) HidePin(v);
+                    SyncHover();
+                }
                 if (want) shown++;
             }
             Shown = shown;
@@ -108,6 +119,7 @@ namespace FFXU.Modding
             {
                 if (_hover != null && _hover.Window == w) { _hover = null; SyncHover(); }
                 _views[w].Root.RemoveFromHierarchy();
+                _views[w].Pin?.RemoveFromHierarchy();
                 _views.Remove(w);
             }
             foreach (var w in _host.Windows)
@@ -146,6 +158,43 @@ namespace FFXU.Modding
 
         // ---- layout --------------------------------------------------------------------------------------------------
 
+        /// <summary>The gap between the minimap's bottom edge and a window anchored under it.</summary>
+        private const float UnderGap = 6f;
+
+        /// <summary>
+        /// Lane B248: a window anchored under FFXU's minimap sits at the minimap's left edge, under its bottom edge,
+        /// each frame (the minimap's size is a setting and it may not be drawn), kept whole inside its layer. With no
+        /// minimap drawn it takes the top left corner, as <c>top_left</c> would.
+        /// </summary>
+        private void UnderMinimap(View v)
+        {
+            var w = v.Window;
+            var layer = w.Full ? _full : _safe;
+            if (layer == null) return;
+            const float margin = 16f;
+            float x = margin, y = margin;
+            var corner = Runtime.RoomMap.MapView.Corner;
+            if (corner != null && corner.resolvedStyle.display != DisplayStyle.None && corner.worldBound.width > 0f)
+            {
+                float bottom = corner.worldBound.yMax;
+                // the place's name hangs under the circle: the window goes under it, not over it (review B248)
+                var caption = Runtime.RoomMap.MapView.Caption;
+                if (caption != null && caption.resolvedStyle.display != DisplayStyle.None && caption.resolvedStyle.opacity > 0f
+                    && caption.worldBound.height > 0f)
+                    bottom = Math.Max(bottom, caption.worldBound.yMax);
+                Vector2 at = layer.WorldToLocal(new Vector2(corner.worldBound.xMin, bottom));
+                x = at.x;
+                y = at.y + UnderGap;
+            }
+            x += w.X;
+            y += w.Y;
+            float width = v.Root.layout.width;
+            if (width > 0f && x + width > layer.layout.width - margin) x = Math.Max(margin, layer.layout.width - margin - width);
+            var st = v.Root.style;
+            if (Math.Abs(st.left.value.value - x) > 0.01f) st.left = x;
+            if (Math.Abs(st.top.value.value - y) > 0.01f) st.top = y;
+        }
+
         private void Layout(View v)
         {
             var w = v.Window;
@@ -157,7 +206,9 @@ namespace FFXU.Modding
             st.left = auto; st.right = auto; st.top = auto; st.bottom = auto;
             st.translate = new Translate(0, 0);
             const float margin = 16;
-            int col = (int)w.Anchor % 3, row = (int)w.Anchor / 3;
+            // Lane B248: under the minimap is laid out from the top left corner and moved there each frame (Tick)
+            bool under = w.Anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)w.Anchor % 3, row = under ? 0 : (int)w.Anchor / 3;
             if (w.Follow < 0)
             {
                 if (col == 0) st.left = margin + w.X; else if (col == 2) st.right = margin - w.X; else st.left = Length.Percent(50);
@@ -168,7 +219,8 @@ namespace FFXU.Modding
             }
             else
             {
-                st.translate = new Translate(Length.Percent(-50), Length.Percent(-100)); // centred over the head
+                // over the head, placed whole inside its layer by Follow each frame (lane B248), so no translate
+                st.translate = new Translate(0, 0);
                 st.marginLeft = 0; st.marginTop = 0;
             }
             st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
@@ -429,19 +481,69 @@ namespace FFXU.Modding
 
         private bool Follow(View v, Snapshot s)
         {
+            // Lane B248 (the owner, 2026-12-10: "the monster's HP is off the top of the screen"): the window is kept whole
+            // inside its layer and, for a battler off the screen, pinned to the nearest edge with a mark (FollowPlacement).
             var b = FindBattler(v.Window.Follow);
-            if (b is not { OnScreen: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0) return false;
-            var st = v.Root.style;
-            float x = at.X * layer.layout.width + v.Window.X, y = at.Y * layer.layout.height + v.Window.Y;
+            if (b is not { InFront: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0f)
+            {
+                HidePin(v);
+                return false;
+            }
+            float rootW = layer.layout.width, rootH = layer.layout.height, insetX = 0, insetY = 0;
             if (v.Window.Full == false && _safe.parent is { } root && root.layout.width > 0)
             {
                 // the battler's place is a fraction of the whole screen: the safe layer is inset
-                x = at.X * root.layout.width - _safe.layout.x + v.Window.X;
-                y = at.Y * root.layout.height - _safe.layout.y + v.Window.Y;
+                rootW = root.layout.width; rootH = root.layout.height;
+                insetX = -_safe.layout.x; insetY = -_safe.layout.y;
             }
-            if (st.left.keyword != StyleKeyword.Undefined || st.left.value.value != x) st.left = x;
-            if (st.top.keyword != StyleKeyword.Undefined || st.top.value.value != y) st.top = y;
+            if (v.Root.layout.width > 0f && v.Root.layout.height > 0f) { v.W = v.Root.layout.width; v.H = v.Root.layout.height; }
+            var p = FollowPlacement.Place(true, at.X * rootW + insetX + v.Window.X, at.Y * rootH + insetY + v.Window.Y,
+                at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height);
+            if (!p.Shown) { HidePin(v); return false; }
+            var st = v.Root.style;
+            if (st.left.keyword != StyleKeyword.Undefined || st.left.value.value != p.X) st.left = p.X;
+            if (st.top.keyword != StyleKeyword.Undefined || st.top.value.value != p.Y) st.top = p.Y;
+            PlacePin(v, p, layer);
             return true;
+        }
+
+        /// <summary>The mark beside a followed window whose battler is off the screen: at the window's edge toward it.</summary>
+        private void PlacePin(View v, FollowPlacement p, VisualElement layer)
+        {
+            if (p.Marker == FollowPlacement.None) { HidePin(v); return; }
+            if (v.Pin == null)
+            {
+                v.Pin = new TextElement { pickingMode = PickingMode.Ignore, name = "mod-follow-pin" };
+                v.Pin.style.position = Position.Absolute;
+                v.Pin.style.fontSize = 14;
+                v.Pin.style.unityFontStyleAndWeight = FontStyle.Bold;
+                v.Pin.style.color = Gold;
+            }
+            if (v.Pin.parent != layer) layer.Add(v.Pin);
+            // a constant string a mark (char.ToString() would allocate one every frame a monster is off-screen)
+            string mark = p.Marker switch
+            {
+                FollowPlacement.Up => "^", FollowPlacement.Down => "v", FollowPlacement.LeftMark => "<", _ => ">",
+            };
+            if (!ReferenceEquals(v.Pin.text, mark)) v.Pin.text = mark;
+            float x, y;
+            switch (p.Marker)
+            {
+                case FollowPlacement.Up: x = p.X + v.W * 0.5f - 4; y = p.Y - 15; break;
+                case FollowPlacement.Down: x = p.X + v.W * 0.5f - 4; y = p.Y + v.H + 1; break;
+                case FollowPlacement.LeftMark: x = p.X - 10; y = p.Y + v.H * 0.5f - 7; break;
+                default: x = p.X + v.W + 1; y = p.Y + v.H * 0.5f - 7; break;
+            }
+            x = Mathf.Clamp(x, 0, Mathf.Max(0, layer.layout.width - 10));
+            y = Mathf.Clamp(y, 0, Mathf.Max(0, layer.layout.height - 15));
+            v.Pin.style.left = x;
+            v.Pin.style.top = y;
+            v.Pin.style.display = DisplayStyle.Flex;
+        }
+
+        private static void HidePin(View v)
+        {
+            if (v.Pin != null) v.Pin.style.display = DisplayStyle.None;
         }
 
         private ModBattler? FindBattler(int index)

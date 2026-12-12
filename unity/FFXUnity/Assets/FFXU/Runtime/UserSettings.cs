@@ -172,6 +172,11 @@ namespace FFXU.Runtime
         // real-time floor; true ("Classic"): the game's own lock. Command line: --message-skip=fast|classic.
         public bool ClassicMessageSkip;
 
+        // lane B248 (thunder-plains): "Lightning dodge: Player's speed / x1" on the Game page. False (the default): the
+        // Thunder Plains' lightning dodge keeps the player's game speed (the owner, 2026-12-11); true: it runs at x1 like the
+        // other mini-games. Command line: --lightning-dodge-1x=on|off.
+        public bool LightningDodgeAtOne;
+
         // lane B33 (cloister-skip): "Cloister of Trials: Ask / Off" on the Game page. True (the default, "Ask"):
         // entering an unfinished Cloister of Trials offers to skip it; false ("Off"): no panel.
         // Command line: --cloister-skip=ask|off.
@@ -382,6 +387,7 @@ namespace FFXU.Runtime
                 arg("aa"), (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing));
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
             run.ClassicMessageSkip = UI.MessageSkip.ParseClassic(arg("message-skip")) ?? ClassicMessageSkip;
+            run.LightningDodgeAtOne = Switch(arg("lightning-dodge-1x"), LightningDodgeAtOne);
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);

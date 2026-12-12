@@ -1,0 +1,7 @@
+# FFXU's own Lua mod (docs/modding.md, API 9): the Thunder Plains' lightning dodges, under the minimap, as the game's
+# own event scripts count them. On by default; Settings › Mods turns it off. Edit main.lua while the game runs.
+id = "lightning-dodges"
+name = "Lightning dodges"
+version = "1.0.0"
+api = 9
+enabled = true

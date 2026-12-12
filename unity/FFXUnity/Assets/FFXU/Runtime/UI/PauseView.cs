@@ -563,7 +563,7 @@ namespace FFXU.Runtime.UI
             if (game == null || !game.IsRunning) { _minigame.Reset(); return; }
             if (_skip.Active) return;
             uint state = game.MinigameState();
-            int reason = (int)(state & 0xff);
+            int reason = MinigameSpeed.Effective((int)(state & 0xff), MinigameSpeed.LightningAtOne);
             var action = _minigame.Tick(reason, game.Speed, now, out double target);
             if (action == MinigameSpeed.Action.None) return;
             game.SetSpeed(target);

@@ -1766,6 +1766,24 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
        three put the name above the line, in both looks.
      - The first open of a menu with ▲/▶/✓ (Settings, Formation, a shop) right after loading has no hitch.
      Result:
+230. **Thunder Plains colour bars** (B248 thunder-plains, 76d10cf34). Your Q-72 save, 21:9, Remastered: fight a
+     few battles, then watch the first second after each return to the field, and walk past the mist at the cave
+     mouth. There should be no green or purple bars.
+     Result:
+231. **Thunder Plains lightning** (B248). Your kami00 save 2356 at ×2 or ×4:
+     - When a bolt falls and the dodge prompt shows, the game speed stays as it was. With Settings › Game ›
+       "Lightning dodge at 1×" on, it drops to ×1 instead.
+     - Under the minimap's place name, a "Lightning dodges" window shows: dodged, in a row, best run and bolts so
+       far. The numbers go up after a dodge.
+     Result:
+232. **Battle and message fixes** (B248).
+     - Auron's Guard lists only Auron. The original game does the same: its kernel record marks Guard as
+       self-only, as it does Defend, Sentinel and Shield. Nothing to change unless you want it changed.
+     - HP labels: with a tall or far monster (save 51, or your own case) at 16:9 and 21:9, the label stays inside
+       the picture, and an off-screen monster gets a pin at the edge.
+     - The Thunder Plains Agency counter (kami01, save 0019), both looks: one page at a time, with a blinking down
+       mark while more follows and no mark on the last page.
+     Result:
 
 ## Done
 

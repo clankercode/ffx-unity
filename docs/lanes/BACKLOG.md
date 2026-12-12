@@ -760,6 +760,20 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   kami00 2356 dodge counter under the minimap, kami00_a 2354 Auron's Guard targets, kami00_a 2357 HP label off-screen,
   kami01 0019 multi-part messages run together) → **lane B248 `thunder-plains`** (glm-5.4; brief
   `docs/lanes/briefs/B248-thunder-plains.md`).
+  **B248 landed 76d10cf34** (owner checks 230-232; Opus-high review: land with follow-ups, 8 review commits).
+  - Colour bars: the kami00 mist sheets grew mid-update and the capture held slots with stale UVs and colours.
+    Three fixes: |UV| ≥ 64 not drawn; `GrowthHold` (grown draws wait an update); `EffectBlend.Withhold`.
+    Census bar frames went from 3-15 to 0 in 2 runs.
+  - Dodge counter: read through the event's variable table (save script area +0x210..0x214); the mod gets a
+    `lightning` event (mod API 9), so 0 B a frame.
+  - Guard self-only is the game's own kernel rule (target flag 0x8d).
+  Follow-ups:
+  - (a) always-1x draws bypass the hold;
+  - (b) a D0FD58 UV of 128.58 is dropped by the 64 limit;
+  - (c) kami0100's counter is not run live;
+  - (d) the Agency counter's own paging is not seen live;
+  - (e) the lightning dodge is not run live;
+  - (f) the place-name pill showed Japanese (雷平原・南部) in the review's English run: check the language source.
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).

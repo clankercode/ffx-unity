@@ -28,6 +28,8 @@ namespace FFXU.Runtime.SelfTests
     /// <item><c>--rlf-music-gaps</c> (lane B190): also fail when a battle's start (its request until 2 s after it drew)
     /// paused the game's mix or the output ran dry; each battle line reports both either way.</item>
     /// <item><c>--rlf-room-jump=MAP</c> or <c>--rlf-room-devsave=N</c>: target for <c>--rlf-mode=room</c>.</item>
+    /// <item><c>--rlf-census=DIR</c> (lane B248 review): a texture census of each battle's end and the 3 s after it
+    /// (<see cref="TextureCensus"/>): <c>census.csv</c>, new render textures' contents and saturated frames as JPEGs.</item>
     /// </list>
     /// </summary>
     [DefaultExecutionOrder(1100)]
@@ -48,6 +50,9 @@ namespace FFXU.Runtime.SelfTests
         private int _totalStartPauses;
         private long _totalStartUnderruns;
         private string? _clipDir;
+        /// <summary>Lane B248 review (<c>--rlf-census=DIR</c>): every texture new or re-made from the results until 3 s
+        /// after the field is back, and every finished frame's saturated share (<see cref="TextureCensus"/>).</summary>
+        private TextureCensus? _census;
         private string _logPath = "";
         private StreamWriter? _csv;
         private FrameClip? _clip;
@@ -87,6 +92,9 @@ namespace FFXU.Runtime.SelfTests
 
             if (GameSettings.Arg("rlf-clip") is { Length: > 0 } cdir)
                 _clipDir = Path.IsPathRooted(cdir) ? cdir : Path.Combine(Paths.Data, cdir);
+
+            if (GameSettings.Arg("rlf-census") is { Length: > 0 } cen)
+                _census = new TextureCensus(Path.IsPathRooted(cen) ? cen : Path.Combine(Paths.Data, cen));
 
             string logArg = GameSettings.Arg("rlf-log") ?? "results-load-flash.csv";
             _logPath = Path.IsPathRooted(logArg) ? logArg : Path.Combine(Paths.Data, logArg);
@@ -221,6 +229,7 @@ namespace FFXU.Runtime.SelfTests
                             startUnderruns = host.Game.State.AudioUnderruns - underruns0;
                         }
                         inEndWindow = true;
+                        _census?.Baseline();
                         Debug.Log($"ffx rlf: battle #{b + 1} end window started at update {s.Update} (level={s.World.Level}, map={world.MapLevel}, battle={battle}, fadeOut={fadeOut}, results={end.Open})");
                         if (clipForThis && _clip == null)
                         {
@@ -266,6 +275,13 @@ namespace FFXU.Runtime.SelfTests
                             s.World.PlayerControl ? 1 : 0, s.World.Fading ? 1 : 0,
                             end.Open ? 1 : 0, end.State, viewOpen ? 1 : 0, backdropOpen ? 1 : 0,
                             waiting ? 1 : 0, shown ? 1 : 0, alpha));
+                    }
+
+                    if (inEndWindow && _census != null)
+                    {
+                        string phase = battle || end.Open || viewOpen ? "end" : "field";
+                        _census.Scan(b + 1, phase, s.Update);
+                        if (phase == "field") { _census.ScreenFrame(b + 1, phase, s.Update); _census.EffectDraws(b + 1, phase); }
                     }
 
                     if (_clipActive && _clip != null)
@@ -385,8 +401,17 @@ namespace FFXU.Runtime.SelfTests
                 perBattle.Add(line);
                 Debug.Log("ffx rlf: battle " + line);
 
-                // Brief breather between battles on clean field.
-                for (double until = Time.realtimeSinceStartupAsDouble + 0.4; Time.realtimeSinceStartupAsDouble < until;) yield return null;
+                // Brief breather between battles on clean field (the census watches 3 s more of it).
+                for (double until = Time.realtimeSinceStartupAsDouble + (_census != null ? 3.0 : 0.4); Time.realtimeSinceStartupAsDouble < until;)
+                {
+                    yield return new WaitForEndOfFrame();
+                    if (_census != null && host.View.Current is { } cs)
+                    {
+                        _census.Scan(b + 1, "after", cs.Update);
+                        _census.ScreenFrame(b + 1, "after", cs.Update);
+                        _census.EffectDraws(b + 1, "after");
+                    }
+                }
             }
 
             AlwaysAtOne.Forced = null;
@@ -465,6 +490,13 @@ namespace FFXU.Runtime.SelfTests
             _clip = null;
             _csv?.Dispose();
             _csv = null;
+            if (_census != null)
+            {
+                string c = $"census new={_census.NewTextures} remade={_census.Remade} saturatedRts={_census.Saturated} saturatedFrames={_census.FlaggedFrames}";
+                Debug.Log("ffx rlf: " + c);
+                _census.Close(c);
+                _census = null;
+            }
             Debug.Log($"ffx rlf: {(pass ? "PASS" : "FAIL")} ({why})");
             StartCoroutine(Exit(pass));
         }
