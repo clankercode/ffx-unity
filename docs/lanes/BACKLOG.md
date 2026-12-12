@@ -2561,6 +2561,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 28: the after-results hash compare is bounded** (ffx-multiplayer, 2026-12-12, mod main f780655; no wire,
+  hash or vector change; optional, only if Unity implements After). The post-results (After) save-hash compare ends
+  60 s after the first hash; each dropped compare logs one line, "battle sync: after-results compare for <battle>
+  dropped (<why>)"; the host logs "queued" only when its local relay queue takes the hash. Spec: mp-main
+  `docs/design.md`, After section.
 - **Batch 27: room warns when battle parity falls back** (ffx-multiplayer, 2026-12-12, mod main b560fd9; no wire
   change, vectors unchanged). The F9 room section shows "Shared battles may drift out of step: …" whenever a
   member's game lacks the newer parity capability (Pose PARITY_RULES2), so the room uses the older battle sync.
