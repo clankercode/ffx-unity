@@ -738,6 +738,7 @@ namespace FFXU.Runtime
                         var slots = new List<int>();
                         if (skin == primary) slots.AddRange(head.HairSubmeshes);
                         var acquired = new HashSet<int>();
+                        var loose = new List<int>();
                         foreach (var item in model.Cloth)
                         {
                             if (item.Renderer != skin || slots.Contains(item.Submesh)) continue;
@@ -746,10 +747,15 @@ namespace FFXU.Runtime
                                 if (model.HairSubmeshesByRenderer == null || !model.HairSubmeshesByRenderer.TryGetValue(skin, out var hair)
                                     || Array.IndexOf(hair, item.Submesh) < 0) continue;
                             }
-                            else if (!HairSurface.IsHeadSheet(data, item.Submesh, head.HeadUnityBone, origin, head.Profile.HeadColliderRadius, hairPoints)) continue;
+                            else if (!HairSurface.IsHeadSheet(data, item.Submesh, head.HeadUnityBone, origin, head.Profile.HeadColliderRadius, hairPoints))
+                            {
+                                loose.Add(item.Submesh);
+                                continue;
+                            }
                             acquired.Add(item.Submesh);
                             slots.Add(item.Submesh);
                         }
+                        HairSurface.AddHungSheets(data, loose, acquired, slots, HairSurface.HungReach * head.Profile.HeadColliderRadius);
                         if (slots.Count == 0) continue;
                         plans.Add(new HairSurface.Part(data, slots.ToArray(), acquired));
                         indices.Add(k);

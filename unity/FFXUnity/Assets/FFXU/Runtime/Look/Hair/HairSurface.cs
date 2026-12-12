@@ -64,6 +64,64 @@ namespace FFXU.Runtime.Looks.Hair
             return free && right - left > .45f && (attached || (anchor && back > .35f && front > -.55f));
         }
 
+        // Share of the head radius within which a free card counts as hung from a taken sheet. The c107 braid
+        // feathers sit .018 from the braid tip (radius .84); separate cards on the same head are further apart.
+        internal const float HungReach = .04f;
+
+        // A card with no fixed row of its own (Rikku's braid feathers) hangs from whatever it touches. If that
+        // sheet is taken into the surface and the card is not, the card stays on the low-cloth transfer, follows
+        // whichever low piece was nearest and parts from the tip it hangs from. Take such cards with the sheet,
+        // transitively. Cards with their own pins keep their own anchor and are left alone.
+        internal static int AddHungSheets(Snapshot src, IReadOnlyList<int> candidates, HashSet<int> acquired, List<int> slots, float reach)
+        {
+            if (acquired.Count == 0 || candidates.Count == 0 || src.Colors.Length != src.Vertices.Length) return 0;
+            float reachSq = reach * reach;
+            var cells = new Dictionary<Vector3Int, List<Vector3>>();
+            Vector3Int Cell(Vector3 p) => Vector3Int.FloorToInt(p / reach);
+            void Mark(int sub)
+            {
+                foreach (int i in src.SubmeshIndices[sub])
+                {
+                    var key = Cell(src.Vertices[i]);
+                    if (!cells.TryGetValue(key, out var list)) cells.Add(key, list = new List<Vector3>());
+                    list.Add(src.Vertices[i]);
+                }
+            }
+            bool Free(int sub)
+            {
+                var indices = src.SubmeshIndices[sub];
+                if (indices.Length == 0) return false;
+                foreach (int i in indices) if (src.Colors[i].r <= 76) return false;
+                return true;
+            }
+            bool Touches(int sub)
+            {
+                foreach (int i in src.SubmeshIndices[sub])
+                {
+                    Vector3 p = src.Vertices[i]; var c = Cell(p);
+                    for (int x = -1; x <= 1; x++)
+                        for (int y = -1; y <= 1; y++)
+                            for (int z = -1; z <= 1; z++)
+                                if (cells.TryGetValue(new Vector3Int(c.x + x, c.y + y, c.z + z), out var list))
+                                    foreach (var q in list) if ((q - p).sqrMagnitude <= reachSq) return true;
+                }
+                return false;
+            }
+            foreach (int sub in acquired) Mark(sub);
+            int added = 0;
+            for (bool grew = true; grew;)
+            {
+                grew = false;
+                foreach (int sub in candidates)
+                {
+                    if (acquired.Contains(sub) || slots.Contains(sub) || !Free(sub) || !Touches(sub)) continue;
+                    acquired.Add(sub); slots.Add(sub); Mark(sub);
+                    added++; grew = true;
+                }
+            }
+            return added;
+        }
+
         internal static Vector3 Curve(Vector3 a, Vector3 b, Vector3 na, Vector3 nb)
         {
             Vector3 d = b - a;
