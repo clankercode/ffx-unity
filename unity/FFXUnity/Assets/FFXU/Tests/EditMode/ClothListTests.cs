@@ -757,6 +757,43 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void AClassicSurfaceStaysOffWhileItsRendererDrawsAMeshWithoutItsUvs()
+        {
+            // Review B246: after F7 a low-poly actor waiting for its Remastered variant still draws its Classic mesh (no
+            // UV 2); its surface stays skinned, its segment is not unmatched, and the swap to the draped mesh turns it on
+            var frames = new Frames();
+            frames.Add(1, At(Tidus, 10f), At(Tidus, 10f, piece: Piece + 1));
+            frames.Add(2, At(Tidus, 20f), At(Tidus, 20f, piece: Piece + 1));
+            Use(frames);
+            var plain = new Mesh { name = "plain" };
+            var draped = new Mesh { name = "draped" };
+            plain.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.forward });
+            draped.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.forward });
+            draped.SetUVs(2, new[] { Vector2.zero, Vector2.zero, Vector2.zero });
+            try
+            {
+                using var rig = new Rig(Tidus, "c001");
+                var filter = rig.Surfaces[0].Renderer.gameObject.AddComponent<MeshFilter>();
+                filter.sharedMesh = plain;
+                var one = Snap(1, Character(Tidus, "c001"));
+                rig.Show(null, one);
+                Assert.That(rig.Tick(), Is.True);
+                Assert.That(rig.Surfaces[0].Base, Is.EqualTo(int.MinValue), "the plain mesh has no UV 2: the surface stays skinned");
+                Assert.That(rig.Surfaces[1].Base, Is.EqualTo(int.MinValue), "and so does the second");
+                Assert.That(rig.Cloth.Shown.Unmatched, Is.EqualTo(0), "the segments the skinned surfaces would take are not unmatched");
+                filter.sharedMesh = draped;
+                rig.Show(one, Snap(2, Character(Tidus, "c001")));
+                Assert.That(rig.Tick(rebuild: true), Is.True);
+                Assert.That(rig.Surfaces[0].Base, Is.GreaterThanOrEqualTo(0), "the draped mesh has UV 2: the game's cloth drives it");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(plain);
+                UnityEngine.Object.DestroyImmediate(draped);
+            }
+        }
+
+        [Test]
         public void AMeshSwapMovesTheClothRevision()
         {
             // Review B246: the swap that brings the draped mesh in, frames after the sync, must reach the cloth list
