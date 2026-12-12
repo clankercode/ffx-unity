@@ -29,6 +29,8 @@ namespace FFXU.Runtime
         private TextureAnimations? _mapAnimations;
         internal TextureAnimations? MapAnimations => _mapAnimations;
         internal TextureAnimations? LayerAnimations => _layers.Animations;
+        /// <summary>Checks only (lane B249): the shown room's 2D layers.</summary>
+        internal MapLayers MapLayersForChecks => _layers;
         private readonly MapPrefetch _prefetch = new();
         private readonly Dictionary<(uint, int), MapObjectEntry> _objectNodes = new();
         private readonly Dictionary<uint, SceneObject> _previousObjects = new();
