@@ -129,6 +129,7 @@ namespace FFXU.Runtime.Effects
             public Renderer Renderer;
             public int Submesh, Instance, Base = int.MinValue, Mode;
             public Surface Surface;
+            internal bool HairSurface; // Rebuilt card: individual new corners do not index the simulation atlas.
             public Material Material;
             /// <summary>Lane B158: non-null for swapped high-detail non-cloth hair driven by c00x cloth displacement.</summary>
             public Looks.ModelDetail.ClothRetargetMap.DisplacementGroup DisplacementGroup;
@@ -605,6 +606,8 @@ namespace FFXU.Runtime.Effects
         {
             /// <summary>The game's cloth of a classic surface: its segment in the game's frame.</summary>
             Game,
+            /// <summary>Known game segment whose renderer now follows the shared hair guides, not the atlas.</summary>
+            Hair,
             /// <summary>A swapped high-detail surface through its transfer from the low-poly actor's cloth (lane B158).</summary>
             Transfer,
             /// <summary>A swapped model's hair clusters from the low-poly cloth around one bone (lane B158).</summary>
@@ -794,6 +797,9 @@ namespace FFXU.Runtime.Effects
                 }
                 switch (e.Source)
                 {
+                    case Source.Hair:
+                        if (indices[i] >= 0) _matched[indices[i]] = true;
+                        break;
                     case Source.Game:
                     {
                         int pi = interp ? prev.Find(a.Slot, e.Item.Instance, e.Item.Surface) : -1;
@@ -880,7 +886,7 @@ namespace FFXU.Runtime.Effects
                 }
                 return -1;
             }
-            return frame.Find(a.Slot, e.Source == Source.Game ? e.Item.Instance : -1, e.Xfer != null ? e.Xfer.LowSurface : e.Item.Surface);
+            return frame.Find(a.Slot, e.Source is Source.Game or Source.Hair ? e.Item.Instance : -1, e.Xfer != null ? e.Xfer.LowSurface : e.Item.Surface);
         }
 
         /// <summary>
@@ -969,6 +975,14 @@ namespace FFXU.Runtime.Effects
                 _scanned[a.Slot] = a.Model;
                 foreach (var item in model.Cloth)
                 {
+                    if (item.HairSurface)
+                    {
+                        int hair = cur?.Find(a.Slot, item.Instance, item.Surface) ?? -1;
+                        if (hair >= 0) _matched[hair] = true;
+                        _entries.Add(new Entry { Item = item, Actor = k, Model = model, Source = Source.Hair, Base = int.MinValue });
+                        SetBase(item, int.MinValue, 0);
+                        continue;
+                    }
                     var s = item.Surface;
                     long bind = Mark();
                     int ci = forced ? -1 : cur?.Find(a.Slot, item.Instance, s) ?? -1;
@@ -1825,6 +1839,7 @@ namespace FFXU.Runtime.Effects
 
             foreach (var item in model.Cloth)
             {
+                if (item.HairSurface) { SetBase(item, int.MinValue, 0); continue; }
                 Entry e = default;
                 e.Item = item; e.Actor = actor; e.Model = model; e.Base = int.MinValue;
                 if (item.DisplacementGroup != null)

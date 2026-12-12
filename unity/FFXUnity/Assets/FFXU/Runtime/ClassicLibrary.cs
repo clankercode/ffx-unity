@@ -11,6 +11,7 @@ using System.Globalization;
 using FFXU.Interop;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.ModelDetail;
+using FFXU.Runtime.Looks.Hair;
 using GLTFast;
 using GLTFast.Addons;
 using GLTFast.Logging;
@@ -410,6 +411,8 @@ namespace FFXU.Runtime
             private readonly Dictionary<Mesh, Mesh> _drapedMeshes = new();
             // lane B185: cached per-target-mesh remastered party hair UV4/UV5 clones (owned by Asset).
             private readonly Dictionary<Mesh, (Mesh Mesh, Looks.Hair.PartyHairMeshInfo? Info)> _hairMeshes = new();
+            private readonly Dictionary<(Mesh Primary, bool Swapped, bool Smooth),
+                (int Part, Mesh Mesh, int[] Slots, HashSet<int> Acquired)[]> _hairSurfaces = new();
             private readonly CancellationTokenSource _assetCancel = new();
             private bool _disposed;
             // lane B231: bind-pose extent in actor-root space (after FlipXY Euler(0,0,180), unit root scale), computed once per chr asset
@@ -606,6 +609,10 @@ namespace FFXU.Runtime
                 ApplyInstanceMeshes(instance, ModelDetailSettings.SmoothHandsEnabled, drapeCloth);
             }
 
+            internal bool WantsHairSurface => _kind == "chr" && PartyHairSettings.Enabled
+                && PartyHairProfile.ForModel(_name) is { } profile && HairSurface.Supports(profile)
+                && PartyHairSettings.Includes(profile) && !(BuildFlavor.IsDev && GameSettings.Flag("hair-old-surface"));
+
             /// <summary>
             /// Applies cached smooth/original (and draped) meshes synchronously to <paramref name="instance"/>.
             /// Returns true if every part's desired mesh was already cached; false if a background worker build
@@ -617,6 +624,8 @@ namespace FFXU.Runtime
                 bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
                 var hairProfile = _kind == "chr" && !LiveLook.ClassicOnly ? Looks.Hair.PartyHairProfile.ForModel(_name) : null;
                 bool allReady = true;
+                instance.HairDraws = null;
+                foreach (var item in instance.Cloth) item.HairSurface = false;
                 instance.HairInfo = null;
                 instance.HairRenderer = null;
                 var partHairSubs = hairProfile != null ? new int[]?[instance.Parts.Count] : null;
@@ -688,8 +697,85 @@ namespace FFXU.Runtime
                     }
                 }
                 if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs!);
+                bool wantsHair = WantsHairSurface;
+                if (allReady && wantsHair && instance.HairInfo is { } head && instance.HairRenderer != null)
+                    ApplyHairSurfaces(instance, head, instance.HairRenderer, wantSmooth);
                 instance.AppliedSmooth = wantSmooth && allReady;
+                instance.AppliedHairSurfaceSetting = wantsHair && allReady;
                 return allReady;
+            }
+
+            private void ApplyHairSurfaces(Instance model, PartyHairMeshInfo head, SkinnedMeshRenderer primary, bool smooth)
+            {
+                var key = (primary.sharedMesh, model.DrapeCloth, smooth);
+                if (!_hairSurfaces.TryGetValue(key, out var surfaces))
+                {
+                    long started = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var plans = new List<HairSurface.Part>();
+                    var indices = new List<int>();
+                    Vector3 origin = head.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero);
+                    var hairPoints = new HashSet<Vector3Int>();
+                    var points = primary.sharedMesh.vertices;
+                    foreach (int slot in head.HairSubmeshes)
+                        foreach (int i in primary.sharedMesh.GetTriangles(slot))
+                            hairPoints.Add(Vector3Int.RoundToInt(points[i] * 1000f));
+                    for (int k = 0; k < model.Parts.Count; k++)
+                    {
+                        var part = model.Parts[k];
+                        if (part.Renderer is not SkinnedMeshRenderer skin || skin.sharedMesh is not { isReadable: true } source) continue;
+                        if (skin != primary && part.ClothSubmeshes == null) continue;
+                        var data = LoopSubdivider.CaptureSnapshot(source, part.ClothSubmeshes, null);
+                        if (data.Normals.Length != data.Vertices.Length || data.BoneWeights.Length != data.Vertices.Length
+                            || head.HeadUnityBone >= data.Bindposes.Length || data.Bindposes[head.HeadUnityBone] != head.HeadBindPose) continue;
+                        var slots = new List<int>();
+                        if (skin == primary) slots.AddRange(head.HairSubmeshes);
+                        var acquired = new HashSet<int>();
+                        foreach (var item in model.Cloth)
+                        {
+                            if (item.Renderer != skin || slots.Contains(item.Submesh)) continue;
+                            if (item.DisplacementGroup != null)
+                            {
+                                if (model.HairSubmeshesByRenderer == null || !model.HairSubmeshesByRenderer.TryGetValue(skin, out var hair)
+                                    || Array.IndexOf(hair, item.Submesh) < 0) continue;
+                            }
+                            else if (!HairSurface.IsHeadSheet(data, item.Submesh, head.HeadUnityBone, origin, head.Profile.HeadColliderRadius, hairPoints)) continue;
+                            acquired.Add(item.Submesh);
+                            slots.Add(item.Submesh);
+                        }
+                        if (slots.Count == 0) continue;
+                        plans.Add(new HairSurface.Part(data, slots.ToArray(), acquired));
+                        indices.Add(k);
+                    }
+                    var built = HairSurface.Build(plans.ToArray(), head);
+                    surfaces = new (int, Mesh, int[], HashSet<int>)[built.Length];
+                    for (int i = 0; i < built.Length; i++)
+                    {
+                        var plan = plans[i];
+                        surfaces[i] = (indices[i], built[i].BuildMesh(), plan.Slots, plan.Acquired);
+                        Debug.Log($"ffx hair surface: {_name} part {indices[i]} slots [{string.Join(",", plan.Slots)}] acquired [{string.Join(",", plan.Acquired)}] verts {plan.Data.Vertices.Length}->{built[i].Vertices.Length}");
+                    }
+                    foreach (var surface in surfaces)
+                    {
+                        var part = model.Parts[surface.Part];
+                        if (part.Renderer == primary)
+                            HairSurface.PinContacts(surface.Mesh, primary.sharedMaterials, part.ClothSubmeshes, head, surfaces);
+                    }
+                    _hairSurfaces.Add(key, surfaces);
+                    if (BuildFlavor.IsDev)
+                    {
+                        double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - started) * 1000d / System.Diagnostics.Stopwatch.Frequency;
+                        Debug.Log($"ffx hair surface prep: {_name} draped={model.DrapeCloth} smooth={smooth} main={ms:F3} ms");
+                    }
+                }
+                var draws = new List<HairSurface.Draw>();
+                foreach (var surface in surfaces)
+                {
+                    if (model.Parts[surface.Part].Renderer is not SkinnedMeshRenderer skin || !SwapSkinnedMesh(skin, surface.Mesh)) continue;
+                    foreach (var item in model.Cloth)
+                        if (item.Renderer == skin && surface.Acquired.Contains(item.Submesh)) item.HairSurface = true;
+                    draws.Add(new HairSurface.Draw(skin, surface.Slots));
+                }
+                if (draws.Count != 0) model.HairDraws = draws.ToArray();
             }
 
             private Task<Mesh?> EnsureSmoothedAsync(Mesh source, SkinnedMeshRenderer skin, bool[]? clothMask, CancellationToken cancel)
@@ -1037,6 +1123,9 @@ namespace FFXU.Runtime
                 _assetCancel.Cancel();
                 _assetCancel.Dispose();
                 _smoothingTasks.Clear();
+                foreach (var surfaces in _hairSurfaces.Values)
+                    foreach (var surface in surfaces) CoreUtils.Destroy(surface.Mesh);
+                _hairSurfaces.Clear();
                 foreach (var pair in _hairMeshes)
                     if (pair.Value.Mesh != null && !ReferenceEquals(pair.Value.Mesh, pair.Key))
                         CoreUtils.Destroy(pair.Value.Mesh);
@@ -1062,10 +1151,11 @@ namespace FFXU.Runtime
             internal readonly Asset? OwnerAsset;
             internal readonly bool DrapeCloth;
             internal readonly ClothRetargetMap? ClothRetarget;
-            internal bool AppliedSmooth;
+            internal bool AppliedSmooth, AppliedHairSurfaceSetting;
             // lane B185 (hair): prepared party hair metadata and target renderer (null on non-party / ClassicOnly).
             internal Looks.Hair.PartyHairMeshInfo? HairInfo;
             internal SkinnedMeshRenderer? HairRenderer;
+            internal HairSurface.Draw[]? HairDraws;
             // lane B230: all non-casting hair card submeshes per renderer (including cloth-displaced HD hair cards).
             internal Dictionary<Renderer, int[]>? HairSubmeshesByRenderer;
             // lane B231: bind-pose local bounds in actor-root space (after FlipXY Euler(0,0,180), unit scale), kept once per asset

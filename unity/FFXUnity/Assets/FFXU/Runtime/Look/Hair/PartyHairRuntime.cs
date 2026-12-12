@@ -35,6 +35,7 @@ namespace FFXU.Runtime.Looks.Hair
             public ClassicLibrary.Instance? Model;
             public SkinnedMeshRenderer? Renderer;
             public PartyHairMeshInfo? Info;
+            public HairSurface.Draw[]? Draws;
             public Transform? HeadBone;
             public Transform? ChestBone;
             public Transform? LeftShoulderBone;
@@ -50,6 +51,7 @@ namespace FFXU.Runtime.Looks.Hair
                 Model = model;
                 Renderer = null;
                 Info = null;
+                Draws = null;
                 HeadBone = ChestBone = LeftShoulderBone = RightShoulderBone = null;
                 for (int i = 0; i < Chains.Length; i++) Chains[i] = default;
                 PrevHeadWorld = Vector3.zero;
@@ -178,7 +180,7 @@ namespace FFXU.Runtime.Looks.Hair
                     // Skip replacement models (handled via ClothChainDriver bone chains).
                     if (world.RigView(a.Slot) is { IsReplacement: true }) continue;
 
-                    if (!TryFindHairInfo(model, out var smr, out var info)) continue;
+                    if (!TryFindHairInfo(model, out var smr, out var info) || !PartyHairSettings.Includes(info!.Profile)) continue;
 
                     if (!_actors.TryGetValue(a.Slot, out var st))
                     {
@@ -186,13 +188,16 @@ namespace FFXU.Runtime.Looks.Hair
                         _actors[a.Slot] = st;
                     }
 
-                    bool snapActor = cut || !ReferenceEquals(st.Model, model) || st.Renderer != smr || !ReferenceEquals(st.Info, info);
-                    if (snapActor && (!ReferenceEquals(st.Model, model) || st.Renderer != smr || !ReferenceEquals(st.Info, info)))
+                    bool changed = !ReferenceEquals(st.Model, model) || st.Renderer != smr || !ReferenceEquals(st.Info, info)
+                        || !ReferenceEquals(st.Draws, model.HairDraws);
+                    bool snapActor = cut || changed;
+                    if (changed)
                     {
                         DisableRenderer(st);
                         st.Reset(model);
                         st.Renderer = smr;
                         st.Info = info;
+                        st.Draws = model.HairDraws;
                         ResolveBones(smr!, info!, st);
                     }
 
@@ -230,7 +235,12 @@ namespace FFXU.Runtime.Looks.Hair
                     float m = Mathf.Max(Mathf.Max(d0.magnitude, d1.magnitude), Mathf.Max(d2.magnitude, d3.magnitude));
                     if (m > maxDisp) maxDisp = m;
 
-                    ApplyBlocks(st.Renderer, st.Info.HairSubmeshes, d0, d1, d2, d3, headCenterWS, colliders.HeadRadius);
+                    if (st.Draws != null)
+                    {
+                        foreach (var draw in st.Draws)
+                            if (draw.Skin != null) ApplyBlocks(draw.Skin, draw.Slots, d0, d1, d2, d3, headCenterWS, colliders.HeadRadius);
+                    }
+                    else ApplyBlocks(st.Renderer, st.Info.HairSubmeshes, d0, d1, d2, d3, headCenterWS, colliders.HeadRadius);
                     st.AppliedActive = true;
                     st.LastSeenTick = _tickSeq;
                     activeCount++;
@@ -314,19 +324,28 @@ namespace FFXU.Runtime.Looks.Hair
             private void DisableRenderer(ActorHairState st)
             {
                 if (!st.AppliedActive || st.Renderer == null || st.Info == null) return;
-                var subs = st.Info.HairSubmeshes;
+                if (st.Draws != null)
+                {
+                    foreach (var draw in st.Draws)
+                        if (draw.Skin != null) DisableBlocks(draw.Skin, draw.Slots);
+                }
+                else DisableBlocks(st.Renderer, st.Info.HairSubmeshes);
+                st.AppliedActive = false;
+            }
+
+            private void DisableBlocks(SkinnedMeshRenderer renderer, int[] subs)
+            {
                 for (int i = 0; i < subs.Length; i++)
                 {
                     int sub = subs[i];
-                    st.Renderer.GetPropertyBlock(_block, sub);
+                    renderer.GetPropertyBlock(_block, sub);
                     _block.SetFloat(HairActiveId, 0f);
                     _block.SetVector(HairDisp0Id, Vector4.zero);
                     _block.SetVector(HairDisp1Id, Vector4.zero);
                     _block.SetVector(HairDisp2Id, Vector4.zero);
                     _block.SetVector(HairDisp3Id, Vector4.zero);
-                    st.Renderer.SetPropertyBlock(_block, sub);
+                    renderer.SetPropertyBlock(_block, sub);
                 }
-                st.AppliedActive = false;
             }
 
             private void ClearAll()

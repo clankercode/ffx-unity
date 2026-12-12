@@ -177,6 +177,7 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
+            _stopTracking?.Invoke();
             _actorTrace?.Dispose(); _actorTrace = null;
         }
 
@@ -681,6 +682,68 @@ namespace FFXU.Runtime
                     }
                     Debug.Log($"ffx pose: close-up materials {a.Model}: {sb} (renderer {(rendererCasts ? "casts" : "does not cast")})");
                 }
+                // --pose-head: follow the actual skinned head, not the bounds of long accessories; distance in tenths of a head radius.
+                if (GameSettings.Flag("pose-head") && model.HairInfo != null && model.HairRenderer != null)
+                {
+                    var info = model.HairInfo;
+                    var bone = model.HairRenderer.bones[info.HeadUnityBone];
+                    // Optional diagnostic replay: the party normally stands still in a command window.
+                    // Supply a per-character walk motion number, then stage a repeatable turn over the clip.
+                    int motion = GameSettings.Int("pose-stride", -1);
+                    var walk = motion < 0 ? null : ReserveIdle.Clip.Parse(Interop.FfxGame.ClassicMotionClip(a.Model, motion));
+                    if (motion >= 0 && walk == null) { Finish(false, $"missing {a.Model} stride {motion:x}"); return; }
+                    var root = world.ActorRoot(a.Slot)!;
+                    var initial = root.position;
+                    var rotation = root.rotation;
+                    var body = new StateView3D.BodyOverride { Direct = true, OwnsRoot = true };
+                    var bones = new List<Transform>();
+                    var elements = new List<int>();
+                    if (walk != null)
+                    {
+                        if (world.OverrideOf(a.Slot) != null || !world.Skeleton(a.Slot, bones, new List<int>(), elements, new List<Matrix4x4>()))
+                        { Finish(false, $"cannot stage {a.Model}"); return; }
+                        Debug.Log($"ffx pose: stride {a.Model} {motion:x}, {walk.Frames} frames at {walk.Fps} Hz");
+                    }
+                    void Place(StateView3D view, GameStateView state)
+                    {
+                        if (walk == null || _strideFrame < 0 || view != world || view.ActorModel(a.Slot) != model) return;
+                        float angle = Mathf.PI * Mathf.Clamp01(_strideFrame / 120f);
+                        body.RootPosition = initial + rotation * (new Vector3(Mathf.Cos(angle) - 1f, 0, -Mathf.Sin(angle)) * 6f);
+                        body.RootRotation = rotation * Quaternion.AngleAxis(angle * Mathf.Rad2Deg, Vector3.up);
+                        body.Anchor = body.RootPosition;
+                        if (view.OverrideOf(a.Slot) == null) view.SetOverride(a.Slot, body);
+                    }
+                    void TrackHead(StateView3D view, GameStateView state)
+                    {
+                        if (bone == null || StateView3D.ClassicCamera is not { } cam) return;
+                        if (walk != null && view.OverrideOf(a.Slot) == body)
+                            for (int i = 0; i < bones.Count; i++)
+                            {
+                                if (bones[i] == null || (uint)elements[i] >= (uint)walk.Bones) continue;
+                                walk.Sample(elements[i], _strideFrame / 60f, out var pos, out var rot, out var scale);
+                                bones[i].SetLocalPositionAndRotation(pos, rot);
+                                bones[i].localScale = scale;
+                            }
+                        var matrix = bone.localToWorldMatrix * info.HeadBindPose;
+                        var at = matrix.MultiplyPoint3x4(info.HeadCenterBind);
+                        var forward = matrix.MultiplyVector(Vector3.back).normalized;
+                        var up = matrix.MultiplyVector(Vector3.down).normalized;
+                        var direction = Quaternion.AngleAxis(_headAngle, up) * forward + up * (_closeLift * .01f);
+                        var eye = at + direction * (matrix.MultiplyVector(Vector3.right).magnitude * info.Profile.HeadColliderRadius * _closeDistance * .1f);
+                        cam.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(at - eye, up));
+                    }
+                    if (model.HairDraws != null && _clipFrames > 0)
+                        _sheetProbe = new Looks.Hair.PartyHairRootsSelfTest.SheetProbe(model);
+                    StateView3D.AfterActors += TrackHead;
+                    if (walk != null) StateView3D.BeforeActors += Place;
+                    _stopTracking = () =>
+                    {
+                        StateView3D.AfterActors -= TrackHead;
+                        StateView3D.BeforeActors -= Place;
+                        if (world != null && world.OverrideOf(a.Slot) == body) world.SetOverride(a.Slot, null);
+                        _strideFrame = -1;
+                    };
+                }
                 _closeUps++;
                 StartCoroutine(CloseUpShots(world, head, facing, distance, $"closeup-{a.Model}-{++_shots:00}", s.Update));
                 return;
@@ -765,15 +828,21 @@ namespace FFXU.Runtime
         internal static Vector3 CloseUpFrom(Vector3 head, Vector3 facing, float distance, float turn, float lift) =>
             head + Quaternion.AngleAxis(turn, Vector3.up) * facing * distance + Vector3.up * distance * lift;
 
+        private Action? _stopTracking;
+        private float _headAngle;
+        private int _strideFrame = -1;
+        private Looks.Hair.PartyHairRootsSelfTest.SheetProbe? _sheetProbe;
+
         private IEnumerator CloseUpShots(StateView3D world, Vector3 head, Vector3 facing, float distance, string name, uint update)
         {
             _closing = true;
             float start = _clipStill ? 0f : _closeTurn, lift = _clipStill ? .1f : _closeLift * .01f;
             // the two stills: from the start angle and from its opposite (from the front as before; else named by angle)
-            foreach (float turn in new[] { start, start + 180f })
+            foreach (float turn in _stopTracking == null ? new[] { start, start + 180f } : new[] { start, start + 180f, start + 270f })
             {
-                string side = start == 0f ? (turn == 0f ? "front" : "back") : $"t{turn % 360f:000}";
+                string side = start == 0f && _stopTracking == null ? (turn == 0f ? "front" : "back") : $"t{turn % 360f:000}";
                 Vector3 eye = CloseUpFrom(head, facing, distance, turn, lift);
+                _headAngle = turn;
                 world.CloseUp = (eye, head);
                 yield return null; yield return null;
                 yield return new WaitForEndOfFrame();
@@ -797,9 +866,12 @@ namespace FFXU.Runtime
                 {
                     float turn = start + (_clipStill ? 0f : _closeSweep * k / Math.Max(1, frames - 1));
                     Vector3 eye = CloseUpFrom(head, facing, distance, turn, lift);
+                    _headAngle = turn;
+                    _strideFrame = k;
                     world.CloseUp = (eye, head);
                     if (k == 0 || k == frames - 1) LogShot($"{name} clip frame {k}", eye, head, facing, turn, lift);
                     yield return new WaitForEndOfFrame();
+                    _sheetProbe?.Sample();
                     // read back on the GPU and encode off the main thread, so keeping a frame does not stall the next
                     var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                     ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
@@ -827,8 +899,12 @@ namespace FFXU.Runtime
                 }
                 for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
                 csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}");
+                _sheetProbe?.Report(name);
+                _sheetProbe = null;
                 Debug.Log($"ffx pose: clip {dir}, {frames} frame(s) at update {update}");
             }
+            _stopTracking?.Invoke();
+            _stopTracking = null;
             world.CloseUp = null;
             _closing = false;
         }
@@ -843,7 +919,7 @@ namespace FFXU.Runtime
             bool behind = Mathf.Abs(Mathf.DeltaAngle(turn, 180f)) < 90f;
             Debug.Log($"ffx pose: close-up {shot}: turn {turn:0}, lift {lift:0.00}: eye ({eye.x:F2}, {eye.y:F2}, {eye.z:F2}), head ({head.x:F2}, {head.y:F2}, "
               + $"{head.z:F2}), facing ({facing.x:F2}, {facing.z:F2}): {offset.Along:F2} along the facing ({(behind ? "behind" : "in front")}), {offset.Above:F2} above the head");
-            if (behind ? offset.Along >= 0f : offset.Along <= 0f)
+            if (Mathf.Abs(Mathf.Cos(turn * Mathf.Deg2Rad)) > 1e-5f && (behind ? offset.Along >= 0f : offset.Along <= 0f))
                 Debug.LogError($"ffx pose: close-up {shot}: turn {turn:0} must stand {(behind ? "behind" : "in front of")} the head, it stands {offset.Along:F2} along the facing");
             if (lift > 0f ? offset.Above <= 0f : lift < 0f && offset.Above >= 0f)
                 Debug.LogError($"ffx pose: close-up {shot}: lift {lift:0.00} must stand {(lift > 0f ? "above" : "under")} the head, it stands {offset.Above:F2} above it");

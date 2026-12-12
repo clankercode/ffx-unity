@@ -1171,6 +1171,53 @@ namespace FFXU.Tests.EditMode
                         }
                         if (maxRootW > 1e-5f) problems.Add($"{id} (player): roots pinned failed ({maxRootW:F4})");
                         if (maxTipW < 0.45f) problems.Add($"{id} (player): tips sway failed ({maxTipW:F3})");
+
+                        bool rebuilt = id[3] is '2' or '4' or '7';
+                        Assert.AreEqual(rebuilt, inst.HairDraws != null, $"{id} surface selection");
+                        if (!rebuilt) continue;
+                        int acquired = 0;
+                        foreach (var binding in inst.Cloth)
+                        {
+                            if (!binding.HairSurface) continue;
+                            acquired++;
+                            Assert.IsTrue(Array.Exists(inst.HairDraws!, draw => draw.Skin == binding.Renderer &&
+                                Array.IndexOf(draw.Slots, binding.Submesh) >= 0), $"{id} missing draw");
+                            var sheet = ((SkinnedMeshRenderer)binding.Renderer).sharedMesh;
+                            var weights = Weights(sheet);
+                            var colors = sheet.colors32;
+                            int pins = 0;
+                            foreach (int vertex in sheet.GetTriangles(binding.Submesh))
+                                if (colors[vertex].r <= 76)
+                                {
+                                    Assert.AreEqual(0f, weights[vertex], $"{id} unpinned sheet {binding.Submesh}");
+                                    pins++;
+                                }
+                            Assert.Greater(pins, 0, $"{id} sheet without anchors");
+                        }
+                        Assert.Greater(acquired, 0, $"{id} no native sheets");
+                        if (id == "c007") Assert.AreEqual(6, acquired, "include the forward fringe");
+                        bool smooth = inst.AppliedSmooth;
+                        try
+                        {
+                            PartyHairSettings.SetTestOverride(false);
+                            Assert.IsTrue(inst.SyncDetailMeshes(smooth));
+                            var original = inst.HairRenderer!.sharedMesh;
+                            Assert.AreNotSame(preparedMesh, original);
+                            LiveLook.Set(true, "test");
+                            PartyHairSettings.SetTestOverride(true);
+                            Assert.IsTrue(inst.SyncDetailMeshes(smooth));
+                            Assert.AreSame(original, inst.HairRenderer!.sharedMesh, $"{id} Classic mesh");
+                            Assert.IsNull(inst.HairDraws);
+                            foreach (var binding in inst.Cloth) Assert.IsFalse(binding.HairSurface);
+                            LiveLook.Set(false, "test");
+                            Assert.IsTrue(StateView3D.SyncReattachedDetailMesh(inst, smooth));
+                            Assert.AreSame(preparedMesh, inst.HairRenderer!.sharedMesh, $"{id} reattached in Remastered");
+                            LiveLook.Set(true, "test");
+                            Assert.IsTrue(StateView3D.SyncReattachedDetailMesh(inst, smooth));
+                            Assert.AreSame(original, inst.HairRenderer!.sharedMesh, $"{id} reattached in Classic");
+                            Assert.IsNull(inst.HairDraws);
+                        }
+                        finally { LiveLook.Set(false, "test"); PartyHairSettings.ResetForTest(); }
                     }
                     finally
                     {
@@ -1248,6 +1295,23 @@ namespace FFXU.Tests.EditMode
                                     }
                                 }
                             }
+                        }
+                        foreach (var binding in inst.Cloth)
+                        {
+                            if (!binding.HairSurface || binding.DisplacementGroup == null) continue;
+                            var sheet = ((SkinnedMeshRenderer)binding.Renderer).sharedMesh;
+                            var weights = Weights(sheet);
+                            var mask = sheet.uv3;
+                            int originalCount = inst.Parts.Find(p => p.Renderer == binding.Renderer).Mesh.vertexCount;
+                            int looseSource = 0, looseMid = 0;
+                            foreach (int vertex in new HashSet<int>(sheet.GetTriangles(binding.Submesh)))
+                                if (mask[vertex].y <= .001f && weights[vertex] > 1e-5f)
+                                {
+                                    if (vertex < originalCount) looseSource++;
+                                    else looseMid++;
+                                }
+                            Assert.AreEqual(0, looseSource + looseMid,
+                                $"{pair.Item2} transfer pins: {looseSource} loose original, {looseMid} loose refined");
                         }
                         allNonCastHairPrims.Sort();
                         string actualHairPrims = string.Join(",", allNonCastHairPrims);
