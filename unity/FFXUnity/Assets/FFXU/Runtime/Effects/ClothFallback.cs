@@ -745,6 +745,14 @@ namespace FFXU.Runtime.Effects
             public float[] CapsuleRadius = Array.Empty<float>();
             /// <summary>Lane B208: per-surface simulation parameters from the game's PS2 <c>.chr</c> strand (or <see cref="ClothParams.Default"/>).</summary>
             public ClothParams Params = ClothParams.Default;
+            /// <summary>
+            /// Lane B243: the surface's simulation state in the job's memory (null: none). The step that finds none
+            /// takes it (<see cref="ClothFallbackJob.Acquire"/>); from then on the job keeps the places, velocities and
+            /// skin there, and the arrays above are a copy brought up to date for whoever asks
+            /// (<c>ClothFallbackJob.ReadState</c>). A surface without it starts again. Given back when the surface
+            /// stops, on a room change, on quit and on <c>OnDisable</c>.
+            /// </summary>
+            internal ClothFallbackJob.Memory? Mem;
             public Vector3[] X = Array.Empty<Vector3>(), V = Array.Empty<Vector3>(), P = Array.Empty<Vector3>();
             public Vector3[] Skin = Array.Empty<Vector3>(), SkinPrev = Array.Empty<Vector3>();
             public Matrix4x4[] SkinM = Array.Empty<Matrix4x4>();
@@ -816,7 +824,7 @@ namespace FFXU.Runtime.Effects
             if (!Enabled)
             {
                 item.Handoff = 0;
-                if (st != null) { st.Running = false; st.OffScreen = false; }
+                if (st != null) { st.Running = false; st.OffScreen = false; ClothFallbackJob.Release(st); }
                 return false;
             }
             if (st == null)
@@ -835,6 +843,8 @@ namespace FFXU.Runtime.Effects
                     st.HandoffUpdate = update;
                 }
                 else { st.Running = false; item.Handoff = 0; }
+                // lane B243: the game's cloth drives the surface from here: its state is the blend's offsets, not the job's
+                ClothFallbackJob.Release(st);
             }
             else
             {
@@ -861,6 +871,7 @@ namespace FFXU.Runtime.Effects
             item.Fallback.Running = false;
             item.Fallback.OffScreen = false;
             item.Handoff = 0;
+            ClothFallbackJob.Release(item.Fallback);   // lane B243: it starts again when it comes back
         }
 
         // ---- the Unity side: topology from the renderer's mesh, skin from its bones ---------------------------------
@@ -929,6 +940,7 @@ namespace FFXU.Runtime.Effects
             st.Running = false;
             st.Broken = true;
             st.Topo = null;
+            ClothFallbackJob.Release(st);   // lane B243: built for another mesh: it takes new memory
             if (!mesh.isReadable)
             {
                 if (WarnedUnreadable.Add(mesh)) Debug.LogWarning($"ffx cloth fallback: {mesh.name} is not readable; its cloth stays skinned");
@@ -976,7 +988,6 @@ namespace FFXU.Runtime.Effects
             var deadW = new List<Mesh>();
             foreach (var m in WarnedUnreadable) if (m == null) deadW.Add(m);
             foreach (var m in deadW) WarnedUnreadable.Remove(m);
-            if (dead.Count > 0) ClothFallbackJob.ClearPacked();
         }
 
         internal static (int Topologies, int Bodies, int Warned) CacheCounts() =>
@@ -1054,6 +1065,7 @@ namespace FFXU.Runtime.Effects
             used.CopyTo(st.SkinBones);
             Array.Sort(st.SkinBones);
             st.SkinM = new Matrix4x4[st.Bones != null ? st.Bones.Length : 0];
+            if (st.Bones != null) FrameOf(st);   // lane B243: its bones' frame, for the job's pack (a shared one replaces it)
             st.CapA = new Vector3[st.Capsules.Length];
             st.CapB = new Vector3[st.Capsules.Length];
             st.CapR = new float[st.Capsules.Length];
@@ -1094,12 +1106,58 @@ namespace FFXU.Runtime.Effects
             public Matrix4x4[] M = Array.Empty<Matrix4x4>();
             public Vector3[] CapA = Array.Empty<Vector3>(), CapB = Array.Empty<Vector3>();
             public int[] Stamp = Array.Empty<int>(), CapStamp = Array.Empty<int>();
+            /// <summary>
+            /// Lane B243: the pose pass whose skin matrices the job's <see cref="ClothFallbackJob"/> copied into its own
+            /// memory (<see cref="ClothFallbackJob.Pack"/>), and where they went (<see cref="ClothFallbackJob.Memory"/>:
+            /// once a renderer a frame). A frame copied in this pass is not copied again for its renderer's next surface.
+            /// </summary>
+            internal int Serial, Place;
+        }
+
+        /// <summary>
+        /// Lane B243: the frame of a surface driven by bones that has none of its own yet (one made by hand for a test):
+        /// made here, sized for its bones, and kept (<see cref="State.Frame"/>).
+        /// </summary>
+        internal static BoneFrame FrameOf(State st)
+        {
+            var frame = st.Frame ??= new BoneFrame { Bones = st.Bones ?? Array.Empty<Transform>(), Bindposes = st.Bindposes ?? Array.Empty<Matrix4x4>() };
+            int bones = frame.Bones.Length;
+            if (frame.M.Length < bones) { Array.Resize(ref frame.M, bones); Array.Resize(ref frame.Stamp, bones); }
+            return frame;
         }
 
         /// <summary>Number of the last pose pass (<see cref="Pose"/>): a frame entry filled in another pass is stale.</summary>
         private static int _poseSerial;
+        /// <summary>
+        /// Lane B243: the number of the next pose pass. The job's (<see cref="ClothFallbackJob.Pack"/>) and the managed
+        /// twin's (<see cref="Pose"/>) share the count, so a bone read in one pass is never taken for another's.
+        /// </summary>
+        internal static int NextPoseSerial() => ++_poseSerial;
         /// <summary>For the checks: skin matrices read from a bone since the last reset (a shared read counts once).</summary>
         internal static int BoneReads;
+
+        /// <summary>
+        /// Lane B243: reads <paramref name="st"/>'s bones as drawn this frame into its frame (<see cref="BoneFrame.M"/>): a
+        /// bone this pass (numbered <paramref name="serial"/>) has not read yet is read here, for every surface of the
+        /// renderer; the others take the matrix. The managed pose (<see cref="Pose"/>) does the same; the job's pack
+        /// calls this and copies each frame's matrices once (<see cref="ClothFallbackJob.Pack"/>).
+        /// </summary>
+        internal static void ReadBones(State st, int serial)
+        {
+            var frame = FrameOf(st);
+            var bones = frame.Bones;
+            foreach (int b in st.SkinBones)
+            {
+                if ((uint)b >= (uint)bones.Length) continue;
+                if (frame.Stamp[b] != serial)
+                {
+                    var bone = bones[b];
+                    frame.M[b] = bone != null ? bone.localToWorldMatrix * frame.Bindposes[b] : Matrix4x4.identity;
+                    frame.Stamp[b] = serial;
+                    BoneReads++;
+                }
+            }
+        }
 
         /// <summary>
         /// The frame the surfaces of <paramref name="renderer"/> share: another binding's, when it has one over the same
@@ -1170,17 +1228,10 @@ namespace FFXU.Runtime.Effects
                 var frame = st.Frame;
                 if (frame != null)
                 {
-                    // the shared read: a bone this pass has not read yet is read here, for every surface of the renderer
+                    ReadBones(st, serial);
                     foreach (int b in st.SkinBones)
                     {
                         if ((uint)b >= (uint)frame.Bones.Length) continue;
-                        if (frame.Stamp[b] != serial)
-                        {
-                            var bone = frame.Bones[b];
-                            frame.M[b] = bone != null ? bone.localToWorldMatrix * frame.Bindposes[b] : Matrix4x4.identity;
-                            frame.Stamp[b] = serial;
-                            BoneReads++;
-                        }
                         st.SkinM[b] = frame.M[b];
                     }
                 }
@@ -1355,7 +1406,13 @@ namespace FFXU.Runtime.Effects
             if (started) st.StartedFromGame = (r.Status & ClothFallbackJob.StartedFromGame) != 0;
             st.Running = true;
             st.HasSkinPrev = true;
-            Array.Copy(st.Skin, st.SkinPrev, t.Count);
+            // lane B243: a surface the job keeps steps keeps its skin in the job's memory (it was made the state's there);
+            // the managed twin's is copied here
+            if (st.Mem != null)
+            {
+                if (r.Scale > 0f) st.Scale = r.Scale;
+            }
+            else Array.Copy(st.Skin, st.SkinPrev, t.Count);
             st.MaxStretch = r.MaxStretch;
             st.MaxSpeed = r.MaxSpeed;
             st.MaxSlip = started ? 0f : r.MaxSlip;
@@ -1553,6 +1610,7 @@ namespace FFXU.Runtime.Effects
         /// <summary>For the self-test trace: the most stretched edge of the last step (ratio, length, rest, skin length, pins).</summary>
         internal static string WorstEdge(State st)
         {
+            ClothFallbackJob.ReadState(st);   // lane B243: the places are the job's
             var t = st.Topo!;
             int worst = -1; float best = 0f;
             for (int e = 0; e < t.EdgeA.Length; e++)
@@ -1614,6 +1672,8 @@ namespace FFXU.Runtime.Effects
             st.Running = false;
             var t = st.Topo;
             if (t == null || t.Count != count || st.Offset.Length != count) return false;
+            // lane B243: the places are the job's; the skin stays SkinNow's, the one the game's cloth is drawn from
+            ClothFallbackJob.ReadState(st, skin: false);
             for (int i = 0; i < count; i++) st.Offset[i] = t.Rep[i] >= 0 && !t.Pinned[i] ? st.X[i] - st.Skin[i] : Vector3.zero;
             return true;
         }
