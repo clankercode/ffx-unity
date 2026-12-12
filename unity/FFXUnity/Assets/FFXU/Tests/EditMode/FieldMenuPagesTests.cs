@@ -70,6 +70,29 @@ namespace FFXU.Tests
                 Is.EqualTo(new[] { "#1", "3", "0 / 200", "10 / 20", "KO" }));
         }
 
+        [Test]
+        public void PartyTableDrawsOnlyWarmedGlyphs()
+        {
+            // Review of B250: a glyph the font warm-up misses grows the atlas on the first open (+45 ms, +7.4 MB for "—").
+            var s = Snap();
+            s.Save.Frontline = new byte[] { 0, 1 };
+            s.Save.Backline = new byte[0];
+            s.Save.Gil = 1234567;
+            s.Save.PlayTime = 3720;
+            s.Save.Members[1].Hp = 0;
+            var root = new VisualElement();
+            var type = typeof(FieldMenuView).GetNestedType("PartyTable", System.Reflection.BindingFlags.NonPublic)!;
+            var table = System.Activator.CreateInstance(type, new object[] { root });
+            type.GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .Invoke(table, new object[] { s, new UiText() });
+            // Member names come from the save, not this table; every other glyph it draws must be warmed.
+            var drawn = root.Query<Label>().ToList()
+                .Where(l => l.parent?.name is not { } n || !n.StartsWith("field-party-row-") || l.parent.IndexOf(l) != 0)
+                .SelectMany(l => l.text).Distinct().ToArray();
+            Assert.That(drawn, Does.Contain('—'), "the table should draw its dash");
+            Assert.That(drawn.Where(c => PauseView.WarmGlyphs.IndexOf(c) < 0), Is.Empty);
+        }
+
         private static List<string> Rows<T>(T page, Snapshot s) where T : FieldMenuPage
         {
             var rows = new FieldMenuRows();
