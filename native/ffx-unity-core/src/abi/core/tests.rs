@@ -449,8 +449,12 @@ fn headless_real_clock_and_besaid_devsave() {
     // Lane B254 (sphere-load): a save sphere's script calls the game's
     // BackupEventJump (native 0x016f) with the sphere's own entrance before
     // the save menu opens; the game's writer keeps it, so the save loads at
-    // the sphere. Run that native here with an entrance other than the one
-    // used to enter (Besaid entered by 2), pack, and check the file keeps it.
+    // the sphere. Do here what that native does with an entrance other than
+    // the one used to enter (Besaid entered by 2), pack, and check the file
+    // keeps it. The live script VM runs 0x016f as Rust (ffx-script's
+    // `native_016f`), which never enters the table at 0x0085c430: it writes
+    // +0xb8/+0xba and calls TkBackupEventJump (0x0088e800) itself, so do the
+    // same rather than call 0x0085c430.
     let entered = u16::from_le_bytes([packed[0xf8], packed[0xf9]]);
     let sphere_entrance: u16 = if entered == 0 { 1 } else { 0 };
     let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -461,15 +465,11 @@ fn headless_real_clock_and_besaid_devsave() {
         let mut before = vec![0u8; 0x18];
         exec.mem().read_bytes(record + 0xb8, &mut before);
         *kept_in.lock().unwrap() = before;
-        let stack = exec.alloc(0x80);
+        let map = exec.mem().read::<u16>(record);
         let mut mem = exec.mem();
-        mem.write_bytes(stack, &[0; 0x80]);
-        mem.write(stack, 1u32);
-        mem.write(stack + 4, u32::from(sphere_entrance));
-        mem.write(stack + 0x54, 1u8);
-        let result = exec.call_cdecl(0x0085_c430, &[0, 0, stack]);
-        exec.release(stack);
-        result.map_err(|e| e.to_string())?;
+        mem.write(record + 0xb8, sphere_entrance);
+        mem.write(record + 0xba, map);
+        exec.call_cdecl(0x0088_e800, &[record]).map_err(|e| e.to_string())?;
         Ok("sphere BackupEventJump".into())
     }));
     wait_for(g, || text(g, ffxu_request_results).contains("sphere BackupEventJump"));
