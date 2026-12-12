@@ -268,24 +268,31 @@ Shader "FFXU/Look/RemasterFire"
                 float3 np = float3(q * k * 0.8 + seed * 17.3, h * k * 0.55 - t * 2.3, t * 0.6 + seed * 9.1);
                 float wx = Fbm2(np + float3(3.1, 0.0, 5.7)) * 1.15;
                 float wy = Fbm2(np * 1.13 + float3(8.4, 2.3, 1.9)) * 1.15;
-                float latW = lat / width + wx * (0.25 + 1.2 * saturate(hn));
                 float v = hn + wy * 0.14;
-                float tongue = Fbm2(float3(q * k * 0.5 + seed * 11.1 + wx * 0.6, v * 2.6 - t * 2.6, t * 0.75 + seed * 5.3));
-                float bw = lerp(1.0, 0.38, pow(saturate(v), 0.7));
-                float x = latW / max(bw, 0.08);
-                float r2 = x * x + pow(max(0.0, v - 0.04), 1.45) * 0.95;
-                float shape = 1.0 - r2 + tongue * (0.55 + 0.75 * saturate(v)) * 1.05;
-                float edgeBot = smoothstep(-0.22, 0.02, hn);
-                float density = smoothstep(0.02, 0.66, shape) * edgeBot;
-                float core = exp(-(x * x * 2.6 + pow(max(v - 0.08, 0.0), 2.0) * 6.0)) * (0.85 + 0.3 * tongue) * edgeBot;
-                float wisp = smoothstep(0.18, 0.78, shape + 0.15 * tongue) * smoothstep(0.25, 0.9, v) * 0.42 * edgeBot;
-                float temp = saturate((density * 0.72 + core * 0.65 - saturate(v) * 0.42 + (inner ? 0.12 : 0.0)) * tempScale);
+                float vs = saturate(v);
+                // B253 review: separate tongues, not one band. Streaks advected up along the run part the sheet
+                // into tongues higher up (dark gaps between them) while the base stays whole and continuous.
+                float tq = q * k * 1.15 + wx * (0.35 + 0.9 * vs) + seed * 11.1;
+                float tongue = Fbm2(float3(tq, v * 2.2 - t * 2.6, t * 0.75 + seed * 5.3));
+                float streak = Fbm2(float3(tq * 1.7 + 4.2, h * k * 0.9 - t * 3.1, t * 0.9 + seed * 2.7));
+                float latW = lat / width + wx * (0.25 + 1.2 * vs);
+                float r2 = latW * latW * 0.6 + pow(max(0.0, v - 0.02), 1.35) * 1.05;
+                float shape = 1.0 - r2 + tongue * (0.55 + 0.75 * vs) * 1.05 + streak * (0.35 + 1.25 * vs);
+                float edgeBot = smoothstep(-0.22, 0.06, hn);
+                float density = smoothstep(0.10, 0.70, shape) * edgeBot;
+                // a soft, broken core low on the edge that follows the tongues, not a continuous hot line
+                float coreMask = smoothstep(-0.05, 0.35, tongue + 0.6 * streak);
+                float core = exp(-(latW * latW * 3.5 + pow(max(v - 0.04, 0.0), 2.0) * 14.0)) * coreMask * 0.75 * edgeBot;
+                float wisp = smoothstep(0.18, 0.78, shape + 0.15 * tongue) * smoothstep(0.35, 0.95, v) * 0.30 * edgeBot;
+                // the campfires' ramp: yellow low in the tongues, orange body, red tips
+                float temp = saturate((0.14 + density * 0.50 + core * 0.6 - vs * 0.50 + (inner ? 0.08 : 0.0) + 0.04 * streak)
+                    * tempScale);
 
                 // the blade itself glows where it burns
                 float2 off = p0 - clamp(dot(p0, bdir), -L, L) * bdir;
-                float hug = exp(-dot(off, off) / (width0 * width0) * 2.2) * 0.4;
+                float hug = exp(-dot(off, off) / (width0 * width0) * 2.2) * 0.22;
 
-                float3 col = FireRamp(temp) * (density * 0.95 + core * 0.72 + wisp) + FireRamp(0.72 * tempScale) * hug;
+                float3 col = FireRamp(temp) * (density * 0.85 + core * 0.55 + wisp) * 1.4 + FireRamp(0.55 * tempScale) * hug;
                 float flicker = (1.0 - flickerAmp) + flickerAmp * sin(t * 5.3 + seed * 19.0) * sin(t * 8.7 + seed * 7.0);
                 return col * intensity * flicker;
             }
