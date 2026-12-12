@@ -7,6 +7,35 @@ namespace FFXU.Tests
     public sealed class SphereGridViewTests
     {
         [Test]
+        public void HoverSwitchesFromEmptyToUnactivatedStatNode()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            for (int i = 0; i < 4; i++) board.AddNode(0, 0, 0xffff);
+            board.AddNode(0, 0, 0);
+            board.AddNode(25, 0, 1);
+            var text = new UiText();
+            var names = (System.Collections.Generic.Dictionary<int, string>)typeof(UiText)
+                .GetField("_grid", Flags).GetValue(text);
+            names.Add(0, "Empty node");
+            names.Add(1, "Strength +1");
+            type.GetField("_pointerInside", Flags).SetValue(view, true);
+            var hovered = type.GetField("_hoveredNode", Flags);
+            var update = type.GetMethod("UpdateHoverTooltip", Flags);
+            var title = (UnityEngine.UIElements.Label)type.GetField("_hoverTitle", Flags).GetValue(view);
+            hovered.SetValue(view, 4);
+            update.Invoke(view, new object[] { text, 0 });
+            Assert.That(title.text, Is.EqualTo("Empty node"));
+            hovered.SetValue(view, 5);
+            update.Invoke(view, new object[] { text, 0 });
+            Assert.That(title.text, Is.EqualTo("Strength +1"));
+        }
+
+        [Test]
         public void ViewMapsGameCoordinatesAroundTheCursorAtTheZoomScale()
         {
             var origin = new UnityEngine.Vector2(640, 380);
