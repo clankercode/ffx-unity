@@ -153,15 +153,28 @@ double ffxu_speed(ffxu_game *g);
 double ffxu_speed_running(ffxu_game *g);
 /* ffxu_minigame_state (lane B163): whether one of the game's timed mini-games runs in the newest update,
  * from the game's own markers (native/ffx-unity-core/src/minigame.rs), so the frontend can run it at x1.
- * Low byte: 0 none, 1 a field worker polls the raw pad in a loop (the Jecht Shot, the Thunder Plains'
- * lightning), 2 an Overdrive window is open, 3 a map where the game's speed booster stays off (blitzball,
+ * Low byte: 0 none, 1 a field worker polls the raw pad in a loop (the Jecht Shot), 2 an Overdrive window is open, 3 a map where the game's speed booster stays off (blitzball,
  * the chase of Sin, Home's escape), 4 battle magic where the booster stays off, 5 a field worker runs a game
  * clock (lane B170: chocobo races, butterflies, cactuars), 6 a blitzball match's event (any match map), 7 a
  * field worker in a challenge loop that reads the player and starts a battle on a fail (lane B177: Gagazet's
  * ring throw, the icicles inside Sin), 8 a guard that fights on touch walking its route (the Macalania Temple
- * escape), 9 a conveyor ride whose director arms held-pad junctions (the Bevelle Cloister's moving floor).
- * For 1, 5, 7, 8 and 9, bits 8..15 hold the controller and bits 16..31 the worker. 0 without a game. */
+ * escape), 9 a conveyor ride whose director arms held-pad junctions (the Bevelle Cloister's moving floor),
+ * 10 the Thunder Plains' lightning dodge (lane B248: a raw-pad loop of the ka/kami0000 or ka/kami0300 event; the
+ * frontend keeps the player's speed there unless Settings > Game says otherwise).
+ * For 1, 5, 7, 8, 9 and 10, bits 8..15 hold the controller and bits 16..31 the worker. 0 without a game. */
 uint32_t ffxu_minigame_state(ffxu_game *g);
+
+/* ffxu_lightning_record (lane B248): the Thunder Plains' lightning dodge counters, as the game's own event scripts
+ * keep them (native/ffx-unity-core/src/lightning.rs: each event's own variables, found as AtelGetRealVarAdrs
+ * finds them). Returns 1 and fills *out where a plains or Agency event runs and its variables were read, else 0. */
+typedef struct ffxu_lightning {
+    uint32_t known;  /* 1 */
+    int32_t strikes; /* every bolt so far */
+    int32_t dodged;  /* every bolt dodged */
+    int32_t best;    /* the longest run of dodged bolts */
+    int32_t streak;  /* the run in progress */
+} ffxu_lightning;
+uint32_t ffxu_lightning_record(ffxu_game *g, ffxu_lightning *out);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */

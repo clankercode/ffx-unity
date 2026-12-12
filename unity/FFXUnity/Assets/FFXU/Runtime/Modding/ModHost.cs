@@ -19,6 +19,8 @@ namespace FFXU.Modding
         Turn, Damage, RoomEnter, LookChanged, MenuOpen, MenuClose, ItemGot, Key,
         // API 6 (lane B172)
         Motion,
+        // API 9 (lane B248)
+        Lightning,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -106,12 +108,14 @@ namespace FFXU.Modding
         {
             "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened",
             "turn", "damage", "room_enter", "look_changed", "menu_open", "menu_close", "item_got", "key",
-            "motion",
+            "motion", "lightning",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
         /// <summary>The first event of API 6 (lane B172).</summary>
         private const int FirstApi6Event = (int)ModEvent.Motion;
+        /// <summary>The first event of API 9 (lane B248).</summary>
+        private const int FirstApi9Event = (int)ModEvent.Lightning;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -154,7 +158,7 @@ end";
             internal int WarmCalls = WarmUpCalls;
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
-            internal Table State, Room, Leader, PartyData;
+            internal Table State, Room, Leader, PartyData, Lightning;
             internal readonly List<Table> Members = new List<Table>();
             internal readonly ModState Pushed = new ModState();
             internal bool PushedOnce, PauseHeld, HandlersDirty;
@@ -521,6 +525,12 @@ end";
             m.Leader = new Table(script);
             m.PartyData = new Table(script);
             m.State.Set("room", ReadOnly(m, m.Room, "ffxu.state.room"));
+            // API 9 (lane B248): a mod written for an older API does not see the lightning table
+            if (m.Manifest.Api >= 9)
+            {
+                m.Lightning = new Table(script);
+                m.State.Set("lightning", ReadOnly(m, m.Lightning, "ffxu.state.lightning"));
+            }
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -722,8 +732,10 @@ end";
             if (fn.Type != DataType.Function && fn.Type != DataType.ClrFunction) throw new ScriptRuntimeException("ffxu.on: the handler must be a function");
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
-            if (e >= FirstApi2Event && m.Manifest.Api < 2) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 2 (mod.toml says api = {m.Manifest.Api})");
+            // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi9Event && m.Manifest.Api < 9) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 9 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi6Event && m.Manifest.Api < 6) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 6 (mod.toml says api = {m.Manifest.Api})");
+            if (e >= FirstApi2Event && m.Manifest.Api < 2) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 2 (mod.toml says api = {m.Manifest.Api})");
             (m.Handlers[e] ??= new List<DynValue>()).Add(fn);
             return DynValue.Nil;
         }
@@ -959,6 +971,7 @@ end";
             }
             if (m.Battlers != null) PushBattlers(m, all);
             if (m.Manifest.Api >= 2) PushState2(m, all);
+            if (m.Manifest.Api >= 9) PushState9(m, all);
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

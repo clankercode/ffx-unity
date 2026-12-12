@@ -349,6 +349,9 @@ namespace FFXU.Runtime.UI
             // lane B196 (aeon-tutorial): Skip (default) skips a story tutorial as it opens; Show plays it with a Skip button
             Choice(3, "Story tutorials", () => _prefs.AutoSkipTutorials ? "Skip" : "Show",
                 _ => _prefs.AutoSkipTutorials = !_prefs.AutoSkipTutorials, "tutorial-skip");
+            // lane B248: the lightning dodge keeps the player's speed by default; x1 holds it like the other mini-games
+            Choice(3, "Lightning dodge", () => _prefs.LightningDodgeAtOne ? "Speed x1" : "Player's speed",
+                _ => _prefs.LightningDodgeAtOne = !_prefs.LightningDodgeAtOne, "lightning-dodge-1x");
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
             // lane B14 (save-anywhere)
             Choice(3, "Save anywhere", () => _prefs.AnywhereSaves ? "On" : "Off · pure run", _ => _prefs.AnywhereSaves = !_prefs.AnywhereSaves);
