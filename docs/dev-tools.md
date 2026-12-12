@@ -679,6 +679,20 @@ battle (load-anywhere), and save on the Classic tab at the sphere (verifying boo
 Pictures: `save-books-classic-tab-after-anywhere`, `save-books-anywhere-tab-after-anywhere`, `save-books-anywhere-tab`,
 `save-books-anywhere-tab-after-classic`, `save-books-classic-tab-after-battle-load`; 400 s limit (`--selftest-timeout=S`).
 
+`--selftest-sphere-load --devsave=N --start-entrance=S` (lane B254; fresh data folder, `--language=en
+--assume-focus`) checks that a sphere save loads at the sphere. Developer save N must be made at a sphere: it
+loads there, and the leader's place and entrance are the sphere's. S is another entrance of the same room. The
+check turns encounters off and enters by S, so the entrance used differs from the sphere's. Then it walks to the
+sphere and saves on the Classic tab. The file's return point (+0xf8/+0xfa) must be the sphere's map and entrance.
+It enters by S again and loads the save from Esc → Saves, then once more from the title's Load page. After each
+load the arrival must be the sphere's entrance, with the leader within 6 units of the sphere. Every distance is
+logged. Then it checks quick saves (B254 review): a quick save right after the title load must load at the entrance
+the party stands by, and one made after entering by S (away from the sphere) must load at S, not at the sphere; the
+file's +0xf8/+0xfa are checked before each load. Rooms used by B254: `--devsave=53 --start-entrance=2` (Thunder Plains North, sphere entrance 3),
+`--devsave=51 --start-entrance=0` (Thunder Plains South, sphere entrance 3),
+`--devsave=46 --start-entrance=0` (map 82, sphere entrance 7). Pictures: `sphere-load-0-devsave`,
+`sphere-load-1-esc`, `sphere-load-2-title`, `sphere-load-3-quick`; 600 s limit.
+
 ## Room animation check
 
 `--selftest-room-anim=DIR` (with `--devsave=N`) walks to a room and writes what every drawn frame showed, at each frame rate cap asked for. Room 146 (bsyt03, the Monks' Chamber and its lamps) from developer save 8, on the test box's GPU:
