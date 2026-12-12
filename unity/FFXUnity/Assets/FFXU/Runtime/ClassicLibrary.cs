@@ -782,7 +782,7 @@ namespace FFXU.Runtime
                 foreach (int slot in head.HairSubmeshes)
                     foreach (int i in primary.sharedMesh.GetTriangles(slot))
                         hairPoints.Add(Vector3Int.RoundToInt(points[i] * 1000f));
-                HairPrepCost.Add(HairPrepCost.Read, read);
+                HairPrepCost.Add(HairPrepCost.ReadPoints, read);
                 for (int k = 0; k < model.Parts.Count; k++)
                 {
                     var part = model.Parts[k];
@@ -790,7 +790,7 @@ namespace FFXU.Runtime
                     if (skin != primary && part.ClothSubmeshes == null) continue;
                     read = HairPrepCost.Mark();
                     var data = LoopSubdivider.CaptureSnapshot(source, part.ClothSubmeshes, null);
-                    HairPrepCost.Add(HairPrepCost.Read, read);
+                    HairPrepCost.Add(HairPrepCost.ReadSnapshot, read);
                     if (data.Normals.Length != data.Vertices.Length || data.BoneWeights.Length != data.Vertices.Length
                         || head.HeadUnityBone >= data.Bindposes.Length || data.Bindposes[head.HeadUnityBone] != head.HeadBindPose) continue;
                     var slots = new List<int>();
@@ -968,13 +968,16 @@ namespace FFXU.Runtime
                     }
                     if (needsDisp)
                     {
+                        long clone = HairPrepCost.Mark();
                         if (ReferenceEquals(draped, baseMesh))
                         {
                             draped = UnityEngine.Object.Instantiate(baseMesh);
                             draped.name = baseMesh.name + " (SwappedCloth)";
+                            HairPrepCost.Add(HairPrepCost.DrapeClone, clone);
                         }
                         if (HighDetailClothRetarget.ApplyDisplacementUvs(draped, meshIndex, primitiveIndices, clothRetarget))
                             Debug.Log($"ffx model-detail: bound hair cloth displacement UVs on {_name} [{baseMesh.name}]");
+                        HairPrepCost.Add(HairPrepCost.DispUvs, clone);
                     }
                 }
                 _drapedMeshes[baseMesh] = draped;

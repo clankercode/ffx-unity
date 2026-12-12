@@ -38,6 +38,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (source == null || clothSubmeshes == null || clothSubmeshes.Length == 0)
                 return source!;
 
+            long read = Hair.HairPrepCost.Mark();
             var verts = source.vertices;
             int vCount = verts.Length;
             if (vCount == 0) return source;
@@ -45,6 +46,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var weights = source.boneWeights;
             var binds = source.bindposes;
             if (weights.Length != vCount || binds.Length == 0) return source;
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeRead, read);
 
             int subCount = Math.Min(source.subMeshCount, clothSubmeshes.Length);
             var strips = new List<(HashSet<int> Verts, Vector3 Anchor, float DirSign)>();
@@ -53,7 +55,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
             for (int s = 0; s < subCount; s++)
             {
                 if (!clothSubmeshes[s]) continue;
+                read = Hair.HairPrepCost.Mark();
                 var idx = source.GetTriangles(s);
+                Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeRead, read);
                 if (idx.Length < 3) continue;
 
                 var vset = new HashSet<int>(idx.Length / 2);
@@ -134,6 +138,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (strips.Count == 0)
                 return source;
 
+            long cloneAt = Hair.HairPrepCost.Mark();
             var clone = UnityEngine.Object.Instantiate(source);
             clone.name = source.name + " (DrapedCloth)";
             var outVerts = clone.vertices;
@@ -141,6 +146,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var outTangents = clone.tangents;
             bool hasNorms = outNorms.Length == vCount;
             bool hasTangents = outTangents.Length == vCount;
+            long arraysAt = Hair.HairPrepCost.Mark();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeClone, cloneAt);
 
             float c = Mathf.Cos(DrapeAngleRad);
             float sSin = Mathf.Sin(DrapeAngleRad);
@@ -172,10 +179,15 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 }
             }
 
+            long writeAt = Hair.HairPrepCost.Mark();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeCompute, arraysAt);
             clone.vertices = outVerts;
             if (hasNorms) clone.normals = outNorms;
             if (hasTangents) clone.tangents = outTangents;
+            long boundsAt = Hair.HairPrepCost.Mark();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeWrite, writeAt);
             clone.RecalculateBounds();
+            Hair.HairPrepCost.Add(Hair.HairPrepCost.DrapeBounds, boundsAt);
             drapedSubmeshes = strips.Count;
             return clone;
         }
