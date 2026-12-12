@@ -119,16 +119,28 @@
     white-space: nowrap;
 }
 
+.sg-stats {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    margin-top: 5px;
+    padding-top: 4px;
+    border-top-width: 1px;
+    border-top-color: rgba(132, 200, 186, 0.28);
+}
+
+.sg-stat-cell { flex-direction: row; align-items: baseline; margin-right: 12px; }
+.sg-stat-name { margin: 0 4px 0 0; padding: 0; font-size: 12px; color: #a7c9c3; }
+.sg-stat-value { margin: 0; padding: 0; font-size: 14px; color: #fff0ce; -unity-font-style: bold; }
+.sg-classic .sg-stat-name { color: #c9cde8; }
+
 /* ---- Top HUD Bar: Active Character + Party Switcher + Sphere Stock ---- */
 .sg-topbar {
     position: absolute;
     left: 18px;
     right: 18px;
     top: 14px;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
     padding: 6px 10px;
     background-color: rgba(9, 20, 30, 0.86);
     border-width: 1px;
@@ -136,6 +148,14 @@
     border-top-width: 2px;
     border-top-color: #e8c47a;
     border-radius: 6px;
+}
+
+.sg-topbar-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
 }
 
 .sg-hero {

@@ -19,7 +19,9 @@ namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
     /// The party picker's self-check (lane B150):
-    /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N]</c>.
+    /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N] [--picker-garments[=MODELS]]</c>
+    /// (<c>--picker-garments</c>, lane B247: logs each staged model's cloth as the picker draws it;
+    /// <c>--picker-closeup=MODEL</c> with <c>--picker-shots</c>: that member's cell drawn close on the hips).
     /// <para>
     /// From field control it opens the Triangle menu and, for every option that asks for a member (Abilities,
     /// Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's
@@ -46,6 +48,9 @@ namespace FFXU.Runtime.SelfTests
         private int _waitSerial, _shot;
         private readonly SelfTestProgress _stall = new("Party picker");
         private readonly List<string> _passed = new();
+        private string? _garmentModels;
+        private string? _closeUp;
+        private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -61,6 +66,9 @@ namespace FFXU.Runtime.SelfTests
             _partyHex = GameSettings.Arg("party");
             _costSeconds = Math.Min(30, Math.Max(0, GameSettings.Int("picker-cost", 0)));
             _cycles = Math.Clamp(GameSettings.Int("picker-cycles", 20), 0, 100);
+            // lane B247: --picker-garments[=MODELS] logs each staged model's cloth as the picker draws it
+            _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
+            _closeUp = GameSettings.Arg("picker-closeup");
         }
 
         private IEnumerator Start()
@@ -114,10 +122,11 @@ namespace FFXU.Runtime.SelfTests
 
             // the Triangle menu; its option list prefetches the members' models
             host.TapUpdates(TriangleScan);
-            yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0 && cs.Menus.MainOptionList.Count > 0,
-                "Triangle menu open");
+            yield return MeasureTriangleOpen(host);
             if (_done) yield break;
             yield return WaitSeconds(0.4);
+            // lane B250 review: the Triangle menu alone (party table and option list, no picker cards)
+            if (_costSeconds > 0) { yield return MeasureCost("triangle", _costSeconds); if (_done) yield break; }
 
             // 1. Status: the first open (main-thread work), cards, keyboard, mouse, pictures, the strip, Back
             yield return OpenSelect(host, StatusId, measureFirst: true);
@@ -332,7 +341,24 @@ namespace FFXU.Runtime.SelfTests
             if (picker.Stage.Poses == p0) { Finish(false, $"{name}: members not posed while open"); yield break; }
             Debug.Log($"ffx selftest picker: {name}: {m.Rows.Count} cards, selectable {st.Selectable}, cursor {st.Cursor}, "
                 + $"gearReady {picker.Stage.ReadyGearCount}, models [{string.Join(" ", ModelsOf(m))}]");
+            if (_garmentModels != null) Garments(picker.Stage, name);
             _passed.Add($"{name} cards");
+        }
+
+        /// <summary>
+        /// Lane B247 (<c>--picker-garments[=MODELS]</c>): each staged model's cloth surfaces as the picker draws them. The
+        /// picker gives them no cloth driver, so each is drawn by its own skin (<see cref="GarmentAudit"/>).
+        /// </summary>
+        private void Garments(PartyPickerStage stage, string page)
+        {
+            stage.Staged((model, instance) =>
+            {
+                if (instance.Cloth.Count == 0) return;
+                if (_garmentModels is not ("" or "all") && !$",{_garmentModels},".Contains($",{model},", StringComparison.OrdinalIgnoreCase)) return;
+                _surfaces.Clear();
+                Effects.GarmentAudit.Measure(instance, instance.Cloth, null, 1f, _surfaces);
+                foreach (var f in _surfaces) Debug.Log($"ffx selftest picker: garments {page} {model}: " + Effects.GarmentAudit.Describe(f));
+            });
         }
 
         private static IEnumerable<string> ModelsOf(PartyPickerModel m)
@@ -632,6 +658,8 @@ namespace FFXU.Runtime.SelfTests
         private IEnumerator Pictures(PartyPickerView picker, string name)
         {
             if (string.IsNullOrEmpty(_shotsDir)) yield break;
+            // lane B247: --picker-closeup=MODEL draws that member's cell close on the hips in the pictures
+            picker.Stage.CloseUpForTest = _closeUp;
             bool saved = LiveLook.Classic;
             foreach (bool classic in new[] { false, true })
             {
@@ -661,6 +689,38 @@ namespace FFXU.Runtime.SelfTests
                 host.TapUpdates(scan == 0 ? DownScan : scan);
                 yield return WaitUpdates(host, 6);
             }
+        }
+
+        /// <summary>
+        /// Lane B250 review: the Triangle menu's open, from the tap to the menu up plus the 30 frames after it (the
+        /// party table's first fill): main-thread work per frame (minus present waits) and the bytes allocated.
+        /// </summary>
+        private IEnumerator MeasureTriangleOpen(GameHost host)
+        {
+            var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
+            var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
+            bool gcKnown = AllocCounter.Available;
+            long gc0 = AllocCounter.TotalBytes();
+            double t0 = Time.realtimeSinceStartupAsDouble, upAt = -1, worst = 0, sum = 0;
+            int frames = 0, after = 0, worstFrame = 0;
+            while (!_done && after < 30 && Time.realtimeSinceStartupAsDouble - t0 < 20)
+            {
+                yield return null;
+                frames++;
+                double w = main.Valid && main.Count > 0 ? Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6 : 0;
+                sum += w;
+                if (w > worst) { worst = w; worstFrame = frames; }
+                if (upAt < 0 && host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0 && cs.Menus.MainOptionList.Count > 0)
+                    upAt = Time.realtimeSinceStartupAsDouble;
+                if (upAt >= 0) after++;
+            }
+            long gc = gcKnown ? AllocCounter.TotalBytes() - gc0 : -1;
+            main.Dispose(); wait.Dispose();
+            if (upAt < 0) { Finish(false, "Triangle menu open: not up in 20 s"); yield break; }
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx selftest picker: triangle open: menu up {0:F1} ms after the tap ({1} frames in all), main-work worst {2:F2} ms "
+                + "(frame {3}) mean {4:F2} ms, {5}", (upAt - t0) * 1000, frames, worst, worstFrame, frames > 0 ? sum / frames : 0,
+                gc >= 0 ? $"gc {gc} B in all" : AllocCounter.NotMeasurable));
         }
 
         private IEnumerator MeasureCost(string label, double seconds)

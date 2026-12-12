@@ -1169,8 +1169,10 @@ namespace FFXU.Runtime.Effects
             int bindCount = binds.Length;
             Grow(ref _texels, 2 * (at + bindCount));
             uint keepForCur = pi >= 0 ? prev.Update : cur.Update;
-            Vector4[] curOut = EnsureSwappedTexels(item, actorSlot, cur.Update, keepForCur, cur, c, binds, out int curWeighted);
-            Vector4[] prevOut = pi >= 0 ? EnsureSwappedTexels(item, actorSlot, prev.Update, cur.Update, prev, p, binds, out _) : curOut;
+            // lane B247: the surface's own pins hold it (GarmentSkin.PinHold)
+            float[]? hold = GarmentSkin.Old ? null : xfer.Hold;
+            Vector4[] curOut = EnsureSwappedTexels(item, actorSlot, cur.Update, keepForCur, cur, c, binds, hold, out int curWeighted);
+            Vector4[] prevOut = pi >= 0 ? EnsureSwappedTexels(item, actorSlot, prev.Update, cur.Update, prev, p, binds, hold, out _) : curOut;
             var texels = _texels;
             int dst = 2 * at;
             for (int k = 0; k < bindCount; k++, dst += 2)
@@ -1950,6 +1952,7 @@ namespace FFXU.Runtime.Effects
             Frame frame,
             Segment seg,
             Looks.ModelDetail.ClothRetargetMap.TriBind[] binds,
+            float[]? hold,
             out int weightedCount)
         {
             int bindCount = binds.Length;
@@ -1972,7 +1975,7 @@ namespace FFXU.Runtime.Effects
                 if (item.CacheTexels0 == null || item.CacheTexels0.Length < bindCount)
                     item.CacheTexels0 = new Vector4[bindCount];
                 dst = item.CacheTexels0;
-                weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst);
+                weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst, hold);
                 item.CacheValid0 = true;
                 item.CacheUpdate0 = update;
                 item.CacheActor0 = actorSlot;
@@ -1984,7 +1987,7 @@ namespace FFXU.Runtime.Effects
                 if (item.CacheTexels1 == null || item.CacheTexels1.Length < bindCount)
                     item.CacheTexels1 = new Vector4[bindCount];
                 dst = item.CacheTexels1;
-                weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst);
+                weightedCount = EvalSwappedSurface(_segPosCur, _segWtCur, seg.Count, binds, dst, hold);
                 item.CacheValid1 = true;
                 item.CacheUpdate1 = update;
                 item.CacheActor1 = actorSlot;
@@ -2004,7 +2007,8 @@ namespace FFXU.Runtime.Effects
             float[] weights,
             int segCount,
             Looks.ModelDetail.ClothRetargetMap.TriBind[] binds,
-            Vector4[] dst)
+            Vector4[] dst,
+            float[]? hold = null)
         {
             int bindCount = binds.Length;
             if (segCount <= 0)
@@ -2024,6 +2028,8 @@ namespace FFXU.Runtime.Effects
                 var qb = positions[ib];
                 var qc = positions[ic];
                 float w = b.U * weights[ia] + b.V * weights[ib] + b.W * weights[ic];
+                // lane B247: a pin of the surface itself (and, half, its neighbours) stays on its own skin
+                if (hold != null && k < hold.Length) w *= 1f - hold[k];
                 if (w < 0f) w = 0f;
                 else if (w > 1f) w = 1f;
                 float qx = b.U * qa.x + b.V * qb.x + b.W * qc.x;
@@ -2534,6 +2540,25 @@ namespace FFXU.Runtime.Effects
 
         private static Vector4 Texel(Vector3 p, float w) => Finite(p) && !float.IsNaN(w) && !float.IsInfinity(w) ? new Vector4(p.x, p.y, p.z, w) : Vector4.zero;
         private static bool Finite(Vector3 p) => !float.IsNaN(p.x + p.y + p.z) && !float.IsInfinity(p.x + p.y + p.z);
+
+        /// <summary>Lane B247: for the checks (<c>--pose-garments</c>), the atlas as it stands.</summary>
+        internal Vector4[] TexelsForCheck => _texels;
+        /// <summary>Lane B247: the renderer property that says how a surface is drawn (<see cref="SetBase"/>).</summary>
+        internal static int BaseProperty => BaseId;
+
+        /// <summary>
+        /// Lane B247: for the checks, what the built list has driving each of <paramref name="model"/>'s surfaces (the
+        /// driver and the base the renderer was given), as <c>[sub S piece x count Source base B]</c>.
+        /// </summary>
+        internal void DescribeSources(ClassicLibrary.Instance model, System.Text.StringBuilder sb)
+        {
+            foreach (var e in _entries)
+            {
+                if (e.Model != model) continue;
+                sb.Append(" [sub ").Append(e.Item.Submesh).Append(' ').Append(e.Item.Surface.Piece).Append("x").Append(e.Item.Surface.Count)
+                  .Append(' ').Append(e.Source).Append(" base ").Append(e.Base).Append(']');
+            }
+        }
         public void Dispose() { CompleteStep(); _clusterFilters.Clear(); _fallback.Clear(); _entries.Clear(); _keys.Clear(); ClothFallbackJob.Dispose(); if (_texture) Free(_texture); }
     }
 }
