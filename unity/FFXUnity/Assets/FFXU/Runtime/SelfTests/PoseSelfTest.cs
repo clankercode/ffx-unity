@@ -60,7 +60,9 @@ namespace FFXU.Runtime
         private uint _noControlUpdate;
         private double _noControlSince = -1, _waitingSince = -1, _battleReadySince = -1, _battleMessageSince = -1;
         private bool _finish, _summon;
-        private string? _shotDir, _battle, _party;
+        private string? _shotDir, _battle, _party, _garments;
+        private readonly List<GarmentAudit.Surface> _surfaces = new();
+        private readonly StringBuilder _gline = new();
         private uint _aeonSince;
         private float _wait;
         private readonly Queue<int> _then = new();
@@ -172,6 +174,8 @@ namespace FFXU.Runtime
                     if (int.TryParse(part, out int save) && save > 0) _then.Enqueue(save);
             foreach (var part in (GameSettings.Arg("pose-walk") ?? "").Split(','))
                 if (int.TryParse(part, out int map) && map > 0) _walks.Enqueue(map);
+            // lane B247: --pose-garments[=MODELS] logs what drives each shown character's cloth surfaces (else the models named)
+            _garments = GameSettings.Flag("pose-garments") ? "all" : GameSettings.Arg("pose-garments");
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -1116,6 +1120,7 @@ namespace FFXU.Runtime
                 {
                     _line.Append("; cloth: ");
                     cloth.Describe(a.Slot, instance, _line);
+                    if (WantsGarments(a.Model)) Garments(a, instance, cloth);
                 }
                 Debug.Log(_line.ToString());
                 if (_sizeCheck && shown && model && (a.Kind == 1 || a.Kind == 3)) CheckSize(world, a, s, tag);
@@ -1137,6 +1142,27 @@ namespace FFXU.Runtime
             string file = Path.Combine(Path.GetFullPath(_shotDir), $"{tag}-{++_shots:00}.png");
             ScreenCapture.CaptureScreenshot(file);
             Debug.Log($"ffx pose: picture {file} at update {s.Update}");
+        }
+
+        /// <summary>Lane B247 (<c>--pose-garments[=MODELS]</c>): whether a character's cloth is logged where it is drawn.</summary>
+        private bool WantsGarments(string name) =>
+            _garments != null && (_garments is "" or "all" || $",{_garments},".Contains($",{name},", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// Lane B247: one line with what drives each of the character's cloth surfaces, then one per surface with how it is
+        /// drawn (<see cref="GarmentAudit"/>): where the atlas moves it, how far its edges stretch, its seams open and its
+        /// pins leave their skin.
+        /// </summary>
+        private void Garments(Actor a, ClassicLibrary.Instance instance, ClothView cloth)
+        {
+            var view = GameHost.Instance?.View;
+            _gline.Clear();
+            _gline.Append($"ffx pose: garments {a.Model}#{a.Slot}: drivers:");
+            cloth.DescribeSources(instance, _gline);
+            Debug.Log(_gline.ToString());
+            _surfaces.Clear();
+            GarmentAudit.Measure(instance, instance.Cloth, cloth.TexelsForCheck, view != null && !view.Cut ? view.Alpha : 1f, _surfaces);
+            foreach (var f in _surfaces) Debug.Log($"ffx pose: garments {a.Model}#{a.Slot} " + GarmentAudit.Describe(f));
         }
 
         private static float RowLength(float[] m, int r) => 1000 * new Vector3(m[4 * r], m[4 * r + 1], m[4 * r + 2]).magnitude;
