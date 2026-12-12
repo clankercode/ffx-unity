@@ -535,12 +535,16 @@ namespace FFXU.Tests.EditMode
                         // the Remastered look: the garment mesh, and which cloth sheets are rebuilt as hair cards
                         LiveLook.ResetForTest(classic: false, pinned: false);
                         inst.SyncDetailMeshes(smooth);
+                        // The hair is prepared on a worker (lane B246): the look is on when the call says so.
+                        for (int ready = 0; !inst.SyncDetailMeshes(smooth) && ready < 20000; ready++) yield return null;
                         var hair = new HashSet<ClothView.Binding>(inst.Cloth.Where(b => b.HairSurface));
                         var after = Census(inst, id, path, hair, out _);
 
                         // the Classic look: the model as it came
                         LiveLook.ResetForTest(classic: true, pinned: false);
                         inst.SyncDetailMeshes(smooth);
+                        // The hair is prepared on a worker (lane B246): the look is on when the call says so.
+                        for (int ready = 0; !inst.SyncDetailMeshes(smooth) && ready < 20000; ready++) yield return null;
                         var before = Census(inst, id, path, hair, out _);
                         int came = 0;
                         foreach (var c in before) came += c.Beyond;
