@@ -19,24 +19,31 @@ namespace FFXU.Runtime.Looks.Hair
     internal readonly struct HairVariant : IEquatable<HairVariant>
     {
         internal readonly bool Drape, Smooth, Sheets;
+        /// <summary>
+        /// Lane B247: the garments hang from their pins (the Remastered look). Part of the key: a model whose
+        /// Remastered and Classic variants differ in nothing else still draws different weights.
+        /// </summary>
+        internal readonly bool Garments;
         internal readonly ClothRetargetMap? Retarget;
 
-        internal HairVariant(bool drape, bool smooth, ClothRetargetMap? retarget, bool sheets)
+        internal HairVariant(bool drape, bool smooth, ClothRetargetMap? retarget, bool sheets, bool garments)
         {
             Drape = drape;
             Smooth = smooth;
             Retarget = retarget;
             Sheets = sheets;
+            Garments = garments;
         }
 
         public bool Equals(HairVariant other) =>
-            Drape == other.Drape && Smooth == other.Smooth && Sheets == other.Sheets && ReferenceEquals(Retarget, other.Retarget);
+            Drape == other.Drape && Smooth == other.Smooth && Sheets == other.Sheets && Garments == other.Garments
+            && ReferenceEquals(Retarget, other.Retarget);
         public override bool Equals(object? obj) => obj is HairVariant other && Equals(other);
         public static bool operator ==(HairVariant a, HairVariant b) => a.Equals(b);
         public static bool operator !=(HairVariant a, HairVariant b) => !a.Equals(b);
-        public override int GetHashCode() => HashCode.Combine(Drape, Smooth, Sheets, Retarget?.GetHashCode() ?? 0);
+        public override int GetHashCode() => HashCode.Combine(Drape, Smooth, Sheets, Garments, Retarget?.GetHashCode() ?? 0);
         public override string ToString() =>
-            FormattableString.Invariant($"drape={Drape} smooth={Smooth} sheets={Sheets}{(Retarget != null ? " swapped" : "")}");
+            FormattableString.Invariant($"drape={Drape} smooth={Smooth} sheets={Sheets}{(Retarget != null ? " swapped" : "")}{(Garments ? " garments" : "")}");
     }
 
     /// <summary>
@@ -100,6 +107,43 @@ namespace FFXU.Runtime.Looks.Hair
             Cloth = cloth;
         }
 
+        /// <summary>
+        /// Lane B247: what the garment hang needs of a part in the Remastered look: the instance's cloth bindings to
+        /// its renderer, the UV channels they name and how deep the model's leg bones are.
+        /// </summary>
+        internal sealed class Garment
+        {
+            internal readonly Effects.ClothView.Binding[] Bindings;
+            /// <summary>The distinct UV channels of the bound surfaces, smallest first.</summary>
+            internal readonly int[] Channels;
+            internal readonly byte[] Depth;
+
+            internal Garment(Effects.ClothView.Binding[] bindings, byte[] depth)
+            {
+                Bindings = bindings;
+                Depth = depth;
+                var channels = new List<int>();
+                foreach (var binding in bindings)
+                    if (binding.Submesh >= 0 && !channels.Contains(binding.Surface.UV)) channels.Add(binding.Surface.UV);
+                channels.Sort();
+                Channels = channels.ToArray();
+            }
+        }
+
+        /// <summary>Per part (null: the part hangs as it came); the asset sets it when it captures the job's source.</summary>
+        internal Garment?[] Garments = Array.Empty<Garment?>();
+
+        /// <summary>Tells each part's arrays what else the first pass reads for the garment hang.</summary>
+        internal void Dress(HairPartData[] data)
+        {
+            for (int i = 0; i < data.Length && i < Garments.Length; i++)
+            {
+                if (Garments[i] == null) continue;
+                data[i].HangGarment = true;
+                data[i].GarmentUvs = Garments[i]!.Channels;
+            }
+        }
+
         /// <summary>What one part came to after the solve: the channels its mesh gets, and which of its submeshes are hair.</summary>
         internal sealed class PartPlan
         {
@@ -114,8 +158,11 @@ namespace FFXU.Runtime.Looks.Hair
             /// <summary>The mesh's name after the drape and the displacement, before the weights.</summary>
             internal string Name = "";
 
+            /// <summary>True when the garment hang (lane B247) re-bound the part: its clone carries the new weights.</summary>
+            internal bool Garment;
+
             /// <summary>True when the part needs a mesh of its own.</summary>
-            internal bool Changed => Strips > 0 || Uv2 != null || Weights != null;
+            internal bool Changed => Strips > 0 || Uv2 != null || Weights != null || Garment;
         }
 
         /// <summary>A part whose sheets were rebuilt.</summary>
@@ -149,12 +196,12 @@ namespace FFXU.Runtime.Looks.Hair
             for (int i = 0; i < data.Length; i++)
             {
                 if (cancelled()) throw new OperationCanceledException();
-                plan[i] = SolvePart(Parts[i], data[i]);
+                plan[i] = SolvePart(Parts[i], data[i], i < Garments.Length ? Garments[i] : null);
             }
             return plan;
         }
 
-        private PartPlan SolvePart(HairSource.Part p, HairPartData d)
+        private PartPlan SolvePart(HairSource.Part p, HairPartData d, Garment? garment)
         {
             var r = new PartPlan();
             if (Swaps(p) && p.ClothSubmeshes != null)
@@ -177,9 +224,24 @@ namespace FFXU.Runtime.Looks.Hair
                     HairPrepCost.Add(HairPrepCost.DispUvs, at);
                 }
             }
+            // Lane B247: in the Remastered look a garment drawn by its skin hangs from its pins, not from the legs. The
+            // synchronous path re-binds it after the drape and before the hair weights; so does this, on the arrays.
+            if (garment != null)
+            {
+                d.SwappedUv2 = r.Uv2;
+                long at = HairPrepCost.Mark();
+                var hung = Effects.GarmentSkin.Hang(d, garment.Bindings, garment.Depth);
+                if (hung != null)
+                {
+                    d.BoneWeights = hung;
+                    r.Garment = true;
+                }
+                HairPrepCost.Add(HairPrepCost.Garment, at);
+            }
             r.Name = d.Name;
             if (r.Strips > 0) r.Name += " (DrapedCloth)";
             else if (r.Uv2 != null) r.Name += " (SwappedCloth)";
+            if (r.Garment) r.Name += " (Garment)";
             if (!p.Skinned) return r;
             var mesh = new HairMeshData(d.Vertices, d.BoneWeights, d.Triangles, p.Kinds, p.ClothSubmeshes);
             var input = ReadWeights(mesh, d.Bindposes, d.Uvs[4], d.Uvs[5]);
