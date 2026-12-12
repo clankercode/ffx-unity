@@ -36,6 +36,11 @@ namespace FFXU.Runtime.Looks.ModelDetail
             public readonly ClothView.Surface HighSurface;
             public readonly ClothView.Surface LowSurface;
             public readonly TriBind[] Binds;
+            /// <summary>
+            /// Lane B247: per slot, how much the surface's own pin holds it (null: nothing). The low-poly cloth is sewn to
+            /// the body elsewhere than the high-detail one; without this the garment left its own pins.
+            /// </summary>
+            public float[]? Hold;
 
             public SurfaceTransfer(ClothView.Surface highSurface, ClothView.Surface lowSurface, TriBind[] binds)
             {
@@ -190,6 +195,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
             public readonly int[] Indices;       // triangle indices into Positions
             public readonly int DominantBone;    // SkeletonNode element id (-1 if none)
             public readonly float DominantWeight;
+            /// <summary>Per-vertex colour red (0..1; about 0.1 marks a pin): null when the file has none.</summary>
+            public float[]? PinRed;
             public readonly Vector3 BoundsMin, BoundsMax;
 
             public ClothPrim(
@@ -599,8 +606,15 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 claimedLow.Add(bestLowIdx);
 
                 var binds = BuildBarycentricBinds(hp, matchedLow);
-                map.Surfaces[(hp.Surface.Model, hp.Surface.Piece, hp.Surface.Count)] =
-                    new ClothRetargetMap.SurfaceTransfer(hp.Surface, matchedLow.Surface, binds);
+                var transfer = new ClothRetargetMap.SurfaceTransfer(hp.Surface, matchedLow.Surface, binds);
+                // lane B247: the garment keeps the pins it is sewn on with
+                if (hp.PinRed != null && binds.Length == hp.Surface.Count)
+                {
+                    var pin = new bool[hp.PinRed.Length];
+                    for (int i = 0; i < pin.Length; i++) pin[i] = hp.PinRed[i] <= 0.3f;
+                    transfer.Hold = Effects.GarmentSkin.PinHold(hp.Indices, hp.ClothSlots, pin, hp.Surface.Count);
+                }
+                map.Surfaces[(hp.Surface.Model, hp.Surface.Piece, hp.Surface.Count)] = transfer;
             }
 
             // 2. Unclaimed low single-bone cloth segments -> displacement transfer onto overlapping high submeshes
@@ -1020,7 +1034,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
                     int idxAcc = GltfExtras.Integer(prim["indices"], -1);
                     var indices = idxAcc >= 0 ? ReadIndices(root, bin, idxAcc) : SequentialIndices(positions.Length);
                     ReadDominantBone(root, bin, attrs, joints, nodeToElem, out int domBone, out float domWeight);
-                    result.Add(new ClothPrim(meshIdx, pi, surf, positions, slots, indices, domBone, domWeight));
+                    var clothPrim = new ClothPrim(meshIdx, pi, surf, positions, slots, indices, domBone, domWeight);
+                    clothPrim.PinRed = ReadColourRed(root, bin, GltfExtras.Integer(attrs["COLOR_0"], -1), positions.Length);
+                    result.Add(clothPrim);
                 }
             }
             return result;

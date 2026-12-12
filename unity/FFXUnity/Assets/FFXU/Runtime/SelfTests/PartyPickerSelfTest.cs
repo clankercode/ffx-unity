@@ -19,7 +19,8 @@ namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
     /// The party picker's self-check (lane B150):
-    /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N]</c>.
+    /// <c>--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N] [--picker-garments[=MODELS]]</c>
+    /// (<c>--picker-garments</c>, lane B247: logs each staged model's cloth as the picker draws it).
     /// <para>
     /// From field control it opens the Triangle menu and, for every option that asks for a member (Abilities,
     /// Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's
@@ -46,6 +47,8 @@ namespace FFXU.Runtime.SelfTests
         private int _waitSerial, _shot;
         private readonly SelfTestProgress _stall = new("Party picker");
         private readonly List<string> _passed = new();
+        private string? _garmentModels;
+        private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -61,6 +64,8 @@ namespace FFXU.Runtime.SelfTests
             _partyHex = GameSettings.Arg("party");
             _costSeconds = Math.Min(30, Math.Max(0, GameSettings.Int("picker-cost", 0)));
             _cycles = Math.Clamp(GameSettings.Int("picker-cycles", 20), 0, 100);
+            // lane B247: --picker-garments[=MODELS] logs each staged model's cloth as the picker draws it
+            _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
         }
 
         private IEnumerator Start()
@@ -332,7 +337,24 @@ namespace FFXU.Runtime.SelfTests
             if (picker.Stage.Poses == p0) { Finish(false, $"{name}: members not posed while open"); yield break; }
             Debug.Log($"ffx selftest picker: {name}: {m.Rows.Count} cards, selectable {st.Selectable}, cursor {st.Cursor}, "
                 + $"gearReady {picker.Stage.ReadyGearCount}, models [{string.Join(" ", ModelsOf(m))}]");
+            if (_garmentModels != null) Garments(picker.Stage, name);
             _passed.Add($"{name} cards");
+        }
+
+        /// <summary>
+        /// Lane B247 (<c>--picker-garments[=MODELS]</c>): each staged model's cloth surfaces as the picker draws them. The
+        /// picker gives them no cloth driver, so each is drawn by its own skin (<see cref="GarmentAudit"/>).
+        /// </summary>
+        private void Garments(PartyPickerStage stage, string page)
+        {
+            stage.Staged((model, instance) =>
+            {
+                if (instance.Cloth.Count == 0) return;
+                if (_garmentModels is not ("" or "all") && !$",{_garmentModels},".Contains($",{model},", StringComparison.OrdinalIgnoreCase)) return;
+                _surfaces.Clear();
+                Effects.GarmentAudit.Measure(instance, instance.Cloth, null, 1f, _surfaces);
+                foreach (var f in _surfaces) Debug.Log($"ffx selftest picker: garments {page} {model}: " + Effects.GarmentAudit.Describe(f));
+            });
         }
 
         private static IEnumerable<string> ModelsOf(PartyPickerModel m)
