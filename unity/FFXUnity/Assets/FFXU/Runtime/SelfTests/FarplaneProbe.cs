@@ -38,7 +38,7 @@ namespace FFXU.Runtime
             public readonly uint Hi;
             public GroupKey(string id, uint hi) { Id = id; Hi = hi; }
         }
-        private sealed class Group { public int Head, Trail; public readonly List<Vector3> Heads = new(); }
+        private sealed class Group { public int Head, Trail; public float Width, MinWidth = float.MaxValue; public readonly List<Vector3> Heads = new(); }
 
         private string _dir = "";
         private float _trace = 12f;
@@ -243,7 +243,7 @@ namespace FFXU.Runtime
                 + (cam0 != null ? V(cam0.transform.position) + " / " + F(cam0.transform.eulerAngles.x) + "," + F(cam0.transform.eulerAngles.y) + "," + F(cam0.transform.eulerAngles.z) : "none"));
 
             _rows.Append("upd\tframe\tslot\thi32\tfly\tcard\tspeed\twidth\talpha\tmiss\thue\tnear\tdist\tdcam\tsx\tsy\tpxw\n");
-            _groups.Append("upd\tprogram\thi32\thead\ttrail\tspread\tcentre\n");
+            _groups.Append("upd\tprogram\thi32\thead\ttrail\tspread\twidth\tminwidth\tscattered\tcentre\n");
             uint lastUpdate = uint.MaxValue;
             double flushAt = 0;
             for (double t0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - t0 < _trace;)
@@ -450,14 +450,21 @@ namespace FFXU.Runtime
                 {
                     int b = d.IndexFirst + q * 6;
                     if (b + 6 > frame.Indices.Length) break;
-                    Vector3 c = Vector3.zero;
+                    // the draw's indices are local to its vertices (d.First), as the tracker reads them
+                    Vector3 c = Vector3.zero, lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
                     int n = 0;
                     for (int k = 0; k < 6; k++)
                     {
-                        int v = frame.Indices[b + k];
-                        if ((uint)v < frame.Positions.Length && v != 0) { c += frame.Positions[v]; n++; }
+                        int v = d.First + frame.Indices[b + k];
+                        if ((uint)v >= (uint)frame.Positions.Length || !EffectDrawView.ValidPoint(frame.Positions[v])) continue;
+                        var p = frame.Positions[v];
+                        c += p; n++; lo = Vector3.Min(lo, p); hi = Vector3.Max(hi, p);
                     }
-                    if (n > 0) g.Heads.Add(c / n);
+                    if (n == 0) continue;
+                    g.Heads.Add(c / n);
+                    float w = (hi - lo).magnitude * 0.70710678f;
+                    g.Width = Mathf.Max(g.Width, w);
+                    g.MinWidth = Mathf.Min(g.MinWidth, w);
                 }
             }
             foreach (var kv in _acc)
@@ -471,8 +478,13 @@ namespace FFXU.Runtime
                     for (int b = a + 1; b < g.Heads.Count; b++) spread = Mathf.Max(spread, Vector3.Distance(g.Heads[a], g.Heads[b]));
                 }
                 if (g.Heads.Count > 0) mid /= g.Heads.Count;
+                Vector3 bl = Vector3.positiveInfinity, bh = Vector3.negativeInfinity;
+                foreach (var h in g.Heads) { bl = Vector3.Min(bl, h); bh = Vector3.Max(bh, h); }
+                bool scattered = g.Heads.Count > 1 && PyreflyCardTracker.ScatteredHeads(bh - bl, g.MinWidth);
                 _groups.Append(s.Update).Append('\t').Append(kv.Key.Id).Append('\t').Append(kv.Key.Hi.ToString("X8")).Append('\t')
-                    .Append(g.Head).Append('\t').Append(g.Trail).Append('\t').Append(F(spread)).Append('\t').Append(V(mid)).Append('\n');
+                    .Append(g.Head).Append('\t').Append(g.Trail).Append('\t').Append(F(spread)).Append('\t').Append(F(g.Width))
+                    .Append('\t').Append(F(g.Heads.Count > 0 ? g.MinWidth : 0)).Append('\t').Append(scattered ? 1 : 0)
+                    .Append('\t').Append(V(mid)).Append('\n');
             }
         }
 

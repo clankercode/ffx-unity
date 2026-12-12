@@ -25,6 +25,17 @@ namespace FFXU.Runtime.Looks.Fire
         private const float BaseHi32WarpGate = 5.0f;
         private const float MaxHi32WarpGate = 15.0f;
         private const int RetireMissingUpdates = 2;
+        /// <summary>
+        /// Lane B249: a keyed group whose head quads' centres spread further than this many of its smallest head quad's
+        /// widths is not one fly. ikai06's fp10 key 00D1E068 draws six or seven glints over Chappu's body (and one big
+        /// glow, 8.9 units wide) under one key with no trail: averaged into one fly, its centre jumped 0.3-1.2 units per
+        /// update where a real fly moves about 0.1 ("a pyrefly freaking out inside him"). Such a group is left to the
+        /// game's own cards. One fly's head quads share a centre.
+        /// </summary>
+        internal const float MaxHeadSpreadInWidths = 2f;
+        /// <summary>Lane B249: the smallest width <see cref="MaxHeadSpreadInWidths"/> counts in (world units), so tiny
+        /// sparkle quads never make a fly's own heads look scattered.</summary>
+        internal const float MinScatterWidth = 0.75f;
 
         internal enum DrawKind
         {
@@ -110,8 +121,10 @@ namespace FFXU.Runtime.Looks.Fire
             public int ProgIdx;
             public uint Hi32;
             public Vector3 HeadSum;
+            public Vector3 HeadMin, HeadMax;
             public int HeadQuadCount;
             public float HeadWidthMax;
+            public float HeadWidthMin;
             public float HeadAlphaSum;
             public bool HasHeroFlare;
             public bool HasTrailRgb;
@@ -284,6 +297,12 @@ namespace FFXU.Runtime.Looks.Fire
                             if (!TryExtractQuad(frame, in d, d.IndexFirst + q * 6, requireAlpha: true, out var center, out float width, out var col))
                                 continue;
                             g.HeadSum += center;
+                            if (g.HeadQuadCount == 0) { g.HeadMin = center; g.HeadMax = center; g.HeadWidthMin = width; }
+                            else
+                            {
+                                g.HeadMin = Vector3.Min(g.HeadMin, center); g.HeadMax = Vector3.Max(g.HeadMax, center);
+                                if (width < g.HeadWidthMin) g.HeadWidthMin = width;
+                            }
                             g.HeadQuadCount++;
                             if (width > g.HeadWidthMax) g.HeadWidthMax = width;
                             g.HeadAlphaSum += Mathf.Clamp01(col.a);
@@ -380,6 +399,12 @@ namespace FFXU.Runtime.Looks.Fire
             for (int gIdx = 0; gIdx < groupCount && _observedCount < _maxObserved; gIdx++)
             {
                 ref readonly var g = ref _groups[gIdx];
+                // lane B249: scattered heads under one key are many glints, not a fly: the game draws them
+                if (g.HeadQuadCount > 1 && ScatteredHeads(g.HeadMax - g.HeadMin, g.HeadWidthMin))
+                {
+                    ScatteredGroups++;
+                    continue;
+                }
                 if (g.HeadQuadCount > 0 || (g.HasFallbackHead && g.TrailQuadCount > 0)) _groupObs[gIdx] = _observedCount;
                 if (g.HeadQuadCount > 0)
                 {
@@ -799,6 +824,14 @@ namespace FFXU.Runtime.Looks.Fire
             if (s <= 0.25f) return baseHue;
             return Mathf.Repeat(Mathf.Lerp(baseHue, h, 0.25f), 1f);
         }
+
+        /// <summary>Lane B249: keyed groups refused as scattered glints (<see cref="MaxHeadSpreadInWidths"/>) since start.</summary>
+        internal int ScatteredGroups { get; private set; }
+
+        /// <summary>Lane B249: whether head quads whose centres span <paramref name="extent"/> (their bounding box), the
+        /// smallest <paramref name="minWidth"/> wide, are too far apart to be one fly.</summary>
+        internal static bool ScatteredHeads(Vector3 extent, float minWidth)
+            => extent.magnitude > MaxHeadSpreadInWidths * Mathf.Max(minWidth, MinScatterWidth);
 
         private static float DefaultHeadWidth(int progIdx) => progIdx == 1 ? 2.6f : progIdx == 2 ? 1.0f : 1.5f;
 

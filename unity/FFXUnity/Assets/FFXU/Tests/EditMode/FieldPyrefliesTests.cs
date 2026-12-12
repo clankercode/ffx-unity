@@ -500,4 +500,34 @@ public sealed class FieldPyrefliesTests
         for (int i = 0; i < 2; i++)
             Assert.That((snap[i].CardPos - snap[i].CardPrevPos).magnitude, Is.GreaterThan(0.3f), "Pass 2 preserved PrevPos continuity");
     }
+    [Test]
+    public void AKeyWhoseHeadsAreScatteredGlintsIsLeftToTheGame()
+    {
+        // lane B249 (ikai06, the owner's 2328 report): fp10 key 00D1E068 draws one big glow and six small glints over
+        // Chappu's body under one key with no trail. Averaged into one fly its centre jumped about; the game's own
+        // glints are drawn instead. A real fly's heads (core and glow share a centre) stay one tracked fly.
+        const string Core = "../../../FFX_Data/GameData/PS3Data/map/ikai/ikai06/fp/tex/D3D11/14944_19_0_0_128_64.dds.phyre";
+        var frame = new EffectDrawView.Frame();
+        var ids = new List<string>();
+        const ulong Glints = (0xD1E068uL << 32) | 1u, Fly = (0xD1E070uL << 32) | 1u;
+        var body = new Vector3(-104f, 16f, 46f);
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Glints, Core, body, 4.5f, new Color(0.5f, 0.45f, 0.3f, 0.3f));
+        for (int q = 0; q < 6; q++)
+            IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Glints, Core, body + new Vector3((q % 3 - 1) * 1.5f, (q / 3) * 2.5f - 1.5f, 0f), 0.4f,
+                new Color(0.6f, 0.55f, 0.4f, 0.6f), appendToLastDraw: true);
+        var fly = new Vector3(-90f, 18f, 40f);
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly, 0.8f, new Color(0.5f, 0.45f, 0.3f, 0.7f));
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly + new Vector3(0.1f, 0.05f, 0f), 0.4f, new Color(0.6f, 0.55f, 0.4f, 0.6f), appendToLastDraw: true);
+        IntroFireTests.AddSyntheticPyreflyQuad(frame, ids, "ikai06-fp10", Fly, Core, fly + new Vector3(-0.1f, 0f, 0.05f), 2.5f, new Color(0.4f, 0.4f, 0.3f, 0.2f), appendToLastDraw: true);
+        var tracker = new PyreflyCardTracker(capacity: 8, maxObserved: 8, evictWhenFull: false,
+            id => id == "ikai06-fp10" ? 0 : -1, (_, _) => PyreflyCardTracker.DrawKind.Head, 0x249u, allowUnkeyed: false);
+        tracker.Ingest(frame, i => ids[i], 10u, cut: false);
+        Assert.That(tracker.ObservedCount, Is.EqualTo(1), "the scattered glints are not a card; the real fly is");
+        Assert.That(tracker.ScatteredGroups, Is.EqualTo(1));
+        Assert.That(tracker.DrawTracked(0), Is.False, "the glints' draw stays the game's");
+        Assert.That(tracker.DrawTracked(1), Is.True, "the real fly's draw is hidden behind its tracked fly");
+        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(1.2f, 0f, 0f), 0.6f), Is.False, "within two widths: one fly");
+        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(3.2f, 0f, 0f), 0.6f), Is.True, "past two of the 0.75 floor");
+        Assert.That(PyreflyCardTracker.ScatteredHeads(new Vector3(1.4f, 0f, 0f), 0.1f), Is.False, "tiny sparkles count at the floor's width");
+    }
 }
