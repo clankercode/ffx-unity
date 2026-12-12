@@ -250,6 +250,7 @@ namespace FFXU.Runtime.Effects
                 item.Base = int.MinValue;
                 item.Mode = 0;
                 item.Handoff = 0;
+                ClothFallbackJob.Release(item.Fallback); // lane B243: its state in the job's memory goes with it
                 item.Fallback = null; // lane B194: a re-rented instance starts its C# cloth afresh
                 item.GameAt = int.MinValue; item.GameUpdate = 0; item.Blended = false; // lane B242: not the game's texels of any update
                 item.InvalidateCache();
@@ -908,6 +909,7 @@ namespace FFXU.Runtime.Effects
                 foreach (var f in _frames) f.Valid = false;
                 _clusterFilters.Clear();
                 ClothFallback.Prune();
+                ClothFallbackJob.ReleaseAll();   // lane B243: every surface begins again in the room: none keeps its memory
                 _roomGeneration++;
                 _level = world.MapLevel;
             }
@@ -1374,6 +1376,7 @@ namespace FFXU.Runtime.Effects
                     Array.Clear(_texels, 2 * entry.At, 2 * st.Topo.Count);
                     st.Running = false;
                     st.OffScreen = true;
+                    ClothFallbackJob.Release(st);   // lane B243: off screen, its memory is given back; in view again, it starts
                     skipped++;
                     continue;
                 }
@@ -1389,9 +1392,11 @@ namespace FFXU.Runtime.Effects
                     // the skin is unusable this frame: the surface draws skinned (weight 0)
                     Array.Clear(_texels, 2 * entry.At, 2 * st.Topo.Count);
                     st.Running = false;
+                    ClothFallbackJob.Release(st);   // lane B243: with no skin to draw from, its memory is given back
                     continue;
                 }
-                bool start = cut || st.LastFrame < frame - 1 || !st.Running || !st.HasSkinPrev;
+                // lane B243: a surface without memory (its first step, one since it stopped) starts
+                bool start = cut || st.LastFrame < frame - 1 || !st.Running || !st.HasSkinPrev || st.Mem == null;
                 var kind = ClothFallback.StepKindOf(st, start, FarNow(entry.Slot), dt);
                 batch.Add(st);
                 // a half-rate step covers the time since the last one (ClothFallback.StepTime)
@@ -1403,45 +1408,16 @@ namespace FFXU.Runtime.Effects
                 _batchAt.Add(k);
                 if (kind != ClothFallback.StepKind.Full && kind != ClothFallback.StepKind.EnterFar) far++;
             }
-            // lane B241: one read of each renderer's bones for all of them (ClothFallback.PoseShared), then the surfaces
-            // left without a usable skin this frame draw skinned and leave the batch
-            ClothFallback.PoseShared(batch);
-            int kept = 0;
-            for (int b = 0; b < batch.Count; b++)
-            {
-                var st = batch[b];
-                if (ClothFallback.HasScale(st))
-                {
-                    if (kept != b)
-                    {
-                        batch[kept] = st;
-                        ClothFallbackJob.BatchDt[kept] = ClothFallbackJob.BatchDt[b];
-                        ClothFallbackJob.BatchStart[kept] = ClothFallbackJob.BatchStart[b];
-                        ClothFallbackJob.BatchFresh[kept] = ClothFallbackJob.BatchFresh[b];
-                        ClothFallbackJob.BatchFar[kept] = ClothFallbackJob.BatchFar[b];
-                        ClothFallbackJob.BatchLag[kept] = ClothFallbackJob.BatchLag[b];
-                        _batchAt[kept] = _batchAt[b];
-                    }
-                    kept++;
-                    continue;
-                }
-                var entry = _fallback[_batchAt[b]];
-                Array.Clear(_texels, 2 * entry.At, 2 * st.Topo!.Count);
-                st.Running = false;
-            }
-            int dropped = batch.Count - kept;
-            if (dropped > 0)
-            {
-                batch.RemoveRange(kept, dropped); ClothFallbackJob.BatchDt.RemoveRange(kept, dropped);
-                ClothFallbackJob.BatchStart.RemoveRange(kept, dropped); ClothFallbackJob.BatchFresh.RemoveRange(kept, dropped);
-                ClothFallbackJob.BatchFar.RemoveRange(kept, dropped); ClothFallbackJob.BatchLag.RemoveRange(kept, dropped);
-                _batchAt.RemoveRange(kept, dropped);
-            }
+            // lane B243: no pose on the main thread. The job's pack reads each renderer's bones once for all of its
+            // surfaces and copies its skin matrices into the job's memory once (ClothFallbackJob.Pack); the job skins
+            // every slot, takes the scale and places the body's capsules. A surface with no usable skin is reported
+            // (SkinBad) and draws skinned (CompleteStep)
             FallbackPoseMs = MsSince(posed);
             long job = System.Diagnostics.Stopwatch.GetTimestamp();
             // lane B241: pack the surfaces and start the job; its results are collected by CompleteStep
             ClothFallbackJob.HalfRate = true;
             int count = ClothFallbackJob.Pack(_update, _roomGeneration);
+            FallbackPoseMs += ClothFallbackJob.PoseMs;
             FallbackOffScreen = skipped;
             if (count == 0)
             {
@@ -1493,7 +1469,8 @@ namespace FFXU.Runtime.Effects
                 Upload(_uploadNext, _uploadPrev);
                 return;
             }
-            // the main thread's part of the job: starting it, waiting for what is left of it, copying the state back
+            // the main thread's part of the job: starting it, waiting for what is left of it, keeping the results (lane
+            // B243: no state is copied back; each surface's stays in the job's memory)
             FallbackJobMs = _scheduleMs + ClothFallbackJob.WaitMs + ClothFallbackJob.BackMs;
             FallbackPackMs = ClothFallbackJob.PackMs; FallbackStepMs = ClothFallbackJob.StepMs;
             FallbackWaitMs = ClothFallbackJob.WaitMs; FallbackBackMs = ClothFallbackJob.BackMs;
@@ -1512,6 +1489,7 @@ namespace FFXU.Runtime.Effects
                     Array.Clear(_texels, 2 * at, 2 * n);
                     st.Running = false;
                     st.Far = false;
+                    ClothFallbackJob.Release(st);   // lane B243: it starts again with a usable skin; its memory is given back
                     continue;
                 }
                 // the game time this frame's pins moved in: this frame's, or for a far step since the last one ended (for a
@@ -1524,6 +1502,7 @@ namespace FFXU.Runtime.Effects
                     // step's, and its places count in the accuracy like a step's: half the frames of a far character
                     ClothFallback.StepRan(st, kind, dt, false);
                     st.LastFrame = frame;
+                    st.Scale = r.Scale;   // lane B243: the job took it (the off-screen rule's scale of the surface)
                     ClothFallbackJob.CopyTexels(b, _texels, at);
                     Deviate(entry, item, at, st, true);
                     held++;
@@ -1596,6 +1575,7 @@ namespace FFXU.Runtime.Effects
             void Deviate(FallbackSlot entry, Binding item, int at, ClothFallback.State st, bool held)
             {
                 if (entry.Ci < 0 || entry.Cur == null || DeviationAfter.Count >= 400000) return;
+                ClothFallbackJob.ReadState(st);   // lane B243: the places and the skin are the job's; here is a copy
                 var t = st.Topo!;
                 float inv = 1f / Mathf.Max(st.Scale, 1e-6f);
                 double sa = 0, sb = 0; int sn = 0;
