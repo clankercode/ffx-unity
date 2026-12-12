@@ -752,6 +752,11 @@ and in six times. Now each such hold pauses the sound only once it has lasted 0.
 old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
 pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
 (`startPauses`, `startUnderruns` on each battle line), and fails on any.
+`--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
+end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
+texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
+with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
+saved). All in `DIR/census.csv`; costly, for diagnosis only.
 
 ## Master and Background volume
 
