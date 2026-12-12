@@ -693,8 +693,8 @@ namespace FFXU.Runtime
                     }
                 }
                 if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs!);
-                if (allReady && PartyHairSettings.Enabled && !GameSettings.Flag("hair-old-surface") && instance.HairInfo is { } head && HairSurface.Supports(head.Profile)
-                    && instance.HairRenderer != null)
+                if (allReady && PartyHairSettings.Enabled && instance.HairInfo is { } head && HairSurface.Supports(head.Profile)
+                    && instance.HairRenderer != null && !(BuildFlavor.IsDev && GameSettings.Flag("hair-old-surface")))
                     ApplyHairSurfaces(instance, head, instance.HairRenderer, wantSmooth);
                 instance.AppliedSmooth = wantSmooth && allReady;
                 return allReady;

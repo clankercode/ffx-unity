@@ -78,6 +78,7 @@ namespace FFXU.Runtime.Looks.Hair
             Vector3 origin = info.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero);
             float radius = info.Profile.HeadColliderRadius;
             var byPoint = new Dictionary<Vector3Int, Knot>();
+            var attachments = new HashSet<Vector3>();
             var maps = new Knot?[parts.Length][];
             for (int k = 0; k < parts.Length; k++)
             {
@@ -105,20 +106,33 @@ namespace FFXU.Runtime.Looks.Hair
                             knot.HasGuide = true;
                             knot.Fixed |= knot.Guide.sqrMagnitude < 1e-10f;
                         }
-                        else if (native) knot.Fixed |= src.Colors[i].r <= 76;
-                        else knot.Fixed |= src.Uvs[2] == null || src.Uvs[2]![i].y <= .001f;
+                        else if (native ? src.Colors[i].r <= 76 : src.Uvs[2] == null || src.Uvs[2]![i].y <= .001f)
+                        {
+                            knot.Fixed = true;
+                            attachments.Add(knot.Point);
+                        }
                     }
                 }
             }
+            // The old card field knows nothing about fixed rows on other sheets. A full-strength
+            // sample alongside one of these pins makes a hinge across the grain. Clamp the bend
+            // quadratically in physical space, including overlapping cards not connected by an edge.
+            var pins = new List<Vector3>(attachments);
+            // Leave the tips of short fringes free; ease to zero slope at both ends.
+            float span = .65f * radius;
+            float spanSq = span * span;
             foreach (var knot in byPoint.Values)
             {
-                if (knot.Fixed) knot.Guide = Vector4.zero;
-                else if (!knot.HasGuide)
+                if (knot.Fixed) { knot.Guide = Vector4.zero; continue; }
+                if (!knot.HasGuide)
                 {
                     var rel = (knot.Point - info.HeadCenterBind) / radius;
                     float reach = Mathf.Clamp01(Mathf.Max(rel.y * .45f, (rel.magnitude - 1.12f) * .68f));
                     knot.Guide = PartyHairMeshPrep.ComputeStrandVertexWeights(knot.Point, origin, reach * reach, false, info.Profile);
                 }
+                float nearestSq = spanSq;
+                foreach (var pin in pins) nearestSq = Mathf.Min(nearestSq, (pin - knot.Point).sqrMagnitude);
+                knot.Guide *= Mathf.SmoothStep(0f, 1f, Mathf.Sqrt(nearestSq / spanSq));
             }
             var result = new LoopSubdivider.SubdividedMeshData[parts.Length];
             for (int k = 0; k < parts.Length; k++) result[k] = Refine(parts[k], maps[k]);

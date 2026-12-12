@@ -686,6 +686,57 @@ namespace FFXU.Runtime.Looks.Hair
             Debug.Log($"ffx hair-roots: clip saved {saved} frames (60 fps) of {targetModel} to {fullDir}");
         }
 
+        // Probe acquired sheets separately: not all pins are rigid to the head (e.g. neck skin).
+        // Measure the added motion relative to their own skin, and check for competing atlas writes.
+        internal sealed class SheetProbe
+        {
+            private readonly MaterialPropertyBlock _props = new();
+            private readonly List<(SkinnedMeshRenderer Skin, Mesh Mesh, int Slot, Vector4[] Pins)> _sheets = new();
+            private int _pins, _frames, _inactive, _atlas;
+            private float _maxOffset, _maxWeight;
+
+            internal SheetProbe(ClassicLibrary.Instance model)
+            {
+                foreach (var item in model.Cloth)
+                {
+                    if (!item.HairSurface || item.Renderer is not SkinnedMeshRenderer skin) continue;
+                    var mesh = skin.sharedMesh;
+                    var colors = mesh.colors32;
+                    var mask = mesh.uv3;
+                    var u = mesh.uv5;
+                    var v = mesh.uv6;
+                    var pins = new List<Vector4>();
+                    foreach (int i in new HashSet<int>(mesh.GetTriangles(item.Submesh)))
+                    {
+                        if (item.DisplacementGroup == null ? colors[i].r > 76 : mask[i].y > .001f) continue;
+                        var guide = new Vector4(u[i].x, u[i].y, v[i].x, v[i].y);
+                        _maxWeight = Mathf.Max(_maxWeight, guide.magnitude);
+                        pins.Add(guide);
+                    }
+                    _pins += pins.Count;
+                    _sheets.Add((skin, mesh, item.Submesh, pins.ToArray()));
+                }
+            }
+
+            internal void Sample()
+            {
+                _frames++;
+                foreach (var (skin, mesh, slot, pins) in _sheets)
+                {
+                    if (skin == null || skin.sharedMesh != mesh) { _inactive++; continue; }
+                    skin.GetPropertyBlock(_props, slot);
+                    if (_props.GetVector("_ClothBase").y > .5f) _atlas++;
+                    if (_props.GetFloat(HairActiveId) <= .5f) { _inactive++; continue; }
+                    Vector3 a = _props.GetVector(HairDisp0Id), b = _props.GetVector(HairDisp1Id);
+                    Vector3 c = _props.GetVector(HairDisp2Id), d = _props.GetVector(HairDisp3Id);
+                    foreach (var w in pins)
+                        _maxOffset = Mathf.Max(_maxOffset, (a*w.x + b*w.y + c*w.z + d*w.w).magnitude);
+                }
+            }
+
+            internal void Report(string name) => Debug.Log($"ffx hair sheets: {name} frames={_frames} sheets={_sheets.Count} pins={_pins} maxWeight={_maxWeight:F6} maxAdded={_maxOffset:F6} inactive={_inactive} atlas={_atlas}");
+        }
+
         private void SampleFrame(GameHost host, StateView3D world, Dictionary<ushort, ActorAccum> accums)
         {
             var actors = host.View.Actors();

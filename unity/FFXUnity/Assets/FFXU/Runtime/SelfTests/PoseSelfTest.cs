@@ -732,6 +732,8 @@ namespace FFXU.Runtime
                         var eye = at + direction * (matrix.MultiplyVector(Vector3.right).magnitude * info.Profile.HeadColliderRadius * _closeDistance * .1f);
                         cam.transform.SetPositionAndRotation(eye, Quaternion.LookRotation(at - eye, up));
                     }
+                    if (model.HairDraws != null && _clipFrames > 0)
+                        _sheetProbe = new Looks.Hair.PartyHairRootsSelfTest.SheetProbe(model);
                     StateView3D.AfterActors += TrackHead;
                     if (walk != null) StateView3D.BeforeActors += Place;
                     _stopTracking = () =>
@@ -829,6 +831,7 @@ namespace FFXU.Runtime
         private Action? _stopTracking;
         private float _headAngle;
         private int _strideFrame = -1;
+        private Looks.Hair.PartyHairRootsSelfTest.SheetProbe? _sheetProbe;
 
         private IEnumerator CloseUpShots(StateView3D world, Vector3 head, Vector3 facing, float distance, string name, uint update)
         {
@@ -868,6 +871,7 @@ namespace FFXU.Runtime
                     world.CloseUp = (eye, head);
                     if (k == 0 || k == frames - 1) LogShot($"{name} clip frame {k}", eye, head, facing, turn, lift);
                     yield return new WaitForEndOfFrame();
+                    _sheetProbe?.Sample();
                     // read back on the GPU and encode off the main thread, so keeping a frame does not stall the next
                     var rt = RenderTexture.GetTemporary(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
                     ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
@@ -895,6 +899,8 @@ namespace FFXU.Runtime
                 }
                 for (int wait = 0; wait < 600 && System.Threading.Volatile.Read(ref _clipPending) > 0; wait++) yield return null;
                 csv.WriteLine($"# rows from the top: {!SystemInfo.graphicsUVStartsAtTop}");
+                _sheetProbe?.Report(name);
+                _sheetProbe = null;
                 Debug.Log($"ffx pose: clip {dir}, {frames} frame(s) at update {update}");
             }
             _stopTracking?.Invoke();
