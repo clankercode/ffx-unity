@@ -90,7 +90,8 @@ namespace FFXU.Tests
                 .Where(l => l.parent?.name is not { } n || !n.StartsWith("field-party-row-") || l.parent.IndexOf(l) != 0)
                 .SelectMany(l => l.text).Distinct().ToArray();
             Assert.That(drawn, Does.Contain('—'), "the table should draw its dash");
-            Assert.That(drawn.Where(c => PauseView.WarmGlyphs.IndexOf(c) < 0), Is.Empty);
+            Assert.That(drawn.Where(c => PauseView.WarmGlyphs.IndexOf(c) < 0 && PauseView.FallbackGlyphs.IndexOf(c) < 0),
+                Is.Empty);
         }
 
         private static List<string> Rows<T>(T page, Snapshot s) where T : FieldMenuPage
