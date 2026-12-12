@@ -144,6 +144,8 @@ namespace FFXU.Runtime
                         && ctrl.StartWalkToWorldPoint(open2, tri2);
                 }
                 if (dist < 1.5f) { end = "arrived"; break; }
+                // the walk mesh's nearest open point can sit short of the owner's spot: close enough when the walk ended there
+                if (dist < 3f && ctrl != null && !ctrl.IsWalking && now - began > 5) { end = "near"; break; }
                 if (now >= _walkLogAt)
                 {
                     _walkLogAt = now + 10;
@@ -288,6 +290,16 @@ namespace FFXU.Runtime
                 yield return Shot(Path.Combine(_dir, look + "-xray.png"));
                 foreach (var (m, z) in xray) if (m != null) m.SetFloat("_ZTest", z);
                 for (int i = 0; i < 2; i++) yield return null;
+                // the 2D layers' depth writes off instead: is it a painted layer's depth that hides a faded actor?
+                if (view != null && view.MapLayersForChecks.HasLayers)
+                {
+                    var writes = new List<(Material M, float Z)>();
+                    foreach (var m in view.MapLayersForChecks.LayerMaterials()) { writes.Add((m, m.GetFloat("_ZWrite"))); m.SetFloat("_ZWrite", 0f); }
+                    for (int i = 0; i < 4; i++) yield return null;
+                    yield return Shot(Path.Combine(_dir, look + "-layers-nodepth.png"));
+                    foreach (var (m, z) in writes) if (m != null) m.SetFloat("_ZWrite", z);
+                    for (int i = 0; i < 2; i++) yield return null;
+                }
             }
             bool on = !Looks.LiveLook.Classic && EffectReplacements.Master && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
             if (on)
@@ -467,6 +479,7 @@ namespace FFXU.Runtime
                     .Append(" alpha ").Append(a.Alpha.ToString("F3")).Append(" drawn ").Append(GameStateView.Drawn(a)).Append('\n');
             }
             if (cam != null) DumpRenderers(sb, cam, s);
+            if (StateView3D.Instance is { } v3 && v3.MapLayersForChecks.HasLayers) sb.Append(v3.MapLayersForChecks.DescribeLayers());
             File.WriteAllText(path, sb.ToString());
         }
 
