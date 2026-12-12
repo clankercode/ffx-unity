@@ -1133,6 +1133,41 @@ public sealed class FireScreenTests
     }
 
     [Test]
+    public void ASheetThatWasNotDrawnStartsUprightAgain()
+    {
+        // B253 review: the trail is per weapon and per drawn run. A sheet that missed a frame (its weapon hidden, the
+        // Plumes style, the blade kind off) must not measure a "swing" from where it was before the gap.
+        var (w, sword, tracker) = BurningSword();
+        using var _ = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        const float dt = 1f / 60f;
+        bool visible = true;
+        Func<ushort, bool> isShown = slot => visible;
+        tracker.EmitSources(w.RootOf, sources, w.Shown, isShown, dt);
+
+        // hidden for a frame while the sword moves 4 units (under the cut limit): no trail when it shows again
+        visible = false;
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, isShown, dt), Is.EqualTo(0));
+        sword.position += new Vector3(4f, 0f, 0f);
+        visible = true;
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, isShown, dt), Is.EqualTo(1));
+        Assert.That(sources[0].Lean.magnitude, Is.LessThan(1e-4f), "after a hidden frame: upright");
+
+        // drawn as plumes for a frame, then back to the sheet: the same
+        FireLook.BladeStyle = BladeFireStyle.Plumes;
+        tracker.EmitSources(w.RootOf, sources, w.Shown, isShown, dt);
+        sword.position += new Vector3(4f, 0f, 0f);
+        FireLook.BladeStyle = BladeFireStyle.Sheet;
+        tracker.EmitSources(w.RootOf, sources, w.Shown, isShown, dt);
+        Assert.That(sources[0].Lean.magnitude, Is.LessThan(1e-4f), "after the plumes style: upright");
+
+        // drawn every frame again: the swing trails as before
+        sword.position += new Vector3(0.1f, 0f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, isShown, dt);
+        Assert.That(sources[0].Lean.x, Is.LessThan(0f), "drawn frame to frame: trails again");
+    }
+
+    [Test]
     public void TheSheetTakesTheClassicSpritesHue()
     {
         // Classic's blade fire is pale yellow; the sheet takes part of the sprites' hue, as measured
@@ -1144,6 +1179,9 @@ public sealed class FireScreenTests
         var s = sources[0];
         Assert.That(s.HasLookStyle, Is.True);
         Assert.That(s.TintAmount, Is.EqualTo(WeaponFireTracker.SheetTint).Within(1e-4f));
+        // review: pinned, not only "whatever the constant is": a third of the way to Classic's colour, the rest the
+        // campfires' ramp (0 would lose Classic's colour, near 1 would wash the ramp's orange body out)
+        Assert.That(s.TintAmount, Is.InRange(0.2f, 0.45f), "part of Classic's hue, the campfires' ramp beneath");
         Assert.That(s.TintR, Is.EqualTo(1f).Within(1e-3f), "largest channel 1");
         Assert.That(s.TintG, Is.EqualTo(0.94f).Within(0.01f));
         Assert.That(s.TintB, Is.EqualTo(0.6f).Within(0.01f));
