@@ -378,7 +378,10 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
-                d.Vertices = _growth.Visible(d.Key, d.Texture, d.Vertices);
+                int whole = d.Vertices;
+                d.Vertices = _growth.Visible(d.Key, d.Texture, whole);
+                // and the next capture does not blend the held slots in from what they held here
+                if (d.Vertices < whole) _blend.Withhold(d.First + d.Vertices, whole - d.Vertices);
                 int stride = d.LineList ? 2 : 3;
                 var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
                 if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < stride) continue;

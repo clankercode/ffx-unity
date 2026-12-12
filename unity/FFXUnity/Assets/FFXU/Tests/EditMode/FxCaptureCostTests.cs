@@ -625,4 +625,39 @@ public sealed class FxCaptureCostTests
         Assert.AreEqual(80, g.Visible(7, "other", 80), "after a reset: whole");
         g.End();
     }
+
+    [Test]
+    public void HeldVerticesAreNotBlendedFromByTheNextCapture()
+    {
+        // lane B248 review (census 8): the held update was kept whole by the blend, so the next capture (the same size,
+        // matched) blended its new slots in from the stale colours: one more frame of bars. Withheld vertices start at
+        // their own place and colour; the others still start from the capture before.
+        var first = Capture(40, 0, false);
+        var second = Capture(41, .3f, false);
+        var f = new EffectDrawView.Frame();
+        var blend = new EffectBlend();
+        Assert.IsTrue(f.Decode(first, first.Length));
+        blend.Begin(f, true);
+        var d0 = f.Draws[0];
+        int held = d0.First + 8;
+        blend.Withhold(held, 4);
+        Assert.IsTrue(f.Decode(second, second.Length));
+        blend.Begin(f, true);
+        Assert.IsTrue(blend.Blending);
+        blend.Starts(f);
+        var p = Array.Empty<Vector3>(); var c = Array.Empty<Vector4>();
+        blend.StartsReference(f, ref p, ref c);
+        Assert.IsTrue(Same(p, blend.StartPositions, f.VertexCount), "start positions: flags and reference agree");
+        Assert.IsTrue(Same(c, blend.StartColours, f.VertexCount), "start colours: flags and reference agree");
+        for (int k = held; k < held + 4; k++)
+        {
+            Assert.AreEqual(f.Positions[k], blend.StartPositions[k], $"withheld vertex {k} starts at its own place");
+            Assert.AreEqual((Vector4)f.Colours[k], blend.StartColours[k], $"withheld vertex {k} starts at its own colour");
+        }
+        int fromBefore = 0;
+        for (int k = d0.First; k < held; k++) if (blend.StartPositions[k] != f.Positions[k]) fromBefore++;
+        Assert.Greater(fromBefore, 0, "the vertices not held still blend from the capture before");
+        blend.Blend(f, 0);
+        for (int k = held; k < held + 4; k++) Assert.AreEqual(f.Colours[k], blend.Colours[k], "the CPU blend agrees");
+    }
 }
