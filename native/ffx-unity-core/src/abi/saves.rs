@@ -17,9 +17,10 @@ pub(crate) fn register(table: &mut ffx_host::table::Table, classic: &std::path::
     load::register(table, classic);
     screen::register(table);
     guard::register(table);
-    for at in BACKUP_EVENT_JUMP {
-        assert!(table.chain(at, ffx_host::table::Link::Rust(on_backup_event_jump)));
-    }
+    assert!(table.chain(
+        BACKUP_EVENT_JUMP,
+        ffx_host::table::Link::Rust(on_backup_event_jump)
+    ));
     assert!(table.chain(INIT_SCENE, ffx_host::table::Link::Rust(on_init_scene)));
     #[cfg(test)]
     assert!(table.chain(
@@ -260,10 +261,15 @@ fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     pack_at_boundary(exec)
 }
 
-/// The natives a script sets the return point with: `BackupEventJump`
-/// 0x016f (`0x0085c430`, every save sphere's script) and 0x0170
-/// (`0x0085c530`, map and entrance).
-const BACKUP_EVENT_JUMP: [u32; 2] = [0x0085_c430, 0x0085_c530];
+/// `TkBackupEventJump(record)` (`0x0088e800`): what a script's return point
+/// passes through. The natives that set it, `BackupEventJump` 0x016f
+/// (`0x0085c430`, every save sphere's script) and 0x0170 (`0x0085c530`),
+/// write +0xb8/+0xba and then call this. Hook it rather than the natives: the
+/// script VM runs both natives as Rust (ffx-script's `native_016f` and
+/// `native_0170`) without entering the table at their addresses, but their
+/// call to this goes through it. `TkInitScene`'s autosave also calls it, with
+/// the map's own entrance, which `return_point` would give anyway.
+const BACKUP_EVENT_JUMP: u32 = 0x0088_e800;
 /// `TkInitScene(map)`: a map entry.
 const INIT_SCENE: u32 = 0x0088_e070;
 
@@ -282,8 +288,10 @@ fn on_backup_event_jump(
     next: ffx_host::exec::Next,
 ) -> ffx_host::table::Ret {
     let ret = next.call(exec, args);
+    // Only the live record: FFXU's own pack calls this on a scratch copy.
     if let Ok(record) = call(exec, SAVE_EVENT, &[])
         && record != 0
+        && args.arg(ffx_host::table::Conv::Cdecl, 0) == record
         && exec.arena().is_mapped(record, 0xbc)
     {
         let mem = exec.mem();
