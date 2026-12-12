@@ -1180,6 +1180,17 @@ namespace FFXU.Runtime.UI
             !(OldBattlePlate && battle) && IsBare(battle, frame, options);
         internal static readonly string[] SubtitleNameStyles = { "Tinted", "Badge", "Gold", "Legacy" };
         internal static int SubtitleNameStyle(int value) => value is >= 0 and < 4 ? value : 0;
+        /// <summary>A run-only <c>--subtitle-name-style=Tinted|Badge|Gold|Legacy</c> (or 0-3), never saved: lets a
+        /// hidden run (fresh settings) show each style; -1 when absent or unknown.</summary>
+        internal static int ParseSubtitleNameStyle(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return -1;
+            string v = value!.Trim();
+            for (int i = 0; i < SubtitleNameStyles.Length; i++)
+                if (string.Equals(v, SubtitleNameStyles[i], StringComparison.OrdinalIgnoreCase)) return i;
+            return int.TryParse(v, out int n) && n >= 0 && n < SubtitleNameStyles.Length ? n : -1;
+        }
+        private static readonly int SubtitleNameStyleArg = ParseSubtitleNameStyle(GameSettings.Arg("subtitle-name-style"));
 
         // The snapshot already expands character-name macros. A newline is not a name marker:
         // require a plain first line matching an actual saved name, not just a short first line.
@@ -1250,7 +1261,8 @@ namespace FFXU.Runtime.UI
                     && UsesGamePitch(blitz, layout.Body, shownRowCount);
                 // Only the main plateless speech window (not prompts, choices or floating map labels).
                 bool bare = !OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length);
-                int nameStyle = SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
+                int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
+                    : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
                 var parts = w.GetSubtitleParts(layout.Body, bare && m.Window == 0 && frame.Kind == 1
                     && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text);
                 w.SetSpeaker(parts.Speaker, nameStyle);
