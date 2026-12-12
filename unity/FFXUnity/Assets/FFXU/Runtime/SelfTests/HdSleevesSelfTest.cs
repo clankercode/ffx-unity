@@ -602,7 +602,7 @@ namespace FFXU.Runtime
                     // lane B242: the cloth list's parts in the frames that built it (ClothView's stamps of the frame)
                     var listMs = new List<double>(4096); var listRead = new List<double>(4096); var listSwap = new List<double>(4096); var listMatch = new List<double>(4096);
                     var listDecode = new List<double>(4096); var listGame = new List<double>(4096); var listBlock = new List<double>(4096); var listUnmatched = new List<double>(4096);
-                    int built = 0;
+                    int built = 0, rebuilds0 = ClothView.ListRebuilds, refreshes0 = ClothView.ListRefreshes;
                     bool wasMeasuring = ClothView.MeasureList;
                     ClothView.MeasureList = true;
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
@@ -643,12 +643,13 @@ namespace FFXU.Runtime
                     // lane B242: the list's own parts (ClothView.Tick outside the C# cloth's step), a frame's share and a built frame's
                     double Of(int count, List<double> v) { double sum = 0; foreach (double x in v) sum += x; return count > 0 ? sum / count : 0; }
                     Log(string.Format(CultureInfo.InvariantCulture,
-                        "cloth list {0}: built in {1} of {2} frames; a frame (mean / p95): list {3}, native read {4}, swapped {5}, "
-                        + "match {6}, decode {7}, game {8}, blocks {9}, unmatched {10}; a built frame (mean): list {11:F3}, native read {12:F3}, "
+                        "cloth list {0}: worked in {1} of {2} frames (built again in {19}, a plain update kept it in {20}); a frame (mean / p95): list {3}, native read {4}, swapped {5}, "
+                        + "match {6}, decode {7}, game {8}, blocks {9}, unmatched {10}; a list frame (mean): list {11:F3}, native read {12:F3}, "
                         + "swapped {13:F3}, match {14:F3}, decode {15:F3}, game {16:F3}, blocks {17:F3}, unmatched {18:F3} ms",
                         name, built, main.Count, Stat(listMs), Stat(listRead), Stat(listSwap), Stat(listMatch), Stat(listDecode), Stat(listGame),
                         Stat(listBlock), Stat(listUnmatched), Of(built, listMs), Of(built, listRead), Of(built, listSwap), Of(built, listMatch),
-                        Of(built, listDecode), Of(built, listGame), Of(built, listBlock), Of(built, listUnmatched)));
+                        Of(built, listDecode), Of(built, listGame), Of(built, listBlock), Of(built, listUnmatched),
+                        ClothView.ListRebuilds - rebuilds0, ClothView.ListRefreshes - refreshes0));
                     ClothView.MeasureList = wasMeasuring;
                     Log(FormattableString.Invariant(
                         $"cost {name} ({camera} camera, {party.Count} party, {Cloth.FallbackShown.Surfaces} C# surfaces, {Cloth.FallbackShown.Slots} free slots, {main.Count} frames, {Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType}): ") +
