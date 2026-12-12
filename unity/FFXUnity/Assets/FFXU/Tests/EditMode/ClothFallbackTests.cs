@@ -489,6 +489,7 @@ namespace FFXU.Tests.EditMode
                 for (int f = 0; f < 90; f++) { if (burst) JobStep(st, 1f / 60f); else Step(st, 1f / 60f); }
                 Assert.That(st.MaxSlip, Is.LessThan(5f), "at rest");
                 st.X[flung] += new Vector3(push, 0f, 0f);
+                ClothFallbackJob.WriteState(st);   // lane B243: the job keeps the state; a poke goes into its memory
                 if (burst) JobStep(st, 1f / 60f); else Step(st, 1f / 60f);
                 Assert.IsFalse(st.Snapped, "the pins did not move: no warp, the step runs");
                 Assert.That(st.PinMove, Is.LessThan(1e-4f));

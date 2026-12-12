@@ -28,9 +28,11 @@ namespace FFXU.Tests.EditMode
 
         /// <summary>
         /// A horizontal sheet of <paramref name="w"/> × <paramref name="h"/> slots whose row <c>r</c> hangs from bone
-        /// <c>r % bones</c>; row 0 is pinned. As ClothFallbackTests.Sheet, with a choice of bones a row rides on.
+        /// <c>r % bones</c>; row 0 is pinned. As ClothFallbackTests.Sheet, with a choice of bones a row rides on
+        /// (<paramref name="blend"/>: the other rows hang from their bone by 0.6 and from the next by 0.3, weights that do
+        /// not sum to 1).
         /// </summary>
-        private static ClothFallback.Topology RowsOnBones(int w, int h, int bones)
+        internal static ClothFallback.Topology RowsOnBones(int w, int h, int bones, bool blend = false)
         {
             var verts = new List<Vector3>();
             var u = new List<float>();
@@ -42,7 +44,9 @@ namespace FFXU.Tests.EditMode
                 verts.Add(new Vector3(c, 0f, r));
                 u.Add(10 + r * w + c);
                 red.Add(r == 0 ? 0.2f : 1f);
-                weights[r * w + c] = new BoneWeight { boneIndex0 = (r == 0 ? 0 : 1 + (r - 1) % (bones - 1)), weight0 = 1f };
+                weights[r * w + c] = r == 0 ? new BoneWeight { boneIndex0 = 0, weight0 = 1f }
+                    : blend ? new BoneWeight { boneIndex0 = 1 + (r - 1) % (bones - 1), weight0 = 0.6f, boneIndex1 = (r + 1) % bones, weight1 = 0.3f }
+                    : new BoneWeight { boneIndex0 = 1 + (r - 1) % (bones - 1), weight0 = 1f };
             }
             var tris = new List<int>();
             for (int r = 0; r + 1 < h; r++)
@@ -200,6 +204,7 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < t.Count; i++) if (t.Rep[i] >= 0 && !t.Pinned[i]) bad = i;
             Assert.GreaterOrEqual(bad, 0, "a free slot to poison");
             st.X[bad] = new Vector3(float.NaN, 0f, 0f);
+            ClothFallbackJob.WriteState(st);   // lane B243: the job keeps the state; a poke goes into its memory
             // a paused frame holds the free slots (no solver runs), so the poisoned slot reaches the texel write
             JobStep(st, 0f);
             var job = ClothFallbackJob.TexelsOf(0);
@@ -278,6 +283,7 @@ namespace FFXU.Tests.EditMode
             {
                 if (!cloth.StepForTest(items, dt, cut)) return false;
                 cloth.CompleteStep();
+                ClothFallbackJob.ReadBatch();   // lane B243: the game's step copies nothing back; the test reads the state it asks about
                 return true;
             }
             Assert.IsTrue(Step(cut: true));
@@ -322,6 +328,7 @@ namespace FFXU.Tests.EditMode
             {
                 Assert.IsTrue(cloth.StepForTest(items, dt, cut, 0), "stepped: this character is far");
                 cloth.CompleteStep();
+                ClothFallbackJob.ReadBatch();   // lane B243: the game's step copies nothing back; the test reads the state it asks about
             }
             Step(cut: true);
             Assert.AreEqual(1, ClothView.FallbackStarts);
@@ -371,6 +378,7 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(cloth.StepPending);
             ClothFallbackJob.Dispose();
             cloth.CompleteStep();
+            ClothFallbackJob.ReadBatch();   // lane B243: the game's step copies nothing back; the test reads the state it asks about
             Assert.IsFalse(cloth.StepPending);
             Assert.IsFalse(ClothFallbackJob.HasBuffers);
             Assert.IsFalse(st.Running, "the surface is left as it was; the frame one of them steps begins it again");
@@ -500,9 +508,10 @@ namespace FFXU.Tests.EditMode
                 Assert.AreEqual(1, ClothFallbackJob.Pack(0, 0));
                 Assert.IsFalse(ClothFallbackJob.Pending, "packed, not started");
                 ClothFallbackJob.Schedule();
-                Assert.IsTrue(ClothFallbackJob.PackMs > 0f);
+                // (lane B243: a pack this small can take no clock tick, so PackMs may read 0: the step below is the proof it ran)
                 ClothFallbackJob.Complete(results);
                 Assert.IsFalse(ClothFallbackJob.Pending, "completed");
+                ClothFallbackJob.ReadState(apart);   // lane B243: the step leaves its state in the job's memory; a copy for the test
                 Assert.AreEqual(atOnce.Status, results[0].Status);
                 Assert.AreEqual(atOnce.MaxStretch, results[0].MaxStretch, "the same step, in three parts");
                 ClothFallback.AfterJob(apart, results[0], !apart.HasSkinPrev, 0);
@@ -622,6 +631,7 @@ namespace FFXU.Tests.EditMode
             Assert.That((twinWas - was).magnitude, Is.LessThan(1e-3f), "in the same state");
             var swing = new Vector3(6f, 0f, 0f);                // world units a second: the free slots' own move, sideways
             for (int i = 0; i < st.Topo!.Count; i++) if (!st.Topo.Pinned[i]) { st.V[i] = swing; twin.V[i] = swing; }
+            ClothFallbackJob.WriteState(st); ClothFallbackJob.WriteState(twin);   // lane B243: the job keeps the state; the pokes go into its memory
             var (drawn, r, heldKind, _) = Frame(st, dt, true);
             var (stepped, r2, stepKind, _) = Frame(twin, dt, false);
             Assert.AreEqual(ClothFallback.StepKind.FarHold, heldKind, "the frame between two steps");
