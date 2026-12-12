@@ -30,7 +30,9 @@ namespace FFXU.Runtime.Looks.Hair
         internal const int WeightsRead = 0, WeightsSolve = 1, WeightsWrite = 2, WeightsClone = 3, WeightsUvs = 4,
             Draped = 5, DrapeClone = 6, DrapeRead = 7, DrapeCompute = 8, DrapeWrite = 9, DrapeBounds = 10, DispUvs = 11,
             Read = 12, ReadPoints = 13, ReadSnapshot = 14, Select = 15, Knots = 16, Refine = 17, Mesh = 18, Pins = 19,
-            Apply = 20, Cast = 21, Displaced = 22, DisplacedRead = 23, Count = 24;
+            Apply = 20, Cast = 21, Displaced = 22, DisplacedRead = 23,
+            // lane B246's worker path: the mesh reads before the worker, the mesh writes after it, the materials made once
+            Capture = 24, Upload = 25, Materials = 26, Count = 27;
 
         private static readonly string[] Names =
         {
@@ -38,6 +40,7 @@ namespace FFXU.Runtime.Looks.Hair
             "draped", "drapeClone", "drapeRead", "drapeCompute", "drapeWrite", "drapeBounds", "dispUvs",
             "read", "readPoints", "readSnapshot", "select", "knots", "refine", "mesh", "pins", "apply", "cast",
             "displaced", "displacedRead",
+            "capture", "upload", "materials",
         };
 
         /// <summary>The steps a line names inside another: write holds clone and uvs, draped its five, read its two,
@@ -48,6 +51,7 @@ namespace FFXU.Runtime.Looks.Hair
             false, true, true, true, true, true, true,
             false, true, true, false, false, false, false, false, false, false,
             false, true,
+            false, false, false,
         };
 
         /// <summary>A frame spending at least this much of the main thread on hair preparation is logged (dev players).</summary>
@@ -153,18 +157,28 @@ namespace FFXU.Runtime.Looks.Hair
             return steps;
         }
 
+        private static readonly double[] _workerTotal = new double[Count];
+
         /// <summary>A worker's steps, added to the frame that receives them (the job's time, kept apart from the main thread's).</summary>
         internal static void AddWorker(double[]? steps)
         {
             if (!BuildFlavor.IsDev || steps == null) return;
             if (Time.frameCount != _frame) CloseFrame();
-            for (int i = 0; i < Count; i++) _frameWorkerMs += steps[i];
+            for (int i = 0; i < Count; i++)
+            {
+                _frameWorkerMs += steps[i];
+                _workerTotal[i] += steps[i];
+            }
         }
+
+        /// <summary>What the workers spent on one step over the session (tests: the solve ran off the main thread).</summary>
+        internal static double WorkerMs(int step) => _workerTotal[step];
 
         /// <summary>Main thread, once a frame: closes the frame that ended and writes its line.</summary>
         internal static void Tick()
         {
             if (!BuildFlavor.IsDev) return;
+            if (_mainThread == 0) _mainThread = Environment.CurrentManagedThreadId;
             if (!_recorders) StartRecorders();
             if (Time.frameCount != _frame) CloseFrame();
             Report();
@@ -311,6 +325,7 @@ namespace FFXU.Runtime.Looks.Hair
             _worstFrameWorkMs = -1d;
             _firstSample = true;
             _pending.Clear();
+            Array.Clear(_workerTotal, 0, Count);
             Array.Clear(_stepMs, 0, Count);
             Array.Clear(_closedSteps, 0, Count);
         }

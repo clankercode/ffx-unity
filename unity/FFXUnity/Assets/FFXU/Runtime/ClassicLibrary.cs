@@ -23,7 +23,7 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime
 {
-    public sealed class ClassicLibrary : IDisposable
+    public sealed partial class ClassicLibrary : IDisposable
     {
         public const float MapScale = 10;
         private readonly FfxGame _game;
@@ -48,9 +48,23 @@ namespace FFXU.Runtime
             Open = game.ClassicOpen(gameDir, cacheDir);
         }
 
+        /// <summary>
+        /// Lane B246: steps every loaded model's hair job. A job an instance is waiting for goes first and has the
+        /// frame's share (<see cref="Looks.Hair.HairPrepBudget"/>); one nobody waits for is stepped after it, with
+        /// what is left.
+        /// </summary>
+        private void PollHair()
+        {
+            if (_assets.Count == 0) return;
+            for (int pass = 0; pass < 2; pass++)
+                foreach (var pair in _assets.Values)
+                    if (pair.IsCompletedSuccessfully && pair.Result != null) pair.Result.PollHair(backgroundPass: pass == 1);
+        }
+
         public void Poll()
         {
             _textures.Poll();
+            PollHair();
             if (_pending.Count == 0) return;
             foreach (var d in _game.ClassicFinished())
             {
@@ -395,7 +409,7 @@ namespace FFXU.Runtime
             }
         }
 
-        internal sealed class Asset : IDisposable
+        internal sealed partial class Asset : IDisposable
         {
             private readonly GltfImport? _import;
             private readonly GltfExtras _extras;
@@ -488,13 +502,15 @@ namespace FFXU.Runtime
                 Transform parent,
                 CancellationToken cancel,
                 bool drapeCloth = false,
-                ClothRetargetMap? clothRetarget = null)
+                ClothRetargetMap? clothRetarget = null,
+                bool waitHair = true,
+                bool prewarm = false)
             {
                 if (_import == null) return null;
                 var root = new GameObject(_kind + " " + _name);
                 root.SetActive(false);
                 root.transform.SetParent(parent, false);
-                var result = new Instance(root, this, drapeCloth, clothRetarget);
+                var result = new Instance(root, this, drapeCloth, clothRetarget) { BackgroundHair = prewarm };
                 var inst = new GameObjectInstantiator(_import, root.transform, settings: new InstantiationSettings {
                     Mask = GLTFast.ComponentType.Mesh, SceneObjectCreation = SceneObjectCreation.Never,
                     SkinUpdateWhenOffscreen = true
@@ -576,7 +592,7 @@ namespace FFXU.Runtime
                                 GameStateView.RegisterModelBounds(_name, _localBounds);
                         }
                         if (_kind == "chr" && !LiveLook.ClassicOnly)
-                            await PrepareInstanceMeshesAsync(result, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, cancel);
+                            await PrepareInstanceMeshesAsync(result, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, waitHair, cancel);
                         if (!_disposed && !cancel.IsCancellationRequested) return result;
                     }
                 }
@@ -590,8 +606,10 @@ namespace FFXU.Runtime
             /// <summary>
             /// Ensures smooth-hands meshes (built once per source mesh on a worker thread) and optional draped-cloth
             /// meshes (for swapped high-detail field models) are ready and bound to <paramref name="instance"/>.
+            /// Lane B246: with <paramref name="waitHair"/>, the rebuilt hair too (<see cref="WaitHairAsync"/>); without
+            /// it the instance is returned on the plain meshes and takes its hair when it is ready.
             /// </summary>
-            internal async Task PrepareInstanceMeshesAsync(Instance instance, bool wantSmooth, bool drapeCloth, CancellationToken cancel)
+            internal async Task PrepareInstanceMeshesAsync(Instance instance, bool wantSmooth, bool drapeCloth, bool waitHair, CancellationToken cancel)
             {
                 if (_disposed) return;
                 bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
@@ -607,6 +625,7 @@ namespace FFXU.Runtime
                 if (_disposed || cancel.IsCancellationRequested || instance.Root == null) return;
                 // Re-read SmoothHandsEnabled after awaiting worker work so a live toggle or F7 mid-load is honored.
                 ApplyInstanceMeshes(instance, ModelDetailSettings.SmoothHandsEnabled, drapeCloth);
+                await WaitHairAsync(instance, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, waitHair, cancel);
             }
 
             internal bool WantsHairSurface => _kind == "chr" && PartyHairSettings.Enabled
@@ -614,13 +633,16 @@ namespace FFXU.Runtime
                 && PartyHairSettings.Includes(profile) && !(BuildFlavor.IsDev && GameSettings.Flag("hair-old-surface"));
 
             /// <summary>
-            /// Applies cached smooth/original (and draped) meshes synchronously to <paramref name="instance"/>.
-            /// Returns true if every part's desired mesh was already cached; false if a background worker build
-            /// was started (and will apply once done).
+            /// The synchronous path (lane B245), kept as the reference for lane B246's worker path
+            /// (<see cref="ApplyInstanceMeshes"/>; a dev player's <c>hair-sync</c> flag takes it): cached
+            /// smooth/original (and draped) meshes, the hair weights, the shadow casters and the rebuilt sheets, all
+            /// made on the main thread as they are first wanted. Returns true if every part's desired mesh was already
+            /// cached; false if a background worker build was started (and will apply once done).
             /// </summary>
-            internal bool ApplyInstanceMeshes(Instance instance, bool wantSmooth, bool drapeCloth)
+            internal bool ApplyInstanceMeshesSync(Instance instance, bool wantSmooth, bool drapeCloth)
             {
                 if (_disposed || instance.Root == null) return true;
+                ForgetHair(instance);
                 bool eligible = ModelDetailSettings.ShouldSmoothModel(_kind, _name);
                 var hairProfile = _kind == "chr" && !LiveLook.ClassicOnly ? Looks.Hair.PartyHairProfile.ForModel(_name) : null;
                 bool allReady = true;
@@ -1218,6 +1240,7 @@ namespace FFXU.Runtime
                 _disposed = true;
                 _assetCancel.Cancel();
                 _assetCancel.Dispose();
+                DisposeHair();
                 _smoothingTasks.Clear();
                 foreach (var surfaces in _hairSurfaces.Values)
                     foreach (var surface in surfaces) CoreUtils.Destroy(surface.Mesh);
@@ -1248,6 +1271,9 @@ namespace FFXU.Runtime
             internal readonly bool DrapeCloth;
             internal readonly ClothRetargetMap? ClothRetarget;
             internal bool AppliedSmooth, AppliedHairSurfaceSetting;
+            // lane B246: the hair variant the instance draws and the one it waits for (null: none); a prewarm's hidden instance
+            internal Looks.Hair.HairVariant? HairApplied, HairPending;
+            internal bool BackgroundHair;
             // lane B185 (hair): prepared party hair metadata and target renderer (null on non-party / ClassicOnly).
             internal Looks.Hair.PartyHairMeshInfo? HairInfo;
             internal SkinnedMeshRenderer? HairRenderer;
@@ -1265,7 +1291,11 @@ namespace FFXU.Runtime
             internal FarScenerySkirt.OpaqueSeal HorizonSeal;
             public Instance(GameObject root, Asset? ownerAsset = null, bool drapeCloth = false, ClothRetargetMap? clothRetarget = null)
             { Root = root; OwnerAsset = ownerAsset; DrapeCloth = drapeCloth; ClothRetarget = clothRetarget; }
-            internal void DisposeCloth() => Effects.ClothView.Unbind(Cloth);
+            internal void DisposeCloth()
+            {
+                OwnerAsset?.ForgetHair(this);
+                Effects.ClothView.Unbind(Cloth);
+            }
             /// <summary>Lane B116: live-switches this instance between smooth and original hand meshes.</summary>
             internal bool SyncDetailMeshes(bool wantSmooth) =>
                 OwnerAsset == null || OwnerAsset.ApplyInstanceMeshes(this, wantSmooth, DrapeCloth);
