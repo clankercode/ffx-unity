@@ -323,3 +323,79 @@ impl Fake {
         Self(self.0.clone())
     }
 }
+
+#[test]
+fn script_native_msg_open_still_reaches_pickup_hook() {
+    use ffx_host::table::{Args, Conv, Entry, Port, Ret, Table};
+
+    fn noop(_: &mut Exec, _: &Args) -> Ret {
+        Ret::eax(0)
+    }
+
+    let mut tbl = Table::new();
+    for (addr, name, words) in [
+        (FIELD_ITEM_GET, "MsFieldItemGet", 1),
+        (ADD_EQUIPMENT, "MsAddEquipment_007ab910", 1),
+        (BTL_END_TEXT, "TkBtlEndGetText", 1),
+        (0x0085_8b50, "Native_MsgOpen", 3),
+        (TO_OPEN_WINDOW_AND_MESSAGE, "TOOpenWindowAndMessage", 1),
+    ] {
+        tbl.register(
+            addr,
+            Entry {
+                name,
+                conv: Conv::Cdecl,
+                words,
+                port: Port::Exec(noop),
+            },
+        );
+    }
+    register(&mut tbl);
+
+    let mut exec = crate::test_support::test_exec(tbl);
+    let shared = std::sync::Arc::clone(exec.shared());
+
+    // Reset shared pickup state for this test.
+    TOASTS.store(true, Ordering::Release);
+    *lock() = State::new();
+    {
+        let mut m = exec.mem();
+        m.write(BANK, 0i8);
+        // Window 0 record: state=1 (opening), text pointer = 0x7000
+        m.write(WINDOWS + 8, 0x7000u32);
+        m.write(WINDOWS + 0x14, 1u16);
+        // Spoils: 250 gil (kind 0, so no external item/treasure table lookup needed)
+        m.write(SPOILS + GIL, 250u32);
+    }
+
+    // 1. Reward native runs MsFieldItemGet + TkBtlEndGetText through the table...
+    exec.call_cdecl(FIELD_ITEM_GET, &[9]).expect("MsFieldItemGet");
+    exec.call_cdecl(BTL_END_TEXT, &[0x401a]).expect("TkBtlEndGetText");
+    // 2. ...then ffx-script runs native_msg_open directly in Rust (skipping table 0x0085_8b50),
+    //    which calls TOOpenWindowAndMessage(0) (0x008a_de10) through the table (native_msg.rs:149).
+    exec.call_cdecl(TO_OPEN_WINDOW_AND_MESSAGE, &[0])
+        .expect("TOOpenWindowAndMessage");
+
+    let events = std::mem::take(&mut lock().events);
+    assert_eq!(
+        events.len(),
+        1,
+        "pickup must be claimed when native_msg_open runs in Rust and calls TOOpenWindowAndMessage"
+    );
+    assert_eq!(events[0].window, 0);
+    assert_eq!(events[0].given.kind, Kind::Gil);
+    assert_eq!(events[0].given.count, 250);
+
+    // 3. A script later reuses window 0 via Native_MsgOpen (0x006a -> native_msg_open -> 0x008a_de10)
+    //    with a new text pointer: hiding must end immediately.
+    exec.mem().write(WINDOWS + 8, 0x7400u32);
+    exec.call_cdecl(TO_OPEN_WINDOW_AND_MESSAGE, &[0])
+        .expect("reused TOOpenWindowAndMessage");
+    assert_eq!(
+        lock().hidden(shared.clock.frame().wrapping_add(1)),
+        0,
+        "reused window opened via Rust native_msg_open must end hiding"
+    );
+    *lock() = State::new();
+    TOASTS.store(false, Ordering::Release);
+}
