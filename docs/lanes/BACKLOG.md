@@ -2663,6 +2663,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 29: fiend rules gated on Pose caps2** (ffx-multiplayer, 2026-12-13, mod main bb382a5; WIRE change, relay
+  `docs/protocol.md` §3 at 74f87a1; notice `/data/ff33-wt/notes/mp-followups/notice-b29.md`). caps2 (Pose byte 39)
+  gains 0x10 FIEND_MASTER and 0x20 OVERWORLD_FIENDS; read it with mask 0x3F. Desktops always send caps2 (≥ 0x38), so
+  their Poses are 40 bytes (Possess slot 0xFF = not possessing). A Unity client advertises these bits only once it
+  runs the features; until then, in a room already running one: ignore channel 4 and keep native encounters, send no
+  Ready for fiend battles, decline host handovers. Self-view of the Walk-as pick (d2afe01) is local only.
 - **Batch 28: the after-results hash compare is bounded** (ffx-multiplayer, 2026-12-12, mod main f780655; no wire,
   hash or vector change; optional, only if Unity implements After). The post-results (After) save-hash compare ends
   60 s after the first hash; each dropped compare logs one line, "battle sync: after-results compare for <battle>
