@@ -237,13 +237,15 @@ Shader "FFXU/Look/RemasterFire"
                 float2 e = b.zw;
                 float flickerAmp = c.x;
                 float H = max(c.y, 0.05);
-                float width = max(c.z, 0.05);
+                float width0 = max(c.z, 0.05);
                 float leanX = c.w;
 
                 float L = length(e);
                 float2 bdir = L > 1e-4 ? e / L : float2(1.0, 0.0);
                 float2 n = float2(-bdir.y, bdir.x);
                 if (n.y < 0.0) n = -n;
+                // a steep blade's flames climb its own line: wider tongues so it burns as a column, not a thin strip
+                float width = width0 * lerp(1.9, 1.0, saturate(n.y));
                 // flames rise with world up, tilted off a steep blade so they never run down its own line
                 float2 rb = normalize(float2(bdir.y, max(n.y, 0.35)));
                 float2 r = rb.x * bdir + rb.y * n;
@@ -281,9 +283,9 @@ Shader "FFXU/Look/RemasterFire"
 
                 // the blade itself glows where it burns
                 float2 off = p0 - clamp(dot(p0, bdir), -L, L) * bdir;
-                float hug = exp(-dot(off, off) / (width * width) * 2.2) * 0.55;
+                float hug = exp(-dot(off, off) / (width0 * width0) * 2.2) * 0.4;
 
-                float3 col = FireRamp(temp) * (density * 0.95 + core * 0.85 + wisp) + FireRamp(0.8 * tempScale) * hug;
+                float3 col = FireRamp(temp) * (density * 0.95 + core * 0.72 + wisp) + FireRamp(0.72 * tempScale) * hug;
                 float flicker = (1.0 - flickerAmp) + flickerAmp * sin(t * 5.3 + seed * 19.0) * sin(t * 8.7 + seed * 7.0);
                 return col * intensity * flicker;
             }
