@@ -79,6 +79,9 @@ namespace FFXU.Runtime.UI
         private readonly Label _heroName;
         private readonly Label _heroSlv;
         private readonly Label _heroMode;
+        private readonly VisualElement _stats;
+        private readonly Label[] _statValues = new Label[10];
+        private readonly long[] _shownStats = new long[10];
         private readonly PartyPill[] _partyPills = new PartyPill[SphereGridBoard.MaxCharacters];
         private readonly StockChip[] _stockChips = new StockChip[5];
 
@@ -321,6 +324,22 @@ namespace FFXU.Runtime.UI
             _topBar.Add(stockBar);
             for (int i = 0; i < 5; i++)
                 _stockChips[i] = new StockChip(stockBar, BasicSphereColors[i], BasicSphereTags[i]);
+
+            _stats = new VisualElement { name = "sphere-stats", pickingMode = PickingMode.Ignore };
+            _stats.AddToClassList("sg-stats");
+            _topBar.Add(_stats);
+            for (int i = 0; i < _statValues.Length; i++)
+            {
+                var cell = new VisualElement { pickingMode = PickingMode.Ignore };
+                cell.AddToClassList("sg-stat-cell");
+                _stats.Add(cell);
+                string title = i == 0 ? "HP" : i == 1 ? "MP" : FieldMenu.StatusOverdriveTheme.StatNames[i - 2];
+                Ui.Label(cell, "sg-stat-name", title);
+                _statValues[i] = Ui.Label(cell, "sg-stat-value", "—");
+                _statValues[i].name = $"sphere-stat-{i}";
+                _shownStats[i] = -1;
+            }
+            Ui.Show(_stats, false);
 
             // 4. Sweep progress banner (top-center, shown only while driving a Move/Sweep/Use)
             _sweepBanner = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -952,6 +971,7 @@ namespace FFXU.Runtime.UI
 
             // Update HUD elements (change-keyed, zero per-frame string churn).
             RenderTopBar(activeChr);
+            RenderStats(s, activeChr);
             if (panelRead) RenderPanel(text);
             RenderFooter(s, text, activeChr, cursorNode, panelRead);
             RenderToolbar();
@@ -1318,6 +1338,26 @@ namespace FFXU.Runtime.UI
             }
 
             Ui.Show(_inspectorBox, true);
+        }
+
+        private void RenderStats(Snapshot s, int activeChr)
+        {
+            bool valid = s.Save.Valid && (uint)activeChr < (uint)s.Save.Members.Count;
+            Ui.Show(_stats, valid);
+            if (!valid) return;
+            var member = s.Save.Members[activeChr];
+            for (int i = 0; i < _statValues.Length; i++)
+            {
+                long value = i switch
+                {
+                    0 => member.MaxHp,
+                    1 => member.MaxMp,
+                    _ => i - 2 < member.Stats.Length ? member.Stats[i - 2] : -1,
+                };
+                if (_shownStats[i] == value) continue;
+                _shownStats[i] = value;
+                Ui.Text(_statValues[i], value < 0 ? "—" : value.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         private void RenderTopBar(int activeChr)
