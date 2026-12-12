@@ -130,6 +130,8 @@ namespace FFXU.Runtime.Looks.Hair
         /// Every hair strand's scalp-attached root vertices are strictly pinned to 0 weight (zero offset from the
         /// skinned head bone), ramping smoothly as a quadratic cantilever along geodesic distance toward free tips.
         /// Opaque face/skin/eye/bandana/clothing submeshes, eyelashes, bone-seam vertices and non-head vertices stay at 0.
+        /// Lane B246: the whole preparation run on one thread; the player reads, solves on a worker and writes
+        /// (<see cref="ReadWeights"/>, <see cref="SolveWeights"/>, <see cref="WriteWeights"/>).
         /// </summary>
         internal static Mesh Prepare(
             Mesh source,
@@ -141,19 +143,140 @@ namespace FFXU.Runtime.Looks.Hair
         {
             info = null;
             if (source == null || profile == null) return source!;
+            long read = HairPrepCost.Mark();
+            var input = ReadWeights(source, materials, clothSubmeshes);
+            long solve = HairPrepCost.Mark();
+            HairPrepCost.Add(HairPrepCost.WeightsRead, read);
+            if (input == null) return source;
+            var weights = SolveWeights(input, profile);
+            long write = HairPrepCost.Mark();
+            HairPrepCost.Add(HairPrepCost.WeightsSolve, solve);
+            var result = WriteWeights(source, weights, mutateInPlace, out info);
+            HairPrepCost.Add(HairPrepCost.WeightsWrite, write);
+            return result;
+        }
 
-            var verts = source.vertices;
-            int vCount = verts.Length;
-            var weights = source.boneWeights;
+        /// <summary>
+        /// What one mesh's materials are to the hair analysis, per submesh: none (no material entry), an ordinary
+        /// material, an alpha cut at a threshold above 0.05 (a hair card or eyelashes), or the cloth shader.
+        /// </summary>
+        internal const byte MaterialNone = 0, MaterialPlain = 1, MaterialCut = 2, MaterialCloth = 3;
+
+        /// <summary>
+        /// Lane B246: what the strand analysis and the weight solve read from a mesh, captured in one pass on the
+        /// main thread (<see cref="HairMeshData.Read"/>) so that everything after it is pure work on arrays.
+        /// </summary>
+        internal sealed class HairMeshData
+        {
+            internal readonly Vector3[] Vertices;
+            internal readonly BoneWeight[] Weights;
+            /// <summary>Each submesh's triangle indices (one per submesh).</summary>
+            internal readonly int[][] Triangles;
+            /// <summary>Per submesh, <see cref="MaterialNone"/>..<see cref="MaterialCloth"/>.</summary>
+            internal readonly byte[] Materials;
+            /// <summary>Per submesh, true where the game drives it as cloth (never hair).</summary>
+            internal readonly bool[]? ClothSubmeshes;
+            internal int SubmeshCount => Triangles.Length;
+            internal int VertexCount => Vertices.Length;
+
+            internal HairMeshData(Vector3[] vertices, BoneWeight[] weights, int[][] triangles, byte[] materials, bool[]? clothSubmeshes)
+            {
+                Vertices = vertices;
+                Weights = weights;
+                Triangles = triangles;
+                Materials = materials;
+                ClothSubmeshes = clothSubmeshes;
+            }
+
+            /// <summary>Main thread: every array the analysis reads, read once.</summary>
+            internal static HairMeshData Read(Mesh source, Material[]? materials, bool[]? clothSubmeshes)
+            {
+                int subCount = source.subMeshCount;
+                var triangles = new int[subCount][];
+                var kinds = new byte[subCount];
+                for (int s = 0; s < subCount; s++)
+                {
+                    triangles[s] = source.GetTriangles(s);
+                    if (materials != null && s < materials.Length && materials[s] is { } mat)
+                    {
+                        kinds[s] = mat.shader != null && string.Equals(mat.shader.name, "FFXU/Classic/Cloth", StringComparison.Ordinal)
+                            ? MaterialCloth
+                            : mat.HasProperty("_AlphaThreshold") && mat.GetFloat("_AlphaThreshold") > 0.05f ? MaterialCut : MaterialPlain;
+                    }
+                }
+                return new HairMeshData(source.vertices, source.boneWeights, triangles, kinds, clothSubmeshes);
+            }
+
+            /// <summary>True when the submesh is a hair card candidate: not cloth, and cut at a threshold (or with no material).</summary>
+            internal bool MayBeHair(int s) => Materials[s] != MaterialCloth && Materials[s] != MaterialPlain;
+
+            /// <summary>True when the submesh cannot be opaque head skin (the game draws it as cloth, or it is alpha cut).</summary>
+            internal bool IsNotOpaque(int s) => Materials[s] == MaterialCloth || Materials[s] == MaterialCut;
+        }
+
+        /// <summary>What the weight solve reads beyond the mesh: the bone matrices and the UV4/UV5 it keeps elsewhere.</summary>
+        internal sealed class HairWeightsInput
+        {
+            internal readonly HairMeshData Mesh;
+            internal readonly Matrix4x4[] Bindposes;
+            /// <summary>Existing UV4 (<c>(x, y)</c> is the first guide pair), zero-filled where the mesh has none.</summary>
+            internal readonly Vector2[] Uv4;
+            internal readonly Vector2[] Uv5;
+
+            internal HairWeightsInput(HairMeshData mesh, Matrix4x4[] bindposes, Vector2[] uv4, Vector2[] uv5)
+            { Mesh = mesh; Bindposes = bindposes; Uv4 = uv4; Uv5 = uv5; }
+        }
+
+        /// <summary>The weight solve's result: the two guide channels and the hair metadata (null when no submesh qualified).</summary>
+        internal sealed class HairWeights
+        {
+            internal readonly Vector2[] Uv4;
+            internal readonly Vector2[] Uv5;
+            internal readonly PartyHairMeshInfo Info;
+
+            internal HairWeights(Vector2[] uv4, Vector2[] uv5, PartyHairMeshInfo info)
+            { Uv4 = uv4; Uv5 = uv5; Info = info; }
+        }
+
+        /// <summary>
+        /// Lane B246, main thread: reads a mesh for the weight solve. Null when the mesh cannot carry weights
+        /// (no vertices, weights that do not match, no bindposes).
+        /// </summary>
+        internal static HairWeightsInput? ReadWeights(Mesh source, Material[]? materials, bool[]? clothSubmeshes)
+        {
+            var data = HairMeshData.Read(source, materials, clothSubmeshes);
             var binds = source.bindposes;
-            if (vCount == 0 || weights.Length != vCount || binds.Length == 0) return source;
+            int vCount = data.VertexCount;
+            if (vCount == 0 || data.Weights.Length != vCount || binds.Length == 0) return null;
+
+            // Preserve any existing UV4/UV5 channels on non-hair submeshes (e.g. PS2 cloth index UVs on channels 4/5).
+            var uv4List = new List<Vector2>(vCount);
+            var uv5List = new List<Vector2>(vCount);
+            source.GetUVs(4, uv4List);
+            source.GetUVs(5, uv5List);
+            return new HairWeightsInput(data, binds,
+                uv4List.Count == vCount ? uv4List.ToArray() : new Vector2[vCount],
+                uv5List.Count == vCount ? uv5List.ToArray() : new Vector2[vCount]);
+        }
+
+        /// <summary>Pure work on arrays (lane B246: runs on a worker): the hair weights of one mesh.</summary>
+        internal static HairWeights? SolveWeights(HairWeightsInput input, PartyHairProfile profile)
+        {
+            var src = input.Mesh;
+            var verts = src.Vertices;
+            int vCount = verts.Length;
+            var weights = src.Weights;
+            var binds = input.Bindposes;
+            int subCount = src.SubmeshCount;
+            var uv4 = input.Uv4;
+            var uv5 = input.Uv5;
+            bool[]? clothSubmeshes = src.ClothSubmeshes;
 
             // Global crown height in mesh bind space (-Y is up in FFX glTF bind pose).
             float globalMinY = float.MaxValue;
             for (int i = 0; i < vCount; i++)
                 if (verts[i].y < globalMinY) globalMinY = verts[i].y;
 
-            int subCount = source.subMeshCount;
             var candidateSubs = new List<int>(8);
             var boneTopAccum = new Dictionary<int, float>(16);
 
@@ -163,16 +286,9 @@ namespace FFXU.Runtime.Looks.Hair
                 if (clothSubmeshes != null && s < clothSubmeshes.Length && clothSubmeshes[s]) continue;
                 // Only non-cloth alpha-masked hair card submeshes qualify (never opaque face/skin/eyes/bandana,
                 // and never submeshes already bound to ClassicCloth displacement transfer such as swapped Wakka c105).
-                if (materials != null && s < materials.Length && materials[s] != null)
-                {
-                    var mat = materials[s];
-                    if (mat.shader != null && string.Equals(mat.shader.name, "FFXU/Classic/Cloth", StringComparison.Ordinal))
-                        continue;
-                    if (!mat.HasProperty("_AlphaThreshold") || mat.GetFloat("_AlphaThreshold") <= 0.05f)
-                        continue;
-                }
+                if (!src.MayBeHair(s)) continue;
 
-                var tris = source.GetTriangles(s);
+                var tris = src.Triangles[s];
                 if (tris.Length < 3) continue;
 
                 float minY = float.MaxValue, maxY = float.MinValue, maxZ = float.MinValue, maxAbsX = 0f;
@@ -205,7 +321,7 @@ namespace FFXU.Runtime.Looks.Hair
                 candidateSubs.Add(s);
             }
 
-            if (candidateSubs.Count == 0 || boneTopAccum.Count == 0) return source;
+            if (candidateSubs.Count == 0 || boneTopAccum.Count == 0) return null;
 
             // Pick the Head bone: highest-weight bone among top-of-head vertices whose bind position sits near the head.
             int headBone = -1;
@@ -224,7 +340,7 @@ namespace FFXU.Runtime.Looks.Hair
                     headBone = bi;
                 }
             }
-            if (headBone < 0) return source;
+            if (headBone < 0) return null;
 
             Matrix4x4 headInvBind = binds[headBone].inverse;
             Vector3 headPosBind = new Vector3(headInvBind.m03, headInvBind.m13, headInvBind.m23);
@@ -232,20 +348,12 @@ namespace FFXU.Runtime.Looks.Hair
             // Analyze connected hair strand components and compute strictly root-pinned geodesic cantilever weights.
             // Lane B230 (d): Prepare only needs the weights and strand count; skip HairStrandComponent / Vertices / Normals.
             AnalyzeStrandsCore(
-                source, materials, clothSubmeshes, headBone, headPosBind,
+                src, headBone, headPosBind,
                 candidateSubs, profile,
                 buildComponents: false, includeGeometry: false,
                 out int strandCount, out var vertexCantilever, out var vertexIsUpright, out var vertexInQualifyingSub);
 
-            if (strandCount == 0) return source;
-
-            // Preserve any existing UV4/UV5 channels on non-hair submeshes (e.g. PS2 cloth index UVs on channels 4/5).
-            var uv4List = new List<Vector2>(vCount);
-            var uv5List = new List<Vector2>(vCount);
-            source.GetUVs(4, uv4List);
-            source.GetUVs(5, uv5List);
-            var uv4 = uv4List.Count == vCount ? uv4List.ToArray() : new Vector2[vCount];
-            var uv5 = uv5List.Count == vCount ? uv5List.ToArray() : new Vector2[vCount];
+            if (strandCount == 0) return null;
 
             var chainTipSum = new Vector3[PartyHairProfile.ChainCount];
             var chainTipWeight = new float[PartyHairProfile.ChainCount];
@@ -283,14 +391,14 @@ namespace FFXU.Runtime.Looks.Hair
                 if (w.w > 0.05f) { chainTipSum[3] += p * w.w; chainTipWeight[3] += w.w; }
             }
 
-            if (weightedVerts == 0) return source;
+            if (weightedVerts == 0) return null;
 
             // A strand can span several hair submeshes (review fix): every candidate submesh holding a weighted
             // vertex gets the runtime's displacement block, not only the submesh of a strand's first vertex.
             for (int ci = 0; ci < candidateSubs.Count; ci++)
             {
                 int sub = candidateSubs[ci];
-                var ctris = source.GetTriangles(sub);
+                var ctris = src.Triangles[sub];
                 for (int ti = 0; ti < ctris.Length; ti++)
                 {
                     int vi = ctris[ti];
@@ -303,7 +411,7 @@ namespace FFXU.Runtime.Looks.Hair
                 }
             }
 
-            if (activeSubSet.Count == 0) return source;
+            if (activeSubSet.Count == 0) return null;
             var qualifyingSubList = new List<int>(activeSubSet);
             qualifyingSubList.Sort();
 
@@ -328,12 +436,7 @@ namespace FFXU.Runtime.Looks.Hair
                 tipsBind[c] = tBind;
             }
 
-            Mesh dst = mutateInPlace ? source : UnityEngine.Object.Instantiate(source);
-            if (!mutateInPlace) dst.name = source.name + " (PartyHair)";
-            dst.SetUVs(4, uv4);
-            dst.SetUVs(5, uv5);
-
-            info = new PartyHairMeshInfo(
+            return new HairWeights(uv4, uv5, new PartyHairMeshInfo(
                 profile,
                 headBone,
                 binds[headBone],
@@ -341,7 +444,22 @@ namespace FFXU.Runtime.Looks.Hair
                 rootsBind,
                 tipsBind,
                 qualifyingSubList.ToArray(),
-                weightedVerts);
+                weightedVerts));
+        }
+
+        /// <summary>
+        /// Lane B246, main thread: clones <paramref name="source"/> (unless <paramref name="mutateInPlace"/> is true) and
+        /// gives it the solved guides. A null <paramref name="weights"/> (no hair to weight) returns the mesh unchanged.
+        /// </summary>
+        internal static Mesh WriteWeights(Mesh source, HairWeights? weights, bool mutateInPlace, out PartyHairMeshInfo? info)
+        {
+            info = null;
+            if (weights == null) return source;
+            Mesh dst = mutateInPlace ? source : UnityEngine.Object.Instantiate(source);
+            if (!mutateInPlace) dst.name = source.name + " (PartyHair)";
+            dst.SetUVs(4, weights.Uv4);
+            dst.SetUVs(5, weights.Uv5);
+            info = weights.Info;
             return dst;
         }
 
@@ -431,15 +549,16 @@ namespace FFXU.Runtime.Looks.Hair
             out bool[] vertexInQualifyingSub,
             bool includeGeometry = false) =>
             AnalyzeStrandsCore(
-                source, materials, clothSubmeshes, headBone, headPosBind,
+                HairMeshData.Read(source, materials, clothSubmeshes), headBone, headPosBind,
                 candidateSubmeshes, profile,
                 buildComponents: true, includeGeometry: includeGeometry,
                 out _, out vertexCantilever, out vertexIsUpright, out vertexInQualifyingSub);
 
-        private static List<HairStrandComponent> AnalyzeStrandsCore(
-            Mesh source,
-            Material[]? materials,
-            bool[]? clothSubmeshes,
+        /// <summary>
+        /// Lane B246: the same analysis over captured arrays (<see cref="HairMeshData"/>), so it can run on a worker.
+        /// </summary>
+        internal static List<HairStrandComponent> AnalyzeStrandsCore(
+            HairMeshData source,
             int headBone,
             Vector3 headPosBind,
             IList<int> candidateSubmeshes,
@@ -451,9 +570,10 @@ namespace FFXU.Runtime.Looks.Hair
             out bool[] vertexIsUpright,
             out bool[] vertexInQualifyingSub)
         {
-            var verts = source.vertices;
+            var verts = source.Vertices;
             int vCount = verts.Length;
-            var weights = source.boneWeights;
+            var weights = source.Weights;
+            bool[]? clothSubmeshes = source.ClothSubmeshes;
             strandCount = 0;
             vertexCantilever = new float[vCount];
             vertexIsUpright = new bool[vCount];
@@ -468,21 +588,14 @@ namespace FFXU.Runtime.Looks.Hair
             var opGrid = new Dictionary<long, List<Vector3>>(256);
             float opaqueMinY = float.MaxValue;
             int opaqueCount = 0;
-            int subCount = source.subMeshCount;
+            int subCount = source.SubmeshCount;
             for (int s = 0; s < subCount; s++)
             {
                 if (candSet.Contains(s)) continue;
                 if (clothSubmeshes != null && s < clothSubmeshes.Length && clothSubmeshes[s]) continue;
-                if (materials != null && s < materials.Length && materials[s] != null)
-                {
-                    var m = materials[s];
-                    if (m.shader != null && string.Equals(m.shader.name, "FFXU/Classic/Cloth", StringComparison.Ordinal))
-                        continue;
-                    if (m.HasProperty("_AlphaThreshold") && m.GetFloat("_AlphaThreshold") > 0.05f)
-                        continue;
-                }
+                if (source.IsNotOpaque(s)) continue;
 
-                var tris = source.GetTriangles(s);
+                var tris = source.Triangles[s];
                 var seenOp = new HashSet<int>();
                 for (int ti = 0; ti < tris.Length; ti++)
                 {
@@ -525,7 +638,7 @@ namespace FFXU.Runtime.Looks.Hair
             for (int csi = 0; csi < candidateSubmeshes.Count; csi++)
             {
                 int cs = candidateSubmeshes[csi];
-                var ctris = source.GetTriangles(cs);
+                var ctris = source.Triangles[cs];
                 if (ctris.Length < 3) continue;
 
                 var csVerts = new List<int>(ctris.Length / 2);
