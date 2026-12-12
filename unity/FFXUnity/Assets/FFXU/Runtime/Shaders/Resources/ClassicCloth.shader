@@ -106,6 +106,27 @@ Shader "FFXU/Classic/Cloth"
         }
         Pass
         {
+            // lane B249: drawn only by ActorFadeDepth's own pass (its tag is in none of the pipeline's lists)
+            Name "FFXU_FadeDepth"
+            Tags { "LightMode"="FFXU_FadeDepth" }
+            Cull [_Cull]
+            ZTest Always
+            ZWrite Off
+            Blend One One
+            BlendOp Min
+            ColorMask R
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragFadeDepth
+            #pragma target 3.5
+            #define FFXU_FADE_DEPTH 1
+            #define FFX_CHARACTER 1
+            #define FFX_CLOTH 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
             Name "DepthNormals"
             Tags { "LightMode"="DepthNormals" }
             Cull [_Cull]
