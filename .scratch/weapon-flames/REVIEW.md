@@ -1,5 +1,5 @@
 land with follow-ups
-reviewed head 9fd8b3f7c (lane ea8fc5c13/f485af554 + review fixes 72f93cb22, 9fd8b3f7c)
+reviewed head afc06b526 (round 2: 9be2b46a6, afc06b526 on top of round 1 72f93cb22, 9fd8b3f7c; lane ea8fc5c13/f485af554)
 
 # B253 weapon-flames review (Opus, effort high)
 
@@ -13,7 +13,54 @@ runs unbroken from grip to tip.
 One correctness bug was in the lean state: a sheet that was not drawn on the previous frame kept its old trail.
 72f93cb22 fixes it and adds a test. Cost stays flat and the sweep is exact.
 
-## Findings
+## Round 2 (lead's look: fast-swing wedge, white hilt puff)
+
+1. **Hard pale wedge and flat flare at the far end of a fast swing (fixed in 9be2b46a6).**
+   - **Cause.** Nothing in `EvalSheet` faded the flame before the quad's own box, so dense flame reached the quad edge
+     and was cut straight. Two things pushed it there: the shader widens the sheet up to 1.9× on a steep blade but the
+     C# box (`BuildBladeSheet`) did not, and the height noise never forced the top to die out, so the lean carried a
+     dense top band to the box's upper edge (the flat flare).
+   - **Fix.** `topFade` (the flame dies with height whatever the noise says), a ragged end `cap` past the run's ends,
+     and a soft box window `win` rebuilt from the quad's own numbers, ragged by the tongue noise; the C# box now uses
+     the same steep widening (`steepW`). The outline is now flame everywhere, never the quad.
+2. **White puff at the hilt (fixed in 9be2b46a6).**
+   - **Cause.** `q` was clamped to [-L, L], so the noise froze past each end and left a smooth, noise-free cap. At
+     full core and temperature that cap soft-clipped to white over the sky.
+   - **Fix.** The noise runs on the unclamped position; the ends taper in height, core, temperature and brightness
+     (`endT` over 2.5 widths). The hilt now starts as a low orange flame.
+   - **Measure.** Near-white pixels in the hilt box of census shot 00 (Classic has 0): lane 346, round 1 187,
+     round 2 9.
+3. **Census 04 outside-weapon=1.06 (follow-up 2 of round 1; fixed in afc06b526 + test).**
+   - **Cause.** The run's smoothed half-length lags a fast swing, and it was clipped to the weapon only when the run
+     was captured. Mid-swing the drawn blade was shorter than the stored run.
+   - **Fix.** `EmitSources` clips the sheet's run to the weapon's box as drawn this frame (plus slack) and recentres
+     it; the lean still uses the original base. Census max outside-weapon now 0.19.
+   - **Test.** `TheSheetsEndsStayOnTheWeaponAsDrawnNow`.
+4. **Not ours.** The thin straight translucent streaks left in some fast-swing frames are the game's own slash trail;
+   they show the same in Classic (`rv/swing-wedge-classic.png`).
+
+**Stills (rv/, rows aligned on the first sky frame because run timing differs):**
+- `swing-zoom-r2.png`: rows lane, round 1, round 2, Bushido +0..+36. At +23..+29 round 2 has no straight edge and no
+  flat flare; ends are soft and ragged. Close-ups `swing-wedge-r2.png`, `swing-end-r2.png` (full res).
+- `idle-r2.png`: rows lane, round 1, round 2, Classic; `idle-hilt-r2.png` zooms the hilt.
+
+**Checks (round 2).** Compile ok. `test EditMode "Fire|IntroFire|TorchBob|Modding"` 199/199 (the last shader-only
+tweak came after it; it changes no tested code, compile re-checked). Player build ok; every run exits 0, log-scan
+clean. Sweep 7 15 27: 3/3 PASS, 3 exact, median / worst 6.918 / 9.184.
+
+**Cost (round 2, x-left, battle 18,0,1, 20 s windows; ms, mean / p95 / p99).** The box was busier than in round 1
+(CPU 55 %, other GPU 8 %), so all means sit higher; compare on − off only.
+
+| run | weapon fire | main work | render | GPU |
+|---|---|---|---|---|
+| Sheet | off | 4.449 / 6.740 / 8.684 | 1.449 / 2.053 / 2.583 | 3.323 / 4.275 / 4.688 |
+| Sheet | on (3 flames) | 4.339 / 6.475 / 8.137 | 1.519 / 2.226 / 2.647 | 3.335 / 4.329 / 4.687 |
+| Plumes | off | 4.456 / 6.766 / 8.652 | 1.474 / 2.109 / 2.603 | 3.313 / 4.207 / 4.788 |
+| Plumes | on (9 flames) | 4.347 / 6.522 / 8.146 | 1.517 / 2.102 / 2.576 | 3.390 / 4.268 / 4.600 |
+
+- On − off GPU mean: Sheet +0.01, Plumes +0.08. Render: Sheet +0.07, Plumes +0.04. Flat.
+
+## Findings (round 1)
 
 1. **Glow strip (look; fixed in 9fd8b3f7c).**
    - **Cause.** `SheetFrame` clamps `q` only at the run's ends. Inside the run `lat ≈ 0` along the whole edge, so
@@ -37,7 +84,7 @@ One correctness bug was in the lean state: a sheet that was not drawn on the pre
 3. **Hue test was circular (test; fixed in 72f93cb22).**
    - `TheSheetTakesTheClassicSpritesHue` passed even with `SheetTint` set to 0.
    - It now pins `TintAmount` in [0.2, 0.45].
-4. **One sheet end sits slightly outside the weapon in the mid-swing census (follow-up, not fixed).** Census shot 04
+4. **One sheet end sits slightly outside the weapon in the mid-swing census (fixed in round 2, afc06b526).** Census shot 04
    (Tidus, mid-swing) reports outside-weapon=1.06; the limit is 1. This is the lane's own geometry, at the extreme of a fast swing.
 5. **Over open sky the red tips can look pink (follow-up, not fixed).** The fire is additive, and red added over blue
    sky turns pink. The campfires behave the same way.
@@ -133,8 +180,7 @@ HEAD 9fd8b3f7c. Times are ms, mean / p95 / p99.
 
 1. Run F7 mid-battle and leave/re-enter live. Both are covered in code by `Reset()` and the gap rule, but neither was
    run live.
-2. Mid-swing sheet end outside-weapon=1.06, just over the limit of 1 (census shot 04, Tidus). Consider clamping the
-   run's far end to the blade at swing extremes.
+2. ~~Mid-swing sheet end outside-weapon=1.06~~: fixed in round 2 (afc06b526), census max now 0.19.
 3. Over open sky the red tips can look pink, because the fire is additive. A slightly darker tip, or a little alpha
    blend for the top wisps, would help; it would apply to all Remastered fire.
 4. Enemy weapons: no devsave battle with a burning enemy weapon was checked.
