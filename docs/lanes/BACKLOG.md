@@ -751,6 +751,40 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
+
+Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage until 2026-12-13. Read-only copies in
+`.scratch/owner-2026-12-13/reports/`.
+- `mihn00_a_2` (20:02 on 12-09): the owner's own follow-up to the 20:02 battle-fire report; done by B178 (2a69d7f8).
+- **Thunder Plains** (kami00 0004/0006 colour-bar flashes, kami00_a 0003 lightning minigame keeps the player's speed,
+  kami00 2356 dodge counter under the minimap, kami00_a 2354 Auron's Guard targets, kami00_a 2357 HP label off-screen,
+  kami01 0019 multi-part messages run together) → **lane B248 `thunder-plains`** (glm-5.4; brief
+  `docs/lanes/briefs/B248-thunder-plains.md`).
+- **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
+  ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
+  `docs/lanes/briefs/B249-farplane-look.md`).
+- **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
+  table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
+  `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
+  **B250 landed 05eea5e71** (owner checks 228-229; Opus-high review: land with follow-ups, 7 fix commits).
+  Grid stats row + exact hover key; Triangle party table (first-open spike from an unwarmed "—" fixed, 23 vs 26 ms
+  base; `UiWarmGlyphsTests` scans UI sources, 9 more glyphs warmed, 12 fallback-font symbols drawn once at boot);
+  subtitle speaker styles (run flag `--subtitle-name-style`). World map: place names are type-1 TO windows; FFXU
+  stretched x over the 16:9 painting and clamped x ≥ 8. Now the game's `TOWideWindowX` box (hs = H/416, 32/12
+  padding) inside the painting rect, for every borderless label; test fails on the old transform. Sweep 3/3.
+  Follow-ups: (a) 4:3 "[V] status" hint overlaps the grid stats row; (b) grid stats are base, not equipment;
+  (c) Luca/Besaid still 33/46 px left of their stops, text ~16 px low: compare with a real kami0000 capture;
+  (d) a few MessageView.cs lines over 120 chars; (e) glyph scan misses Lua mod UI and run-time decoded text.
+- Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
+  **B247 `garment-pins`** (glm-5.4).
+  **B247 landed 3e80a48d0** (owner check 227; Opus-high review: land with follow-ups, no fixes). Free garment
+  vertices hang from their pins (`GarmentSkin.Hang`, 914 → 0 deeper than their pin); pinned HD skirt vertices hold
+  their skin. Walking clips: Kimahri's loincloth hangs from the sash, Yuna/Lulu/Auron swing as before; Classic
+  within run noise; sweep 3/3; per frame flat, 0 B GC. Follow-ups: (a) load cost 45.6 ms for the party (up to
+  14.5 ms cold) on the main thread → move to `PrepareInstanceMeshesAsync` or cache "nothing to change"; (b) HD
+  skirt seam opens to 0.62, loincloth split edge stretches 2.76; (c) `--pose-closeup` under Classic films the room;
+  (d) no field close-up of c103.
+
 ## Owner bug reports 2026-12-10 afternoon (builds 119/121)
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) and `farplane/Player.log`.

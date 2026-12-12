@@ -414,6 +414,10 @@ namespace FFXU.Runtime.UI
                     _prefs.SubtitleBackground = !_prefs.SubtitleBackground;
                     _ui.Messages?.SyncBands();
                 }, overrideArg: null, commandLine: subtitleBgCli);
+            Choice(InterfacePage, "Subtitle speaker",
+                () => MessageView.SubtitleNameStyles[MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle)],
+                d => _prefs.SubtitleNameStyle = (MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle)
+                    + Math.Sign(d) + MessageView.SubtitleNameStyles.Length) % MessageView.SubtitleNameStyles.Length);
             // lane B217 (autosave-chocobo): Chocobo (default), Text ("Autosaving…"), or Off
             bool autosaveIndicatorCli = AutosaveChocobo.CliPinned;
             Choice(InterfacePage, "Autosave indicator",
