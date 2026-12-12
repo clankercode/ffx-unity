@@ -6,7 +6,7 @@ reviewed head 7f8bf13f5
 The implementer's work was kept where it held up live and redone where it didn't. Item 1 was undiagnosed: it is now
 diagnosed and fixed. Item 4 was wrongly diagnosed: the cause was a depth fault, not the camera. Items 2 and 3 were never
 proven: they are now proven live. Every claim below comes from the pictures and probe data in `.scratch/farplane-look/`
-and `.scratch/xleft/<run>/`. Runs are on x-boss (hidden, via `tools/xleft.sh`), using the owner's save copies and the
+and `.scratch/farplane-look/runs/<run>/` (stills of r7x/r9/r13; raw run folders cleaned). Runs are on x-boss (hidden, via `tools/xleft.sh`), using the owner's save copies and the
 owner's camera.
 
 ## Item 1: a pyrefly inside Chappu (owner 2328, ikai06)
@@ -97,7 +97,7 @@ owner's camera.
 
   - Far flies now carry about the game's light (half the old), with tails and colour.
   - Near flies (q69, about 86 units): rem 7591 vs game 6649 (r9), as before.
-  - Stills: `r9-q70-rc.png`, plus `.scratch/xleft/r13-q70r/{remastered,remastered-nofarfade,cards}.png`.
+  - Stills: `r9-q70-rc.png`, plus `runs/r13-q70r/{remastered,remastered-nofarfade,cards}.png`.
 - **Tests.**
   - `PyreFarFlyTests.ANearFlysGlowIsAsBeforeAndAFarOneFollowsItsCard`: with the 13 px floor put back, it fails on "quad
     at 0.5 px, size 1".
