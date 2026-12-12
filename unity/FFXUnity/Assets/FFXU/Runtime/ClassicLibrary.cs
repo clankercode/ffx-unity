@@ -186,6 +186,7 @@ namespace FFXU.Runtime
                         Log.Note("texture", n, has ? "done" : "failed");
                 }
                 asset = new Asset(import, extras, kind, name, _textures);
+                asset.GlbPath = path;
                 Log.Note(kind, name, "done");
                 if (kind == "map")
                 {
@@ -302,7 +303,9 @@ namespace FFXU.Runtime
                     import.Dispose();
                     return null;
                 }
-                return new Asset(import, extras, kind, name, null);
+                var loaded = new Asset(import, extras, kind, name, null);
+                loaded.GlbPath = path;
+                return loaded;
             }
             catch
             {
@@ -411,6 +414,8 @@ namespace FFXU.Runtime
 
         internal sealed partial class Asset : IDisposable
         {
+            /// <summary>The model's glb file (lane B247: its rig map lies beside it).</summary>
+            internal string? GlbPath;
             private readonly GltfImport? _import;
             private readonly GltfExtras _extras;
             private readonly string _kind, _name;
@@ -697,6 +702,9 @@ namespace FFXU.Runtime
                     }
                     if (part.Renderer is SkinnedMeshRenderer smr)
                     {
+                        // lane B247: in the Remastered look a garment drawn by its skin hangs from its pins, not from the legs
+                        if (!LiveLook.Classic && !Effects.GarmentSkin.Old && part.ClothSubmeshes != null)
+                            target = GetOrCreateGarment(target, smr, instance);
                         Looks.Hair.PartyHairMeshInfo? hairInfo = null;
                         if (hairProfile != null)
                         {
@@ -1006,6 +1014,39 @@ namespace FFXU.Runtime
                 return draped;
             }
 
+            /// <summary>Lane B247: per mesh, the copy whose cloth hangs from its pins (the mesh itself when nothing changed).</summary>
+            private readonly Dictionary<Mesh, Mesh> _garmentMeshes = new();
+            private readonly List<Effects.ClothView.Binding> _garmentBindings = new();
+
+            /// <summary>
+            /// Lane B247: <paramref name="source"/> with its cloth's free vertices re-bound (<see cref="GarmentSkin.Hang"/>): the
+            /// legs' share of each goes to the pin it hangs from. The model's rig map names its thighs; without one (or with
+            /// nothing to change) the mesh is left as it is.
+            /// </summary>
+            private Mesh GetOrCreateGarment(Mesh source, SkinnedMeshRenderer skin, Instance instance)
+            {
+                if (_garmentMeshes.TryGetValue(source, out var cached)) return cached;
+                Mesh hung = source;
+                if (GlbPath != null && System.IO.File.Exists(Animation.RigMaps.PathBeside(GlbPath)))
+                {
+                    var map = Animation.RigMaps.For(_name, GlbPath);
+                    if (map != null && Effects.GarmentSkin.Thighs(map, out int left, out int right))
+                    {
+                        _garmentBindings.Clear();
+                        foreach (var binding in instance.Cloth) if (binding.Renderer == skin) _garmentBindings.Add(binding);
+                        var weights = Effects.GarmentSkin.Hang(source, _garmentBindings, Effects.GarmentSkin.LegDepth(skin.bones, left, right));
+                        if (weights != null)
+                        {
+                            hung = UnityEngine.Object.Instantiate(source);
+                            hung.name = source.name + " (Garment)";
+                            hung.boneWeights = weights;
+                        }
+                    }
+                }
+                _garmentMeshes[source] = hung;
+                return hung;
+            }
+
             private Mesh GetOrCreateHairWeighted(
                 Mesh source,
                 Material[]? materials,
@@ -1253,6 +1294,10 @@ namespace FFXU.Runtime
                     if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
                         CoreUtils.Destroy(pair.Value);
                 _drapedMeshes.Clear();
+                foreach (var pair in _garmentMeshes)
+                    if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
+                        CoreUtils.Destroy(pair.Value);
+                _garmentMeshes.Clear();
                 foreach (var pair in _smoothedMeshes)
                     if (pair.Value != null && !ReferenceEquals(pair.Value, pair.Key))
                         CoreUtils.Destroy(pair.Value);
