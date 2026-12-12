@@ -256,6 +256,28 @@ fn pack(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     pack_at_boundary(exec)
 }
 
+/// Where a packed save loads (lane B254 sphere-load): the (entrance, map)
+/// written to record +0xb8/+0xba, which the load's `MapJump(-1, 0)` follows.
+///
+/// The game keeps that return point in the live record. Map entry
+/// (`TkInitScene`) sets it to the entrance just used, and a save sphere's
+/// script sets it to the sphere's own entrance before the save menu opens
+/// (`BackupEventJump`, native 0x016f, in all 104 sphere scripts). The game's
+/// writer (`TkMenuPreSave`) packs it unchanged, so a sphere save loads at the
+/// sphere. Keep it whenever it names the current map. Use the current map's
+/// entrance only when it names another map: rooms without a map-entry
+/// autosave leave the previous room's point behind.
+fn return_point(record: &[u8]) -> (u16, u16) {
+    let map = u16::from_le_bytes([record[0], record[1]]);
+    let kept_entrance = u16::from_le_bytes([record[0xb8], record[0xb9]]);
+    let kept_map = u16::from_le_bytes([record[0xba], record[0xbb]]);
+    if kept_map == map {
+        (kept_entrance, map)
+    } else {
+        (u16::from(record[0xc]), map)
+    }
+}
+
 fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
     let state = call(exec, SAVE_EVENT, &[])?;
     if !exec.arena().is_mapped(state, 0x68c0) || state == 0 {
@@ -277,8 +299,9 @@ fn pack_at_boundary(exec: &mut Exec) -> Result<(Vec<u8>, String), String> {
         let mut mem = exec.mem();
         mem.read_bytes(state, &mut copy);
         mem.write_bytes(scratch, &copy);
-        mem.write(scratch + 0xb8, u16::from(copy[0xc]));
-        mem.write(scratch + 0xba, u16::from_le_bytes([copy[0], copy[1]]));
+        let (entrance, map) = return_point(&copy);
+        mem.write(scratch + 0xb8, entrance);
+        mem.write(scratch + 0xba, map);
         mem.write(
             scratch + 0xa8,
             (u16::from(volume as u8) << 8) | music as u16,
@@ -585,6 +608,31 @@ pub unsafe extern "C" fn ffxu_take_save_load(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn record(map: u16, entered: u8, kept_entrance: u16, kept_map: u16) -> Vec<u8> {
+        let mut r = vec![0u8; 0x100];
+        r[0..2].copy_from_slice(&map.to_le_bytes());
+        r[0xc] = entered;
+        r[0xb8..0xba].copy_from_slice(&kept_entrance.to_le_bytes());
+        r[0xba..0xbc].copy_from_slice(&kept_map.to_le_bytes());
+        r
+    }
+
+    #[test]
+    fn return_point_keeps_a_sphere_entrance_on_this_map() {
+        // kami0300's sphere: entered by entrance 2, BackupEventJump(3).
+        assert_eq!(return_point(&record(162, 2, 3, 162)), (3, 162));
+        // Map-entry autosave only: the entrance used.
+        assert_eq!(return_point(&record(70, 2, 2, 70)), (2, 70));
+        assert_eq!(return_point(&record(140, 0, 8, 140)), (8, 140));
+    }
+
+    #[test]
+    fn return_point_drops_a_point_left_by_another_map() {
+        // A room without a map-entry autosave keeps the last room's point.
+        assert_eq!(return_point(&record(0x11a, 1, 3, 162)), (1, 0x11a));
+        assert_eq!(return_point(&record(162, 4, 0, 0)), (4, 162));
+    }
 
     #[test]
     fn load_rule_allows_everywhere_but_the_save_screen_battle_and_changes() {
