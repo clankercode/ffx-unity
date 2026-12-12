@@ -480,7 +480,7 @@ namespace FFXU.Runtime
                 if (g.Heads.Count > 0) mid /= g.Heads.Count;
                 Vector3 bl = Vector3.positiveInfinity, bh = Vector3.negativeInfinity;
                 foreach (var h in g.Heads) { bl = Vector3.Min(bl, h); bh = Vector3.Max(bh, h); }
-                bool scattered = g.Heads.Count > 1 && PyreflyCardTracker.ScatteredHeads(bh - bl, g.MinWidth);
+                bool scattered = g.Heads.Count > 1 && PyreflyCardTracker.ScatteredHeads(bh - bl, g.Width);
                 _groups.Append(s.Update).Append('\t').Append(kv.Key.Id).Append('\t').Append(kv.Key.Hi.ToString("X8")).Append('\t')
                     .Append(g.Head).Append('\t').Append(g.Trail).Append('\t').Append(F(spread)).Append('\t').Append(F(g.Width))
                     .Append('\t').Append(F(g.Heads.Count > 0 ? g.MinWidth : 0)).Append('\t').Append(scattered ? 1 : 0)
