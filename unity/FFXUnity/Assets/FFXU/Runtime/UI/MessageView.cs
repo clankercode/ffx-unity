@@ -757,33 +757,64 @@ namespace FFXU.Runtime.UI
             && (window > 0 || frame.Anchor != 4);
 
         /// <summary>
-        /// Lane B164 (water-edges): places a borderless PS2 field label at <c>(x, y)</c> in 512x448 coordinates mapped
-        /// into the 16:9 painting rectangle inside <paramref name="view"/> (so route-map place names stay aligned to
-        /// the 16:9 2D map overlay at 21:9 and narrower aspects) using the game's <paramref name="anchor"/> (0 TL,
-        /// 1 BL, 2 TR, 3 BR, 4 centre).
+        /// Review of lane B250: the frame padding of message style 1 (<c>0x00c59ed8</c>: left/right 32, top/bottom 12
+        /// TO units), the style every route-map label sets (<c>Native_MsgSetStyle(w, 1)</c> in ka/kami0000 and
+        /// sw/swin0200). The script's point is the window's corner; its text starts this far inside.
+        /// </summary>
+        internal const float LabelInsetX = 32f, LabelInsetY = 12f;
+
+        /// <summary>
+        /// Review of lane B250: the 2D painting's rectangle in <paramref name="view"/>, as the UI prerender overlay draws
+        /// it (ClassicSurface.hlsl FFX_LAYER: <see cref="MapLayers.HorizontalScale"/> wide, <see cref="Viewport.LayerScaleY"/>
+        /// high, centred): the game's 16:9 scene box. Wider than the view below 16:9 (its sides cropped, as the layers are).
+        /// </summary>
+        internal static Rect PaintingRect(Vector2 view, float windowAspect)
+        {
+            float w = view.x * MapLayers.HorizontalScale(windowAspect);
+            float h = view.y * Viewport.LayerScaleY(Viewport.For(windowAspect));
+            return new Rect((view.x - w) * 0.5f, (view.y - h) * 0.5f, w, h);
+        }
+
+        /// <summary>
+        /// Review of lane B250: UI points per TO unit inside a borderless label (its pen columns <c>{07:xx}</c>): the
+        /// <see cref="AnchorBorderless"/> scale, the painting's height over 416.
+        /// </summary>
+        internal static float LabelPenScale(Vector2 view, float windowAspect) => PaintingRect(view, windowAspect).height / 416f;
+
+        /// <summary>The aspect the 3D and the 2D layers draw at this frame (the classic camera's, else the screen's).</summary>
+        internal static float CurrentWindowAspect()
+        {
+            float aspect = Screen.height > 0 ? Screen.width / (float)Screen.height : MapLayers.PaintingAspect;
+            if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) aspect = cam.aspect;
+            return aspect;
+        }
+
+        /// <summary>
+        /// Lane B164 (water-edges), corrected in the review of lane B250: places a borderless field label (a type-1
+        /// TO window, <c>yiWindowDrawPop</c>) whose script point is <c>(x, y)</c> in the game's 512x416 TO units, as the
+        /// PC game does: <c>TOWideWindowX</c> (<c>0x008b8430</c>) maps a type-1 window's x into a box 512 x H/416 wide
+        /// centred in the 16:9 scene (<c>(W - 512 hs) / 2 + x hs</c>, <c>hs = H / 416</c>), and y is <c>y hs</c>; the
+        /// scene box is <see cref="PaintingRect"/>, so the names keep to the painting at every aspect. The text starts
+        /// <see cref="LabelInsetX"/>, <see cref="LabelInsetY"/> inside the window, on the side the game's
+        /// <paramref name="anchor"/> (0 TL, 1 BL, 2 TR, 3 BR, 4 centre) names. Before, x/512 and y/448 of the painting
+        /// stretched the 4:3 box to 16:9, ignored the padding and clamped the negative x of kami00's labels (map 140
+        /// is one of the maps whose type-1 windows the game leaves unclamped, <c>0x01327104</c>) to the screen edge.
         /// </summary>
         internal static Vector2 AnchorBorderless(Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect)
         {
-            float scaleX = Mathf.Min(1f, MapLayers.HorizontalScale(windowAspect));
-            float paintW = view.x * scaleX;
-            float paintLeft = (view.x - paintW) * 0.5f;
-            float scaleY = Viewport.LayerScaleY(Viewport.For(windowAspect));
-            float paintH = view.y * scaleY;
-            float paintTop = (view.y - paintH) * 0.5f;
-            float px = paintLeft + x / 512f * paintW;
-            float py = paintTop + y / 448f * paintH;
-            float left, top;
-            switch (anchor)
-            {
-                case 1: left = px; top = py - size.y; break;
-                case 2: left = px - size.x; top = py; break;
-                case 3: left = px - size.x; top = py - size.y; break;
-                case 4: left = px - size.x * 0.5f; top = py - size.y * 0.5f; break;
-                default: left = px; top = py; break;
-            }
+            var paint = PaintingRect(view, windowAspect);
+            float hs = paint.height / 416f;
+            float boxLeft = paint.x + (paint.width - 512f * hs) * 0.5f;
+            bool right = anchor == 2 || anchor == 3, bottom = anchor == 1 || anchor == 3, centre = anchor == 4;
+            float insetX = centre ? 0f : right ? -LabelInsetX : LabelInsetX;
+            float insetY = centre ? 0f : bottom ? -LabelInsetY : LabelInsetY;
+            float px = boxLeft + (x + insetX) * hs;
+            float py = paint.y + (y + insetY) * hs;
+            float left = centre ? px - size.x * 0.5f : right ? px - size.x : px;
+            float top = centre ? py - size.y * 0.5f : bottom ? py - size.y : py;
             return new Vector2(
-                Mathf.Clamp(left, 8, Mathf.Max(8, view.x - size.x - 8)),
-                Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
+                Mathf.Clamp(left, 0f, Mathf.Max(0f, view.x - size.x)),
+                Mathf.Clamp(top, 0f, Mathf.Max(0f, view.y - size.y)));
         }
 
         /// <summary>
@@ -1251,7 +1282,13 @@ namespace FFXU.Runtime.UI
                 w.Seen = true;
                 var view = _root.layout.size;
                 bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
-                var layout = Layout(decoded, m.Flags >> 8, m.Choice, viewKnown ? PenScale(view) : ReferencePenScale);
+                // review of lane B250: a route-map label's pen columns at the game's type-1 scale (H/416 a TO unit,
+                // TOWideWindowX), the scale its window's point is placed at, not the 16:9 frame's 512 columns
+                var pen = viewKnown ? PenScale(view) : ReferencePenScale;
+                if (viewKnown && !OldPlace && !IsBlitzEvent(snap.World.Event) && m.Window < FFXU.Interop.MessageWindows.Count
+                    && frames && IsBorderlessLabel(snap.World.Battle, m.Window, _frames.Frames[m.Window], 0))
+                    pen = LabelPenScale(view, CurrentWindowAspect());
+                var layout = Layout(decoded, m.Flags >> 8, m.Choice, pen);
                 w.PenReach = PenReach(decoded);
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 bool blitz = IsBlitzEvent(snap.World.Event);
@@ -1830,8 +1867,7 @@ namespace FFXU.Runtime.UI
                 var size = Panel.layout.size;
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
-                float windowAspect = Screen.height > 0 ? Screen.width / (float)Screen.height : MapLayers.PaintingAspect;
-                if (StateView3D.ClassicCamera is { } cam && cam.pixelHeight > 0) windowAspect = cam.aspect;
+                float windowAspect = CurrentWindowAspect();
                 var at = Borderless
                     ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect)
                     : UseFrameRect
