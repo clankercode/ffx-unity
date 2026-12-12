@@ -99,17 +99,24 @@ namespace FFXU.Runtime.Effects
         /// weight to that pin, and every copy of a slot with it. A vertex already within its pin's, and a piece the model
         /// pins nowhere (it hangs where the exporter bound it), are kept. Null when no vertex changes.
         /// </summary>
-        internal static BoneWeight[]? Hang(Mesh mesh, IReadOnlyList<ClothView.Binding> cloth, byte[] depth)
+        internal static BoneWeight[]? Hang(Mesh mesh, IReadOnlyList<ClothView.Binding> cloth, byte[] depth) =>
+            Hang(new MeshSource(mesh), cloth, depth);
+
+        /// <summary>
+        /// The same from what a hair preparation holds of the mesh (lane B246): its arrays, filled as the mesh's
+        /// getters fill their lists, so the worker runs the one arithmetic.
+        /// </summary>
+        internal static BoneWeight[]? Hang(ISource mesh, IReadOnlyList<ClothView.Binding> cloth, byte[] depth)
         {
-            var source = mesh.boneWeights;
-            int count = mesh.vertexCount;
+            var source = mesh.Weights;
+            int count = mesh.VertexCount;
             if (source.Length != count || cloth.Count == 0) return null;
             var vertices = new List<Vector3>(count);
-            mesh.GetVertices(vertices);
+            mesh.Vertices(vertices);
             var colours = new List<Color>(count);
-            mesh.GetColors(colours);
+            mesh.Colours(colours);
             if (colours.Count != count) return null;
-            var bind = mesh.bindposes;
+            var bind = mesh.Bindposes;
             var origins = new Vector3[bind.Length];
             for (int b = 0; b < bind.Length; b++) origins[b] = bind[b].inverse.MultiplyPoint3x4(Vector3.zero);
             var weights = source;
@@ -122,8 +129,40 @@ namespace FFXU.Runtime.Effects
             return ReferenceEquals(weights, source) ? null : weights;
         }
 
+        /// <summary>
+        /// What <see cref="Hang"/> reads of a mesh: a mesh, or the arrays a hair preparation holds. Each fills its
+        /// list as the mesh's getter does.
+        /// </summary>
+        internal interface ISource
+        {
+            int VertexCount { get; }
+            int SubmeshCount { get; }
+            BoneWeight[] Weights { get; }
+            Matrix4x4[] Bindposes { get; }
+            void Vertices(List<Vector3> into);
+            void Colours(List<Color> into);
+            void Uvs(int channel, List<Vector4> into);
+            void Triangles(int submesh, List<int> into);
+        }
+
+        private sealed class MeshSource : ISource
+        {
+            private readonly Mesh _mesh;
+
+            internal MeshSource(Mesh mesh) => _mesh = mesh;
+
+            public int VertexCount => _mesh.vertexCount;
+            public int SubmeshCount => _mesh.subMeshCount;
+            public BoneWeight[] Weights => _mesh.boneWeights;
+            public Matrix4x4[] Bindposes => _mesh.bindposes;
+            public void Vertices(List<Vector3> into) => _mesh.GetVertices(into);
+            public void Colours(List<Color> into) => _mesh.GetColors(into);
+            public void Uvs(int channel, List<Vector4> into) => _mesh.GetUVs(channel, into);
+            public void Triangles(int submesh, List<int> into) => _mesh.GetTriangles(into, submesh);
+        }
+
         /// <summary>One pass of <see cref="Hang"/> over every bound surface; null when it moved nothing.</summary>
-        private static BoneWeight[]? Pass(Mesh mesh, IReadOnlyList<ClothView.Binding> cloth, byte[] depth, BoneWeight[] weights,
+        private static BoneWeight[]? Pass(ISource mesh, IReadOnlyList<ClothView.Binding> cloth, byte[] depth, BoneWeight[] weights,
             List<Vector3> vertices, List<Color> colours, Vector3[] origins)
         {
             int count = vertices.Count;
@@ -136,12 +175,12 @@ namespace FFXU.Runtime.Effects
             for (int c = 0; c < cloth.Count; c++)
             {
                 var binding = cloth[c];
-                if (binding.Renderer is not SkinnedMeshRenderer || binding.Submesh < 0 || binding.Submesh >= mesh.subMeshCount) continue;
+                if (binding.Renderer is not SkinnedMeshRenderer || binding.Submesh < 0 || binding.Submesh >= mesh.SubmeshCount) continue;
                 uvs.Clear();
-                mesh.GetUVs(binding.Surface.UV, uvs);
+                mesh.Uvs(binding.Surface.UV, uvs);
                 if (uvs.Count != count) continue;
                 for (int i = 0; i < count; i++) slot[i] = uvs[i].x;
-                mesh.GetTriangles(triangles, binding.Submesh);
+                mesh.Triangles(binding.Submesh, triangles);
                 var topology = ClothFallback.Build(vertices, slot, red, triangles, weights, binding.Surface.First, binding.Surface.Count, origins);
                 if (topology == null || topology.Free == 0) continue;
                 // the vertices of each slot: the copies a seam splits a position into share one

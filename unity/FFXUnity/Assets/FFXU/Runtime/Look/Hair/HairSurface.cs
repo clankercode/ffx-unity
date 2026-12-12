@@ -137,6 +137,7 @@ namespace FFXU.Runtime.Looks.Hair
 
         internal static LoopSubdivider.SubdividedMeshData[] Build(Part[] parts, PartyHairMeshInfo info)
         {
+            long costKnots = HairPrepCost.Mark();
             Vector3 origin = info.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero);
             float radius = info.Profile.HeadColliderRadius;
             var byPoint = new Dictionary<Vector3Int, Knot>();
@@ -195,6 +196,8 @@ namespace FFXU.Runtime.Looks.Hair
                 foreach (var pin in pins) nearestSq = Mathf.Min(nearestSq, (pin - knot.Point).sqrMagnitude);
                 knot.Guide *= Mathf.SmoothStep(0f, 1f, Mathf.Sqrt(nearestSq / spanSq));
             }
+            HairPrepCost.Add(HairPrepCost.Knots, costKnots);
+            long costRefine = HairPrepCost.Mark();
             var result = new LoopSubdivider.SubdividedMeshData[parts.Length];
             // Interpolating a mask and thresholding it is not the same as interpolating
             // already-pinned guides. Resolve new fixed samples before the mesh upload.
@@ -217,6 +220,7 @@ namespace FFXU.Runtime.Looks.Hair
                         foreach (int i in data.SubmeshIndices[sub])
                             if (attachments.Contains(data.Vertices[i])) data.Uvs[4]![i] = data.Uvs[5]![i] = Vector4.zero;
                 }
+            HairPrepCost.Add(HairPrepCost.Refine, costRefine);
             return result;
         }
 
@@ -243,6 +247,24 @@ namespace FFXU.Runtime.Looks.Hair
                         if (pins.Contains(positions[i])) u[i] = v[i] = Vector4.zero;
                 mesh.SetUVs(4, u); mesh.SetUVs(5, v);
             }
+        }
+
+        /// <summary>
+        /// Lane B246: the same roots as <see cref="PinContacts"/>, over the rebuilt hair renderer's arrays before they
+        /// are a mesh (<see cref="ClassicLibrary.Asset.SolveHairSurfaces"/> patches them there, on the worker).
+        /// </summary>
+        internal static HashSet<Vector3> StrandRoots(LoopSubdivider.SubdividedMeshData primary, PartyHairMeshInfo head,
+            byte[] materials, bool[]? clothSubmeshes)
+        {
+            var data = new PartyHairMeshPrep.HairMeshData(primary.Vertices, primary.BoneWeights!, primary.SubmeshIndices,
+                materials, clothSubmeshes);
+            var strands = PartyHairMeshPrep.AnalyzeStrandsCore(data, head.HeadUnityBone,
+                head.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero), head.HairSubmeshes, head.Profile,
+                buildComponents: true, includeGeometry: false, out _, out _, out _, out _);
+            var pins = new HashSet<Vector3>();
+            foreach (var strand in strands)
+                foreach (int i in strand.RootVertices) pins.Add(primary.Vertices[i]);
+            return pins;
         }
 
         private static LoopSubdivider.SubdividedMeshData Refine(Part part, Knot?[] map)
