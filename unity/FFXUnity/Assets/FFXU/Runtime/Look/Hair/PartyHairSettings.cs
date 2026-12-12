@@ -57,13 +57,21 @@ namespace FFXU.Runtime.Looks.Hair
             _cliOverride = ParseArg(GameSettings.Arg("remastered-hair"));
         }
 
-        internal static void SetTestOverride(bool? value) => _testOverride = value;
+        // A single-profile cost run must switch both the draw driver and mesh/atlas ownership.
+        private static PartyHairProfile? _costProfile;
+        internal static bool Includes(PartyHairProfile profile) => _costProfile == null || profile == _costProfile;
+
+        internal static void SetTestOverride(bool? value, PartyHairProfile? costProfile = null)
+        {
+            _testOverride = value;
+            _costProfile = value == true ? costProfile : null;
+        }
 
         public static void ResetForTest()
         {
             _parsedCli = false;
             _cliOverride = null;
-            _testOverride = null;
+            SetTestOverride(null);
         }
     }
 }

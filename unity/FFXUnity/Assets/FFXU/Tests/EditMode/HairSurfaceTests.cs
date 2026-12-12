@@ -106,6 +106,20 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void CostIsolationEndsWithTheOverride()
+        {
+            try
+            {
+                PartyHairSettings.SetTestOverride(true, PartyHairProfile.Rikku);
+                Assert.IsTrue(PartyHairSettings.Includes(PartyHairProfile.Rikku));
+                Assert.IsFalse(PartyHairSettings.Includes(PartyHairProfile.Yuna));
+                PartyHairSettings.SetTestOverride(null);
+                Assert.IsTrue(PartyHairSettings.Includes(PartyHairProfile.Yuna));
+            }
+            finally { PartyHairSettings.ResetForTest(); }
+        }
+
+        [Test]
         public void ClassicWinsEvenWhenTheCostTestRequestsHair()
         {
             try
