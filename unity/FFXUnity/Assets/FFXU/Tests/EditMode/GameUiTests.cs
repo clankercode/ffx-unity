@@ -29,6 +29,16 @@ namespace FFXU.Tests
             Assert.That(split!.Invoke(null, new object[] { body, subtitle, style, snap, text }), Is.EqualTo((name, line)));
         }
 
+        [TestCase(null, -1)]
+        [TestCase("", -1)]
+        [TestCase("badge", 1)]
+        [TestCase("Legacy", 3)]
+        [TestCase("2", 2)]
+        [TestCase("4", -1)]
+        [TestCase("Bold", -1)]
+        public void SubtitleNameStyleArgumentNamesAStyle(string? value, int style) =>
+            Assert.That(MessageView.ParseSubtitleNameStyle(value), Is.EqualTo(style));
+
         [Test]
         public void DialogueStripsControlCodesWithoutLosingExpandedNames()
         {
