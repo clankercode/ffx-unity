@@ -837,6 +837,18 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   First table on the landed build, with a First "before".
   Post-land: compile ok, EditMode `Cloth|Camera|BoxHold|HdSleeves` 208/206/0/2, POSTLAND OK.
   (g) + (j) → **lane B242 `cloth-list`** (glm-5.4; brief `docs/lanes/briefs/B242-cloth-list.md`).
+  **Landed 92fbf5c32** (B242, lane 976d66cea; glm-5.4 lane + glm-5.4 high review: land with follow-ups, 3 fix
+  commits). The cloth list is kept over plain game updates and built again only on a change (actor key, camera, F7,
+  cut, room, late frame, segment layout, a surface taken over); the texels refill on a kept update. Hall list cost
+  Game 0.34 → 0.18 ms, Third 0.38 → 0.21 (built again in 1-2 % of frames); kino07 449/449 rebuilds → 0 (review fix:
+  HD hair groups were keyed without their group). Review fixes also: unmatched count and a forced surface's
+  measure on kept updates, the stamps, a rebuild-reason counter. Third minus Game unchanged (+1.20 on the review's
+  run; p95 +0.62): the list costs the same under both cameras. 232 tests (230 passed, 2 skipped), look within
+  spread, sweep 3/3 exact. No owner check. Evidence: `.scratch/landed/cloth-list/` (REPORT.md, REVIEW.md).
+  Follow-ups: (k) **Third within 1 ms needs the C# cloth step cheaper**: 0.58 ms a frame under Third (pack
+  0.13-0.17 and copy back 0.05-0.07 → state in job memory; pose 0.18 → into the job); (l) kino07: HD hair group
+  texels 0.40-0.43 ms a list frame (five characters) written again every update; (m) First not rerun after the
+  review (lane: +0.77 → +0.59, within).
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).
