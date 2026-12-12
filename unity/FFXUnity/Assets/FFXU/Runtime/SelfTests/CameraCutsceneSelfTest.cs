@@ -125,6 +125,13 @@ namespace FFXU.Runtime
         private int _talkRound = 1, _talkedInRound;
         private bool _talkedEver;
         private string _talkLevel = "";
+        /// <summary>talk-all (lane B244): the walker's path searches of the leader's place (<see cref="TalkPaths"/>), where
+        /// the leader stood for them (<see cref="TalkPathsAt"/>), the room, and how the room stood (targets and characters,
+        /// <see cref="RoomStamp"/>): a pick at the same place, in a room that stands as it did, asks no path again.</summary>
+        private TalkPaths? _talkPaths;
+        private Vector3 _talkPathsAt;
+        private string _talkPathsLevel = "";
+        private int _talkPathsStamp;
         private double _controlSteady = -1;
         private bool _movieActive, _movieSeen, _movieClosed, _moviePictureShown;
         private string _movieName = "";
@@ -521,9 +528,80 @@ namespace FFXU.Runtime
         /// is one, whatever ended it. A shorter one is one only when the walker took it and ended it itself (it refused
         /// the talk, arrived short, gave up stuck): from the same place it would end the same way, and walking there
         /// again and again would keep the room from being finished. A short walk the game or the player ended (the control
-        /// taken, a key, a menu) is not one. A stick walk's is one by its time alone.</summary>
+        /// taken, a key, a menu) is not one. A stick walk's (lane B244: the game's stick for the walker, which found no
+        /// path) is one whatever its time: before, one under <see cref="TriedSeconds"/> was none, and the next window made
+        /// it again from the same place until the run's time was up.</summary>
         internal static bool TalkFailed(double ranSeconds, bool walkerStarted, WalkCancelReason stop) =>
-            ranSeconds >= TriedSeconds || (walkerStarted && EndedByWalker(stop));
+            !walkerStarted || ranSeconds >= TriedSeconds || EndedByWalker(stop);
+
+        /// <summary>
+        /// talk-all (lane B244): the walker's path searches of one leader place, each made once. <see cref="NextTalkTarget"/>
+        /// asked the same search more than once while it picked (where a stone stands the leader, once per un-talked it may
+        /// lead to, and its own path beside that) and asked them all again at the next pick from the same place: a stick
+        /// walk that ends where it began, every window. Each of <paramref name="clear"/> (a character's path from here is
+        /// clear), <paramref name="standing"/> (where a walk to a character stands the leader) and <paramref name="leads"/>
+        /// (from beside a character the path to another is clear) is called once a character, or pair, and kept while
+        /// <see cref="TalkPathsAt"/> says the leader stands where they were made.
+        /// </summary>
+        internal sealed class TalkPaths
+        {
+            private readonly Func<int, bool> _clear;
+            private readonly Func<int, Vector3> _standing;
+            private readonly Func<int, int, bool> _leads;
+            private readonly Dictionary<int, bool> _cleared = new();
+            private readonly Dictionary<int, Vector3> _stood = new();
+            private readonly Dictionary<ulong, bool> _led = new();
+
+            internal TalkPaths(Func<int, bool> clear, Func<int, Vector3> standing, Func<int, int, bool> leads)
+            {
+                _clear = clear;
+                _standing = standing;
+                _leads = leads;
+            }
+
+            /// <summary>The path searches made so far.</summary>
+            internal int Searches { get; private set; }
+
+            internal bool Clear(int i)
+            {
+                if (!_cleared.TryGetValue(i, out bool clear)) { clear = _clear(i); _cleared[i] = clear; Searches++; }
+                return clear;
+            }
+
+            internal Vector3 Standing(int i)
+            {
+                if (!_stood.TryGetValue(i, out Vector3 at)) { at = _standing(i); _stood[i] = at; Searches++; }
+                return at;
+            }
+
+            internal bool Leads(int i, int j)
+            {
+                ulong key = ((ulong)(uint)i << 32) | (uint)j;
+                if (!_led.TryGetValue(key, out bool leads)) { leads = _leads(i, j); _led[key] = leads; Searches++; }
+                return leads;
+            }
+        }
+
+        /// <summary>talk-all (lane B244): how far the leader may move for its path searches to be the same ones
+        /// (<see cref="TalkPathsAt"/>): a walk that ends where it began, to well under this.</summary>
+        internal const float SamePlace = 0.5f;
+
+        /// <summary>talk-all (lane B244): whether the leader at <paramref name="me"/> stands where <paramref name="paths"/>
+        /// were searched (<paramref name="there"/>): within <see cref="SamePlace"/>.</summary>
+        internal static bool TalkPathsAt(Vector3 there, Vector3 me) => (me - there).sqrMagnitude <= SamePlace * SamePlace;
+
+        /// <summary>
+        /// talk-all (lane B244): the next round in the same room, for <see cref="NoTarget"/>'s NextRound. Who was talked to
+        /// (<paramref name="talked"/>) stays talked to: a round is no new pass over the room's people. The Great Hall gives
+        /// the control back for three frames between two parts of its event; nobody un-talked is offered in them, so the
+        /// round ended there, and round 2 walked to c003, c007 and c006 again (lane B240's First run: 11 walks for 6 people,
+        /// the Third run's 6). The new round counts its own talks (<paramref name="talkedInRound"/>) and is over by the rule
+        /// of before. Returns the round's number.</summary>
+        internal static int NewRound(int round, ref int talkedInRound, HashSet<int> talked)
+        {
+            talkedInRound = 0;
+            return round + 1;
+        }
 
         /// <summary>The stop reasons that are the walker's own (the walk came to its end), against those of the game, the
         /// player and the room.</summary>
@@ -563,6 +641,55 @@ namespace FFXU.Runtime
         /// the character and confirms, or refuses when the game's own talk check would pick another: its word stands.</summary>
         internal static bool StickArrived(bool stickInRange, bool walkerTurns) => stickInRange && !walkerTurns;
 
+        /// <summary>talk-all (lane B244): the walker's path searches of the leader's place (<see cref="TalkPaths"/>), kept
+        /// while the leader stands within <see cref="SamePlace"/> of where they were made (<see cref="TalkPathsAt"/>) in a
+        /// room that stands as it did (<see cref="RoomStamp"/>): the pick after a control gap, or after a walk that ended
+        /// where it began, asks none again.</summary>
+        private TalkPaths PathsFrom(GameHost host, ClickToMoveController ctrl, Vector3 me, string level)
+        {
+            int stamp = RoomStamp(host, ctrl);
+            if (_talkPaths != null && level == _talkPathsLevel && stamp == _talkPathsStamp && TalkPathsAt(_talkPathsAt, me))
+                return _talkPaths;
+            _talkPathsAt = me;
+            _talkPathsLevel = level;
+            _talkPathsStamp = stamp;
+            _talkPaths = new TalkPaths(
+                i => PathClear(host, ctrl, ctrl.GetTalkTarget(i), me, out _),
+                i => StandingAt(host, ctrl, ctrl.GetTalkTarget(i), me),
+                (s, u) => StoneLeads(host, ctrl, ctrl.GetTalkTarget(s), ctrl.GetTalkTarget(u), me));
+            return _talkPaths;
+        }
+
+        /// <summary>talk-all (lane B244): how the room stands for the walker's paths: every talk target's worker, slot and
+        /// place and every character's slot and place, to the half unit, in one number. The same number, the same paths.</summary>
+        private static int RoomStamp(GameHost host, ClickToMoveController ctrl)
+        {
+            int stamp = ctrl.TalkTargetCount * 39;
+            for (int i = 0; i < ctrl.TalkTargetCount; i++)
+            {
+                var t = ctrl.GetTalkTarget(i);
+                unchecked
+                {
+                    stamp = stamp * 31 + t.WorkerId;
+                    stamp = stamp * 31 + t.ActorSlot;
+                    stamp = stamp * 31 + Mathf.FloorToInt(t.PosX * 2f);
+                    stamp = stamp * 31 + Mathf.FloorToInt(t.PosZ * 2f);
+                }
+            }
+            foreach (var f in host.View.Actors())
+            {
+                if (!f.Shown || f.Actor.Player || f.Actor.Parent >= 0) continue;
+                Vector3 at = f.Root.Origin;
+                unchecked
+                {
+                    stamp = stamp * 31 + f.Actor.Slot;
+                    stamp = stamp * 31 + Mathf.FloorToInt(at.x * 2f);
+                    stamp = stamp * 31 + Mathf.FloorToInt(at.z * 2f);
+                }
+            }
+            return stamp;
+        }
+
         /// <summary>
         /// talk-all (lane B240): the character walked to next, or -1 when nobody un-talked is offered. A character whose
         /// walk failed before (<paramref name="failedFrom"/>: where it ended) is not walked to again while the leader is
@@ -578,14 +705,21 @@ namespace FFXU.Runtime
         /// room may have changed, and talk-all never stands still while somebody is un-talked until a run of failed walks
     /// gives the room up (<see cref="TalkGivesUp"/>). Nearest first (before)
         /// took c005 across the Great Hall from beside c006, and that walk never arrived; farthest first crosses the room
-        /// once and works back.
+        /// once and works back. Every path search (<paramref name="pathClear"/>, <paramref name="stoneLeads"/>,
+        /// <paramref name="standingAt"/>) is made once a pick, through <paramref name="paths"/> (lane B244,
+        /// <see cref="TalkPaths"/>): a new one when none is given; one kept from the last pick at the same place asks none.
         /// </summary>
         internal static int NextTalkTarget(int count, Func<int, Interop.TalkTargetInfo> target, Func<int, int> kindOf,
+            HashSet<int> talked, IReadOnlyDictionary<int, Vector3> failedFrom, Vector3 me, HashSet<int> stonesTried, TalkPaths paths) =>
+            NextTalkTarget(count, target, kindOf, talked, failedFrom, me, paths.Clear, stonesTried, paths.Leads, paths.Standing, paths);
+
+        internal static int NextTalkTarget(int count, Func<int, Interop.TalkTargetInfo> target, Func<int, int> kindOf,
             HashSet<int> talked, IReadOnlyDictionary<int, Vector3> failedFrom, Vector3 me, Func<int, bool> pathClear,
-            HashSet<int> stonesTried, Func<int, int, bool> stoneLeads, Func<int, Vector3> standingAt)
+            HashSet<int> stonesTried, Func<int, int, bool> stoneLeads, Func<int, Vector3> standingAt, TalkPaths? paths = null)
         {
             PickWhy = "";
-            int retry = -1, clear = -1, any = -1, far = -1, nearest = -1;
+            TalkPaths search = paths ?? new TalkPaths(pathClear, standingAt, stoneLeads);
+            int retry = -1, clear = -1, any = -1, far = -1, nearest = -1, stone;
             float retryD2 = -1f, clearD2 = -1f, anyD2 = -1f, farD2 = -1f, nearD2 = float.MaxValue;
             List<int> unclear = new();
             for (int i = 0; i < count; i++)
@@ -597,7 +731,7 @@ namespace FFXU.Runtime
                 bool failed = failedFrom.ContainsKey(t.WorkerId);
                 bool byFailure = FailedNear(failedFrom, t.WorkerId, me);
                 if (byFailure && d2 < nearD2) { nearD2 = d2; nearest = i; }
-                if (!pathClear(i))
+                if (!search.Clear(i))
                 {
                     // not clear: a character talked to before may lead to a clear path, and it is tried once all the same
                     unclear.Add(i);
@@ -613,13 +747,13 @@ namespace FFXU.Runtime
             }
             if (retry >= 0) return retry;
             if (clear >= 0) return clear;
-            int stone = NextStone(count, target, kindOf, talked, failedFrom, me, pathClear, stonesTried, stoneLeads, standingAt, unclear);
+            stone = NextStone(count, target, kindOf, talked, failedFrom, me, search.Clear, stonesTried, search.Leads, search.Standing, unclear);
             if (stone >= 0) { PickWhy = "leads"; return stone; }
             if (any >= 0) return any;
             if (far >= 0) return far;
             if (nearest >= 0)
             {
-                stone = EscapeStone(count, target, kindOf, talked, failedFrom, me, pathClear, stonesTried, standingAt);
+                stone = EscapeStone(count, target, kindOf, talked, failedFrom, me, search.Clear, stonesTried, search.Standing);
                 if (stone >= 0) { PickWhy = "away"; return stone; }
             }
             return nearest;
@@ -646,7 +780,8 @@ namespace FFXU.Runtime
                 {
                     var s = target(i);
                     if (s.WorkerType != 1 || !talked.Contains(s.WorkerId) || stonesTried.Contains(s.WorkerId) || !TalksTo(kindOf(s.ActorSlot))) continue;
-                    if (!stoneLeads(i, j) || !pathClear(i)) continue;
+                    // its own path first: that search is one a character, the leading one a pair (lane B244)
+                    if (!pathClear(i) || !stoneLeads(i, j)) continue;
                     // where the leader is to stand: not by the place the walk to that character ended
                     if (FailedNear(failedFrom, u.WorkerId, standingAt(i))) continue;
                     float sx = s.PosX - me.x, sz = s.PosZ - me.z, sD2 = sx * sx + sz * sz;
@@ -859,7 +994,9 @@ namespace FFXU.Runtime
         /// B240, <see cref="TalkCounts"/>): the Confirm at the stand is given only then, a walk that ended anywhere else
         /// leaves the character un-talked and is logged, and a walk the game cuts short is no talk either (lane B239).
         /// Between two walks the run taps only while the game has the control. A run of failed walks with no talk between
-        /// them gives the room up (<see cref="TalkGivesUp"/>).</summary>
+        /// them gives the room up (<see cref="TalkGivesUp"/>). Who was talked to stays so across a round in the same room
+        /// (<see cref="NewRound"/>; lane B244), the pick's path searches are made once a leader place (<see cref="PathsFrom"/>),
+        /// and a stick walk that does not arrive is a failed walk whatever its time (<see cref="TalkFailed"/>).</summary>
         private IEnumerator TalkAllNext(GameHost host, double deadline)
         {
             var modes = CameraModes.Instance;
@@ -885,6 +1022,7 @@ namespace FFXU.Runtime
                 _talkRound = 1;
                 _talkedInRound = 0;
                 _talkedEver = false;
+                _talkPaths = null;
             }
             while (HasControl(host) && Media.MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < deadline)
             {
@@ -915,12 +1053,12 @@ namespace FFXU.Runtime
                         if (_talkSaid.Add(thing.WorkerId))
                             Log($"ffx camera-cutscene: talk-all: not walking to w{thing.WorkerId} ({ModelOf(host, thing.ActorSlot)}, kind {KindOf(host, thing.ActorSlot)}): an object, not a character; its Confirm opens a menu");
                     }
-                int pick = ctrl != null
-                    ? NextTalkTarget(ctrl.TalkTargetCount, ctrl.GetTalkTarget, slot => KindOf(host, slot), _talked, _talkFailedFrom, me,
-                        i => PathClear(host, ctrl, ctrl.GetTalkTarget(i), me, out _), _stonesTried,
-                        (s, u) => StoneLeads(host, ctrl, ctrl.GetTalkTarget(s), ctrl.GetTalkTarget(u), me),
-                        i => StandingAt(host, ctrl, ctrl.GetTalkTarget(i), me))
+                TalkPaths? paths = ctrl != null ? PathsFrom(host, ctrl, me, level) : null;
+                int searched = paths?.Searches ?? 0;
+                int pick = paths != null
+                    ? NextTalkTarget(ctrl!.TalkTargetCount, ctrl.GetTalkTarget, slot => KindOf(host, slot), _talked, _talkFailedFrom, me, _stonesTried, paths)
                     : -1;
+                searched = (paths?.Searches ?? 0) - searched;
                 if (pick < 0)
                 {
                     // no un-talked character is offered: one whose walk failed is taken again all the same, so that is
@@ -929,12 +1067,12 @@ namespace FFXU.Runtime
                     switch (NoTarget(_talkedInRound > 0, _talkRound, _talkedEver, ControlForGood(host)))
                     {
                         case TalkStep.NextRound:
-                            _talkRound++;
-                            _talked.Clear();
-                            _talkedInRound = 0;
+                            // who was talked to stays so (NewRound, lane B244): a control gap between two parts of the
+                            // event is no new pass over the room's people
+                            _talkRound = NewRound(_talkRound, ref _talkedInRound, _talked);
                             _stonesTried.Clear();
                             _talkFailedInARow = 0;
-                            Log($"ffx camera-cutscene: talk-all round {_talkRound}");
+                            Log($"ffx camera-cutscene: talk-all round {_talkRound} (talked to before, and still: {_talked.Count})");
                             continue;
                         case TalkStep.Finished:
                             string never = NeverReached(host, ctrl);
@@ -950,9 +1088,9 @@ namespace FFXU.Runtime
                 var chosen = ctrl!.GetTalkTarget(pick);
                 if (_talkRound > 2)
                 {
-                    // done, and the room offers somebody new (a run that goes on until a movie): one pass over the rest
+                    // done, and the room offers somebody new (a run that goes on until a movie): one pass over the rest.
+                    // Those talked to before stay so (lane B244): only who is new is walked to
                     _talkRound = 2;
-                    _talked.Clear();
                     _talkedInRound = 0;
                     _stonesTried.Clear();
                     _talkFailedInARow = 0;
@@ -980,7 +1118,7 @@ namespace FFXU.Runtime
                 int confirms0 = ctrl.ConfirmsSent;
                 bool started = ctrl.StartWalkToTalkTarget(chosen);
                 string stickEnd = "none";
-                Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {tag} (slot {chosen.ActorSlot}) at ({chosen.PosX:F0}, {chosen.PosZ:F0}) from ({me.x:F0}, {me.z:F0}), event frame {Frame(host)}: StartWalkToTalkTarget {started}, stop {ctrl.LastStopReason}, confirms {confirms0}, {(!started ? (ctrl.HasNav ? "no path" : "no walk mesh") : Corners(ctrl))}, stick walk {(started ? "none" : "next")}");
+                Log($"ffx camera-cutscene: talk-all round {_talkRound}: walking to {tag} (slot {chosen.ActorSlot}) at ({chosen.PosX:F0}, {chosen.PosZ:F0}) from ({me.x:F0}, {me.z:F0}), event frame {Frame(host)}: StartWalkToTalkTarget {started}, stop {ctrl.LastStopReason}, confirms {confirms0}, {(!started ? (ctrl.HasNav ? "no path" : "no walk mesh") : Corners(ctrl))}, stick walk {(started ? "none" : "next")}, path searches {searched} ({paths?.Searches} at this place), kept corners {ctrl.KeptCorners}");
                 if (!PathClear(host, ctrl, chosen, me, out string by))
                     Log($"ffx camera-cutscene: talk-all {tag}: the path from here is not clear ({by}); walked to anyway: nobody is offered over a clear path");
                 bool cutShort = false, confirmed = false, stickInRange = false, stillWalking = false, walkerTurns = false;
@@ -1475,15 +1613,21 @@ namespace FFXU.Runtime
             using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
             bool counted = false;
+            bool hasDraws = false, hasBatches = false, hasSetPass = false, hasTris = false;
             ProfilerRecorder recDraws = default, recBatches = default, recSetPass = default, recTris = default;
             if (_probes)
             {
-                // lane B240: what a camera draws, from Unity's own counters (invalid where a player does not keep them)
+                // lane B240: what a camera draws, from Unity's own counters. They are Unity's profiling statistics of a
+                // frame: a development player and the Editor keep them, a release player does not, and there the recorders
+                // are invalid from StartNew on (lane B244; said once a run by SayCounters)
                 recDraws = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
                 recBatches = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Total Batches Count");
                 recSetPass = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
                 recTris = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Triangles Count");
-                counted = recDraws.Valid && recBatches.Valid && recSetPass.Valid && recTris.Valid;
+                // each where it exists (lane B244): the Editor keeps three of the four, a release player none
+                hasDraws = recDraws.Valid; hasBatches = recBatches.Valid; hasSetPass = recSetPass.Valid; hasTris = recTris.Valid;
+                counted = hasDraws || hasBatches || hasSetPass || hasTris;
+                SayCounters(hasDraws, hasBatches, hasSetPass, hasTris);
             }
             var work = new List<double>(512);
             var sceneWork = new List<double>(512);
@@ -1531,10 +1675,10 @@ namespace FFXU.Runtime
                     FrameMarks.Close();
                     BenchProbe.EndFrame();
                     TrackMovie();
-                    if (counted)
-                    {
-                        draws += recDraws.LastValue; batches += recBatches.LastValue; setPass += recSetPass.LastValue; tris += recTris.LastValue;
-                    }
+                    if (hasDraws) draws += recDraws.LastValue;
+                    if (hasBatches) batches += recBatches.LastValue;
+                    if (hasSetPass) setPass += recSetPass.LastValue;
+                    if (hasTris) tris += recTris.LastValue;
                     // the cloth simulation's own timing of this frame (EffectsRuntime), its counter at the frame's end,
                     // and its parts when the C# cloth stepped in this frame (ClothView)
                     if (EffectsRuntime.Instance is { } effects && effects.ClothCpu.Last > 0)
@@ -1685,9 +1829,8 @@ namespace FFXU.Runtime
             int someFrames = Math.Max(frames, 1);
             string drew = !_probes ? "" : string.Format(CultureInfo.InvariantCulture, " | rendered {0:F1} cameras a frame ({1})",
                 (double)rendered / someFrames, cameraText)
-                + (counted ? string.Format(CultureInfo.InvariantCulture, ", a frame's draws {0:F0} batches {1:F0} setpass {2:F0} tris {3:F0}k",
-                    (double)draws / someFrames, (double)batches / someFrames, (double)setPass / someFrames, tris / 1000.0 / someFrames)
-                : " (this player keeps no render counters)");
+                + CountersText(hasDraws, hasBatches, hasSetPass, hasTris, Debug.isDebugBuild, (double)draws / someFrames,
+                    (double)batches / someFrames, (double)setPass / someFrames, tris / 1000.0 / someFrames);
             // lane B240: the cloth simulation's cost a frame and, when the C# cloth runs (a character the game's camera
             // does not draw), the surfaces and vertices it stepped a frame and its own parts
             double stepped = Math.Max(clothFrames, 1);
@@ -1723,6 +1866,47 @@ namespace FFXU.Runtime
         }
 
         private static double Ms(ProfilerRecorder r) => r.Valid && r.LastValue > 0 ? r.LastValue * 1e-6 : 0.0;
+
+        private static bool _countersSaid;
+
+        /// <summary> lane B244: which of the four render counters this player keeps, said once a run: why the window lines
+        /// have counters or not. They are Unity's profiling statistics of a frame: a release player keeps none (its
+        /// recorders are invalid from StartNew on, for Unity records these only for the Profiler, which it has not), the
+        /// Editor three of the four (its EditMode test: Total Batches Count is not among them).</summary>
+        private void SayCounters(bool draws, bool batches, bool setPass, bool tris)
+        {
+            if (_countersSaid) return;
+            _countersSaid = true;
+            bool any = draws || batches || setPass || tris, all = draws && batches && setPass && tris;
+            // bools and words only: nothing here depends on the culture
+            string said =
+                $"ffx camera-cutscene: render counters (lane B244): draws {draws}, batches {batches}, setpass {setPass}, tris {tris} kept by this player; " +
+                $"a {(Debug.isDebugBuild ? "development" : "release")} player: " +
+                (all
+                    ? "all kept, and read"
+                    : any
+                        ? "the kept ones are read, the others say n/a in the window lines"
+                        : Debug.isDebugBuild
+                            ? "none kept: the window lines say so"
+                            : "none kept: Unity records these frame statistics only for the Profiler, which a release player has not, so the window lines say counters: n/a (release)");
+            Log(said);
+        }
+
+        /// <summary>The window line's counters (lane B244): a frame's means where the player keeps each counter, <c>n/a</c>
+        /// where it keeps one not, and with none <c>counters: n/a (release)</c> (a development player that keeps none says
+        /// so): zeros would read as a camera that draws nothing.</summary>
+        internal static string CountersText(bool draws, bool batches, bool setPass, bool tris, bool debugBuild,
+            double nDraws, double nBatches, double nSetPass, double nTris)
+        {
+            if (!(draws || batches || setPass || tris))
+                return debugBuild ? " | counters: n/a (this development player keeps none)" : " | counters: n/a (release)";
+            string d = draws ? nDraws.ToString("F0", CultureInfo.InvariantCulture) : "n/a";
+            string b = batches ? nBatches.ToString("F0", CultureInfo.InvariantCulture) : "n/a";
+            string p = setPass ? nSetPass.ToString("F0", CultureInfo.InvariantCulture) : "n/a";
+            string t = tris ? nTris.ToString("F0", CultureInfo.InvariantCulture) + "k" : "n/a";
+            return " | counters: draws " + d + " batches " + b + " setpass " + p + " tris " + t + " a frame";
+        }
+
 
         /// <summary>
         /// Lane B240: the parts of a frame's main-thread work that no probe of ours covers, as spans a frame. A clock
