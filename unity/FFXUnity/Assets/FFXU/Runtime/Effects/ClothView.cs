@@ -2104,6 +2104,28 @@ namespace FFXU.Runtime.Effects
             group.LowBoneElement >= 0 && group.LowBoneElement < a.Bones.Count && group.Clusters.Length != 0;
 
         /// <summary>
+        /// Review B246: a mesh swap (a hair variant's plain meshes while its job runs, its draped ones when ready) can hand a
+        /// renderer a mesh without the UV channel its cloth surface reads, while the surface still holds the atlas base the
+        /// list gave it for the mesh before. The list is built again on the swap's revision, but not on every frame (a paused
+        /// game: the base stayed on for frames). The base goes off at the swap, so no frame draws a mesh against an atlas
+        /// slot it cannot read; the next list sets it again from the mesh drawn then.
+        /// </summary>
+        internal static void DropBasesWithoutUvs(ClassicLibrary.Instance model)
+        {
+            if (model == null || model.Cloth.Count == 0) return;
+            var block = _resetBlock ??= new MaterialPropertyBlock();
+            foreach (var item in model.Cloth)
+            {
+                if (item.Base == int.MinValue || item.Renderer == null || HasClothUvs(item)) continue;
+                item.Base = int.MinValue;
+                item.Mode = 0;
+                item.Renderer.GetPropertyBlock(block, item.Submesh);
+                block.SetVector(BaseId, Vector4.zero);
+                item.Renderer.SetPropertyBlock(block, item.Submesh);
+            }
+        }
+
+        /// <summary>
         /// Review B246: whether the mesh <paramref name="item"/>'s renderer draws has the UV channel the surface reads
         /// (channel 2 for a hair group, the surface's own otherwise), as <see cref="AuditBinding"/> asks. A renderer
         /// without a mesh is left to the audit (it is not a mesh this decides about).

@@ -794,6 +794,42 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ASwapToAMeshWithoutTheUvsDropsTheSurfaceBaseAtOnce()
+        {
+            // Review B246: a paused game builds no list after F7, so the swap itself must turn off a base its new mesh can't read
+            var plain = new Mesh { name = "plain" };
+            var draped = new Mesh { name = "draped" };
+            plain.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.forward });
+            draped.SetVertices(new[] { Vector3.zero, Vector3.right, Vector3.forward });
+            draped.SetUVs(2, new[] { Vector2.zero, Vector2.zero, Vector2.zero });
+            try
+            {
+                using var rig = new Rig(Tidus, "c001");
+                var model = rig.World.Models[Tidus];
+                var item = rig.Surfaces[0];
+                var filter = item.Renderer.gameObject.AddComponent<MeshFilter>();
+                filter.sharedMesh = draped;
+                var block = new MaterialPropertyBlock();
+                item.Base = 7;
+                item.Mode = 1;
+                block.SetVector("_ClothBase", new Vector4(7f, 1f, 1f, 0f));
+                item.Renderer.SetPropertyBlock(block, item.Submesh);
+                ClothView.DropBasesWithoutUvs(model);
+                Assert.That(item.Base, Is.EqualTo(7), "the draped mesh has UV 2: its base stays");
+                filter.sharedMesh = plain;
+                ClothView.DropBasesWithoutUvs(model);
+                item.Renderer.GetPropertyBlock(block, item.Submesh);
+                Assert.That(item.Base, Is.EqualTo(int.MinValue), "the plain mesh has no UV 2: the base is dropped");
+                Assert.That(block.GetVector("_ClothBase"), Is.EqualTo(Vector4.zero), "and the renderer no longer reads it");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(plain);
+                UnityEngine.Object.DestroyImmediate(draped);
+            }
+        }
+
+        [Test]
         public void AMeshSwapMovesTheClothRevision()
         {
             // Review B246: the swap that brings the draped mesh in, frames after the sync, must reach the cloth list

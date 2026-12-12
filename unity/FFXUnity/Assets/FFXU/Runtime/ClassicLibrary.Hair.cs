@@ -262,6 +262,7 @@ namespace FFXU.Runtime
                 }
                 instance.AppliedSmooth = wantSmooth && allReady;
                 instance.AppliedHairSurfaceSetting = false;
+                Effects.ClothView.DropBasesWithoutUvs(instance);
                 return allReady;
             }
 
@@ -327,6 +328,7 @@ namespace FFXU.Runtime
                 instance.HairApplied = prepared.Variant;
                 instance.AppliedSmooth = prepared.Variant.Smooth;
                 instance.AppliedHairSurfaceSetting = prepared.Variant.Sheets;
+                Effects.ClothView.DropBasesWithoutUvs(instance);
                 HairPrepCost.Add(HairPrepCost.Apply, apply);
                 if (HairPrepCost.Logging)
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
