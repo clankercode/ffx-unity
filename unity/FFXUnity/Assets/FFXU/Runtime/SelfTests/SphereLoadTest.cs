@@ -68,7 +68,11 @@ namespace FFXU.Runtime
             yield return Enter(host, ui, game, map, start, sphere, "before the save");
             if (_done) yield break;
             _step = "talk to the sphere";
+            // Ui.MenuUp counts a captured host as a menu, and click-to-move never walks under a menu: give the
+            // input back for the walk, as a player's click would have it.
+            host.Capture(this, false);
             yield return Walk(host, ui, sphere);
+            host.Capture(this, true);
             if (_done) yield break;
             yield return Until(() => HasFirstChoice(host) || ui.OwnedSaveKind == 2, 10);
             if (_done) yield break;
