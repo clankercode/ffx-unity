@@ -751,6 +751,24 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
+
+Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage until 2026-12-13. Read-only copies in
+`.scratch/owner-2026-12-13/reports/`.
+- `mihn00_a_2` (20:02 on 12-09): the owner's own follow-up to the 20:02 battle-fire report; done by B178 (2a69d7f8).
+- **Thunder Plains** (kami00 0004/0006 colour-bar flashes, kami00_a 0003 lightning minigame keeps the player's speed,
+  kami00 2356 dodge counter under the minimap, kami00_a 2354 Auron's Guard targets, kami00_a 2357 HP label off-screen,
+  kami01 0019 multi-part messages run together) → **lane B248 `thunder-plains`** (glm-5.4; brief
+  `docs/lanes/briefs/B248-thunder-plains.md`).
+- **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
+  ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
+  `docs/lanes/briefs/B249-farplane-look.md`).
+- **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
+  table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
+  `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
+- Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
+  **B247 `garment-pins`** (glm-5.4).
+
 ## Owner bug reports 2026-12-10 afternoon (builds 119/121)
 
 Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) and `farplane/Player.log`.
