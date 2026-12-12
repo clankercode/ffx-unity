@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using FFXU.Interop;
 using FFXU.Runtime.Cameras;
@@ -443,6 +444,334 @@ namespace FFXU.Tests.EditMode
             // NPC behind the player or outside avoidRadius -> unchanged.
             Assert.That(ClickToMoveMath.DeflectAroundObstacle(fwd, 30f, new Vector2(0f, -5f), 9.5f), Is.EqualTo(fwd));
             Assert.That(ClickToMoveMath.DeflectAroundObstacle(fwd, 30f, new Vector2(15f, 8f), 9.5f), Is.EqualTo(fwd));
+        }
+
+        // ---- lane B244: a walk ends, arrived or stuck, near any standing character -----------------------------------
+        //
+        // A walk is run frame by frame as ClickToMoveController.TickActiveWalk runs it, on ClickToMoveMath's rules (the
+        // corners, the deflection, the stick, the progress), with a model of the game's movement for the rest: the leader
+        // moves along its heading at the stick's speed, its heading turns toward the stick at a limited rate, and the game
+        // keeps it out of a circle about a standing character (the leader slides along the circle).
+
+        private enum WalkEnd { Arrived, Stuck, WentOn }
+
+        /// <summary>How a walk run by <see cref="Walk"/> ended.</summary>
+        private struct Walked
+        {
+            public WalkEnd End;
+            public double Seconds;
+            /// <summary>Corners passed as kept from the leader by a standing character.</summary>
+            public int Kept;
+            /// <summary>Corners passed in the ordinary way, within <see cref="ClickToMoveMath.CornerRadius"/>.</summary>
+            public int Reached;
+            /// <summary>The leader's distance to the first corner when it was passed.</summary>
+            public float FirstCornerDistance;
+            /// <summary>Frames in which the game's circle, not the walk's steering, kept the leader off a character.</summary>
+            public int Held;
+        }
+
+        /// <summary>The Great Hall of lane B240's run: Auron (c006) at (-11.7, -55.5), the game keeping the leader 8.5 units
+        /// from him, and a walk from (-9, -64) whose first corner stands 3.8 units from him: the leader comes no closer to
+        /// it than 4.7, and <see cref="ClickToMoveMath.CornerRadius"/> is 4.5.</summary>
+        private static readonly Vector2[] HallCorners = { new Vector2(-12.9f, -59.1f), new Vector2(-30f, -61f), new Vector2(-42f, -61.6f) };
+        private static readonly Vector2[] Auron = { new Vector2(-11.7f, -55.5f) };
+
+        private static bool Kept(Vector2 leader, Vector2 corner, Vector2[] standing)
+        {
+            for (int i = 0; i < standing.Length; i++)
+                if (ClickToMoveMath.CornerKeptAway(leader, corner, standing[i])) return true;
+            return false;
+        }
+
+        /// <summary>The leader's step: the game's circle about each standing character slides it along the circle, and where
+        /// the room has walls (<paramref name="floor"/>: where the leader may stand) a step that would leave the floor is
+        /// taken in its x part, else its z part (it slides along the wall); a place the walls and the circles leave no room
+        /// for is not entered.</summary>
+        private static Vector2 Step(Vector2 from, Vector2 step, Vector2[] standing, float keepOut, Func<Vector2, bool>? floor, ref Walked walked)
+        {
+            bool Free(Vector2 q)
+            {
+                if (floor != null && !floor(q)) return false;
+                for (int i = 0; i < standing.Length; i++)
+                    if ((q - standing[i]).sqrMagnitude < keepOut * keepOut - 1e-3f) return false;
+                return true;
+            }
+            Vector2[] parts = { step, new Vector2(step.x, 0f), new Vector2(0f, step.y) };
+            for (int i = 0; i < parts.Length; i++)
+            {
+                Vector2 q = from + parts[i];
+                bool held = false;
+                for (int c = 0; c < standing.Length; c++)
+                {
+                    if ((q - standing[c]).sqrMagnitude >= keepOut * keepOut) continue;
+                    q = Slide(from, parts[i], standing[c], keepOut);
+                    held = true;
+                }
+                if (floor == null) { if (held) walked.Held++; return q; }
+                if (!floor(from + parts[i])) continue;
+                if (Free(q)) { if (held) walked.Held++; return q; }
+            }
+            walked.Held++;
+            return from;
+        }
+
+        /// <summary>The game's keep-out: a step that would enter the circle about <paramref name="centre"/> slides along it by
+        /// the step's tangential part; a step that leaves the circle goes free.</summary>
+        private static Vector2 Slide(Vector2 from, Vector2 step, Vector2 centre, float radius)
+        {
+            Vector2 radial = from - centre;
+            float m = radial.magnitude;
+            if (m < 1e-4f) return from;
+            Vector2 outward = radial / m, tangent = new Vector2(-outward.y, outward.x);
+            float inward = -Vector2.Dot(step, outward), along = Vector2.Dot(step, tangent);
+            if (inward <= 0f) return from + step;
+            float angle = along / radius;
+            return centre + radius * (outward * Mathf.Cos(angle) + tangent * Mathf.Sin(angle));
+        }
+
+        /// <summary>
+        /// Walks from <paramref name="start"/> through <paramref name="corners"/> (the last is the goal) past
+        /// <paramref name="standing"/> characters the game keeps the leader <paramref name="keepOut"/> units from, at 41
+        /// units a second (the hall's walks: 87 units in 2.1 s), 60 frames a second, until it ends or <paramref name="limit"/>
+        /// seconds pass. With <paramref name="turnRate"/> the leader starts facing <paramref name="heading"/> degrees and its
+        /// heading turns no faster than that many degrees a second. With <paramref name="floor"/> the room has walls: the
+        /// leader may stand only where it says so, and a step that would cross a wall slides along it.
+        /// </summary>
+        private static Walked Walk(
+            Vector2 start,
+            Vector2[] corners,
+            Vector2[] standing,
+            float keepOut,
+            float turnRate = 0f,
+            float heading = 0f,
+            double limit = 10.0,
+            Func<Vector2, bool>? floor = null)
+        {
+            const double dt = 1.0 / 60.0;
+            const float speed = 41f;
+            Vector2 viewForward = new Vector2(0f, 1f), viewRight = new Vector2(1f, 0f);
+            Vector2 p = start;
+            float facing = heading * Mathf.Deg2Rad;
+            int index = 0, keptCorner = -1;
+            double now = 0.0;
+            var walked = new Walked { End = WalkEnd.WentOn };
+            var progress = ClickToMoveMath.WalkProgress.Begin(p, (p - corners[0]).magnitude, now);
+            while (now < limit)
+            {
+                // 1. Corners, as ClickToMoveController.AdvanceCorners.
+                while (index < corners.Length - 1)
+                {
+                    float toCorner = (p - corners[index]).magnitude;
+                    bool kept = toCorner > ClickToMoveMath.CornerRadius;
+                    if (kept)
+                    {
+                        // A kept corner is held from the first moment the leader is as close as the circle allows, and
+                        // passed once the leader has settled (the review of lane B244).
+                        if (Kept(p, corners[index], standing)) keptCorner = index;
+                        if (keptCorner != index || !progress.Settled(now)) break;
+                        walked.Kept++;
+                    }
+                    else walked.Reached++;
+                    if (index == 0) walked.FirstCornerDistance = toCorner;
+                    index++;
+                    keptCorner = -1;
+                    if (kept) progress = ClickToMoveMath.WalkProgress.Begin(p, (p - corners[index]).magnitude, now);   // both measures afresh
+                    else progress.Waypoint((p - corners[index]).magnitude, now);
+                }
+                bool isFinal = index == corners.Length - 1;
+                float dist = (p - corners[index]).magnitude;
+
+                // 2. Stuck, then arrival.
+                if (progress.Stuck(p, dist, now))
+                {
+                    walked.End = WalkEnd.Stuck;
+                    walked.Seconds = now;
+                    return walked;
+                }
+                if (isFinal && dist <= ClickToMoveMath.ArriveRadius)
+                {
+                    walked.End = WalkEnd.Arrived;
+                    walked.Seconds = now;
+                    return walked;
+                }
+
+                // 3. Steering: the stick toward the waypoint, deflected round the characters.
+                Vector2 dir = (corners[index] - p) / dist;
+                for (int i = 0; i < standing.Length; i++)
+                    dir = ClickToMoveMath.DeflectAroundObstacle(dir, dist, standing[i] - p);
+                Vector2 stick = ClickToMoveMath.StickForDirection(dir, dist, viewForward, viewRight, isFinal);
+                if (turnRate > 0f)
+                {
+                    float diff = CameraMath.WrapRadians(Mathf.Atan2(dir.y, dir.x) - facing);
+                    float turn = turnRate * Mathf.Deg2Rad * (float)dt;
+                    facing += Mathf.Clamp(diff, -turn, turn);
+                    dir = new Vector2(Mathf.Cos(facing), Mathf.Sin(facing));
+                }
+                Vector2 step = dir * (speed * stick.magnitude * (float)dt);
+
+                // 4. The game's circle about each standing character, and its walls.
+                p = Step(p, step, standing, keepOut, floor, ref walked);
+                now += dt;
+            }
+            walked.Seconds = now;
+            return walked;
+        }
+
+        [Test]
+        public void CornerKeptAway_OnlyInsideTheAvoidCircleAndOnceAsCloseAsItAllows()
+        {
+            Vector2 corner = HallCorners[0], auron = Auron[0];
+            // The corner is 3.8 from Auron: the avoid circle lets the leader come 9.5 - 3.8 = 5.7 from it.
+            Assert.That(ClickToMoveMath.CornerKeptAway(new Vector2(-9f, -64f), corner, auron), Is.False, "6.3 from it: not yet");
+            Assert.That(ClickToMoveMath.CornerKeptAway(corner + new Vector2(-5.7f, 0f), corner, auron), Is.True, "as close as the circle allows");
+            // A corner with no character within AvoidRadius less CornerRadius of it is reached in the ordinary way only.
+            Assert.That(ClickToMoveMath.CornerKeptAway(corner + new Vector2(-9.5f, 0f), corner, corner + new Vector2(5f, 0f)), Is.False,
+                "a character 5 from it leaves the corner reachable");
+            Assert.That(ClickToMoveMath.CornerKeptAway(new Vector2(0f, 0f), new Vector2(0f, 60f), new Vector2(3f, 30f)), Is.False,
+                "an ordinary detour's corner, 30 from the character");
+        }
+
+        // The leader passes the kept corner from where it stood pinned, facing it, and turns to the next one: turning no
+        // faster than 180 degrees a second (a circle of 13 units) it then circles that corner instead (the review of lane
+        // B244; the lane's at-once pass left it moving). The game's own turning is not this model's.
+        [TestCase(0f, 0f)]
+        [TestCase(270f, 90f)]
+        public void ACornerKeptByAStandingCharacterIsPassedAndTheWalkArrives(float turnRate, float heading)
+        {
+            Walked walked = Walk(new Vector2(-9f, -64f), HallCorners, Auron, 8.5f, turnRate, heading);
+            Assert.That(walked.End, Is.EqualTo(WalkEnd.Arrived), "the hall's walk ends arrived, not at a time bound");
+            Assert.That(walked.Seconds, Is.LessThanOrEqualTo(10.0));
+            Assert.That(walked.Kept, Is.EqualTo(1), "the corner Auron keeps the leader from is passed as kept away");
+            Assert.That(walked.Reached, Is.EqualTo(1), "the next corner is reached in the ordinary way");
+            Assert.That(walked.Seconds, Is.GreaterThanOrEqualTo(ClickToMoveMath.StuckSeconds), "the corner is passed only once the leader has settled: StuckSeconds at least");
+        }
+
+        /// <summary>An L-shaped corridor: an arm 60 long and 12 wide, turning up into one 12 wide; the path's corner 2 inside
+        /// the bend's inner corner.</summary>
+        private static readonly Func<Vector2, bool> LCorridor = p =>
+            (p.x >= 0f && p.x <= 60f && p.y >= 0f && p.y <= 12f) || (p.x >= 0f && p.x <= 12f && p.y >= 0f && p.y <= 60f);
+
+        [Test]
+        public void ACornerTheLeaderStillComesCloserToIsNotPassedAsKept()
+        {
+            // The review of lane B244. The game keeps the leader off a character by that character's own circle, which can
+            // be narrower than the walk's avoid radius and leave a corner reachable that a character stands 4.1 from, just
+            // round the bend. Passed as kept at once, the leader cut the bend, was steered into the top wall, and the walk
+            // ended stuck where the rule of before arrived. A kept corner is passed only once the leader has settled
+            // (for StuckSeconds it neither moved nor came closer), and here it closes on it all along.
+            Walked walked = Walk(new Vector2(56f, 6f), new[] { new Vector2(10f, 10f), new Vector2(6f, 56f) },
+                new[] { new Vector2(11f, 14f) }, 8.5f, floor: LCorridor);
+            Assert.That(walked.End, Is.EqualTo(WalkEnd.Arrived), "the walk round the bend arrives");
+            Assert.That(walked.Kept, Is.Zero, "the leader came closer to the corner all along: it is reached, not given up");
+            Assert.That(walked.Reached, Is.EqualTo(1), "the corner is reached in the ordinary way");
+            Assert.That(walked.FirstCornerDistance, Is.LessThanOrEqualTo(ClickToMoveMath.CornerRadius));
+        }
+
+        [Test]
+        public void ACharacterTheGameKeepsTheLeaderFurtherFromEndsTheWalkStuck()
+        {
+            // The game's circle about a character can be wider than the walk's avoid radius: the corner is then kept from
+            // the leader by more than that radius allows, no rule passes it, and the walk ends stuck all the same.
+            Walked walked = Walk(new Vector2(-9f, -64f), HallCorners, Auron, 12f);
+            Assert.That(walked.End, Is.EqualTo(WalkEnd.Stuck));
+            Assert.That(walked.Kept, Is.Zero);
+            Assert.That(walked.Seconds, Is.LessThanOrEqualTo(ClickToMoveMath.CirclingSeconds + ClickToMoveMath.StuckSeconds));
+        }
+
+        [Test]
+        public void AWalkThatCirclesWithoutClosingOnItsCornerIsStuck()
+        {
+            // A leader swinging along a standing character's circle, as in the hall: it goes on moving (the rule of before,
+            // net movement, never fires) and never comes closer to the corner than the circle allows.
+            Vector2 corner = HallCorners[0];
+            float radius = ClickToMoveMath.CornerRadius + 0.2f;   // the hall: 4.7 against 4.5
+            const double dt = 1.0 / 60.0;
+            const float speed = 41f;
+            Vector2 On(float angle) => corner + radius * new Vector2(Mathf.Sin(angle), -Mathf.Cos(angle));
+            var progress = ClickToMoveMath.WalkProgress.Begin(On(0f), radius, 0.0);
+            Vector2 anchor = On(0f);
+            double movedAt = 0.0, stuckAt = -1.0, settledAt = -1.0;
+            double bound = ClickToMoveMath.CirclingSeconds + ClickToMoveMath.StuckSeconds;
+            for (int f = 1; f * dt <= bound && stuckAt < 0.0; f++)
+            {
+                double now = f * dt;
+                Vector2 leader = On((float)(now * speed / radius));   // round and round at walking speed
+                if ((leader - anchor).sqrMagnitude >= ClickToMoveMath.ProgressDistance * ClickToMoveMath.ProgressDistance)
+                {
+                    anchor = leader;
+                    movedAt = now;
+                }
+                // The corners are read before the stuck rule (ClickToMoveController.TickActiveWalk).
+                if (now < ClickToMoveMath.StuckSeconds - dt)
+                    Assert.That(progress.Settled(now), Is.False, $"not settled before {ClickToMoveMath.StuckSeconds} s: at {now:F2}");
+                else if (settledAt < 0.0 && progress.Settled(now))
+                    settledAt = now;
+                if (now < ClickToMoveMath.CirclingSeconds - dt)
+                    Assert.That(progress.Stuck(leader, radius, now), Is.False, $"not stuck before {ClickToMoveMath.CirclingSeconds} s: at {now:F2}");
+                else if (progress.Stuck(leader, radius, now))
+                    stuckAt = now;
+            }
+            Assert.That(stuckAt, Is.GreaterThanOrEqualTo(0.0), "circling for CirclingSeconds ends the walk stuck");
+            Assert.That(stuckAt - movedAt, Is.LessThan(ClickToMoveMath.StuckSeconds), "the leader was moving all along");
+            // The review of lane B244: a corner a character keeps from a circling leader is passed once it is settled.
+            Assert.That(settledAt, Is.GreaterThanOrEqualTo(0.0), "circling for StuckSeconds settles the leader");
+            Assert.That(stuckAt - settledAt, Is.GreaterThanOrEqualTo(ClickToMoveMath.CirclingSeconds - ClickToMoveMath.StuckSeconds - dt),
+                "settled long before stuck: the corner is passed where the walk would have ended stuck");
+        }
+
+        [Test]
+        public void WalkProgress_KeepsTheRuleForALeaderThatStopsAndLetsAWalkTurnRound()
+        {
+            // A leader against a wall (no movement) is stuck after StuckSeconds, as before.
+            var still = ClickToMoveMath.WalkProgress.Begin(Vector2.zero, 100f, 0.0);
+            bool stillStuck = false, stillSettled = false;
+            for (int f = 1; f <= 67; f++)
+            {
+                stillSettled |= still.Settled(f / 60.0);
+                stillStuck = still.Stuck(new Vector2(0.3f, 0.4f), 99.5f, f / 60.0);
+                if (f == 60) Assert.That(stillStuck || stillSettled, Is.False, "one second without movement: neither stuck nor settled");
+            }
+            Assert.That(stillStuck, Is.True, "1.1 s without ProgressDistance of movement");
+            Assert.That(stillSettled, Is.True, "and settled: a corner kept from a leader that stopped is passed, not ended stuck");
+
+            // A walk may turn round: a leader going away from its waypoint for a second, then closing on it for good
+            // (the waypoint 1,200 off).
+            float TurnZ(double now) => now < 1.0 ? (float)(-41.0 * now) : (float)(-41.0 + 41.0 * (now - 1.0));
+            var turned = ClickToMoveMath.WalkProgress.Begin(Vector2.zero, 1200f, 0.0);
+            bool turnedStuck = false;
+            for (int f = 1; f <= 60 * 30; f++) turnedStuck |= turned.Stuck(new Vector2(0f, TurnZ(f / 60.0)), 1200f - TurnZ(f / 60.0), f / 60.0);
+            Assert.That(turnedStuck, Is.False, "a second away, then closing on and on");
+
+            // One that goes away for good is stuck by CirclingSeconds.
+            var away = ClickToMoveMath.WalkProgress.Begin(Vector2.zero, 10f, 0.0);
+            bool awayStuck = false, awaySettled = false;
+            for (int f = 1; f <= 60 * 10; f++)
+            {
+                bool settled = away.Settled(f / 60.0);
+                if (f == 60) Assert.That(settled, Is.False, "a second without closing: not settled yet");
+                if (f == 72) Assert.That(settled, Is.True, "1.2 s without closing: settled, while it moves");
+                awaySettled |= settled;
+                awayStuck |= away.Stuck(new Vector2(0f, (float)(-41.0 * f / 60.0)), 10f + (float)(41.0 * f / 60.0), f / 60.0);
+            }
+            Assert.That(awayStuck, Is.True, "moving, but from the waypoint");
+            Assert.That(awaySettled, Is.True);
+        }
+
+        [TestCase(0f, 0f)]
+        [TestCase(180f, 0f)]
+        [TestCase(360f, 180f)]
+        public void AnOrdinaryDetourRoundACharacterStillArrivesByItsCorner(float turnRate, float heading)
+        {
+            // A bend 30 units from a character who stands beside the first leg: the walk steps aside round her and goes
+            // through the bend, as before.
+            var corners = new[] { new Vector2(0f, 60f), new Vector2(40f, 60f) };
+            var standing = new[] { new Vector2(3f, 30f) };
+            Walked walked = Walk(Vector2.zero, corners, standing, 8.5f, turnRate, heading);
+            Assert.That(walked.End, Is.EqualTo(WalkEnd.Arrived));
+            Assert.That(walked.Kept, Is.Zero, "no character keeps the leader from the bend");
+            Assert.That(walked.Reached, Is.EqualTo(1), "the bend is reached in the ordinary way");
+            Assert.That(walked.FirstCornerDistance, Is.LessThanOrEqualTo(ClickToMoveMath.CornerRadius));
+            Assert.That(walked.Held, Is.Zero, "the walk's own steering stepped aside: the game's circle never had to");
         }
     }
 }
