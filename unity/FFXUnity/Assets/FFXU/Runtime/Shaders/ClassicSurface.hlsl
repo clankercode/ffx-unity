@@ -22,6 +22,8 @@ float4 _SceneTan, _LayerRect, _LayerUV, _LayerTransform;
 float4x4 _SceneView;
 float _FogEffect, _AlphaThreshold, _UvMorphSet, _Morph, _HasCube, _Shininess, _MultiTexBlend, _MapPanY;
 float _LayerAlpha, _LayerOverlay; // lane B164: runtime 2D layer alpha (0..1) and UI prerender overlay flag
+// review (B249): a 2D layer's own AlphaThreshold and the cut on its texture's alpha (the game's preTransparent pass)
+float _LayerCut, _TexCut;
 float _ShadowReceive; // lane R7: 1 on the surfaces that take real-time shadows (Look/Shadows)
 float _ActorAlpha; // the game's actor fade (1: opaque; set on a character's own fade material)
 // lane B249 (farplane-look): a faded character hides what stands behind its own nearest surface (ActorFadeDepth). The
@@ -261,7 +263,9 @@ float4 Frag(Varyings i):SV_Target {
     #endif
     #if FFX_LAYER || FFX_PROJECTEDLAYER
     if (_FfxuWaterMirror>.5) clip(-1);
-    float4 lc=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv)*_MaterialColour;
+    float4 lc=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
+    clip(lc.a-_TexCut);
+    lc*=_MaterialColour;
     #if FFX_LAYER
     lc*=i.colour;
     #else
@@ -331,6 +335,7 @@ float4 Frag(Varyings i):SV_Target {
     #endif
 #elif FFX_LAYER || FFX_PROJECTEDLAYER
     if (_FfxuWaterMirror>.5) clip(-1); // lane R11: not in the water's mirrored view
+    clip(c.a-_TexCut); // review (B249): the game's preTransparent discard, on the texture's own alpha
     c*=_MaterialColour;
     #if FFX_LAYER
     c*=i.colour;
