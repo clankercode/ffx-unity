@@ -74,6 +74,8 @@ namespace FFXU.Runtime.Field.ClickToMove
         private Vector3 _destination;
         /// <summary>The walk's progress toward its current waypoint, for the stuck rule (<see cref="ClickToMoveMath.WalkProgress"/>).</summary>
         private ClickToMoveMath.WalkProgress _progress;
+        /// <summary>The path's corner a standing character keeps the leader from, as close as the leader has come (<see cref="AdvanceCorners"/>), or -1.</summary>
+        private int _keptCorner, _keptBy;
         private WalkCancelReason _lastStopReason;
         private bool _dragging;
         private Vector2 _dragOriginScreen;
@@ -586,6 +588,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             _phase = Phase.Walking;
             _progress = ClickToMoveMath.WalkProgress.Begin(new Vector2(playerPos.x, playerPos.z), HorizontalDistance(playerPos, _waypoints[0]),
                 Time.realtimeSinceStartupAsDouble);
+            _keptCorner = _keptBy = -1;
             _lastStopReason = WalkCancelReason.None;
             _lastTalkHadDifferentWinner = false;
             _lastPredictedWinner = -1;
@@ -837,7 +840,11 @@ namespace FFXU.Runtime.Field.ClickToMove
         /// Passes the path's corners the leader has come to (<see cref="ClickToMoveMath.CornerRadius"/>) or is kept from by a
         /// standing character (<see cref="ClickToMoveMath.CornerKeptAway"/>), up to the last one but not the goal, and starts
         /// the stuck rule's measure afresh at the corner the walk is at next. Lane B244: steered at a corner a character
-        /// keeps it from, the walker circled it instead of reaching it.
+        /// keeps it from, the walker circled it instead of reaching it. A kept corner is passed only once the leader has
+        /// settled (<see cref="ClickToMoveMath.WalkProgress.Settled"/>: for <see cref="ClickToMoveMath.StuckSeconds"/> it
+        /// has neither moved nor come closer): while the leader still comes closer to it, it may be reached (the review
+        /// of lane B244). After a kept corner both measures start afresh; after one the leader came
+        /// to, only the closing.
         /// </summary>
         private void AdvanceCorners(GameStateView.ActorFrameList actors, Vector3 playerPos, double now)
         {
@@ -849,17 +856,26 @@ namespace FFXU.Runtime.Field.ClickToMove
                 if (HorizontalDistance(playerPos, wp) > ClickToMoveMath.CornerRadius)
                 {
                     int keeper = KeptBy(actors, playerPos, wp, talkSlot);
-                    if (keeper < 0) break;
+                    if (keeper >= 0) { _keptCorner = _waypointIndex; _keptBy = keeper; }
+                    if (_keptCorner != _waypointIndex || !_progress.Settled(now)) break;
                     KeptCorners++;
                     Debug.Log(FormattableString.Invariant(
-                        $"ffx click-move: corner {passed} of {_waypoints.Count} at ({wp.x:F1},{wp.z:F1}) is kept by actor {keeper}: passed with the leader at ({playerPos.x:F1},{playerPos.z:F1})"));
+                        $"ffx click-move: corner {passed} of {_waypoints.Count} at ({wp.x:F1},{wp.z:F1}) is kept by actor {_keptBy}: passed with the leader at ({playerPos.x:F1},{playerPos.z:F1})"));
+                    _waypointIndex++;
+                    _keptCorner = _keptBy = -1;
+                    // The leader settled here and may have stopped: the rest of the walk starts from where it stands.
+                    _progress = ClickToMoveMath.WalkProgress.Begin(new Vector2(playerPos.x, playerPos.z),
+                        HorizontalDistance(playerPos, _waypoints[_waypointIndex]), now);
+                    continue;
                 }
                 _waypointIndex++;
+                _keptCorner = _keptBy = -1;
                 _progress.Waypoint(HorizontalDistance(playerPos, _waypoints[_waypointIndex]), now);
             }
         }
 
-        /// <summary>The slot of the first character the walk steps aside from that keeps the leader from the corner, or -1.</summary>
+        /// <summary>The slot of the first character the walk steps aside from that keeps the leader from the corner as far
+        /// as it has come (<see cref="ClickToMoveMath.CornerKeptAway"/>), or -1.</summary>
         private static int KeptBy(GameStateView.ActorFrameList actors, Vector3 playerPos, Vector3 corner, int talkSlot)
         {
             var leader = new Vector2(playerPos.x, playerPos.z);
