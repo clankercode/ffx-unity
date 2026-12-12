@@ -20,7 +20,7 @@ namespace FFXU.Runtime.Looks.Hair
     /// <summary>
     /// <c>--selftest-hair-cost=S --devsave=N --assume-focus [--hair-cost-warp=MAP,ENTRANCE]</c>:
     /// Uncapped ABAB (<c>off-1, on-1, off-2, on-2</c>) cost measurement of Remastered party hair physics on a real GPU
-    /// (<c>x-left --exclusive</c>), reporting main-thread work minus waits, render thread, GPU, and frame gap (mean &amp; p95).
+    /// (<c>x-left --exclusive</c>), reporting main-thread work minus waits, render thread, GPU, and frame gap (mean, p95 &amp; p99).
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class PartyHairSelfTest : MonoBehaviour
@@ -146,21 +146,31 @@ namespace FFXU.Runtime.Looks.Hair
             var renderRec = TryRecorder(ProfilerCategory.Render, "CPU Render Thread Frame Time");
             var gpuRec = TryRecorder(ProfilerCategory.Render, "GPU Frame Time");
 
-            var phases = new (string Name, bool Enabled)[]
+            bool wasProfiling = LiveLookProfile.Enabled;
+            LiveLookProfile.Enabled = true;
+            int driver = LiveLookProfile.Register("FFXU.LiveLook.PartyHair");
+            var phases = new List<(string Name, bool Enabled, PartyHairProfile? Profile)>
             {
-                ("off-1", false),
-                ("on-1", true),
-                ("off-2", false),
-                ("on-2", true),
+                ("off-1", false, null), ("on-1", true, null),
+                ("off-2", false, null), ("on-2", true, null),
             };
+            // Profile changes always go through off, triggering the live mesh swap on both transitions.
+            if (GameSettings.Flag("hair-cost-split"))
+                foreach (var profile in new[] { PartyHairProfile.Yuna, PartyHairProfile.Rikku, PartyHairProfile.Kimahri })
+                {
+                    phases.Add(("off-" + profile.Key, false, null));
+                    phases.Add(("on-" + profile.Key, true, profile));
+                }
 
             try
             {
                 foreach (var p in phases)
                 {
-                    PartyHairSettings.SetTestOverride(p.Enabled);
+                    PartyHairSettings.SetTestOverride(p.Enabled, p.Profile);
                     yield return Seconds(1.5, $"cost {p.Name}: warm");
 
+                    var driverMs = new List<double>(4096);
+                    long driverBytes = 0;
                     var gapMs = new List<double>(4096);
                     var mainWorkMs = new List<double>(4096);
                     var renderMs = new List<double>(4096);
@@ -172,6 +182,8 @@ namespace FFXU.Runtime.Looks.Hair
                     while (Time.realtimeSinceStartupAsDouble < end)
                     {
                         yield return null;
+                        LiveLookProfile.ReadFrame(driver, Time.frameCount - 1, out double ms, out long bytes, out int calls);
+                        if (calls > 0) { driverMs.Add(ms); driverBytes += bytes; }
                         gapMs.Add(Time.unscaledDeltaTime * 1000.0);
                         if (PartyHairRuntime.ActiveActors > maxActors) maxActors = PartyHairRuntime.ActiveActors;
                         if (PartyHairRuntime.LastMaxDisplacement > maxDisp) maxDisp = PartyHairRuntime.LastMaxDisplacement;
@@ -191,12 +203,13 @@ namespace FFXU.Runtime.Looks.Hair
                     }
 
                     string line = FormattableString.Invariant(
-                        $"{p.Name} (actors={maxActors}, maxDisp={maxDisp:F3}, frames={gapMs.Count}, map={StateView3D.Instance?.MapLevel}): mainWork {Stat(mainWorkMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
+                        $"{p.Name} (actors={maxActors}, maxDisp={maxDisp:F3}, frames={gapMs.Count}, map={StateView3D.Instance?.MapLevel}): driver {Stat(driverMs)} ({driverBytes} B/{driverMs.Count} frames), mainWork {Stat(mainWorkMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
                     Debug.Log("ffx party-hair: cost " + line);
                 }
             }
             finally
             {
+                LiveLookProfile.Enabled = wasProfiling;
                 if (mainRec.Valid) mainRec.Dispose();
                 if (waitRec.Valid) waitRec.Dispose();
                 if (gfxWaitRec.Valid) gfxWaitRec.Dispose();
@@ -223,7 +236,8 @@ namespace FFXU.Runtime.Looks.Hair
             values.Sort();
             double mean = sum / values.Count;
             double p95 = values[Math.Min(values.Count - 1, (int)Math.Ceiling(0.95 * values.Count) - 1)];
-            return FormattableString.Invariant($"{mean:F2} ms (p95 {p95:F2})");
+            double p99 = values[(int)Math.Ceiling(0.99 * values.Count) - 1];
+            return FormattableString.Invariant($"{mean:F3} ms (p95 {p95:F3}, p99 {p99:F3})");
         }
 
         private void Finish(bool ok, string detail)
@@ -675,6 +689,57 @@ namespace FFXU.Runtime.Looks.Hair
             }
 
             Debug.Log($"ffx hair-roots: clip saved {saved} frames (60 fps) of {targetModel} to {fullDir}");
+        }
+
+        // Probe acquired sheets separately: not all pins are rigid to the head (e.g. neck skin).
+        // Measure the added motion relative to their own skin, and check for competing atlas writes.
+        internal sealed class SheetProbe
+        {
+            private readonly MaterialPropertyBlock _props = new();
+            private readonly List<(SkinnedMeshRenderer Skin, Mesh Mesh, int Slot, Vector4[] Pins)> _sheets = new();
+            private int _pins, _frames, _inactive, _atlas;
+            private float _maxOffset, _maxWeight;
+
+            internal SheetProbe(ClassicLibrary.Instance model)
+            {
+                foreach (var item in model.Cloth)
+                {
+                    if (!item.HairSurface || item.Renderer is not SkinnedMeshRenderer skin) continue;
+                    var mesh = skin.sharedMesh;
+                    var colors = mesh.colors32;
+                    var mask = mesh.uv3;
+                    var u = mesh.uv5;
+                    var v = mesh.uv6;
+                    var pins = new List<Vector4>();
+                    foreach (int i in new HashSet<int>(mesh.GetTriangles(item.Submesh)))
+                    {
+                        if (item.DisplacementGroup == null ? colors[i].r > 76 : mask[i].y > .001f) continue;
+                        var guide = new Vector4(u[i].x, u[i].y, v[i].x, v[i].y);
+                        _maxWeight = Mathf.Max(_maxWeight, guide.magnitude);
+                        pins.Add(guide);
+                    }
+                    _pins += pins.Count;
+                    _sheets.Add((skin, mesh, item.Submesh, pins.ToArray()));
+                }
+            }
+
+            internal void Sample()
+            {
+                _frames++;
+                foreach (var (skin, mesh, slot, pins) in _sheets)
+                {
+                    if (skin == null || skin.sharedMesh != mesh) { _inactive++; continue; }
+                    skin.GetPropertyBlock(_props, slot);
+                    if (_props.GetVector("_ClothBase").y > .5f) _atlas++;
+                    if (_props.GetFloat(HairActiveId) <= .5f) { _inactive++; continue; }
+                    Vector3 a = _props.GetVector(HairDisp0Id), b = _props.GetVector(HairDisp1Id);
+                    Vector3 c = _props.GetVector(HairDisp2Id), d = _props.GetVector(HairDisp3Id);
+                    foreach (var w in pins)
+                        _maxOffset = Mathf.Max(_maxOffset, (a*w.x + b*w.y + c*w.z + d*w.w).magnitude);
+                }
+            }
+
+            internal void Report(string name) => Debug.Log($"ffx hair sheets: {name} frames={_frames} sheets={_sheets.Count} pins={_pins} maxWeight={_maxWeight:F6} maxAdded={_maxOffset:F6} inactive={_inactive} atlas={_atlas}");
         }
 
         private void SampleFrame(GameHost host, StateView3D world, Dictionary<ushort, ActorAccum> accums)
