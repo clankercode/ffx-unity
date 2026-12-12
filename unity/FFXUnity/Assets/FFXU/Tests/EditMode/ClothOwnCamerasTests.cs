@@ -28,9 +28,11 @@ namespace FFXU.Tests.EditMode
 
         /// <summary>
         /// A horizontal sheet of <paramref name="w"/> × <paramref name="h"/> slots whose row <c>r</c> hangs from bone
-        /// <c>r % bones</c>; row 0 is pinned. As ClothFallbackTests.Sheet, with a choice of bones a row rides on.
+        /// <c>r % bones</c>; row 0 is pinned. As ClothFallbackTests.Sheet, with a choice of bones a row rides on
+        /// (<paramref name="blend"/>: the other rows hang from their bone by 0.6 and from the next by 0.3, weights that do
+        /// not sum to 1).
         /// </summary>
-        internal static ClothFallback.Topology RowsOnBones(int w, int h, int bones)
+        internal static ClothFallback.Topology RowsOnBones(int w, int h, int bones, bool blend = false)
         {
             var verts = new List<Vector3>();
             var u = new List<float>();
@@ -42,7 +44,9 @@ namespace FFXU.Tests.EditMode
                 verts.Add(new Vector3(c, 0f, r));
                 u.Add(10 + r * w + c);
                 red.Add(r == 0 ? 0.2f : 1f);
-                weights[r * w + c] = new BoneWeight { boneIndex0 = (r == 0 ? 0 : 1 + (r - 1) % (bones - 1)), weight0 = 1f };
+                weights[r * w + c] = r == 0 ? new BoneWeight { boneIndex0 = 0, weight0 = 1f }
+                    : blend ? new BoneWeight { boneIndex0 = 1 + (r - 1) % (bones - 1), weight0 = 0.6f, boneIndex1 = (r + 1) % bones, weight1 = 0.3f }
+                    : new BoneWeight { boneIndex0 = 1 + (r - 1) % (bones - 1), weight0 = 1f };
             }
             var tris = new List<int>();
             for (int r = 0; r + 1 < h; r++)

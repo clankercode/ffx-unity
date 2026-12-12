@@ -171,6 +171,11 @@ namespace FFXU.Tests.EditMode
             st.CapsuleRadius[0] = 0.5f;
             var twin = On(t, bones, bind, caps);
             twin.CapsuleRadius[0] = 0.5f;
+            // review B243: a surface whose rows hang from two bones by weights that do not sum to 1 (the job normalizes,
+            // as the managed skin does): its blend is compared too
+            var mixedT = ClothOwnCamerasTests.RowsOnBones(3, 3, 2, blend: true);
+            var mixed = On(mixedT, bones, bind);
+            var mixedTwin = On(mixedT, bones, bind);
             var rigidT = ClothOwnCamerasTests.RowsOnBones(3, 3, 2);
             var rigid = On(rigidT, null, null);
             rigid.Rigid = bones[0];
@@ -213,6 +218,19 @@ namespace FFXU.Tests.EditMode
                 {
                     if (rigidT.Rep[i] < 0) continue;
                     Near(rigid.Skin[i], rigidTwin.Skin[i], 1e-3f, $"frame {f}, slot {i}: a rigid surface's skin");
+                }
+
+                // a blended surface: its rows weighted to two bones, the weights not summing to 1
+                var mixedResult = Step(mixed, Dt, f == 0);
+                Assert.AreEqual(0, mixedResult.Status & (ClothFallbackJob.SkinBad | ClothFallbackJob.NotFinite), $"frame {f}: the blended surface");
+                ClothFallbackJob.ReadState(mixed);
+                ClothFallback.AfterJob(mixed, mixedResult, f == 0, 0);
+                Assert.IsTrue(ClothFallback.SkinNow(mixedTwin), $"frame {f}: the managed pose of the blended surface");
+                Assert.That(mixed.Scale, Is.EqualTo(mixedTwin.Scale).Within(1e-3f), $"frame {f}: the blended surface's scale");
+                for (int i = 0; i < mixedT.Count; i++)
+                {
+                    if (mixedT.Rep[i] < 0) continue;
+                    Near(mixed.Skin[i], mixedTwin.Skin[i], 1e-3f, $"frame {f}, blended slot {i}: the skin");
                 }
             }
         }
