@@ -907,8 +907,9 @@ namespace FFXU.Tests
         [Test]
         public void TheWindowLineSaysReleaseCountersAreNotThereInsteadOfZeros()
         {
-            // Lane B244: a release player keeps none of Unity's render counters; zeros there would read as a camera that
-            // draws nothing.
+            // Lane B244: B240's window line printed zeros for all four counters in a release player, for it read them only
+            // when all four were kept and Total Batches Count is kept nowhere; zeros would read as a camera that draws
+            // nothing. A release player keeps the other three (the hall run), the Editor the same three.
             string release = CameraCutsceneSelfTest.CountersText(false, false, false, false, false, 0, 0, 0, 0);
             Assert.That(release, Is.EqualTo(" | counters: n/a (release)"));
             Assert.That(release, Does.Not.Contain("draws 0"));
@@ -925,7 +926,7 @@ namespace FFXU.Tests
         {
             // Where they exist (lane B244): in the Editor three of the four counters are valid from StartNew on. Total
             // Batches Count is not, not even there (found by this test's first run), so each counter is read where it
-            // exists. A release player's recorders are all invalid (B240's run: 120 of 120 window lines without them).
+            // exists. A release player keeps the same three (lane B244's hall run: 122 of 122 window lines read them).
             foreach (string name in new[] { "Draw Calls Count", "SetPass Calls Count", "Triangles Count" })
             {
                 using (var recorder = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, name))
