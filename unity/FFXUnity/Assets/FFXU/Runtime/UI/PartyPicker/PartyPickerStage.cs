@@ -611,6 +611,13 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
+        /// <summary>Lane B247: for the checks, every staged member whose model is up (the model's name and its instance).</summary>
+        internal void Staged(Action<string, ClassicLibrary.Instance> visit)
+        {
+            for (int i = 0; i < _cellCount; i++)
+                if (_cells[i] is { Instance: { } instance }) visit(_cells[i]!.Model, instance);
+        }
+
         internal Mark MarkOf(int cell) => (uint)cell < MaxCells ? _marks[cell] : Mark.None;
 
         /// <summary>
