@@ -987,15 +987,17 @@ end)", Toml("lt", 9));
             Assert.That(mod.Running, Is.True, mod.Error);
             _state.LightningKnown = true; _state.LightningStrikes = 9; _state.LightningDodged = 4;
             _state.LightningBest = 4; _state.LightningStreak = 4;
-            // the Agency's room: no bolts fall there, no window
+            // the Agency's room: no bolts fall there, no window (the first update draws what is there)
             _state.Level = "/map/ka/kami0100/";
             _state.Update = 2;
             host.Fire(ModEvent.Update);
             Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Null, "not in the Agency");
+            // review B248: after its first update the mod has no update handler left (no per-update work, no garbage)
+            Assert.That(mod.HandlerCount, Is.EqualTo(2), "the update handler goes after the first draw (room_enter and lightning stay)");
             // the south plains: the counters, under the minimap
             _state.Level = "/map/ka/kami00/";
             _state.Update = 3;
-            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.RoomEnter, 1, 0, "");
             var w = Window(host, "lightning-dodges", "dodges");
             Assert.That(w, Is.Not.Null);
             Assert.That(w.Anchor, Is.EqualTo(ModAnchor.UnderMinimap));
@@ -1006,17 +1008,30 @@ end)", Toml("lt", 9));
             // a bolt hits: the run is over, the window says so
             _state.LightningStrikes = 10; _state.LightningStreak = 0;
             _state.Update = 4;
-            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.Lightning);
             Assert.That(Window(host, "lightning-dodges", "dodges").Items[1].Value, Is.EqualTo("0"));
             // the north plains too, another room not
             _state.Level = "/map/ka/kami03/";
             _state.Update = 5;
-            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.RoomEnter, 1, 0, "");
             Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Not.Null);
             _state.Level = "/map/ka/kami0200/";
             _state.Update = 6;
-            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.RoomEnter, 1, 0, "");
             Assert.That(Window(host, "lightning-dodges", "dodges"), Is.Null, "elsewhere the window is closed");
+        }
+
+        [Test]
+        public void TheLightningEventIsApi9()
+        {
+            Write("l9", "ffxu.on('lightning', function() ffxu.log('bolt ' .. tostring(ffxu.state.lightning.strikes)) end)", Toml("l9", 9));
+            Write("l2", "ffxu.on('lightning', function() end)", Toml2("l2"));
+            var host = Load();
+            Assert.That(host.Find("l2").Running, Is.False, "an API 2 mod cannot handle it");
+            Assert.That(host.Find("l2").Error, Does.Contain("mod API 9"));
+            _state.LightningKnown = true; _state.LightningStrikes = 3;
+            host.Fire(ModEvent.Lightning);
+            Assert.That(_services.Logs("l9"), Does.Contain("bolt 3"));
         }
 
         private static string Toml2(string id, string extra = "") => Toml(id, 2, extra);
