@@ -781,6 +781,7 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   sphere, as the game's own record does; (b) non-sphere 0x016f calls with entrance 0 (luca0100, lchb0201/0601/1300,
   bvyt1200, bsil0000 w0) make a later quick save load at entrance 0, not checked live; (c) upstream: other table hooks
   on script natives that ffx-script runs in Rust are skipped the same way; census the `table.chain` sites.
+  (c) → **lane B255 `hook-census`** (agy Gemini 4 Neon, 2026-12-13 10:1x; brief `docs/lanes/briefs/B255-hook-census.md`).
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
