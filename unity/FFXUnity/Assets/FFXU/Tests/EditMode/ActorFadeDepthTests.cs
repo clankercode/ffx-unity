@@ -64,6 +64,20 @@ namespace FFXU.Tests
             Assert.That(Shader.Find("FFXU/ActorFadeDepthClear"), Is.Not.Null, "the clear shader is in Resources");
         }
 
+        /// <summary>Review (B249): the front-surface rule is the Remastered look's; Classic reads no depth (F7 live).</summary>
+        [Test]
+        public void OnlyTheRemasteredLookReadsTheFadeDepth()
+        {
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+                Assert.That(ActorFadeDepth.ReadsDepth, Is.False, "Classic draws every layer of a faded model");
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                Assert.That(ActorFadeDepth.ReadsDepth, Is.True, "Remastered draws a faded model's front surface only");
+            }
+            finally { FFXU.Runtime.Looks.LiveLook.ForgetForTest(); }
+        }
+
         [Test]
         public void AFadedModelTakesADepthSlotForItsOpaquePartsAndGivesItBack()
         {

@@ -119,6 +119,7 @@ namespace FFXU.Runtime
                 started = ctrl.StartWalkToWorldPoint(open, tri);
             Log($"walk to {_walk.x:F1},{_walk.y:F1}: click-to-move started {started}");
             bool paused = false;
+            double held = 0;
             while (true)
             {
                 yield return null;
@@ -127,10 +128,12 @@ namespace FFXU.Runtime
                 float dx = _walk.x - p.x, dz = _walk.y - p.z, dist = Mathf.Sqrt(dx * dx + dz * dz);
                 var here = host.View.Current;
                 if (here == null || here.World.Level != level) { end = "the room changed"; break; }
-                if (now - began > 300) { end = "given up"; break; }
+                // review (B249): 300 s of walking; the time the game holds the control does not count
+                if (now - began - held > 300) { end = "given up"; break; }
                 // review (B249): the room's entry scene takes the control for minutes; wait it out, then walk again
                 if (!here.World.PlayerControl || Leader(host) == Vector3.zero)
                 {
+                    held += Time.unscaledDeltaTime;
                     GameInput.SyntheticStick = Vector2.zero;
                     if (!paused) Log($"walk: the game took the control at event frame {here.World.EventFrame}; waiting");
                     paused = true;
@@ -302,6 +305,17 @@ namespace FFXU.Runtime
                 }
             }
             bool on = !Looks.LiveLook.Classic && EffectReplacements.Master && EffectReplacements.IsEnabled(RemasterRuntime.PyrefliesSetting);
+            if (on && PyreSmoke.FarFlyFade && EffectReplacements.Find(EffectReplacements.DeathKey) is PyreSmoke smoke)
+            {
+                // review (B249): the same held frame with the far-fly rule off (--no-far-fly-fade's look)
+                PyreSmoke.FarFlyFade = false;
+                smoke.RebuildPlaced();
+                for (int i = 0; i < 4; i++) yield return null;
+                yield return Shot(Path.Combine(_dir, look + "-nofarfade.png"));
+                PyreSmoke.FarFlyFade = true;
+                smoke.RebuildPlaced();
+                for (int i = 0; i < 4; i++) yield return null;
+            }
             if (on)
             {
                 EffectReplacements.SetEnabled(RemasterRuntime.PyrefliesSetting, false);

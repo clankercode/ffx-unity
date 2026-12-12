@@ -1344,7 +1344,8 @@ namespace FFXU.Tests
                     {
                         bool placed = b[idx[i]].y == placedSeed;
                         if (placed) placedQuad.Add(idx[i]); else burstIndices++;
-                        Assert.That(a[idx[i]].w, Is.EqualTo(placed ? PyreSmoke.PlacedKind : 1f),
+                        // review (B249): the literal kinds, not PlacedKind (a test against the rule's own value can't fail)
+                        Assert.That(a[idx[i]].w, Is.EqualTo(placed && PyreSmoke.FarFlyFade ? 1.25f : 1f),
                             $"submesh 1 idx[{i}]: {(placed ? "the placed fly's" : "a burst's")} light quad");
                     }
                     Assert.That(placedQuad.Count, Is.EqualTo(4), "the placed fly drew one light quad (known by its seed): the one with kind 1.25");

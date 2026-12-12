@@ -84,7 +84,7 @@ namespace FFXU.Runtime
         {
             ActorFadeDepth.Prepare();
             // review (B249): the rule is the Remastered look's; Classic draws every layer as the game does (F7 live)
-            bool on = !Looks.LiveLook.Classic;
+            bool on = ActorFadeDepth.ReadsDepth;
             if (on != _depthOn)
             {
                 _depthOn = on;

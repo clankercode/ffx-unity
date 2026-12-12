@@ -55,7 +55,11 @@ namespace FFXU.Runtime.Effects.Remaster
     /// 13 px with all its light). Read here, not in <see cref="PyreSmokeMath"/>: Burst compiles that class's static
     /// constructor for the jobs and this read is managed; the jobs get both values as fields.
     /// </summary>
-    internal static readonly bool FarFlyFade = GameSettings.Arg("no-far-fly-fade") == null;
+    internal static bool FarFlyFade = GameSettings.Arg("no-far-fly-fade") == null;
+
+    /// <summary>Review (B249): the placed flies' mesh is rebuilt on the next frame, also while paused (a probe's same-frame
+    /// A/B of <see cref="FarFlyFade"/>).</summary>
+    internal void RebuildPlaced() { if (_placedActiveCount > 0) { _placedDirty = true; _meshDirty = true; } }
         public const int PlacedMaxSamples = 40;
         private const int TrailScratch = PyreFlight.MaxSamples > PlacedMaxSamples ? PyreFlight.MaxSamples : PlacedMaxSamples;
         public const int PlacedMaxVertices = MaxPlaced * (PlacedMaxSamples * 2 + 4);
