@@ -130,6 +130,34 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ABlendedMapsLayerDiscardsTexelsBelowItsOwnThreshold()
+        {
+            // review (B249): the game's preTransparent fragment program (ForwardRenderFP of every phyreprerenderedshader
+            // variant) discards tex.a < AlphaThreshold and still writes depth; the ATC program has no discard. ikai01
+            // (0x16c, a preTransparent map) cut nothing, so its clear texels' depth hid Jyscal and the Farplane's light.
+            var half = GltfExtras.Parse("{\"materials\":[{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyrePrerenderedShader.fx#00\","
+                + "\"ffx_parameters\":{\"AlphaThreshold\":[0.5]}}}]}");
+            var none = GltfExtras.Parse("{\"materials\":[{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyrePrerenderedShader.fx#00\","
+                + "\"ffx_parameters\":{\"AlphaThreshold\":[0.0]}}}]}");
+            var cut = ClassicMaterials.Apply(half.Materials[0], null, 0, false, true);
+            var clear = ClassicMaterials.Apply(none.Materials[0], null, 0, false, true);
+            try
+            {
+                ClassicMaterials.LayerVariant(cut, additive: false, maskDepth: false);
+                ClassicMaterials.LayerPass(cut, atc: false, queue: 2501);
+                Assert.That(cut.GetFloat("_TexCut"), Is.EqualTo(.5f), "preTransparent: the layer's own threshold");
+                Assert.That(cut.GetFloat("_ZWrite"), Is.EqualTo(1f), "and the pass still writes depth");
+                ClassicMaterials.LayerPass(cut, atc: true, queue: 2501);
+                Assert.That(cut.GetFloat("_TexCut"), Is.EqualTo(0f), "preTransparentATC: no discard (coverage instead)");
+                ClassicMaterials.LayerPass(cut, atc: false, queue: 3900, uiOverlay: true);
+                Assert.That(cut.GetFloat("_TexCut"), Is.EqualTo(.5f), "the UI prerender pass is preTransparent too");
+                ClassicMaterials.LayerPass(clear, atc: false, queue: 2502);
+                Assert.That(clear.GetFloat("_TexCut"), Is.EqualTo(0f), "a threshold of 0 cuts nothing");
+            }
+            finally { Object.DestroyImmediate(cut); Object.DestroyImmediate(clear); }
+        }
+
+        [Test]
         public void TransparentNoMsaaAlphaCutMaterialEnablesAlphaTestEvenWhenBlended()
         {
             // lane B100: Kilika wood splinters (ptkl13 #27/#58), distant picture cards (ptkl01 #75..#79), thatch,

@@ -25,6 +25,16 @@ namespace FFXU.Runtime.Looks.Fire
         private const float BaseHi32WarpGate = 5.0f;
         private const float MaxHi32WarpGate = 15.0f;
         private const int RetireMissingUpdates = 2;
+        /// <summary>
+        /// Lane B249: a keyed group whose head quads' centres spread further than this share of its widest head quad is
+        /// not one fly. ikai06's fp10 key 00D1E068 draws six or seven glints over Chappu's body (and one big glow, about
+        /// 8 units wide) under one key: averaged into one fly, its centre jumped 0.3-1.2 units per update where a real
+        /// fly moves about 0.1 ("a pyrefly freaking out inside him"). Such a group is left to the game's own cards. One
+        /// fly's head quads share a centre: at ikai06 (owner saves 2328/2330) every real fly spread at most 0.0102 of its
+        /// widest head, every glint group at least 0.1, in every update. The widest head is the measure: the smallest
+        /// changed from update to update (a zero-width glint some updates) and the group flickered between the two.
+        /// </summary>
+        internal const float MaxHeadSpreadOfWidth = 0.05f;
 
         internal enum DrawKind
         {
@@ -110,6 +120,7 @@ namespace FFXU.Runtime.Looks.Fire
             public int ProgIdx;
             public uint Hi32;
             public Vector3 HeadSum;
+            public Vector3 HeadMin, HeadMax;
             public int HeadQuadCount;
             public float HeadWidthMax;
             public float HeadAlphaSum;
@@ -284,6 +295,8 @@ namespace FFXU.Runtime.Looks.Fire
                             if (!TryExtractQuad(frame, in d, d.IndexFirst + q * 6, requireAlpha: true, out var center, out float width, out var col))
                                 continue;
                             g.HeadSum += center;
+                            if (g.HeadQuadCount == 0) { g.HeadMin = center; g.HeadMax = center; }
+                            else { g.HeadMin = Vector3.Min(g.HeadMin, center); g.HeadMax = Vector3.Max(g.HeadMax, center); }
                             g.HeadQuadCount++;
                             if (width > g.HeadWidthMax) g.HeadWidthMax = width;
                             g.HeadAlphaSum += Mathf.Clamp01(col.a);
@@ -380,6 +393,12 @@ namespace FFXU.Runtime.Looks.Fire
             for (int gIdx = 0; gIdx < groupCount && _observedCount < _maxObserved; gIdx++)
             {
                 ref readonly var g = ref _groups[gIdx];
+                // lane B249: scattered heads under one key are many glints, not a fly: the game draws them
+                if (g.HeadQuadCount > 1 && ScatteredHeads(g.HeadMax - g.HeadMin, g.HeadWidthMax))
+                {
+                    ScatteredGroups++;
+                    continue;
+                }
                 if (g.HeadQuadCount > 0 || (g.HasFallbackHead && g.TrailQuadCount > 0)) _groupObs[gIdx] = _observedCount;
                 if (g.HeadQuadCount > 0)
                 {
@@ -799,6 +818,14 @@ namespace FFXU.Runtime.Looks.Fire
             if (s <= 0.25f) return baseHue;
             return Mathf.Repeat(Mathf.Lerp(baseHue, h, 0.25f), 1f);
         }
+
+        /// <summary>Lane B249: keyed groups refused as scattered glints (<see cref="MaxHeadSpreadOfWidth"/>) since start.</summary>
+        internal int ScatteredGroups { get; private set; }
+
+        /// <summary>Lane B249: whether head quads whose centres span <paramref name="extent"/> (their bounding box), the
+        /// widest <paramref name="maxWidth"/> wide, are too far apart to be one fly.</summary>
+        internal static bool ScatteredHeads(Vector3 extent, float maxWidth)
+            => extent.magnitude > MaxHeadSpreadOfWidth * maxWidth;
 
         private static float DefaultHeadWidth(int progIdx) => progIdx == 1 ? 2.6f : progIdx == 2 ? 1.0f : 1.5f;
 
