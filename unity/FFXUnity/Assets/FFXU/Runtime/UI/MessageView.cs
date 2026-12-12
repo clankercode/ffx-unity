@@ -1325,7 +1325,7 @@ namespace FFXU.Runtime.UI
             SeparateBare();
             Ui.Show(_title, title);
             if (!title) _titleRows.Present(Array.Empty<string>(), -1);
-            if (_testLine != null) DrawTestLine();
+            if (_testLine != null) DrawTestLine(snap, text);
             foreach (var w in _windows.Values)
             {
                 if (w.Seen || !w.Shown) continue;
@@ -1405,7 +1405,9 @@ namespace FFXU.Runtime.UI
         private bool _testBare;
 
         // (each render, so the line stays up and takes a change of device or bindings as the game's lines do)
-        private void DrawTestLine()
+        // lane B250 review: a bare test line goes through the speaker split as the game's subtitles do; "{party0}" in
+        // it is the first saved member's name, so a named line can be pictured in every --subtitle-name-style
+        private void DrawTestLine(Snapshot? snap = null, UiText? text = null)
         {
             if (_testLine == null && !_windows.ContainsKey(15)) return;
             if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15, _partyRect);
@@ -1413,10 +1415,17 @@ namespace FFXU.Runtime.UI
             // the live window's pen scale and width rule, so a test line's columns are drawn as a game window's are
             var view = _root.layout.size;
             bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
-            var layout = Layout(_testLine, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
-            w.PenReach = PenReach(_testLine);
-            w.SetSpeaker("", 0);
-            w.SetBodyText(layout.Body);
+            string line = _testLine;
+            if (snap != null && text != null && line.Contains("{party0}") && snap.Save.Valid && snap.Save.Members.Count > 0)
+                line = line.Replace("{party0}", text.Raw(snap.Save.Members[0].Name));
+            var layout = Layout(line, 0, -1, viewKnown ? PenScale(view) : ReferencePenScale);
+            w.PenReach = PenReach(line);
+            int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
+                : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
+            var parts = snap != null && text != null
+                ? w.GetSubtitleParts(layout.Body, _testBare, nameStyle, snap, text) : ("", layout.Body);
+            w.SetSpeaker(parts.Item1, nameStyle);
+            w.SetBodyText(parts.Item2);
             Ui.Show(w.BodyWrap, layout.Body.Length != 0);
             Ui.Show(w.Rows.Root, false);
             Ui.Show(w.Panel, true);
