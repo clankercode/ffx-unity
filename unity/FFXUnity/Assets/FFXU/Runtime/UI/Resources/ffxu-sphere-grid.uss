@@ -120,9 +120,9 @@
 }
 
 .sg-stats {
-    flex-basis: 100%;
     flex-direction: row;
     flex-wrap: wrap;
+    flex-shrink: 0;
     margin-top: 5px;
     padding-top: 4px;
     border-top-width: 1px;
@@ -140,10 +140,7 @@
     left: 18px;
     right: 18px;
     top: 14px;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
     padding: 6px 10px;
     background-color: rgba(9, 20, 30, 0.86);
     border-width: 1px;
@@ -151,6 +148,14 @@
     border-top-width: 2px;
     border-top-color: #e8c47a;
     border-radius: 6px;
+}
+
+.sg-topbar-header {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
 }
 
 .sg-hero {

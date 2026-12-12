@@ -282,9 +282,13 @@ namespace FFXU.Runtime.UI
             _topBar.AddToClassList("sg-topbar");
             _root.Add(_topBar);
 
+            var header = new VisualElement { pickingMode = PickingMode.Ignore };
+            header.AddToClassList("sg-topbar-header");
+            _topBar.Add(header);
+
             var hero = new VisualElement { pickingMode = PickingMode.Ignore };
             hero.AddToClassList("sg-hero");
-            _topBar.Add(hero);
+            header.Add(hero);
 
             _heroAccent = new VisualElement { pickingMode = PickingMode.Ignore };
             _heroAccent.AddToClassList("sg-hero-accent");
@@ -312,7 +316,7 @@ namespace FFXU.Runtime.UI
 
             var partyBar = new VisualElement { pickingMode = PickingMode.Ignore };
             partyBar.AddToClassList("sg-party-bar");
-            _topBar.Add(partyBar);
+            header.Add(partyBar);
             for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
             {
                 int chrId = c;
@@ -321,7 +325,7 @@ namespace FFXU.Runtime.UI
 
             var stockBar = new VisualElement { pickingMode = PickingMode.Ignore };
             stockBar.AddToClassList("sg-stock-bar");
-            _topBar.Add(stockBar);
+            header.Add(stockBar);
             for (int i = 0; i < 5; i++)
                 _stockChips[i] = new StockChip(stockBar, BasicSphereColors[i], BasicSphereTags[i]);
 
