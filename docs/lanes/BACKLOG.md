@@ -751,6 +751,17 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
+
+Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
+- **Hair gaps** (kami01 0139 Kimahri's beard, 0140 his ponytail, 0140_2 Rikku's braid tassels) → **lane B251
+  `hair-gaps`** (Opus; brief `docs/lanes/briefs/B251-hair-gaps.md`). Shares hair files with B246.
+- **Menu models** (kami04 0142 Rikku's arms and Tidus's sword in the party picker, kami00_a 0147 aeon previews small
+  and unposed, plus a "Camera…" debug label over the battle) → **lane B252 `menu-models`** (Opus).
+- **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
+  **lane B253 `weapon-flames`** (Opus).
+- **Sphere save loads at the area's start** (kami03 0201, save 242/246) → **lane B254 `sphere-load`** (Opus).
+
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
 Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage until 2026-12-13. Read-only copies in
