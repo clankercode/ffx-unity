@@ -851,6 +851,17 @@ Read-only copies in `.scratch/owner-2026-12-10/reports/` (guad06, 14:02-14:11) a
   review (lane: +0.77 → +0.59, within).
   Post-land: compile ok, EditMode `Cloth|Camera|BoxHold|HdSleeves` 232/230/0/2, POSTLAND OK.
   (k) → **lane B243 `cloth-job-state`** (glm-5.4; brief `docs/lanes/briefs/B243-cloth-job-state.md`).
+  **Landed a8d536de9** (B243, lane 3655e4844; glm-5.4 high review: land with follow-ups, 3 fixes 39f6af031 a block
+  given back once on a room change mid-step / a rebuilt surface frees its old block / no zero-length ranges,
+  01c597d05 the pose test blends two bones, 3655e4844 docs: `Dispose`, not a disable, frees the memory). C# cloth
+  state in persistent native arenas the job reads and writes in place; the pose skinned in the Burst job. Hall
+  Third minus Game +1.30 → **+0.80 / +0.91 ms: within 1 ms** (p95 +0.55 / +0.34); First +0.30 → +0.43. Cloth step
+  0.85 → 0.60 ms (pack 0.14 → 0.01, copy back 0.06 → 0); kino07 tick 0.368 → 0.325, 0 B GC. Look within B241/B242
+  spread; 244 tests (242/0/2), no leak lines; sweep 3/3 exact. Owner check 224. Evidence:
+  `.scratch/landed/cloth-job-state/`. Follow-ups: (n) a surface whose skin stays bad takes and gives back a block
+  every frame; (o) `Prepare` keeps a state's bones while the mesh is the same (a swapped `bones` array with the same
+  mesh is untested); (p) the hall margin is 0.09 ms in run 2: a lane adding Third-camera main-thread work measures
+  the hall.
 - **Black screen after the Seymour FMV showing Zanarkand** (guad06, 1408); the Skip FMV button is still shown. The
   window lost focus twice during the movie. → **lane B223 `movie-black`** (glm-5.4; brief
   `docs/lanes/briefs/B223-movie-black.md`).

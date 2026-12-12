@@ -1727,6 +1727,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      characters should move every frame, with no sleeve left behind when an arm swings, and look as before near
      the camera.
      Result:
+224. **Cloth in Third person after the speed-up** (B243 cloth-job-state, a8d536de9). Great Hall (guad06), Third
+     person, through the talk and an orbit: sleeves, hems and hair drape as before, with no pop when a character
+     comes back on screen or after a room change. Third person should feel as smooth as the game camera there.
+     Result:
 
 ## Done
 
