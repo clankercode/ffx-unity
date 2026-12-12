@@ -202,6 +202,70 @@ namespace FFXU.Runtime.Looks.Hair
             if (!_recorders) StartRecorders();
             if (Time.frameCount != _frame) CloseFrame();
             Report();
+            WatchGc();
+        }
+
+        // Review B246 (dev builds, --hair-gc-watch): the collector's stops, measured from outside the main thread
+        // (Runtime/Debug/GcPauseWatch.cs, lane B215), one line per frame that held one, with the heap's size then. The
+        // profiler's GC marker read 0.00 in every frame of the lane's runs, so the blame on collections was not proven.
+        private static readonly bool GcWatch = BuildFlavor.IsDev && GameSettings.Flag("hair-gc-watch");
+        private static bool _gcWatchStarted;
+        private static int _gcPausesSeen, _gcStallsSeen;
+        private static double _gcMsSeen;
+
+        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_get_time_limit")]
+        private static extern UIntPtr BoehmGetTimeLimit();
+        [System.Runtime.InteropServices.DllImport("libmonobdwgc-2.0.so", EntryPoint = "GC_set_time_limit")]
+        private static extern void BoehmSetTimeLimit(UIntPtr ms);
+
+        /// <summary>
+        /// Review B246 (dev logging): the calling thread's time waiting for a processor so far, in ns (Linux
+        /// <c>/proc/thread-self/schedstat</c>, second field), or -1. A slow step whose own CPU time is small and whose run
+        /// queue time is large was a busy box, not the step.
+        /// </summary>
+        internal static long RunQueueNs()
+        {
+            try
+            {
+                string text = System.IO.File.ReadAllText("/proc/thread-self/schedstat");
+                var fields = text.Split(' ');
+                return fields.Length >= 2 && long.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ns) ? ns : -1;
+            }
+            catch (Exception) { return -1; }
+        }
+
+        private static void WatchGc()
+        {
+            if (!GcWatch || !Application.isPlaying) return;
+            if (!_gcWatchStarted)
+            {
+                _gcWatchStarted = true;
+                Allocation.GcPauseWatch.Start();
+                string? limit = GameSettings.Arg("gc-time-limit");
+                try
+                {
+                    if (limit != null && ulong.TryParse(limit, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong ms))
+                        BoehmSetTimeLimit(new UIntPtr(ms));
+                    UnityEngine.Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                        "ffx hair gc: Boehm time limit {0} ms, incremental {1}, Unity slice {2:F2} ms",
+                        BoehmGetTimeLimit().ToUInt64(), UnityEngine.Scripting.GarbageCollector.isIncremental,
+                        UnityEngine.Scripting.GarbageCollector.incrementalTimeSliceNanoseconds / 1e6));
+                }
+                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException)
+                {
+                    UnityEngine.Debug.Log("ffx hair gc: no Boehm time limit here (" + e.GetType().Name + ")");
+                }
+                return;
+            }
+            var (pauses, totalMs, longestMs, stalls) = Allocation.GcPauseWatch.Read();
+            if (pauses == _gcPausesSeen && stalls == _gcStallsSeen) return;
+            UnityEngine.Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx hair gc: before frame {0}: {1} stop(s), {2:F2} ms (longest so far {3:F2} ms), {7} other stall(s) of the watcher; heap {4:F0} MB used of {5:F0} MB; hair steps this frame {6:F3} ms",
+                Time.frameCount, pauses - _gcPausesSeen, totalMs - _gcMsSeen, longestMs,
+                Profiler.GetMonoUsedSizeLong() / 1048576.0, Profiler.GetMonoHeapSizeLong() / 1048576.0, _frameMs, stalls - _gcStallsSeen));
+            _gcPausesSeen = pauses;
+            _gcStallsSeen = stalls;
+            _gcMsSeen = totalMs;
         }
 
         private static void StartRecorders()
