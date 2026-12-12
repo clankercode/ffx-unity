@@ -19,10 +19,11 @@ namespace FFXU.Runtime.Effects
     /// Lane B243: a surface's simulation state lives here, in <see cref="Memory"/>: ranges of persistent native buffers
     /// (its topology's constants, its places and velocities, its skin, its texels) that the job reads and writes in
     /// place. A surface takes them when it first steps and gives them back when it stops (<see cref="Release"/>), on a
-    /// room change (<see cref="ReleaseAll"/>), on quit and on <c>OnDisable</c> (<see cref="Dispose"/>); between, a frame
-    /// brings the job only what changed: the bones as drawn (each renderer's read once and copied once,
-    /// <see cref="Pack"/>), the step's time and kind. The pose is the job's too: it skins every slot, takes the
-    /// surface's scale and places the body's capsules.
+    /// room change (<see cref="ReleaseAll"/>), on quit and when the view is disposed (<see cref="Dispose"/>; review B243:
+    /// <c>ClothView.Dispose</c> is what frees it, which the effects runtime's <c>OnDestroy</c> calls: a runtime that is
+    /// only disabled keeps it until then). Between, a frame brings the job only what changed: the bones as drawn (each
+    /// renderer's read once and copied once, <see cref="Pack"/>), the step's time and kind. The pose is the job's too:
+    /// it skins every slot, takes the surface's scale and places the body's capsules.
     /// </para>
     /// <para>
     /// The managed arrays of <see cref="ClothFallback.State"/> stay the twin the tests compare with (<see cref="Run"/>
@@ -612,7 +613,7 @@ namespace FFXU.Runtime.Effects
 
         /// <summary>
         /// Frees everything the job holds (on quit, before a domain reload, and when the caches are cleared: quit and
-        /// <c>OnDisable</c> come through <see cref="ClothView.Dispose"/>). Every surface lets go of its memory and begins
+        /// <c>ClothView.Dispose</c>, which the effects runtime's <c>OnDestroy</c> calls). Every surface lets go of its memory and begins
         /// again in the frame one of them steps. A step in flight is waited for first; its completion then returns
         /// nothing (review B241).
         /// </summary>

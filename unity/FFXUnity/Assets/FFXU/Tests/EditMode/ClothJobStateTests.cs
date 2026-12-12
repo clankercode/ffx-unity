@@ -292,10 +292,10 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
-        public void QuitFreesEverySurfacesMemoryAndSoDoesTheViewsDisable()
+        public void QuitFreesEverySurfacesMemoryAndSoDoesTheViewsDispose()
         {
-            // ClothFallbackJob.Dispose runs on quit and before a domain reload (its hook); ClothView.Dispose, which
-            // OnDisable calls, runs it too
+            // ClothFallbackJob.Dispose runs on quit and before a domain reload (its hook); ClothView.Dispose (the effects
+            // runtime's OnDestroy; review B243: nothing frees it on a disable alone) runs it too
             var st = Held();
             Assert.IsTrue(ClothFallbackJob.HasBuffers);
             Assert.AreEqual(1, ClothFallbackJob.LiveBlocks);
@@ -308,7 +308,7 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(ClothFallbackJob.HasBuffers);
             var cloth = new ClothView();
             cloth.Dispose();
-            Assert.IsNull(again.Mem, "the view's OnDisable: no surface keeps its state");
+            Assert.IsNull(again.Mem, "the view's disposal: no surface keeps its state");
             Assert.AreEqual(0, ClothFallbackJob.LiveBlocks);
             Assert.IsFalse(ClothFallbackJob.HasBuffers, "and the native buffers are freed");
         }
