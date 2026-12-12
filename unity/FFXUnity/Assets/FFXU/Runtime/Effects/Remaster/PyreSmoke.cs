@@ -47,6 +47,15 @@ namespace FFXU.Runtime.Effects.Remaster
         /// woods draw 115 pyrefly cards at once, lane B197) and trail points per fly.
         /// </summary>
         public const int MaxPlaced = 256;
+    /// <summary>Lane B249: the kind a placed field fly's light quad carries in a.w: a normal quad (1) whose glow is
+    /// low-passed when narrower than a pixel (the shader's FragLight). With <see cref="FarFlyFade"/> off: 1.</summary>
+    internal static float PlacedKind => FarFlyFade ? 1.25f : 1f;
+    /// <summary>
+    /// The dev escape hatch (<c>--no-far-fly-fade</c>): a far field fly drawn as before lane B249 (a quad held at
+    /// 13 px with all its light). Read here, not in <see cref="PyreSmokeMath"/>: Burst compiles that class's static
+    /// constructor for the jobs and this read is managed; the jobs get both values as fields.
+    /// </summary>
+    internal static readonly bool FarFlyFade = GameSettings.Arg("no-far-fly-fade") == null;
         public const int PlacedMaxSamples = 40;
         private const int TrailScratch = PyreFlight.MaxSamples > PlacedMaxSamples ? PyreFlight.MaxSamples : PlacedMaxSamples;
         public const int PlacedMaxVertices = MaxPlaced * (PlacedMaxSamples * 2 + 4);
@@ -1107,8 +1116,8 @@ namespace FFXU.Runtime.Effects.Remaster
                     if (!(px > 1e-6f)) continue;
                     float worldRadius = 0.5f * s.Scale * s.HeroBoost;
                     float vanillaPx = worldRadius / px;
-                    PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * s.Size, s.Size, out float quadPx, out float extent);
-                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmokeMath.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent));
+                    PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * s.Size, s.Size, PyreSmoke.FarFlyFade, out float quadPx, out float extent);
+                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmoke.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent));
                     lights++;
                 }
                 PlacedCulledNow = culled;
@@ -1429,7 +1438,7 @@ namespace FFXU.Runtime.Effects.Remaster
                 float floorPx = (minPxHead + minPxTail * Mathf.Sqrt(share)) * dist * pxPerDist;
                 float half = Mathf.Max(_half[i], floorPx);
                 var side = _side[i];
-                float light = attenuate && _half[i] < floorPx ? _lights[i] * _half[i] / floorPx : _lights[i];
+                float light = attenuate && PyreSmoke.FarFlyFade && _half[i] < floorPx ? _lights[i] * _half[i] / floorPx : _lights[i];
                 // across given times the half-width (the shader divides by the interpolated half-width): each piece
                 // of ribbon is a trapezoid, and across interpolated alone kinks at its triangles' diagonal, a saw-tooth
                 // at every trail point

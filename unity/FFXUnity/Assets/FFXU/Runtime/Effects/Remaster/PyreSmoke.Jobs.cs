@@ -161,7 +161,8 @@ namespace FFXU.Runtime.Effects.Remaster
             var geometry = new GeometryJob
             {
                 Items = _jItems, Samples = _jSamples, Planes = _jPlanes,
-                EyeAt = eyeAt, Forward = forward, Right = right, Up = up, PxPerDist = pxPerDist, MinDepth = minDepth,
+                EyeAt = eyeAt, Forward = forward, Right = right, Up = up,
+                KindPlaced = PlacedKind, FarFade = FarFlyFade ? 1 : 0, PxPerDist = pxPerDist, MinDepth = minDepth,
                 Scratch = _jScratch, Trail = _jTrail, Side = _jSide, Ages = _jAges, Lights = _jLights, Half = _jHalf,
                 Counts = _jCounts,
             }.Schedule(count, 4);
@@ -340,6 +341,10 @@ namespace FFXU.Runtime.Effects.Remaster
             [ReadOnly] public NativeArray<float4> Planes;
             public float3 EyeAt, Forward, Right, Up;
             public float PxPerDist, MinDepth;
+            // lane B249: the placed fly's light-quad kind and the far-fly rule, copied in by the managed side (a static of the
+            // jobs' math class would have Burst compile its constructor, and the rule reads the command line)
+            public float KindPlaced;
+            public int FarFade;
             [NativeDisableParallelForRestriction] public NativeArray<Vertex> Scratch;
             [NativeDisableParallelForRestriction] public NativeArray<float3> Trail, Side;
             [NativeDisableParallelForRestriction] public NativeArray<float> Ages, Lights, Half;
@@ -403,8 +408,8 @@ namespace FFXU.Runtime.Effects.Remaster
                         {
                             float worldRadius = 0.5f * it.Scale * it.HeroBoost;
                             float vanillaPx = worldRadius / px;
-                            PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * it.Size, it.Size, out float quadPx, out float extent);
-                            Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, PyreSmokeMath.PlacedKind), new float4(it.Hue, it.Seed, it.Light, extent));
+                            PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * it.Size, it.Size, FarFade != 0, out float quadPx, out float extent);
+                            Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, KindPlaced), new float4(it.Hue, it.Seed, it.Light, extent));
                             c.y = 1; c.z = 1;
                         }
                     }
@@ -655,7 +660,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     // lane B249: a placed fly's trail keeps its few pixels at any distance; its light follows the width it has
                     float floorPx = (minPxHead + minPxTail * math.sqrt(share)) * dist * PxPerDist;
                     float light = Lights[sb + i];
-                    if (attenuate && Half[sb + i] < floorPx) light *= Half[sb + i] / floorPx;
+                    if (attenuate && FarFade != 0 && Half[sb + i] < floorPx) light *= Half[sb + i] / floorPx;
                     var bb = new Vector4(hue, seed, light, half);
                     int i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1;
                     float3 delta = Trail[sb + i0] - Trail[sb + i1];
@@ -784,19 +789,19 @@ namespace FFXU.Runtime.Effects.Remaster
         internal const float LightQuadReach = 36f;
 
         /// <summary>
-        /// Lane B249: the kind a placed field fly's light quad carries in a.w: a normal quad (1) whose glow is
-        /// low-passed when narrower than a pixel (the shader's FragLight).
-        /// </summary>
-        internal const float PlacedKind = 1.25f;
-
-        /// <summary>
         /// Lane B249: a placed field fly's light quad and glow scale, in px of 540. Near, as ever (the quad 4.4 times
         /// the card, 13..34 px; the scale 20..32). Farther the quad was held at 13 px with all its light, so a far fly
         /// drew as big and as bright as a near one; now the quad is the card's own size (never under 1.5 px, so the
         /// raster always keeps it) and the glow shrinks with it, as the game's own card does.
         /// </summary>
-        internal static void PlacedGlow(float quadPx, float size, out float halfPx, out float extent)
+        internal static void PlacedGlow(float quadPx, float size, bool farFlyFade, out float halfPx, out float extent)
         {
+            if (!farFlyFade)
+            {
+                halfPx = Mathf.Clamp(quadPx, 13f, 34f);
+                extent = Mathf.Clamp(halfPx / Mathf.Max(0.6f, size), 20f, 32f);
+                return;
+            }
             halfPx = Mathf.Clamp(quadPx, 1.5f, 34f);
             extent = Mathf.Clamp(Mathf.Clamp(quadPx, 13f, 34f) / Mathf.Max(0.6f, size), 20f, 32f);
         }
