@@ -3279,3 +3279,12 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   updates (3/3 live). Tests only, no owner check. Follow-ups: (a) no live test of a double press under 4 updates:
   a `--msg-skip-double-updates=N` mode or a native two-edge unit test; (b) a live room-change run with a voiced line
   open across a warp (a `MsgPagesTest` step).
+- **B312 fx-battle-allocs landed 976ef27a0** (0e4634d47; agy lane, Opus-medium review: land with follow-ups, 2 fixes:
+  one tested `FloatSort` in place of two heapsort copies 159649d7c; decode scratch sized only for decoding frames,
+  not up to 160 always-1x copies of ~130 KiB each f7f2664ff). Battle 34,0,0 `fx.blend-begin` 655 → 0 B/frame,
+  `fx.tick` 978 → 0; `EffectAllocTests` pin it (mutations M1-M5 each fail a test); sweep 3/3 exact, fx-verify 0
+  mismatches; post-land EditMode 295/0/4. No owner check (no visible change). Follow-ups: (a) bench GC still
+  ≈ 0.86-0.9 KB/frame outside the fx spans: a probe sweep of the other spans; (b) the devsave 7 effects battle has
+  too few captures for an fx-verify total line: print the verify count at the end or use a busier battle; (c)
+  `FireDetector.MedianInPlace` and `ClothFallback` still use Mono's allocating float sorts (build time, not per
+  frame): move to `FloatSort` if they show up in a probe.
