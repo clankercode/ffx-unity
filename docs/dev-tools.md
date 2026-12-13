@@ -275,7 +275,9 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on test-box (the GPU box). With `--pose-watch=S` (and `--pose-shots`, no `--pose-closeup`), `--pose-clip=N` keeps N frames at 60 fps of the scene itself (`watch-clip/NNNN.jpg` and `clip.csv`), and `--pose-watch-actor=MODEL` writes a per-update bone and cloth trace (`trace-MODEL.txt`).
 - `--pose-warp=MAP,ENT` (lane B227, with `--pose-watch=S`): once the developer save's own field is ready, jump to room `MAP`
   through entrance `ENT` and follow it there instead, so a developer save can stand in for a save in another room (the run
-  fails when the room gives no field control with its models posed within 60 s). A close-up (`--pose-closeup=MODEL`) waits
+  fails when the room gives no field control with its models posed within 60 s). `--pose-warp-scene` (lane B275) is for a
+  room that is a scene (a recorded sphere's own `??mm????` map plays with the game holding the control): the warp ends
+  once its models are posed, control or not. A close-up (`--pose-closeup=MODEL`) waits
   until nothing covers the screen (the game's own fade, the effects' fade, FFXU's loading screen), 20 s at most, and logs it
   (`ffx pose: close-up ... waits for the screen`, then `... the screen cleared after N s`): a clip taken under the game's
   own fade-in starts dark. If a cover outlasts `--pose-watch` before a close-up has been taken, the watch waits within the
