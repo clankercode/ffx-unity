@@ -2003,6 +2003,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Enter sets the lit mode. Party picker with a short last row: the row sits centred, Down from above goes to the
      card below or the nearest one. Small Interface scale: tabs stay inside the screen, long names end in "…".
      Result:
+272. **Flora out of wrong places** (B295 flora-wrong-places, 4a9323e6d). Remastered: Oasis (bika00) dunes stay
+     sand-coloured, no moss; palms and pond plants still there. Via Purifico (bvyt10): no sea grass, kelp or coral in
+     the flooded tunnels, and nothing green covers the camera in the entry cutscene. Besaid, Kilika woods, Mi'ihen,
+     Macalania forest: flora as before. Gagazet's underwater cave (mtgz06) keeps its sea plants (the game reads it as
+     open to the wind); say if you'd rather it were bare (a "no sky" rule would also strip some open-water rooms).
+     Result:
+273. **Message pages at ×2** (B294 dialogue-pages, 15bab781f). At ×2, talk to someone with a long message: each page stays until
+     you press Confirm, once per page, and the box closes only after the last page. A voiced chat at ×2: each line
+     stays up about as long as at ×1 and one press moves on. The cutscene skip in a voiced scene still runs as fast as
+     before. Voiced scenes at ×2 now run about 2 s longer than before; say if that's too slow.
+     Result:
 
 ## Done
 
