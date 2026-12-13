@@ -961,6 +961,7 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 - Default (`--selftest-sensor --devsave=10 --battle=6,0,0 --party=01000504ff020306 --language=en --assume-focus`): aims at a fiend without Sensor (fails if HP or help shows), then summons Valefor and aims again (fails unless HP/MaxHP and Sensor help show).
 - `--selftest-sensor=none --devsave=7 --battle=6,0,0`: aims without Sensor and verifies nothing shows.
 - `--selftest-sensor=on --always-sensor=on --devsave=7 --battle=6,0,0`: verifies Always-on Sensor (lane B281) reveals HP and Sensor help on a save with no Sensor weapon in the party (`--always-sensor=on|off` or bare `--always-sensor` overrides Settings › Game › Sensor).
+- `--selftest-sensor=always-toggle --devsave=7 --battle=6,0,0`: aims without Sensor (asserts hidden), cancels aim, opens Settings › Game, toggles the Sensor row from Off to Always on, resumes, and aims again (asserts HP and Sensor help show live without a restart).
 - `--selftest-sensor=on`: verifies Sensor on a battle that already has a Sensor weapon (e.g. `--devsave=12 --battle=34,0,0`) or a `--loadpack` save (e.g. save 51 `bsil05_50` Valefor vs Garuda, with `--sensor-walk`).
 - `--selftest-sensor=scan --devsave=52 --battle=34,0,0 --party=03010504ff000206`: casts Kimahri's Scan, checks the Scan popup window, closes it, and checks that aiming at the scanned fiend afterwards shows HP, affinities, active status and help.
 
