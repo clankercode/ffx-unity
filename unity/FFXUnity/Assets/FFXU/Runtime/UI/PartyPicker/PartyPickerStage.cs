@@ -63,14 +63,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             public int Submesh, Pass, Queue;
         }
 
-        private readonly struct AttachSpec
+        internal readonly struct AttachSpec
         {
             public readonly int Element;
             public readonly Vector3 LocalOffset;
             public AttachSpec(int element, Vector3 localOffset) { Element = element; LocalOffset = localOffset; }
         }
 
-        private readonly struct MemberPoints
+        internal readonly struct MemberPoints
         {
             public readonly AttachSpec Weapon;
             public readonly AttachSpec Armour;
@@ -182,7 +182,8 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private readonly Dictionary<string, Member> _kept = new(StringComparer.Ordinal);
         private readonly Dictionary<string, GearPiece> _keptGear = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, MemberPoints> _pointsCache = new(StringComparer.OrdinalIgnoreCase);
+        // lane B284: shared with the battle's reserve portraits (ReserveGearStage); main thread only
+        private static readonly Dictionary<string, MemberPoints> PointsCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly Member?[] _cells = new Member?[MaxCells];
         private readonly Mark[] _marks = new Mark[MaxCells];
         private readonly bool[] _greyed = new bool[MaxCells];
@@ -1341,9 +1342,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
-        private MemberPoints PointsOf(string model)
+        /// <summary>
+        /// The weapon (point 0x0e) and armour (point 0x0f) attach elements and offsets of character model
+        /// <paramref name="model"/>, from its <c>.chr</c> points (falling back to the verified table), cached per model.
+        /// Lane B284: shared with the battle's reserve portraits.
+        /// </summary>
+        internal static MemberPoints PointsOf(string model)
         {
-            if (_pointsCache.TryGetValue(model, out var cached)) return cached;
+            if (PointsCache.TryGetValue(model, out var cached)) return cached;
             AttachSpec wep = new AttachSpec(-1, Vector3.zero);
             AttachSpec arm = new AttachSpec(-1, Vector3.zero);
             bool foundAny = false;
@@ -1368,7 +1374,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 arm = fb.Armour;
             }
             var spec = new MemberPoints(wep, arm);
-            _pointsCache[model] = spec;
+            // an empty answer (no game yet) is not kept, so a later ask reads the real points
+            if (foundAny || GameHost.Instance?.Game != null) PointsCache[model] = spec;
             return spec;
         }
 
@@ -1453,7 +1460,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>Lane B252: every <c>SkeletonNode_N</c> under <paramref name="root"/> by element.</summary>
-        private static void IndexNodes(Transform root, Dictionary<int, Transform> into)
+        internal static void IndexNodes(Transform root, Dictionary<int, Transform> into)
         {
             into.Clear();
             const string prefix = "SkeletonNode_";
