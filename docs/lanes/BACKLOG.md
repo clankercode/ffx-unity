@@ -870,6 +870,19 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (e) the lightning dodge is not run live;
   - (f) the place-name pill showed Japanese (雷平原・南部) in the review's English run: check the language source.
   (a), (b) → **lane B261 `effect-hold`** (agy Neon, 2026-12-13 15:0x; brief `docs/lanes/briefs/B261-effect-hold.md`).
+  **B261 landed 9848f6c60** (agy Neon lane, Opus-high review: land with follow-ups, no code fixes). `GrowthHold`
+  is stamped once per capture and every drawing path (Build, AtOne, falls, fire screen, pyrefly cards, 2D overlay)
+  reads `VisibleVertices`; held slots never blend. The UV limit now applies only to textured draws: 20.2 M textured
+  vertices all under 4, so 64 stays; untextured UVs are never read. Tests: 237/233/0/4, 2/2 mutations caught;
+  kami00 `--fx-verify` 0/360, Garuda ×1/×2 PASS, sweep 3/3. Follow-ups:
+  - (a) measurement readers (FireDetector, WeaponFireTracker, ScreenFadeView, FallingWaterPlace, FieldPyreflies,
+    FireRuntime) still read whole `Vertices`; move them to `VisibleVertices`;
+  - (b) REPORT says 21 scenes, `uv_census.json` holds 15 rooms / 3,850 captures (saved in `.scratch/landed/`);
+  - (c) re-bench fx.build-all on kami00 with `--exclusive`, per-probe rows saved (0.557 → 0.541 ms unsaved);
+  - (d) a stuck x-boss wrapper held `~/.ffxu-mp-hold.lock` (lead stopped it); xleft.sh could take it with a timeout;
+  - (e) RoomAnimTest should say "taken by falling-water" when Remastered falls own the always-1x draws.
+  (a), (c), (e) → **lane B267 `effect-readers`** (agy Neon, 2026-12-13 16:5x; brief
+  `docs/lanes/briefs/B267-effect-readers.md`).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).

@@ -113,20 +113,27 @@ namespace FFXU.Runtime.Effects
                 _keptDraws.Add(new KeptDraw(d.Key, n, d.First, d.Vertices, d.Texture ?? ""));
             }
             _keptUpdate = now.Update; _hasKept = true;
+            // lane B261: withhold any slots held back by GrowthHold on this capture right when it is kept
+            GrowthHold.WithholdHeld(now.Draws, _keptPositions, _keptFlags);
         }
 
         /// <summary>
-        /// Lane B248 review: vertices <paramref name="first"/>.. (<paramref name="count"/> of them) of the capture just
+        /// Lane B248 review / B261: vertices <paramref name="first"/>.. (<paramref name="count"/> of them) of the capture just
         /// kept were held back (<see cref="GrowthHold"/>: slots the game had not written yet), so the next capture never
         /// blends from them: they start at their own place and colour. Without this the next capture, the same size,
         /// matched and blended its new slots in from the stale colours for one more frame of bars.
         /// </summary>
         internal void Withhold(int first, int count)
         {
-            if (!_hasKept || first < 0 || count <= 0) return;
-            int end = Math.Min(first + count, Math.Min(_keptFlags.Length, _keptPositions.Length));
-            var never = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue); // not EffectDrawView.ValidPoint
-            for (int i = first; i < end; i++) { _keptFlags[i] = 0; _keptPositions[i] = never; }
+            if (!_hasKept) return;
+            GrowthHold.Withhold(_keptPositions, _keptFlags, first, count);
+        }
+
+        /// <summary>Lane B261: withholds every draw's held tail slots in the kept capture (used when <see cref="GrowthHold.Apply"/> runs after <see cref="Begin"/>).</summary>
+        internal void WithholdHeld(List<EffectDrawView.Draw> draws)
+        {
+            if (!_hasKept) return;
+            GrowthHold.WithholdHeld(draws, _keptPositions, _keptFlags);
         }
 
         /// <summary>
