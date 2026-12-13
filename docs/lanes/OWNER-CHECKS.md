@@ -1857,6 +1857,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      look at a faded ghost close up and far away; its edges have no dark specks. Far pyreflies look as warm as in
      Classic.
      Result:
+245. **The "game stopped" screen fits at 16:9** (B266 stop-screen, 856c6e67e). If the game stops again (e.g. the
+     Anima crash before B265 lands), at a normal 16:9 window: a short headline, the report scrolls, every button is
+     visible and reachable by keys, pad and mouse; Copy report copies the full text.
+     Result:
 
 ## Done
 
