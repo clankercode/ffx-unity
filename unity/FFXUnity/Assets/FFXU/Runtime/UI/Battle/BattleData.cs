@@ -34,6 +34,7 @@ namespace FFXU.Runtime.UI.Battle
         private byte[] _bytes = new byte[4096];
         private byte[] _sensorBytes = new byte[1024];
         private byte[] _aeonBytes = new byte[1024];
+        private readonly ushort[] _reserveGear = new ushort[FfxGame.ReserveGearLength];
         private readonly byte[]?[] _raw = new byte[]?[BattleView.MaxBattlers];
         private readonly string?[] _plain = new string?[BattleView.MaxBattlers];
         private readonly string?[] _shown = new string?[BattleView.MaxBattlers];
@@ -49,6 +50,9 @@ namespace FFXU.Runtime.UI.Battle
             // lane B107: the pending spoil models come from their own call, never from the view's bytes
             View.SpoilModelCount = Available && View.InBattle && game != null
                 ? Math.Min(game.BattleSpoilModels(View.SpoilModels), BattleView.MaxSpoilModels) : 0;
+            // lane B284: the reserve members' worn gear, from its own call (the game loads no gear actors for them)
+            if (Available && View.InBattle && View.ReserveCount > 0 && game != null)
+                ApplyReserveGear(View, game.BattleReserveGear(_reserveGear) > 0 ? _reserveGear : null);
             // lane B189: the aeons only while a list of battlers (a summon list) is open, from their own call
             int aeonLen = Available && View.InBattle && game != null && SummonListOpen(View.List) ? game.BattleAeons(ref _aeonBytes) : 0;
             if (aeonLen <= 0 || !Aeons.Parse(_aeonBytes, aeonLen)) Aeons.Clear();
@@ -85,6 +89,22 @@ namespace FFXU.Runtime.UI.Battle
             }
             Results.Battle(View);
             Results.Update(s.Menus.BattleEnd, View);
+        }
+
+        /// <summary>
+        /// Lane B284: copies each reserve member's weapon/armour model ids out of <paramref name="gear"/>
+        /// (<c>[2c]</c>, <c>[2c + 1]</c> for character <c>c</c>); null clears them (an older library, none in reserve).
+        /// </summary>
+        internal static void ApplyReserveGear(BattleView view, ushort[]? gear)
+        {
+            for (int i = 0; i < view.ReserveCount; i++)
+            {
+                var rm = view.Reserve[i];
+                int c = rm.Index;
+                bool has = gear != null && c >= 0 && 2 * c + 1 < gear.Length;
+                rm.WeaponModel = has ? gear![2 * c] : (ushort)0;
+                rm.ArmourModel = has ? gear![2 * c + 1] : (ushort)0;
+            }
         }
 
         private bool Same(BattlerInfo b)

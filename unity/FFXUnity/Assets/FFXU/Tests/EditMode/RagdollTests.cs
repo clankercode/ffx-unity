@@ -912,5 +912,282 @@ namespace FFXU.Tests
             // Already well above floor: clamped to 0 (never negative).
             Assert.That(RagdollFloor.RescueLift(floorY: 300f, hipsY: 310f, lowestY: 305f, rigSize: 18f), Is.EqualTo(0f));
         }
+
+        // ---- lane B278: nothing PhysX can't take reaches it ----------------------------------------------------------
+
+        /// <summary>A humanoid rig on its own bones (the bones then set by <paramref name="pose"/>), kinematic until posed.</summary>
+        private static (RagdollRig Rig, List<Transform> Bones, RagdollPlan Plan) GuardRig(Scene scene, bool pusher, Action<List<Transform>>? pose = null,
+            Action<RagdollPlan>? plan = null)
+        {
+            var k = Humanoid();
+            var p = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            plan?.Invoke(p);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            pose?.Invoke(bones);
+            return (new RagdollRig(p, bones, holder.transform, pusher, 70), bones, p);
+        }
+
+        private static void AllFinite(RagdollRig rig, string what)
+        {
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var body = rig.Parts[b].Body;
+                Assert.That(RagdollGuard.Place(body.position), $"{what}: body {b} at {body.position}");
+                Assert.That(RagdollGuard.Turn(body.rotation), $"{what}: body {b} turned {body.rotation}");
+            }
+        }
+
+        private static void Fall(RagdollRig rig)
+        {
+            var before = new Vector3[rig.Parts.Length]; var turn = new Quaternion[rig.Parts.Length];
+            rig.Sample(before, turn);
+            rig.Pose(before, turn, 1f / 30, 50);
+            Physics.SyncTransforms();
+        }
+
+        [Test]
+        public void TheGuardTakesOnlyPlacesTurnsSpeedsAndCapsulesPhysXCanTake()
+        {
+            Assert.That(RagdollGuard.Place(new Vector3(10, 0, -40)));
+            Assert.That(RagdollGuard.Place(new Vector3(float.NaN, 0, 0)), Is.False, "NaN");
+            Assert.That(RagdollGuard.Place(new Vector3(0, float.PositiveInfinity, 0)), Is.False, "infinite");
+            Assert.That(RagdollGuard.Place(new Vector3(0, 0, 1e9f)), Is.False, "huge");
+            Assert.That(RagdollGuard.Turn(Quaternion.identity));
+            Assert.That(RagdollGuard.Turn(new Quaternion(0, 0, 0, 0)), Is.False, "a zero quaternion");
+            Assert.That(RagdollGuard.Turn(new Quaternion(float.NaN, 0, 0, 1)), Is.False, "a NaN quaternion");
+            Assert.That(RagdollGuard.Speed(new Vector3(0, 5e5f, 0), RagdollGuard.MostSpeed), Is.False, "too fast");
+            Assert.That(RagdollGuard.SafeSpeed(new Vector3(float.NaN, 0, 0), RagdollGuard.MostSpeed), Is.EqualTo(Vector3.zero));
+            Assert.That(RagdollGuard.Capsule(1, 4), Is.Null);
+            Assert.That(RagdollGuard.Capsule(0, 4), Is.Not.Null, "no size");
+            Assert.That(RagdollGuard.Capsule(float.NaN, 4), Is.Not.Null, "NaN radius");
+            Assert.That(RagdollGuard.Capsule(1, 1e7f), Is.Not.Null, "huge");
+        }
+
+        [Test]
+        public void ARigPosedAtNaNIsRefusedAndNoBodyReachesPhysX()
+        {
+            using var scene = new Scene();
+            // a body fitted to a skin that read NaN (an unreadable or collapsed mesh): the fall would hand PhysX a NaN body
+            var (rig, _, _) = GuardRig(scene, false, plan: p => p.Bodies[3].Centre = new Vector3(float.NaN, 0, 0));
+            Assert.That(rig.Broken, Is.Not.Null, "a NaN pose breaks the rig");
+            Fall(rig);
+            AllFinite(rig, "NaN pose");
+            Assert.That(rig.Parts.All(p => p.Body.isKinematic && !p.Body.detectCollisions), "no body of a broken rig takes part in a step");
+            Physics.Simulate(RagdollClock.Step);
+            rig.Destroy();
+        }
+
+        [Test]
+        public void ARigWithACapsuleOfNoSizeIsRefused()
+        {
+            using var scene = new Scene();
+            var (rig, _, plan) = GuardRig(scene, false, plan: p => p.Bodies[2].Radius = 0);
+            Assert.That(rig.Broken, Does.Contain("no size"), "a zero-size capsule breaks the rig");
+            Assert.That(rig.Parts.All(p => p.Capsule.radius >= RagdollGuard.LeastRadius), "no capsule of no size is made");
+            rig.Destroy();
+        }
+
+        [Test]
+        public void ARigAtAHugePlaceIsRefused()
+        {
+            using var scene = new Scene();
+            // a body fitted out of all reason (1e9 from its bone): it would land far outside PhysX's bounds
+            var (rig, _, _) = GuardRig(scene, false, plan: p => p.Bodies[1].Centre = new Vector3(1e9f, 0, 0));
+            Assert.That(rig.Broken, Is.Not.Null);
+            AllFinite(rig, "huge place");
+            rig.Destroy();
+        }
+
+        [Test]
+        public void APusherFollowingAPoseItCannotTakeStopsBeforeMovingAnyBody()
+        {
+            using var scene = new Scene();
+            var (rig, bones, _) = GuardRig(scene, true);
+            rig.Reach(true);
+            Assert.That(rig.Broken, Is.Null, "a sound pusher comes into reach");
+            rig.Follow(true, 1);
+            Physics.Simulate(RagdollClock.Step);
+            // the pose it follows turns to NaN (a body fitted to a bad skin): the next follow moves nothing
+            rig.Parts[2].Centre = new Vector3(float.NaN, 0, 0);
+            // the transforms: a broken rig leaves the physics scene (B278 review), and an inactive body reads no place
+            var placed = rig.Parts.Select(p => p.At.position).ToArray();
+            rig.Follow(true, 1);
+            Assert.That(rig.Broken, Is.Not.Null, "a pose it can't take breaks the pusher");
+            Physics.Simulate(RagdollClock.Step);
+            AllFinite(rig, "pusher after a bad pose");
+            for (int b = 0; b < placed.Length; b++) Assert.That(rig.Parts[b].At.position, Is.EqualTo(placed[b]), $"body {b} not moved");
+            rig.Destroy();
+        }
+
+        [Test]
+        public void AStepThatLeavesABodyOutOfReasonBreaksTheRigBeforeTheNext()
+        {
+            using var scene = new Scene();
+            var (rig, _, _) = GuardRig(scene, false);
+            Fall(rig);
+            Assert.That(rig.Validate(), "a sound rig after its fall");
+            rig.Parts[3].Body.position = new Vector3(0, 5e6f, 0);
+            Assert.That(rig.Validate(), Is.False, "a body thrown out of reach");
+            Assert.That(rig.Broken, Is.Not.Null);
+            rig.Destroy();
+        }
+
+        [Test]
+        public void ARigBrokenBetweenStepsLeavesThePhysicsSceneAtOnce()
+        {
+            // B278 review: at ×4 one frame runs up to eight steps and the director drops a broken rig only after them; a
+            // rig Validate breaks after the first must take no part in the rest
+            using var scene = new Scene();
+            var (rig, bones, _) = GuardRig(scene, false);
+            Fall(rig);
+            Assert.That(InScene(rig, bones[0].position), "a falling rig is in the scene");
+            rig.Parts[3].Body.position = new Vector3(0, 5e6f, 0);
+            Assert.That(rig.Validate(), Is.False);
+            Physics.SyncTransforms();
+            Assert.That(rig.Parts.All(p => !p.Body.gameObject.activeInHierarchy), "a broken rig's bodies leave the physics scene");
+            Assert.That(InScene(rig, bones[0].position), Is.False, "the next step of the same frame never meets it");
+            Physics.Simulate(RagdollClock.Step);
+            rig.Destroy();
+        }
+
+        [Test]
+        public void TheVerifyScanNamesAJointToADestroyedBodyAndABadCapsule()
+        {
+            using var scene = new Scene();
+            var (rig, _, _) = GuardRig(scene, false);
+            Assert.That(RagdollGuard.Scan(rig, "c003#4"), Is.Null, "a sound rig");
+            int child = Array.FindIndex(rig.Parts, p => p.Joint != null);
+            var parent = rig.Parts[child].Joint!.connectedBody;
+            UnityEngine.Object.DestroyImmediate(parent);
+            var why = RagdollGuard.Scan(rig, "c003#4");
+            Assert.That(why, Does.Contain("c003#4"), "it names the owner");
+            Assert.That(why, Does.Contain("destroyed"), "a joint linked to a destroyed body (or the destroyed body)");
+            rig.Destroy();
+
+            var (other, _, _) = GuardRig(scene, false);
+            other.Parts[1].Capsule.radius = 0;
+            Assert.That(RagdollGuard.Scan(other, "m125#9"), Does.Contain("no size"));
+            Assert.That(RagdollGuard.Scan(other, "m125", 9, "pusher"), Does.StartWith("m125#9 (pusher) body 1").And.Contain("no size"));
+            other.Destroy();
+        }
+
+        [Test]
+        public void TheVerifyScanOfASoundRigAllocatesNothing()
+        {
+            // lane B278: --ragdoll-verify scans every rig before each step; names are made only for a bad value
+            using var scene = new Scene();
+            var (rig, _, _) = GuardRig(scene, false);
+            string? found = null;
+            Allocations.None("a sound rig's scan", () => found = RagdollGuard.Scan(rig, "c003", 4, "KO'd"));
+            Assert.That(found, Is.Null);
+            rig.Destroy();
+        }
+
+        /// <summary>Whether a sphere at <paramref name="at"/> meets any of the rig's capsules in the physics scene now.</summary>
+        private static bool InScene(RagdollRig rig, Vector3 at)
+        {
+            foreach (var c in Physics.OverlapSphere(at, 50f, ~0, QueryTriggerInteraction.Collide))
+                foreach (var p in rig.Parts) if (c == p.Capsule) return true;
+            return false;
+        }
+
+        [Test]
+        public void ADestroyedRigLeavesThePhysicsSceneBeforeTheNextStep()
+        {
+            using var scene = new Scene();
+            var pending = new List<GameObject>();
+            // play mode: Object.Destroy leaves the rig until the frame's end; the director steps PhysX before that
+            RagdollRig.DeferredDestroyForTests = pending.Add;
+            try
+            {
+                var (pusher, bones, _) = GuardRig(scene, true);
+                pusher.Reach(true);
+                Physics.SyncTransforms();
+                Assert.That(InScene(pusher, bones[0].position), "a pusher in reach is in the scene");
+                // the fighter falls: its pusher goes and its limp rig is made on the same bones, in the same frame
+                pusher.Destroy();
+                var limp = new RagdollRig(pusher.Plan, bones, bones[0].parent, false, 70);
+                Fall(limp);
+                Assert.That(InScene(pusher, bones[0].position), Is.False, "the step after a drop never meets the dropped rig");
+                Assert.That(InScene(limp, bones[0].position), "the limp rig is in the scene");
+                Assert.That(pusher.Awake, Is.False);
+                for (int k = 0; k < 4; k++) Physics.Simulate(RagdollClock.Step);
+                Assert.That(limp.Validate(), "the limp rig falls soundly alone");
+                limp.Destroy();
+            }
+            finally
+            {
+                RagdollRig.DeferredDestroyForTests = null;
+                foreach (var go in pending) if (go != null) UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void AParkedPusherIsOutOfTheSceneUntilItComesBackIntoReach()
+        {
+            using var scene = new Scene();
+            var (pusher, bones, _) = GuardRig(scene, true);
+            pusher.Reach(true);
+            Physics.SyncTransforms();
+            Assert.That(InScene(pusher, bones[0].position), "a pusher in reach is in the scene");
+            // its fighter falls: the pusher is parked before the limp rig is made on the same bones
+            pusher.Park();
+            var limp = new RagdollRig(pusher.Plan, bones, bones[0].parent, false, 70);
+            Fall(limp);
+            Assert.That(pusher.Awake, Is.False);
+            // not only out of collisions (detectCollisions off leaves its kinematic actors in the scene): out of PhysX
+            Assert.That(pusher.Parts.All(p => !p.Body.gameObject.activeInHierarchy), "a parked pusher's bodies leave the physics scene");
+            Assert.That(InScene(pusher, bones[0].position), Is.False, "a parked pusher shares no step with the limp rig");
+            for (int k = 0; k < 4; k++) Physics.Simulate(RagdollClock.Step);
+            Assert.That(limp.Validate(), "the limp rig falls soundly alone");
+            // it stands again: the limp rig goes and the same pusher comes back where the bones are (nothing made anew)
+            limp.Destroy();
+            pusher.Reach(true);
+            Physics.SyncTransforms();
+            Assert.That(pusher.Awake);
+            Assert.That(InScene(pusher, bones[0].position), "the parked pusher is back in the scene");
+            pusher.Follow(true, 1);
+            Physics.Simulate(RagdollClock.Step);
+            AllFinite(pusher, "pusher back from parking");
+            pusher.Destroy();
+        }
+
+        [Test]
+        public void ManyFallsAndRefusalsInARowNeverHandPhysXABadBody()
+        {
+            using var scene = new Scene();
+            var floor = new GameObject("floor"); scene.Owned.Add(floor);
+            var box = floor.AddComponent<BoxCollider>(); box.size = new Vector3(400, 10, 400); box.center = new Vector3(0, -5, 0);
+            var rng = new System.Random(278);
+            var rigs = new List<RagdollRig>();
+            for (int fall = 0; fall < 24; fall++)
+            {
+                int kind = fall % 4;
+                var (rig, _, _) = GuardRig(scene, fall % 5 == 4,
+                    bones => bones[0].position = new Vector3((float)rng.NextDouble() * 60 - 30, 4, (float)rng.NextDouble() * 60 - 30),
+                    p =>
+                    {
+                        if (kind == 1) p.Bodies[2].Axis = new Vector3(float.NaN, 0, 0);
+                        if (kind == 2) p.Bodies[4].Centre = new Vector3(0, float.PositiveInfinity, 0);
+                        if (kind == 3) p.Bodies[5].Radius = 0;
+                    });
+                // a pusher that turns bad mid-battle
+                if (rig.Pusher && fall % 2 == 0) rig.Parts[1].Centre = new Vector3(0, 1e9f, 0);
+                if (rig.Pusher) rig.Reach(true); else Fall(rig);
+                rigs.Add(rig);
+                // at x4: four steps an update, the pushers following each
+                for (int k = 1; k <= 4; k++)
+                {
+                    foreach (var r in rigs) if (r.Pusher && r.Awake) r.Follow(k == 1, k / 4f);
+                    Physics.Simulate(RagdollClock.Step);
+                    foreach (var r in rigs) r.Validate();
+                }
+                foreach (var r in rigs) AllFinite(r, $"fall {fall}");
+                // the oldest goes (a revive or a third fall's teardown), as the director does mid-battle
+                if (rigs.Count > 4) { rigs[0].Destroy(); rigs.RemoveAt(0); }
+            }
+            foreach (var r in rigs) r.Destroy();
+        }
     }
 }
