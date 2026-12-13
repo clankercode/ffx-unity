@@ -54,24 +54,36 @@ local function draw()
   })
 end
 
--- HP labels over the enemies whose HP Sensor or Scan has shown (one small window that follows each)
+-- HP and Overdrive labels over on-screen enemies (HP when Sensor or Scan has shown it; Overdrive when the game's
+-- enemy gauge flag is active, e.g. Anima or rival aeons). Hidden whenever the enemy is dead, off-screen or hidden by
+-- the battle camera (b.x is nil).
 local labelled, labelKeys = {}, {}
 local function labels()
   if ffxu.settings.labels == false then return end
   local seen = {}
   for _, b in ipairs(ffxu.state.enemies) do
-    if b.revealed and not b.dead and b.x then
+    local show_hp = b.revealed
+    local show_od = b.limit_bar == true and (b.limit_max or 0) > 0
+    if (show_hp or show_od) and not b.dead and b.x then
       local id = "hp" .. b.index
       seen[id] = true
       labelled[id] = true
-      local key = b.name .. ":" .. b.hp .. "/" .. b.max_hp
+      local od_val = show_od and (b.limit or 0) or -1
+      local od_max = show_od and (b.limit_max or 0) or -1
+      local key = b.name .. ":" .. (show_hp and (b.hp .. "/" .. b.max_hp) or "-") .. ":" .. od_val .. "/" .. od_max
       if labelKeys[id] ~= key then
         labelKeys[id] = key
-        ffxu.ui.window(id, {
-          follow = b.index, area = "full", y = -8, show = "battle",
-          items = { {"bar", b.max_hp > 0 and b.hp / b.max_hp or 0, label = b.name, value = b.hp .. " / " .. b.max_hp,
-            color = b.hp * 4 < b.max_hp and "low" or "hp", height = 4} },
-        })
+        local items = {}
+        if show_hp then
+          items[#items + 1] = {"bar", b.max_hp > 0 and b.hp / b.max_hp or 0, label = b.name, value = b.hp .. " / " .. b.max_hp,
+            color = b.hp * 4 < b.max_hp and "low" or "hp", height = 4}
+        end
+        if show_od then
+          local full = od_val >= od_max
+          items[#items + 1] = {"bar", od_val / od_max, id = "od", label = show_hp and "Overdrive" or (b.name .. " · Overdrive"),
+            value = full and "MAX" or "", color = full and "gold" or "#e0a64a", height = 4}
+        end
+        ffxu.ui.window(id, { follow = b.index, area = "full", y = -8, show = "battle", items = items })
       end
     end
   end

@@ -482,9 +482,10 @@ namespace FFXU.Modding
         private bool Follow(View v, Snapshot s)
         {
             // Lane B248 (the owner, 2026-12-10: "the monster's HP is off the top of the screen"): the window is kept whole
-            // inside its layer and, for a battler off the screen, pinned to the nearest edge with a mark (FollowPlacement).
+            // inside its layer. Lane B272 (the owner, 2026-12-13, maca02): hide when the battler is hidden by the battle
+            // camera or off screen (OnScreen stays true for tall on-screen monsters whose head pokes past the top edge).
             var b = FindBattler(v.Window.Follow);
-            if (b is not { InFront: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0f)
+            if (b is not { OnScreen: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0f)
             {
                 HidePin(v);
                 return false;
@@ -610,6 +611,9 @@ namespace FFXU.Modding
 
         /// <summary>The title a window shows now, or null when it isn't drawn (for the self-test).</summary>
         internal string Drawn(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Title.text : null;
+
+        /// <summary>True when <paramref name="w"/> is currently visible on screen.</summary>
+        internal bool IsShown(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown;
 
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver => _hover != null && _hover.Shown && _hover.Window.Interactive;

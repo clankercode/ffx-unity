@@ -52,12 +52,21 @@ namespace FFXU.Modding
         /// <summary>Lane B248: the head is in front of the camera, so <see cref="X"/> and <see cref="Y"/> say where it is even
         /// when it is off the screen (they may lie outside 0..1). False: behind the camera or not drawn, and they are 0.</summary>
         public bool InFront;
+        /// <summary>Lane B272: lasting status bitmask from <see cref="FFXU.Runtime.UI.Battle.BattlerInfo.StatusMask"/>.</summary>
+        public ulong StatusMask;
+        /// <summary>True when <see cref="StatusMask"/> was populated by the battle view.</summary>
+        public bool HasStatusMask;
+        /// <summary>Lane B272: Overdrive gauge fill and max, and whether FFX's enemy gauge flag shows it.</summary>
+        public int Limit, LimitMax;
+        public bool LimitBar;
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
             && string.Equals(Name, o.Name, System.StringComparison.Ordinal) && string.Equals(Letter, o.Letter, System.StringComparison.Ordinal)
             && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
-            && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y && InFront == o.InFront;
+            && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y && InFront == o.InFront
+            && StatusMask == o.StatusMask && HasStatusMask == o.HasStatusMask
+            && Limit == o.Limit && LimitMax == o.LimitMax && LimitBar == o.LimitBar;
     }
 
     /// <summary>
