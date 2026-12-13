@@ -109,7 +109,22 @@ namespace FFXU.Runtime.UI
             Instance = this;
         }
 
-        private static bool AutoSetting() => ForcedAuto ?? UserSettings.Effective().AutoSkipTutorials;
+        internal const double SphereMonitorGraceSeconds = 3.0;
+
+        /// <summary>
+        /// Lane B304: returns true when a tutorial was launched right out of a Sphere Monitor console, so
+        /// auto-skip lets the player watch the tutorial they explicitly picked (manual Skip still works).
+        /// </summary>
+        internal static bool SuppressAutoSkipAfterMonitor(double now, double lastMonitorAt) =>
+            now - lastMonitorAt < SphereMonitorGraceSeconds;
+
+        private static bool AutoSetting()
+        {
+            if (ForcedAuto.HasValue) return ForcedAuto.Value;
+            if (SuppressAutoSkipAfterMonitor(Time.realtimeSinceStartupAsDouble, Arena.ArenaPage.LastSphereMonitorAt))
+                return false;
+            return UserSettings.Effective().AutoSkipTutorials;
+        }
 
         private void LateUpdate()
         {
