@@ -80,6 +80,8 @@ namespace FFXU.Runtime.DebugTools
         private StateView3D.BoneDriver? _bones;
         private ReserveIdle.Clip? _clip;
         private bool _clipKnown, _idleFramed;
+        // lane B298: the model's base elements, read off the main thread, so the idle places its rigid parts
+        private Task<ushort[]>? _basesLoad;
         private float _idleAge;
         private readonly List<SkinnedMeshRenderer> _skins = new List<SkinnedMeshRenderer>();
         private readonly List<Vector3> _framePoints = new List<Vector3>();
@@ -348,6 +350,7 @@ namespace FFXU.Runtime.DebugTools
             if (_idle && _ready)
             {
                 _bones = new StateView3D.BoneDriver(model);
+                _basesLoad = _bones.RigidCount > 0 ? FFXU.Runtime.UI.PartyPicker.PartyPickerStage.LoadModelBasesAsync(_modelName) : null;
                 _skins.Clear();
                 foreach (var part in model.Parts)
                     if (part.Renderer is SkinnedMeshRenderer skin)
@@ -411,6 +414,13 @@ namespace FFXU.Runtime.DebugTools
             {
                 if (!ReserveIdle.TryFor(_modelName, 0, out _clip)) return false;
                 _clipKnown = true;
+            }
+            if (_basesLoad != null)
+            {
+                // lane B298: rigid parts (Bahamut's wheel) go to their base elements before the figure is framed
+                if (!_basesLoad.IsCompleted) return false;
+                _bones.AttachClipBases(_basesLoad.IsCompletedSuccessfully ? _basesLoad.Result : null);
+                _basesLoad = null;
             }
             if (!_idleFramed)
             {
@@ -669,6 +679,7 @@ namespace FFXU.Runtime.DebugTools
             _loadTask = null;
             _draws.Clear();
             _bones = null;
+            _basesLoad = null;
             _clip = null;
             _clipKnown = false;
             _idleFramed = false;
