@@ -811,7 +811,17 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
   self-test aim race, an honest reserve check, fields moved to Lua API 11). Statuses while aiming, enemy Overdrive
   gauges and the encounters mod's on-screen HP bars work; native 669/0/4, 294/294, sweep 3/3. Owner checks 256-258.
   Not fixed: weapons on the switch portraits for members who start in reserve (the game never loads their weapon
-  actors) → **lane B284 `reserve-weapons`** (brief `docs/lanes/briefs/B284-reserve-weapons.md`; queued for a slot).
+  actors) → **lane B284 `reserve-weapons`** (brief `docs/lanes/briefs/B284-reserve-weapons.md`; Opus medium, started 23:0x).
+  Post-land: native clippy/build/tests clean; EditMode 184/185 on the first run, then 185/185. The one failure was
+  `ModdingTests.NativeCapsStopPatternDos` tripping the shared "a test changed the machine's real settings files"
+  guard (settings.json hash changed mid-run), not its own assertion. Follow-up: find what writes the real
+  settings.json during EditMode runs (another Unity job or player on this machine?) and make the guard name it.
+  → **lane B286 `settings-guard`** (agy Neon). **Landed 9c90a547a** (bb94e5e97; Opus medium review: land with
+  follow-ups, 1 fix dcc18c402: no /proc scan without the user's own UID, the scan can't throw; dead helpers cut).
+  Cause: the owner's own FFXU player on the real data folder saves `settings.json` and `mod-stores/` without a
+  `Player.log` line. The guard now names each changed file (size, time), finds a live player of this user on the
+  real folder through `/proc`, and turns that into Inconclusive with its PID; a test write still fails hard.
+  Owner tip: play with `--data-dir=...` while EditMode runs are going.
 - Queued, to brief when a slot frees:
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
@@ -858,6 +868,20 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     (252 now).
   - **Subtitle size** (owner request 2026-12-13 22:xx: "scaling for just subtitles (on top of UI scaling)") → **lane
     B282 `subtitle-scale`** (agy Neon; brief `docs/lanes/briefs/B282-subtitle-scale.md`).
+    **Landed 759ffd121** (b8ba093d9; Opus medium review: land with follow-ups, no fixes). Settings › Interface
+    "Subtitle size" 50%-200% on top of Interface scale, `--subtitle-scale=N`; one helper
+    (`SubtitleScale.MultiplierForPanel`) sizes bare lines (cutscene, field, battle, movie subtitles, speaker
+    names, band); framed boxes, choices, blitzball labels and menus keep their size; 100% draws as before.
+    Grows upward, clears the battle party panel and Skip FMV; 20/20 tests. Owner check 259. Follow-ups: (a) merging
+    B280 `ui-scale-2` gives 2 small text conflicts (OptionsPanel Scale-row callback + Confirm dispatch,
+    `UserSettings.Clamp`): keep both, and B280's Confirm(row) must still reset Subtitle size; (b) plateless field
+    prompts (examine lines) also scale, by the same bare-line rule.
+  - **Small follow-ups** (B277 review, B281 review follow-ups a and c) → **lane B285 `small-followups`** (agy
+    Neon). **Landed 785835d10** (7596283d7; Opus medium review: land with follow-ups, 1 fix c34cde063: a pinned row
+    lost its grey after Refresh, e.g. after F7). The party picker's HP bar uses B94's rule (orange under 50%,
+    red-orange at 25% or less, KO wins); every command-line Settings row greys in `OptionsPanel.Choice`;
+    `Interop/README.md` says how to count `ffxu_*` symbols (253). Owner check 260. Nits: Classic bar-track style
+    nobody asked for, duplicate Classic USS rules, KO derived twice.
   - **Blitzball auto Tech Copy** (owner request 2026-12-13 22:3x: press Tech Copy for the player so fast play
     doesn't miss chances; the copy can still fail; a small Blitzball section beside AP share) → **lane B283
     `blitz-techcopy`** (Opus high; brief `docs/lanes/briefs/B283-blitz-techcopy.md`).
