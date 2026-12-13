@@ -20,6 +20,7 @@ namespace FFXU.Runtime.UI.Cloister
     /// <c>--cloister-savepack=PATH</c> (save a 0x6900-byte pack once in the room),
     /// <c>--cloister-shots=DIR</c> (panel.png, end.png), <c>--cloister-clip=DIR</c> (60 fps frames) and
     /// <c>--cloister-linger=S</c> (after a passing skip, play on S seconds and log room/story changes).
+    /// Installs in dev builds only (<see cref="BuildFlavor.IsDev"/>): the walk can win battles for the player.
     /// Fails promptly if progress stalls (no game updates for 5 s).
     /// </summary>
     internal sealed class CloisterSelfTest : MonoBehaviour
@@ -67,7 +68,8 @@ namespace FFXU.Runtime.UI.Cloister
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameSettings.Arg("selftest-cloister") == null) return;
+            // Dev builds only, as the other self-tests are: the walk can ask the game to win a battle (--cloister-win-battle).
+            if (!BuildFlavor.IsDev || GameSettings.Arg("selftest-cloister") == null) return;
             new GameObject("Cloister self-check").AddComponent<CloisterSelfTest>();
         }
 
