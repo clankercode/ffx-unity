@@ -2338,8 +2338,9 @@ and room). Grouped by cause; started lanes first.
   Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
 - **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
   lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
-- **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): not started. First a
-  survey of which screens they open and which FFXU doesn't draw yet; queued after B289, which surveys Flash screens.
+- **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): lane B304
+  `tutorial-machines` (agy Neon, started 2026-12-14 after B289 landed): survey first, then build the screens FFXU
+  doesn't draw, the B289 way.
 - **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
   7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
   drop the unused `RagdollGuard.Append`. Owner check 261.
