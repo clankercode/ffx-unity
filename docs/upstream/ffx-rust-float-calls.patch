@@ -50,7 +50,7 @@ index 7db05c1..8c211b5 100644
  }
  
 diff --git a/crates/ffx-host/src/crt_math.rs b/crates/ffx-host/src/crt_math.rs
-index b0bee60..95a9232 100644
+index b0bee60..ad1a2e7 100644
 --- a/crates/ffx-host/src/crt_math.rs
 +++ b/crates/ffx-host/src/crt_math.rs
 @@ -2293,29 +2293,37 @@ pub type SseFn = fn(&Exec, f64) -> Option<f64>;
@@ -65,7 +65,7 @@ index b0bee60..95a9232 100644
      match name.strip_prefix("MSVCR110.dll!")? {
 -        "_libm_sse2_pow_precise" => Some(pow_precise),
 +        "_libm_sse2_pow_precise" => Some(|e, x, y| {
-+            pow_precise(e, x, y).or_else(|| (!with_dll(e)).then(|| ieee2(x, y, f64::powf)))
++            pow_precise(e, x, y).or_else(|| fallback(e, 13).then(|| ieee2(x, y, f64::powf)))
 +        }),
          _ => None,
      }
@@ -88,23 +88,23 @@ index b0bee60..95a9232 100644
 -        "_libm_sse2_exp_precise" => Some(exp_precise),
 -        "_libm_sse2_log10_precise" => Some(log10_precise),
 +        "_libm_sse2_sin_precise" => Some(|e, x| {
-+            sin_cos_precise(e, &SIN_PRECISE, x).or_else(|| ieee_sse(e, x, f64::sin))
++            sin_cos_precise(e, &SIN_PRECISE, x).or_else(|| ieee_sse(e, x, 14, f64::sin))
 +        }),
 +        "_libm_sse2_cos_precise" => Some(|e, x| {
-+            sin_cos_precise(e, &COS_PRECISE, x).or_else(|| ieee_sse(e, x, f64::cos))
++            sin_cos_precise(e, &COS_PRECISE, x).or_else(|| ieee_sse(e, x, 15, f64::cos))
 +        }),
-+        "_libm_sse2_tan_precise" => Some(|e, x| tan_precise(e, x).or_else(|| ieee_sse(e, x, f64::tan))),
-+        "_libm_sse2_sqrt_precise" => Some(|e, x| sqrt_precise(e, x).or_else(|| ieee_sse(e, x, f64::sqrt))),
-+        "_libm_sse2_atan_precise" => Some(|e, x| atan_precise(e, x).or_else(|| ieee_sse(e, x, f64::atan))),
-+        "_libm_sse2_acos_precise" => Some(|e, x| acos_precise(e, x).or_else(|| ieee_sse(e, x, f64::acos))),
-+        "_libm_sse2_asin_precise" => Some(|e, x| asin_precise(e, x).or_else(|| ieee_sse(e, x, f64::asin))),
-+        "_libm_sse2_log_precise" => Some(|e, x| log_precise(e, x).or_else(|| ieee_sse(e, x, f64::ln))),
-+        "_libm_sse2_exp_precise" => Some(|e, x| exp_precise(e, x).or_else(|| ieee_sse(e, x, f64::exp))),
-+        "_libm_sse2_log10_precise" => Some(|e, x| log10_precise(e, x).or_else(|| ieee_sse(e, x, f64::log10))),
++        "_libm_sse2_tan_precise" => Some(|e, x| tan_precise(e, x).or_else(|| ieee_sse(e, x, 16, f64::tan))),
++        "_libm_sse2_sqrt_precise" => Some(|e, x| sqrt_precise(e, x).or_else(|| ieee_sse(e, x, 17, f64::sqrt))),
++        "_libm_sse2_atan_precise" => Some(|e, x| atan_precise(e, x).or_else(|| ieee_sse(e, x, 18, f64::atan))),
++        "_libm_sse2_acos_precise" => Some(|e, x| acos_precise(e, x).or_else(|| ieee_sse(e, x, 19, f64::acos))),
++        "_libm_sse2_asin_precise" => Some(|e, x| asin_precise(e, x).or_else(|| ieee_sse(e, x, 20, f64::asin))),
++        "_libm_sse2_log_precise" => Some(|e, x| log_precise(e, x).or_else(|| ieee_sse(e, x, 21, f64::ln))),
++        "_libm_sse2_exp_precise" => Some(|e, x| exp_precise(e, x).or_else(|| ieee_sse(e, x, 22, f64::exp))),
++        "_libm_sse2_log10_precise" => Some(|e, x| log10_precise(e, x).or_else(|| ieee_sse(e, x, 23, f64::log10))),
          _ => None,
      }
  }
-@@ -2386,26 +2394,92 @@ pub fn operands(name: &str) -> usize {
+@@ -2386,26 +2394,129 @@ pub fn operands(name: &str) -> usize {
  }
  
  /// The Rust side of the x87 intrinsic `name` (`MSVCR110.dll!_CIcos`, ...).
@@ -132,28 +132,28 @@ index b0bee60..95a9232 100644
 -        "_CItanh" => Some(|e, st| hyperbolic(e, st, Hyp::Tanh)),
 -        "_CIatan2" => Some(atan2),
 -        "_CIfmod" => Some(fmod),
-+        "_CIsin" => Some(|e, st| sin_cos(e, &SIN, st).or_else(|| ieee_x87(e, st, f64::sin))),
-+        "_CIcos" => Some(|e, st| sin_cos(e, &COS, st).or_else(|| ieee_x87(e, st, f64::cos))),
-+        "_CIsqrt" => Some(|e, st| sqrt(e, st).or_else(|| ieee_x87(e, st, f64::sqrt))),
-+        "_CItan" => Some(|e, st| tan(e, st).or_else(|| ieee_x87(e, st, f64::tan))),
-+        "_CIatan" => Some(|e, st| atan(e, st).or_else(|| ieee_x87(e, st, f64::atan))),
-+        "_CIacos" => Some(|e, st| acos(e, st).or_else(|| ieee_x87(e, st, f64::acos))),
-+        "_CIasin" => Some(|e, st| asin(e, st).or_else(|| ieee_x87(e, st, f64::asin))),
++        "_CIsin" => Some(|e, st| sin_cos(e, &SIN, st).or_else(|| ieee_x87(e, st, 0, f64::sin))),
++        "_CIcos" => Some(|e, st| sin_cos(e, &COS, st).or_else(|| ieee_x87(e, st, 1, f64::cos))),
++        "_CIsqrt" => Some(|e, st| sqrt(e, st).or_else(|| ieee_x87(e, st, 2, f64::sqrt))),
++        "_CItan" => Some(|e, st| tan(e, st).or_else(|| ieee_x87(e, st, 3, f64::tan))),
++        "_CIatan" => Some(|e, st| atan(e, st).or_else(|| ieee_x87(e, st, 4, f64::atan))),
++        "_CIacos" => Some(|e, st| acos(e, st).or_else(|| ieee_x87(e, st, 5, f64::acos))),
++        "_CIasin" => Some(|e, st| asin(e, st).or_else(|| ieee_x87(e, st, 6, f64::asin))),
 +        // st = [x, y]: x^y
-+        "_CIpow" => Some(|e, st| pow(e, st).or_else(|| ieee_x87_2(e, st, f64::powf))),
++        "_CIpow" => Some(|e, st| pow(e, st).or_else(|| ieee_x87_2(e, st, 7, f64::powf))),
 +        "_CIsinh" => Some(|e, st| {
-+            hyperbolic(e, st, Hyp::Sinh).or_else(|| ieee_x87(e, st, f64::sinh))
++            hyperbolic(e, st, Hyp::Sinh).or_else(|| ieee_x87(e, st, 8, f64::sinh))
 +        }),
 +        "_CIcosh" => Some(|e, st| {
-+            hyperbolic(e, st, Hyp::Cosh).or_else(|| ieee_x87(e, st, f64::cosh))
++            hyperbolic(e, st, Hyp::Cosh).or_else(|| ieee_x87(e, st, 9, f64::cosh))
 +        }),
 +        "_CItanh" => Some(|e, st| {
-+            hyperbolic(e, st, Hyp::Tanh).or_else(|| ieee_x87(e, st, f64::tanh))
++            hyperbolic(e, st, Hyp::Tanh).or_else(|| ieee_x87(e, st, 10, f64::tanh))
 +        }),
 +        // st = [y, x]: atan2(y, x)
-+        "_CIatan2" => Some(|e, st| atan2(e, st).or_else(|| ieee_x87_2(e, st, f64::atan2))),
++        "_CIatan2" => Some(|e, st| atan2(e, st).or_else(|| ieee_x87_2(e, st, 11, f64::atan2))),
 +        // st = [x, y]: the remainder of x / y (Rust's `%` is C's fmod)
-+        "_CIfmod" => Some(|e, st| fmod(e, st).or_else(|| ieee_x87_2(e, st, |x, y| x % y))),
++        "_CIfmod" => Some(|e, st| fmod(e, st).or_else(|| ieee_x87_2(e, st, 12, |x, y| x % y))),
          _ => None,
      }
  }
@@ -189,22 +189,59 @@ index b0bee60..95a9232 100644
 +    if r.is_nan() { INDEFINITE_F64 } else { r }
 +}
 +
++/// The imports [`fallback`] counts, by its `which`: the 13 `_CI*`
++/// intrinsics, then the 11 `_libm_sse2_*_precise` functions.
++const FALLBACK_NAMES: [&str; 24] = [
++    "_CIsin", "_CIcos", "_CIsqrt", "_CItan", "_CIatan", "_CIacos", "_CIasin", "_CIpow",
++    "_CIsinh", "_CIcosh", "_CItanh", "_CIatan2", "_CIfmod",
++    "_libm_sse2_pow_precise", "_libm_sse2_sin_precise", "_libm_sse2_cos_precise",
++    "_libm_sse2_tan_precise", "_libm_sse2_sqrt_precise", "_libm_sse2_atan_precise",
++    "_libm_sse2_acos_precise", "_libm_sse2_asin_precise", "_libm_sse2_log_precise",
++    "_libm_sse2_exp_precise", "_libm_sse2_log10_precise",
++];
++
++/// Which imports have taken [`fallback`] in this process (bit `which`).
++static FALLBACK_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++
++/// Whether import `which` ([`FALLBACK_NAMES`]) takes the IEEE result: only
++/// without the DLL. The first time each import does, a line names it
++/// (a note and stderr, the player's log), so a fallback that hides a bug
++/// elsewhere (a NaN from a call that went wrong) still shows once.
++fn fallback(e: &Exec, which: usize) -> bool {
++    if with_dll(e) {
++        return false;
++    }
++    let bit = 1u32 << which;
++    let seen = FALLBACK_SEEN.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
++    if seen & bit == 0 {
++        let line = format!(
++            "crt_math: {} without MSVCR110.dll: a case the exact port hands on \
++             (NaN, infinity, domain error, other control word) took the IEEE result \
++             (first time; later ones are not logged)",
++            FALLBACK_NAMES.get(which).copied().unwrap_or("?")
++        );
++        eprintln!("ffx-host: {line}");
++        crate::log::note(&line);
++    }
++    true
++}
++
 +/// An x87 intrinsic of one operand without the DLL: [`ieee1`]; `None`
 +/// with the DLL (its export runs) or another operand count.
-+fn ieee_x87(e: &Exec, st: &[f64], f: fn(f64) -> f64) -> Option<Ext> {
++fn ieee_x87(e: &Exec, st: &[f64], which: usize, f: fn(f64) -> f64) -> Option<Ext> {
 +    let &[x] = st else { return None };
-+    (!with_dll(e)).then(|| ext_of(ieee1(x, f)))
++    fallback(e, which).then(|| ext_of(ieee1(x, f)))
 +}
 +
 +/// [`ieee_x87`] for the two-operand intrinsics: `st` is `[ST1, ST0]`.
-+fn ieee_x87_2(e: &Exec, st: &[f64], f: fn(f64, f64) -> f64) -> Option<Ext> {
++fn ieee_x87_2(e: &Exec, st: &[f64], which: usize, f: fn(f64, f64) -> f64) -> Option<Ext> {
 +    let &[a, b] = st else { return None };
-+    (!with_dll(e)).then(|| ext_of(ieee2(a, b, f)))
++    fallback(e, which).then(|| ext_of(ieee2(a, b, f)))
 +}
 +
 +/// An SSE2 function without the DLL: [`ieee1`] (as [`ieee_x87`]).
-+fn ieee_sse(e: &Exec, x: f64, f: fn(f64) -> f64) -> Option<f64> {
-+    (!with_dll(e)).then(|| ieee1(x, f))
++fn ieee_sse(e: &Exec, x: f64, which: usize, f: fn(f64) -> f64) -> Option<f64> {
++    fallback(e, which).then(|| ieee1(x, f))
 +}
 +
  #[cfg(test)]

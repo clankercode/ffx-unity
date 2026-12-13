@@ -131,4 +131,52 @@ fn every_x87_intrinsic_answers_every_operand_without_the_dll() {
         }
     }
     assert!(checked > 0, "no _CI* imports found");
+    // the first fallback of an import is logged once (a fallback must not hide a NaN from a call
+    // that went wrong, as the owner's did): `_CIcos(NaN)` took it above
+    let notes = ffx_host::log::notes();
+    let cos = notes.iter().filter(|n| n.starts_with("crt_math: _CIcos without MSVCR110.dll")).count();
+    assert_eq!(cos, 1, "the _CIcos fallback note, once: {notes:?}");
+}
+
+/// The `_libm_sse2_*_precise` functions `FFX.exe` imports, called as the ported code calls them
+/// (`Exec::call_sse`, `call_sse2` for `pow`) with the operands the exact ports hand on. Without the
+/// DLL none may stop the game; a NaN operand gives a NaN.
+#[test]
+fn every_sse2_function_answers_every_operand_without_the_dll() {
+    let Some(mut exec) = boot("float_calls::sse2_functions") else { return };
+    let slots: Vec<(String, u32)> = exec
+        .shared()
+        .image()
+        .imports
+        .iter()
+        .filter(|i| i.dll.eq_ignore_ascii_case("MSVCR110.dll") && i.name.starts_with("_libm_sse2_"))
+        .map(|i| (i.name.clone(), i.slot))
+        .collect();
+    let odd = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 2.0, -2.0, 0.0, -0.0, 1e300, -1e-310];
+    let mut checked = 0;
+    for (name, slot) in slots {
+        let target: u32 = exec.mem().read(slot);
+        let two = name.contains("_pow_");
+        for &a in &odd {
+            let seconds: &[f64] = if two { &odd } else { &[0.0] };
+            for &b in seconds {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if two { exec.call_sse2(target, a, b) } else { exec.call_sse(target, a) }
+                }));
+                assert!(
+                    r.is_ok() && exec.stopped().is_none(),
+                    "{name}({a}, {b}) stopped the game: {}",
+                    stop_text(&exec)
+                );
+                let v = r.unwrap();
+                // pow(x, 0) = 1 and pow(1, y) = 1 even for a NaN
+                let nan_in = if two { (a.is_nan() && b != 0.0) || (b.is_nan() && a != 1.0) } else { a.is_nan() };
+                if nan_in {
+                    assert!(v.is_nan(), "{name}({a}, {b}) = {v}");
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0, "no _libm_sse2_* imports found");
 }

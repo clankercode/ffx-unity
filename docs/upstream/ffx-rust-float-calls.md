@@ -51,7 +51,13 @@ stops.
    - otherwise the result is Rust's `f64` function's.
 
    These are the values the DLL's handler leaves in `ST0`/`xmm0` once `errno` is set; the game reads
-   neither `errno` nor `_matherr`. With the DLL mapped (Unicorn builds), nothing changes: `None`
+   neither `errno` nor `_matherr`. The SSE2 functions already did this for NaN and infinite operands
+   without the DLL (`non_finite`, upstream); the intrinsics now follow the same rule.
+   So that a fallback can't hide a bug elsewhere (a NaN from a call that went wrong, as here), the
+   first fallback of each import in a process logs one line, to stderr (the player's log) and the
+   host's notes (the "game thread ended" report): `ffx-host: crt_math: _CIcos without MSVCR110.dll:
+   a case the exact port hands on (...) took the IEEE result (first time; later ones are not
+   logged)`. Later ones of the same import are silent (an atomic bit mask, no lock). With the DLL mapped (Unicorn builds), nothing changes: `None`
    still runs the export. This covers all 13 `_CI*` imports of `FFX.exe` (`acos`, `asin`, `atan`,
    `atan2`, `cos`, `cosh`, `fmod`, `pow`, `sin`, `sinh`, `sqrt`, `tan`, `tanh`) and its 11
    `_libm_sse2_*_precise` imports, so no port that reaches a C runtime maths routine through an
