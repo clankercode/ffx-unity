@@ -77,6 +77,22 @@ namespace FFXU.Runtime
 
         /// <summary>The languages <c>GameSetting.ini</c>'s <c>Language=</c> takes (the game's key table).</summary>
         public static readonly string[] GameLanguages = { "jp", "en", "fr", "de", "it", "es", "kr", "ch" };
+        /// <summary>
+        /// Default language written when a sandbox's <c>GameSetting.ini</c> has no <c>Language=</c> entry yet
+        /// (matching <c>SetupFlow</c>'s default and FFXU's UI text language; without it <c>FFX.exe</c> boots in Japanese).
+        /// </summary>
+        public const string DefaultLanguage = "en";
+
+        /// <summary>Returns <paramref name="savedLanguage"/> normalized when valid, else <see cref="DefaultLanguage"/>.</summary>
+        public static string EffectiveDefaultLanguage(string? savedLanguage)
+        {
+            if (!string.IsNullOrEmpty(savedLanguage))
+            {
+                string code = savedLanguage.ToLowerInvariant();
+                if (Array.IndexOf(GameLanguages, code) >= 0) return code;
+            }
+            return DefaultLanguage;
+        }
 
         /// <summary>
         /// The game's preset and texture-quality keys: <c>Quality=VQ_CUSTOM</c> is required for
@@ -186,11 +202,13 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Ensures the sandbox's <c>GameSetting.ini</c> has <c>Quality=VQ_CUSTOM</c> and
-        /// <c>TextureQuality=TQ_HIGH</c> (and <c>Language=CODE</c> when <paramref name="language"/> is non-empty),
-        /// keeping every other line. Called on every boot so old sandbox files are upgraded too. Returns an error or null.
+        /// Ensures the sandbox's <c>GameSetting.ini</c> has <c>Quality=VQ_CUSTOM</c>, <c>TextureQuality=TQ_HIGH</c>,
+        /// and a <c>Language=CODE</c> key: writes <paramref name="language"/> when non-empty; otherwise preserves an
+        /// existing <c>Language=</c> key or fills in <paramref name="defaultLanguage"/> (default <see cref="DefaultLanguage"/>)
+        /// so <c>FFX.exe</c> never silently falls back to Japanese while FFXU runs in English. Returns an error or null.
         /// </summary>
-        public static string? PrepareGameSettings(string documents, string? language = null, string? gameDirectory = null)
+        public static string? PrepareGameSettings(string documents, string? language = null, string? gameDirectory = null,
+            string? defaultLanguage = null)
         {
             string? code = null;
             if (!string.IsNullOrEmpty(language))
@@ -198,6 +216,7 @@ namespace FFXU.Runtime
                 code = language.ToLowerInvariant();
                 if (Array.IndexOf(GameLanguages, code) < 0) return $"not a language of the game: {code}";
             }
+            string fallback = EffectiveDefaultLanguage(defaultLanguage);
             try
             {
                 // The core accepts only a new/empty folder or one carrying its sandbox marker, so claim a new or empty
@@ -210,7 +229,7 @@ namespace FFXU.Runtime
                 {
                     if (System.IO.Directory.Exists(ini)) return "GameSetting.ini path is a directory";
                     var initial = new System.Collections.Generic.List<string>(3);
-                    if (code != null) initial.Add($"Language={code}");
+                    initial.Add($"Language={code ?? fallback}");
                     initial.Add($"Quality={GameQualityCustom}");
                     initial.Add($"TextureQuality={GameTextureQualityHigh}");
                     System.IO.File.WriteAllText(ini, string.Join("\r\n", initial) + "\r\n");
@@ -224,6 +243,7 @@ namespace FFXU.Runtime
                 foreach (var line in text.Split('\n')) lines.Add(line.TrimEnd('\r'));
                 if (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
                 if (code != null) SetIniKey(lines, "Language", code, insertAtStart: true);
+                else if (!HasIniKey(lines, "Language")) SetIniKey(lines, "Language", fallback, insertAtStart: true);
                 SetIniKey(lines, "Quality", GameQualityCustom, insertAtStart: false);
                 SetIniKey(lines, "TextureQuality", GameTextureQualityHigh, insertAtStart: false);
                 System.IO.File.WriteAllText(ini, string.Join(nl, lines) + nl);
@@ -234,6 +254,17 @@ namespace FFXU.Runtime
             {
                 return e.Message;
             }
+        }
+
+        private static bool HasIniKey(System.Collections.Generic.List<string> lines, string key)
+        {
+            for (int i = 0; i < lines.Count; i++)
+            {
+                int eq = lines[i].IndexOf('=');
+                if (eq > 0 && lines[i].Substring(0, eq).Trim().TrimStart('\uFEFF').Equals(key, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         private static void SetIniKey(System.Collections.Generic.List<string> lines, string key, string value, bool insertAtStart)
