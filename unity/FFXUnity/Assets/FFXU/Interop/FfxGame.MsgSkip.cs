@@ -10,7 +10,11 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern void ffxu_set_message_skip(IntPtr g, int fast);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_set_cutscene_skip_active(IntPtr g, int active);
+
         private bool _noMessageSkip;
+        private bool _noCutsceneSkipActive;
 
         /// <summary>
         /// Sets fast message skip on (<c>true</c>, default: 1/10 of the game's lock in game ticks with a 0.15 s
@@ -21,6 +25,17 @@ namespace FFXU.Interop
             if (_noMessageSkip) return;
             try { ffxu_set_message_skip(_game, fast ? 1 : 0); }
             catch (EntryPointNotFoundException) { _noMessageSkip = true; }
+        }
+
+        /// <summary>
+        /// Review B294: tells the native voice hold whether FFXU's cutscene skip runs; while it does, a voiced line's
+        /// end is never held above ×1, so the skip stays as fast as before.
+        /// </summary>
+        public void SetCutsceneSkipActive(bool active)
+        {
+            if (_noCutsceneSkipActive) return;
+            try { ffxu_set_cutscene_skip_active(_game, active ? 1 : 0); }
+            catch (EntryPointNotFoundException) { _noCutsceneSkipActive = true; }
         }
     }
 }

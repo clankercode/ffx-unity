@@ -16,4 +16,8 @@
  * game's own lock). Safe with NULL g. */
 void ffxu_set_message_skip(ffxu_game *g, int32_t fast);
 
+/* Review B294: FFXU's cutscene skip runs (1) or not (0). Above x1 a voiced field line's end is held until it has
+ * been up as long as at x1; never while the cutscene skip runs. Safe with NULL g. */
+void ffxu_set_cutscene_skip_active(ffxu_game *g, int32_t active);
+
 #endif

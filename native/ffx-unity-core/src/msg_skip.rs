@@ -27,10 +27,20 @@
 //   - Confirm inside the lock finishes the current page's text crawl (`+0xa0 =
 //     +0xa8`, `+0xb0 = 0`, `+0xb4 = 0`) while holding the window open until
 //     both the tick lock and real-time floor expire.
-//   - Confirm once unlocked fast-forwards any remaining `{01}` pages via
-//     `TOMessageCallF8` to `+0x2e = 3` and lets the game's own
-//     `Atel_RunCtrlWorkers` -> `Native_MsgIsReady` -> `Native_MsgWait` ->
-//     `Msg_CloseWindow` flow close the window cleanly on that press.
+//   - Lane B294 (the owner, 2026-12-13: "show half then when I confirm to
+//     continue it shows the next one briefly and closes it"): the lock is per
+//     `{01}` page. A page with another after it (its end byte `[+0x98]` not
+//     0) is never fast-forwarded or closed by us: Confirm inside the lock or
+//     while it still crawls finishes its crawl and is held; Confirm on a page
+//     the game has finished (`+0x2c == 2`) is the game's own: its pad handler
+//     turns one page (`TOMessageCallF8`). Each new page (`+0x94` moved) starts
+//     its own lock and 150 ms floor. FFXU draws one page at a time (lane B248),
+//     so the old fast-forward through every page on one press showed the last
+//     page only for the window's close (~200 ms).
+//   - Confirm once unlocked on the last page finishes its crawl, sets
+//     `+0x2e = 3` and lets the game's own `Atel_RunCtrlWorkers` ->
+//     `Native_MsgIsReady` -> `Native_MsgWait` -> `Msg_CloseWindow` flow close
+//     the window cleanly on that press.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -47,7 +57,6 @@ const TO_GET_CONTROL_PAD_STATUS: u32 = 0x008b_6b70;
 const TO_GET_MESSAGE_STATUS: u32 = 0x008b_7ca0;
 const TO_IS_MESSAGE_STATUS3_PRESSED: u32 = 0x008b_8530;
 const TO_FUNC_PAD_MESSAGE_NORMAL: u32 = 0x008b_64a0;
-const TO_MESSAGE_CALL_F8: u32 = 0x008b_8ca0;
 const TEXT_SCROLL_DONE: u32 = 0x008e_02c0;
 const MSG_CLOSE_WINDOW: u32 = 0x0086_40f0;
 const TK_MENU_MESSAGE_LAYOUT: u32 = 0x008d_e370;
@@ -104,6 +113,10 @@ const ESTIMATED_MACRO_CHARS: u32 = 4;
 pub const FAST_LOCK_DIVISOR: u32 = 10;
 /// Real-time floor in milliseconds so an instant double press cannot skip two lines.
 pub const FLOOR_MS: u64 = 150;
+/// Lane B294: the game's updates per second at ×1 (a voiced line's ×1 time on screen is its updates over this).
+pub const X1_UPDATES_PER_SECOND: u64 = 30;
+/// Lane B294: the longest a voice's end is held back above ×1 (real milliseconds).
+pub const VOICE_HOLD_CAP_MS: u64 = 4000;
 
 static START: OnceLock<Instant> = OnceLock::new();
 static TRACE: OnceLock<bool> = OnceLock::new();
@@ -120,6 +133,23 @@ pub fn set_fast_enabled(fast: bool) {
 #[must_use]
 pub fn fast_enabled() -> bool {
     FAST_ENABLED.load(Ordering::Acquire)
+}
+
+/// Review B294: whether FFXU's cutscene skip (`CutsceneSkip`, ×8) drives the scene. Set by C# each frame it changes.
+static CUTSCENE_SKIP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Review B294: tells the voice hold that FFXU's cutscene skip runs (`true`) or not (`false`).
+pub fn set_cutscene_skip_active(active: bool) {
+    CUTSCENE_SKIP_ACTIVE.store(active, Ordering::Release);
+}
+
+/// Review B294: whether a voiced line's end may be held at all (see `Slot::hold_voice_end`): not in battle, and not
+/// while FFXU's cutscene skip runs: the skip asks to get through the scene fast, and the scene's script waits on the
+/// same voice state (`Native_SoundWait_Poll`), so a hold there made every voiced line of a skipped scene take its ×1
+/// time (devsave 6: three holds, 9.84 s → 10.38 s).
+#[must_use]
+pub const fn voice_hold_allowed(in_battle: bool, cutscene_skip: bool) -> bool {
+    !in_battle && !cutscene_skip
 }
 
 /// Clears per-session window tracking on game stop/restart (keeps setting).
@@ -206,6 +236,9 @@ pub fn page_crawl_ticks(
 /// Pure read-only scan of all `{01}` pages in a message buffer to estimate the
 /// game's total crawl lock in game ticks (zero writes to guest memory). Handles
 /// mid-page `{09:n}` speed changes by accumulating each speed segment separately.
+/// Lane B294: the live hooks lock each page on its own (`estimate_page_lock_ticks`);
+/// this whole-message sum is kept for the estimator tests.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn estimate_message_lock_ticks(
     read_byte: impl Fn(u32) -> u8,
@@ -217,6 +250,41 @@ pub fn estimate_message_lock_ticks(
     scale: f32,
     per_line: u32,
 ) -> u32 {
+    estimate_lock_ticks_for_pages(
+        read_byte, start_ptr, page1_pos, page1_end, initial_ac, initial_b4, scale, per_line, MAX_PAGES,
+    )
+}
+
+/// Lane B294: the game's crawl lock of the page the window shows now (its `+0x94`
+/// page), without the pages after it: each page gets its own lock.
+#[allow(clippy::too_many_arguments)]
+pub fn estimate_page_lock_ticks(
+    read_byte: impl Fn(u32) -> u8,
+    start_ptr: u32,
+    page_pos: i32,
+    page_end: i32,
+    initial_ac: i32,
+    initial_b4: u32,
+    scale: f32,
+    per_line: u32,
+) -> u32 {
+    estimate_lock_ticks_for_pages(
+        read_byte, start_ptr, page_pos, page_end, initial_ac, initial_b4, scale, per_line, 1,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn estimate_lock_ticks_for_pages(
+    read_byte: impl Fn(u32) -> u8,
+    start_ptr: u32,
+    page1_pos: i32,
+    page1_end: i32,
+    initial_ac: i32,
+    initial_b4: u32,
+    scale: f32,
+    per_line: u32,
+    pages: usize,
+) -> u32 {
     let page1_lead = u32::try_from(page1_pos.max(0)).unwrap_or(0);
     let page1_rem = u32::try_from(page1_end.saturating_sub(page1_pos).max(0)).unwrap_or(0);
     if start_ptr == 0 {
@@ -225,7 +293,7 @@ pub fn estimate_message_lock_ticks(
     let mut p = start_ptr;
     let mut ac = initial_ac;
     let mut total = 0u32;
-    for page_idx in 0..MAX_PAGES {
+    for page_idx in 0..pages.min(MAX_PAGES) {
         let mut scanned = 0u32;
         let mut seg_words = 0u32;
         let mut seg_pause = if page_idx == 0 { initial_b4 } else { 0 };
@@ -357,12 +425,16 @@ pub const fn is_eligible(e: Eligibility) -> bool {
 pub enum PressOutcome {
     /// Window is ineligible (or Classic/voiced/etc.): leave completely untouched.
     Ignore,
-    /// Confirm arrived inside the 1/10 tick lock or 150 ms real-time floor:
-    /// finish the text crawl on the current page and do not close yet.
+    /// Confirm arrived inside the page's 1/10 tick lock or 150 ms real-time
+    /// floor, or on a page with another after it that is still crawling:
+    /// finish the text crawl on the current page and do not close or turn it.
     FinishCrawlAndHold,
-    /// Unlocked, and the game is still crawling or on an earlier `{01}` page
-    /// or waiting on `Native_MsgIsReady`: fast-forward to final page (`st2e = 3`)
-    /// and let this Confirm press close the window cleanly.
+    /// Lane B294: unlocked on a finished page with another after it: the
+    /// game's own pad handler turns exactly one page; no writes.
+    GameTurnsPage,
+    /// Unlocked on the last page while the game is still crawling it or
+    /// waiting on `Native_MsgIsReady`: finish it (`st2e = 3`) and let this
+    /// Confirm press close the window cleanly.
     FastForwardAndDismiss,
     /// Unlocked, and the game already reached `st2e = 3` inside `Native_MsgWait`:
     /// the game's own path closes it with no writes needed.
@@ -382,6 +454,15 @@ pub struct Slot {
     pub text_ptr: u32,
     pub classic_ticks: u32,
     pub fast_ticks: u32,
+    /// Lane B294: the page the lock belongs to (`+0x94`, its first byte); a
+    /// new value is a new page with its own lock.
+    pub page_ptr: u32,
+    /// Lane B294: `SndGetStreamState` said the line's voice plays (its end can be held).
+    pub voice_heard: bool,
+    /// Lane B294: when (wall ms) a held voice end is let through; 0 until the voice first ends.
+    pub voice_hold_until_ms: u64,
+    /// Lane B294: Confirm was pressed on the voiced line (voice playing or end held): never hold its end.
+    pub voice_released: bool,
 }
 
 impl Slot {
@@ -391,10 +472,15 @@ impl Slot {
         self.ticks_open >= self.fast_ticks && ms >= FLOOR_MS
     }
 
+    /// What a Confirm press does to this window: `st2c` is the page's crawl
+    /// state (`+0x2c`, 2 once the page is shown in full), `st2e` the text's
+    /// (`+0x2e`, 3 once the last page is shown), `end_b` the byte the page ends
+    /// at (`[+0x98]`, not 0 while another page follows).
     #[must_use]
     pub const fn decide_press(
         &self,
         now_ms: u64,
+        st2c: u16,
         st2e: u16,
         end_b: u8,
         atel_mode: u8,
@@ -405,10 +491,56 @@ impl Slot {
         if !self.unlocked(now_ms) {
             return PressOutcome::FinishCrawlAndHold;
         }
-        if st2e == 3 && end_b == 0 && (atel_mode & ATEL_MODE_WAITING) != 0 {
+        if end_b != 0 {
+            // Lane B294: never skip a page the player has not seen.
+            return if st2c == 2 {
+                PressOutcome::GameTurnsPage
+            } else {
+                PressOutcome::FinishCrawlAndHold
+            };
+        }
+        if st2e == 3 && (atel_mode & ATEL_MODE_WAITING) != 0 {
             return PressOutcome::NaturalDismiss;
         }
         PressOutcome::FastForwardAndDismiss
+    }
+
+    /// Lane B294: the window shows a new page (`+0x94` moved to `page_ptr`):
+    /// its own lock of `fast_ticks` ticks and 150 ms floor start now.
+    pub const fn start_page(&mut self, page_ptr: u32, now_ms: u64, classic_ticks: u32) {
+        self.page_ptr = page_ptr;
+        self.ticks_open = 0;
+        self.opened_ms = now_ms;
+        self.crawl_finished = false;
+        self.classic_ticks = classic_ticks;
+        self.fast_ticks = compute_fast_lock_ticks(classic_ticks);
+        self.voice_heard = false;
+        self.voice_hold_until_ms = 0;
+        self.voice_released = false;
+    }
+
+    /// Lane B294: Confirm while this voiced line is up (its voice playing or its end held): its end is never held
+    /// after that, so one press closes one line, as at ×1.
+    pub const fn on_confirm(&mut self) {
+        if self.active && self.voice_heard {
+            self.voice_released = true;
+        }
+    }
+
+    /// Lane B294: whether the end of this line's voice must still read as playing. The game closes a voiced line
+    /// when its voice ends, after the same game updates at any speed; above ×1 that is less real time (×2 half,
+    /// ×4 a quarter: "Yeah!" 0.60 s at ×1, 0.15 s at ×4). So above ×1, from the first time the voice reads as
+    /// ended, the end is held until the line has been up as long as at ×1 (its updates so far over
+    /// [`X1_UPDATES_PER_SECOND`], at most [`VOICE_HOLD_CAP_MS`]) or Confirm releases it. At ×1 never.
+    pub fn hold_voice_end(&mut self, now_ms: u64, speed: f64) -> bool {
+        if !self.active || !self.voice_heard || self.voice_released || speed <= 1.01 {
+            return false;
+        }
+        if self.voice_hold_until_ms == 0 {
+            let x1_ms = u64::from(self.ticks_open) * 1000 / X1_UPDATES_PER_SECOND;
+            self.voice_hold_until_ms = self.opened_ms.saturating_add(x1_ms.min(VOICE_HOLD_CAP_MS)).max(1);
+        }
+        now_ms < self.voice_hold_until_ms
     }
 }
 
@@ -449,6 +581,10 @@ impl Tracker {
                 text_ptr: 0,
                 classic_ticks: 0,
                 fast_ticks: 0,
+                page_ptr: 0,
+                voice_heard: false,
+                voice_hold_until_ms: 0,
+                voice_released: false,
             }; 8],
             pass_id: 0,
             force_busy: None,
@@ -586,10 +722,81 @@ fn any_window_open(e: &Exec) -> bool {
 
 fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
-    if e.is_main() && ret.eax != 0 {
-        lock().mark_all_voiced();
+    if !e.is_main() {
+        return ret;
     }
-    ret
+    if ret.eax != 0 {
+        let mut t = lock();
+        t.mark_all_voiced();
+        for s in &mut t.slots {
+            if s.active {
+                s.voice_heard = true;
+            }
+        }
+        return ret;
+    }
+    // Lane B294: above ×1 a voiced field line stays up as long as at ×1 (see `Slot::hold_voice_end`).
+    if !voice_hold_allowed(e.mem().read::<u8>(BTL_STATUS) != 0, CUTSCENE_SKIP_ACTIVE.load(Ordering::Acquire)) {
+        return ret;
+    }
+    let speed = crate::media::requested_speed();
+    let now_ms = wall_ms();
+    let mut held = None;
+    {
+        let mut t = lock();
+        for (i, s) in t.slots.iter_mut().enumerate() {
+            let first = s.voice_hold_until_ms == 0;
+            if s.hold_voice_end(now_ms, speed) {
+                held = Some((i, first, s.ticks_open, s.voice_hold_until_ms.saturating_sub(s.opened_ms)));
+                break;
+            }
+        }
+    }
+    let Some((w, first, ticks, x1_ms)) = held else {
+        return ret;
+    };
+    if first && trace_enabled() {
+        let (tick, upd) = tick_and_update(e);
+        eprintln!(
+            "ffxu msg-trace: VOICE_HOLD tick={tick} upd={upd} ms={now_ms} w={w} ticks_open={ticks} x1_ms={x1_ms} speed={speed:.2}"
+        );
+    }
+    Ret::eax(1)
+}
+
+/// Lane B294: the game's crawl lock (in game ticks) of the page message record `mw` shows now:
+/// read-only, from its `+0x94` page, position, end, speed and pause.
+fn page_lock_ticks(e: &Exec, mw: u32) -> u32 {
+    let mem = e.mem();
+    let arena = e.shared().arena();
+    let start_ptr = mem.read::<u32>(mw + 0x94);
+    let page_pos = mem.read::<i32>(mw + 0xa0);
+    let page_end = mem.read::<i32>(mw + 0xa8);
+    let ac = mem.read::<i32>(mw + 0xac);
+    let b4 = mem.read::<u32>(mw + 0xb4);
+    let english = usize::from(ffx_battle::getmem::bridge::ms_get_save_config_english() != 0);
+    let scale = mem.read::<f32>(SCALE_PAIR + u32::try_from(english * 4).unwrap_or(0));
+    let per_line = if ffx_system::config::bridge::video_mode(&mem) == 0 {
+        30
+    } else {
+        25
+    };
+    estimate_page_lock_ticks(
+        |addr| {
+            if addr != 0 && arena.is_mapped(addr, 1) {
+                mem.read::<u8>(addr)
+            } else {
+                0
+            }
+        },
+        start_ptr,
+        page_pos,
+        page_end,
+        ac,
+        b4,
+        scale,
+        per_line,
+    )
 }
 
 fn on_open_window_and_message(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -608,39 +815,12 @@ fn on_open_window_and_message(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let aw = ATEL_MSG_WINDOWS + (u32::from(pre.bank) * 8 + win) * ATEL_MSG_STRIDE;
     let text_ptr = mem.read::<u32>(aw + 8);
     let mw: u32 = mem.read(TO_MSG_WINDOWS + win * 4);
-    let classic_ticks = if is_eligible(pre) && mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN)
-    {
-        let start_ptr = mem.read::<u32>(mw + 0x94);
-        let page1_pos = mem.read::<i32>(mw + 0xa0);
-        let page1_end = mem.read::<i32>(mw + 0xa8);
-        let ac = mem.read::<i32>(mw + 0xac);
-        let b4 = mem.read::<u32>(mw + 0xb4);
-        let english = usize::from(ffx_battle::getmem::bridge::ms_get_save_config_english() != 0);
-        let scale = mem.read::<f32>(SCALE_PAIR + u32::try_from(english * 4).unwrap_or(0));
-        let per_line = if ffx_system::config::bridge::video_mode(&mem) == 0 {
-            30
+    let (classic_ticks, page_ptr) =
+        if is_eligible(pre) && mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN) {
+            (page_lock_ticks(e, mw), mem.read::<u32>(mw + 0x94))
         } else {
-            25
+            (0, 0)
         };
-        estimate_message_lock_ticks(
-            |addr| {
-                if addr != 0 && arena.is_mapped(addr, 1) {
-                    mem.read::<u8>(addr)
-                } else {
-                    0
-                }
-            },
-            start_ptr,
-            page1_pos,
-            page1_end,
-            ac,
-            b4,
-            scale,
-            per_line,
-        )
-    } else {
-        0
-    };
     let fast_ticks = compute_fast_lock_ticks(classic_ticks);
     let eligible = is_eligible(Eligibility {
         classic_ticks,
@@ -656,6 +836,8 @@ fn on_open_window_and_message(e: &mut Exec, args: &Args, next: Next) -> Ret {
         text_ptr,
         classic_ticks,
         fast_ticks,
+        page_ptr,
+        ..Slot::default()
     };
     lock().slots[win as usize] = slot;
 
@@ -828,13 +1010,14 @@ fn handle_confirm_press_before_ctrl_workers(e: &mut Exec, pass_id: u32, tick: u3
             lock().mark_all_voiced();
             return;
         }
-        let (text_ptr, mw, st2e, end_b) = {
+        let (text_ptr, mw, st2c, st2e, end_b) = {
             let mem = e.mem();
             let arena = e.shared().arena();
             let aw = ATEL_MSG_WINDOWS + (u32::from(elig.bank) * 8 + win) * ATEL_MSG_STRIDE;
             let text_ptr = mem.read::<u32>(aw + 8);
             let mw: u32 = mem.read(TO_MSG_WINDOWS + win * 4);
             let valid = mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN);
+            let st2c = if valid { mem.read::<u16>(mw + 0x2c) } else { 0 };
             let st2e = if valid { mem.read::<u16>(mw + 0x2e) } else { 0 };
             let end_ptr = if valid { mem.read::<u32>(mw + 0x98) } else { 0 };
             let end_b = if end_ptr != 0 && arena.is_mapped(end_ptr, 1) {
@@ -842,14 +1025,26 @@ fn handle_confirm_press_before_ctrl_workers(e: &mut Exec, pass_id: u32, tick: u3
             } else {
                 0
             };
-            (text_ptr, if valid { mw } else { 0 }, st2e, end_b)
+            (text_ptr, if valid { mw } else { 0 }, st2c, st2e, end_b)
         };
         // Only act once the window is fully open (`a14 == 2`) and matches the tracked text.
         if !is_eligible(elig) || elig.atel_state != 2 || text_ptr != slot.text_ptr || mw == 0 {
             continue;
         }
-        match slot.decide_press(now_ms, st2e, end_b, elig.atel_mode) {
+        match slot.decide_press(now_ms, st2c, st2e, end_b, elig.atel_mode) {
             PressOutcome::Ignore => {}
+            PressOutcome::GameTurnsPage => {
+                // Lane B294: the game's own pad handler turns one page this tick; the new page
+                // gets its own lock in `on_control_message_window`.
+                if trace_enabled() {
+                    eprintln!(
+                        "ffxu msg-trace: PAGE_TURN tick={tick} upd={upd} ms={now_ms} w={win} elapsed_ticks={}/{} elapsed_ms={}",
+                        slot.ticks_open,
+                        slot.fast_ticks,
+                        now_ms.saturating_sub(slot.opened_ms)
+                    );
+                }
+            }
             PressOutcome::NaturalDismiss => {
                 any_dismissing = true;
             }
@@ -881,29 +1076,8 @@ fn handle_confirm_press_before_ctrl_workers(e: &mut Exec, pass_id: u32, tick: u3
                 }
             }
             PressOutcome::FastForwardAndDismiss => {
-                // Advance through any remaining `{01}` pages using the game's own layout handler.
-                for _ in 0..MAX_PAGES {
-                    let (end_ptr, cur_end_b, f8) = {
-                        let mem = e.mem();
-                        let arena = e.shared().arena();
-                        let ep = mem.read::<u32>(mw + 0x98);
-                        let eb = if ep != 0 && arena.is_mapped(ep, 1) {
-                            mem.read::<u8>(ep)
-                        } else {
-                            0
-                        };
-                        let f8 = mem.read::<u32>(mw + 0xf8);
-                        (ep, eb, f8)
-                    };
-                    if end_ptr == 0 || cur_end_b == 0 || f8 == 0 {
-                        break;
-                    }
-                    let _ = e.call_cdecl(TO_MESSAGE_CALL_F8, &[win]);
-                    let next_ep = e.mem().read::<u32>(mw + 0x98);
-                    if next_ep == end_ptr {
-                        break;
-                    }
-                }
+                // Lane B294: only the last page gets here (`decide_press` never skips a page
+                // with another after it); finish its crawl and let this press close it.
                 // Check final terminator before promoting `+0x2e` to `3` ("text shown").
                 let reached_last_page = {
                     let mem = e.mem();
@@ -1007,12 +1181,36 @@ fn on_run_ctrl_workers(e: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
+/// Lane B294: starts the lock of the page each window in `mask` now shows (read-only on guest memory).
+fn restart_page_locks(e: &Exec, mask: u8, tick: u32, upd: u32) {
+    let now_ms = wall_ms();
+    for i in 0..8u32 {
+        if mask & (1u8 << i) == 0 {
+            continue;
+        }
+        let mw: u32 = e.mem().read(TO_MSG_WINDOWS + i * 4);
+        let page = e.mem().read::<u32>(mw + 0x94);
+        let classic_ticks = page_lock_ticks(e, mw);
+        let mut t = lock();
+        let slot = &mut t.slots[i as usize];
+        slot.start_page(page, now_ms, classic_ticks);
+        let fast_ticks = slot.fast_ticks;
+        drop(t);
+        if trace_enabled() {
+            eprintln!(
+                "ffxu msg-trace: PAGE tick={tick} upd={upd} ms={now_ms} w={i} page={page:#x} classic_ticks={classic_ticks} fast_ticks={fast_ticks}"
+            );
+        }
+    }
+}
+
 fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
     if !e.is_main() {
         return ret;
     }
     let (tick, upd) = tick_and_update(e);
+    let mut new_pages = 0u8;
     // Keep per-window tracking synchronized (read-only on guest memory).
     {
         let mem = e.mem();
@@ -1027,6 +1225,13 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
         t.block_pad_mask = 0;
         if voice {
             t.mark_all_voiced();
+        }
+        // Lane B294: Confirm on a voiced line (while its voice plays or its end is held) lets the end through, as
+        // a press during the voice does at ×1: the line closes then, never a second press for one line.
+        if mem.read::<u16>(TO_PAD_TRIG) & 0x20 != 0 {
+            for s in &mut t.slots {
+                s.on_confirm();
+            }
         }
         for (i, slot) in t.slots.iter_mut().enumerate() {
             if !slot.active {
@@ -1057,8 +1262,19 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
                 || (atel_mode & ATEL_MODE_CHOICE_OR_NUMBER) != 0
             {
                 slot.eligible = false;
+                continue;
+            }
+            // Lane B294: a new `{01}` page (the game moved `+0x94`) gets its own lock.
+            if slot.eligible && !slot.saw_voice && mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN) {
+                let page = mem.read::<u32>(mw + 0x94);
+                if page != 0 && page != slot.page_ptr {
+                    new_pages |= 1u8 << i;
+                }
             }
         }
+    }
+    if new_pages != 0 {
+        restart_page_locks(e, new_pages, tick, upd);
     }
 
     if !trace_enabled() {
@@ -1424,33 +1640,35 @@ mod tests {
             text_ptr: 0x1234,
             classic_ticks: 85,
             fast_ticks: 9,
+            page_ptr: 0,
+            ..Slot::default()
         };
         // Press inside tick lock and floor: finish crawl and hold.
         assert_eq!(
-            kilika.decide_press(5080, 1, 1, 0),
+            kilika.decide_press(5080, 1, 1, 0, 0),
             PressOutcome::FinishCrawlAndHold
         );
         // Past 150 ms floor but still before 9 game ticks (e.g. x1 at 200 ms = 6 ticks): hold.
         kilika.ticks_open = 6;
         assert_eq!(
-            kilika.decide_press(5200, 1, 1, 0),
+            kilika.decide_press(5200, 1, 1, 0, 0),
             PressOutcome::FinishCrawlAndHold
         );
         // Past 9 game ticks (e.g. x4 at 75 ms) but inside 150 ms floor: hold.
         kilika.ticks_open = 9;
         assert_eq!(
-            kilika.decide_press(5075, 1, 1, 0),
+            kilika.decide_press(5075, 1, 1, 0, 0),
             PressOutcome::FinishCrawlAndHold
         );
-        // Both >= 9 ticks and >= 150 ms while crawling: fast-forward and dismiss!
+        // Both >= 9 ticks and >= 150 ms while crawling the last page: finish it and dismiss.
         assert_eq!(
-            kilika.decide_press(5150, 1, 1, 0),
+            kilika.decide_press(5150, 1, 1, 0, 0),
             PressOutcome::FastForwardAndDismiss
         );
         // Already at st2e=3 inside Native_MsgWait: natural dismiss (no writes).
         kilika.ticks_open = 90;
         assert_eq!(
-            kilika.decide_press(7800, 3, 0, ATEL_MODE_WAITING),
+            kilika.decide_press(7800, 2, 3, 0, ATEL_MODE_WAITING),
             PressOutcome::NaturalDismiss
         );
 
@@ -1466,15 +1684,82 @@ mod tests {
             text_ptr: 0x5678,
             classic_ticks: 30,
             fast_ticks: 3,
+            page_ptr: 0,
+            ..Slot::default()
         };
         assert_eq!(
-            line2.decide_press(5200, 3, 0, ATEL_MODE_WAITING),
+            line2.decide_press(5200, 2, 3, 0, ATEL_MODE_WAITING),
             PressOutcome::FinishCrawlAndHold
         );
         assert_eq!(
-            line2.decide_press(5333, 1, 0, 0),
+            line2.decide_press(5333, 1, 1, 0, 0),
             PressOutcome::FastForwardAndDismiss
         );
+    }
+
+    /// Lane B294 (the owner, 2026-12-13, nagi00 at x2: "show half then when I confirm to continue it shows the
+    /// next one briefly and closes it"): a press on a page with another after it never skips or closes; once the
+    /// page is shown in full it is the game's own one-page turn, and each page has its own lock.
+    #[test]
+    fn a_press_never_skips_a_page_with_another_after_it() {
+        let mut slot = Slot {
+            active: true,
+            eligible: true,
+            saw_voice: false,
+            crawl_finished: false,
+            ticks_open: 40,
+            opened_ms: 1000,
+            text_ptr: 0x1234,
+            classic_ticks: 39,
+            fast_ticks: 4,
+            page_ptr: 0x1234,
+            ..Slot::default()
+        };
+        // Page 1 of 2 (`[+0x98]` = 0x01), unlocked, still crawling: finish its crawl, hold.
+        assert_eq!(
+            slot.decide_press(2000, 1, 1, 1, 0),
+            PressOutcome::FinishCrawlAndHold
+        );
+        // Page 1 shown in full (`+0x2c` = 2): the game turns one page, nothing closes.
+        assert_eq!(slot.decide_press(2000, 2, 2, 1, 0), PressOutcome::GameTurnsPage);
+        // Even with the script already waiting (`Native_MsgWait`), a page with more never closes.
+        assert_eq!(
+            slot.decide_press(2000, 2, 2, 1, ATEL_MODE_WAITING),
+            PressOutcome::GameTurnsPage
+        );
+        // The game moved `+0x94`: page 2's own lock starts (46 crawl ticks -> 5), at the turn.
+        slot.start_page(0x1300, 2010, 46);
+        assert_eq!(slot.fast_ticks, 5);
+        assert_eq!(slot.ticks_open, 0);
+        // A second press 50 ms later (key repeat, a double tap): page 2 holds, never closes.
+        assert_eq!(
+            slot.decide_press(2060, 1, 1, 0, 0),
+            PressOutcome::FinishCrawlAndHold
+        );
+        slot.ticks_open = 2;
+        assert_eq!(
+            slot.decide_press(2300, 2, 3, 0, ATEL_MODE_WAITING),
+            PressOutcome::FinishCrawlAndHold
+        );
+        // Past page 2's own lock and floor: the press closes the last page.
+        slot.ticks_open = 5;
+        assert_eq!(
+            slot.decide_press(2300, 2, 3, 0, ATEL_MODE_WAITING),
+            PressOutcome::NaturalDismiss
+        );
+    }
+
+    #[test]
+    fn page_lock_counts_only_the_page_shown() {
+        // Page 1 (76 words via layout) + 0x01 + page 2 (90 glyphs): page 1's lock is its own 39 ticks, not 85.
+        let mut buf = vec![0x50u8; 76];
+        buf.push(0x01);
+        buf.extend(std::iter::repeat_n(0x50u8, 90));
+        buf.push(0x00);
+        let read = |addr: u32| buf.get((addr - 0x1000) as usize).copied().unwrap_or(0);
+        assert_eq!(estimate_page_lock_ticks(read, 0x1000, 0, 76, 30, 0, 2.0, 30), 39);
+        // Page 2 starts one byte past the break.
+        assert_eq!(estimate_page_lock_ticks(read, 0x1000 + 77, 0, 90, 30, 0, 2.0, 30), 46);
     }
 
     #[test]
@@ -1510,6 +1795,8 @@ mod tests {
             text_ptr: 0x1000,
             classic_ticks: 100,
             fast_ticks: 10,
+            page_ptr: 0,
+            ..Slot::default()
         };
 
         // TOGetMessageStatus holds status at 2 while inside the lock.
@@ -1546,5 +1833,65 @@ mod tests {
             bad,
             OsString::from("--msg-trace"),
         ]));
+    }
+
+    #[test]
+    fn a_voiced_line_stays_up_as_long_as_at_x1_above_x1() {
+        // "Tidus: Yeah!" (nagi00): the game closes it when the voice ends, 18 updates after it opened.
+        let mut s = Slot {
+            active: true,
+            voice_heard: true,
+            ticks_open: 18,
+            opened_ms: 10_000,
+            ..Slot::default()
+        };
+        // ×1: never held (the game's own timing).
+        let mut x1 = s;
+        assert!(!x1.hold_voice_end(10_600, 1.0));
+        // ×2: the voice ends after 0.3 s real; held until 0.6 s (18 updates at ×1), then let through.
+        assert!(s.hold_voice_end(10_300, 2.0));
+        assert_eq!(s.voice_hold_until_ms, 10_600);
+        assert!(s.hold_voice_end(10_599, 2.0));
+        assert!(!s.hold_voice_end(10_600, 2.0));
+        // ×4 likewise; Confirm releases it at once.
+        let mut q = Slot {
+            active: true,
+            voice_heard: true,
+            ticks_open: 16,
+            opened_ms: 0,
+            ..Slot::default()
+        };
+        assert!(q.hold_voice_end(150, 4.0));
+        q.voice_released = true;
+        assert!(!q.hold_voice_end(160, 4.0));
+        // An unvoiced line, or one long past the cap, is never held past the cap.
+        let mut u = Slot { active: true, ticks_open: 90, ..Slot::default() };
+        assert!(!u.hold_voice_end(100, 2.0));
+        let mut long = Slot { active: true, voice_heard: true, ticks_open: 600, ..Slot::default() };
+        assert!(long.hold_voice_end(3999, 4.0));
+        assert!(!long.hold_voice_end(VOICE_HOLD_CAP_MS, 4.0));
+    }
+
+    #[test]
+    fn no_voice_hold_in_battle_or_while_the_cutscene_skip_runs() {
+        // Review B294: the skip at ×8 held three voiced lines of devsave 6's scene for their ×1 time.
+        assert!(voice_hold_allowed(false, false));
+        assert!(!voice_hold_allowed(false, true));
+        assert!(!voice_hold_allowed(true, false));
+        assert!(!voice_hold_allowed(true, true));
+    }
+
+    #[test]
+    fn confirm_while_the_voice_plays_closes_the_line_with_one_press() {
+        // ×2 run 1: "So, we are officially traitors" took two presses: the first came while the voice played.
+        let mut s = Slot { active: true, voice_heard: true, ticks_open: 94, ..Slot::default() };
+        s.on_confirm();
+        assert!(!s.hold_voice_end(1_000, 2.0));
+        // A new page starts with no voice state.
+        s.start_page(0x10, 2_000, 30);
+        assert!(!s.voice_heard && !s.voice_released && s.voice_hold_until_ms == 0);
+        // No voice heard yet: Confirm does not release a later voice.
+        s.on_confirm();
+        assert!(!s.voice_released);
     }
 }
