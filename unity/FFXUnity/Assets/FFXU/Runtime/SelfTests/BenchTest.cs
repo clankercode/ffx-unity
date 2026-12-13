@@ -467,7 +467,7 @@ namespace FFXU.Runtime
             {
                 // before --bench-summon-after's model is drawn every fighter attacks (row 0), Yuna too
                 int row = m.BattleDepth == 0 ? (SummonAllowed ? Math.Max(0, Row(m, "Summon")) : 0)
-                    : BenchAeon is { Length: > 0 } aeon ? Math.Max(0, Row(m, aeon)) : 0;
+                    : BenchAeon is { Length: > 0 } aeon ? Math.Max(0, AeonRow(m, aeon)) : 0;
                 press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
             }
             if (press == 0) return false;
@@ -572,6 +572,10 @@ namespace FFXU.Runtime
             if (!s.Boosters.AutoBattle) host.Tap(0x3e); // F4
             else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
         }
+
+        /// <summary>Lane B271: <c>--bench-aeon=NAME</c> or <c>#ROW</c> (a save whose aeons the player renamed).</summary>
+        private static int AeonRow(Menus m, string aeon) =>
+            aeon.StartsWith("#", StringComparison.Ordinal) && int.TryParse(aeon.Substring(1), out int row) ? row : Row(m, aeon);
 
         private static int Row(Menus m, string name)
         {
