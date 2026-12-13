@@ -143,7 +143,7 @@ namespace FFXU.Runtime.UI
             if (_settings != null)
             {
                 SafeArea.SyncReference(_settings);
-                float scale = UserSettings.Current.UiScale;
+                float scale = InterfaceScale.Current;
                 if (Mathf.Abs(_settings.scale - scale) > 0.001f) _settings.scale = scale;
             }
             SetVisible(show);
@@ -177,7 +177,7 @@ namespace FFXU.Runtime.UI
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = SafeArea.Reference(Screen.width, Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
-            _settings.scale = UserSettings.Current.UiScale;
+            _settings.scale = InterfaceScale.Current;
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             _settings.sortingOrder = 11; // above Ui (10: the field menu pages the tutorial draws on)
 
