@@ -408,6 +408,9 @@ turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's wea
 unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
 weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
 `blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+Lane B291 adds a second grant of the same kind: `ffxu_selfcheck_give_capture` (C# `SelfCheckGiveCapture`) puts
+Capture (0x807a) on characters' equipped weapons the same way, refused unless `--selftest-capture-helper` runs (its
+`--give-capture=CHR[,CHR]`, below). Both grants write only the save's ability words, so the game itself applies them.
 Lane B253: `--blade-fire-style=sheet|plumes` picks how a blade burns: `sheet` (the default) is one fire along the whole
 blade, rising from its edge and trailing the swing; `plumes` is lane B178's row of up to 4 upright plumes. A sheet's census
 line adds `sheet half=` (world units from its middle to each end) and `lean=` (the tops' trail), and its
@@ -1122,7 +1125,8 @@ The census measures each texture's `sand_share` and `mean_lum` and each material
 - **Filtered tests go first.** `tools/unity.sh test EditMode <filter>` (and PlayMode) leaves a small-job ticket in `.scratch/build-small-next/`; ordinary build waiters hold back while a live ticket exists. The slot count and the 18 GB cap do not change, so this is priority, not a third editor. A progress build's `--priority` remains above it.
 - **Player reuse.** `tools/unity.sh build linux64` records the full build's non-C# inputs and managed C# hash. When nothing changed since that build it says "up to date" and runs no build (no build/Unity slot). Any change, C# included, makes a full build: a `dotnet` compile is not Unity's player compile (no IL post-processing such as Burst job registration, and `RuntimeInitializeOnLoads.json`/`ScriptingAssemblies.json` stay old, so a new `[RuntimeInitializeOnLoadMethod]` would never run). Patching the changed managed DLLs into the previous Mono player is there only behind `FFXU_UNITY_PATCH_DLLS=1`, for C#-only experiments that add no startup method or job. `FFXU_UNITY_SOURCE=head` and `FFXU_RELEASE=1` always build in full. `--scripts-only` requires reuse; `--full` forces the editor. `tools/test-box.sh (not published) sync` uses `--checksum`, so only content changes transfer and an unchanged native plug-in is not sent again; an interrupted sync keeps the old files (`--partial-dir`, `--delay-updates`).
 - **Warm new worktrees.** `tools/wt.sh new` copy-on-write seeds the lane's ignored `Library/` from the main tree's mirror (when it is not in use) and copies generated project files plus their stamp only when the lane's own sources validate against them. A stale generated set is removed, leaving the warm Library for the editor fallback. `FFXU_WT_SEED_LIBRARY=0` turns both seeds off.
-- **Native tests (`tools/native.sh test`) and clippy (`tools/native.sh clippy`).** `test` runs `ffx-unity-core`, `ffx-import`, and `ffx-state-cs` tests with `FFX_GAME_DIR` (auto-discovered via `tools/find-game.sh` when unset; fails immediately if configured to a missing/invalid folder; `FFX_GAME_DIR=""` skips game-gated tests and prints `native test: N game-gated tests skipped: no game folder` at the end); pass `linux --test <name>` or `-p <crate>` to narrow the run. `clippy` lints the same three crates in one Cargo call (`--all-targets -- -D warnings`).
+- **Native build metadata paths.** `native/ffx-unity-core/build.rs` resolves `upstream/ffx-rust`'s real HEAD, refs and packed-refs paths with `git rev-parse --git-path`. A worktree's `.git` is a file, so a literal `.git/index` (or another missing metadata path) makes Cargo rerun the script on every build. The script reads no state from this checkout's own index, so it does not watch that index at all; Cargo already tracks the crate's source files. Upstream metadata is still watched, so the embedded ffx-rust commit and symbol table update when the submodule's commit changes.
+- **Native tests (`tools/native.sh test`) and clippy (`tools/native.sh clippy`).** `test` runs `ffx-unity-core`, `ffx-import`, and `ffx-state-cs` tests with `FFX_GAME_DIR` (auto-discovered via `tools/find-game.sh` when unset; fails immediately if configured to a missing/invalid folder; `FFX_GAME_DIR=""` skips game-gated tests and prints `native test: N game-gated tests skipped: no game folder` at the end); pass `linux --test <name>` or `-p <crate>` to narrow the run. The test executables are compiled under the shared Cargo target lock and copied to a private temporary directory; the lock is released while the copies run, with each test's package directory as its working directory and the same arguments, environment and output as Cargo would use. Library doctests are compiled and run under the target lock before it is released; their output is replayed after the unit tests. `clippy` lints the same three crates in one Cargo call (`--all-targets -- -D warnings`).
 
 ## Progress builds (`tools/release.sh`)
 
@@ -1374,6 +1378,19 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
   (only this mod is turned off and on, the loader stays on; the UI panel phase is logged too; with `--pc-menu-alloc-trace` each player-loop
   system's time a frame is logged per window, which names the system a difference lives in);
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
+
+`--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
+mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+`ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
+tools/native.sh install-unity" (the player also logs that warning once per run). Then:
+- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
+  developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
+  Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10
+  captures show a label (picture `TAG.png`, default `capture.png`);
+- `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
+- `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
+  the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
 
 ### Followers on the drawn model (lane B146)
 
