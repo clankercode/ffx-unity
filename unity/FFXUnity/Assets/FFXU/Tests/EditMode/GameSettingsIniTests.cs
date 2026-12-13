@@ -43,12 +43,12 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void MissingFileWithoutLanguageGetsCustomAndHighTextures()
+        public void MissingFileWithoutLanguageGetsDefaultLanguageCustomAndHighTextures()
         {
             Assert.That(GameSettings.PrepareGameSettings(_dir, ""), Is.Null);
             string ini = GameSettings.GameSettingIni(_dir);
             Assert.That(File.ReadAllText(ini), Is.EqualTo(
-                "Quality=VQ_CUSTOM\r\nTextureQuality=TQ_HIGH\r\n"));
+                "Language=en\r\nQuality=VQ_CUSTOM\r\nTextureQuality=TQ_HIGH\r\n"));
         }
 
         [Test]
@@ -125,7 +125,7 @@ namespace FFXU.Tests
 
             Assert.That(GameSettings.PrepareGameSettings(_dir), Is.Null);
             Assert.That(File.ReadAllText(ini), Is.EqualTo(
-                "Quality=VQ_CUSTOM\nTextureQuality=TQ_HIGH\nShadow=0\n"));
+                "Language=en\nQuality=VQ_CUSTOM\nTextureQuality=TQ_HIGH\nShadow=0\n"));
         }
 
         [Test]
@@ -157,7 +157,7 @@ namespace FFXU.Tests
             File.WriteAllText(ini, "");
 
             Assert.That(GameSettings.PrepareGameSettings(_dir, null), Is.Null);
-            Assert.That(File.ReadAllText(ini), Is.EqualTo("Quality=VQ_CUSTOM\nTextureQuality=TQ_HIGH\n"));
+            Assert.That(File.ReadAllText(ini), Is.EqualTo("Language=en\nQuality=VQ_CUSTOM\nTextureQuality=TQ_HIGH\n"));
         }
 
         [Test]
@@ -233,7 +233,45 @@ namespace FFXU.Tests
             byte[] raw = File.ReadAllBytes(ini);
             Assert.That(raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF, Is.False);
             Assert.That(System.Text.Encoding.UTF8.GetString(raw), Is.EqualTo(
-                "Quality=VQ_CUSTOM\r\nTextureQuality=TQ_HIGH\r\nShadow=0\r\n"));
+                "Language=en\r\nQuality=VQ_CUSTOM\r\nTextureQuality=TQ_HIGH\r\nShadow=0\r\n"));
+        }
+
+        [Test]
+        public void MissingFileWithoutLanguageDefaultsToEnglishSoGameAndFfxuAgree()
+        {
+            Assert.That(GameSettings.PrepareGameSettings(_dir, ""), Is.Null);
+            string ini = GameSettings.GameSettingIni(_dir);
+            Assert.That(File.ReadAllText(ini), Does.Contain("Language=en"),
+                "a fresh sandbox without --language must not omit Language= and silently boot FFX in Japanese");
+        }
+
+        [Test]
+        public void ExistingIniWithoutLanguageGetsDefaultLanguageAdded()
+        {
+            Assert.That(GameSettings.SetGameLanguage(_dir, "en"), Is.Null);
+            string ini = GameSettings.GameSettingIni(_dir);
+            File.WriteAllText(ini, "Resolution=1280*720\nShadow=0\n");
+
+            Assert.That(GameSettings.PrepareGameSettings(_dir, null), Is.Null);
+            Assert.That(File.ReadAllText(ini), Does.StartWith("Language=en\n"),
+                "an existing GameSetting.ini missing Language= must receive the default language");
+        }
+
+        [Test]
+        public void MissingFileUsesSetupChoiceFallbackAndExistingLanguageWinsOverFallback()
+        {
+            Assert.That(GameSettings.PrepareGameSettings(_dir, "", null, "fr"), Is.Null);
+            string ini = GameSettings.GameSettingIni(_dir);
+            Assert.That(File.ReadAllText(ini), Is.EqualTo(
+                "Language=fr\r\nQuality=VQ_CUSTOM\r\nTextureQuality=TQ_HIGH\r\n"));
+
+            // Returning run with Language=fr in GameSetting.ini keeps fr even if fallback is en.
+            Assert.That(GameSettings.PrepareGameSettings(_dir, null, null, "en"), Is.Null);
+            Assert.That(File.ReadAllText(ini), Does.StartWith("Language=fr\r\n"));
+
+            // Explicit override (e.g. --language=jp) still wins over both existing ini and fallback.
+            Assert.That(GameSettings.PrepareGameSettings(_dir, "jp", null, "en"), Is.Null);
+            Assert.That(File.ReadAllText(ini), Does.StartWith("Language=jp\r\n"));
         }
     }
 }
