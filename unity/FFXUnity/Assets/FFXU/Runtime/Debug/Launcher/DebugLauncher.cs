@@ -36,6 +36,7 @@ namespace FFXU.Runtime.DebugTools
 
         private bool _open, _captured, _built;
         private VisualElement? _layer;
+        private VisualElement? _box; // lane B280: sized with the Interface scale (ScaledBox.FitCorner)
         private VisualElement? _rows;
         private ScrollView? _scroll;
         private int _shownCursor = -1;
@@ -127,6 +128,8 @@ namespace FFXU.Runtime.DebugTools
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
+            // lane B280: the box follows the Interface scale
+            if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.88f);
             _version = -1; _repeatDir = 0; _said = "";
             Present();
             Debug.Log("ffx launcher: opened");
@@ -164,7 +167,7 @@ namespace FFXU.Runtime.DebugTools
             if (Resources.Load<StyleSheet>("pc-menu") is { } style) _layer.styleSheets.Add(style);
             UiOrder.AddFront(root, _layer); // lane B123: a front layer, never moved behind
             // the operations menu's shell, at the lower left like a start menu, so the world stays in view
-            var box = Ui.Panel(_layer, "debug-launcher");
+            var box = _box = Ui.Panel(_layer, "debug-launcher");
             box.AddToClassList("pc-shell");
             box.pickingMode = PickingMode.Position;
             var s = box.style;

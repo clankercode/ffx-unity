@@ -12,6 +12,9 @@ unsafe extern "C" {
 
 #[test]
 fn c_header_calls_the_library() {
+    // smoke.c toggles the process-wide always-on Sensor setting, so this test
+    // holds the lock the sensor tests take when they set it (parallel tests).
+    let _sensor = crate::sensor::always_sensor_test_lock();
     assert_eq!(unsafe { ffxu_c_smoke() }, 0);
 }
 
