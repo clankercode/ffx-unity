@@ -28,9 +28,9 @@ namespace FFXU.Interop
         private static extern uint ffxu_ronso_record(
             IntPtr g,
             out RonsoRecord header,
-            [Out] ushort[] rages,
+            [Out] ushort[]? rages,
             uint ragesCap,
-            [Out] ushort[] enemyRages,
+            [Out] ushort[]? enemyRages,
             uint enemiesCap);
 
         private bool _noRonso;
@@ -41,7 +41,7 @@ namespace FFXU.Interop
         /// indexed by <c>actorIndex - 20</c>, 0 when absent or teaches none). Returns false without a game, before
         /// kernel tables load, or with an older native library. Zero GC allocations when caller reuses the buffers.
         /// </summary>
-        public bool Ronso(out RonsoRecord record, ushort[] rages, ushort[] enemyRages)
+        public bool Ronso(out RonsoRecord record, ushort[]? rages, ushort[]? enemyRages)
         {
             record = default;
             if (_game == IntPtr.Zero || _noRonso) return false;
@@ -49,7 +49,7 @@ namespace FFXU.Interop
             {
                 uint rCap = rages != null ? (uint)rages.Length : 0u;
                 uint eCap = enemyRages != null ? (uint)enemyRages.Length : 0u;
-                return ffxu_ronso_record(_game, out record, rages!, rCap, enemyRages!, eCap) != 0 && record.Valid != 0;
+                return ffxu_ronso_record(_game, out record, rages, rCap, enemyRages, eCap) != 0 && record.Valid != 0;
             }
             catch (EntryPointNotFoundException)
             {

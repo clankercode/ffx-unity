@@ -1157,6 +1157,10 @@ end)", Toml("lt", 9));
             Assert.That(w20.Items[0].Kind, Is.EqualTo(ModItemKind.Image));
             Assert.That(w20.Items[0].ImagePath, Does.EndWith("icon.png"));
 
+            // room_enter firing mid-battle (e.g. a --battle= jump finishing map load) must keep active icons.
+            host.Fire(ModEvent.RoomEnter, 30, 0, "Arena");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(3), "mid-battle room_enter preserves active icons");
+
             // Kimahri learns Fire Breath (0x3069) via Lancet: BOTH Dual Horns lose their icons; Ragora keeps hers.
             _state.KimahriRages.Add(0x3069);
             host.Fire(ModEvent.RageLearnt, 0x3069);

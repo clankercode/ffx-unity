@@ -258,7 +258,11 @@ namespace FFXU.Modding
         private readonly RonsoTracker _ronso = new RonsoTracker();
         private static readonly Action<int> LogRageLearnt = cmd => Debug.Log($"ffx mods: rage_learnt 0x{cmd:x4}");
 
-        private void RonsoEvents(bool battleStarted) => _ronso.Update(_state, battleStarted, _host, LogRageLearnt);
+        private void RonsoEvents(bool battleStarted)
+        {
+            if (!_ronsoValid) { _ronso.Reset(); return; }
+            _ronso.Update(_state, battleStarted, _host, LogRageLearnt);
+        }
 
         private void TurnOn()
         {
