@@ -167,10 +167,14 @@ state. It is the same key the self-test's stall check uses (lane B213).
   (`UserSettings.UiScale`, 1 = 100%) is unchanged: an old settings file reads
   100% and gets the smaller size, with no migration.
 - **One function gives the panel scale**: `InterfaceScale.Panel(setting)` =
-  0.8 × setting, at most `InterfaceScale.MaxPanelScale` (1.3, the old 130%:
-  the largest size the shop, Esc menu and stop screen were checked at). Larger
-  settings are kept and shown as "400% (fits at 162%)", so menus never run off
-  the screen. `Ui.SetScale(setting)`, `Ui.Awake`, `SkipFmvButton` and
+  0.8 × setting, at most `InterfaceScale.FitPanel()`: the largest panel scale
+  at which the window's layout area still holds the area every view was
+  checked in (1280×720 at 1.3, where the battle party panel and CTB list
+  nearly meet). The panel scales with the screen (Expand), so every landscape
+  window (1280×720, 1920×1080, 3440×1440, 3840×2160, 4:3) has that same room
+  and stops at 162%; a portrait window fits less. Larger settings are kept and
+  shown as "400% (fits at 162%)". `Ui` re-applies the scale each frame, so a
+  resized window gets what fits. `Ui.SetScale(setting)`, `Ui.Awake`, `SkipFmvButton` and
   `SkipTutorialButton` read it; the bug report writes both the setting and the
   panel scale. Self-test flags that take a UI scale (`--gear-ui-scale`,
   `--blitz-ui-scale`, `--tutorial-ui-scale`, `--portrait-ui-scale`) take the
