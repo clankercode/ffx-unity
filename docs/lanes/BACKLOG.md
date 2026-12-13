@@ -751,6 +751,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-13 16:3x (build 150)
+
+Read-only copies in `.scratch/owner-2026-12-13c/`.
+- **Crash during Anima's overdrive** (mcyt06, Seymour; urgent): unported `MSVCR110.dll!_CIcos` stub 0x030003fc from
+  `op_rot_point` <- `opus_camera_limit` <- `magic_0154.dll`. → **lane B265 `anima-crash`** (Opus high; brief
+  `docs/lanes/briefs/B265-anima-crash.md`).
+- **Stop screen unreadable at 16:9** (headline is the whole chain, buttons under the hints and off the panel).
+  → **lane B266 `stop-screen`** (Opus medium; brief `docs/lanes/briefs/B266-stop-screen.md`).
+
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
 Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
@@ -775,6 +784,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
   B260 ready bbc292c6a (report 5de288f7f): only cards whose gear crosses the safe edge turn inward (≤72°), middle
   members unchanged; 39/39, sweep 3/3 → Opus-high review `review-picker-framing`.
+  **B260 landed 95ee80cb9** (owner check 242; agy Neon lane, Opus-high review: land with follow-ups, 1 fix 416defb0f:
+  no outward turn, leftovers go to the card shift; B258 merged, both sides). Off-axis shift, stage aspect 1.24, gear
+  hull and idle sampling all needed; inward turn 72°/66°/60° at 4:3/16:9/21:9; first open 2.62 → 2.65 ms, open
+  0.881 → 0.888 ms, GPU +0.15 ms (wider cells). Follow-ups: (a) rule for gear that can't fit at 72° (clip or
+  shrink); (b) time the framing work done while the picker is shut; (c) tests for the turn search and the screen
+  budgets; (d) GPU +0.15 ms (widen edge cells only); (e) live resize with the picker open not run.
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
@@ -806,6 +821,8 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `docs/upstream/ffx-rust-hook-table-bypass.md` (owner).
   (b), (c) with B246 (d, f) and B252 (b, c) → **lane B257 `small-followups`** (agy Neon, 2026-12-13 11:54; brief
   `docs/lanes/briefs/B257-small-followups.md`).
+  (a) with B254 (b) → **lane B264 `shadow-entrance`** (agy Neon, 2026-12-13 16:1x; brief
+  `docs/lanes/briefs/B264-shadow-entrance.md`).
   **B257 landed 11f34dc6e** (agy Neon lane, Opus medium review: land with follow-ups, 2 fixes f364bb53d). No
   `env::args()` left in native (pure `OsStr` parsers, tests); the camera bar's bound resets on HUD dispose and is
   republished on uncover; the picker reads model bases on a worker with a per-model cache (14 reads / 2.0 ms on the
@@ -819,8 +836,15 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   7 unsupported USS values in 5 files fixed (screens compared before/after: same); `UssStyleSheetTests` fails on any
   import warning; grid docks floor at 160 px; `SyncDockLayout` simplified; the explore self-test no longer walks to a
   parked party slot (devsave 109 PASS). Follow-up: the rename rows (`.char-rename-row-left`) were not seen live.
+  Rename rows + B250 (e) glyph scan → **lane B263 `ui-leftovers`** (agy Neon, 2026-12-13 16:1x).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
+  **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
+  ead516a13/8f5c0b273). An F7 that keeps the variant no longer leaves every stage syncing each frame (stamp on the
+  early return); the garment no-change cache key includes the drape. Load GC flat vs 151; picker first open
+  29.9-38.6 vs 32.5-39.4 ms; 331/331, look-switch 36/0 bad, sweep 3/3. Follow-ups: (a) whole-load upload sum
+  ~3 ms higher (noise?); (b) synthetic red test for the drape key; (c) `PlayerLayoutCensus…` sometimes
+  Inconclusive.
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
@@ -846,6 +870,19 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (e) the lightning dodge is not run live;
   - (f) the place-name pill showed Japanese (雷平原・南部) in the review's English run: check the language source.
   (a), (b) → **lane B261 `effect-hold`** (agy Neon, 2026-12-13 15:0x; brief `docs/lanes/briefs/B261-effect-hold.md`).
+  **B261 landed 9848f6c60** (agy Neon lane, Opus-high review: land with follow-ups, no code fixes). `GrowthHold`
+  is stamped once per capture and every drawing path (Build, AtOne, falls, fire screen, pyrefly cards, 2D overlay)
+  reads `VisibleVertices`; held slots never blend. The UV limit now applies only to textured draws: 20.2 M textured
+  vertices all under 4, so 64 stays; untextured UVs are never read. Tests: 237/233/0/4, 2/2 mutations caught;
+  kami00 `--fx-verify` 0/360, Garuda ×1/×2 PASS, sweep 3/3. Follow-ups:
+  - (a) measurement readers (FireDetector, WeaponFireTracker, ScreenFadeView, FallingWaterPlace, FieldPyreflies,
+    FireRuntime) still read whole `Vertices`; move them to `VisibleVertices`;
+  - (b) REPORT says 21 scenes, `uv_census.json` holds 15 rooms / 3,850 captures (saved in `.scratch/landed/`);
+  - (c) re-bench fx.build-all on kami00 with `--exclusive`, per-probe rows saved (0.557 → 0.541 ms unsaved);
+  - (d) a stuck x-boss wrapper held `~/.ffxu-mp-hold.lock` (lead stopped it); xleft.sh could take it with a timeout;
+  - (e) RoomAnimTest should say "taken by falling-water" when Remastered falls own the always-1x draws.
+  (a), (c), (e) → **lane B267 `effect-readers`** (agy Neon, 2026-12-13 16:5x; brief
+  `docs/lanes/briefs/B267-effect-readers.md`).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).

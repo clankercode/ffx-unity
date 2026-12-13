@@ -269,7 +269,7 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < drawCount; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                if (d.Pass > EffectDrawView.PassDtt || d.VisibleVertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
                 if (_mayMatchTexture != null && !_mayMatchTexture(d.Texture)) continue;
                 string? id = idOf(i);
                 int progIdx = _programOf(id);
@@ -865,7 +865,7 @@ namespace FFXU.Runtime.Looks.Fire
             bool triBDegen = i3 == i4 || i4 == i5 || i3 == i5;
             if (triADegen && triBDegen) return false;
 
-            int maxLocal = d.Vertices;
+            int maxLocal = d.VisibleVertices;
             if ((uint)i0 >= (uint)maxLocal || (uint)i1 >= (uint)maxLocal || (uint)i2 >= (uint)maxLocal
                 || (uint)i3 >= (uint)maxLocal || (uint)i4 >= (uint)maxLocal || (uint)i5 >= (uint)maxLocal)
                 return false;

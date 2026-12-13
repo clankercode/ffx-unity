@@ -184,6 +184,11 @@ namespace FFXU.Runtime.Setup
             if (now >= _nextList) { _nextList = now + ListEvery; Refresh(now, library); }
             if (show && !_chosen && library != null && !NoShowcase) Choose(library, memory, now);
             if (_instancing is { IsCompleted: true } done) { _instancing = null; Stage(done.IsCompletedSuccessfully ? done.Result : null, now); }
+            if (_model != null)
+            {
+                StageDetailSync.Sync(_model, out bool detailSwapped);
+                if (detailSwapped) { CollectDraws(_model); _nextFrame = 0; }
+            }
             if (_model != null && now >= _nextFrame && now - _stagedAt >= 0.15) Render(now);
         }
 
@@ -283,6 +288,15 @@ namespace FFXU.Runtime.Setup
                 SpareDelta = _spareBefore > 0 ? SpareBytes - _spareBefore : 0;
                 Debug.Log($"ffx showcase spare: {(_spareStaged ? _spareName : "failed")} staged in {SpareMs:F1} ms, "
                     + $"{_spareDraws.Count} draw(s), memory {SpareBytes / 1048576.0:F1} MB (delta {SpareDelta / 1048576.0:F1} MB)");
+            }
+            if (_spare != null)
+            {
+                StageDetailSync.Sync(_spare, out bool spareSwapped);
+                if (spareSwapped)
+                {
+                    CollectDraws(_spare, _spareDraws);
+                    _spareDrawn = false;
+                }
             }
             // The first draw (a texture and a shader compile) waits for the screen: doing it during play was a
             // 30 ms frame. The screen adopts a staged spare and draws it on the frame it appears.
@@ -492,9 +506,11 @@ namespace FFXU.Runtime.Setup
         }
 
         /// <summary>Each part's sub-meshes with the materials its renderer has now, into <see cref="_draws"/>.</summary>
-        private void CollectDraws(ClassicLibrary.Instance model)
+        private void CollectDraws(ClassicLibrary.Instance model) => CollectDraws(model, _draws);
+
+        private void CollectDraws(ClassicLibrary.Instance model, List<(Renderer Renderer, Material Material, int Submesh, int Pass)> into)
         {
-            _draws.Clear();
+            into.Clear();
             foreach (var part in model.Parts)
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
@@ -505,7 +521,7 @@ namespace FFXU.Runtime.Setup
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
-                    _draws.Add((part.Renderer, material, i, pass < 0 ? 0 : pass));
+                    into.Add((part.Renderer, material, i, pass < 0 ? 0 : pass));
                 }
             }
             _materials.Clear();
@@ -527,6 +543,17 @@ namespace FFXU.Runtime.Setup
             if (!ReferenceEquals(_model, model)) { _model = model; CollectDraws(model); }
             else RefreshDraws();
             return _draws;
+        }
+
+        /// <summary>Tests (lane B258): opens the view with a pre-instantiated showcase model so Tick exercises detail sync.</summary>
+        internal void StageForTest(ClassicLibrary.Instance model, double now = 100.0)
+        {
+            _waiting = true;
+            _alpha = 1f;
+            _chosen = true;
+            _nextList = double.MaxValue;
+            EnsureStage();
+            Stage(model, now);
         }
 
         /// <summary>The world's camera never draws the showcase's layer (before its model first shows, and after).</summary>
@@ -654,20 +681,20 @@ namespace FFXU.Runtime.Setup
             // again on the frames the room appears.
             if (_model != null && _pivot != null)
             {
-                if (_spare != null && _spare != _model) { _spare.DisposeCloth(); if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject); }
+                if (_spare != null && _spare != _model) { _spare.DisposeCloth(); if (_sparePivot != null) DestroyObject(_sparePivot.gameObject); }
                 _spare = _model; _sparePivot = _pivot; _spareName = _modelName; _spareLabel = _modelLabel;
                 _spareView = _view; _spareProjection = _projection; _spareEye = _eye; _spareNear = _near; _spareFar = _far; _spareStagedAt = _stagedAt;
                 _spareDraws.Clear(); _spareDraws.AddRange(_draws);
                 _spareStaged = true; _spareDrawn = _draws.Count > 0;
             }
-            else if (_pivot != null) UnityEngine.Object.Destroy(_pivot.gameObject);
+            else if (_pivot != null) DestroyObject(_pivot.gameObject);
             _model = null; _pivot = null; _instancing = null; _chosen = false;
             _modelName = _modelLabel = ""; ShowcaseShown = "";
             ModelOnFirstFrame = false;
             _draws.Clear();
             Ui.Show(_name, false);
             _art.style.backgroundImage = StyleKeyword.None;
-            if (_target != null) { _target.Release(); UnityEngine.Object.Destroy(_target); _target = null; }
+            if (_target != null) { _target.Release(); DestroyObject(_target); _target = null; }
         }
 
         private void DropSpare()
@@ -675,15 +702,22 @@ namespace FFXU.Runtime.Setup
             _spareCancel.Cancel();
             _spareCancel.Dispose();
             _spareCancel = new CancellationTokenSource();
-            _spareTask?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); UnityEngine.Object.Destroy(late.Root); } },
+            _spareTask?.ContinueWith(t => { if (t.IsCompletedSuccessfully && t.Result is { } late) { late.DisposeCloth(); DestroyObject(late.Root); } },
                 TaskScheduler.FromCurrentSynchronizationContext());
             if (_spare != null) _spare.DisposeCloth();
-            if (_sparePivot != null) UnityEngine.Object.Destroy(_sparePivot.gameObject);
-            else if (_spare != null) UnityEngine.Object.Destroy(_spare.Root);
+            if (_sparePivot != null) DestroyObject(_sparePivot.gameObject);
+            else if (_spare != null) DestroyObject(_spare.Root);
             _spare = null; _sparePivot = null; _spareTask = null;
             _spareName = _spareLabel = "";
             _spareStaged = _spareDrawn = false;
             _spareDraws.Clear();
+        }
+
+        private static void DestroyObject(UnityEngine.Object? obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
         }
 
         internal void Dispose()
@@ -691,7 +725,7 @@ namespace FFXU.Runtime.Setup
             Release();
             DropSpare();
             _commands?.Release(); _commands = null;
-            if (_stage != null) UnityEngine.Object.Destroy(_stage);
+            if (_stage != null) DestroyObject(_stage);
         }
     }
 }
