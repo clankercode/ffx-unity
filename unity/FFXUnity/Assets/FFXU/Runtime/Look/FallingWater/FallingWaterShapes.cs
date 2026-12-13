@@ -413,8 +413,36 @@ namespace FFXU.Runtime.Looks.FallingWater
                 dx.Add(x - Mathf.Round(x)); dy.Add(y - Mathf.Round(y));
             }
             if (dx.Count == 0) return null;
-            dx.Sort(); dy.Sort();
+            SortFloats(dx); SortFloats(dy);
             return new Vector2(dx[dx.Count / 2], dy[dy.Count / 2]);
+        }
+
+        // In-place O(n log n) heapsort: Unity Mono's List<float>.Sort() allocates 144 B/call via Comparison<T>.
+        private static void SortFloats(List<float> a)
+        {
+            int n = a.Count;
+            if (n <= 1) return;
+            for (int start = (n >> 1) - 1; start >= 0; start--) SiftDown(a, start, n);
+            for (int end = n - 1; end > 0; end--)
+            {
+                float tmp = a[0]; a[0] = a[end]; a[end] = tmp;
+                SiftDown(a, 0, end);
+            }
+        }
+
+        private static void SiftDown(List<float> a, int root, int end)
+        {
+            while (true)
+            {
+                int child = (root << 1) + 1;
+                if (child >= end) return;
+                int swap = root;
+                if (a[swap] < a[child]) swap = child;
+                if (child + 1 < end && a[swap] < a[child + 1]) swap = child + 1;
+                if (swap == root) return;
+                float tmp = a[root]; a[root] = a[swap]; a[swap] = tmp;
+                root = swap;
+            }
         }
 
         /// <summary>
