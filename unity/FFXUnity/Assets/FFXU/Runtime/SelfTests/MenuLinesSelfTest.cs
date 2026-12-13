@@ -6,6 +6,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
@@ -264,6 +265,8 @@ namespace FFXU.Runtime.SelfTests
                     MenuNavDirection.Left,
                     MenuNavDirection.Up,
                     MenuNavDirection.Up,
+                    MenuNavDirection.Right,
+                    MenuNavDirection.Left,
                 };
                 int movesVerified = 0;
                 for (int sIdx = 0; sIdx < sequence.Length; sIdx++)
@@ -304,6 +307,34 @@ namespace FFXU.Runtime.SelfTests
                 {
                     Finish(false, $"arrow walk only verified {movesVerified} real moves (expected >= 2)");
                     yield break;
+                }
+
+                // Sample 1.0 s of steady-state Overdrive Set Mode frame cost (with SyncLayoutNav active).
+                {
+                    long pageTicks = 0;
+                    OverdrivePage.RenderCost = t => pageTicks += t;
+                    OverdrivePage.PumpCost = t => pageTicks += t;
+                    var samples = new List<double>(128);
+                    double ticksToMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    bool gcKnown = AllocCounter.Available;
+                    long gcStart = gcKnown ? AllocCounter.TotalBytes() : 0;
+                    double endCost = Time.realtimeSinceStartupAsDouble + 1.0;
+                    yield return null;
+                    while (Time.realtimeSinceStartupAsDouble < endCost && !_done)
+                    {
+                        pageTicks = 0;
+                        yield return null;
+                        samples.Add(pageTicks * ticksToMs);
+                    }
+                    OverdrivePage.RenderCost = null;
+                    OverdrivePage.PumpCost = null;
+                    long gcDelta = gcKnown ? Math.Max(0, AllocCounter.TotalBytes() - gcStart) : -1;
+                    samples.Sort();
+                    double mean = 0;
+                    for (int i = 0; i < samples.Count; i++) mean += samples[i];
+                    if (samples.Count > 0) mean /= samples.Count;
+                    double p95 = samples.Count > 0 ? samples[Math.Min(samples.Count - 1, (int)(samples.Count * 0.95))] : 0;
+                    Debug.Log($"ffx selftest menu-lines: overdrive-modes cost frames={samples.Count} page_mean={mean:F4}ms page_p95={p95:F4}ms gc_bytes={gcDelta}");
                 }
 
                 // Close Overdrive back to main menu.
