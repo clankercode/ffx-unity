@@ -47,11 +47,22 @@ namespace FFXU.Runtime.Looks.FallingWater
             {
                 var wp = warp.Split(',');
                 int entrance = 0;
-                if (!int.TryParse(wp[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int map)
-                    || wp.Length > 1 && !int.TryParse(wp[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out entrance))
+                if (wp.Length > 1 && !int.TryParse(wp[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out entrance))
                 { Error = "--falling-water-warp takes MAP[,ENTRANCE]"; yield break; }
                 var game = host.Game;
                 if (game == null) { Error = "the game is not running"; yield break; }
+                // a map number, or (lane B296 census) a room code looked up in the room graph, e.g. bsil05
+                if (!int.TryParse(wp[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int map))
+                {
+                    var task = FFXU.Runtime.DebugTools.RoomGraphData.LoadAsync(game, host.GameDirectory ?? Paths.Game, Paths.Data, "us");
+                    while (!task.IsCompleted && !late()) yield return null;
+                    if (!task.IsCompleted || task.IsFaulted) { Error = $"--falling-water-warp: no room graph for '{wp[0]}'"; yield break; }
+                    map = -1;
+                    foreach (var r in task.Result.Model.Rooms)
+                        if (string.Equals(r.Code, wp[0], StringComparison.OrdinalIgnoreCase)) { map = r.Map; break; }
+                    if (map < 0) { Error = $"--falling-water-warp: no field room is named '{wp[0]}'"; yield break; }
+                    Debug.Log($"ffx falling water: warp {wp[0]} is map {map}");
+                }
                 // the game may refuse for a while (a scene starting): ask again for up to a minute
                 double askUntil = Time.realtimeSinceStartupAsDouble + 60;
                 string? check = game.MapJumpRefusal(map, entrance);

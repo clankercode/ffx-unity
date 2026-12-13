@@ -62,6 +62,14 @@ namespace FFXU.Runtime.Effects
         /// <summary>Draws held back in the last capture gone through (for the census and the checks).</summary>
         internal int Held { get; private set; }
 
+        /// <summary>
+        /// Lane B296: the indices (in <see cref="Apply"/>'s frame) of the draws the quad-by-quad exception drew whole in the
+        /// last capture gone through, for the falling-water probe's census of which rooms the exception changes.
+        /// </summary>
+        internal List<int> PairedDraws { get; } = new(16);
+        /// <summary>Lane B296: whether the last <see cref="Visible"/> call was drawn whole by the quad-by-quad exception.</summary>
+        internal bool LastPaired { get; private set; }
+
         /// <summary>Starts a capture (update <paramref name="update"/>): its draws are then given in order to <see cref="Visible"/>.</summary>
         internal void Begin(uint update)
         {
@@ -75,7 +83,7 @@ namespace FFXU.Runtime.Effects
             }
             _compare = _hasOlder && update > _olderUpdate && update - _olderUpdate <= MostApart;
             _update = update;
-            _now.Clear(); _nth.Clear(); Held = 0;
+            _now.Clear(); _nth.Clear(); Held = 0; PairedDraws.Clear();
         }
 
         /// <summary>
@@ -87,6 +95,7 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0, Color[]? colours = null)
         {
+            LastPaired = false;
             _nth.TryGetValue(key, out int n); _nth[key] = n + 1;
             string tex = texture ?? "";
             var id = (key, n);
@@ -103,7 +112,7 @@ namespace FFXU.Runtime.Effects
                 visible = vertices;
             // B296: a flipbook sprite batch cross-fading quad by quad (every new quad on its neighbour) is drawn whole
             if (visible < vertices && !LastOnly && PairedQuads(positions, colours, first, had, vertices))
-                visible = vertices;
+            { visible = vertices; LastPaired = true; }
             if (visible < vertices) Held++;
             // only a count drawn whole counts: a held growth that shrinks and grows again is held again
             (int high, uint at) = recentWhole ? (was.High, was.HighAt) : (0, 0u);
@@ -214,6 +223,7 @@ namespace FFXU.Runtime.Effects
                 int whole = d.Vertices;
                 int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First, frame.Colours);
                 d.HeldVertices = whole - visible;
+                if (LastPaired) PairedDraws.Add(i);
                 draws[i] = d;
             }
             End();
@@ -255,6 +265,6 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>Forgets every draw (a room change, the look switched off): the next capture is drawn whole.</summary>
-        internal void Reset() { _older.Clear(); _last.Clear(); _now.Clear(); _hasOlder = _hasLast = false; Held = 0; }
+        internal void Reset() { _older.Clear(); _last.Clear(); _now.Clear(); _hasOlder = _hasLast = false; Held = 0; PairedDraws.Clear(); }
     }
 }
