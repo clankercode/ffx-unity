@@ -64,7 +64,7 @@ namespace FFXU.Runtime.Effects
             // ColourSet (not Unset). Known only for a decoded capture (Clear forgets them); any other frame works
             // them out when asked (VertexFlags).
             internal const byte PointValid = 1, ColourSet = 2;
-            // (empty for small AtOne pool frames that are never decoded; pre-sized for the main capture frame)
+            // (pre-sized for frames that decode; empty for the always-1x states, which are only copied into)
             private byte[] _flags;
             private bool _flagsKnown;
             // decoded vertices whose point is out of range: Sanitise's work (0: nothing to do)
@@ -72,10 +72,15 @@ namespace FFXU.Runtime.Effects
             // the decode's scratch for a draw's 16-bit indices
             private ushort[] _wireIndices;
 
-            public Frame() : this(InitialVertices, InitialIndices) { }
+            public Frame() : this(InitialVertices, InitialIndices, decodes: true) { }
 
-            /// <summary>Lane B43: a frame sized for <paramref name="vertices"/> and <paramref name="indices"/> (it grows as needed).</summary>
-            internal Frame(int vertices, int indices)
+            /// <summary>
+            /// Lane B43: a frame sized for <paramref name="vertices"/> and <paramref name="indices"/> (it grows as needed).
+            /// Lane B312: <paramref name="decodes"/> pre-sizes the decode's scratch (vertex flags, wire indices, names) so
+            /// a large capture decodes without allocating; frames that are only copied into (the always-1x states, up to
+            /// 160 of them) leave it empty.
+            /// </summary>
+            internal Frame(int vertices, int indices, bool decodes = false)
             {
                 bool main = vertices >= 8192;
                 Positions = new Vector3[Math.Max(vertices, 16)];
@@ -83,10 +88,13 @@ namespace FFXU.Runtime.Effects
                 Uvs = new Vector2[Positions.Length];
                 Indices = new int[Math.Max(indices, 16)];
                 Blends = new byte[main ? 2048 : 64];
-                _flags = main ? new byte[Positions.Length] : Array.Empty<byte>();
-                _wireIndices = main ? new ushort[Math.Max(indices, 16)] : Array.Empty<ushort>();
-                _names = new Dictionary<uint, List<string>>(main ? 128 : 0);
+                _flags = decodes ? new byte[Positions.Length] : Array.Empty<byte>();
+                _wireIndices = decodes ? new ushort[Math.Max(indices, 16)] : Array.Empty<ushort>();
+                _names = new Dictionary<uint, List<string>>(decodes ? 128 : 0);
             }
+
+            /// <summary>For the tests: bytes held by the decode's scratch (vertex flags and wire indices).</summary>
+            internal int DecodeScratchBytesForTest => _flags.Length + 2 * _wireIndices.Length;
 
             private string Name(ReadOnlySpan<byte> bytes)
             {
