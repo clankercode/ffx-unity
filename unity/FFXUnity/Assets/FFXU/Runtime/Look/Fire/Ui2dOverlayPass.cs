@@ -84,12 +84,12 @@ namespace FFXU.Runtime.Looks.Fire
                 var d = frame.Draws[i];
                 int stride = d.LineList ? 2 : 3;
                 var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
-                if (d.Pass != ScreenFadeView.PassUi2d || d.Vertices == 0 || d.IndexCount < stride) continue;
+                if (d.Pass != ScreenFadeView.PassUi2d || d.VisibleVertices == 0 || d.IndexCount < stride) continue;
                 var state = EffectDrawView.LookOf(d, frame.Blends);
                 if (state.Mask == 0) continue;
 
                 int first = used;
-                used = EffectDrawView.AppendPrimitives(frame, d, _indices, used);
+                used = EffectDrawView.AppendPrimitives(frame, d, _indices, used, state.Textured);
                 if (used == first) continue;
 
                 string textureKey = state.Textured ? d.Texture : "";

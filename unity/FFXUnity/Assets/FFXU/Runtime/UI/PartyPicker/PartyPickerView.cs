@@ -153,7 +153,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             _panel.Add(_cards);
             for (int i = 0; i < _slots.Length; i++)
             {
-                var card = new Card(_cards, _stage, i);
+                var card = new Card(_cards, _panel, _stage, i);
                 int slot = i;
                 card.Root.RegisterCallback<PointerEnterEvent>(_ => Hover(slot, true));
                 card.Root.RegisterCallback<PointerLeaveEvent>(_ => Hover(slot, false));
@@ -359,6 +359,15 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _prefetchWeapons.Add(PartyPickerState.ModelName(_state.WeaponModels[i]));
                 _prefetchArmours.Add(PartyPickerState.ModelName(_state.ArmourModels[i]));
             }
+            if (_prefetch.Count > 0)
+            {
+                float width = _cards.contentRect.width;
+                if (width > 1f)
+                {
+                    var (perRow, cardWidth, modelHeight) = ComputeCardMetrics(_prefetch.Count, width, CardsHeight());
+                    SyncScreenBudgets(_prefetch.Count, perRow, cardWidth, modelHeight);
+                }
+            }
             _stage.Prefetch(StateView3D.Instance?.Library, _prefetch, backdrop, _prefetchWeapons, _prefetchArmours);
         }
 
@@ -426,6 +435,18 @@ namespace FFXU.Runtime.UI.PartyPicker
             _laidOutWidth = width;
             _laidOutHeight = height;
             _laidOutCount = count;
+            var (perRow, cardWidth, modelHeight) = ComputeCardMetrics(count, width, height);
+            SyncScreenBudgets(count, perRow, cardWidth, modelHeight);
+            for (int i = 0; i < _slots.Length; i++)
+                if (i < count)
+                {
+                    _slots[i].Size(cardWidth, modelHeight, i % Math.Max(1, perRow) != 0);
+                    _slots[i].Model.MarkDirtyRepaint();
+                }
+        }
+
+        private (int PerRow, float CardWidth, float ModelHeight) ComputeCardMetrics(int count, float width, float height)
+        {
             var (perRow, cardWidth, modelHeight) = PickerLayout.Fit(count, width, height, Card.Inset, _chrome,
                 PartyPickerStage.CellAspect);
             // E33 ensemble presence: on a single-row lineup, let the transparent 3D figures stand tall across the
@@ -437,8 +458,26 @@ namespace FFXU.Runtime.UI.PartyPicker
                 float heroic = Mathf.Floor(Mathf.Min(height - _chrome, Mathf.Max(modelHeight, height * 0.78f - _chrome)));
                 if (heroic > modelHeight) modelHeight = heroic;
             }
-            for (int i = 0; i < _slots.Length; i++)
-                if (i < count) _slots[i].Size(cardWidth, modelHeight, i % Math.Max(1, perRow) != 0);
+            return (perRow, cardWidth, modelHeight);
+        }
+
+        private void SyncScreenBudgets(int count, int perRow, float cardWidth, float modelHeight)
+        {
+            float panelW = _panel.layout.width;
+            if (!(panelW > 1f) || !float.IsFinite(panelW) || !(modelHeight > 1f) || count <= 0 || perRow <= 0) return;
+            float halfH = 0.5f * modelHeight;
+            float maxShiftP = (PickerModelElement.MaxCleanShiftShare * cardWidth) / halfH;
+            for (int i = 0; i < count && i < PartyPickerStage.MaxCells; i++)
+            {
+                int row = i / perRow;
+                int col = i % perRow;
+                int rowItems = Math.Min(perRow, count - row * perRow);
+                float rowW = rowItems * cardWidth + Math.Max(0, rowItems - 1) * PickerLayout.Gap;
+                float cardCenterX = 0.5f * (panelW - rowW) + col * (cardWidth + PickerLayout.Gap) + 0.5f * cardWidth;
+                float safePMin = ((PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
+                float safePMax = ((panelW - PickerModelElement.ScreenEdgePad - cardCenterX) / PickerModelElement.CursorScale) / halfH;
+                _stage.SetCellScreenBudget(i, safePMin, safePMax, maxShiftP);
+            }
         }
 
         private float CardsHeight()
@@ -612,14 +651,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             private int _shownLevel = -1;
             private uint _shownHp = uint.MaxValue, _shownMaxHp = uint.MaxValue, _shownMp = uint.MaxValue, _shownMaxMp = uint.MaxValue;
 
-            internal Card(VisualElement parent, PartyPickerStage stage, int slot)
+            internal Card(VisualElement parent, VisualElement safePanel, PartyPickerStage stage, int slot)
             {
                 _slot = slot;
                 Root = new VisualElement { name = "picker-card-" + slot, pickingMode = PickingMode.Position };
                 Root.AddToClassList("picker-card");
                 parent.Add(Root);
 
-                Model = new PickerModelElement(stage, slot, allowHorizontalOverflow: true);
+                Model = new PickerModelElement(stage, slot, allowHorizontalOverflow: true, safePanel: safePanel, cardsRow: parent, cardRoot: Root);
                 Model.AddToClassList("picker-model");
                 Root.Add(Model);
 
@@ -760,25 +799,39 @@ namespace FFXU.Runtime.UI.PartyPicker
     /// </summary>
     internal sealed class PickerModelElement : VisualElement
     {
+        /// <summary>Matches <c>.picker-card-cursor</c> CSS <c>scale: 1.035 1.035</c> so clamped gear stays inside both focused and unfocused.</summary>
+        internal const float CursorScale = 1.035f;
+        /// <summary>Panel-pixel inset from the safe screen edges so weapon tips and rim outlines stay cleanly on screen.</summary>
+        internal const float ScreenEdgePad = 6f;
+        /// <summary>Maximum horizontal shift (as a share of card width) targeted before yaw turn kicks in.</summary>
+        internal const float MaxCleanShiftShare = 0.28f;
+
         private readonly PartyPickerStage _stage;
         private readonly bool _allowHorizontalOverflow;
+        private readonly VisualElement? _safePanel, _cardsRow, _cardRoot;
         private int _cell;
+        private int _framingVersion = -1;
         private bool _ready;
         private RenderTexture? _bound;
 
-        internal PickerModelElement(PartyPickerStage stage, int cell, bool allowHorizontalOverflow = false)
+        internal PickerModelElement(PartyPickerStage stage, int cell, bool allowHorizontalOverflow = false,
+            VisualElement? safePanel = null, VisualElement? cardsRow = null, VisualElement? cardRoot = null)
         {
             _stage = stage;
             _cell = cell;
             _allowHorizontalOverflow = allowHorizontalOverflow;
+            _safePanel = safePanel;
+            _cardsRow = cardsRow;
+            _cardRoot = cardRoot;
             pickingMode = PickingMode.Ignore;
             generateVisualContent += Generate;
             RegisterCallback<GeometryChangedEvent>(_ => MarkDirtyRepaint());
+            if (_cardRoot != null) _cardRoot.RegisterCallback<GeometryChangedEvent>(_ => MarkDirtyRepaint());
         }
 
         internal void Sync(int cell)
         {
-            if (cell != _cell) { _cell = cell; MarkDirtyRepaint(); }
+            if (cell != _cell) { _cell = cell; _framingVersion = -1; MarkDirtyRepaint(); }
             Refresh();
         }
 
@@ -786,9 +839,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             bool ready = _stage.Ready(_cell);
             var tex = _stage.Atlas;
-            if (ready == _ready && ReferenceEquals(tex, _bound)) return;
+            int fv = _stage.CellFramingVersion(_cell);
+            if (ready == _ready && ReferenceEquals(tex, _bound) && fv == _framingVersion) return;
             _ready = ready;
             _bound = tex;
+            _framingVersion = fv;
             MarkDirtyRepaint();
         }
 
@@ -800,12 +855,29 @@ namespace FFXU.Runtime.UI.PartyPicker
             var uv = _stage.Uv(_cell);
             if (_allowHorizontalOverflow)
             {
-                float w = r.height * PartyPickerStage.CellAspect;
-                r = new Rect(r.x + (r.width - w) * 0.5f, r.yMax - r.height, w, r.height);
+                _stage.CellExtent(_cell, out float pMin, out float pMax, out float camShift, out _);
+                float safeLeft = float.NegativeInfinity, safeRight = float.PositiveInfinity;
+                if (_safePanel != null && _cardsRow != null && _cardRoot != null)
+                {
+                    float panelW = _safePanel.layout.width;
+                    float cardW = _cardRoot.layout.width;
+                    if (panelW > 1f && cardW > 1f && float.IsFinite(panelW))
+                    {
+                        float cardCenterX = _cardsRow.layout.x + _cardRoot.layout.x + 0.5f * cardW;
+                        float localCenterX = r.x + 0.5f * r.width;
+                        safeLeft = localCenterX + (ScreenEdgePad - cardCenterX) / CursorScale;
+                        safeRight = localCenterX + (panelW - ScreenEdgePad - cardCenterX) / CursorScale;
+                    }
+                }
+                r = PickerFraming.PlaceOverflowQuad(r, PartyPickerStage.StageAspect, pMin, pMax, camShift, safeLeft, safeRight);
             }
             else
             {
                 r = PickerFit.Inside(r, PartyPickerStage.CellAspect);
+                float frac = PartyPickerStage.CellAspect / PartyPickerStage.StageAspect;
+                float bodyU = Mathf.Clamp(_stage.CellBodyU(_cell), 0.5f * frac, 1f - 0.5f * frac);
+                float uMin = uv.xMin + (bodyU - 0.5f * frac) * uv.width;
+                uv = new Rect(uMin, uv.yMin, frac * uv.width, uv.height);
             }
             var mesh = context.Allocate(4, 6, _bound);
             var tint = new Color32(255, 255, 255, 255);
