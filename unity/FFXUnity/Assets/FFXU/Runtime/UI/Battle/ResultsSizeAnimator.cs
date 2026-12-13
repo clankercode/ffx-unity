@@ -160,5 +160,18 @@ namespace FFXU.Runtime.UI.Battle
             if (float.IsNaN(dt) || float.IsInfinity(dt) || dt <= 0f) return 0f;
             return dt > MaxStepDt ? MaxStepDt : dt;
         }
+
+        /// <summary>
+        /// Opacity gate for a growing/shrinking row's inner body: stays 0 while the clip slot is too narrow to hold
+        /// the text cleanly (preventing clipped glyphs), eases along the shared Hermite curve across
+        /// [<paramref name="fadeStart"/>, <paramref name="fadeEnd"/>], and stays 1 at or above <paramref name="fadeEnd"/>
+        /// (so dense &lt;-&gt; normal height changes never dip opacity).
+        /// </summary>
+        internal static float RowContentOpacity(float height, float fadeStart, float fadeEnd)
+        {
+            if (height <= fadeStart) return 0f;
+            if (height >= fadeEnd || fadeEnd <= fadeStart) return 1f;
+            return EvalCurve((height - fadeStart) / (fadeEnd - fadeStart));
+        }
     }
 }
