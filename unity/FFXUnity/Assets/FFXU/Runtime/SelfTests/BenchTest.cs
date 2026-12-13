@@ -73,6 +73,13 @@ namespace FFXU.Runtime
         private double _nextTap;
         private uint _tapAt;
         private string _menuSeen = "";
+        // lane B271: --bench-aeon=NAME picks that aeon in the Summon list (default the first); --bench-clip=DIR records a
+        // 60 fps clip (FrameClip) from the aeon's arrival, or from the first drawn model --bench-clip-model=M (Anima: m125)
+        private static readonly string? BenchAeon = GameSettings.Arg("bench-aeon");
+        private static readonly string? ClipDir = GameSettings.Arg("bench-clip");
+        private static readonly string? ClipModel = GameSettings.Arg("bench-clip-model");
+        private UI.Battle.Overdrive.FrameClip? _clip;
+        private bool _clipStarted, _aeonChosen;
 
         private sealed class LoopTiming
         {
@@ -303,7 +310,8 @@ namespace FFXU.Runtime
             if (_stall.Check(now, _scene, state.Update, 30, "the benchmark scene to keep updating"))
             { Fail(_stall.Message); return; }
             bool battle = _scene is "battle" or "summon";
-            if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
+            if (battle && AutoBattle && state.World.Battle && (_scene != "summon" || _window >= 0)) Fight(host, state, now);
+            if (ClipDir != null && !_clipStarted && state.World.Battle && ClipWanted(state)) StartClip(state);
             int wantMap = ResolveWantMap(_scene, _explicitDevsave, _benchMap);
             if (_warpMap >= 0 && !_warpRequested && !state.World.Battle && state.World.PlayerControl && !state.World.MapChange
                 && !game.IsPaused && !world.LoadHolding && world.MapLevel == state.World.Level)
@@ -447,7 +455,8 @@ namespace FFXU.Runtime
             if (m.BattleTarget.Open) press = Confirm;
             else if (m.BattleWindow != 0 && m.BattleIds.Length >= 2 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
             {
-                int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, "Summon")) : 0;
+                int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, "Summon"))
+                    : BenchAeon is { Length: > 0 } aeon ? Math.Max(0, Row(m, aeon)) : 0;
                 press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
             }
             if (press == 0) return false;
@@ -458,7 +467,48 @@ namespace FFXU.Runtime
             if (press == Confirm && !settled) return false;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
+            // the aeon list's confirm: its intro starts now (the clip's start without --bench-clip-model)
+            if (press == Confirm && m.BattleDepth > 0) _aeonChosen = true;
             return false;
+        }
+
+        /// <summary>Lane B271: the clip starts once the aeon is chosen (its intro), or with <c>--bench-clip-model=M</c> once that model is drawn.</summary>
+        private bool ClipWanted(Snapshot s)
+        {
+            if (_aeonChosen && ClipModel is not { Length: > 0 }) return true;
+            foreach (var a in s.Actors)
+            {
+                if (!GameStateView.Drawn(a)) continue;
+                if (ClipModel is { Length: > 0 } m ? a.Model == m : a.Kind == 3) return true;
+            }
+            return false;
+        }
+
+        private void StartClip(Snapshot s)
+        {
+            _clipStarted = true;
+            string dir = Path.IsPathRooted(ClipDir!) ? ClipDir! : Path.Combine(Paths.Data, ClipDir!);
+            _clip = new UI.Battle.Overdrive.FrameClip(dir, Math.Max(60, GameSettings.Int("bench-clip-frames", 600)));
+            Debug.Log($"ffx bench: clip starts at update {s.Update} into {dir}");
+            StartCoroutine(RecordClip());
+        }
+
+        private System.Collections.IEnumerator RecordClip()
+        {
+            var eof = new WaitForEndOfFrame();
+            while (_clip != null && _clip.Frames < GameSettings.Int("bench-clip-frames", 600) && !_done)
+            {
+                yield return eof;
+                // the clip's frames are 16.7 ms apart (60 fps), so the window's figures are not uncapped while it runs
+                Application.targetFrameRate = 60;
+                _clip?.Frame(GameHost.Instance?.View.Current?.Update ?? 0);
+            }
+            double deadline = Time.realtimeSinceStartupAsDouble + 15;
+            while (_clip != null && _clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            if (_clip != null) Debug.Log($"ffx bench: clip done, {_clip.Frames} frame(s), {_clip.Skipped} skipped");
+            _clip?.Close();
+            _clip = null;
+            Application.targetFrameRate = -1;
         }
 
         /// <summary>
@@ -529,7 +579,8 @@ namespace FFXU.Runtime
         private void Finish(double seconds)
         {
             if (_walking) Walk(false);
-            if (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0)
+            // lane B271: a --bench-clip run holds 60 fps while it records; its figures are pictures' timing, not cost
+            if (!_clipStarted && (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0))
             { Fail($"frame rate capped during the window (vSync {QualitySettings.vSyncCount}, target {Application.targetFrameRate})"); return; }
             var report = _samples!.Report;
             report.scene = _scene; report.level = _level; report.seconds = seconds;
