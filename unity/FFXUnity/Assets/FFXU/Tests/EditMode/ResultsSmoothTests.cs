@@ -189,6 +189,26 @@ namespace FFXU.Tests.EditMode
             Assert.That(uss, Does.Not.Contain(".br-exchange .br-col-gil, .br-exchange .br-col-items { display: none; }"),
                 "exchange column swap is animated smoothly in BattleEndView, never snapped by display:none");
             Assert.That(uss, Does.Contain("min-height: 44px;"), "hint bar keeps a steady height when Done/Back appear");
+            Assert.That(uss, Does.Contain(".br-member-body"), "member rows keep an unclipped absolute body");
+            Assert.That(uss, Does.Contain(".br-spoils-left"), "exchange swaps inside a left pane without crushing columns");
+        }
+
+        [Test]
+        public void RowContentOpacityStaysHiddenUntilSlotFitsAndFullAcrossDenseSwitch()
+        {
+            Assert.That(ResultsSizeAnimator.RowContentOpacity(0f, 22f, 32f), Is.EqualTo(0f));
+            Assert.That(ResultsSizeAnimator.RowContentOpacity(22f, 22f, 32f), Is.EqualTo(0f));
+            float prev = 0f;
+            for (int h = 23; h <= 32; h++)
+            {
+                float o = ResultsSizeAnimator.RowContentOpacity(h, 22f, 32f);
+                Assert.That(o, Is.GreaterThanOrEqualTo(prev), $"monotonic at h={h}");
+                prev = o;
+            }
+            Assert.That(prev, Is.EqualTo(1f));
+            Assert.That(ResultsSizeAnimator.RowContentOpacity(46f, 22f, 32f), Is.EqualTo(1f),
+                "normal <-> dense height transition stays fully opaque");
+            Assert.That(Allocations.Least(() => ResultsSizeAnimator.RowContentOpacity(27f, 22f, 32f)), Is.EqualTo(0));
         }
     }
 }

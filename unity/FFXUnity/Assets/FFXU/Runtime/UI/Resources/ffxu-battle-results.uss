@@ -28,7 +28,12 @@
 
 /* a character's row (height driven smoothly by BattleEndView via ResultsSizeAnimator) */
 .br-ap-rows { flex-direction: column; overflow: hidden; flex-shrink: 0; }
-.br-root .br-member { min-height: 0; padding-right: 6px; overflow: hidden; transition-property: background-color; transition-duration: 120ms; }
+.br-root .br-member { position: relative; min-height: 0; padding-left: 0; padding-right: 0; transition-property: background-color; transition-duration: 120ms; }
+.br-member-body {
+    position: absolute; left: 0; right: 0; top: 0;
+    flex-direction: row; align-items: center;
+    padding-left: 10px; padding-right: 6px;
+}
 .br-root .br-member.br-front { border-left-color: #426a70; }
 .br-flash { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-color: #f3c787; opacity: 0; }
 .br-name {
@@ -85,8 +90,11 @@
 .br-dense .br-ap .br-amount-dim, .br-dense .br-ap .br-amount-lit { font-size: 19px; }
 
 /* the spoils: gil, items, gear won; in the exchange the gear held and the gear won */
-/* column visibility and flex-grow are animated smoothly in BattleEndView (no instant display:none pop) */
+/* left pane glides 2/3 <-> 1/2 while [Gil|Items] and [Equipment held] cross-fade without crushing column widths */
 .br-spoils { flex-direction: row; align-items: stretch; margin: 10px -6px 0 -6px; flex-shrink: 1; min-height: 0; overflow: hidden; }
+.br-spoils-left { position: relative; flex-direction: row; flex-grow: 2; flex-basis: 0; flex-shrink: 1; min-width: 0; overflow: hidden; }
+.br-spoils-normal { flex-direction: row; flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; height: 100%; }
+.br-col-held { position: absolute; left: 0; right: 0; top: 0; bottom: 0; }
 .br-col {
     flex-grow: 1; flex-basis: 0; flex-shrink: 1; min-width: 0; margin: 0 6px; padding: 7px 10px 8px 10px; overflow: hidden;
     background-color: rgba(6, 21, 28, 0.42); border-radius: 4px; border-top-width: 2px; border-top-color: #345960;
@@ -105,8 +113,13 @@
 
 /* item rows and gear rows are one height, driven smoothly via ResultsSizeAnimator */
 .br-item {
-    flex-direction: row; justify-content: space-between; align-items: center; min-height: 0; flex-shrink: 0; overflow: hidden;
-    padding: 0 4px 0 7px; border-bottom-width: 1px; border-bottom-color: rgba(52, 89, 96, 0.6);
+    position: relative; min-height: 0; flex-shrink: 0; padding: 0;
+    border-bottom-width: 1px; border-bottom-color: rgba(52, 89, 96, 0.6);
+}
+.br-item-body {
+    position: absolute; left: 0; right: 0; top: 0;
+    flex-direction: row; justify-content: space-between; align-items: center;
+    padding: 0 4px 0 7px;
 }
 .br-item:hover { background-color: #27535b; }
 .br-item-name { font-size: 18px; flex-grow: 1; flex-shrink: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -157,7 +170,7 @@
    covered the last equipment rows once the panel was full (review: six members, eight rows at 1861x1024) */
 .br-col-gear > * { flex-shrink: 0; }
 .br-models { flex-shrink: 0; overflow: hidden; margin-top: 8px; }
-.br-spoil-grid { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+.br-spoil-grid { flex-direction: row; flex-wrap: wrap; align-items: flex-start; transform-origin: 0% 0%; }
 .br-spoil-card { flex-direction: column; align-items: center; flex-shrink: 0; overflow: hidden; }
 .br-spoil-frame {
     background-color: rgba(10, 30, 40, 0.92);
