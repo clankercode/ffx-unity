@@ -623,6 +623,48 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ClothChainDrapeFollowsTheBodyEachTick()
+        {
+            // review (B302): the drape reads the body bones (chest, hips, legs, head) from a snapshot taken once per Tick.
+            // A draped chain's pose must move rigidly with its body: the same tick after the whole body moves gives the
+            // same chain shape. A snapshot that went stale (or was never taken) puts the capsules and the chest-height
+            // test where the body was, and the chain hangs differently.
+            var (node, _, driver, st, view) = BuildStandInFixture();
+            try
+            {
+                var bones = new List<int>();
+                foreach (string n in new[] { "Tail_1", "Tail_2", "Tail_3", "Tail_End" })
+                {
+                    int i = -1;
+                    for (int b = 0; b < driver.BoneCount; b++) if (driver.BoneTransform(b).name == n) i = b;
+                    Assert.That(i, Is.GreaterThanOrEqualTo(0), n);
+                    bones.Add(i);
+                }
+                var spec = new ClothChainSpec
+                {
+                    Name = "Cloth.drape-test", Bones = bones.ToArray(), Mode = ClothMode.Physics,
+                    DrapeWithGravity = true, OutwardBias = 0.08f, Gravity = 98.1f, Stiffness = 5.5f, Drag = 0.25f,
+                    MaxAngleDeg = 75f,
+                };
+                var cloth = ClothChainDriver.Create(driver, st.Rig, view, new[] { spec });
+                Assert.IsNotNull(cloth);
+                Assert.IsNotNull(view.Bone(CanonicalRig.Chest), "the stand-in has body bones, so the drape uses them");
+                Transform t1 = driver.BoneTransform(bones[0]), tEnd = driver.BoneTransform(bones[3]);
+
+                cloth!.Tick(null, 1, 1f / 60f, 1f, cut: true, null, node.transform);
+                Vector3 before = tEnd.position - t1.position;
+
+                node.transform.position += new Vector3(3f, -50f, 7f);
+                cloth.Tick(null, 1, 1f / 60f, 1f, cut: true, null, node.transform);
+                Vector3 after = tEnd.position - t1.position;
+
+                Assert.That(Vector3.Distance(before, after), Is.LessThan(1e-3f * Mathf.Max(1f, before.magnitude)),
+                    $"draped chain kept its shape after the body moved: {before} vs {after}");
+            }
+            finally { Object.DestroyImmediate(node); }
+        }
+
+        [Test]
         public void RetargetRigMapsMatchingGameChainsIntoBurstJob()
         {
             var node = new GameObject("tail_node");
