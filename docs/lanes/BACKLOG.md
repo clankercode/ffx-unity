@@ -2387,6 +2387,10 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
   counts the whole frame (upper bound); (b) the header census covers 30-200%, only one test goes to 27%;
   (c) held-arrow repeat on the Overdrive grid not tried on a physical pad. Owner check 271.
 - **Second message page closes after ~200 ms** (nagi00 2214, at 2×) → **lane B294 `dialogue-pages`** (Opus high).
+  Landed 15bab781f. Reviewed (Opus high): land with follow-ups, 1 fix 39a95668a (the voice hold no longer slows the cutscene skip);
+  per-page lock 9/9 pages at ×1/×2; native 696/0, EditMode 145/145, sweep 3/3. Follow-ups: (a) the voice hold isn't
+  limited to eligible dialogue (menus/tutorials too, bounded); (b) MsgPagesTest flags the game's own short voiced
+  lines as FAST; (c) ×2 voiced scenes run ~2 s longer (by design; owner call). Owner check 273.
 - Queued (briefs to write when a slot frees, in this order):
   - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
     Two Fates view (bvyt10 2017/2018); Remastered only. Fix the class (natural-room/sand/stone rules, census).
