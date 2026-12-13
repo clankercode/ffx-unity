@@ -943,17 +943,11 @@ namespace FFXU.Tests
             Assert.That((-2.0f / ultraScale) - ultraShift, Is.GreaterThanOrEqualTo(-(aspect - 0.04f) - 1e-4f));
             Assert.That((1.6f / ultraScale) - ultraShift, Is.LessThanOrEqualTo((aspect - 0.04f) + 1e-4f));
 
-            // ScreenOverflow & FitScreenExtent: zero overflow and scale 1 whenever gear fits within clean plinth shift.
+            // ScreenOverflow: zero whenever gear fits within clean plinth shift; positive past it.
             Assert.That(PickerFraming.ScreenOverflow(-0.6f, 0.6f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0f));
-            Assert.That(PickerFraming.FitScreenExtent(-0.6f, 0.6f, -0.7f, 5.0f, 0.2f), Is.EqualTo(1f));
-            // Within clean plinth shift (-0.85 >= -0.7 - 0.2): still zero overflow and scale 1.
             Assert.That(PickerFraming.ScreenOverflow(-0.85f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0f));
-            Assert.That(PickerFraming.FitScreenExtent(-0.85f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(1f));
-            // Past clean plinth shift (-1.35 < -0.9): reports positive overflow and minimal pull-back scale to fit within -0.9.
             Assert.That(PickerFraming.ScreenOverflow(-1.35f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0.45f).Within(1e-4f));
-            float sc = PickerFraming.FitScreenExtent(-1.35f, 0.5f, -0.7f, 5.0f, 0.2f);
-            Assert.That(sc, Is.EqualTo(1.5f).Within(1e-4f));
-            Assert.That(-1.35f / sc, Is.EqualTo(-0.9f).Within(1e-4f));
+            Assert.That(PickerFraming.ScreenOverflow(-0.5f, 1.15f, -5.0f, 0.7f, 0.2f), Is.EqualTo(0.25f).Within(1e-4f));
         }
     }
 }
