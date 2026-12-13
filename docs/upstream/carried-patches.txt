@@ -6,3 +6,4 @@ ffx-sound-mix-buses.patch
 ffx-script-debug-hooks.patch
 ffx-host-targeted-wakes.patch
 ffx-state-motion-blend.patch
+ffx-rust-float-calls.patch

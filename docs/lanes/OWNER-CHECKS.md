@@ -1851,15 +1851,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 243. **Menus open without a first-open hitch; rename page** (B263 ui-leftovers, 994a0fc20). Any save, a non-English
      language (German or Spanish): open Items and Abilities for the first time; no pause, text drawn at once.
-     Esc › Rename characters at 16:9 and 4:3: each subtitle sits on its name's line.
+     Esc › Rename characters at 16:9 and 4:3: each subtitle sits on its name's line. Also (B269, da84725b2): open a
+     menu in the first seconds after boot and right after a language switch: no pause, no text popping in.
      Result:
 244. **Farplane ghosts and far pyreflies** (B262 farplane-polish, c98c9eabb). Reach the Farplane (ikai06), Remastered:
      look at a faded ghost close up and far away; its edges have no dark specks. Far pyreflies look as warm as in
-     Classic.
+     Classic (B269 da84725b2 warmed them a little more).
      Result:
 245. **The "game stopped" screen fits at 16:9** (B266 stop-screen, 856c6e67e). If the game stops again (e.g. the
      Anima crash before B265 lands), at a normal 16:9 window: a short headline, the report scrolls, every button is
      visible and reachable by keys, pad and mouse; Copy report copies the full text.
+     Result:
+246. **Anima's overdrive no longer stops the game** (B265 anima-crash, 62d05ebad). Load your save from the crash
+     (ffx_284, Macalania Temple, by Seymour's door) and fight Seymour until Anima uses Oblivion, in both looks (F7):
+     the battle goes on, no "game stopped" screen. If the player log has a line starting `crt_math:`, send it.
+     Known separate risk until B278 lands: the window can close when a third party member falls to Anima's attacks
+     in Remastered; the Ragdolls setting off (or Classic) avoids it.
      Result:
 
 ## Done
