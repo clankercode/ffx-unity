@@ -183,6 +183,7 @@ namespace FFXU.Runtime.UI
         private bool? _pickupToasts;
         private bool? _messageSkipFast;
         private bool? _apShare;
+        private bool? _alwaysSensor;
         private long _decoded = -1;
         private int _lookRevision = Looks.LiveLook.Revision;
         private bool _reportedFailure, _startup;
@@ -537,6 +538,9 @@ namespace FFXU.Runtime.UI
             // Optional full-party AP share: push Off/On into the native core on startup and live changes.
             bool apShare = ApShare.Active;
             if (_apShare != apShare) { _apShare = apShare; game.SetApShare(apShare); }
+            // lane B281 (always-sensor): push Off/Always on into the native core on startup and live changes.
+            bool alwaysSensor = AlwaysSensor.Active;
+            if (_alwaysSensor != alwaysSensor) { _alwaysSensor = alwaysSensor; game.SetAlwaysSensor(alwaysSensor); }
             try
             {
                 if (!_startup)
