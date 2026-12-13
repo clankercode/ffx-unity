@@ -38,6 +38,7 @@
 //!   `0x0133f6b2[0..g_LibraLineCount]` -> `MsMenuGetText(1, id, 1)`), and full
 //!   Scan description (`MsGetMenuChrInfo(chr, 2)`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ffx_battle::actor::bridge::{
@@ -277,10 +278,33 @@ fn is_targeting(mem: &impl Mem) -> bool {
     mem.read::<u8>(at) == 1
 }
 
-/// Reads the Sensor and Scan state of `update` from game memory (nothing
-/// written to the game).
+static ALWAYS_SENSOR: AtomicBool = AtomicBool::new(false);
+
+/// Enables or disables always-on Sensor (display-only, default false).
+pub fn set_always_sensor(on: bool) {
+    ALWAYS_SENSOR.store(on, Ordering::Release);
+}
+
+/// Whether always-on Sensor is currently enabled.
+#[must_use]
+pub fn always_sensor() -> bool {
+    ALWAYS_SENSOR.load(Ordering::Acquire)
+}
+
+/// Reads the Sensor and Scan state of `update` from game memory using the
+/// current `always_sensor()` setting (nothing written to the game).
 #[must_use]
 pub fn read<S: Source>(source: &S, update: u32) -> State {
+    read_with_always_sensor(source, update, always_sensor())
+}
+
+/// Reads the Sensor and Scan state of `update` from game memory (nothing
+/// written to the game). When `always` is true, behaves as if a party member
+/// with Sensor is active while keeping every other game rule intact (fiends
+/// hidden from Sensor stay hidden until scanned; group targets, `LIBRA_AUTO`,
+/// the help toggle and Scan are unchanged).
+#[must_use]
+pub fn read_with_always_sensor<S: Source>(source: &S, update: u32, always: bool) -> State {
     let mut mem = Overlay::new(source);
     let mut st = State {
         update,
@@ -292,7 +316,7 @@ pub fn read<S: Source>(source: &S, update: u32) -> State {
     st.in_battle = true;
     let libra_auto = mem.read::<i32>(LIBRA_AUTO) == 1;
     st.help_enabled = (mem.read::<u32>(SAVE_MENU) & HELP_TOGGLE) != 0;
-    st.party_sensor = ms_menu_check_look(&mem) == -1;
+    st.party_sensor = always || ms_menu_check_look(&mem) == -1;
 
     // Aiming at a single monster (`TOBtlCtrlInfoWin` + `TOBtlCtrlInfoWinMes`).
     if !libra_auto && is_targeting(&mem) {
@@ -456,6 +480,12 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::HashMap;
+
+    /// Deterministic default-Off reader for unit tests so parallel tests never
+    /// race with `smoke.c` toggling the global `ALWAYS_SENSOR` atomic.
+    fn read(source: &Fake, update: u32) -> State {
+        super::read_with_always_sensor(source, update, false)
+    }
 
     #[derive(Default)]
     struct Fake(RefCell<HashMap<u32, u8>>);
@@ -791,5 +821,98 @@ mod tests {
         assert_eq!(&wire[HEADER..HEADER + 3], &[0x56, 0x70, 0x81]);
         assert_eq!(&wire[HEADER + 3..HEADER + 7], &[0x71, 0x72, 0x73, 0x74]);
         assert_eq!(&wire[HEADER + 7..HEADER + 10], &[2, 0x50, 0x51]);
+    }
+
+    #[test]
+    fn always_sensor_reveals_fiend_without_sensor_holder_and_never_mutates_memory() {
+        let m = battle_fixture(false);
+        m.u16(actor(20) + 0x606, 1 << 3); // Poison -> 0x1009
+        m.put(actor(20) + 0x608 + 12, &[1]); // Haste -> 0x101e
+        let before = m.0.borrow().clone();
+
+        // Off matches today's behaviour: nothing revealed.
+        let off = read_with_always_sensor(&m, 70, false);
+        assert!(!off.party_sensor);
+        assert!(!off.show_info);
+        assert!(!off.show_help);
+        assert_eq!((off.target_hp, off.target_max_hp), (0, 0));
+        assert!(off.target_help.is_empty());
+        assert!(off.target_statuses.is_empty());
+
+        // On reveals HP, elements, statuses, and help even with nobody holding Sensor.
+        let on = read_with_always_sensor(&m, 71, true);
+        assert!(on.party_sensor);
+        assert!(on.show_info);
+        assert!(on.show_help);
+        assert!(!on.target_scanned);
+        assert!(!on.target_hidden);
+        assert_eq!((on.target_hp, on.target_max_hp), (1400, 1800));
+        assert_eq!(
+            on.target_elements,
+            Elements {
+                weak: 0x03,
+                absorb: 0x04,
+                immune: 0x08,
+                half: 0x00,
+            }
+        );
+        assert_eq!(on.target_help, vec![0x61, 0x62, 0x63]);
+        assert_eq!(
+            on.target_statuses,
+            vec![vec![0x50, 0x51], vec![0x52, 0x53, 0x54]]
+        );
+        assert_eq!(*m.0.borrow(), before, "always-sensor must never write game memory");
+    }
+
+    #[test]
+    fn always_sensor_keeps_hidden_fiends_hidden_until_scanned() {
+        let m = battle_fixture(false);
+        // +0x5b8 bit 3 (STAT_SP_SEE_THROUGH): hidden from Sensor
+        m.u16(actor(20) + 0x5b8, 1 << 3);
+        let st = read_with_always_sensor(&m, 72, true);
+        assert!(st.party_sensor);
+        assert!(st.target_hidden);
+        assert!(!st.show_info, "hidden fiend stays hidden from Always-on Sensor");
+        assert_eq!((st.target_hp, st.target_max_hp), (0, 0));
+        assert_eq!(st.target_elements, Elements::default());
+        assert!(st.target_statuses.is_empty());
+        assert!(st.show_help, "TOBtlCtrlInfoWinMes still shows hint as with real Sensor");
+
+        // Once Scan sets +0x616 bit 0 (STAT_LIVE), info shows.
+        m.u16(actor(20) + 0x616, 1);
+        let scanned = read_with_always_sensor(&m, 73, true);
+        assert!(scanned.target_scanned);
+        assert!(scanned.show_info);
+        assert_eq!((scanned.target_hp, scanned.target_max_hp), (1400, 1800));
+    }
+
+    #[test]
+    fn always_sensor_respects_group_target_help_toggle_libra_auto_and_depth() {
+        let m = battle_fixture(false);
+
+        // Whole-side target (0xff) shows nothing.
+        m.u16(TARGET_CHR, 0xff);
+        let group = read_with_always_sensor(&m, 74, true);
+        assert!(group.party_sensor);
+        assert!(!group.show_info && !group.show_help);
+
+        // Single target with help toggle off -> info shows, help hidden.
+        m.u16(TARGET_CHR, 20);
+        m.u32(SAVE_MENU, 0);
+        let no_help = read_with_always_sensor(&m, 75, true);
+        assert!(no_help.show_info && !no_help.show_help && !no_help.help_enabled);
+        assert!(no_help.target_help.is_empty());
+
+        // LIBRA_AUTO == 1 hides everything.
+        m.u32(SAVE_MENU, HELP_TOGGLE);
+        m.i32(LIBRA_AUTO, 1);
+        let auto = read_with_always_sensor(&m, 76, true);
+        assert!(!auto.show_info && !auto.show_help);
+
+        // Not in target-pick mode hides info/help.
+        m.i32(LIBRA_AUTO, 0);
+        m.put(BTL_LEVEL_KIND + BTL_LEVEL, &[2]);
+        let list = read_with_always_sensor(&m, 77, true);
+        assert!(!list.show_info && !list.show_help);
     }
 }

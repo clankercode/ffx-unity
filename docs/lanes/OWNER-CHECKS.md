@@ -1878,6 +1878,45 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (Guadosalam) and the Macalania sphere at ×2 in Remastered and in Classic: the water sheet stays whole with no
      dark flickering blocks. Lightning flashes are the game's own.
      Result:
+249. **Macalania cloister skip on the way out** (B268 macalania-cloister, 855628a6b). Your save 290 (after
+     Seymour), or any save inside the Cloister of Trials at story 1542-1549: the skip offer shows; take the prize
+     ("Prize taken: Luck Sphere · Trial skipped", one Luck Sphere added). You arrive in the Great Hall, not the
+     antechamber; walk down to the trigger and the escape scene plays as normal. On a save from the way in (before
+     the trial) no offer shows.
+     Result:
+250. **Ronso Rage marks** (B270 ronso-hint, 0affc37b1). Devsave 45, battle 30,0,4 with Kimahri in the party: each
+     enemy that can teach Kimahri a Rage he lacks shows a small teal medallion over its head that follows it.
+     Lancet one: he learns it and both marks vanish (both teach the same Rage). Devsave 7 (before Kimahri): no
+     marks. Try 4:3, 21:9 and Interface scale small and large; the mod can be turned off under Mods. Say if marks
+     should hide while Kimahri is KO'd or in reserve.
+     Result:
+251. **Sound keeps playing through loads** (B279 load-audio, 798bd7982). Remastered at ×1 and ×2: walk into a new
+     room (or jump to Mi'ihen or Kilika), win a battle through the results back to the field, and load a save from
+     the title and from free control. Music and ambience play straight through every loading screen and
+     transition, with no cut-out and no stutter at battle start. Esc and minimize (with "Pause while minimized")
+     still pause and resume sound.
+     Result:
+252. **Speaker names on their own line** (B274 speaker-names, e68017f18). Subtitles style Tinted: the blitzball
+     locker room (team cheer), Barthello's scene (mcfr01) and Jecht's sphere (stbv01): each speaker's name sits on
+     its own line above the words like party members', in German too; Legacy keeps names inline. Known: lines with
+     a word before or after the name in DE/CH/KR are not split yet.
+     Result:
+253. **Bars in the Triangle party table** (B277 party-bars, 8757ac933). Open the Triangle menu with full, hurt and
+     reserve members, both looks, 16:9/21:9/4:3: thin HP, MP and S.Lv bars sit under the numbers without touching
+     the digits; full reads full, 0 reads empty. Below 50% HP the bar goes orange, at 25% red-orange, KO empty. Use
+     a Potion from the menu: the bar moves at once. Formation rows show the same bars. S.Lv bars match the Status
+     screen's Next AP.
+     Result:
+254. **Always-on Sensor** (B281 always-sensor, 6c7029141). Settings › Game: "Sensor: Off / Always on" below AP
+     share, default Off. In a battle without a Sensor weapon, aim at a fiend (no HP box), then switch it on from
+     the Esc menu and aim again: HP, weaknesses and statuses show at once. Fiends that hide from Sensor stay hidden
+     until Scanned. `--always-sensor` greys the row and doesn't change your saved choice.
+     Result:
+255. **Weapon fire stays on the blade** (B276 flame-stick, 35e3d714e). Any battle with Firestrike or another weapon
+     fire, at ×1, ×1.5 and ×2: on Auron's and Tidus's swords the fire sits grip to tip and trails a little, the same
+     at every speed, with no jumps on small movements. Lulu's doll fire stays on the doll. F7 twice: the fire is back
+     on the weapons at once.
+     Result:
 
 ## Done
 

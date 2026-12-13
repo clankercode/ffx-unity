@@ -433,6 +433,45 @@ fn read_gear_slot<S: Source>(mem: &mut Overlay<'_, S>, slot: u8, kana: u8) -> Op
     })
 }
 
+/// Scans `STATUS_ROM` for Overdrive commands of `chr_id` (`a == chr_id && b == 0`) that `chr_id` has learnt
+/// (`MsGetSaveCommand(chr_id, id) != 0`), writing up to `out.len()` IDs into `out` and returning how many were
+/// written. Shared by Triangle › Overdrive (`read_overdrive`) and the Ronso Rage reader (`crate::ronso`).
+pub(crate) fn learned_overdrives_into<S: Source>(
+    mem: &mut Overlay<'_, S>,
+    chr_id: u8,
+    out: &mut [u16],
+) -> usize {
+    let rom = STATUS_ROM.get(mem);
+    if rom == 0 || out.is_empty() {
+        return 0;
+    }
+    let (list, _) = excel_data(mem, 0, rom);
+    if list == 0 {
+        return 0;
+    }
+    let mut n = 0usize;
+    let chr_i32 = i32::from(chr_id);
+    for i in 0..MAX_STATUS_ROM_SCAN {
+        let at = list.wrapping_add((i as u32) * 4);
+        let a = mem.read::<u8>(at);
+        if a == 0xff {
+            break;
+        }
+        let b = mem.read::<u8>(at.wrapping_add(1));
+        if a == chr_id && b == 0 {
+            let id = mem.read::<u16>(at.wrapping_add(2));
+            if ms_get_save_command(mem, chr_i32, u32::from(id)) != 0 {
+                out[n] = id;
+                n += 1;
+                if n >= out.len() {
+                    break;
+                }
+            }
+        }
+    }
+    n
+}
+
 fn scan_status_rom_commands<S: Source>(
     mem: &Overlay<'_, S>,
     a_match: u8,
@@ -475,6 +514,51 @@ fn count_group_learned<S: Source>(
         }
     }
     (learned, cmds.len().min(u16::MAX as usize) as u16)
+}
+
+/// Number of playable party characters (`0..8`) with Sphere Levels and AP curves in `PLY_ROM`.
+pub const PARTY_AP_COUNT: usize = 8;
+
+/// One playable character's S.Lv AP progress (`ply_save` `+0x18`, `+0x3b`, `+0x3c`, and `MsGetNextAP`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct PartyApEntry {
+    pub ap_toward_next: u32,
+    pub next_slv_total_ap: u32,
+    pub slv_available: u8,
+    pub slv_spent: u8,
+    pub _pad: [u8; 2],
+}
+
+const _: () = assert!(std::mem::size_of::<PartyApEntry>() == 12);
+const _: () = assert!(std::mem::align_of::<PartyApEntry>() == 4);
+
+/// Reads AP toward the next Sphere Level and the AP required for it (`MsGetNextAP`) for all 8 playable characters.
+/// Returns `None` while `PLY_ROM` is not mapped/loaded yet. Read-only and allocation-free.
+#[must_use]
+pub fn read_party_ap_progress<S: Source>(source: &S) -> Option<[PartyApEntry; PARTY_AP_COUNT]> {
+    let mem = Overlay::new(source);
+    if PLY_ROM.get(&mem) == 0 {
+        return None;
+    }
+    let mut out = [PartyApEntry::default(); PARTY_AP_COUNT];
+    for (idx, slot) in out.iter_mut().enumerate() {
+        let chr = idx as u8;
+        let ply = PLY_SAVE.wrapping_add(u32::from(chr).wrapping_mul(PLY_SAVE_SIZE));
+        let ap_toward_next = mem.read::<u32>(ply.wrapping_add(0x18));
+        let slv_available = mem.read::<u8>(ply.wrapping_add(0x3b));
+        let slv_spent = mem.read::<u8>(ply.wrapping_add(0x3c));
+        let slv_sum = i32::from(slv_available) + i32::from(slv_spent);
+        let next_slv_total_ap = compute_next_ap_readonly(&mem, chr, slv_sum);
+        *slot = PartyApEntry {
+            ap_toward_next,
+            next_slv_total_ap,
+            slv_available,
+            slv_spent,
+            _pad: [0; 2],
+        };
+    }
+    Some(out)
 }
 
 fn compute_next_ap_readonly<S: Source>(mem: &Overlay<'_, S>, chr: u8, slv_sum: i32) -> u32 {
@@ -1066,16 +1150,14 @@ pub fn read_overdrive<S: Source>(
                     });
                 }
             } else {
-                let cmds = scan_status_rom_commands(&mem, chr_id, 0);
-                for id in cmds.into_iter().take(MAX_OVERDRIVE_TECHS) {
-                    let owned = ms_get_save_command(&mut mem, i32::from(chr_id), u32::from(id)) != 0;
-                    if owned {
-                        s.techs.push(OverdriveTechEntry {
-                            id,
-                            kind: TECH_KIND_COMMAND,
-                            learned: 1,
-                        });
-                    }
+                let mut ids = [0u16; MAX_OVERDRIVE_TECHS];
+                let count = learned_overdrives_into(&mut mem, chr_id, &mut ids);
+                for &id in &ids[..count] {
+                    s.techs.push(OverdriveTechEntry {
+                        id,
+                        kind: TECH_KIND_COMMAND,
+                        learned: 1,
+                    });
                 }
             }
         }
@@ -1602,5 +1684,80 @@ mod tests {
             u16::from_le_bytes([wire[6], wire[7]]),
             OVERDRIVE_HEADER_BYTES as u16
         );
+    }
+
+    #[test]
+    fn party_ap_progress_returns_none_when_ply_rom_unloaded() {
+        let m = FakeMem::default();
+        assert!(read_party_ap_progress(&m).is_none());
+    }
+
+    #[test]
+    fn party_ap_progress_reads_polynomial_post100_and_max_slv() {
+        let mut m = FakeMem::default();
+        // Minimal PLY_ROM Excel table (8 records, stride 0x20, data at +0x14).
+        let rom = 0x0410_0000;
+        m.w32(PLY_ROM.sym, rom);
+        m.w16(rom, 1);
+        m.w16(rom + 0x08, 0);
+        m.w16(rom + 0x0a, 7);
+        m.w16(rom + 0x0c, 0x20);
+        m.w32(rom + 0x10, 0x14);
+        for chr in 0..PARTY_AP_COUNT {
+            let rec = rom + 0x14 + (chr as u32) * 0x20;
+            // FFX-style curve coefficients: cubic=2, quad=5, lin=10, flat post-100 cap=22000.
+            m.w8(rec + 0x11, 2);
+            m.w8(rec + 0x12, 5);
+            m.w8(rec + 0x13, 10);
+            m.w32(rec + 0x14, 22_000);
+        }
+
+        // chr 0 (Tidus): slv_avail=2, slv_spent=8 -> n=10, next_ap(10, 2, 5, 10) = 110 + 20 + 50 = 180.
+        let p0 = PLY_SAVE;
+        m.w32(p0 + 0x18, 90);
+        m.w8(p0 + 0x3b, 2);
+        m.w8(p0 + 0x3c, 8);
+
+        // chr 1 (Yuna): slv_avail=5, slv_spent=100 -> n=105 (>100) -> flat cap 22000.
+        let p1 = PLY_SAVE + PLY_SAVE_SIZE;
+        m.w32(p1 + 0x18, 11_000);
+        m.w8(p1 + 0x3b, 5);
+        m.w8(p1 + 0x3c, 100);
+
+        // chr 2 (Auron): slv_avail=99 (max S.Lv), slv_spent=50 -> n=149 -> flat cap 22000.
+        let p2 = PLY_SAVE + 2 * PLY_SAVE_SIZE;
+        m.w32(p2 + 0x18, 0);
+        m.w8(p2 + 0x3b, 99);
+        m.w8(p2 + 0x3c, 50);
+
+        let entries = read_party_ap_progress(&m).expect("PLY_ROM loaded");
+        assert_eq!(entries[0].ap_toward_next, 90);
+        assert_eq!(entries[0].next_slv_total_ap, 180);
+        assert_eq!(entries[0].slv_available, 2);
+        assert_eq!(entries[0].slv_spent, 8);
+
+        assert_eq!(entries[1].ap_toward_next, 11_000);
+        assert_eq!(entries[1].next_slv_total_ap, 22_000);
+        assert_eq!(entries[1].slv_available, 5);
+        assert_eq!(entries[1].slv_spent, 100);
+
+        assert_eq!(entries[2].ap_toward_next, 0);
+        assert_eq!(entries[2].next_slv_total_ap, 22_000);
+        assert_eq!(entries[2].slv_available, 99);
+        assert_eq!(entries[2].slv_spent, 50);
+
+        // chr 3 (untouched): slv_avail=0, slv_spent=0 -> n=0, next_ap(0, 2, 5, 10) = 10.
+        assert_eq!(entries[3].ap_toward_next, 0);
+        assert_eq!(entries[3].next_slv_total_ap, 10);
+    }
+
+    #[test]
+    fn party_ap_entry_layout_matches_c_abi() {
+        assert_eq!(std::mem::size_of::<PartyApEntry>(), 12);
+        assert_eq!(std::mem::align_of::<PartyApEntry>(), 4);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, ap_toward_next), 0);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, next_slv_total_ap), 4);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, slv_available), 8);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, slv_spent), 9);
     }
 }

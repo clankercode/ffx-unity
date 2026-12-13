@@ -25,6 +25,19 @@
 // (FireSource.BladeSheet): one source spanning grip to tip, drawn by FireReplacement as a single ribbon whose tongues
 // rise from the whole edge along world up and lean back against the blade's measured motion (the swing trails fire).
 // The B178 plumes stay as BladeFireStyle.Plumes (--blade-fire-style=plumes, ffxu.fire.tune{blade_style="plumes"}).
+//
+// Lane B276 (owner report 2026-12-13 kami00_a, x1.5: Auron's fire "doesn't stick to the sword, and sometimes it seems
+// to overreact to small movements"). Two causes, fixed for every weapon flame (blades and gear, party and enemy):
+//  1. The anchor came from the game's sprites, re-measured every capture: the sprites are posed at the capture's
+//     update, the weapon is drawn between the last two updates, so each capture put the flame where the sprites led
+//     (or trailed) the drawn weapon, and the anchor settled after it. Now a flame is placed on the weapon's own mesh as
+//     drawn (StateView3D.WeaponLine): a blade's sheet runs along the mesh's long axis from grip to tip, the sprites
+//     telling only how far along it the fire reaches (a distance along a blade turning about the hand barely changes
+//     with the lag); gear burns from its mesh's centre.
+//  2. The trail was the frame-to-frame change of that re-measured anchor over the effects' update clock (updates, not
+//     game time): every re-measure was a jolt, and above x1 a faster swing trailed further. The trail now follows the
+//     blade's own middle on blended game time (GameMoment), so it is the same at x1, x1.5, x2 and x4 and at any frame
+//     rate, and a cut or a game-time jump starts it over. --weapon-flame-legacy keeps B253's way (the before clip).
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -42,6 +55,25 @@ namespace FFXU.Runtime.Looks.Fire
     /// extent over the middle one; 1 for a cube).
     /// </summary>
     internal delegate bool WeaponShownFn(ushort slot, out Bounds worldBounds, out float elongation);
+
+    /// <summary>
+    /// Lane B276: weapon actor <paramref name="slot"/>'s own line as drawn: the transform of its largest shown mesh and,
+    /// in that transform's space, the mesh's long axis from grip (the end by the hand) to tip, and its centre.
+    /// </summary>
+    internal delegate bool WeaponLineFn(ushort slot, out Transform? part, out Vector3 localGrip, out Vector3 localTip, out Vector3 localCentre);
+
+    /// <summary>
+    /// Lane B276: where the drawn frame is in game time: the last two snapshots' game clocks and the blend between them,
+    /// whether the game is paused (no time passes) and whether the view cut this update (a trail starts over).
+    /// </summary>
+    internal readonly struct GameMoment
+    {
+        public readonly double Previous, Current;
+        public readonly float Alpha;
+        public readonly bool Paused, Cut, Valid;
+        public GameMoment(double previous, double current, float alpha, bool paused, bool cut)
+        { Previous = previous; Current = current; Alpha = alpha; Paused = paused; Cut = cut; Valid = true; }
+    }
 
     internal sealed class WeaponFireTracker
     {
@@ -71,6 +103,12 @@ namespace FFXU.Runtime.Looks.Fire
         internal const float MaxLeanShare = 0.85f;
         /// <summary>Lane B253: a blade that moves farther than this in one frame was cut to, not swung (no trail).</summary>
         internal const float LeanJump = 6f;
+        /// <summary>Lane B276: a blade's middle moving faster than this (world units per game second) jumped, not swung.</summary>
+        internal const float LeanJumpSpeed = 600f;
+        /// <summary>Lane B276: how fast the trail follows the swing (per game second): about a twelfth of a second.</summary>
+        internal const float LeanRate = 12f;
+        /// <summary>Lane B276: <c>--weapon-flame-legacy</c>: B253's sprite-measured anchor and update-clock trail (the before clip).</summary>
+        internal static bool Legacy = GameSettings.Flag("weapon-flame-legacy");
 
         internal enum Kind : byte { None, Compact, Blade }
 
@@ -103,6 +141,10 @@ namespace FFXU.Runtime.Looks.Fire
             public int LastSheetEmit;
             // lane B253: the classic sprites' hue (largest channel 1; zero when unmeasured)
             public Vector3 Hue;
+            // lane B276: the weapon's own mesh line (part space) and how far along it the fire runs (0 grip, 1 tip)
+            public Transform? LinePart;
+            public Vector3 LineGrip, LineTip, LineCentre;
+            public float RunFrom, RunTo;
         }
 
         private readonly WeaponSlot[] _slots = new WeaponSlot[MaxTrackedWeapons];
@@ -115,6 +157,8 @@ namespace FFXU.Runtime.Looks.Fire
         private int _chrCount;
         private int _lastRevision = -1;
         private int _activeCount;
+        // lane B276: blended game time for the trail
+        private ReserveIdle.Clock _clock;
         // the characters whose weapon fire is drawn Remastered this frame (bit = g_ChrArray slot, 0..255)
         private readonly ulong[] _taken = new ulong[4];
 
@@ -128,6 +172,7 @@ namespace FFXU.Runtime.Looks.Fire
         internal void Reset()
         {
             for (int i = 0; i < _slots.Length; i++) _slots[i] = default;
+            _clock = default;
             Array.Clear(_taken, 0, _taken.Length);
             _lastRevision = -1;
             _activeCount = 0;
@@ -144,7 +189,8 @@ namespace FFXU.Runtime.Looks.Fire
         /// local-space anchors and sizes. Zero per-frame allocations.
         /// </summary>
         internal void ObserveCapture(EffectDrawView.Frame frame, int revision, Func<int, uint> fxOwnerOf,
-            IReadOnlyList<Actor>? actors, Func<ushort, Transform?> actorRootOf, WeaponShownFn? shown = null)
+            IReadOnlyList<Actor>? actors, Func<ushort, Transform?> actorRootOf, WeaponShownFn? shown = null,
+            WeaponLineFn? line = null)
         {
             if (revision == _lastRevision) return;
             _lastRevision = revision;
@@ -183,6 +229,15 @@ namespace FFXU.Runtime.Looks.Fire
                 ushort wepSlot = FindWeapon(frame, fxOwnerOf, chr, rough, hasRough, actors, actorRootOf, shown,
                     out Transform? wep, out string? wepModel, out Bounds wb, out bool hasBounds, out float elongation, out bool anyWeapon);
                 if (wep == null) { _chrMiss[k] = anyWeapon ? Miss.WeaponHidden : Miss.NoWeapon; Drop(chr); continue; }
+                // lane B276: the weapon's own line as drawn; the fire is placed on it, the sprites give only its reach
+                Transform? linePart = null;
+                Vector3 lineGrip = default, lineTip = default, lineCentre = default;
+                bool hasLine = !Legacy && line != null && line(wepSlot, out linePart, out lineGrip, out lineTip, out lineCentre)
+                    && linePart != null && (lineTip - lineGrip).sqrMagnitude > 1e-6f;
+                Matrix4x4 p2l = hasLine ? linePart!.worldToLocalMatrix : Matrix4x4.identity;
+                Vector3 lineAxis = lineTip - lineGrip;
+                float lineLen2 = hasLine ? lineAxis.sqrMagnitude : 1f;
+                float tSum = 0f, tSq = 0f;
 
                 // 3. the fire's drawn points near the weapon, in the weapon's own space
                 float weaponDiag = hasBounds ? wb.size.magnitude : 0f;
@@ -215,6 +270,11 @@ namespace FFXU.Runtime.Looks.Fire
                             || (hasBounds ? !wb.Contains(p) : (p - wepPos).sqrMagnitude > FallbackReach * FallbackReach))
                         { rejected++; continue; }
                         kept++;
+                        if (hasLine)
+                        {
+                            float t = Vector3.Dot(p2l.MultiplyPoint3x4(p) - lineGrip, lineAxis) / lineLen2;
+                            tSum += t; tSq += t * t;
+                        }
                         Vector3 l = w2l.MultiplyPoint3x4(p);
                         lSum += l;
                         xx += l.x * l.x; xy += l.x * l.y; xz += l.x * l.z;
@@ -252,7 +312,30 @@ namespace FFXU.Runtime.Looks.Fire
                 float radius, height, halfLen = 0f;
                 Vector3 worldAxis = wep.TransformVector(axis); // carries the weapon's scale (local units → world)
                 float scale = worldAxis.magnitude > 1e-5f ? worldAxis.magnitude : 1f;
-                if (kind == Kind.Blade)
+                float runFrom = 0f, runTo = 1f;
+                if (hasLine)
+                {
+                    // lane B276: the fire's reach along the blade (a uniform run's mean ± 1.73 standard deviations is its two
+                    // ends), never off the blade; never shorter than a fifth of it
+                    float tm = tSum / kept;
+                    float ts = Mathf.Sqrt(Mathf.Max(tSq / kept - tm * tm, 0f)) * 1.73f;
+                    runFrom = Mathf.Clamp01(tm - ts);
+                    runTo = Mathf.Clamp01(tm + ts);
+                    if (runTo - runFrom < 0.2f)
+                    {
+                        float c = Mathf.Clamp(0.5f * (runFrom + runTo), 0.1f, 0.9f);
+                        runFrom = c - 0.1f; runTo = c + 0.1f;
+                    }
+                }
+                if (kind == Kind.Blade && hasLine)
+                {
+                    // lane B276: placed on the mesh line at emit time; the sprites give its thickness and flame height
+                    localBase = lc;
+                    float thick = Mathf.Sqrt(Mathf.Max(across, 0f)) * scale;
+                    radius = Mathf.Clamp(thick * 1.6f, 0.45f, 1.10f);
+                    height = Mathf.Clamp(Mathf.Max(maxWorldY - minWorldY, 0f) * 0.45f + 1.2f, 1.40f, 2.80f);
+                }
+                else if (kind == Kind.Blade)
                 {
                     // the fire's spread along the blade (two standard deviations each way covers a uniform run of
                     // sprites end to end), never longer than the weapon's own shown size
@@ -334,6 +417,16 @@ namespace FFXU.Runtime.Looks.Fire
                 s.SeenThisCapture = true;
                 s.MissedCaptures = 0;
                 s.Samples++;
+                bool lineChanged = !ReferenceEquals(s.LinePart, hasLine ? linePart : null);
+                s.LinePart = hasLine ? linePart : null;
+                s.LineGrip = lineGrip; s.LineTip = lineTip; s.LineCentre = lineCentre;
+                if (s.Samples == 1 || lineChanged) { s.RunFrom = runFrom; s.RunTo = runTo; }
+                else
+                {
+                    float wr = 1f / Mathf.Min(s.Samples, SettleCap);
+                    s.RunFrom = Mathf.Lerp(s.RunFrom, runFrom, wr);
+                    s.RunTo = Mathf.Lerp(s.RunTo, runTo, wr);
+                }
                 if (s.Samples == 1)
                 {
                     s.LocalBase = localBase;
@@ -385,12 +478,23 @@ namespace FFXU.Runtime.Looks.Fire
         /// is left out of <see cref="TakenMask"/>, so the game's own sprites stay.
         /// </summary>
         internal int EmitSources(Func<ushort, Transform?> actorRootOf, FireSource[] dest, WeaponShownFn? shown = null,
-            Func<ushort, bool>? isShown = null, float dt = 0f)
+            Func<ushort, bool>? isShown = null, float dt = 0f, in GameMoment moment = default, WeaponLineFn? line = null)
         {
             Array.Clear(_taken, 0, _taken.Length);
             int count = 0;
             int limit = Math.Min(dest.Length, MaxWeaponSources);
             int emit = ++_emitCount;
+            // lane B276: the trail runs on blended game time (the same at every speed and frame rate); without a moment
+            // (B253's callers, --weapon-flame-legacy) on the frame's dt as before
+            bool gameTime = moment.Valid && !Legacy;
+            bool cut = false;
+            if (gameTime)
+            {
+                double before = _clock.Seconds;
+                _clock.Advance(moment.Previous, moment.Current, true, moment.Alpha, moment.Paused);
+                dt = (float)(_clock.Seconds - before);
+                cut = moment.Cut;
+            }
             for (int i = 0; i < _slots.Length && count < limit; i++)
             {
                 ref var s = ref _slots[i];
@@ -407,8 +511,34 @@ namespace FFXU.Runtime.Looks.Fire
                 float lightRad = Mathf.Clamp(Mathf.Max(s.Radius, 1f) * 5.0f, 8.0f, 18.0f);
                 float lightReach = Mathf.Clamp(Mathf.Max(s.Radius, 1f) * 3.8f, 6.0f, 14.0f);
                 Vector3 basePos = wep.TransformPoint(s.LocalBase);
+                // lane B276: on the weapon's own mesh as drawn this frame
+                Transform? part = s.LinePart;
+                bool onLine = part != null && part.gameObject.activeInHierarchy;
+                // review B276: the line as drawn this frame (a skinned gear's bounds move about its part between captures:
+                // Lulu's doll sat 0.29 off on the second frame of an update); a different part waits for the next capture
+                if (onLine && line != null && line(s.WeaponSlotId, out Transform? nowPart, out Vector3 nowGrip, out Vector3 nowTip,
+                        out Vector3 nowCentre) && ReferenceEquals(nowPart, part) && (nowTip - nowGrip).sqrMagnitude > 1e-6f)
+                {
+                    s.LineGrip = nowGrip; s.LineTip = nowTip; s.LineCentre = nowCentre;
+                }
+                if (onLine && s.Kind != Kind.Blade) basePos = part!.TransformPoint(s.LineCentre);
 
-                if (s.Kind == Kind.Blade && FireLook.BladeStyle == BladeFireStyle.Sheet)
+                if (s.Kind == Kind.Blade && FireLook.BladeStyle == BladeFireStyle.Sheet && onLine)
+                {
+                    Vector3 root = part!.TransformPoint(Vector3.LerpUnclamped(s.LineGrip, s.LineTip, s.RunFrom));
+                    Vector3 tipEnd = part.TransformPoint(Vector3.LerpUnclamped(s.LineGrip, s.LineTip, s.RunTo));
+                    Vector3 bladeMid = part.TransformPoint(0.5f * (s.LineGrip + s.LineTip));
+                    Vector3 half = 0.5f * (tipEnd - root);
+                    float worldHalf = half.magnitude;
+                    if (worldHalf < MinSheetHalf) half = worldHalf > 1e-5f ? half * (MinSheetHalf / worldHalf) : Vector3.up * MinSheetHalf;
+                    worldHalf = Mathf.Max(worldHalf, MinSheetHalf);
+                    float height = SheetHeight(s.Height, worldHalf);
+                    if (s.LastSheetEmit != emit - 1) s.HasPrevMid = false;
+                    s.LastSheetEmit = emit;
+                    s.Lean = gameTime ? StepLeanGame(ref s, bladeMid, dt, height, cut) : StepLean(ref s, bladeMid, dt, height);
+                    dest[count++] = SheetSource(0.5f * (root + tipEnd), half, s.Lean, s, height, worldHalf, seed, intensity, lightRad, lightReach);
+                }
+                else if (s.Kind == Kind.Blade && FireLook.BladeStyle == BladeFireStyle.Sheet)
                 {
                     // lane B253: one continuous sheet along the whole run, grip to tip
                     Vector3 worldAxis = wep.TransformVector(s.LocalAxis);
@@ -464,7 +594,9 @@ namespace FFXU.Runtime.Looks.Fire
                 else if (s.Kind == Kind.Blade)
                 {
                     Vector3 worldAxis = wep.TransformVector(s.LocalAxis);
-                    float worldHalf = s.LocalHalfLen * worldAxis.magnitude;
+                    float worldHalf = onLine
+                        ? 0.5f * (s.RunTo - s.RunFrom) * part!.TransformVector(s.LineTip - s.LineGrip).magnitude
+                        : s.LocalHalfLen * worldAxis.magnitude;
                     // a short run (under ShortBladeRun end to end): one small plume on its centre
                     int plumes = 2f * worldHalf < ShortBladeRun ? 1
                         : Mathf.Clamp(Mathf.RoundToInt(2f * worldHalf / BladePlumeSpacing) + 1, 2, MaxBladePlumes);
@@ -476,7 +608,9 @@ namespace FFXU.Runtime.Looks.Fire
                         float mid = 1f - 0.25f * f * f;
                         dest[count++] = new FireSource
                         {
-                            Base = wep.TransformPoint(s.LocalBase + s.LocalAxis * (f * s.LocalHalfLen)),
+                            Base = onLine
+                                ? part!.TransformPoint(Vector3.LerpUnclamped(s.LineGrip, s.LineTip, Mathf.Lerp(s.RunFrom, s.RunTo, 0.5f * (f + 1f))))
+                                : wep.TransformPoint(s.LocalBase + s.LocalAxis * (f * s.LocalHalfLen)),
                             Radius = s.Radius,
                             Height = s.Height * mid,
                             LightRadius = p == 0 ? lightRad : 0f,
@@ -528,6 +662,63 @@ namespace FFXU.Runtime.Looks.Fire
         }
 
         internal FireSource[] ScratchSources => _sources;
+
+        /// <summary>Lane B253/B276: one blade sheet's source (its look; where and how it leans come from the caller).</summary>
+        private static FireSource SheetSource(Vector3 mid, Vector3 half, Vector3 lean, in WeaponSlot s, float height, float worldHalf,
+            uint seed, float intensity, float lightRad, float lightReach) => new FireSource
+        {
+            Base = mid,
+            BladeHalf = half,
+            Lean = lean,
+            BladeSheet = true,
+            Radius = SheetTongueWidth(s.Radius),
+            Height = height,
+            LightRadius = lightRad,
+            LightReach = lightReach,
+            LightPower = 0.30f,
+            Seed = seed,
+            Intensity = intensity,
+            TintR = s.Hue.x,
+            TintG = s.Hue.y,
+            TintB = s.Hue.z,
+            TintAmount = s.Hue.sqrMagnitude > 0f ? SheetTint : 0f,
+            Alpha = 0.94f,
+            TempScale = 1.00f,
+            SmokeShare = 0f,
+            FlickerAmp = 0.16f,
+            FlameTaper = 0.66f,
+            Turbulence = 1.15f,
+            EmberCount = Mathf.Clamp(Mathf.RoundToInt(worldHalf * 1.2f), 3, 9),
+            EmberScale = 0.40f,
+            HasLookStyle = true,
+            IsWeaponFire = true,
+        };
+
+        /// <summary>
+        /// Lane B276: the sheet's trail on game time. <paramref name="mid"/> is the blade's own middle as drawn and
+        /// <paramref name="gameDt"/> the game seconds since the last frame (0 while paused: the trail holds). The tops lean
+        /// back against the blade's motion per game second, follow it over about <c>1/LeanRate</c> game seconds and never
+        /// reach past <see cref="MaxLeanShare"/> of the flame's height, so a swing trails the same at every speed and frame
+        /// rate. A cut, or a middle faster than <see cref="LeanJumpSpeed"/>, starts over with none.
+        /// </summary>
+        private static Vector3 StepLeanGame(ref WeaponSlot s, Vector3 mid, float gameDt, float height, bool cut)
+        {
+            if (!s.HasPrevMid || cut)
+            {
+                s.PrevMid = mid;
+                s.HasPrevMid = true;
+                return Vector3.zero;
+            }
+            Vector3 moved = mid - s.PrevMid;
+            s.PrevMid = mid;
+            if (!(gameDt > 0f)) return moved.sqrMagnitude > 1f ? Vector3.zero : s.Lean;
+            float reach = LeanJumpSpeed * gameDt + 0.5f;
+            if (moved.sqrMagnitude > reach * reach) return Vector3.zero;
+            Vector3 target = -moved / gameDt * LeanPerSpeed;
+            float max = MaxLeanShare * height;
+            if (target.sqrMagnitude > max * max) target = target.normalized * max;
+            return Vector3.Lerp(s.Lean, target, 1f - Mathf.Exp(-gameDt * LeanRate));
+        }
 
         /// <summary>Lane B253: a colour's hue with its largest channel at 1 (zero for black).</summary>
         internal static Vector3 HueOf(Vector3 c)

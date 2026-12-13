@@ -168,7 +168,7 @@ int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
  *   header (52 bytes)
  *      0 u32 magic "FXSN"        4 u16 version (1)       6 u16 header bytes (52)
  *      8 u32 update             12 u8 flags:
- *        bit 0: in_battle        bit 1: party_sensor (MsMenuCheckLook == -1)
+ *        bit 0: in_battle        bit 1: party_sensor (MsMenuCheckLook == -1, or always-on Sensor)
  *        bit 2: show_info        bit 3: show_help (MsGetSaveMenu & 0x400)
  *        bit 4: target_scanned   bit 5: target_hidden (+0x5b8 bit 3)
  *        bit 6: scan_open        bit 7: help_enabled
@@ -188,5 +188,10 @@ int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
  *     scan_immunity_count entries of [u8 len, bytes[len]]
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_sensor(ffxu_game *g, ffxu_buf *out);
+/* Enables (1) or disables (0, default) always-on Sensor (lane B281; display-only,
+ * nothing written to game memory). Safe with NULL g. */
+void ffxu_set_always_sensor(ffxu_game *g, int32_t enabled);
+/* Returns 1 when always-on Sensor is enabled, 0 when disabled (default). */
+int32_t ffxu_always_sensor(void);
 
 #endif
