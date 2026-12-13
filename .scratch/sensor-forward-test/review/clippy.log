@@ -1,0 +1,26 @@
+Waiting for another FFXU build (/data/projects/ffx-unity/.scratch/build.lock.*, 3 slots)...
+  build.lock slot wait: 0s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 162 scale-slider, 425s (PID 179512)
+  /data/projects/ffx-unity-wt/build-waits: tools/native.sh test linux -p ffx-state-cs, 272s (PID 207959)
+  /data/projects/ffx-unity-wt/flora-wrong-places: tools/unity.sh check, 21s (PID 349148)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 30s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 162 scale-slider, 455s (PID 179512)
+  /data/projects/ffx-unity-wt/build-waits: tools/native.sh test linux -p ffx-state-cs, 302s (PID 207959)
+  /data/projects/ffx-unity-wt/menu-lines: tools/unity.sh build linux64, 8s (PID 348167)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 60s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 162 scale-slider, 485s (PID 179512)
+  /data/projects/ffx-unity-wt/build-waits: tools/native.sh test linux -p ffx-state-cs, 332s (PID 207959)
+  /data/projects/ffx-unity-wt/menu-lines: tools/unity.sh build linux64, 38s (PID 348167)
+Waiting: a small filtered test goes first (small-job tickets in /data/projects/ffx-unity/.scratch/build-small-next)...
+  build.lock slot wait: 90s; current holders:
+  /data/projects/ffx-unity: tools/release.sh 162 scale-slider, 516s (PID 179512)
+  /data/projects/ffx-unity-wt/build-waits: tools/native.sh test linux -p ffx-state-cs, 363s (PID 207959)
+  /data/projects/ffx-unity-wt/menu-lines: tools/unity.sh build linux64, 69s (PID 348167)
+native: the shared Cargo target was last built from another checkout; rebuilding this one's crates
+    Checking ffx-import v0.1.0 (/data/projects/ffx-unity-wt/sensor-forward-test/native/ffx-import)
+   Compiling ffx-unity-core v0.1.0 (/data/projects/ffx-unity-wt/sensor-forward-test/native/ffx-unity-core)
+    Checking ffx-state-cs v0.1.0 (/data/projects/ffx-unity-wt/sensor-forward-test/native/ffx-state-cs)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 9.73s
+exit 0
