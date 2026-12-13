@@ -469,6 +469,11 @@ namespace FFXU.Runtime
                 int row = m.BattleDepth == 0 ? (SummonAllowed ? Math.Max(0, Row(m, "Summon")) : 0)
                     : BenchAeon is { Length: > 0 } aeon ? Math.Max(0, AeonRow(m, aeon)) : 0;
                 press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
+                // a row number past the list's visible rows: the cursor field is the visible row and stops while the
+                // list scrolls, so count the presses down from the top instead (the list opens on its first row)
+                if (m.BattleDepth > 0 && _summonOpened && BenchAeon is { Length: > 0 } a2
+                    && int.TryParse(a2, NumberStyles.None, CultureInfo.InvariantCulture, out int want))
+                    press = _aeonDowns < want ? Down : Confirm;
             }
             if (press == 0) return false;
             string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
@@ -479,9 +484,14 @@ namespace FFXU.Runtime
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
             if (ClipDir != null) Debug.Log($"ffx bench: summon press {press} at {seen} (update {s.Update})");
+            if (press == Down && m.BattleDepth > 0 && _summonOpened) _aeonDowns++;
             // the aeon list's confirm: its intro starts now (the clip's start without --bench-clip-model). Only the list
             // the Summon row opened counts: another fighter's target window is a confirm at depth 1 too (lane B271)
-            if (press == Confirm && m.BattleDepth == 0) _summonOpened = !m.BattleTarget.Open && Row(m, "Summon") is >= 0 and var r && m.BattleCursor == r;
+            if (press == Confirm && m.BattleDepth == 0)
+            {
+                _summonOpened = !m.BattleTarget.Open && Row(m, "Summon") is >= 0 and var r && m.BattleCursor == r;
+                _aeonDowns = 0;
+            }
             else if (press == Confirm && _summonOpened && !m.BattleTarget.Open) _aeonChosen = true;
             return false;
         }
@@ -503,6 +513,7 @@ namespace FFXU.Runtime
         /// <summary>Lane B271: <c>--bench-summon-after=MODEL</c>: Yuna summons only once that model is drawn (Seymour's Anima, m125).</summary>
         private static readonly string? SummonAfter = GameSettings.Arg("bench-summon-after");
         private bool _summonAllowed;
+        private int _aeonDowns;
         private double _runSpeed;
         private bool SummonAllowed => _summonAllowed || SummonAfter is not { Length: > 0 };
 
