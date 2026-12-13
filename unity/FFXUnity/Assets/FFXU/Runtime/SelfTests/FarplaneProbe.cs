@@ -495,7 +495,8 @@ namespace FFXU.Runtime
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visible <= 0 || d.IndexCount < 6 || d.LineList) continue;
                 var kind = FieldPyreflyArt.Classify(map, d.Texture);
                 if (kind == FieldPyreflyArt.Kind.Other) continue;
                 string? id = draw.IdOf(i);
@@ -514,7 +515,9 @@ namespace FFXU.Runtime
                     int n = 0;
                     for (int k = 0; k < 6; k++)
                     {
-                        int v = d.First + frame.Indices[b + k];
+                        int localIdx = frame.Indices[b + k];
+                        if ((uint)localIdx >= (uint)visible) continue;
+                        int v = d.First + localIdx;
                         if ((uint)v >= (uint)frame.Positions.Length || !EffectDrawView.ValidPoint(frame.Positions[v])) continue;
                         var p = frame.Positions[v];
                         c += p; n++; lo = Vector3.Min(lo, p); hi = Vector3.Max(hi, p);
