@@ -7,6 +7,8 @@ namespace FFXU.Runtime.Effects
     /// Lane B312: ascending in-place heapsort for floats. Unity's Mono <c>List&lt;float&gt;.Sort()</c> and
     /// <c>Array.Sort&lt;float&gt;</c> allocate a comparer each call; this does not. Callers pass finite values (the
     /// order of NaNs is not defined); equal values may swap, which no median or percentile can tell apart.
+    /// Lane B315: every float sort on a runtime path goes through here; <c>FloatSortGuardTests</c> reads
+    /// <c>Assets/FFXU/Runtime</c> for any other, outside the tests and an allow-list of checks and benches.
     /// </summary>
     internal static class FloatSort
     {
