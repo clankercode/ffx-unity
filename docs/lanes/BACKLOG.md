@@ -862,6 +862,20 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     (252 now).
   - **Subtitle size** (owner request 2026-12-13 22:xx: "scaling for just subtitles (on top of UI scaling)") → **lane
     B282 `subtitle-scale`** (agy Neon; brief `docs/lanes/briefs/B282-subtitle-scale.md`).
+    **Landed 759ffd121** (b8ba093d9; Opus medium review: land with follow-ups, no fixes). Settings › Interface
+    "Subtitle size" 50%-200% on top of Interface scale, `--subtitle-scale=N`; one helper
+    (`SubtitleScale.MultiplierForPanel`) sizes bare lines (cutscene, field, battle, movie subtitles, speaker
+    names, band); framed boxes, choices, blitzball labels and menus keep their size; 100% draws as before.
+    Grows upward, clears the battle party panel and Skip FMV; 20/20 tests. Owner check 259. Follow-ups: (a) merging
+    B280 `ui-scale-2` gives 2 small text conflicts (OptionsPanel Scale-row callback + Confirm dispatch,
+    `UserSettings.Clamp`): keep both, and B280's Confirm(row) must still reset Subtitle size; (b) plateless field
+    prompts (examine lines) also scale, by the same bare-line rule.
+  - **Small follow-ups** (B277 review, B281 review follow-ups a and c) → **lane B285 `small-followups`** (agy
+    Neon). **Landed 785835d10** (7596283d7; Opus medium review: land with follow-ups, 1 fix c34cde063: a pinned row
+    lost its grey after Refresh, e.g. after F7). The party picker's HP bar uses B94's rule (orange under 50%,
+    red-orange at 25% or less, KO wins); every command-line Settings row greys in `OptionsPanel.Choice`;
+    `Interop/README.md` says how to count `ffxu_*` symbols (253). Owner check 260. Nits: Classic bar-track style
+    nobody asked for, duplicate Classic USS rules, KO derived twice.
   - **Blitzball auto Tech Copy** (owner request 2026-12-13 22:3x: press Tech Copy for the player so fast play
     doesn't miss chances; the copy can still fail; a small Blitzball section beside AP share) → **lane B283
     `blitz-techcopy`** (Opus high; brief `docs/lanes/briefs/B283-blitz-techcopy.md`).
