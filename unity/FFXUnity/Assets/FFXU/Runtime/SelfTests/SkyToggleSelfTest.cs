@@ -46,7 +46,12 @@ namespace FFXU.Runtime
                 if (p.Length != 2 || !int.TryParse(p[0], out int map) || !int.TryParse(p[1], out int entrance))
                 { Finish(false, "--sky-jump takes MAP,ENTRANCE"); yield break; }
                 if (!game.RequestMapJump(map, entrance)) { Finish(false, $"the game refused the jump to map {map}: {game.LastError}"); yield break; }
-                yield return WaitFor(deadline, s => s.World.Map == map && s.World.PlayerControl && !s.World.MapChange, $"map {map}");
+                bool needControl = GameSettings.Arg("sky-walk") != null;
+                // B309 review: control as before where the room gives it; look-only runs go on after the grace in cutscene rooms
+                var gate = new WarpWait.ControlOrGrace();
+                yield return WaitFor(deadline, _ => needControl
+                    ? WarpWait.IsReady(host, map, requireControl: true)
+                    : gate.Step(host, map, Time.realtimeSinceStartupAsDouble), $"map {map}");
                 if (_finished) yield break;
             }
             // the room check's walker (lane B19): MAP,... with / between alternatives (Besaid's falls: 20,21/22,22)

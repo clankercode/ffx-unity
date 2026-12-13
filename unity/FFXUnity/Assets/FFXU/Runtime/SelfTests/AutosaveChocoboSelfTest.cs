@@ -89,7 +89,9 @@ namespace FFXU.Runtime.SelfTests
             while (Time.realtimeSinceStartupAsDouble < deadline && !Late())
             {
                 if (host.Error.Length != 0) { Finish(false, host.Error); yield break; }
-                bool ok = WorldReady(host) && (!wantMap.HasValue || host.View.Current!.World.Map == wantMap.Value);
+                bool ok = wantMap.HasValue
+                    ? WarpWait.IsReady(host, wantMap.Value, requireControl: true) && StateView3D.Instance is { Posed: { Models: > 0 } }
+                    : WorldReady(host);
                 if (ok)
                 {
                     if (readySince < 0) readySince = Time.realtimeSinceStartupAsDouble;

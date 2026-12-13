@@ -162,7 +162,7 @@ namespace FFXU.Modding
                 }
                 if (!_spedUp) { _spedUp = true; host.Game!.SetSpeed(4.0); }
                 if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); _belgReadyAt = 0; return false; }
-                if (!FieldReady(s, now)) { _belgReadyAt = 0; return false; }
+                if (!WarpWait.IsReady(host, 0x4b, requireControl: true) || !FieldReady(s, now)) { _belgReadyAt = 0; return false; }
                 if (_belgReadyAt == 0) _belgReadyAt = now;
                 if (now - _belgReadyAt >= 3.0 && now >= _nextTalk)
                 {

@@ -158,7 +158,7 @@ namespace FFXU.Runtime
                     || GameHost.Instance!.Game!.RequestMapJump(map, ent) != true)
                 { Finish(false, "--sleeves-warp " + warp + " refused"); yield break; }
                 yield return Seconds(1, "warping");
-                while (!Settled() || Party().Count == 0) { Progress("waiting for the warped room"); yield return null; }
+                while (!WarpWait.IsReady(GameHost.Instance, map) || !Settled() || Party().Count == 0) { Progress("waiting for the warped room"); yield return null; }
             }
             yield return EncountersOff();
             if (_finish) yield break;

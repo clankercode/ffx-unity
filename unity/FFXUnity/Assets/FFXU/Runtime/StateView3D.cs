@@ -3572,6 +3572,9 @@ namespace FFXU.Runtime
         /// <summary>Review (B181): whether the game draws <paramref name="slot"/> in its VFX pass this update (its own dissolve).</summary>
         internal bool GameDissolves(ushort slot) => !_noVfxActors && _vfxActors.IsDrawn(slot);
 
+        /// <summary>Lane B300 (pose trace): the game's VFX-pass draw of <paramref name="slot"/> this update and its mesh alpha.</summary>
+        internal string VfxTrace(ushort slot) => _vfxActors.Trace(slot);
+
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
 
         /// <summary>Lane B159: per-room geometry audit counts comparing game drawn state vs FFXU drawn state.</summary>
