@@ -2347,7 +2347,13 @@ and room). Grouped by cause; started lanes first.
   lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
 - **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): lane B304
   `tutorial-machines` (agy Neon, started 2026-12-14 after B289 landed): survey first, then build the screens FFXU
-  doesn't draw, the B289 way.
+  doesn't draw, the B289 way. **Landed f9bbec1d3** (e51469d3c; Opus-high review: land with follow-ups, 3 fixes:
+  diagram textures freed on page close cead2dc74, monitor-pick skip grace resets on title/battle/room/load
+  ae1877d53, B289 arena=help self-test waits for the screen 234738871; native 709/0/4, EditMode 72/72, sweep 3/3).
+  Follow-ups: (a) a diagram's first show costs 1-5 ms on the main thread (crop, flip, mip upload): move to a worker
+  or drop the mips; (b) remove the stale `#[allow(dead_code)]` on `SBIN_HELP` and the second `getters_table` read
+  in `arena.rs`; (c) no live check that a monitor-picked tutorial plays with "Story tutorials: Skip" on (owner
+  check 279); (d) self-tests that send Confirm on a timer should wait for the screen's own state (class fix).
 - **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
   7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
   drop the unused `RagdollGuard.Append`. Owner check 261.

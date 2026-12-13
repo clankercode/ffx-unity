@@ -2049,6 +2049,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      lists and help text, at 4:3 and 21:9. (4) Dialogue and tutorial windows outside Blitzball look as in 165.
      Result:
 
+279. **Sphere Monitors and Triangle › Help** (B304 tutorial-machines, f9bbec1d3). (1) Walk up to a Sphere Monitor
+     (Calm Lands entrance, Thunder Plains agency or Kilika Inn) in Remastered, then Classic (F7): the menu opens in
+     FFXU's field-menu style with Tutorials, Fiend Info (where practice fiends exist) and Basic Terms. (2) With mouse,
+     keyboard and pad: Basic Terms is a two-column grid; Battle Mode a diagram with callout cards; The CTB Window a
+     tall diagram beside the text; Overdrives a diagram above the text; Elements all three paragraphs. (3) The top
+     menu shows Exit, pages below it Back. (4) With "Story tutorials: Skip" on, a tutorial picked from the monitor
+     plays, with the manual Skip button. (5) Leave the room, then reach a story tutorial: it is skipped as before.
+     (6) Triangle › Help › Basic Terms › Overdrives: the same diagram layout. (7) Close and reopen a diagram page a
+     few times: no slowdown builds up.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
