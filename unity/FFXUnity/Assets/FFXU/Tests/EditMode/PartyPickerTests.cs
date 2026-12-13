@@ -538,5 +538,252 @@ namespace FFXU.Tests
             GameInput.ProjectHorizontalStick(ref lx, ref ly);
             Assert.That((lx, ly), Is.EqualTo(((short)3000, (short)-2000)));
         }
+
+        /// <summary>
+        /// Lane B252: a weapon or armour model's root in the picker is the holder's element frame itself, moved by the
+        /// point's offset in that frame. The game's matrices say so (<c>--pose-gear</c>: every party weapon's root in its
+        /// holder's element frame is <c>r 0,0,0</c>; Tidus's shield <c>w068</c> sits at <c>p -1.60,0,0.80</c> from
+        /// element 13, his point's offset). With the exporter's FlipXY on the root (the first fix) this failed by 180°.
+        /// </summary>
+        [Test]
+        public void GearRootIsTheElementFrameMovedByThePointsOffset()
+        {
+            var node = new UnityEngine.GameObject("element");
+            try
+            {
+                var bonePos = new UnityEngine.Vector3(1.5f, -20000.2f, 0.7f);
+                var boneRot = UnityEngine.Quaternion.Euler(30f, -70f, 115f);
+                node.transform.SetPositionAndRotation(bonePos, boneRot);
+
+                PartyPickerStage.GearRoot(bonePos, boneRot, UnityEngine.Vector3.zero, out var at, out var turn);
+                Assert.That(UnityEngine.Vector3.Distance(at, bonePos), Is.LessThan(1e-4f));
+                Assert.That(UnityEngine.Quaternion.Angle(turn, boneRot), Is.LessThan(0.01f));
+
+                var offset = new UnityEngine.Vector3(-1.6f, 0f, 0.8f);
+                PartyPickerStage.GearRoot(bonePos, boneRot, offset, out var shifted, out var turned);
+                Assert.That(UnityEngine.Vector3.Distance(shifted, node.transform.TransformPoint(offset)), Is.LessThan(1e-3f));
+                Assert.That(UnityEngine.Quaternion.Angle(turned, boneRot), Is.LessThan(0.01f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(node);
+            }
+        }
+
+        private static UnityEngine.Transform Node(string name, UnityEngine.Transform parent, UnityEngine.Vector3 at,
+            UnityEngine.Quaternion turn)
+        {
+            var t = new UnityEngine.GameObject(name).transform;
+            t.SetParent(parent, false);
+            t.localPosition = at;
+            t.localRotation = turn;
+            return t;
+        }
+
+        /// <summary>
+        /// Lane B252: a rigid weapon part is drawn at its model's base element, as the world view's <c>TickRigid</c>
+        /// puts it. Brotherhood (<c>w002</c>) has two rigid parts on elements 2 and 3, turned 90° about z from the root;
+        /// the picker drew them at the root (identity), so the blade hung down Tidus's leg. Before the fix this failed:
+        /// nothing placed them (the part stayed at identity).
+        /// </summary>
+        [Test]
+        public void RigidPartsSitAtTheirModelsBaseElement()
+        {
+            var root = new UnityEngine.GameObject("w002").transform;
+            try
+            {
+                var e0 = Node("SkeletonNode_0", root, UnityEngine.Vector3.zero, UnityEngine.Quaternion.identity);
+                var e1 = Node("SkeletonNode_1", e0, UnityEngine.Vector3.zero, UnityEngine.Quaternion.Euler(0f, 0f, 90f));
+                var e2 = Node("SkeletonNode_2", e1, new UnityEngine.Vector3(0.5f, 0f, 0f), UnityEngine.Quaternion.Euler(10f, 0f, 0f));
+                var holder = Node("MeshNode0", root, UnityEngine.Vector3.zero, UnityEngine.Quaternion.identity);
+                var shape = Node("MeshNode0Shape", holder, UnityEngine.Vector3.zero, UnityEngine.Quaternion.identity);
+                var renderer = shape.gameObject.AddComponent<UnityEngine.MeshRenderer>();
+                var meta = MeshExtras.OfModel(0);
+                var parts = new[] { new ClassicLibrary.Part(renderer, new UnityEngine.Mesh(), meta, 0, 0) };
+                var nodes = new System.Collections.Generic.Dictionary<int, UnityEngine.Transform> { [0] = e0, [1] = e1, [2] = e2 };
+
+                int placed = PartyPickerStage.PlaceRigidParts(root, parts, new ushort[] { 2 }, nodes);
+                Assert.That(placed, Is.EqualTo(1));
+                Assert.That(UnityEngine.Vector3.Distance(shape.position, e2.position), Is.LessThan(1e-4f));
+                Assert.That(UnityEngine.Quaternion.Angle(shape.rotation, e2.rotation), Is.LessThan(0.01f));
+
+                // a part whose model has no base entry is left where it is
+                Assert.That(PartyPickerStage.PlaceRigidParts(root, parts, System.Array.Empty<ushort>(), nodes), Is.EqualTo(0));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+            }
+        }
+
+        /// <summary>
+        /// Lane B252: Rikku's claws (<c>w062</c>) repeat her forearm chain below the element they are bound to (joints 3
+        /// and 4 are 2.02 and 2.27 long, as her elements 11 and 12): the claws follow those elements. A weapon whose chain
+        /// differs (a sword's single blade joint) follows nothing.
+        /// </summary>
+        [Test]
+        public void AWeaponThatRepeatsTheHoldersChainFollowsIt()
+        {
+            var holderRoot = new UnityEngine.GameObject("c007").transform;
+            var gearRoot = new UnityEngine.GameObject("w062").transform;
+            try
+            {
+                var id = UnityEngine.Quaternion.identity;
+                var h8 = Node("SkeletonNode_8", holderRoot, UnityEngine.Vector3.zero, id);
+                var h9 = Node("SkeletonNode_9", h8, UnityEngine.Vector3.zero, UnityEngine.Quaternion.Euler(20f, 40f, 0f));
+                var h10 = Node("SkeletonNode_10", h9, UnityEngine.Vector3.zero, UnityEngine.Quaternion.Euler(-50f, 10f, 40f));
+                var h11 = Node("SkeletonNode_11", h10, new UnityEngine.Vector3(2.02f, 0f, 0f), id);
+                var h12 = Node("SkeletonNode_12", h11, new UnityEngine.Vector3(2.27f, 0f, 0f), id);
+                var holder = new System.Collections.Generic.Dictionary<int, UnityEngine.Transform>
+                    { [8] = h8, [9] = h9, [10] = h10, [11] = h11, [12] = h12 };
+
+                var g0 = Node("SkeletonNode_0", gearRoot, UnityEngine.Vector3.zero, id);
+                var g1 = Node("SkeletonNode_1", g0, UnityEngine.Vector3.zero, id);
+                var g2 = Node("SkeletonNode_2", g1, UnityEngine.Vector3.zero, id);
+                var g3 = Node("SkeletonNode_3", g2, new UnityEngine.Vector3(2.02f, 0f, 0f), id);
+                var g4 = Node("SkeletonNode_4", g3, new UnityEngine.Vector3(2.27f, 0f, 0f), id);
+                Node("SkeletonNode_5", g0, UnityEngine.Vector3.zero, id);
+                var gear = new System.Collections.Generic.Dictionary<int, UnityEngine.Transform>
+                    { [0] = g0, [1] = g1, [2] = g2, [3] = g3, [4] = g4 };
+
+                var pairs = PartyPickerStage.MatchFollow(gear, holder, 8);
+                Assert.That(pairs.Count, Is.EqualTo(4));
+                Assert.That(pairs[0].Gear, Is.SameAs(g1)); Assert.That(pairs[0].Holder, Is.SameAs(h9));
+                Assert.That(pairs[3].Gear, Is.SameAs(g4)); Assert.That(pairs[3].Holder, Is.SameAs(h12));
+
+                // a blade 3 long where the hand's next bone is 2.02: no follow
+                g3.localPosition = new UnityEngine.Vector3(3f, 0f, 0f);
+                Assert.That(PartyPickerStage.MatchFollow(gear, holder, 8), Is.Empty);
+                // all-zero chains (a sword's joints all at the grip) are not a limb
+                g3.localPosition = UnityEngine.Vector3.zero;
+                g4.localPosition = UnityEngine.Vector3.zero;
+                h11.localPosition = UnityEngine.Vector3.zero;
+                h12.localPosition = UnityEngine.Vector3.zero;
+                Assert.That(PartyPickerStage.MatchFollow(gear, holder, 8), Is.Empty);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(holderRoot.gameObject);
+                UnityEngine.Object.DestroyImmediate(gearRoot.gameObject);
+            }
+        }
+
+        /// <summary>
+        /// Lane B252: a chain only cloth is skinned to (Rikku's headband tails stood straight up as "sticks" over her
+        /// head) hangs straight down from its root after the pose, each bone keeping its length; a bone shared with the
+        /// body is not in a chain. Before the fix the chain kept its rest (pointing up).
+        /// </summary>
+        [Test]
+        public void ClothOnlyChainsHangStraightDown()
+        {
+            var root = new UnityEngine.GameObject("c007").transform;
+            try
+            {
+                var id = UnityEngine.Quaternion.identity;
+                var head = Node("SkeletonNode_32", root, new UnityEngine.Vector3(0f, 10f, 0f), id);
+                var b33 = Node("SkeletonNode_33", head, UnityEngine.Vector3.zero, id);
+                var b34 = Node("SkeletonNode_34", b33, new UnityEngine.Vector3(0f, 1f, 0f), id);
+                var b35 = Node("SkeletonNode_35", b34, new UnityEngine.Vector3(0.3f, 1f, 0f), id);
+                var only = new System.Collections.Generic.Dictionary<UnityEngine.Transform, bool>
+                    { [head] = false, [b33] = true, [b34] = true, [b35] = true };
+                var chains = PartyPickerStage.ChainsOf(only);
+                Assert.That(chains.Length, Is.EqualTo(1));
+                Assert.That(chains[0], Is.EqualTo(new[] { b33, b34, b35 }));
+
+                float l1 = UnityEngine.Vector3.Distance(b33.position, b34.position);
+                float l2 = UnityEngine.Vector3.Distance(b34.position, b35.position);
+                Assert.That(b35.position.y, Is.GreaterThan(b33.position.y)); // up, as drawn before
+                PartyPickerStage.HangChains(chains);
+                var down1 = (b34.position - b33.position).normalized;
+                var down2 = (b35.position - b34.position).normalized;
+                Assert.That(UnityEngine.Vector3.Dot(down1, UnityEngine.Vector3.down), Is.GreaterThan(0.999f));
+                Assert.That(UnityEngine.Vector3.Dot(down2, UnityEngine.Vector3.down), Is.GreaterThan(0.999f));
+                Assert.That(UnityEngine.Vector3.Distance(b33.position, b34.position), Is.EqualTo(l1).Within(1e-4f));
+                Assert.That(UnityEngine.Vector3.Distance(b34.position, b35.position), Is.EqualTo(l2).Within(1e-4f));
+                Assert.That(head.position, Is.EqualTo(new UnityEngine.Vector3(0f, 10f, 0f)));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+            }
+        }
+
+        [Test]
+        public void BodyCapsulesKeepOnlyThoseAChainCanReachAndNotItsRoot()
+        {
+            var root = new UnityEngine.GameObject("c007").transform;
+            try
+            {
+                var id = UnityEngine.Quaternion.identity;
+                var a = Node("SkeletonNode_33", root, new UnityEngine.Vector3(0f, 10f, 0f), id);
+                var b = Node("SkeletonNode_34", a, new UnityEngine.Vector3(0f, -1f, 0f), id);
+                var chains = new[] { new[] { a, b } };
+                var bind = UnityEngine.Matrix4x4.identity;
+                var body = new[]
+                {
+                    // the head the chain is tied to: holds its root, dropped
+                    new PartyPickerStage.BodyCapsule(root, bind, new UnityEngine.Vector3(0f, 10.2f, 0f), new UnityEngine.Vector3(0f, 9.9f, 0f), 0.4f),
+                    // the chest just under it: kept
+                    new PartyPickerStage.BodyCapsule(root, bind, new UnityEngine.Vector3(0f, 9.5f, -0.5f), new UnityEngine.Vector3(0f, 8.5f, -0.5f), 0.3f),
+                    // a foot far below the chain's reach: dropped
+                    new PartyPickerStage.BodyCapsule(root, bind, new UnityEngine.Vector3(0f, 1f, 0f), new UnityEngine.Vector3(0f, 0f, 0f), 0.3f),
+                };
+                var kept = PartyPickerStage.ClearOfChains(body, chains);
+                Assert.That(kept.Length, Is.EqualTo(1));
+                Assert.That(kept[0].A, Is.EqualTo(body[1].A));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+            }
+        }
+
+        [Test]
+        public void HungChainsDrapeOverTheBodyNotThroughIt()
+        {
+            // review B252: Rikku leans forward in her idle, so straight down from her headband runs through her chest;
+            // a chain must hang as far down as the body lets it and no further
+            var root = new UnityEngine.GameObject("c007").transform;
+            try
+            {
+                var id = UnityEngine.Quaternion.identity;
+                var a = Node("SkeletonNode_33", root, new UnityEngine.Vector3(0.1f, 10f, 0f), id);
+                var b = Node("SkeletonNode_34", a, new UnityEngine.Vector3(0f, 1f, 0f), id);
+                var c = Node("SkeletonNode_35", b, new UnityEngine.Vector3(0f, 1f, 0f), id);
+                var d = Node("SkeletonNode_36", c, new UnityEngine.Vector3(0f, 1f, 0f), id);
+                var chains = new[] { new[] { a, b, c, d } };
+                // a torso, leaning under the chain's root: axis from (0,9.4,-0.3) to (0,7,-0.6), radius 0.5
+                var body = new[]
+                {
+                    new PartyPickerStage.PosedCapsule(new UnityEngine.Vector3(0f, 9.4f, -0.3f), new UnityEngine.Vector3(0f, 7f, -0.6f), 0.5f),
+                };
+                PartyPickerStage.HangChains(chains, body);
+                var joints = new[] { a, b, c, d };
+                for (int i = 0; i + 1 < joints.Length; i++)
+                {
+                    var p = joints[i].position;
+                    var q = joints[i + 1].position;
+                    Assert.That(UnityEngine.Vector3.Distance(p, q), Is.EqualTo(1f).Within(1e-3f), "bone length kept");
+                    for (int s = 0; s <= 10; s++)
+                    {
+                        var x = UnityEngine.Vector3.Lerp(p, q, s / 10f);
+                        float dist = FFXU.Runtime.Effects.ClothFallback.DistanceToSegment(x, body[0].A, body[0].B);
+                        Assert.That(dist, Is.GreaterThan(0.5f - 0.02f), $"bone {i} enters the body at {x}");
+                    }
+                }
+                // still hanging: every bone goes down, the body slopes away under it, so the chain ends below its root
+                Assert.That(b.position.y, Is.LessThan(a.position.y));
+                Assert.That(c.position.y, Is.LessThan(b.position.y));
+                Assert.That(d.position.y, Is.LessThan(c.position.y));
+                Assert.That((b.position - a.position).normalized.y, Is.LessThan(-0.5f), "turned only as far as the body asks");
+                // and with no body the same chain hangs straight through
+                PartyPickerStage.HangChains(chains);
+                Assert.That((d.position - a.position).normalized.y, Is.LessThan(-0.999f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+            }
+        }
     }
 }
