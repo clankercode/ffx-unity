@@ -77,36 +77,48 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>
         /// The verify scan of one rig: each body (alive, active, its place, turn, speed and spin), its capsule and its
         /// joint (a connected body alive and active, finite anchors). Null when all is well, else the first bad value with
-        /// its owner (<paramref name="owner"/>, the body's number and the bone it moves). Allocates (verify only).
+        /// its owner (<paramref name="owner"/>, the body's number and the bone it moves). Allocates only for a bad value.
         /// </summary>
-        public static string? Scan(RagdollRig rig, string owner)
+        public static string? Scan(RagdollRig rig, string owner) => ScanRig(rig) is { } bad ? owner + bad : null;
+
+        /// <summary><see cref="Scan(RagdollRig, string)"/> with the owner's name made only for a bad value (each step).</summary>
+        public static string? Scan(RagdollRig rig, string model, int slot, string role) =>
+            ScanRig(rig) is { } bad ? $"{model}#{slot} ({role}){bad}" : null;
+
+        private static string? ScanRig(RagdollRig rig)
         {
-            if (rig.Root == null) return $"{owner}: its rig is destroyed but still stepped";
+            if (rig.Root == null) return ": its rig is destroyed but still stepped";
             for (int b = 0; b < rig.Parts.Length; b++)
             {
                 var part = rig.Parts[b];
-                string who = $"{owner} body {b} (bone {(part.Lead != null ? part.Lead.name : "destroyed")})";
-                if (part.Body == null) return $"{who}: its rigid body is destroyed";
-                if (!part.Body.gameObject.activeInHierarchy) continue;
-                var at = part.Body.position;
-                if (!Place(at)) return $"{who}: at {at}";
-                if (!Turn(part.Body.rotation)) return $"{who}: turned {part.Body.rotation}";
-                if (!part.Body.isKinematic)
-                {
-                    if (!Speed(part.Body.linearVelocity, MostSpeed)) return $"{who}: moving {part.Body.linearVelocity}";
-                    if (!Speed(part.Body.angularVelocity, MostSpin)) return $"{who}: spinning {part.Body.angularVelocity}";
-                }
-                if (part.Capsule == null) return $"{who}: its capsule is destroyed";
-                if (Capsule(part.Capsule.radius, part.Capsule.height) is { } bad) return $"{who}: {bad}";
-                if (!Finite(part.Capsule.center)) return $"{who}: its capsule's centre {part.Capsule.center}";
-                if (part.Joint is { } joint)
-                {
-                    if (joint == null) return $"{who}: its joint is destroyed";
-                    if (joint.connectedBody == null) return $"{who}: its joint is linked to a destroyed body";
-                    if (!joint.connectedBody.gameObject.activeInHierarchy) return $"{who}: its joint is linked to a disabled body";
-                    if (!Finite(joint.anchor) || !Finite(joint.connectedAnchor) || !Finite(joint.axis))
-                        return $"{who}: its joint's anchor {joint.anchor}, connected {joint.connectedAnchor}, axis {joint.axis}";
-                }
+                if (ScanPart(in part) is { } bad) return $" body {b} (bone {(part.Lead != null ? part.Lead.name : "destroyed")}): {bad}";
+            }
+            return null;
+        }
+
+        /// <summary>One body of <see cref="Scan"/>: null when all is well (no allocation), else what is wrong.</summary>
+        private static string? ScanPart(in RagdollRig.Part part)
+        {
+            if (part.Body == null) return "its rigid body is destroyed";
+            if (!part.Body.gameObject.activeInHierarchy) return null;
+            var at = part.Body.position;
+            if (!Place(at)) return $"at {at}";
+            if (!Turn(part.Body.rotation)) return $"turned {part.Body.rotation}";
+            if (!part.Body.isKinematic)
+            {
+                if (!Speed(part.Body.linearVelocity, MostSpeed)) return $"moving {part.Body.linearVelocity}";
+                if (!Speed(part.Body.angularVelocity, MostSpin)) return $"spinning {part.Body.angularVelocity}";
+            }
+            if (part.Capsule == null) return "its capsule is destroyed";
+            if (Capsule(part.Capsule.radius, part.Capsule.height) is { } capsule) return capsule;
+            if (!Finite(part.Capsule.center)) return $"its capsule's centre {part.Capsule.center}";
+            if (part.Joint is { } joint)
+            {
+                if (joint == null) return "its joint is destroyed";
+                if (joint.connectedBody == null) return "its joint is linked to a destroyed body";
+                if (!joint.connectedBody.gameObject.activeInHierarchy) return "its joint is linked to a disabled body";
+                if (!Finite(joint.anchor) || !Finite(joint.connectedAnchor) || !Finite(joint.axis))
+                    return $"its joint's anchor {joint.anchor}, connected {joint.connectedAnchor}, axis {joint.axis}";
             }
             return null;
         }
