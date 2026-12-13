@@ -3608,6 +3608,18 @@ namespace FFXU.Runtime
         {
             var stage = _reserveGearStage;
             if (stage.Holders.Count == 0 && stage.Count == 0) { _reserveWeaponPlaced.Clear(); return; }
+            if (!UI.Battle.ReserveGearStage.Measure) { PlaceReserveGearNow(stage); return; }
+            long ticks = System.Diagnostics.Stopwatch.GetTimestamp(), bytes = Allocation.AllocCounter.TotalBytes();
+            PlaceReserveGearNow(stage);
+            UI.Battle.ReserveGearStage.Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+            long allocated = Allocation.AllocCounter.Since(bytes);
+            if (allocated >= 0 && UI.Battle.ReserveGearStage.Bytes >= 0) UI.Battle.ReserveGearStage.Bytes += allocated;
+            else UI.Battle.ReserveGearStage.Bytes = -1;
+            UI.Battle.ReserveGearStage.Frames++;
+        }
+
+        private void PlaceReserveGearNow(UI.Battle.ReserveGearStage stage)
+        {
             stage.Tick(_library, transform, HiddenLayer, _cancel.Token);
             stage.SyncDetail();
             _reserveWeaponPlaced.Clear();
