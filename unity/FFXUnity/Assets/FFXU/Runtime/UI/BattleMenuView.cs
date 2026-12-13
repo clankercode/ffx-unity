@@ -42,6 +42,8 @@ namespace FFXU.Runtime.UI
         }
         private readonly List<ReserveRow> _reserveRows = new();
         private readonly List<int> _reserveSlots = new();
+        // lane B284: each reserve slot's worn gear (weapon model id | armour model id << 16), for ReserveGearStage
+        private readonly List<uint> _reserveGear = new();
         private readonly CursorIntent _reserveIntent = new();
         private int _reserveCursor = -1, _reserveScope = -1, _reserveHovered = -1, _reserveAttempts, _reservePortraitsVersion = -1;
         private double _reserveLastRequest;
@@ -840,6 +842,7 @@ namespace FFXU.Runtime.UI
                 _reserveHovered = -1;
                 _reserveIntent.Clear();
                 _reserveSlots.Clear();
+                _reserveGear.Clear();
                 Ui.Show(_reserveRoot, false);
                 StateView3D.Instance?.SetPortraitReserveSlots(null);
             }
@@ -859,6 +862,7 @@ namespace FFXU.Runtime.UI
             var view = BattleData.Shared.View;
             var portraits = BattleHudView.Current?.Portraits;
             _reserveSlots.Clear();
+            _reserveGear.Clear();
             int count = Math.Min(list.Count, BattleView.MaxReserve);
             ReserveRowCount = count;
             for (int i = 0; i < count; i++)
@@ -879,14 +883,18 @@ namespace FFXU.Runtime.UI
                     dead = hp <= 0;
                 }
                 int slot = rm != null && rm.Slot >= 0 ? rm.Slot : BattleHudView.ActorOf(s, actor)?.Slot ?? -1;
-                if (slot >= 0) _reserveSlots.Add(slot);
+                if (slot >= 0)
+                {
+                    _reserveSlots.Add(slot);
+                    _reserveGear.Add(rm != null ? rm.WeaponModel | (uint)rm.ArmourModel << 16 : 0u);
+                }
                 int portraitCell = portraits != null && actor >= 0 && actor < 8 ? portraits.AssignReserve(actor) : -1;
                 string name = BattleData.Shared.Name(s, text, actor);
                 _reserveRows[i].Show(actor, name, hp, maxHp, mp, maxMp, dead, stone, rm, text, i == cursor, cell.Locked, portraitCell);
             }
             for (int i = count; i < _reserveRows.Count; i++) Ui.Show(_reserveRows[i].Root, false);
             if (portraits != null) _reservePortraitsVersion = portraits.Version;
-            StateView3D.Instance?.SetPortraitReserveSlots(_reserveSlots);
+            StateView3D.Instance?.SetPortraitReserveSlots(_reserveSlots, _reserveGear);
         }
 
         private void HoverReserve(int row)
