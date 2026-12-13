@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
 using NUnit.Framework;
@@ -56,18 +57,140 @@ namespace FFXU.Tests
             var type = typeof(FieldMenuView).GetNestedType("PartyTable", System.Reflection.BindingFlags.NonPublic);
             Assert.That(type, Is.Not.Null, "Field menu should render a party table");
             var table = System.Activator.CreateInstance(type!, new object[] { root });
-            var render = type!.GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var render = type!.GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+                null, new[] { typeof(Snapshot), typeof(UiText) }, null)!;
             var args = new object[] { s, new UiText() };
             render.Invoke(table, args);
             var first = root.Q("field-party-row-0");
-            Assert.That(first.Children().Cast<Label>().Select(x => x.text),
+            Assert.That(first.Query<Label>().ToList().Select(x => x.text),
                 Is.EqualTo(new[] { "#1", "3", "101 / 200", "10 / 20", "—" }));
             Assert.That(root.Q("field-party-row-2").Q<Label>().text, Is.EqualTo("#2"));
             Assert.That(root.Q("field-party-row-3").style.display.value, Is.EqualTo(DisplayStyle.None));
             s.Save.Members[1].Hp = 0;
             render.Invoke(table, args);
-            Assert.That(first.Children().Cast<Label>().Select(x => x.text),
+            Assert.That(first.Query<Label>().ToList().Select(x => x.text),
                 Is.EqualTo(new[] { "#1", "3", "0 / 200", "10 / 20", "KO" }));
+            var hpFill = first.Q("field-party-row-0-hp-fill");
+            Assert.That(hpFill, Is.Not.Null);
+            Assert.That(hpFill.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(first.Q(className: "field-party-hp").ClassListContains(PartyBars.HpKoClass), Is.True);
+        }
+
+        [Test]
+        public void PartyTableRendersBarsForActiveAndReserveWithB94ColoursAndLiveUpdates()
+        {
+            var s = Snap();
+            s.Save.Frontline = new byte[] { 0, 1, 2 };
+            s.Save.Backline = new byte[] { 3, 4, 5, 8 };
+            // 0: full HP/MP, 50% S.Lv
+            s.Save.Members[0].Hp = 200; s.Save.Members[0].MaxHp = 200;
+            s.Save.Members[0].Mp = 50; s.Save.Members[0].MaxMp = 50;
+            s.Save.Members[0].SphereLevels = 2;
+            // 1: low HP (<50%, >25%), partial MP, 0 AP
+            s.Save.Members[1].Hp = 90; s.Save.Members[1].MaxHp = 200;
+            s.Save.Members[1].Mp = 25; s.Save.Members[1].MaxMp = 100;
+            s.Save.Members[1].SphereLevels = 1;
+            // 2: critical HP (25%), 0 MP, maxed S.Lv (99)
+            s.Save.Members[2].Hp = 50; s.Save.Members[2].MaxHp = 200;
+            s.Save.Members[2].Mp = 0; s.Save.Members[2].MaxMp = 40;
+            s.Save.Members[2].SphereLevels = 99;
+            // 3 (reserve): KO (0 HP), over-max MP clamp, 75% S.Lv
+            s.Save.Members[3].Hp = 0; s.Save.Members[3].MaxHp = 300;
+            s.Save.Members[3].Mp = 80; s.Save.Members[3].MaxMp = 60;
+            s.Save.Members[3].SphereLevels = 4;
+            // 4 (reserve): 50% exact boundary = Normal HP
+            s.Save.Members[4].Hp = 100; s.Save.Members[4].MaxHp = 200;
+            s.Save.Members[4].Mp = 10; s.Save.Members[4].MaxMp = 20;
+            s.Save.Members[4].SphereLevels = 0;
+            // 5 (reserve): S.Lv 0, AP 0 -> reads empty (track visible, fill hidden)
+            s.Save.Members[5].Hp = 380; s.Save.Members[5].MaxHp = 380;
+            s.Save.Members[5].Mp = 92; s.Save.Members[5].MaxMp = 92;
+            s.Save.Members[5].SphereLevels = 0;
+            // 8 (aeon): no S.Lv bar at all (track hidden even if SphereLevels == 99)
+            s.Save.Members.Add(new PartyMember
+            {
+                Index = 8, Hp = 1200, MaxHp = 1200, Mp = 100, MaxMp = 100, SphereLevels = 99,
+                Commands = new byte[12],
+            });
+
+            var ap = new PartyApEntry[FfxGame.PartyApCount];
+            ap[0] = new PartyApEntry { ApTowardNext = 500, NextSlvTotalAp = 1000, SlvAvailable = 2 };
+            ap[1] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 400, SlvAvailable = 1 };
+            ap[2] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 22000, SlvAvailable = 99 };
+            ap[3] = new PartyApEntry { ApTowardNext = 750, NextSlvTotalAp = 1000, SlvAvailable = 4 };
+            ap[4] = new PartyApEntry { ApTowardNext = 1200, NextSlvTotalAp = 1000, SlvAvailable = 0 }; // over-cap clamp
+            ap[5] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 5, SlvAvailable = 0 };
+
+            var root = new VisualElement();
+            var type = typeof(FieldMenuView).GetNestedType("PartyTable", System.Reflection.BindingFlags.NonPublic)!;
+            var table = System.Activator.CreateInstance(type, new object[] { root });
+            var render = type.GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+                null, new[] { typeof(Snapshot), typeof(UiText), typeof(PartyApEntry[]) }, null)!;
+            var uiText = new UiText();
+            render.Invoke(table, new object[] { s, uiText, ap });
+
+            // Row 0 (frontline full)
+            var r0 = root.Q("field-party-row-0");
+            Assert.That(r0.Q("field-party-row-0-hp-fill").style.width.value.value, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(r0.Q("field-party-row-0-mp-fill").style.width.value.value, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(r0.Q("field-party-row-0-slv-fill").style.width.value.value, Is.EqualTo(50f).Within(0.01f));
+            var hpCell0 = r0.Q(className: "field-party-hp");
+            Assert.That(hpCell0.ClassListContains(BattleHudView.HpLowClass), Is.False);
+            Assert.That(hpCell0.ClassListContains(BattleHudView.HpCriticalClass), Is.False);
+            Assert.That(hpCell0.ClassListContains(PartyBars.HpKoClass), Is.False);
+
+            // Row 1 (frontline low HP, 0 AP)
+            var r1 = root.Q("field-party-row-1");
+            Assert.That(r1.Q("field-party-row-1-hp-fill").style.width.value.value, Is.EqualTo(45f).Within(0.01f));
+            Assert.That(r1.Q(className: "field-party-hp").ClassListContains(BattleHudView.HpLowClass), Is.True);
+            Assert.That(r1.Q("field-party-row-1-mp-fill").style.width.value.value, Is.EqualTo(25f).Within(0.01f));
+            Assert.That(r1.Q("field-party-row-1-slv-fill").style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // Row 2 (frontline critical HP, 0 MP, maxed S.Lv)
+            var r2 = root.Q("field-party-row-2");
+            Assert.That(r2.Q("field-party-row-2-hp-fill").style.width.value.value, Is.EqualTo(25f).Within(0.01f));
+            Assert.That(r2.Q(className: "field-party-hp").ClassListContains(BattleHudView.HpCriticalClass), Is.True);
+            Assert.That(r2.Q("field-party-row-2-mp-fill").style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r2.Q("field-party-row-2-slv-fill").style.width.value.value, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(r2.Q(className: "field-party-level").ClassListContains(PartyBars.SlvMaxClass), Is.True);
+
+            // Row 3 (reserve KO, over-max MP clamped to 100%, 75% S.Lv)
+            var r3 = root.Q("field-party-row-3");
+            Assert.That(r3.Q("field-party-row-3-hp-fill").style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r3.Q(className: "field-party-hp").ClassListContains(PartyBars.HpKoClass), Is.True);
+            Assert.That(r3.Q(className: "field-party-hp").ClassListContains(BattleHudView.HpCriticalClass), Is.False);
+            Assert.That(r3.Q("field-party-row-3-mp-fill").style.width.value.value, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(r3.Q("field-party-row-3-slv-fill").style.width.value.value, Is.EqualTo(75f).Within(0.01f));
+
+            // Row 4 (reserve 50% HP = Normal, over-cap AP clamped to 100%)
+            var r4 = root.Q("field-party-row-4");
+            Assert.That(r4.Q(className: "field-party-hp").ClassListContains(BattleHudView.HpLowClass), Is.False);
+            Assert.That(r4.Q("field-party-row-4-slv-fill").style.width.value.value, Is.EqualTo(100f).Within(0.01f));
+
+            // Row 5 (reserve S.Lv 0, AP 0 -> empty bar: track shown, fill hidden)
+            var r5 = root.Q("field-party-row-5");
+            var r5SlvFill = r5.Q("field-party-row-5-slv-fill");
+            Assert.That(r5SlvFill.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(r5SlvFill.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // Row 6 (aeon chr=8 -> no S.Lv bar at all: track hidden, fill hidden, no SlvMaxClass)
+            var r6 = root.Q("field-party-row-6");
+            var r6SlvFill = r6.Q("field-party-row-6-slv-fill");
+            Assert.That(r6SlvFill.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r6SlvFill.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r6.Q(className: "field-party-level").ClassListContains(PartyBars.SlvMaxClass), Is.False);
+
+            // Live update while open: heal row 2 HP & MP, add AP to row 1.
+            s.Save.Members[2].Hp = 200;
+            s.Save.Members[2].Mp = 20;
+            ap[1].ApTowardNext = 300;
+            render.Invoke(table, new object[] { s, uiText, ap });
+            Assert.That(r2.Q("field-party-row-2-hp-fill").style.width.value.value, Is.EqualTo(100f).Within(0.01f));
+            Assert.That(r2.Q(className: "field-party-hp").ClassListContains(BattleHudView.HpCriticalClass), Is.False);
+            Assert.That(r2.Q("field-party-row-2-mp-fill").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(r2.Q("field-party-row-2-mp-fill").style.width.value.value, Is.EqualTo(50f).Within(0.01f));
+            Assert.That(r1.Q("field-party-row-1-slv-fill").style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(r1.Q("field-party-row-1-slv-fill").style.width.value.value, Is.EqualTo(75f).Within(0.01f));
         }
 
         [Test]
@@ -83,7 +206,8 @@ namespace FFXU.Tests
             var root = new VisualElement();
             var type = typeof(FieldMenuView).GetNestedType("PartyTable", System.Reflection.BindingFlags.NonPublic)!;
             var table = System.Activator.CreateInstance(type, new object[] { root });
-            type.GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            type.GetMethod("Render", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance,
+                null, new[] { typeof(Snapshot), typeof(UiText) }, null)!
                 .Invoke(table, new object[] { s, new UiText() });
             // Member names come from the save, not this table; every other glyph it draws must be warmed.
             var drawn = root.Query<Label>().ToList()

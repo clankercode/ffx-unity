@@ -39,6 +39,7 @@ namespace FFXU.Runtime.UI.Formation
         private readonly FormationDriver _driver = new FormationDriver();
         private readonly UiTextAdapter _textAdapter = new UiTextAdapter();
         private readonly byte[] _buffer = new byte[FormationState.WireBytes];
+        private readonly PartyApEntry[] _apEntries = new PartyApEntry[FfxGame.PartyApCount];
 
         private bool _open;
         private bool _wasOpenLogged;
@@ -231,14 +232,15 @@ namespace FFXU.Runtime.UI.Formation
 
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("formation-classic", classic);
-            ulong key = FormationModel.ChangeKey(_state, s, classic);
+            PartyApEntry[]? ap = game.PartyApProgress(_apEntries) >= FfxGame.PartyApCount ? _apEntries : null;
+            ulong key = FormationModel.ChangeKey(_state, s, classic, ap);
             if (_open && _hasChangeKey && key == _lastChangeKey)
                 return true;
 
             _hasChangeKey = true;
             _lastChangeKey = key;
             _textAdapter.Bind(text, s);
-            _model.Build(_state, s, _textAdapter);
+            _model.Build(_state, s, _textAdapter, ap);
             if (!_model.Visible)
             {
                 Hide();
@@ -250,11 +252,11 @@ namespace FFXU.Runtime.UI.Formation
         }
 
         /// <summary>EditMode / self-test staging hook: renders a pre-populated state without a live game.</summary>
-        internal void RenderStagedForTest(FormationState state, Snapshot? snapshot, IFormationTextResolver text, bool classic)
+        internal void RenderStagedForTest(FormationState state, Snapshot? snapshot, IFormationTextResolver text, bool classic, PartyApEntry[]? apEntries = null)
         {
             _layer.EnableInClassList("formation-classic", classic);
             _state.CopyFrom(state);
-            _model.Build(_state, snapshot, text);
+            _model.Build(_state, snapshot, text, apEntries);
             if (!_model.Visible)
             {
                 _open = false;
@@ -415,8 +417,17 @@ namespace FFXU.Runtime.UI.Formation
             }
 
             Ui.Text(slot.Hp, $"{row.Hp}/{row.MaxHp}");
+            PartyBars.ApplyFill(slot.HpFill, PartyBars.VitalFill(row.Hp, row.MaxHp));
+            PartyBars.ApplyHpClasses(slot.HpCell, PartyBars.ClassifyHp(row.Hp, row.MaxHp));
+
             Ui.Text(slot.Mp, $"{row.Mp}/{row.MaxMp}");
+            PartyBars.ApplyFill(slot.MpFill, PartyBars.VitalFill(row.Mp, row.MaxMp));
+
             Ui.Text(slot.Slv, row.SphereLevels.ToString());
+            bool isAeon = row.CharacterId >= FfxGame.PartyApCount;
+            if (slot.SlvFill.parent != null) Ui.Show(slot.SlvFill.parent, !isAeon);
+            PartyBars.ApplyFill(slot.SlvFill, PartyBars.SlvProgress(row.SphereLevels, row.ApTowardNext, row.NextSlvTotalAp, isAeon));
+            slot.SlvCell.EnableInClassList(PartyBars.SlvMaxClass, !isAeon && row.SphereLevels >= PartyBars.MaxSphereLevels);
         }
 
         private static void HideSlot(RowSlot slot)
@@ -493,6 +504,7 @@ namespace FFXU.Runtime.UI.Formation
         private sealed class RowSlot
         {
             internal readonly VisualElement Root;
+            internal readonly VisualElement HpCell, HpFill, MpFill, SlvCell, SlvFill;
             internal readonly Label Mark, SlotTag, Name, Badge, Hp, Mp, Slv;
             internal int ModelRow = -1;
             internal int TouchId = -1;
@@ -514,12 +526,26 @@ namespace FFXU.Runtime.UI.Formation
                 Badge = Ui.Label(Root, "formation-badge", "");
                 Badge.pickingMode = PickingMode.Ignore;
                 Ui.Show(Badge, false);
-                Hp = Ui.Label(Root, "formation-stat-hp", "");
-                Hp.pickingMode = PickingMode.Ignore;
-                Mp = Ui.Label(Root, "formation-stat-mp", "");
-                Mp.pickingMode = PickingMode.Ignore;
-                Slv = Ui.Label(Root, "formation-stat-slv", "");
-                Slv.pickingMode = PickingMode.Ignore;
+
+                (HpCell, Hp, HpFill) = PartyBars.MeteredCell(
+                    Root, "formation-stat-cell", "formation-stat-hp",
+                    "formation-bar", "formation-bar-fill", "formation-bar-hp");
+                HpCell.AddToClassList("formation-stat-cell-hp");
+                HpFill.name = "formation-" + name + "-hp-fill";
+
+                VisualElement mpCell;
+                (mpCell, Mp, MpFill) = PartyBars.MeteredCell(
+                    Root, "formation-stat-cell", "formation-stat-mp",
+                    "formation-bar", "formation-bar-fill", "formation-bar-mp");
+                mpCell.AddToClassList("formation-stat-cell-mp");
+                MpFill.name = "formation-" + name + "-mp-fill";
+
+                (SlvCell, Slv, SlvFill) = PartyBars.MeteredCell(
+                    Root, "formation-stat-cell", "formation-stat-slv",
+                    "formation-bar", "formation-bar-fill", "formation-bar-slv");
+                SlvCell.AddToClassList("formation-stat-cell-slv");
+                SlvFill.name = "formation-" + name + "-slv-fill";
+
                 Ui.Show(Root, false);
             }
         }

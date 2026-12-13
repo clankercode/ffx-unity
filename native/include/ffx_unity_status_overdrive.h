@@ -126,3 +126,18 @@ int32_t ffxu_status_state(ffxu_game *g, ffxu_buf *out);
 /* ffxu_overdrive_menu_state (lane B162): copies the newest update's Overdrive
  * page state into a held buffer on g and returns 1 while Overdrive is open, or 0 otherwise. */
 int32_t ffxu_overdrive_menu_state(ffxu_game *g, ffxu_buf *out);
+
+/* One playable character's S.Lv AP progress (lane B277, party-bars):
+ * ap_toward_next (ply_save + 0x18), next_slv_total_ap (MsGetNextAP),
+ * slv_available (ply_save + 0x3b), slv_spent (ply_save + 0x3c). */
+typedef struct ffxu_party_ap_entry {
+    uint32_t ap_toward_next;
+    uint32_t next_slv_total_ap;
+    uint8_t slv_available;
+    uint8_t slv_spent;
+    uint8_t _pad[2];
+} ffxu_party_ap_entry;
+
+/* ffxu_party_ap_progress (lane B277): fills 8 entries (characters 0..7) into out
+ * (cap >= 8) and returns 8 while PLY_ROM is mapped, or 0 otherwise. Allocation-free. */
+uint32_t ffxu_party_ap_progress(ffxu_game *g, ffxu_party_ap_entry *out, uint32_t cap);

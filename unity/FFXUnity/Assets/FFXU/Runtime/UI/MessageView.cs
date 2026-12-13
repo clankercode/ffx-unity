@@ -1394,16 +1394,59 @@ namespace FFXU.Runtime.UI
         private static readonly int SubtitleNameStyleArg =
             ParseSubtitleNameStyle(GameSettings.Arg("subtitle-name-style"));
 
-        // The snapshot already expands character-name macros. A newline is not a name marker:
-        // require a plain first line matching an actual saved name, not just a short first line.
-        internal static (string Speaker, string Body) SubtitleParts(string body, bool subtitle, int style,
-            Snapshot snap, UiText text)
+        /// <summary>
+        /// Lane B274: the core's mark (<c>{08:53}</c>, native <c>SPEAKER_MARK</c>) at the end of a message's first
+        /// line: the game's own text names who speaks there (a name macro, or a name of its name dictionaries).
+        /// </summary>
+        internal const string SpeakerMark = "{08:53}";
+
+        /// <summary>
+        /// Lane B274: <paramref name="text"/> without its rich-text tags (a name drawn in its game colour).
+        /// </summary>
+        internal static string StripTags(string text)
         {
-            if (!subtitle || SubtitleNameStyle(style) == 3 || !snap.Save.Valid) return ("", body);
+            if (text.IndexOf('<') < 0) return text;
+            var sb = new StringBuilder(text.Length);
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] == '<')
+                {
+                    int close = text.IndexOf('>', i + 1);
+                    if (close > i) { i = close; continue; }
+                }
+                sb.Append(text[i]);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Lane B274: whether decoded game text carries <see cref="SpeakerMark"/> on its first line.</summary>
+        internal static bool HasSpeakerMark(string decoded)
+        {
+            if (string.IsNullOrEmpty(decoded)) return false;
+            int at = decoded.IndexOf(SpeakerMark, StringComparison.Ordinal);
+            if (at < 0) return false;
+            int br = decoded.IndexOf('\n');
+            return br < 0 || at < br;
+        }
+
+        // The snapshot already expands character-name macros. A newline alone is not a name marker. Lane B274: the
+        // first line is the speaker when the core marked it (the game names a speaker by a name macro or a name of its
+        // dictionaries, whoever it is); without the mark, only a plain first line equal to a saved party name is.
+        internal static (string Speaker, string Body) SubtitleParts(string body, bool subtitle, int style,
+            Snapshot snap, UiText text, bool marked = false)
+        {
+            if (!subtitle || SubtitleNameStyle(style) == 3) return ("", body);
             int br = body.IndexOf('\n');
             if (br <= 0) return ("", body);
+            if (body.AsSpan(br + 1).Trim().IsEmpty) return ("", body);
+            if (marked)
+            {
+                string name = StripTags(body.Substring(0, br)).Trim();
+                return name.Length == 0 ? ("", body) : (name, body.Substring(br + 1));
+            }
+            if (!snap.Save.Valid) return ("", body);
             var prefix = body.AsSpan(0, br).Trim();
-            if (prefix.IsEmpty || prefix.IndexOf('<') >= 0 || body.AsSpan(br + 1).Trim().IsEmpty) return ("", body);
+            if (prefix.IsEmpty || prefix.IndexOf('<') >= 0) return ("", body);
             var members = snap.Save.Members;
             for (int i = 0; i < members.Count; i++)
             {
@@ -1478,7 +1521,8 @@ namespace FFXU.Runtime.UI
                 int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
                     : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
                 var parts = w.GetSubtitleParts(layout.Body, bare && m.Window == 0 && frame.Kind == 1
-                    && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text);
+                    && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text,
+                    HasSpeakerMark(decoded));
                 w.SetSpeaker(parts.Speaker, nameStyle);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
@@ -1655,7 +1699,8 @@ namespace FFXU.Runtime.UI
             int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
                 : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
             var parts = snap != null && text != null
-                ? w.GetSubtitleParts(layout.Body, _testBare, nameStyle, snap, text) : ("", layout.Body);
+                ? w.GetSubtitleParts(layout.Body, _testBare, nameStyle, snap, text, HasSpeakerMark(line))
+                : ("", layout.Body);
             w.SetSpeaker(parts.Item1, nameStyle);
             w.SetBodyText(parts.Item2);
             Ui.Show(w.BodyWrap, layout.Body.Length != 0);
@@ -1735,21 +1780,24 @@ namespace FFXU.Runtime.UI
             private readonly Label _speaker;
             private int _speakerStyle = -1;
             private string _subtitleInput;
+            private bool _subtitleMarked;
             private int _subtitleTextVersion = -1;
             private (string Speaker, string Body) _subtitleParts;
 
             internal (string Speaker, string Body) GetSubtitleParts(string body, bool eligible, int style,
-                Snapshot snap, UiText text)
+                Snapshot snap, UiText text, bool marked = false)
             {
-                if (!eligible || style == 3 || !snap.Save.Valid)
+                if (!eligible || style == 3 || !marked && !snap.Save.Valid)
                 {
                     _subtitleInput = null;
                     return ("", body);
                 }
-                if (_subtitleInput == body && _subtitleTextVersion == text.CacheVersion) return _subtitleParts;
+                if (_subtitleInput == body && _subtitleMarked == marked && _subtitleTextVersion == text.CacheVersion)
+                    return _subtitleParts;
                 _subtitleInput = body;
+                _subtitleMarked = marked;
                 _subtitleTextVersion = text.CacheVersion;
-                return _subtitleParts = SubtitleParts(body, true, style, snap, text);
+                return _subtitleParts = SubtitleParts(body, true, style, snap, text, marked);
             }
 
             internal void SetSpeaker(string name, int style)

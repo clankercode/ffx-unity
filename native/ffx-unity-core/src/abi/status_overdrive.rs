@@ -59,3 +59,66 @@ pub unsafe extern "C" fn ffxu_overdrive_menu_state(g: *mut Game, out: *mut Buf) 
         })
     }
 }
+
+/// Copies AP toward the next Sphere Level and required AP (`MsGetNextAP`) for all 8 playable characters into `out`
+/// (`cap` at least 8). Returns 8 when the game is running and `PLY_ROM` is mapped, else 0. Allocation-free.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_party_ap_progress(
+    g: *mut Game,
+    out: *mut crate::status_overdrive::PartyApEntry,
+    cap: u32,
+) -> u32 {
+    if out.is_null() || (cap as usize) < crate::status_overdrive::PARTY_AP_COUNT {
+        return 0;
+    }
+    let entries = unsafe {
+        with_game(g, |g| {
+            g.shared()
+                .and_then(|shared| crate::status_overdrive::read_party_ap_progress(shared.arena()))
+        })
+    };
+    let Some(entries) = entries else {
+        return 0;
+    };
+    // SAFETY: the caller passes at least `PARTY_AP_COUNT` writable entries.
+    unsafe {
+        std::ptr::copy_nonoverlapping(entries.as_ptr(), out, entries.len());
+    }
+    crate::status_overdrive::PARTY_AP_COUNT as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn party_ap_abi_rejects_null_game_null_out_and_short_cap() {
+        let mut buf = [crate::status_overdrive::PartyApEntry::default();
+            crate::status_overdrive::PARTY_AP_COUNT];
+        let fake_game = std::ptr::dangling_mut::<Game>();
+        // SAFETY: null game is guarded by with_game; null out and short cap return 0 before touching `g`.
+        unsafe {
+            assert_eq!(
+                ffxu_party_ap_progress(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32),
+                0
+            );
+            assert_eq!(
+                ffxu_party_ap_progress(
+                    fake_game,
+                    std::ptr::null_mut(),
+                    crate::status_overdrive::PARTY_AP_COUNT as u32,
+                ),
+                0
+            );
+            assert_eq!(
+                ffxu_party_ap_progress(
+                    fake_game,
+                    buf.as_mut_ptr(),
+                    (crate::status_overdrive::PARTY_AP_COUNT - 1) as u32,
+                ),
+                0
+            );
+            assert_eq!(ffxu_party_ap_progress(fake_game, buf.as_mut_ptr(), 0), 0);
+        }
+    }
+}
