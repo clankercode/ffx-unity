@@ -25,7 +25,8 @@ namespace FFXU.Runtime
     /// <c>--bench=SCENE</c>: settles 4 s in a ready scene, then records 10 s VSync-off and uncapped and writes JSON.
     /// Scenes: besaid, besaid-walk, luca, battle (save 7's 3,0,0), and (lane B71) field (the field of
     /// <c>--devsave=N</c>, as it stands; <c>--bench-map=M</c> to wait for one map) and summon (<c>--devsave=N
-    /// --battle=F,G,N [--party=HEX]</c>: the window starts when the first aeon arrives; save 12, 34,0,0 and
+    /// --battle=F,G,N [--party=HEX]</c>, or <c>--loadpack=SAVE</c> for the devsave; <c>--bench-aeon=NAME</c> picks the aeon
+    /// and <c>--bench-clip=DIR</c> records a 60 fps clip from its intro, lane B271: the window starts when the first aeon arrives; save 12, 34,0,0 and
     /// 01000405ff020306 give Yuna, Tidus and Wakka). Lane B71 adds the work, not the gap: the main thread's player
     /// loop less its frame-limit and present waits, the render thread and the GPU, each as mean and percentiles.
     /// Lane B76: <c>--battle=F,G,N</c> picks the battle scene's fight, and <c>--bench-auto-battle</c> lets the game's
@@ -233,7 +234,10 @@ namespace FFXU.Runtime
             int explicitDevsave = GameSettings.Int("devsave", 0);
             runner._explicitDevsave = explicitDevsave > 0;
             int devsave = ResolveDevSave(scene, explicitDevsave);
-            if (devsave <= 0) { runner.Fail($"--bench={scene} needs --devsave=N"); return; }
+            // lane B271: field and summon may start from --loadpack=SAVE instead (an owner save's own party and aeons)
+            bool pack = scene is "field" or "summon" && GameSettings.Arg("loadpack") != null;
+            if (pack) devsave = 0;
+            else if (devsave <= 0) { runner.Fail($"--bench={scene} needs --devsave=N or --loadpack=SAVE"); return; }
             if (scene == "summon" && GameSettings.Arg("battle") == null) { runner.Fail("--bench=summon needs --battle=F,G,N"); return; }
             // Scene Awake has bound the host, but its Start has not run yet.
             if (GameHost.Instance is not { } host || !host.Start(null, devsave))
@@ -328,7 +332,7 @@ namespace FFXU.Runtime
                 }
                 _warpRequested = true;
             }
-            bool fieldReady = !state.World.Battle
+            bool fieldReady = !state.World.Battle && !host.StartupPackPending
                 && (wantMap < 0 ? !SelfTestProgress.IsTitleOrOpeningMap(state.World.Map) : state.World.Map == wantMap)
                 && state.World.Level.Length > 0;
             if (fieldReady && _wantThird && state.World.PlayerControl && Cameras.CameraModes.Instance is { } camModes)
