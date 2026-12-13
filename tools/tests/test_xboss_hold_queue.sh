@@ -5,6 +5,9 @@ set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 helper=${FFXU_XBOSS_HOLD_HELPER:-$repo/tools/xboss-hold.sh}
+# Each case sets HOME and the queue file; drop inherited overrides so no worker reaches the real lock, queue dir,
+# queue file or a caller's priority.
+unset FFXU_XBOSS_HOLD_LOCK FFXU_XBOSS_HOLD_QUEUE_DIR FFXU_MP_QUEUE_FILE FFXU_XBOSS_PRIORITY FFXU_XBOSS_NOTE
 
 tmp=$(mktemp -d)
 bg_pids=()
