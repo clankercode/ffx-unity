@@ -1868,6 +1868,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Known separate risk until B278 lands: the window can close when a third party member falls to Anima's attacks
      in Remastered; the Ragdolls setting off (or Classic) avoids it.
      Result:
+247. **Interface scale from 30% to 400%** (B273 ui-scale, dd79bbcb6). Settings › Interface › Interface scale, any
+     landscape window: 100% looks smaller than build 150; dragging the slider moves the value and the size
+     changes on release; Left/Right, the pad and the wheel step 5% below 100%, then 10%, then 25%. Above 162% the
+     label reads "400% (fits at 162%)" and the Esc menu, battle and dialogue stay on screen; at 30% all is tiny
+     but drawn. Say if 400% should really be bigger than 162% on your 3440×1440 (a design change).
+     Result:
+248. **Recorded spheres play clean** (B275 sphere-playback, 0ea467332). In build 156 or later, play Jyscal's sphere
+     (Guadosalam) and the Macalania sphere at ×2 in Remastered and in Classic: the water sheet stays whole with no
+     dark flickering blocks. Lightning flashes are the game's own.
+     Result:
 
 ## Done
 
