@@ -689,6 +689,7 @@ namespace FFXU.Modding
         // ---- Mode 5: not-target (lane B292: no label, gauge or Lua row over an actor the game won't let you aim at) --
 
         private int _ntChecks;
+        private double _ntNextWait;
 
         private void TickNotTarget(GameHost host, Snapshot s, double now)
         {
@@ -697,6 +698,13 @@ namespace FFXU.Modding
             var m = s.Menus;
             var mr = ModRuntime.Instance;
             if (!EnterBattle(host, s, now)) return;
+            if (now >= _ntNextWait)
+            {
+                _ntNextWait = now + 5.0;
+                Debug.Log($"ffx battle-info: not-target waiting: mods={mr?.On} data={data.Available} inBattle={v.InBattle} " +
+                          $"window={m.BattleWindow} depth={m.BattleDepth} acting={v.ActingActor} messages={s.Messages.Count} " +
+                          $"battlers={v.BattlerCount} phase={_phase}");
+            }
             if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
             if (m.BattleWindow == 0 || m.BattleDepth != 0 || v.ActingActor != BattleView.NoActor || now - _phaseAt < 1.5) return;
             // every update: no actor the game won't aim at is listed, labelled or given a gauge; every real target is listed
