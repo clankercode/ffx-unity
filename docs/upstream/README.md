@@ -105,3 +105,4 @@ After applying in a separate ffx-rust checkout, run
   `runtime/web/games/ffx.js` at `6488439` (Kilika/Djose/Macalania chests, dual-flag write ordering,
   Macalania's `y < 75` height guard, and Baaj Temple Anima bit verification).
 - [Missing `g_PhyreScene` thunks `0x00638f50` / `0x00638f80` stop the Farplane entrance](ffx-prender-scene-thunks.md)
+- [Table hooks skipped by direct Rust calls in `ffx-rust` / `ffx-script`](ffx-rust-hook-table-bypass.md) — lane B255 census of every FFXU table hook against `ffx-rust`: `ffx-script`'s `native::find` shortcut and intra-crate direct Rust calls that bypass `Table::chain` entries, with options for upstream.
