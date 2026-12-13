@@ -841,6 +841,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   import warning; grid docks floor at 160 px; `SyncDockLayout` simplified; the explore self-test no longer walks to a
   parked party slot (devsave 109 PASS). Follow-up: the rename rows (`.char-rename-row-left`) were not seen live.
   Rename rows + B250 (e) glyph scan → **lane B263 `ui-leftovers`** (agy Neon, 2026-12-13 16:1x).
+  **B263 landed 994a0fc20** (agy Neon lane, Opus medium review: land with follow-ups, 1 fix e423dcdf7: start
+  language picked once, not every frame). Rename rows seen live: subtitle on the name's baseline at 16:9 and 4:3,
+  `flex-end` kept. Glyph scan covers shipped Lua UI and C# strings (mutations caught); first opens no longer grow
+  the atlas (Items GC 3.11 → 0.30 MB, Abilities 2.95 → 0.14 MB). Self-tests `--selftest-char-rename` and
+  `--selftest-glyph-warmup` now fail on what they check. Follow-up (a): the per-language boot glyphs cost
+  0.67-1.0 ms (de/sp at the 1 ms limit; whole boot warm-up ~4.9 ms): spread them over `_warmStep`.
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
   **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
