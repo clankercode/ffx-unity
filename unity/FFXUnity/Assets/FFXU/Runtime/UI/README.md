@@ -172,6 +172,11 @@ state. It is the same key the self-test's stall check uses (lane B213).
   run, for checks and pictures (with `--selftest-ux --ux-shots=DIR`: the Esc
   menu, every Settings page and a dialogue choice; `--selftest-battle`: a
   battle). Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
+- **The Esc menu and Settings box** is sized in screen percent while its
+  rows grow with the scale, so above 106% (panel scale 0.85) it takes nearly
+  the whole window (`pc-shell-large`, `PauseView.FitShell`, checked each open
+  frame so a slider change while open applies at once). At 125% the old
+  compact box cut off "Quit to desktop" at 16:9.
 - Not scaled by it: the developer overlays (F9, F12: `DevPanelScale`), the
   loading screen, the setup flow and the mods' panels, which keep their own
   sizes as before.
