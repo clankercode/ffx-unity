@@ -193,6 +193,13 @@ namespace FFXU.Runtime.Effects
                 && int.TryParse(p[0], out int f) && int.TryParse(p[1], out int g) && int.TryParse(p[2], out int n))
             {
                 _battle = (f, g, n);
+                // lane B300: --party=HEX (eight bytes, the battle party first) sets who fights, as the battle-ui test does
+                if (GameSettings.Arg("party") is { Length: 16 } party)
+                {
+                    var bytes = new byte[8];
+                    for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                    Debug.Log(host.Game!.SetBattleParty(bytes) ? $"ffx game-frames: battle party {party}" : "ffx game-frames: --party not written");
+                }
                 if (!host.Game!.RequestBattle(f, g, n)) { _error = "the battle was refused: " + host.Game.LastError; yield break; }
                 while (!late() && !(host.View.Current is { } s && s.World.Battle && StateView3D.Instance?.MapLevel == s.World.Level
                     && StateView3D.Instance.ModelsPending == 0)) yield return null;

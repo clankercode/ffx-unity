@@ -23,6 +23,7 @@ namespace FFXU.Tests.EditMode
         {
             ModelDetailSettings.ResetForTest();
             LiveLook.ForgetForTest();
+            UserSettings.ResetForTest(); // review (B302): some tests set the swap on UserSettings.Current
         }
 
         [Test]
@@ -84,6 +85,15 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c007", "c107", 1UL << 2));
             // Hiding ALL body parts of c003 hides all of c103.
             Assert.AreEqual(ulong.MaxValue, ModelDetailSettings.RemapHiddenPartsMask("c003", "c103", 0b10111UL));
+            // FFX-2 models (x2_*) ignore partial FFX arm/goggle toggles and hide only when all FFX body parts are hidden.
+            Assert.IsTrue(ModelDetailSettings.IsX2Model("x2_c026"));
+            Assert.IsTrue(ModelDetailSettings.IsX2Model("X2_C001"));
+            Assert.IsFalse(ModelDetailSettings.IsX2Model("c007"));
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c007", "x2_c026", 1UL << 1));
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c007", "x2_c026", 1UL << 2));
+            Assert.AreEqual(ulong.MaxValue, ModelDetailSettings.RemapHiddenPartsMask("c007", "x2_c026", 0b00111UL));
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c002", "x2_c001", 1UL << 2));
+            Assert.AreEqual(ulong.MaxValue, ModelDetailSettings.RemapHiddenPartsMask("c002", "x2_c001", 0b00101UL));
         }
 
         [Test]
@@ -1208,6 +1218,260 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < 4; i++) dv[i] = new Vector3(0, 0.2f, 0);
             m.AddBlendShapeFrame("Morph0", 1f, dv, null, null);
             return m;
+        }
+
+        [Test]
+        public void X2OutfitsResolveInBothLooksAndFallBackForSpecialOutfitsOrMissingArchive()
+        {
+            string yunaX2 = ModelDetailSettings.OutfitX2YunaGunner;
+            string rikkuX2 = ModelDetailSettings.OutfitX2RikkuThief;
+
+            // Default (FFX) leaves Yuna and Rikku untouched.
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, false, "", "", true));
+            Assert.AreEqual("c007", ModelDetailSettings.ResolveModel("c007", false, false, false, "", "", true));
+
+            // FFX-2 enabled in Remastered field (High-detail Off -> standard, High-detail On -> HD).
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, false, false, yunaX2, "", true));
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c002", true, false, false, yunaX2, "", true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, false, "", rikkuX2, true));
+            Assert.AreEqual("x2_c202", ModelDetailSettings.ResolveModel("c007", true, false, false, "", rikkuX2, true));
+
+            // FFX-2 enabled in Classic look and in battle (always standard models).
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", true, true, false, yunaX2, "", true));
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", true, false, true, yunaX2, "", true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", true, true, false, "", rikkuX2, true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", true, false, true, "", rikkuX2, true));
+
+            // Native HD cutscene models swap to HD FFX-2 models in both looks.
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, "", true));
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c102", false, true, false, yunaX2, "", true));
+            Assert.AreEqual("x2_c202", ModelDetailSettings.ResolveModel("c107", false, false, false, "", rikkuX2, true));
+            Assert.AreEqual("x2_c202", ModelDetailSettings.ResolveModel("c107", false, true, false, "", rikkuX2, true));
+
+            // Special story-specific FFX outfits MUST fall back to FFX models.
+            foreach (string special in new[] { "c041", "c122", "c802", "c807", "c812", "c817" })
+                Assert.AreEqual(special, ModelDetailSettings.ResolveModel(special, true, false, false, yunaX2, rikkuX2, true));
+
+            // Missing FFX2_Data.vbf MUST fall back cleanly to FFX models and show "FFX-2 data not found".
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, false, yunaX2, rikkuX2, false));
+            Assert.AreEqual("c007", ModelDetailSettings.ResolveModel("c007", false, false, false, yunaX2, rikkuX2, false));
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c102", true, false, false, yunaX2, rikkuX2, false));
+            Assert.AreEqual("c107", ModelDetailSettings.ResolveModel("c107", true, false, false, yunaX2, rikkuX2, false));
+
+            ModelDetailSettings.OverrideX2ForTest(yunaX2, rikkuX2, x2Available: false);
+            var prefs = new UserSettings { YunaModel = yunaX2, RikkuModel = rikkuX2 };
+            Assert.AreEqual(ModelDetailSettings.MissingX2DataLabel, ModelDetailSettings.YunaOutfitLabel(prefs));
+            Assert.AreEqual(ModelDetailSettings.MissingX2DataLabel, ModelDetailSettings.RikkuOutfitLabel(prefs));
+
+            ModelDetailSettings.OverrideX2ForTest(yunaX2, "", x2Available: true);
+            Assert.AreEqual("FFX-2", ModelDetailSettings.YunaOutfitLabel(new UserSettings { YunaModel = yunaX2 }));
+            Assert.AreEqual("FFX", ModelDetailSettings.RikkuOutfitLabel(new UserSettings { RikkuModel = "" }));
+
+            // Pre-allocated pool keys for X2 swaps.
+            Assert.AreEqual("c002>x2_c001", ModelDetailSettings.PoolKey("c002", "x2_c001"));
+            Assert.AreEqual("c007>x2_c026", ModelDetailSettings.PoolKey("c007", "x2_c026"));
+            Assert.AreEqual("c102>x2_c201", ModelDetailSettings.PoolKey("c102", "x2_c201"));
+            Assert.AreEqual("c107>x2_c202", ModelDetailSettings.PoolKey("c107", "x2_c202"));
+
+            // Forearm-replacing FFX Rikku claws (element 8) are hidden on x2_c026/x2_c202; targe (43) & Yuna's staff/armlet stay visible.
+            Assert.IsTrue(ModelDetailSettings.ShouldHideHeldProp("x2_c026", 8));
+            Assert.IsTrue(ModelDetailSettings.ShouldHideHeldProp("x2_c202", 8));
+            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("x2_c026", 43));
+            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("x2_c001", 24));
+            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("x2_c001", 38));
+            Assert.IsFalse(ModelDetailSettings.ShouldHideHeldProp("c007", 8));
+        }
+
+        [Test]
+        public void X2OutfitSettingsPersistAsOutfitIdsAndParseCliOverrides()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-b302-settings-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"FrameLimit\":60}");
+                var loaded = UserSettings.Load(dir);
+                Assert.AreEqual("", loaded.YunaModel);
+                Assert.AreEqual("", loaded.RikkuModel);
+
+                loaded.YunaModel = ModelDetailSettings.OutfitX2YunaGunner;
+                loaded.RikkuModel = ModelDetailSettings.OutfitX2RikkuThief;
+                loaded.Save(dir);
+
+                var reloaded = UserSettings.Load(dir);
+                Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, reloaded.YunaModel);
+                Assert.AreEqual(ModelDetailSettings.OutfitX2RikkuThief, reloaded.RikkuModel);
+
+                // Unknown outfit id clamps cleanly back to FFX default.
+                reloaded.YunaModel = "unknown-dressphere";
+                reloaded.Save(dir);
+                Assert.AreEqual("", UserSettings.Load(dir).YunaModel);
+
+                // CLI override parsing.
+                Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.ResolveYunaOverride(null, true));
+                Assert.AreEqual(ModelDetailSettings.OutfitX2RikkuThief, ModelDetailSettings.ResolveRikkuOverride(null, true));
+                Assert.AreEqual("", ModelDetailSettings.ResolveYunaOverride("off", false));
+                Assert.AreEqual("", ModelDetailSettings.ResolveRikkuOverride("ffx", false));
+                Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.ResolveYunaOverride("x2-gunner", false));
+                Assert.AreEqual(ModelDetailSettings.OutfitX2RikkuThief, ModelDetailSettings.ResolveRikkuOverride("x2-thief", false));
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void ProceduralBlinkSupportsX2HdModels()
+        {
+            Assert.IsTrue(ProceduralBlink.Supported("x2_c201"));
+            Assert.IsTrue(ProceduralBlink.Supported("x2_c202"));
+            Assert.AreEqual(2, ProceduralBlink.Eyelids("x2_c201").Length);
+            Assert.AreEqual(2, ProceduralBlink.Eyelids("x2_c202").Length);
+        }
+
+        [Test]
+        public void GravityDrapedClothChainHangsDownFromForwardBindPoseAndRespectsBodyCapsule()
+        {
+            // Synthetic torso + forward-sticking 4-bone scarf chain (like FFX-2 Rikku's bind pose).
+            var root = new GameObject("x2-chain-test");
+            try
+            {
+                var hips = new GameObject("SkeletonNode_0"); hips.transform.SetParent(root.transform, false); hips.transform.localPosition = new Vector3(0f, 8f, 0f);
+                var chest = new GameObject("SkeletonNode_1"); chest.transform.SetParent(hips.transform, false); chest.transform.localPosition = new Vector3(0f, 4f, 0f);
+                var s0 = new GameObject("SkeletonNode_10"); s0.transform.SetParent(chest.transform, false); s0.transform.localPosition = new Vector3(0f, 0.2f, -1.2f);
+                var s1 = new GameObject("SkeletonNode_11"); s1.transform.SetParent(s0.transform, false); s1.transform.localPosition = new Vector3(0f, -1.2f, -1.2f);
+                var s2 = new GameObject("SkeletonNode_12"); s2.transform.SetParent(s1.transform, false); s2.transform.localPosition = new Vector3(0f, -1.2f, -1.2f);
+                var s3 = new GameObject("SkeletonNode_13"); s3.transform.SetParent(s2.transform, false); s3.transform.localPosition = new Vector3(0f, -1.2f, -1.2f);
+
+                var meshGo = new GameObject("body"); meshGo.transform.SetParent(root.transform, false);
+                var smr = meshGo.AddComponent<SkinnedMeshRenderer>();
+                var bones = new[] { hips.transform, chest.transform, s0.transform, s1.transform, s2.transform, s3.transform };
+                smr.bones = bones;
+                var inst = new ClassicLibrary.Instance(root);
+                inst.Parts.Add(new ClassicLibrary.Part(smr, new Mesh(), default, 0, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.IdentityOf(driver.Descs, Quaternion.identity)!;
+                Assert.IsNotNull(rig);
+                var spec = new ClothChainSpec
+                {
+                    Name = "Cloth.0",
+                    Bones = new[] { 2, 3, 4, 5 },
+                    Mode = ClothMode.Physics,
+                    DrapeWithGravity = true,
+                    OutwardBias = 0.08f,
+                    Gravity = 98.1f,
+                    Stiffness = 5.5f,
+                    Drag = 0.25f,
+                    MaxAngleDeg = 75f,
+                };
+                var chainDriver = ClothChainDriver.Create(driver, rig, rigView: null, explicitSpecs: new[] { spec });
+                Assert.IsNotNull(chainDriver);
+                Assert.AreEqual(1, chainDriver!.ChainCount);
+
+                // First tick (cut=true): must immediately drape straight down instead of sticking 45 deg forward!
+                chainDriver.Tick(null, 0, 0.016f, 1f, cut: true, clothView: null, actorRoot: root.transform);
+                Vector3 tipDir = (s3.transform.position - s0.transform.position).normalized;
+                Assert.Greater(Vector3.Dot(tipDir, Vector3.down), 0.95f,
+                    $"Gravity-draped scarf must hang downward at rest, got dir={tipDir}");
+
+                // Move character forward abruptly: scarf must deflect smoothly behind without NaN or collapse.
+                for (int f = 0; f < 10; f++)
+                {
+                    root.transform.position += new Vector3(0f, 0f, -0.8f);
+                    chainDriver.Tick(null, 0, 0.016f, 1f, cut: false, clothView: null, actorRoot: root.transform);
+                }
+                Assert.Greater(chainDriver.LastMaxAngleDeg, 2f, "Moving character must swing gravity-draped chain");
+                Assert.LessOrEqual(chainDriver.LastMaxAngleDeg, 76f, "Chain deflection must respect MaxAngleDeg");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void X2SwapResolvesEveryFrameWithoutAllocating()
+        {
+            // review (B302): StateView3D resolves each actor's visual model several times a frame; with a swap on, the
+            // outfit was normalised through Trim().ToLowerInvariant() on every call (a string per call per actor).
+            var prefs = UserSettings.Current;
+            prefs.YunaModel = " X2-Gunner ";
+            prefs.RikkuModel = ModelDetailSettings.OutfitX2RikkuThief;
+            ModelDetailSettings.OverrideX2ForTest(null, null, x2Available: true);
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", inBattle: true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", inBattle: false));
+            Allocations.None("ResolveModel with both swaps on", () =>
+            {
+                ModelDetailSettings.ResolveModel("c002", inBattle: true);
+                ModelDetailSettings.ResolveModel("c007", inBattle: false);
+                ModelDetailSettings.ResolveModel("c001", inBattle: false);
+                ModelDetailSettings.PoolKey("c007", ModelDetailSettings.ResolveModel("c007", inBattle: true));
+            });
+            // every accepted spelling still maps, any case and padding
+            foreach (string s in new[] { "x2", "FFX2", " ffx-2", "Gunner", "C001", "x2_C001" })
+                Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.NormalizeYunaOutfit(s), s);
+            foreach (string s in new[] { "X2", "ffx2", "FFX-2 ", "THIEF", "c026", "X2_c026", "x2-thief" })
+                Assert.AreEqual(ModelDetailSettings.OutfitX2RikkuThief, ModelDetailSettings.NormalizeRikkuOutfit(s), s);
+            foreach (string s in new[] { "", "  ", "ffx", "x2-thief-ish", "c0011" })
+                Assert.AreEqual(ModelDetailSettings.OutfitFfx, ModelDetailSettings.NormalizeYunaOutfit(s), s);
+        }
+
+        [Test]
+        public void X2ModelThatFailsToImportFallsBackToTheFfxModel()
+        {
+            // review (B302): with FFX2_Data.vbf present but a model unreadable, the slot counted as failed and the
+            // character was never drawn. The library now reports the failure and the resolver keeps the FFX model.
+            string yunaX2 = ModelDetailSettings.OutfitX2YunaGunner;
+            string rikkuX2 = ModelDetailSettings.OutfitX2RikkuThief;
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, rikkuX2, true));
+            int rev = ModelDetailSettings.Revision;
+            ModelDetailSettings.MarkX2Failed("x2_c001");
+            Assert.Greater(ModelDetailSettings.Revision, rev, "a failure re-resolves the views");
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, rikkuX2, true));
+            // the HD pair and Rikku are unaffected; a failed HD model falls back to the HD FFX model, not to nothing
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, rikkuX2, true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, true, yunaX2, rikkuX2, true));
+            ModelDetailSettings.MarkX2Failed("x2_c201");
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, rikkuX2, true));
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c002", true, false, false, yunaX2, rikkuX2, true),
+                "Remastered HD field falls back to the FFX HD model");
+            // FFX models failing are not FFX-2 swaps and change nothing
+            rev = ModelDetailSettings.Revision;
+            ModelDetailSettings.MarkX2Failed("c007");
+            Assert.AreEqual(rev, ModelDetailSettings.Revision);
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, true, yunaX2, rikkuX2, true));
+        }
+
+        [Test]
+        public void MissingX2ArchiveIsNotProbedEveryResolve()
+        {
+            // review (B302): with a swap chosen and no FFX2_Data.vbf, every resolve (several per actor per frame)
+            // asked native for the file. A miss is now re-checked at most once a second; a found archive sticks.
+            ModelDetailSettings.OverrideX2ForTest(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.OutfitFfx, null);
+            int probes = 0;
+            bool present = false;
+            long now = 10_000;
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return present; }, now);
+            for (int i = 0; i < 50; i++)
+                Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", inBattle: false));
+            Assert.AreEqual(1, probes, "one native check for 50 resolves inside a second");
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return present; }, now + 999);
+            ModelDetailSettings.ResolveModel("c002", inBattle: false);
+            Assert.AreEqual(1, probes, "still inside the second");
+            present = true;
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return present; }, now + 1000);
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", inBattle: false), "file found on recheck");
+            Assert.AreEqual(2, probes);
+            for (int i = 0; i < 20; i++) ModelDetailSettings.ResolveModel("c002", inBattle: false);
+            Assert.AreEqual(2, probes, "a found archive is cached");
+            // option off: nothing asks for the archive at all
+            ModelDetailSettings.ResetForTest();
+            ModelDetailSettings.OverrideX2ForTest(ModelDetailSettings.OutfitFfx, ModelDetailSettings.OutfitFfx, null);
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return true; }, now);
+            for (int i = 0; i < 20; i++) ModelDetailSettings.ResolveModel("c002", inBattle: false);
+            Assert.AreEqual(2, probes, "swap off never probes");
         }
     }
 }

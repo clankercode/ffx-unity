@@ -343,6 +343,42 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void StatusPageHasNoFocusableControlUnderItsRightColumnOrAnywhereElse()
+        {
+            // The page is built once and afterwards only hidden (display: none), never removed. A ScrollView's own
+            // scrollers are focusable by default, so with the focus left on, LeftArrow and Tab in the field could land
+            // on controls the player never sees (B306, review of B301: --selftest-cloister-manual --devsave=7 failed
+            // at Besaid Beach on them). The game's keys stay the game's: nothing under the right column, or anywhere
+            // else on the page, takes focus, on the main page and on a sub-page.
+            static string FocusableUnder(VisualElement root)
+            {
+                var leaked = new StringBuilder();
+                void Visit(VisualElement el)
+                {
+                    if (el.focusable) leaked.Append(' ').Append(el.GetType().Name).Append('#').Append(el.name);
+                    for (int i = 0; i < el.hierarchy.childCount; i++) Visit(el.hierarchy[i]);
+                }
+                Visit(root);
+                return leaked.ToString();
+            }
+
+            var root = new VisualElement();
+            var status = new StatusPage(root, null);
+            var st = MakeStatusState();
+            status.RenderStagedForTest(st, null, new FakeText(), classic: false, compact: false);
+            var layer = root.Q("status-layer");
+            var colRight = root.Q<ScrollView>("status-col-right");
+            Assert.That(colRight, Is.Not.Null, "the Status page's right column is its ScrollView");
+            Assert.That(FocusableUnder(colRight), Is.EqualTo(""), "focusable control(s) under the right column:");
+            Assert.That(FocusableUnder(layer), Is.EqualTo(""), "focusable control(s) on the Status page:");
+
+            st.SubPage = 0;
+            st.Flags |= StatusPageState.FlagInSubPage;
+            status.RenderStagedForTest(st, null, new FakeText(), classic: true, compact: true);
+            Assert.That(FocusableUnder(layer), Is.EqualTo(""), "focusable control(s) on the Status sub-page:");
+        }
+
+        [Test]
         public void OverdriveDriverPlansExactTwoColTapsFromBarAndList()
         {
             // Grid step verification (2-column grid, 5 entries: rows (0,1), (2,3), (4))

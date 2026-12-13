@@ -214,6 +214,7 @@ namespace FFXU.Runtime.UI.Arena
             // 3. Generic sa_menu list (scrollable for Triangle > Help / Sphere Monitor)
             _genericList = new ScrollView(ScrollViewMode.Vertical) { name = "arena-generic-list" };
             _genericList.AddToClassList("arena-generic-list");
+            FfxuKeys.DisableFocusRecursive(_genericList);
             _body.Add(_genericList);
             for (int i = 0; i < MaxGenericSlots; i++)
             {
@@ -232,6 +233,9 @@ namespace FFXU.Runtime.UI.Arena
             // 4. Illustrated / prose tutorial & help article view (Sphere Monitor & Triangle > Help, lane B304)
             _articleScroll = new ScrollView(ScrollViewMode.Vertical) { name = "arena-article-scroll" };
             _articleScroll.AddToClassList("arena-article-scroll");
+            // Scrolled by the wheel (sent to the element under the pointer) and reset per article; its hidden
+            // scrollers must not take Tab or Left from the game (B306's page test).
+            FfxuKeys.DisableFocusRecursive(_articleScroll);
             _body.Add(_articleScroll);
 
             _articleLayout = new VisualElement { name = "arena-article-layout" };
