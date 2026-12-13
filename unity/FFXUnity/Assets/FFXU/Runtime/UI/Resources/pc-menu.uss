@@ -36,6 +36,9 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-audio-speaker-muted .pc-speaker-cone { border-right-color: #7d9a9a; }
 .pc-audio-slider { flex-grow: 1; margin: 0 12px 0 0; }
 .pc-audio-slider.pc-audio-muted { opacity: 0.45; }
+.pc-scale-reset { height: 30px; margin: 0 8px 0 0; padding: 0 10px; flex-shrink: 0; font-size: 14px; color: #ace0d4; background-color: #143944; border-width: 1px; border-color: #4c777a; border-radius: 3px; }
+.pc-scale-reset:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
+.pc-scale-reset:disabled { opacity: 0.4; }
 .pc-audio-value { min-width: 110px; color: #f1e9cd; -unity-text-align: middle-right; }
 /* The operations menu's X (B31): top right of its panel, in line with the heading; a 36 px hit area. */
 .ops-close { position: absolute; top: 20px; right: 20px; width: 36px; height: 36px; margin: 0; padding: 0 0 3px 0; font-size: 26px; -unity-text-align: middle-center; -unity-font-style: bold; color: #ace0d4; background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 4px; }
