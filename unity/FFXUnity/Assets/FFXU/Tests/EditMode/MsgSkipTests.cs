@@ -3,6 +3,7 @@
 using System;
 using System.IO;
 using FFXU.Runtime;
+using FFXU.Runtime.SelfTests;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -114,6 +115,67 @@ namespace FFXU.Tests
                 UserSettings.Current.ClassicMessageSkip = savedBefore;
                 view?.Dispose();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void DoublePressDeliversTwoDistinctEdgesAcrossNormalAndBusyFrameRates()
+        {
+            const int confirmScan = 0x1c;
+            // Test normal 60 fps (16.7 ms/frame) and busy-box 15 fps (66.7 ms/frame) and 10 fps (100 ms/frame).
+            double[] framePeriods = { 1.0 / 60.0, 1.0 / 15.0, 1.0 / 10.0 };
+            foreach (double dt in framePeriods)
+            {
+                var input = new GameInput();
+                var state = new MsgSkipTest.DoublePressState();
+                state.Reset(firstPressAt: 0.050);
+
+                bool prevDown = false;
+                int risingEdges = 0;
+                int maxHeldUpdates = 0;
+                int currentHoldStart = -1;
+                int minHeldUpdates = int.MaxValue;
+                int lastReleaseUpdate = -1;
+                int minGapUpdates = int.MaxValue;
+
+                for (int f = 0; f < 40; f++)
+                {
+                    double now = f * dt;
+                    long update = 100 + (long)Math.Floor(now * 30.0);
+
+                    // Update(): GameInput.Poll steps paced taps and sends transitions.
+                    bool down = input.StepPacedTap(confirmScan, update, now, focused: true, paused: false);
+                    if (down && !prevDown)
+                    {
+                        risingEdges++;
+                        currentHoldStart = (int)update;
+                        if (lastReleaseUpdate >= 0)
+                            minGapUpdates = Math.Min(minGapUpdates, (int)update - lastReleaseUpdate);
+                    }
+                    else if (!down && prevDown)
+                    {
+                        int held = (int)update - currentHoldStart;
+                        minHeldUpdates = Math.Min(minHeldUpdates, held);
+                        maxHeldUpdates = Math.Max(maxHeldUpdates, held);
+                        lastReleaseUpdate = (int)update;
+                    }
+                    prevDown = down;
+
+                    // LateUpdate(): MsgSkipTest drives the double-press state machine.
+                    int queued = state.StepFrame(now, gapSeconds: 0.050, risingEdges, out _);
+                    if (queued is 1 or 2)
+                        input.TapUpdates(confirmScan, MsgSkipTest.DoublePressHoldUpdates);
+                }
+
+                Assert.That(risingEdges, Is.EqualTo(2),
+                    $"dt={dt * 1000:F1}ms must deliver 2 distinct Confirm rising edges without merging or dropping");
+                Assert.That(state.Step, Is.EqualTo(3), $"dt={dt * 1000:F1}ms must reach Step=3");
+                Assert.That(state.SecondEdgeAt, Is.GreaterThan(0.0), $"dt={dt * 1000:F1}ms must stamp SecondEdgeAt");
+                Assert.That(minHeldUpdates, Is.GreaterThanOrEqualTo(2),
+                    $"dt={dt * 1000:F1}ms must hold each press for at least 2 updates");
+                Assert.That(minGapUpdates, Is.GreaterThanOrEqualTo(2),
+                    $"dt={dt * 1000:F1}ms must keep at least 2 updates between presses");
+                Assert.That(maxHeldUpdates, Is.GreaterThanOrEqualTo(2));
             }
         }
     }
