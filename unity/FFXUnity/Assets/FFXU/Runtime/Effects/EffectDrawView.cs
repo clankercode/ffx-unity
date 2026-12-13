@@ -27,7 +27,9 @@ namespace FFXU.Runtime.Effects
             public uint Flags;
             public string Texture;
             public bool LineList;
-            public int First, Vertices, IndexFirst, IndexCount, Pass, Technique, AddressU, AddressV, BlendAt;
+            public int First, Vertices, HeldVertices, IndexFirst, IndexCount, Pass, Technique, AddressU, AddressV, BlendAt;
+            /// <summary>Lane B261: vertices drawn this update (excluding newly grown slots held back by <see cref="GrowthHold"/>).</summary>
+            internal int VisibleVertices => HeldVertices > 0 ? Math.Max(0, Vertices - HeldVertices) : Vertices;
         }
 
         public readonly struct Event
