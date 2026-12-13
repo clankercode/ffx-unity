@@ -219,10 +219,15 @@ namespace FFXU.Modding
             }
             else
             {
-                // over the head, placed whole inside its layer by Follow each frame (lane B248), so no translate
+                // over the head, placed whole inside its layer by Follow each frame (lane B248). Review B270: moved by its
+                // translate from the layer's corner, as a dynamic transform: a left/top change each frame made UI Toolkit
+                // lay out and re-tessellate the window every frame (+0.38 ms main in UIElementsRepaintPanels, two icons)
+                st.left = 0; st.top = 0;
                 st.translate = new Translate(0, 0);
                 st.marginLeft = 0; st.marginTop = 0;
             }
+            var hints = w.Follow >= 0 ? UsageHints.DynamicTransform : UsageHints.None;
+            if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
             if (w.Bare)
             {
@@ -524,9 +529,10 @@ namespace FFXU.Modding
             var p = FollowPlacement.Place(true, at.X * rootW + insetX + v.Window.X, at.Y * rootH + insetY + v.Window.Y,
                 at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height, keepOut);
             if (!p.Shown) { HidePin(v); return false; }
+            // review B270: a translate, not left/top (see Layout): no layout pass and no new geometry as the battler moves
             var st = v.Root.style;
-            if (st.left.keyword != StyleKeyword.Undefined || st.left.value.value != p.X) st.left = p.X;
-            if (st.top.keyword != StyleKeyword.Undefined || st.top.value.value != p.Y) st.top = p.Y;
+            var t = st.translate.value;
+            if (st.translate.keyword != StyleKeyword.Undefined || t.x.value != p.X || t.y.value != p.Y) st.translate = new Translate(p.X, p.Y);
             PlacePin(v, p, layer);
             return true;
         }
