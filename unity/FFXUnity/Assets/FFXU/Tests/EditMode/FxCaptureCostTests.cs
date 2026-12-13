@@ -886,8 +886,13 @@ public sealed class FxCaptureCostTests
             Assert.IsTrue(view.Capture.Decode(bytes, bytes.Length));
             view.BuildForTest("/map/kami/kami03/", new uint[] { 0 }, tex);
             Assert.AreEqual(1, view.Shown.Draws);
-            Assert.Less(view.BuiltIndicesForTest, 3 * triangles, "a textured draw drops the triangles of stale UVs");
-            Assert.Greater(view.BuiltIndicesForTest, 0);
+            var sheet = SphereSheet(0, 0xA, "sheet", cells, leftover);
+            int clean = 0;
+            for (int t = 0; t < sheet.Indices.Length; t += 3)
+                if (EffectDrawView.UvSet(sheet.Uvs[sheet.Indices[t]]) && EffectDrawView.UvSet(sheet.Uvs[sheet.Indices[t + 1]])
+                    && EffectDrawView.UvSet(sheet.Uvs[sheet.Indices[t + 2]])) clean++;
+            Assert.That(clean, Is.GreaterThan(0).And.LessThan(triangles), "the pattern leaves some triangles whole");
+            Assert.AreEqual(3 * clean, view.BuiltIndicesForTest, "a textured draw drops exactly the triangles of stale UVs");
         }
         finally
         {

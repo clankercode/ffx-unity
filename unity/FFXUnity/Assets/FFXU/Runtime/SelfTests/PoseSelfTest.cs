@@ -445,15 +445,18 @@ namespace FFXU.Runtime
             string from = world.MapLevel;
             Debug.Log($"ffx pose: warp to map {map} entrance {entrance} asked from {from}");
             // lane B275: the native gate reads the field state only once asked, so a jump asked cold is refused; ask the
-            // pre-check until it clears (as the room-warp self-test does), 10 s at most, and say why when it never does
+            // pre-check until it clears (as the room-warp self-test does), 10 s at most, and say why when it never does.
+            // Any refusal is waited out, not only "checking": just after a load the gate also says fade or no control
             string? why = FFXU.Interop.FfxGame.MapJumpChecking;
             double asked = Time.realtimeSinceStartupAsDouble;
-            while (host.Game != null && Time.realtimeSinceStartupAsDouble - asked < 10
+            while (!_finish && host.Game != null && Time.realtimeSinceStartupAsDouble - asked < 10
                    && (why = host.Game.MapJumpRefusal(map, entrance)) != null)
                 yield return null;
-            if (host.Game == null || why != null || !host.Game.RequestMapJump(map, entrance))
+            if (_finish) yield break;
+            if (host.Game == null) { _warpError = $"cannot jump to map {map} entrance {entrance}: no game"; yield break; }
+            if (why != null || !host.Game.RequestMapJump(map, entrance))
             {
-                _warpError = $"cannot jump to map {map} entrance {entrance}: {why ?? host.Game?.LastError ?? "no game"}";
+                _warpError = $"cannot jump to map {map} entrance {entrance}: {why ?? host.Game.LastError}";
                 yield break;
             }
             double start = Time.realtimeSinceStartupAsDouble;

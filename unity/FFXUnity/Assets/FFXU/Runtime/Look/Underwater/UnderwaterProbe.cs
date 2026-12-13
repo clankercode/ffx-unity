@@ -62,7 +62,7 @@ namespace FFXU.Runtime.Looks.Underwater
             _text.Append(FormattableString.Invariant($", filter {fx.Filter.Visible}"));
             foreach (var (colour, subtract) in fx.Filter.Shown)
                 if (colour.a > 0) _text.Append(FormattableString.Invariant($" [{colour.r:F2},{colour.g:F2},{colour.b:F2},{colour.a:F2}{(subtract ? " sub" : "")}]"));
-            int big = 0, loose = 0, looseVerts = 0;
+            int big = 0, loose = 0, looseVerts = 0, bigLoose = 0;
             Matrix4x4 vp = camera.projectionMatrix * camera.worldToCameraMatrix;
             for (int i = 0; i < c.Draws.Count; i++)
             {
@@ -79,13 +79,14 @@ namespace FFXU.Runtime.Looks.Underwater
                 big++;
                 string tex = d.Texture ?? ""; tex = tex.Substring(tex.LastIndexOf('/') + 1);
                 _text.Append(FormattableString.Invariant($"\n  big draw {i} pass {d.Pass} id {fx.Draw.IdOf(i) ?? "-"} tech {d.Technique} flags {d.Flags:x} {visible} v covers {area:F2} blend {look.Src}/{look.Dst} texture {tex}"));
-                if (unused > 0) _text.Append(" untextured with unused UVs");
+                // (whether a big sheet holds unused UVs moves frame to frame too: it goes in the count, not the state)
+                if (unused > 0) bigLoose++;
             }
             string state = _text.ToString();
             if (state == _last && now - _at < 1) return;
             _last = state; _at = now;
             // lane B275: the count (not in the state compared above: it moves every frame)
-            string unusedUvs = loose > 0 ? FormattableString.Invariant($", {loose} untextured draw(s) with {looseVerts} unused UV(s)") : "";
+            string unusedUvs = loose > 0 ? FormattableString.Invariant($", {loose} untextured draw(s) with {looseVerts} unused UV(s), {bigLoose} of them big") : "";
             Debug.Log($"ffx underwater-probe: update {s.Update} map {s.World.Map} level {s.World.Level} event {s.World.Event} battle {s.World.Battle} control {s.World.PlayerControl}, {c.Draws.Count} draw(s), {big} big{unusedUvs}: {state}");
         }
     }
