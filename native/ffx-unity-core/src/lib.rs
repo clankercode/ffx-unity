@@ -51,6 +51,7 @@ mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod load_stalls; // lane B206 (load-stalls): boot and room-load main-thread stall fixes
 mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
+mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
 mod map_jump; // lane B66 (room-warp)
 mod media;
 mod message_text;
