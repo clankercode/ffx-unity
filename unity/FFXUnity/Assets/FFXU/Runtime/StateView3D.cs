@@ -3648,6 +3648,51 @@ namespace FFXU.Runtime
         /// Lane B145, for the checks: each staged reserve member's slot, model, the motion it plays (-1: rest pose) and
         /// a sum of its bones' local rotations (it changes from frame to frame while the idle plays).
         /// </summary>
+        /// <summary>
+        /// Review B272, for the checks: every actor held by a staged reserve member, with its node's state (loaded,
+        /// active, layer) and whether it was staged this frame. Diagnostics only (allocates).
+        /// </summary>
+        internal int ReserveGearActorCount(IReadOnlyList<Actor>? actors)
+        {
+            if (actors == null || _portraitReserveSlots.Count == 0) return 0;
+            int n = 0;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                int p = actors[i].Parent;
+                if (p >= 0 && p <= ushort.MaxValue && _portraitReserveSlots.Contains((ushort)p)) n++;
+            }
+            return n;
+        }
+
+        internal string DescribeReserveGear(IReadOnlyList<Actor>? actors)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("reserve slots");
+            foreach (var slot in _portraitReserveSlots) sb.Append(' ').Append(slot);
+            sb.Append("; staged gear ").Append(_reserveGear.Count);
+            if (actors == null) return sb.ToString();
+            sb.Append("; actors");
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a.Parent < 0 && !_portraitReserveSlots.Contains(a.Slot)) continue;
+                sb.Append(" [").Append(a.Slot).Append(' ').Append(a.Model).Append(" p").Append(a.Parent)
+                    .Append(" h0x").Append(a.Hidden.ToString("x")).Append(']');
+            }
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                if (a.Parent < 0 || a.Parent > ushort.MaxValue || !_portraitReserveSlots.Contains((ushort)a.Parent)) continue;
+                sb.Append("; held ").Append(a.Slot).Append(" by ").Append(a.Parent).Append(' ').Append(a.Model)
+                    .Append(" bone ").Append(a.ParentBone).Append(" hidden 0x").Append(a.Hidden.ToString("x"))
+                    .Append(" holderOf ").Append(ActorGroup.HolderOf(actors, a.Slot, UI.Battle.BattleData.Shared.View));
+                if (!_actors.TryGetValue(a.Slot, out var n)) { sb.Append(" no node"); continue; }
+                sb.Append(n.Instance == null ? (n.Loading == null ? " not loading" : " loading") : " loaded")
+                    .Append(n.Root.activeSelf ? " active" : " inactive").Append(" layer ").Append(n.Root.layer);
+            }
+            return sb.ToString();
+        }
+
         internal void DescribeReserveIdles(List<(ushort Slot, string Model, int Motion, float Pose)> into)
         {
             into.Clear();
