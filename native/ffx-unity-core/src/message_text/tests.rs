@@ -1203,3 +1203,160 @@ fn albhed_test_override_handles_non_utf8_os_args() {
         Some((Some(0x3), Some(1)))
     );
 }
+
+// Lane B274: who speaks a subtitle. Synthetic bytes only (game-encoded: 0x50 'A', 0x70 'a', 0x3a space, 0x03 line
+// break); a fake name dictionary at 0xa000 whose code-19 section (file section 6) is at 0xa100 (entry 0 "Ari") and
+// code-1a section (file section 7) at 0xa200 (entry 0 "Bo"), placed where `MacroDic_Section` reads them
+// (`table - 0x4c + code * 4`), and party name 0 "Tee".
+fn speaker_memory() -> BTreeMap<u32, u8> {
+    let mut m = BTreeMap::new();
+    let mut put = |at: u32, data: &[u8]| {
+        for (i, b) in data.iter().enumerate() {
+            m.insert(at + i as u32, *b);
+        }
+    };
+    put(super::MACRO_DIC, &0xa000u32.to_le_bytes());
+    put(0xa000 - 0x4c + 0x19 * 4, &0xa100u32.to_le_bytes());
+    put(0xa000 - 0x4c + 0x1a * 4, &0xa200u32.to_le_bytes());
+    put(0xa100, &[4, 0, 0, 0]); // one entry, its text at +4
+    put(0xa104, &[0x50, 0x81, 0x78, 0]); // "Ari"
+    put(0xa200, &[4, 0, 0, 0]);
+    put(0xa204, &[0x51, 0x7e, 0]); // "Bo"
+    put(super::SAVE_CHR_NAMES, &[0x63, 0x74, 0x74, 0]); // "Tee"
+    m
+}
+
+fn is_speaker(raw: &[u8]) -> bool {
+    let bytes = speaker_memory();
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    super::speaker_line(&mem, raw)
+}
+
+#[test]
+fn a_party_name_macro_line_is_a_speaker() {
+    assert!(is_speaker(&[0x13, 0x30, 0x03, 0x50, 0x70]));
+}
+
+#[test]
+fn a_dictionary_name_macro_line_is_a_speaker_whoever_it_names() {
+    // `19` (the story's speakers) and `1a` (blitzball players), with a colour code around them
+    assert!(is_speaker(&[0x19, 0x36, 0x03, 0x50, 0x70]));
+    assert!(is_speaker(&[0x0a, 0x43, 0x1a, 0x32, 0x0a, 0x41, 0x03, 0x50]));
+}
+
+#[test]
+fn two_names_joined_by_a_separator_are_one_speaker_line() {
+    // "{13:34} & {13:30}"
+    assert!(is_speaker(&[0x13, 0x34, 0x3a, 0x36, 0x3a, 0x13, 0x30, 0x03, 0x50]));
+}
+
+#[test]
+fn a_plain_name_of_the_game_dictionaries_or_the_party_is_a_speaker() {
+    assert!(is_speaker(&[0x50, 0x81, 0x78, 0x03, 0x50, 0x70])); // "Ari" (section 6)
+    assert!(is_speaker(&[0x51, 0x7e, 0x03, 0x50])); // "Bo" (section 7)
+    assert!(is_speaker(&[0x63, 0x74, 0x74, 0x03, 0x50])); // "Tee" (party)
+}
+
+#[test]
+fn a_line_of_words_is_never_a_speaker() {
+    assert!(!is_speaker(&[0x52, 0x70, 0x84, 0x03, 0x50])); // "Cat": a short line, not a name
+    assert!(!is_speaker(&[0x50, 0x81, 0x03, 0x50])); // "Ar": a name's prefix
+    assert!(!is_speaker(&[0x50, 0x81, 0x78, 0x70, 0x03, 0x50])); // "Aria": longer than a name
+    // a name inside words ("{13:30} wins") and a name with words after it ("{13:30}!")
+    assert!(!is_speaker(&[0x13, 0x30, 0x3a, 0x86, 0x78, 0x7d, 0x82, 0x03, 0x50]));
+    assert!(!is_speaker(&[0x13, 0x30, 0x31, 0x03, 0x50]));
+    assert!(!is_speaker(&[0x50, 0x70, 0x3a, 0x13, 0x30, 0x03, 0x50])); // "Aa {13:30}"
+}
+
+#[test]
+fn choices_numbers_and_one_line_messages_are_never_speakers() {
+    assert!(!is_speaker(&[0x10, 0x30, 0x50, 0x81, 0x78, 0x03, 0x10, 0x31, 0x51])); // a choice row first
+    assert!(!is_speaker(&[0x12, 0x30, 0x03, 0x50])); // a variable (a number, an item), not a name
+    assert!(!is_speaker(&[0x07, 0x40, 0x13, 0x30, 0x03, 0x50])); // a pen move: a table, not a speaker
+    assert!(!is_speaker(&[0x13, 0x30])); // the name alone, nothing said
+    assert!(!is_speaker(&[0x13, 0x30, 0x03, 0x09, 0x30])); // nothing drawn after the name
+    assert!(!is_speaker(&[0x03, 0x50, 0x70])); // an empty first line (the movie lines' layout)
+}
+
+#[test]
+fn the_mark_goes_at_the_end_of_the_first_line_only() {
+    let mut out = vec![0x50, 0x81, 0x78, 0x03, 0x50, 0x03, 0x51];
+    super::mark_speaker(&mut out);
+    assert_eq!(out, [0x50, 0x81, 0x78, 0x08, 0x53, 0x03, 0x50, 0x03, 0x51]);
+}
+
+#[test]
+fn a_marked_window_text_carries_the_mark_after_the_expanded_name() {
+    // the window's own bytes: "{19:30}\nAa"; the dictionary entry 0x30 of section 6 expands to "Ari"
+    let mut bytes = speaker_memory();
+    for (i, b) in [0x19u8, 0x30, 0x03, 0x50, 0x70, 0].iter().enumerate() {
+        bytes.insert(0x7000 + i as u32, *b);
+    }
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let text = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    let first_break = text.iter().position(|&b| b == 3).expect("a line break");
+    assert_eq!(&text[first_break - 2..first_break], &super::SPEAKER_MARK, "{text:02x?}");
+    // review of lane B274: the game's own expansion of `{19:30}` reads the section the plain-name lookup reads
+    assert_eq!(&text[..first_break - 2], &[0x50, 0x81, 0x78], "{text:02x?}");
+    // battle help and the status line are not subtitles
+    let mut cache = super::TextCache::default();
+    let help = cache.resolve(&mut mem, 16, 0, 0x7000, 32);
+    assert!(!help.windows(2).any(|w| w == super::SPEAKER_MARK), "{help:02x?}");
+}
+
+#[test]
+fn a_plain_name_line_keeps_no_dictionary_reads_as_cache_dependencies() {
+    // review of lane B274: the dictionaries' ~200 entries were dependencies of every short plain first line, all
+    // compared again on every frame; only the table pointer (a reload) and the party's names (a rename) count
+    let mut bytes = speaker_memory();
+    for (i, b) in [0x50u8, 0x81, 0x78, 0x03, 0x50, 0x70, 0].iter().enumerate() {
+        bytes.insert(0x7000 + i as u32, *b);
+    }
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let text = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert!(text.windows(2).any(|w| w == super::SPEAKER_MARK), "{text:02x?}");
+    let reads = &cache.windows[0].as_ref().expect("cached").reads;
+    assert!(reads.iter().any(|d| d.addr == super::MACRO_DIC), "the table pointer is a dependency");
+    assert!(!reads.iter().any(|d| (0xa000 - 0x4c..0xa300).contains(&d.addr)), "dictionary reads were kept");
+}

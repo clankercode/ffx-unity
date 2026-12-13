@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using FFXU.Api;
+using FFXU.Interop;
 
 namespace FFXU.Runtime.UI.Formation
 {
@@ -38,6 +39,8 @@ namespace FFXU.Runtime.UI.Formation
         public uint Mp;
         public uint MaxMp;
         public byte SphereLevels;
+        public uint ApTowardNext;
+        public uint NextSlvTotalAp;
 
         public bool IsLocked => LockReason != FormationLockReason.None;
     }
@@ -89,7 +92,7 @@ namespace FFXU.Runtime.UI.Formation
         /// Builds the ordered list of rows from <paramref name="state"/> (exact game row order: active frontline first,
         /// then reserve and any temporarily separated joined members) and populates stats from <paramref name="snapshot"/>.
         /// </summary>
-        public void Build(FormationState state, Snapshot? snapshot, IFormationTextResolver text)
+        public void Build(FormationState state, Snapshot? snapshot, IFormationTextResolver text, PartyApEntry[]? apEntries = null)
         {
             Rows.Clear();
             if (state == null || !state.Open || state.RowCount <= 0)
@@ -117,7 +120,7 @@ namespace FFXU.Runtime.UI.Formation
             {
                 byte chr = state.Players[i];
                 var lockReason = LockReasonOf(state.MemberFlags[i], i < state.ListMax);
-                uint hp = 0, maxHp = 0, mp = 0, maxMp = 0;
+                uint hp = 0, maxHp = 0, mp = 0, maxMp = 0, apToward = 0, nextAp = 0;
                 byte slv = 0;
                 if (members != null && chr < members.Count)
                 {
@@ -127,6 +130,12 @@ namespace FFXU.Runtime.UI.Formation
                     mp = m.Mp;
                     maxMp = m.MaxMp;
                     slv = m.SphereLevels;
+                    apToward = m.Ap;
+                }
+                if (apEntries != null && chr < apEntries.Length)
+                {
+                    apToward = apEntries[chr].ApTowardNext;
+                    nextAp = apEntries[chr].NextSlvTotalAp;
                 }
                 string name = chr != 0xff ? text.Member(chr) : "";
                 if (string.IsNullOrEmpty(name)) name = $"#{chr}";
@@ -148,6 +157,8 @@ namespace FFXU.Runtime.UI.Formation
                     Mp = mp,
                     MaxMp = maxMp,
                     SphereLevels = slv,
+                    ApTowardNext = apToward,
+                    NextSlvTotalAp = nextAp,
                 });
             }
 
@@ -179,7 +190,7 @@ namespace FFXU.Runtime.UI.Formation
         }
 
         /// <summary>Computes a fast hash over all fields rendered by the Formation view so idle frames skip DOM work.</summary>
-        public static ulong ChangeKey(FormationState state, Snapshot? snapshot, bool classic)
+        public static ulong ChangeKey(FormationState state, Snapshot? snapshot, bool classic, PartyApEntry[]? apEntries = null)
         {
             ulong h = 14695981039346656037ul;
             Mix(ref h, state.Flags);
@@ -204,6 +215,12 @@ namespace FFXU.Runtime.UI.Formation
                     Mix(ref h, m.Mp);
                     Mix(ref h, m.MaxMp);
                     Mix(ref h, m.SphereLevels);
+                    Mix(ref h, m.Ap);
+                }
+                if (apEntries != null && chr < apEntries.Length)
+                {
+                    Mix(ref h, apEntries[chr].ApTowardNext);
+                    Mix(ref h, apEntries[chr].NextSlvTotalAp);
                 }
             }
             Mix(ref h, state.HelpLength);

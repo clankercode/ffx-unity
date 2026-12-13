@@ -263,6 +263,17 @@ public sealed class ShadowTests
     }
 
     [Test]
+    public void MessagesIgnoreTheCoresSpeakerMark()
+    {
+        // Review of lane B274: the core's speaker mark is FFXU's own, never in the game's bytes C0 decodes.
+        var r = new ShadowReport();
+        var at = new ShadowSample(5, "message", "window 0");
+        MessageCheckpoint.Compare(r, at, "Zorvo\nGo.", "Zorvo" + FFXU.Runtime.UI.MessageView.SpeakerMark + "\nGo.");
+        Assert.That(r.Fields["message.text"].Matches, Is.EqualTo(1));
+        Assert.That(r.Fields["message.quotes"].Matches, Is.EqualTo(1));
+    }
+
+    [Test]
     public void ControlCodesKeepTheirHexArgumentUnderUnitysRuntime()
     {
         // The shadow harness's first mismatch (lane C1): under Mono an interpolated "{{{b:x2}:{arg:x2}}}" printed "x2".
