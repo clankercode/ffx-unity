@@ -1,0 +1,8 @@
+# FFXU's own Lua mod (docs/modding.md, API 13): in battle, while one of the first three party members has a Capture
+# weapon, shows "Captured x/10" over each enemy the monster arena still wants. Off by default; Settings › Mods turns it
+# on. Edit main.lua while the game runs.
+id = "capture-helper"
+name = "Capture helper"
+version = "1.0.0"
+api = 13
+enabled = false

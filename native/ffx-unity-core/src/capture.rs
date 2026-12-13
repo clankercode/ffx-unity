@@ -17,7 +17,7 @@
 //!   index `MsMonsterCapture` adds to; [`NONE`] when the enemy is absent, inactive or not an arena fiend).
 //!
 //! The game's Area Conquest rule (`nagi0700`'s Area Conquest check, `CheckCaptMonster(area, 1)`): an area is done
-//! when every arena fiend of the area was captured at least once. [`area_progress`] counts it the same way.
+//! when every arena fiend of the area was captured at least once. `ModState.AreaProgress` counts it the same way.
 //!
 //! Never writes to guest memory and does no heap allocation.
 
@@ -46,9 +46,6 @@ pub const MEMBERS: usize = 3;
 pub const MAX_ENEMIES: usize = (ACTORS - FIRST_MONSTER) as usize;
 /// `enemy_arena` / party value for "none".
 pub const NONE: u16 = 0xffff;
-/// The Area Conquest areas (`nagi0700` loops its areas over `2..=14`).
-pub const FIRST_AREA: u8 = 2;
-pub const LAST_AREA: u8 = 14;
 
 /// Header written by `ffxu_capture_record` (`native/include/ffx_unity_core.h`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -90,7 +87,9 @@ impl Default for Snapshot {
     }
 }
 
-/// An area's Area Conquest progress: `(captured at least once, fiends in the area)`.
+/// An area's Area Conquest progress: `(captured at least once, fiends in the area)`. The runtime counts the same
+/// way from the copied rows (`ModState.AreaProgress`); this one pins the rule in the tests.
+#[cfg(test)]
 #[must_use]
 pub fn area_progress(snap: &Snapshot, area: u8) -> (u32, u32) {
     let mut done = 0;
