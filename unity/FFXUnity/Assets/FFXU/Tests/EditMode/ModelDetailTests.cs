@@ -1389,5 +1389,32 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }
+
+        [Test]
+        public void X2SwapResolvesEveryFrameWithoutAllocating()
+        {
+            // review (B302): StateView3D resolves each actor's visual model several times a frame; with a swap on, the
+            // outfit was normalised through Trim().ToLowerInvariant() on every call (a string per call per actor).
+            var prefs = UserSettings.Current;
+            prefs.YunaModel = " X2-Gunner ";
+            prefs.RikkuModel = ModelDetailSettings.OutfitX2RikkuThief;
+            ModelDetailSettings.OverrideX2ForTest(null, null, x2Available: true);
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", inBattle: true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", inBattle: false));
+            Allocations.None("ResolveModel with both swaps on", () =>
+            {
+                ModelDetailSettings.ResolveModel("c002", inBattle: true);
+                ModelDetailSettings.ResolveModel("c007", inBattle: false);
+                ModelDetailSettings.ResolveModel("c001", inBattle: false);
+                ModelDetailSettings.PoolKey("c007", ModelDetailSettings.ResolveModel("c007", inBattle: true));
+            });
+            // every accepted spelling still maps, any case and padding
+            foreach (string s in new[] { "x2", "FFX2", " ffx-2", "Gunner", "C001", "x2_C001" })
+                Assert.AreEqual(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.NormalizeYunaOutfit(s), s);
+            foreach (string s in new[] { "X2", "ffx2", "FFX-2 ", "THIEF", "c026", "X2_c026", "x2-thief" })
+                Assert.AreEqual(ModelDetailSettings.OutfitX2RikkuThief, ModelDetailSettings.NormalizeRikkuOutfit(s), s);
+            foreach (string s in new[] { "", "  ", "ffx", "x2-thief-ish", "c0011" })
+                Assert.AreEqual(ModelDetailSettings.OutfitFfx, ModelDetailSettings.NormalizeYunaOutfit(s), s);
+        }
     }
 }

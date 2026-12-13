@@ -146,25 +146,28 @@ namespace FFXU.Runtime.Looks.ModelDetail
         public static bool AnyX2Active =>
             (HasX2Proto || YunaOutfitPreference.Length > 0 || RikkuOutfitPreference.Length > 0) && X2ArchiveAvailable;
 
-        public static string NormalizeYunaOutfit(string? raw)
+        // review (B302): the resolver runs per actor several times a frame, so these compare in place (no Trim/ToLower).
+        private static readonly string[] YunaAliases = { "x2", "ffx2", "ffx-2", "gunner", "x2-gunner", "c001", "x2_c001" };
+        private static readonly string[] RikkuAliases = { "x2", "ffx2", "ffx-2", "thief", "x2-thief", "c026", "x2_c026" };
+
+        private static bool MatchesAlias(string raw, string[] aliases)
         {
-            if (string.IsNullOrWhiteSpace(raw)) return OutfitFfx;
-            return raw!.Trim().ToLowerInvariant() switch
-            {
-                "x2" or "ffx2" or "ffx-2" or "gunner" or "x2-gunner" or "c001" or "x2_c001" => OutfitX2YunaGunner,
-                _ => OutfitFfx,
-            };
+            int start = 0, end = raw.Length;
+            while (start < end && char.IsWhiteSpace(raw[start])) start++;
+            while (end > start && char.IsWhiteSpace(raw[end - 1])) end--;
+            int len = end - start;
+            for (int i = 0; i < aliases.Length; i++)
+                if (aliases[i].Length == len
+                    && string.Compare(raw, start, aliases[i], 0, len, StringComparison.OrdinalIgnoreCase) == 0)
+                    return true;
+            return false;
         }
 
-        public static string NormalizeRikkuOutfit(string? raw)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return OutfitFfx;
-            return raw!.Trim().ToLowerInvariant() switch
-            {
-                "x2" or "ffx2" or "ffx-2" or "thief" or "x2-thief" or "c026" or "x2_c026" => OutfitX2RikkuThief,
-                _ => OutfitFfx,
-            };
-        }
+        public static string NormalizeYunaOutfit(string? raw) =>
+            raw != null && MatchesAlias(raw, YunaAliases) ? OutfitX2YunaGunner : OutfitFfx;
+
+        public static string NormalizeRikkuOutfit(string? raw) =>
+            raw != null && MatchesAlias(raw, RikkuAliases) ? OutfitX2RikkuThief : OutfitFfx;
 
         public static string ToggleYunaOutfit(string? current) =>
             NormalizeYunaOutfit(current).Length == 0 ? OutfitX2YunaGunner : OutfitFfx;
