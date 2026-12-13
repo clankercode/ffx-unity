@@ -1,10 +1,14 @@
 #nullable enable
 using System;
 using System.Buffers.Binary;
+using System.IO;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.PartyPicker;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 using Rect = UnityEngine.Rect;
 
 namespace FFXU.Tests
@@ -948,6 +952,102 @@ namespace FFXU.Tests
             Assert.That(PickerFraming.ScreenOverflow(-0.85f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0f));
             Assert.That(PickerFraming.ScreenOverflow(-1.35f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0.45f).Within(1e-4f));
             Assert.That(PickerFraming.ScreenOverflow(-0.5f, 1.15f, -5.0f, 0.7f, 0.2f), Is.EqualTo(0.25f).Within(1e-4f));
+        }
+
+        /// <summary>
+        /// Lane B285: PartyPickerView HP bars and values follow lane B94's single rule (<see cref="BattleHudView.ClassifyHp"/>
+        /// via <see cref="PartyBars.ClassifyHp"/>): orange below 50%, red-orange at or below 25%, KO wins over both,
+        /// styled in both Remastered and Classic looks.
+        /// </summary>
+        [Test]
+        public void CardHpBarUsesB94ColoursAcrossAllBoundariesAndBothLooks()
+        {
+            var root = new VisualElement();
+            var view = new PartyPickerView(root);
+            try
+            {
+                var card = view.CardElement(0);
+                Assert.That(card, Is.Not.Null);
+                var hpBar = card!.Q(className: "picker-hp-bar");
+                var hpLabel = card.Q<Label>(className: "picker-hp");
+                Assert.That(hpBar, Is.Not.Null);
+                Assert.That(hpLabel, Is.Not.Null);
+
+                void Check(uint hp, uint maxHp, bool ko, BattleHudView.HpState expected, string label)
+                {
+                    view.BindCardForTest(0, new PickerRow
+                    {
+                        Row = 0,
+                        Character = 0,
+                        Name = "Tidus",
+                        Hp = hp,
+                        MaxHp = maxHp,
+                        Mp = 10,
+                        MaxMp = 20,
+                        Level = 1,
+                        Ko = ko,
+                    });
+                    bool wantLow = expected == BattleHudView.HpState.Low;
+                    bool wantCrit = expected == BattleHudView.HpState.Critical;
+                    bool wantKo = expected == BattleHudView.HpState.Ko;
+                    Assert.That(hpBar!.ClassListContains(PartyPickerView.HpLowClass), Is.EqualTo(wantLow), $"{label}: bar low");
+                    Assert.That(hpBar.ClassListContains(PartyPickerView.HpCriticalClass), Is.EqualTo(wantCrit), $"{label}: bar critical");
+                    Assert.That(hpBar.ClassListContains(PartyPickerView.HpKoClass), Is.EqualTo(wantKo), $"{label}: bar ko");
+                    Assert.That(hpLabel!.ClassListContains(PartyPickerView.HpLowClass), Is.EqualTo(wantLow), $"{label}: label low");
+                    Assert.That(hpLabel.ClassListContains(PartyPickerView.HpCriticalClass), Is.EqualTo(wantCrit), $"{label}: label critical");
+                    Assert.That(hpLabel.ClassListContains(PartyPickerView.HpKoClass), Is.EqualTo(wantKo), $"{label}: label ko");
+                    Assert.That(hpBar.ClassListContains(PartyPickerView.HpLowClass) && hpBar.ClassListContains(PartyPickerView.HpCriticalClass),
+                        Is.False, $"{label}: low and critical are mutually exclusive");
+                }
+
+                // All boundaries through the picker's own Card.Bind path.
+                Check(100, 100, false, BattleHudView.HpState.Normal, "full (100%)");
+                Check(50, 100, false, BattleHudView.HpState.Normal, "50% exact");
+                Check(49, 100, false, BattleHudView.HpState.Low, "49% (orange)");
+                Check(26, 100, false, BattleHudView.HpState.Low, "26% (orange)");
+                Check(25, 100, false, BattleHudView.HpState.Critical, "25% exact (red-orange)");
+                Check(24, 100, false, BattleHudView.HpState.Critical, "24% (red-orange)");
+                Check(1, 100, false, BattleHudView.HpState.Critical, "1% (red-orange)");
+                Check(0, 100, false, BattleHudView.HpState.Ko, "0/100 (KO)");
+                Check(0, 0, false, BattleHudView.HpState.Normal, "0/0 (empty slot)");
+                Check(40, 100, true, BattleHudView.HpState.Ko, "KO wins over Low HP");
+                Check(20, 100, true, BattleHudView.HpState.Ko, "KO wins over Critical HP");
+                Check(100, 100, true, BattleHudView.HpState.Ko, "KO wins over Full HP");
+                // Non-round boundaries match BattleHudView.ClassifyHp exactly.
+                Check(500, 999, false, BattleHudView.HpState.Normal, "500/999 Normal");
+                Check(499, 999, false, BattleHudView.HpState.Low, "499/999 Low");
+                Check(250, 999, false, BattleHudView.HpState.Low, "250/999 Low");
+                Check(249, 999, false, BattleHudView.HpState.Critical, "249/999 Critical");
+                // Healing back to 50% / full clears all warning classes.
+                Check(50, 100, false, BattleHudView.HpState.Normal, "healed to 50%");
+                Check(100, 100, false, BattleHudView.HpState.Normal, "healed to full");
+
+                // Both Remastered and Classic looks style all three B94 tiers in order (low -> critical -> ko).
+                string uss = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/Resources/ffxu-party-picker.uss"));
+                int remLowBar = uss.IndexOf(".picker-hp-bar.picker-hp-low", StringComparison.Ordinal);
+                int remCritBar = uss.IndexOf(".picker-hp-bar.picker-hp-critical", StringComparison.Ordinal);
+                int remKoBar = uss.IndexOf(".picker-hp-bar.picker-hp-ko", StringComparison.Ordinal);
+                Assert.That(remLowBar, Is.GreaterThanOrEqualTo(0), "Remastered orange low rule present");
+                Assert.That(remCritBar, Is.GreaterThan(remLowBar), "Remastered critical rule after low");
+                Assert.That(remKoBar, Is.GreaterThan(remCritBar), "Remastered KO rule after critical");
+                Assert.That(uss.Substring(remLowBar, remCritBar - remLowBar), Does.Contain("#ffb044"));
+                Assert.That(uss.Substring(remCritBar, remKoBar - remCritBar), Does.Contain("#ff9052"));
+                Assert.That(uss.Substring(remKoBar, Math.Min(120, uss.Length - remKoBar)), Does.Contain("#ff9d8a"));
+
+                int clsLowBar = uss.IndexOf(".picker-classic .picker-hp-bar.picker-hp-low", StringComparison.Ordinal);
+                int clsCritBar = uss.IndexOf(".picker-classic .picker-hp-bar.picker-hp-critical", StringComparison.Ordinal);
+                int clsKoBar = uss.IndexOf(".picker-classic .picker-hp-bar.picker-hp-ko", StringComparison.Ordinal);
+                Assert.That(clsLowBar, Is.GreaterThanOrEqualTo(0), "Classic orange low rule present");
+                Assert.That(clsCritBar, Is.GreaterThan(clsLowBar), "Classic critical rule after low");
+                Assert.That(clsKoBar, Is.GreaterThan(clsCritBar), "Classic KO rule after critical");
+                Assert.That(uss.Substring(clsLowBar, clsCritBar - clsLowBar), Does.Contain("#ffb044"));
+                Assert.That(uss.Substring(clsCritBar, clsKoBar - clsCritBar), Does.Contain("#ff9052"));
+                Assert.That(uss.Substring(clsKoBar, Math.Min(120, uss.Length - clsKoBar)), Does.Contain("#ff9d8a"));
+            }
+            finally
+            {
+                view.Dispose();
+            }
         }
     }
 }
