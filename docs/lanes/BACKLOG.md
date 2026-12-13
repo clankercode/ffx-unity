@@ -838,6 +838,21 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
     not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+    **Landed 8757ac933** (Opus review: land with follow-ups). Thin HP/MP/S.Lv bars under the numbers in every row,
+    B94 colours on HP, S.Lv progress from native AP and AP-to-next; Formation rows get them too. Owner check 253.
+    Follow-up: `PartyPickerView` HP bar flags only <=25% and KO, not B94's <50% orange; S.Lv bar there if room.
+  - **Flame stick** B276 **landed 35e3d714e** (Opus high review: land with follow-ups, fix b0f2204c4: the flame
+    re-reads the weapon's drawn line every frame, which also fixed Lulu's doll). Owner check 255. Follow-ups:
+    (a) an enemy burning weapon not seen live; (b) `WeaponLine` takes the largest part's longest bounds axis: census
+    all weapon models; (c) one image-based check (fire pixels against blade pixels).
+  - **Always-on Sensor** (owner request 2026-12-13, beside AP share) → **lane B281 `always-sensor`** (agy Neon; brief
+    `docs/lanes/briefs/B281-always-sensor.md`). **Landed 6c7029141** (agy Neon review: land with follow-ups).
+    Settings › Game "Sensor: Off / Always on" and `--always-sensor`; native reads it without writing game memory;
+    hidden-from-Sensor fiends stay hidden. Owner check 254. Follow-ups: (a) AP share row should grey under its
+    command line like Sensor's; (b) a Rust test of the `read()` forwarder; (c) `Interop/README.md` says 230 symbols
+    (252 now).
+  - **Subtitle size** (owner request 2026-12-13 22:xx: "scaling for just subtitles (on top of UI scaling)") → **lane
+    B282 `subtitle-scale`** (agy Neon; brief `docs/lanes/briefs/B282-subtitle-scale.md`).
   - **Audio pauses during loads** (owner message 19:4x): the base game never stops sound for a load. → B279
     `load-audio` (agy Neon). **Landed 798bd7982** (8fb096038; agy Neon review: land, no fixes). The room-load and
     foliage-reveal holds paused the whole mix after 0.25 s; they now hold only the game's updates. Only the Esc menu
