@@ -224,34 +224,9 @@ namespace FFXU.Runtime.Looks.Hair
             return result;
         }
 
-        // Refinement samples the scalp between source corners. A midpoint can touch skin even
-        // when neither endpoint did; take the union of old and new anchors across every draw.
-        internal static void PinContacts(Mesh primary, Material[] materials, bool[]? mask, PartyHairMeshInfo head,
-            (int Part, Mesh Mesh, int[] Slots, HashSet<int> Acquired)[] surfaces)
-        {
-            var strands = PartyHairMeshPrep.AnalyzeStrands(primary, materials, mask, head.HeadUnityBone,
-                head.HeadBindPose.inverse.MultiplyPoint3x4(Vector3.zero), head.HairSubmeshes, head.Profile,
-                out _, out _, out _);
-            var pins = new HashSet<Vector3>();
-            var points = primary.vertices;
-            foreach (var strand in strands)
-                foreach (int i in strand.RootVertices) pins.Add(points[i]);
-            var u = new List<Vector4>(); var v = new List<Vector4>();
-            foreach (var surface in surfaces)
-            {
-                var mesh = surface.Mesh;
-                var positions = mesh == primary ? points : mesh.vertices;
-                mesh.GetUVs(4, u); mesh.GetUVs(5, v);
-                foreach (int slot in surface.Slots)
-                    foreach (int i in mesh.GetTriangles(slot))
-                        if (pins.Contains(positions[i])) u[i] = v[i] = Vector4.zero;
-                mesh.SetUVs(4, u); mesh.SetUVs(5, v);
-            }
-        }
-
         /// <summary>
-        /// Lane B246: the same roots as <see cref="PinContacts"/>, over the rebuilt hair renderer's arrays before they
-        /// are a mesh (<see cref="ClassicLibrary.Asset.SolveHairSurfaces"/> patches them there, on the worker).
+        /// Lane B246: scalp-contact pin roots over the rebuilt hair renderer's arrays before they are a mesh
+        /// (<see cref="ClassicLibrary.Asset.SolveHairSurfaces"/> patches them there, on the worker).
         /// </summary>
         internal static HashSet<Vector3> StrandRoots(LoopSubdivider.SubdividedMeshData primary, PartyHairMeshInfo head,
             byte[] materials, bool[]? clothSubmeshes)
