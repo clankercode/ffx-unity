@@ -51,6 +51,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// and no pusher for them until they are KO'd anew (a fighter) or the battle ends; the game's own pose plays.
         /// </summary>
         private readonly HashSet<uint> _refused = new();
+        /// <summary>
+        /// B278 review: actors whose pusher PhysX could not take: no pusher for them until the battle ends. Kept apart from
+        /// <see cref="_refused"/>, which a standing fighter clears every update (its pusher was then made, refused and
+        /// logged again each frame).
+        /// </summary>
+        private readonly HashSet<uint> _refusedPushers = new();
         /// <summary>For the checks: rigs refused or dropped because PhysX could not take them, and the last reason.</summary>
         public int Refusals;
         public string LastRefusal = "";
@@ -496,9 +502,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private static uint Key(ushort slot, ushort id) => (uint)slot << 16 | id;
 
         /// <summary>A rig PhysX can't take: no ragdoll (or pusher) for this actor until it is KO'd anew; logged once.</summary>
-        private void Refuse(ushort slot, ushort id, string model, string why)
+        private void Refuse(ushort slot, ushort id, string model, string why, bool pusher = false)
         {
-            if (!_refused.Add(Key(slot, id))) return;
+            if (!(pusher ? _refusedPushers : _refused).Add(Key(slot, id))) return;
             Refusals++;
             LastRefusal = $"{model}#{slot}: {why}";
             Debug.LogWarning($"ffx ragdolls: {model}#{slot} left to the game's own pose: PhysX can't take its rig ({why})");
@@ -850,14 +856,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 foreach (var b in _bodies) if (b.Slot == a.Slot) { limp = true; break; }
                 bool near = !limp && GameStateView.Drawn(a) && Near(GameStateView.FieldPoint(a.Position), a.Kind == 3 ? 220f : 70f);
                 RagdollRig? pusher = _pushers.TryGetValue(a.Slot, out var known) ? known.Rig : null;
-                if (near && pusher == null && !built && !_refused.Contains(Key(a.Slot, a.Id)))
+                if (near && pusher == null && !built && !_refusedPushers.Contains(Key(a.Slot, a.Id)))
                 {
                     var model = RagdollModels.Of(world, a.Slot, a.Model, _bones, _parents, _elements, _rests);
                     if (model?.Plan is { } plan)
                     {
                         pusher = new RagdollRig(plan, _bones, _world!.transform, true, BodyMass);
                         built = true;
-                        if (pusher.Broken != null) { Refuse(a.Slot, a.Id, a.Model, "its pusher: " + pusher.Broken); pusher.Destroy(); pusher = null; }
+                        if (pusher.Broken != null) { Refuse(a.Slot, a.Id, a.Model, "its pusher: " + pusher.Broken, pusher: true); pusher.Destroy(); pusher = null; }
                         else _pushers[a.Slot] = new Pusher(pusher, a.Id, a.Model);
                     }
                 }
@@ -884,7 +890,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var slot in _drop)
             {
                 var p = _pushers[slot];
-                Refuse(slot, p.ActorId, p.Model, "its pusher: " + p.Rig.Broken);
+                Refuse(slot, p.ActorId, p.Model, "its pusher: " + p.Rig.Broken, pusher: true);
                 p.Rig.Destroy();
                 _pushers.Remove(slot);
             }
@@ -1561,6 +1567,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             foreach (var pusher in _pushers.Values) pusher.Rig.Destroy();
             _pushers.Clear();
             _refused.Clear();
+            _refusedPushers.Clear();
             _aeons.Clear();
             _floorSet = false;
             _floorLevel = "";
