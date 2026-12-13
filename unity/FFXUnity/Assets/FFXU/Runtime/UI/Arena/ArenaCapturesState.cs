@@ -138,6 +138,7 @@ namespace FFXU.Runtime.UI.Arena
 
         public (int Met, int Total) AreaProgress(ushort areaId, byte minCount = 1)
         {
+            if (areaId == 0) return (0, 0);
             int met = 0, total = 0;
             for (int i = 0; i < EntryCount; i++)
             {
@@ -148,9 +149,12 @@ namespace FFXU.Runtime.UI.Arena
             return (met, total);
         }
 
+        /// <summary>Area Conquest progress for <paramref name="areaId"/> (at least 1 capture of each fiend).</summary>
+        public (int Met, int Total) AreaConquestProgress(ushort areaId) => AreaProgress(areaId, 1);
+
         public (int Met, int Total) SpeciesProgress(ushort speciesId, byte minCount = 1)
         {
-            if (speciesId == SpeciesNone) return (0, 0);
+            if (speciesId == 0 || speciesId == SpeciesNone) return (0, 0);
             int met = 0, total = 0;
             for (int i = 0; i < EntryCount; i++)
             {

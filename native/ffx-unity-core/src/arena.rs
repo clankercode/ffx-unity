@@ -697,7 +697,7 @@ pub fn observe(shared: &Arc<Shared>) {
             0
         };
         if (mask & HELP_MASK) == 0 {
-            if OPEN.swap(false, Ordering::AcqRel) {
+            if OPEN.load(Ordering::Acquire) && OPEN.swap(false, Ordering::AcqRel) {
                 let mut guard = newest().lock().unwrap_or_else(PoisonError::into_inner);
                 guard.state = ArenaState {
                     update: snap.update,

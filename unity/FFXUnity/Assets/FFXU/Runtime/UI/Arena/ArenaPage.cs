@@ -20,7 +20,7 @@ namespace FFXU.Runtime.UI.Arena
         private const float StickDeadzone = 0.55f;
         private const int MaxAreaSlots = 16;
         private const int MaxFiendSlots = 8;
-        private const int MaxGenericSlots = 32;
+        private const int MaxGenericSlots = 64;
 
         public int Bit => ArenaState.MenuBit;
         public string Title => "Monster Arena";
@@ -73,7 +73,6 @@ namespace FFXU.Runtime.UI.Arena
         private const byte TapMaskRight = 0x08;
         private const byte TapMaskConfirm = 0x10;
         private const byte TapMaskCancel = 0x20;
-        private const byte TapMaskNav = TapMaskUp | TapMaskDown | TapMaskLeft | TapMaskRight;
         private const byte TapMaskAll = 0x3f;
 
         internal ArenaState State => _state;
@@ -196,16 +195,6 @@ namespace FFXU.Runtime.UI.Arena
                 _fiendRecs[i] = -1;
             }
 
-            _pager = new VisualElement { name = "arena-pager" };
-            _pager.AddToClassList("arena-pager");
-            _fiendPane.Add(_pager);
-            _prevBtn = new Button(() => OnPageClick(false)) { name = "arena-prev-page", text = "← Previous", focusable = false };
-            _prevBtn.AddToClassList("arena-page-btn");
-            _nextBtn = new Button(() => OnPageClick(true)) { name = "arena-next-page", text = "Next →", focusable = false };
-            _nextBtn.AddToClassList("arena-page-btn");
-            _pager.Add(_prevBtn);
-            _pager.Add(_nextBtn);
-
             // 3. Generic sa_menu list (scrollable for Triangle > Help / Sphere Monitor)
             _genericList = new ScrollView(ScrollViewMode.Vertical) { name = "arena-generic-list" };
             _genericList.AddToClassList("arena-generic-list");
@@ -223,6 +212,17 @@ namespace FFXU.Runtime.UI.Arena
                 _genericLabels[i] = lbl;
                 _genericRecs[i] = -1;
             }
+
+            // Shared pager bar (Fiend List and multi-page Generic sa_menu screens such as Help / Sphere Monitor)
+            _pager = new VisualElement { name = "arena-pager" };
+            _pager.AddToClassList("arena-pager");
+            _body.Add(_pager);
+            _prevBtn = new Button(() => OnPageClick(false)) { name = "arena-prev-page", text = "← Previous", focusable = false };
+            _prevBtn.AddToClassList("arena-page-btn");
+            _nextBtn = new Button(() => OnPageClick(true)) { name = "arena-next-page", text = "Next →", focusable = false };
+            _nextBtn.AddToClassList("arena-page-btn");
+            _pager.Add(_prevBtn);
+            _pager.Add(_nextBtn);
 
             // ---- Footer ----
             var footer = new VisualElement { name = "arena-footer" };
@@ -272,6 +272,7 @@ namespace FFXU.Runtime.UI.Arena
             Ui.Show(_areaGrid, false);
             Ui.Show(_fiendPane, false);
             Ui.Show(_genericList, false);
+            Ui.Show(_pager, false);
             Ui.Show(_layer, false);
             SyncLook();
         }
@@ -318,12 +319,19 @@ namespace FFXU.Runtime.UI.Arena
                 return;
             }
 
+            _textAdapter.Bind(text);
+            ApplyWire(_buffer.AsSpan(0, n), s.World.Language, text.CacheVersion, _textAdapter);
+        }
+
+        internal void ApplyWire(ReadOnlySpan<byte> span, int language, int textVersion, IArenaTextResolver resolver)
+        {
+            if (!_open) return;
+            SyncLook();
             // Hash raw wire payload skipping bytes 8..12 (update counter) before decoding so idle frames allocate zero bytes.
-            var span = _buffer.AsSpan(0, n);
             ulong wireHash = HashWireWithoutUpdate(span);
-            if (_hasKey && wireHash == _lastWireHash && _lastLang == s.World.Language && _lastTextVer == text.CacheVersion)
+            if (_hasKey && wireHash == _lastWireHash && _lastLang == language && _lastTextVer == textVersion)
             {
-                if (n >= 12)
+                if (span.Length >= 12)
                     _state.Update = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(8, 4));
                 return;
             }
@@ -333,11 +341,10 @@ namespace FFXU.Runtime.UI.Arena
 
             _hasKey = true;
             _lastWireHash = wireHash;
-            _lastLang = s.World.Language;
-            _lastTextVer = text.CacheVersion;
+            _lastLang = language;
+            _lastTextVer = textVersion;
 
-            _textAdapter.Bind(text);
-            _model.Update(_state, _textAdapter);
+            _model.Update(_state, resolver);
             ApplyModel();
         }
 
@@ -352,6 +359,12 @@ namespace FFXU.Runtime.UI.Arena
             return h;
         }
 
+        internal static bool IsMaskUp(Snapshot s) =>
+            s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+            && !s.World.SceneLoading && !s.Menus.EscMenu
+            && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+            && (s.Menus.MainMask & ArenaState.MenuMask) != 0;
+
         public void Pump(GameHost host, Snapshot s, bool blocked, double now)
         {
             if (!_open && !_driver.Busy && _ownedTapMask == 0) return;
@@ -361,18 +374,14 @@ namespace FFXU.Runtime.UI.Arena
                 ClearOwnedTaps(host, TapMaskAll);
                 return;
             }
-            bool maskUp = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
-                && !s.World.SceneLoading && !s.Menus.EscMenu
-                && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
-                && (s.Menus.MainMask & ArenaState.MenuMask) != 0;
+            bool effBlocked = blocked || !host.Focused;
+            bool maskUp = IsMaskUp(s);
 
-            bool playerActed = !blocked && (_driver.Busy || _ownedTapMask != 0) && PlayerActedThisFrame();
-            if (!maskUp || blocked)
+            bool playerActed = !effBlocked && (_driver.Busy || _ownedTapMask != 0) && PlayerActedThisFrame();
+            if (!maskUp || effBlocked || playerActed)
                 ClearOwnedTaps(host, TapMaskAll);
-            else if (playerActed)
-                ClearOwnedTaps(host, TapMaskNav);
 
-            int scan = _driver.NextScan(_state, maskUp, blocked, playerActed, now);
+            int scan = _driver.NextScan(_state, maskUp, effBlocked, playerActed, now);
             if (scan != 0)
             {
                 RecordOwnedTap(host, scan);
@@ -414,6 +423,7 @@ namespace FFXU.Runtime.UI.Arena
                 Ui.Show(_areaGrid, false);
                 Ui.Show(_fiendPane, false);
                 Ui.Show(_genericList, false);
+                Ui.Show(_pager, false);
                 Ui.Show(_modalScrim, false);
                 Ui.Text(_title, _state.IsMonsterArena ? Title : "");
                 Ui.Text(_subtitle, "");
@@ -421,7 +431,9 @@ namespace FFXU.Runtime.UI.Arena
                 return;
             }
 
-            string fallbackTitle = _model.IsMonsterArena ? Title : "Help";
+            string fallbackTitle = _model.IsMonsterArena
+                ? Title
+                : (_state.Sbin == ArenaState.SbinSphereMonitor ? "Sphere Monitor" : "Help");
             Ui.Text(_title, _model.Title.Length > 0 ? _model.Title : fallbackTitle);
             Ui.Text(_subtitle, _model.Subtitle);
             Ui.Show(_subtitle, _model.Subtitle.Length > 0);
@@ -441,6 +453,14 @@ namespace FFXU.Runtime.UI.Arena
             if (showArea) ApplyAreas();
             else if (showFiends) ApplyFiends();
             else if (showGeneric) ApplyGeneric();
+
+            bool showPager = (showFiends || showGeneric) && (_model.HasPrevPage || _model.HasNextPage);
+            Ui.Show(_pager, showPager);
+            if (showPager)
+            {
+                _prevBtn.style.visibility = _model.HasPrevPage ? Visibility.Visible : Visibility.Hidden;
+                _nextBtn.style.visibility = _model.HasNextPage ? Visibility.Visible : Visibility.Hidden;
+            }
 
             string hint = _model.FooterHint.Length > 0
                 ? _model.FooterHint
@@ -500,14 +520,6 @@ namespace FFXU.Runtime.UI.Arena
                 _fiendCounts[i].EnableInClassList("arena-fiend-count-full", isFull);
                 _fiendCounts[i].EnableInClassList("arena-fiend-count-zero", f.Captured == 0);
             }
-
-            bool showPager = _model.HasPrevPage || _model.HasNextPage;
-            Ui.Show(_pager, showPager);
-            if (showPager)
-            {
-                _prevBtn.style.visibility = _model.HasPrevPage ? Visibility.Visible : Visibility.Hidden;
-                _nextBtn.style.visibility = _model.HasNextPage ? Visibility.Visible : Visibility.Hidden;
-            }
         }
 
         private void ApplyGeneric()
@@ -526,6 +538,7 @@ namespace FFXU.Runtime.UI.Arena
                 Ui.Text(lbl, r.Text);
                 lbl.EnableInClassList("arena-generic-focusable", r.Focusable);
                 lbl.EnableInClassList("arena-generic-selected", r.Selected);
+                lbl.EnableInClassList("arena-generic-dimmed", r.Dimmed);
                 Ui.Show(lbl, true);
                 _genericRecs[i] = r.RecIndex;
                 _genericFocusable[i] = r.Focusable;
@@ -657,6 +670,8 @@ namespace FFXU.Runtime.UI.Arena
         internal Button BackButtonForTest => _backBtn;
         internal VisualElement AreaGridForTest => _areaGrid;
         internal VisualElement FiendPaneForTest => _fiendPane;
+        internal VisualElement GenericListForTest => _genericList;
+        internal VisualElement PagerForTest => _pager;
         internal Label ModalPromptForTest => _modalPrompt;
 
         internal void ClickAreaByIndexForTest(int modelIndex)

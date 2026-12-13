@@ -877,9 +877,11 @@ shops (`0x2e` / `0x2d`) use `ShopView` (lane B102).
   `ArenaModel`, `ArenaDriver`, `ffxu-arena.uss`) in both Remastered and Classic
   looks: 2-column Area Select, 1-column Fiend Lists (pre-unlock capture list,
   per-area fiends with `x/10` counts and Gil fees, Area/Species Conquest and
-  Original creations), Prev/Next pager, and Confirm Yes/No & Notice modal
-  dialogs. Mouse clicks walk the page's live navigation graph via BFS and
-  scan-code taps (B29/B85), never mutating guest memory.
+  Original creations), Prev/Next pager, Confirm Yes/No & Notice modal dialogs,
+  and a scrollable generic `sa_menu` fallback (with pager) for non-arena bit-11
+  screens (`sbin == 5` Help, `sbin == 11` Sphere Monitor). Mouse clicks walk the
+  page's live navigation graph via BFS and scan-code taps (B29/B85), never
+  mutating guest memory.
 
-Player check: `--selftest-arena=probe|preunlock|unlocked|shops --devsave=82
+Player check: `--selftest-arena=probe|preunlock|unlocked|shops|help --devsave=82
 [--arena-shots=DIR]`.

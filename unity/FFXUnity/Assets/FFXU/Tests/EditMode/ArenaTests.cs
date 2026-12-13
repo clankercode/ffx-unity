@@ -3,6 +3,8 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
+using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Arena;
@@ -275,8 +277,11 @@ namespace FFXU.Tests
             Assert.That(creation.IsCapturable, Is.False);
 
             Assert.That(dst.AreaProgress(2, 1), Is.EqualTo((2, 3)));
+            Assert.That(dst.AreaConquestProgress(2), Is.EqualTo((2, 3)));
             Assert.That(dst.AreaProgress(2, 10), Is.EqualTo((1, 3)));
+            Assert.That(dst.AreaProgress(0, 1), Is.EqualTo((0, 0)));
             Assert.That(dst.SpeciesProgress(1003, 1), Is.EqualTo((1, 1)));
+            Assert.That(dst.SpeciesProgress(0, 1), Is.EqualTo((0, 0)));
 
             // Rejects bad magic or truncated buffer
             Assert.That(dst.Decode(wire.AsSpan(0, 100)), Is.False);
@@ -565,6 +570,107 @@ namespace FFXU.Tests
             {
                 LiveLook.Set(savedLook, "arena stage test restore");
             }
+        }
+
+        [Test]
+        public void GenericSaMenuShowsPagerAndSphereMonitorFallbackTitle()
+        {
+            var root = new VisualElement();
+            var page = new ArenaPage(root, null);
+            var text = new FakeArenaText();
+            page.Show(true);
+
+            var st = new ArenaState
+            {
+                Flags = ArenaState.FlagOpen | ArenaState.FlagReady,
+                Update = 50,
+                Sbin = ArenaState.SbinSphereMonitor,
+                Page = 0,
+                PageCount = 3,
+                TargetRec = 2,
+            };
+            st.Items.Add(MakeItem(2, 60, 80, "Sphere 1",
+                ArenaItem.FlagFocusable | ArenaItem.FlagIsTarget,
+                nav: new short[] { -1, -1, ArenaItem.NavOtherPage, ArenaItem.NavOtherPage, -1, -1, -1, -1 }));
+
+            page.ApplyWire(EncodeFxar(st), 0, 1, text);
+            Assert.That(page.Model.Kind, Is.EqualTo(ArenaScreenKind.Generic));
+            Assert.That(page.TitleLabelForTest.text, Is.EqualTo("Sphere Monitor"));
+            Assert.That(page.GenericListForTest.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(page.PagerForTest.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+        }
+
+        [Test]
+        public void OpenIdleWireRenderAllocatesZeroBytesAndTwentyOpenCloseCyclesDoNotLeak()
+        {
+            var root = new VisualElement();
+            var page = new ArenaPage(root, null);
+            var text = new FakeArenaText();
+            int initialNodes = CountVisualElements(root);
+
+            var area = SampleAreaSelectState(targetRec: 21);
+            byte[] wire = EncodeFxar(area);
+            page.Show(true);
+            page.ApplyWire(wire, language: 0, textVersion: 1, text);
+
+            // Warm up once on the idle path, then verify 50 idle frames with advancing update counter allocate 0 B.
+            BinaryPrimitives.WriteUInt32LittleEndian(wire.AsSpan(8, 4), 101u);
+            page.ApplyWire(wire, language: 0, textVersion: 1, text);
+
+            long mem0 = AllocCounter.TotalBytes();
+            for (uint u = 102; u < 152; u++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(wire.AsSpan(8, 4), u);
+                page.ApplyWire(wire, language: 0, textVersion: 1, text);
+            }
+            long idleBytes = AllocCounter.Since(mem0);
+            Assert.That(idleBytes, Is.EqualTo(0L), "open & idle ArenaPage.ApplyWire must allocate 0 bytes/frame");
+            Assert.That(page.State.Update, Is.EqualTo(151u));
+
+            // Open and close 20 times across different screen types: zero VisualElement growth.
+            byte[] fiendWire = EncodeFxar(SampleFiendListState(showFees: true, withConfirmDialog: true, targetRec: 43));
+            for (int cycle = 0; cycle < 20; cycle++)
+            {
+                page.Show(true);
+                page.ApplyWire((cycle & 1) == 0 ? wire : fiendWire, language: 0, textVersion: 1, text);
+                page.Show(false);
+            }
+            Assert.That(CountVisualElements(root), Is.EqualTo(initialNodes));
+            Assert.That(page.Open, Is.False);
+            Assert.That(page.Driver.Busy, Is.False);
+        }
+
+        [Test]
+        public void MaskUpClearsOnBattleRoomChangeEscAndBitClear()
+        {
+            var s = new Snapshot();
+            s.Save.Valid = true;
+            s.Menus.MainMask = ArenaState.MenuMask;
+            Assert.That(ArenaPage.IsMaskUp(s), Is.True);
+
+            s.World.Battle = true;
+            Assert.That(ArenaPage.IsMaskUp(s), Is.False);
+            s.World.Battle = false;
+
+            s.World.MapChange = true;
+            Assert.That(ArenaPage.IsMaskUp(s), Is.False);
+            s.World.MapChange = false;
+
+            s.Menus.EscMenu = true;
+            Assert.That(ArenaPage.IsMaskUp(s), Is.False);
+            s.Menus.EscMenu = false;
+
+            s.Menus.MainMask = 0;
+            Assert.That(ArenaPage.IsMaskUp(s), Is.False);
+        }
+
+        private static int CountVisualElements(VisualElement node)
+        {
+            int count = 1;
+            int n = node.hierarchy.childCount;
+            for (int i = 0; i < n; i++)
+                count += CountVisualElements(node.hierarchy[i]);
+            return count;
         }
     }
 }

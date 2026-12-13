@@ -34,19 +34,14 @@ pub const MONSTER_LIST_ADDR: u32 = 0x00c8_6708;
 /// `NkzGetMonsterListNum()` (`0x00a5cb20`): 139 entries (104 capturable + 35 creations).
 pub const MONSTER_LIST_LEN: usize = 139;
 /// First 104 entries (`0..104`) are area-capturable fiends; `104..139` are Arena Creations.
-#[allow(dead_code)] // shared constants for lane B291 (capture-helper)
 pub const CAPTURABLE_LEN: usize = 104;
 /// Maximum captures per fiend kept by `AddMonsterCapture`.
 pub const MAX_CAPTURES: u8 = 10;
 /// `area_id` values for the three Arena Creation categories.
-#[allow(dead_code)] // shared constants for lane B291 (capture-helper)
 pub const AREA_ORIGINAL: u16 = 100;
-#[allow(dead_code)]
 pub const AREA_SPECIES_CONQUEST: u16 = 101;
-#[allow(dead_code)]
 pub const AREA_AREA_CONQUEST: u16 = 102;
 /// `species_id` value for monsters not belonging to a Species Conquest family.
-#[allow(dead_code)]
 pub const SPECIES_NONE: u16 = 1000;
 
 /// Wire constants (`native/include/ffx_unity_arena.h`).
@@ -81,7 +76,6 @@ pub struct ArenaMonsterEntry {
 
 impl ArenaMonsterEntry {
     /// Whether this entry is a capturable field fiend (not an Arena Creation).
-    #[allow(dead_code)] // shared API for lane B291 (capture-helper)
     #[must_use]
     pub const fn is_capturable(&self) -> bool {
         (self.index as usize) < CAPTURABLE_LEN
@@ -99,11 +93,12 @@ pub struct ArenaCaptures {
 }
 
 /// Reads the capture count (`0..=10`) of capture slot `capture_index` the way
-/// the game does (`MsGetMonsterCapture`, `0x00790af0`).
+/// the game does (`MsGetMonsterCapture`, `0x00790af0`), clamped to
+/// [`MAX_CAPTURES`] (`ffx_battle::save::CAPTURE_MAX`) against corrupt save bytes.
 #[must_use]
 pub fn read_capture_count(mem: &impl Mem, capture_index: u16) -> u8 {
     let raw = ms_get_monster_capture(mem, u32::from(capture_index));
-    u8::try_from(raw).unwrap_or(u8::MAX)
+    u8::try_from(raw).unwrap_or(MAX_CAPTURES).min(MAX_CAPTURES)
 }
 
 /// Reads entry `index` (`0..139`) from `0x00c86708` paired with its live
@@ -127,22 +122,58 @@ pub fn read_entry(mem: &impl Mem, index: u16) -> Option<ArenaMonsterEntry> {
     })
 }
 
+/// Allocation-free reader for the 139-entry arena table (`0x00c86708`) and
+/// clamped save capture counts (`CAPTURES`). Shared with lane B291
+/// (`capture-helper`). Returns `false` and zeroes `out` when the arena table is
+/// unmapped or all zero.
+///
+/// Callers reading live game state should also gate on `snap.save.valid` (or
+/// [`is_valid`]) so title-screen reads do not treat zeroed save memory as a
+/// loaded save.
+#[must_use]
+pub fn read_table_and_captures(
+    mem: &impl Mem,
+    out: &mut [ArenaMonsterEntry; MONSTER_LIST_LEN],
+) -> bool {
+    let base = mem.rebase(MONSTER_LIST_ADDR);
+    let mut any_entry = false;
+    for (i, slot) in out.iter_mut().enumerate() {
+        #[allow(clippy::cast_possible_truncation)] // i < MONSTER_LIST_LEN (139)
+        let idx = i as u16;
+        let at = base.wrapping_add(u32::from(idx) * 8);
+        let monster_id: u16 = mem.read(at);
+        let species_id: u16 = mem.read(at.wrapping_add(2));
+        let area_id: u16 = mem.read(at.wrapping_add(4));
+        any_entry |= monster_id != 0 || area_id != 0;
+        *slot = ArenaMonsterEntry {
+            index: idx,
+            monster_id,
+            species_id,
+            area_id,
+            captured: read_capture_count(mem, idx),
+        };
+    }
+    if !any_entry {
+        out.fill(ArenaMonsterEntry::default());
+        return false;
+    }
+    true
+}
+
 /// Reads all 139 entries and the Monster Arena unlock flags from `mem`.
+/// Sets [`FLAG_VALID`] only when the arena table at `0x00c86708` is populated.
 #[must_use]
 pub fn read_all(mem: &impl Mem, update: u32) -> ArenaCaptures {
-    let mut entries = Vec::with_capacity(MONSTER_LIST_LEN);
-    for i in 0..MONSTER_LIST_LEN {
-        if let Some(e) = read_entry(mem, i as u16) {
-            entries.push(e);
-        }
-    }
+    let mut table = [ArenaMonsterEntry::default(); MONSTER_LIST_LEN];
+    let has_table = read_table_and_captures(mem, &mut table);
+    let entries = table.to_vec();
     let event_base = ms_get_save_event_flag(mem);
     let event0 = if event_base != 0 {
         mem.read::<u8>(event_base)
     } else {
         0
     };
-    let mut flags = FLAG_VALID;
+    let mut flags = if has_table { FLAG_VALID } else { 0 };
     if event0 & 0x01 != 0 {
         flags |= FLAG_ARENA_UNLOCKED;
     }
@@ -165,7 +196,6 @@ pub fn read_all(mem: &impl Mem, update: u32) -> ArenaCaptures {
 }
 
 /// Finds the arena list entry for battle/kernel `monster_id` (`1..=318`).
-#[allow(dead_code)] // shared API for lane B291 (capture-helper)
 #[must_use]
 pub fn find_by_monster_id(
     entries: &[ArenaMonsterEntry],
@@ -175,10 +205,15 @@ pub fn find_by_monster_id(
 }
 
 /// Counts `(met, total)` monsters belonging to `area_id` with at least
-/// `min_count` captures, matching `AtelCheckCaptMonster(1, area_id, min)`.
-#[allow(dead_code)] // shared API for lane B291 (capture-helper)
+/// `min_count` captures, matching `AtelCheckCaptMonster(1, area_id, min)`:
+/// pass `min_count = 1` for the Area Conquest unlock rule (at least once each)
+/// or `min_count = MAX_CAPTURES` (10) for full capture completion.
+/// Returns `(0, 0)` when `area_id == 0`.
 #[must_use]
 pub fn area_progress(entries: &[ArenaMonsterEntry], area_id: u16, min_count: u8) -> (u16, u16) {
+    if area_id == 0 {
+        return (0, 0);
+    }
     let mut met = 0u16;
     let mut total = 0u16;
     for e in entries {
@@ -192,16 +227,26 @@ pub fn area_progress(entries: &[ArenaMonsterEntry], area_id: u16, min_count: u8)
     (met, total)
 }
 
+/// Area Conquest progress for `area_id` (`2..=14`): `(captured >= 1, total)`,
+/// matching FFX's `nagi0700` check `AtelCheckCaptMonster(1, area_id, 1)`.
+#[must_use]
+pub fn area_conquest_progress(entries: &[ArenaMonsterEntry], area_id: u16) -> (u16, u16) {
+    area_progress(entries, area_id, 1)
+}
+
 /// Counts `(met, total)` monsters belonging to Species Conquest group
-/// `species_id` with at least `min_count` captures, matching
-/// `AtelCheckCaptMonster(0, species_id, min)`.
-#[allow(dead_code)] // shared API for lane B291 (capture-helper)
+/// `species_id` (`1001..=1015`) with at least `min_count` captures, matching
+/// `AtelCheckCaptMonster(0, species_id, min)`. Returns `(0, 0)` for `0` or
+/// [`SPECIES_NONE`] (`1000`).
 #[must_use]
 pub fn species_progress(
     entries: &[ArenaMonsterEntry],
     species_id: u16,
     min_count: u8,
 ) -> (u16, u16) {
+    if species_id == 0 || species_id == SPECIES_NONE {
+        return (0, 0);
+    }
     let mut met = 0u16;
     let mut total = 0u16;
     for e in entries {
@@ -343,7 +388,6 @@ pub fn is_valid() -> bool {
 }
 
 /// Returns the latest decoded capture snapshot (for native consumers such as B291).
-#[allow(dead_code)] // shared API for lane B291 (capture-helper)
 #[must_use]
 pub fn state() -> ArenaCaptures {
     cache()
@@ -368,7 +412,6 @@ pub fn copy_encoded(out: &mut [u8]) -> usize {
     BYTES
 }
 
-#[allow(dead_code)]
 #[must_use]
 pub fn encoded() -> Vec<u8> {
     cache()
@@ -510,8 +553,25 @@ mod tests {
         assert!(!creation.is_capturable());
 
         assert_eq!(area_progress(&snap.entries, 2, 1), (2, 3));
+        assert_eq!(area_conquest_progress(&snap.entries, 2), (2, 3));
         assert_eq!(area_progress(&snap.entries, 2, 10), (1, 3));
+        assert_eq!(area_progress(&snap.entries, 0, 1), (0, 0));
         assert_eq!(species_progress(&snap.entries, 1003, 1), (1, 1));
+        assert_eq!(species_progress(&snap.entries, SPECIES_NONE, 1), (0, 0));
+        assert_eq!(species_progress(&snap.entries, 0, 1), (0, 0));
+
+        // Corrupt capture counts > MAX_CAPTURES are clamped to 10.
+        mem.w8(CAPTURES.sym + 8, 200);
+        assert_eq!(read_capture_count(&mem, 8), MAX_CAPTURES);
+        let mut stack_buf = [ArenaMonsterEntry::default(); MONSTER_LIST_LEN];
+        assert!(read_table_and_captures(&mem, &mut stack_buf));
+        assert_eq!(stack_buf[8].captured, MAX_CAPTURES);
+        mem.w8(CAPTURES.sym + 8, 3);
+
+        // Unmapped / empty arena list returns false without setting FLAG_VALID.
+        let empty = FakeMem::new();
+        assert!(!read_table_and_captures(&empty, &mut stack_buf));
+        assert_eq!(read_all(&empty, 1).flags & FLAG_VALID, 0);
 
         let wire = encode(&snap);
         assert_eq!(wire.len(), BYTES);
@@ -533,6 +593,12 @@ mod tests {
 
     #[test]
     fn seed_refuses_outside_self_check_and_sets_flags_inside() {
+        assert!(self_check_running(["ffxu", "--selftest-arena"]));
+        assert!(self_check_running(["ffxu", "--selftest-arena=unlocked"]));
+        assert!(!self_check_running(["ffxu", "--selftest-arenax"]));
+        assert!(!self_check_running(["ffxu", "--devsave=82"]));
+        assert!(!self_check_running(["ffxu", "--selftest-shop=item"]));
+
         let mut mem = FakeMem::new();
         assert!(seed_for_self_check(&mut mem, true, false).is_err());
         assert!(seed_for_self_check(&mut mem, true, true).is_ok());
