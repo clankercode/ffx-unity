@@ -1446,6 +1446,16 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
 
+## Monster Arena (lane B289)
+
+The Monster Arena screens (pre-unlock capture list, unlocked area selector, per-area fiend lists with capture counts and battle fees, Area Conquest / Species Conquest / Original creation lists, and fight confirmation / notice modals) run inside `TkMenuCtrlHelp` (`MainMask` bit 11 / `0x800`, slot `0xb`, `sa_menu` `sbin == 8`, `mon_boku`). Live screen state is read via `ffxu_arena_state` (`"FXAR"` v1, `native/include/ffx_unity_arena.h`), and the 139-entry capture table + unlock flags are read via the shared `ffxu_arena_captures` reader (`"FXAC"` v1, also used by lane B291 `capture-helper`). State/model/driver (`Runtime/UI/Arena/ArenaCapturesState.cs`, `ArenaState.cs`, `ArenaModel.cs`, `ArenaDriver.cs`) are separated from UI Toolkit drawing (`ArenaPage.cs`, `Resources/ffxu-arena.uss`), and navigation drives the game exclusively through scan-code taps.
+
+- `--selftest-arena=probe --devsave=82 --assume-focus [--arena-unlocked=0|1] [--arena-shots=DIR]`: seeds unlocked or pre-unlock Monster Arena flags on a developer save, warps to `nagi07` (map 307), walks to the Arena Keeper (`n049`, actor 8241), and logs the dialogue choices.
+- `--selftest-arena=preunlock --devsave=82 --assume-focus [--arena-capture-choice=N] [--arena-shots=DIR]`: verifies the pre-unlock capture list (`mon_boku` pages 18-19), paging Prev/Next by mouse driver, both looks (Remastered & Classic), and closing via Back.
+- `--selftest-arena=unlocked --devsave=82 --assume-focus [--arena-fight-choice=N] [--arena-shots=DIR]`: verifies `ffxu_arena_captures`, Area Select, Besaid Fiend List, "not caught" notice modal, Fight Confirm Yes/No modal (Fee & Remaining Gil), Cancel back, Area Conquest creations, and launching a live training battle in both looks.
+- `--selftest-arena=shops --devsave=82 --assume-focus [--arena-weapon-choice=N] [--arena-item-choice=N] [--arena-shots=DIR]`: verifies the Monster Arena's Weapon Shop and Item Shop in both looks.
+- `--selftest-arena=help --devsave=82 --assume-focus [--arena-shots=DIR]`: opens Triangle › Help (non-arena `sa_menu`, `SA_MENU_SBIN == 5`, shared `MainMask` bit 11), verifies the generic fallback in both looks, and closes cleanly. Every wait enforces a 5 s stall fail guard.
+
 ## Formation (lane B117)
 
 Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` states `0x0a..=0x18`) reads live menu state via `ffxu_formation_state` (`"FXFM"` v1, `native/include/ffx_unity_formation.h`), separates state/model/driver (`Runtime/UI/Formation/FormationState.cs`, `FormationModel.cs`, `FormationDriver.cs`) from UI Toolkit drawing (`FormationView.cs`, `Resources/ffxu-formation.uss`), and reorders the party strictly through the game's scan-code inputs.
