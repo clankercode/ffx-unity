@@ -3264,3 +3264,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   060e90a6d). One shared "warped room is shown" check (`SelfTests/WarpWait.cs`) for 29 self-tests; dev tooling, no
   owner check. Follow-ups: (a) a "level changed since the warp" guard for the thin edge before the cover shows;
   (b) tune the 5 s grace if a look-only test in a room that gives control is ever seen passing on it.
+- **B310 battle-win-gate landed 3e3e3012e** (0527f21d9; agy lane, Opus-high review: land with follow-ups, 4 fixes:
+  one-shot native permission 1093723e7, one dev rule (BuildFlavor reads FfxGame.IsDevBuild) b4feb724c, release
+  `--battle-win` logs a refusal 40a2b0e0a, Status self-test re-taps only after the last tap played e59dadfe3). A
+  release player can't force a win: the import is compiled out of release Interop and native refuses without the
+  start-time permission. Dev tooling and safety, no owner check. Follow-ups: (a) census other self-tests' timed
+  re-taps that skip `IsScanTapBusy`; (b) click the F12 "Win this battle" button live once; (c) one B92 multipart
+  run (Echuilles `9,1,0`) with the gate.
