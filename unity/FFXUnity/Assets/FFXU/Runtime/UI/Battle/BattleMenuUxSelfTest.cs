@@ -1012,7 +1012,76 @@ namespace FFXU.Runtime.UI.Battle
                     Finish(false, $"part2-swap: {played} reserve idle pose(s) played in 30 frames after the swap screen shut");
                     return;
                 }
+                // lane B284: --battle-ux-swap-reopen opens the list again on a later turn: the member just swapped out
+                // (whose gear the game loaded) and those never active (whose gear it did not) all hold their weapons
+                if (GameSettings.Arg("battle-ux-swap-reopen") != null) { _shotSub = 0; Go(44, now); return; }
                 Finish(true, $"part2-swap ({tag}): Party button opened 0xa ({_p2Rows} rows, {_p2PortraitsReady}/{_p2Rows} portraits ready, idles {_p2IdleNote}), clicking row swapped {_p2OldChooser} -> {_p2SwapIn} cleanly, 0 idle poses after it shut");
+            }
+
+            // Phase 44 (lane B284): a later turn: open the Party list again
+            if (_phase == 44)
+            {
+                if (!view.PartyButtonShown || !view.PartyButtonEnabled || m.BattleDepth != 0 || now - _phaseAt < 1.2)
+                {
+                    if (now - _phaseAt > 60)
+                        Finish(false, $"part2-swap reopen: Party button not ready again (shown={view.PartyButtonShown}, enabled={view.PartyButtonEnabled}, depth={m.BattleDepth})");
+                    return;
+                }
+                _mouse!.Click(view, view.PartyButton.worldBound.center);
+                Go(45, now);
+                return;
+            }
+
+            // Phase 45 (lane B284): every reserve portrait, the swapped-out member's too, draws its weapon; both looks
+            if (_phase == 45)
+            {
+                if (!view.ReserveOpen || list.Window != BattleMenuView.ChangeWindow || view.ReserveRowCount == 0)
+                {
+                    if (now - _phaseAt > Stall) Finish(false, "part2-swap reopen: 0xa did not open again");
+                    return;
+                }
+                var portraits = BattleHudView.Current?.Portraits;
+                if (portraits == null) return;
+                if (_shotSub == 0)
+                {
+                    int reserve = 0, withGear = 0;
+                    bool swappedOutShown = false;
+                    string missing = "";
+                    for (int r = 0; r < view.ReserveRowCount; r++)
+                        if (view.ReserveRowActor(r) == _p2OldChooser) swappedOutShown = true;
+                    for (int c = 0; c < BattlePortraits.Cells; c++)
+                    {
+                        if (!portraits.IsReadyReserve(c)) continue;
+                        reserve++;
+                        if (portraits.HeldDrawCount(c) > 0) withGear++;
+                        else missing += " " + c;
+                    }
+                    if (!swappedOutShown || reserve < view.ReserveRowCount || withGear < reserve)
+                    {
+                        if (now - _phaseAt < 6.0) return;
+                        Finish(false, $"part2-swap reopen: swapped-out {_p2OldChooser} listed={swappedOutShown}, ready {reserve}/{view.ReserveRowCount}, "
+                            + $"with weapons {withGear}/{reserve} (cells{missing}) :: {StateView3D.Instance?.DescribeReserveGear()}");
+                        return;
+                    }
+                    _p2Rows = reserve;
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _pendingShot = $"part2-reopen-{tag}-remastered";
+                    _captureWait = 10; _shotSub = 1; return;
+                }
+                if (_shotSub == 1)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = $"part2-reopen-{tag}-classic";
+                    _captureWait = 10; _shotSub = 2; return;
+                }
+                if (_shotSub == 2)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _captureWait = 6; _shotSub = 3; return;
+                }
+                Debug.Log($"ffx battle-ux: part2-swap reopen {StateView3D.Instance?.DescribeReserveGear()}");
+                Finish(true, $"part2-swap ({tag}): swapped {_p2OldChooser} -> {_p2SwapIn}; reopened list: {_p2Rows}/{_p2Rows} reserve portraits "
+                    + $"hold their weapons, {_p2OldChooser} among them");
             }
         }
 
