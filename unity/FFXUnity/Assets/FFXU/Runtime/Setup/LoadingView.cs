@@ -33,6 +33,9 @@ namespace FFXU.Runtime.Setup
         /// "more" line (18), the gap (10), 12 done rows (12 x 17) and theirs (18): 484. The check fails on overflow.
         /// </summary>
         internal const int LoadingRoom = 8, LoadedRoom = 12;
+        /// <summary>Lane B280: the largest panel scale the list's box holds its rows at (484 of 504 units at 1; the
+        /// Interface scale's top, 1.3, would need 629). The screen's text follows the setting up to it.</summary>
+        internal const float MaxPanelScale = 1f;
         private const int ShowcaseLayer = 31;
         private const float ShowcaseFps = 30, Fov = 24, Tilt = 22;
 
