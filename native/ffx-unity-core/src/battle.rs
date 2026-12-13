@@ -484,6 +484,12 @@ pub struct ReserveMember {
     pub max_mp: i32,
     /// Active status labels in raw FFX text encoding (`MsMenuGetText(1, id, 1)`).
     pub statuses: Vec<Vec<u8>>,
+    /// Lane B284: the equipped weapon and armour model ids (`0x4000 | n`, 0 none), read as the party picker reads
+    /// them (`party_picker::equipped_gear_models`). The game loads no gear actors for a member who starts a battle in
+    /// reserve, so the switch portraits load these models themselves. Not in the "FXBV" bytes
+    /// (`ffxu_battle_reserve_gear`).
+    pub weapon_model: u16,
+    pub armour_model: u16,
 }
 
 /// What the battle UI shows of one update.
@@ -942,7 +948,7 @@ fn swap_status(mem: &mut impl Mem, actor: u32) -> u8 {
 /// (`MsGetSaveWindow(actor, 0xa)`: `PARTY_EXTRA` order first, then `0..8`,
 /// matching `+0x10 != 0 && +0xdc8 == 0 && +0xdcd == 0`), with their live
 /// battle HP, MP, Overdrive gauge, field character slot, and active statuses.
-fn reserve_members(mem: &impl Mem) -> Vec<ReserveMember> {
+fn reserve_members<M: Mem>(mem: &mut M) -> Vec<ReserveMember> {
     let chars: u32 = mem.read(CHR_ARRAY);
     let count = mem.read::<i32>(CHR_COUNT).clamp(0, 256).cast_unsigned();
     let extra = ffx_battle::ability::bridge::PARTY_EXTRA.get(mem);
@@ -962,11 +968,14 @@ fn reserve_members(mem: &impl Mem) -> Vec<ReserveMember> {
     }
     let mut out = Vec::new();
     for i in order {
-        let a = ms_get_chr(mem, i);
-        let b = |o: u32| mem.read::<u8>(a.wrapping_add(o));
-        if b(0x10) == 0 || b(0xdc8) != 0 || b(0xdcd) != 0 {
+        let a = ms_get_chr(&*mem, i);
+        let joined = |o: u32| mem.read::<u8>(a.wrapping_add(o));
+        if joined(0x10) == 0 || joined(0xdc8) != 0 || joined(0xdcd) != 0 {
             continue;
         }
+        let (weapon_model, armour_model) = crate::party_picker::equipped_gear_models(mem, i.to_le_bytes()[0]);
+        let mem = &*mem;
+        let b = |o: u32| mem.read::<u8>(a.wrapping_add(o));
         let dead = b(0xdcc) != 0;
         let stone = b(0x606) & 4 != 0;
         let mut flags = u8::from(dead);
@@ -997,6 +1006,8 @@ fn reserve_members(mem: &impl Mem) -> Vec<ReserveMember> {
             mp: ffx_battle::actor::bridge::ms_get_ram_chr_mp(mem, i).cast_signed(),
             max_mp: ffx_battle::actor::bridge::ms_get_ram_chr_mp_max(mem, i).cast_signed(),
             statuses,
+            weapon_model,
+            armour_model,
         });
     }
     out
@@ -1163,7 +1174,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     } else {
         SWAP_UNAVAILABLE
     };
-    let reserve = if battle_active { reserve_members(&mem) } else { Vec::new() };
+    // lane B284: in an overlay of its own (`MsGetSaveWeapon` takes the memory mutably)
+    let reserve = if battle_active { reserve_members(&mut Overlay::new(source)) } else { Vec::new() };
     // lane B189: the summon list's aeons, in an overlay of their own (the command checks' locals)
     let aeons = command_list
         .as_ref()
@@ -1443,6 +1455,28 @@ pub fn spoil_models_into(v: &View, out: &mut [u16; MAX_SPOIL_MODELS]) -> usize {
     for &model in v.spoil_models.iter().take(MAX_SPOIL_MODELS) {
         out[n] = model.to_le();
         n += 1;
+    }
+    n
+}
+
+/// Lane B284: the most characters [`reserve_gear_into`] hands out (party members `0..8`).
+pub const RESERVE_GEAR_CHARACTERS: usize = 8;
+
+/// Lane B284: the reserve members' equipped gear for `ffxu_battle_reserve_gear`, kept out of the "FXBV" bytes like
+/// [`spoil_models_into`]: `out[2 * c]` is character `c`'s weapon model id and `out[2 * c + 1]` its armour's
+/// (`0x4000 | n`, little-endian), 0 for a character not in reserve now or wearing nothing there. Returns how many
+/// reserve members were written; allocates nothing.
+#[must_use]
+pub fn reserve_gear_into(v: &View, out: &mut [u16; 2 * RESERVE_GEAR_CHARACTERS]) -> usize {
+    out.fill(0);
+    let mut n = 0;
+    for r in &v.reserve {
+        let c = usize::from(r.index);
+        if c < RESERVE_GEAR_CHARACTERS {
+            out[2 * c] = r.weapon_model.to_le();
+            out[2 * c + 1] = r.armour_model.to_le();
+            n += 1;
+        }
     }
     n
 }
@@ -2422,6 +2456,7 @@ mod tests {
         let r = &v.reserve[0];
         assert_eq!((r.index, r.flags, r.limit, r.limit_max), (3, 4, 50, 100));
         assert_eq!((r.hp, r.max_hp, r.mp, r.max_mp), (644, 844, 78, 118));
+        assert_eq!((r.weapon_model, r.armour_model), (0, 0), "no gear worn: no models");
         let wire = encode(&v);
         assert_eq!(u16::from_le_bytes([wire[4], wire[5]]), VERSION);
         assert_eq!(wire[51], 0x80 | SWAP_ALLOWED);
@@ -2459,6 +2494,45 @@ mod tests {
         m.put(ply8 + 0x10, &[4]);
         m.put(BTL_LEVELS + 8, &8u16.to_le_bytes());
         assert_eq!(read(&m, 4, &mut Overkills::default()).swap_status, SWAP_AEON_ACTIVE);
+    }
+
+    /// Lane B284: a member who starts the battle in reserve has no gear actors, so the view reads the gear the
+    /// member wears from the save (`ply_save` slots → `MsGetSaveWeapon` records' model at `+0xc`), as the party
+    /// picker does, and hands it out apart from the "FXBV" bytes.
+    #[test]
+    fn reserve_members_carry_their_equipped_gear_models() {
+        let m = battle();
+        let eq = ffx_battle::save::bridge::EQUIPMENT.ptr(&Overlay::new(&m)).addr;
+        // Kimahri (3) in reserve wearing record 12 (weapon w030) and record 13 (armour w0a1)
+        let k = TOP + 3 * SIZE;
+        m.put(k + 0x10, &[1]);
+        m.put(0x0112_c8a3, &[3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        let ply = 0x0113_205c + 3 * 0x94;
+        m.put(ply + 0x2d, &[12, 13]);
+        m.put(eq + 12 * 22 + 2, &[1]);
+        m.put(eq + 12 * 22 + 0xc, &0x401eu16.to_le_bytes());
+        m.put(eq + 13 * 22 + 2, &[1]);
+        m.put(eq + 13 * 22 + 0xc, &0x40a1u16.to_le_bytes());
+        // Lulu (5) in reserve with a weapon in a free record (+2 = 0) and no armour (0xff): no models
+        let l = TOP + 5 * SIZE;
+        m.put(l + 0x10, &[1]);
+        m.put(0x0113_205c + 5 * 0x94 + 0x2d, &[14, 0xff]);
+        m.put(eq + 14 * 22 + 0xc, &0x4050u16.to_le_bytes());
+        let before = m.0.borrow().clone();
+        let v = read(&m, 7, &mut Overkills::default());
+        assert_eq!(*m.0.borrow(), before, "read must not mutate game memory");
+        let gear: Vec<_> = v.reserve.iter().map(|r| (r.index, r.weapon_model, r.armour_model)).collect();
+        assert_eq!(gear, vec![(3, 0x401e, 0x40a1), (5, 0, 0)]);
+        // the "FXBV" bytes are unchanged by the gear (24-byte records, no statuses)
+        let wire = encode(&v);
+        assert_eq!(wire[71], 2);
+        let mut out = [0xffffu16; 2 * RESERVE_GEAR_CHARACTERS];
+        assert_eq!(reserve_gear_into(&v, &mut out), 2);
+        assert_eq!(&out[6..8], &[0x401e, 0x40a1]);
+        assert_eq!(&out[10..12], &[0, 0]);
+        assert!(out[..6].iter().all(|&x| x == 0), "members not in reserve are cleared");
+        assert_eq!(reserve_gear_into(&View::default(), &mut out), 0);
+        assert!(out.iter().all(|&x| x == 0), "nothing outside a battle");
     }
 
     #[test]
