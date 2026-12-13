@@ -24,7 +24,7 @@ Shader "Hidden/FFXU/UI/PartyPickerComposite"
             float4 _PoRect;    // cell UV in _PoSource: xy offset, zw size
             float4 _PoTexel;   // xy: 1 / output cell pixels, z: rim width in output pixels, w: gutter clamp pad
             float4 _PoColour;  // rim / halo tint (linear RGB), a: rim opacity (0 = no rim)
-            float4 _PoParams;  // x: ring coverage boost, y: interior coverage divisor, z: 4-tap box offset, w: unused
+            float4 _PoParams;  // x: ring coverage boost, y: interior coverage divisor, z: 4-tap box offset, w: body U centre (0 => 0.5)
             float4 _PoState;   // x: focus (0..1), y: brightness/dim multiplier, z: desaturate (0..1), w: shadow strength (0..1)
             float4 _PoFloor;   // x: floor V (feet height in 0..1), y: shadow radius X, z: shadow radius Y, w: aura strength (0..1)
 
@@ -109,11 +109,12 @@ Shader "Hidden/FFXU/UI/PartyPickerComposite"
                     smoothstep(0.0, 0.05, uv.y) * smoothstep(1.0, 0.92, uv.y);
 
                 // 1. Soft ground contact shadow ellipse beneath feet (in premultiplied linear space).
+                float bodyU = _PoParams.w > 0.001 ? _PoParams.w : 0.5;
                 float4 bg = float4(0, 0, 0, 0);
                 float shStr = _PoState.w;
                 if (shStr > 1e-3)
                 {
-                    float2 sd = (uv - float2(0.5, _PoFloor.x)) / max(float2(_PoFloor.y, _PoFloor.z), 1e-3);
+                    float2 sd = (uv - float2(bodyU, _PoFloor.x)) / max(float2(_PoFloor.y, _PoFloor.z), 1e-3);
                     float sh = exp(-dot(sd, sd) * 2.6) * shStr * edgeFade;
                     float3 shRgb = float3(0.008, 0.012, 0.022);
                     bg = float4(shRgb * sh, sh);
@@ -123,7 +124,8 @@ Shader "Hidden/FFXU/UI/PartyPickerComposite"
                 float auraStr = _PoFloor.w;
                 if (auraStr > 1e-3)
                 {
-                    float2 ad = (uv - float2(0.5, 0.48)) / float2(0.36, 0.42);
+                    float auraRx = max(_PoFloor.y * 1.2, 1e-3);
+                    float2 ad = (uv - float2(bodyU, 0.48)) / float2(auraRx, 0.42);
                     float aura = exp(-dot(ad, ad) * 2.1) * auraStr * edgeFade;
                     float4 auraLayer = float4(_PoColour.rgb * aura, aura);
                     bg = OverPremul(auraLayer, bg);
