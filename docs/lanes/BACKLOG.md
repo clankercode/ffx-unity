@@ -2320,7 +2320,12 @@ and room). Grouped by cause; started lanes first.
 
 ## Owner requests 2026-12-14
 
-- **Monster Arena screens work and are visible:** lane B289 `arena-ui` (Opus, `docs/lanes/briefs/B289-arena-ui.md`).
+- **Monster Arena screens:** B289 `arena-ui` landed ca13c078a (agy Neon review: land with follow-ups, fix 0fd6b8d75:
+  self-check seeder dev-build only, pager shown on non-arena `sa_menu` screens (Help, Sphere Monitor), driver blocked
+  on focus loss and all owned taps cleared on player input, capture counts capped at 10). Owner check 268.
+  Follow-ups: (a) switch B291's `capture.rs` onto `arena_captures::read_table_and_captures` and gate
+  `ffxu_capture_record` on a valid save (it can report valid on the title screen); (b) live-check the Sphere Monitor
+  (`sa_menu` 11) on a Luca save with bought spheres.
 - **Capture helper mod:** B291 `capture-helper` landed e0fe98e15 (Opus-high review: land with follow-ups, fix
   d2ab9310c: 12 px gap before bar numbers in every padded mod window, NativeExportsTests checks every DllImport is
   exported). Owner check 267. Follow-ups: (a) merge B290 (API 12) with B291 (API 13) keeping CurrentApi, both doc
