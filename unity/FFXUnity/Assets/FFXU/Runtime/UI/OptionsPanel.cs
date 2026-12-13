@@ -57,6 +57,9 @@ namespace FFXU.Runtime.UI
         private double _saveAt;
         private Row _binding;
         private Action _closeMenu;
+        /// <summary>Lane B290: opens the Mods page (Settings › Mods › Mod actions); the Esc menu sets it.</summary>
+        internal Action OpenModActions;
+        private Row _modActionsRow;
         private static float _brightness = 1;
         private static bool _pipelineCopied;
         internal bool Preview => _page < LivePreview.Length && LivePreview[_page];
@@ -1649,6 +1652,11 @@ namespace FFXU.Runtime.UI
             Choice(page, "Lua mods", ModsSwitchText, _ => _prefs.Mods = !_prefs.Mods,
                 commandLine: GameSettings.Flag("no-mods") || GameSettings.Flag("mods"));
             _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
+            // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
+            Choice(page, "Mod actions", ModActionsText, _ => OpenModActions?.Invoke(), enabledWhen: () => ModActions.Count > 0);
+            _modActionsRow = _rows[page][_rows[page].Count - 1];
+            Choice(page, "Allow cheat mods", () => _prefs.AllowCheatMods ? "On" : GameSettings.Flag("allow-cheat-mods") ? "On (this run)" : "Off",
+                _ => _prefs.AllowCheatMods = !_prefs.AllowCheatMods, commandLine: GameSettings.Flag("allow-cheat-mods"));
             foreach (var mod in ModsPage.Rows)
             {
                 Choice(page, mod.Name, mod.Read, mod.Change);
@@ -1662,6 +1670,24 @@ namespace FFXU.Runtime.UI
             Ui.Label(_pages[page], "ui-copy", "Mods are Lua scripts in the mods folder of FFXU's data folder. They read the game's state, "
                 + "show a panel or a toast, and can change the game speed, pause or quick save. A broken mod stops alone; its error shows here.");
             if (keepRow) { _row = Math.Min(row, Math.Max(0, _rows[page].Count - 1)); Highlight(); }
+        }
+
+        private static readonly string[] ActionCounts = new string[33];
+        /// <summary>Lane B290: "Open · 12 actions", or "None" while no mod has one.</summary>
+        private static string ModActionsText()
+        {
+            int n = ModActions.Count;
+            if (n == 0) return "None";
+            if (n >= ActionCounts.Length) return "Open · " + n + " actions";
+            return ActionCounts[n] ??= n == 1 ? "Open · 1 action" : "Open · " + n + " actions";
+        }
+
+        /// <summary>Lane B290: back from the Mods page, the cursor on "Mod actions".</summary>
+        internal void FocusModActionsRow()
+        {
+            if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); }
+            if (_page != ModsPageIndex) SetCategory(ModsPageIndex);
+            if (_modActionsRow != null) FocusRow(ModsPageIndex, _modActionsRow);
         }
 
         private string ModsSwitchText()

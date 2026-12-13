@@ -237,6 +237,11 @@ namespace FFXU.Runtime
         public bool Mods = true;
         public string[] EnabledMods = Array.Empty<string>(), DisabledMods = Array.Empty<string>();
 
+        // lane B290 (mod-actions): Settings › Mods › "Allow cheat mods". False (the default): no mod may call a
+        // game-changing action (mod API 12 `ffxu.cheats`), even one whose mod.toml says `cheats = true`. Command line:
+        // --allow-cheat-mods for one run.
+        public bool AllowCheatMods;
+
         /// <summary>Lane B62: whether this run loads mods: never with <c>--no-mods</c>; always with <c>--mods</c> or
         /// <c>--selftest-mods</c>; otherwise the saved switch, except in an automated run.</summary>
         internal static bool ModsForRun(bool saved, Func<string, string> arg, Func<string, bool> flag, bool automated) =>
@@ -390,6 +395,7 @@ namespace FFXU.Runtime
             run.FfxuKeyBindings = (FfxuKeyBinding[])FfxuKeyBindings.Clone();
             run.EnabledMods = (string[])EnabledMods.Clone(); // lane B62
             run.DisabledMods = (string[])DisabledMods.Clone();
+            run.AllowCheatMods = AllowCheatMods || flag("allow-cheat-mods"); // lane B290
             run.Speed = Number(arg("speed"), Speed);
             run.TextLanguage = LanguageOverride(arg("language"), TextLanguage, GameSettings.GameLanguages);
             run.VoiceLanguage = LanguageOverride(arg("voice-language"), VoiceLanguage, VoiceLanguages);
