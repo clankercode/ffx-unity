@@ -80,7 +80,15 @@ typedef struct ffxu_game ffxu_game;
  *  524 i16[8][16] setup_stats (bltz0200 per slot: HP v60, SP v71, EN v65,
  *                 AT v63, PA v66, BL v68, SH v67, CA v69)
  *  780 u8[8] window_msg (the message each window shows; 0xff none)
- *  788 u8[12] reserved (0)
+ * lane B283 (auto Tech Copy, this run's counts; zero while it is off and unwatched):
+ *  788 u16 chances (Tech Copy windows opened: v144 0 -> 1)
+ *  790 u16 presses (windows FFXU pressed Confirm in, second half only)
+ *  792 u16 copied (a candidate's learned bit for the technique came on: v97/v98)
+ *  794 u16 missed (a press that taught no one, or a first-half press)
+ *  796 u8  last_tech (the last result's technique id, dictionary 27; 0 none)
+ *  797 u8  last_player (the last copy's learner, dictionary 26; 0xff none or a miss)
+ *  798 u8  state (0x01 window open, 0x02 FFXU holds Confirm, 0x04 auto Tech Copy on)
+ *  799 u8  phase (v219: 1 the window's first half, 2 its second, 3 over)
  */
 int32_t ffxu_blitz_state(ffxu_game *g, uint8_t *out, uint32_t cap);
 
@@ -91,6 +99,20 @@ int32_t ffxu_blitz_state(ffxu_game *g, uint8_t *out, uint32_t cap);
  * when cap exceeds its length. Returns the length; 0 when not read or out of
  * range; -1 without a game. */
 int32_t ffxu_blitz_name(ffxu_game *g, uint32_t dict, uint32_t entry, uint8_t *buf, uint32_t cap);
+
+/* ffxu_set_blitz_auto_techcopy (lane B283): 1 on, 0 off (the default). With it
+ * on, FFXU presses the game's Confirm (the C key in the keyboard state the game
+ * polls, as a player's press arrives) while a Tech Copy window is in its second
+ * half (bltz0000 v144 == 1 and v219 == 2; bltz0002 v142/v217), until the game
+ * takes the press. The game's script still picks the learner and rolls the
+ * copy; FFXU writes no guest memory. Off reads nothing and presses nothing.
+ * Safe with NULL g and at any time. */
+void ffxu_set_blitz_auto_techcopy(ffxu_game *g, int32_t enabled);
+int32_t ffxu_blitz_auto_techcopy(void);
+/* ffxu_set_blitz_techcopy_watch (lane B283, developer runs): 1 counts the
+ * windows and results (record bytes 788..800) with auto Tech Copy off too,
+ * read-only and pressing nothing; 0 (the default) reads nothing while off. */
+void ffxu_set_blitz_techcopy_watch(ffxu_game *g, int32_t watch);
 
 #ifdef __cplusplus
 }
