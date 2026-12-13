@@ -1944,6 +1944,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      `--smooth-hands=on`) and open Esc › Settings: the pinned row reads `(command line)`, is greyed like Sensor
      under `--always-sensor`, stays greyed after F7 and back, and doesn't change your saved setting.
      Result:
+261. **No crash when party members fall to Anima** (B278 ragdoll-crash, 0c6667299). Your save 284 (Seymour,
+     Remastered, ×4): play the battle to the end. No crash, above all when a second member is KO'd shortly after the
+     first. KO'd fighters fall limp, lie on the floor, get pushed, and stand up when revived. Once more at ×1, and
+     once with F7 to Classic and back while someone lies KO'd. The Ragdolls workaround in 155's notes is no longer
+     needed.
+     Result:
+262. **Weapons on the reserve switch portraits** (B284 reserve-weapons, be462c586). Start a battle with someone in
+     reserve and open the Change list: every reserve portrait holds its weapon, both looks, also after F7. Swap
+     someone out, wait a turn, open the list: they hold theirs too. Change a reserve member's weapon between
+     battles: the new one shows. Win or flee, start another battle: still right, nothing doubled.
+     Result:
+263. **Loading screen clears when the game stops** (B287 load-followups, a065dc3c8). Quit to title (or let a load
+     fail) while a loading screen is up: the loading screen and its lowered sound go away at once, not after the
+     load's time limit.
+     Result:
 
 ## Done
 

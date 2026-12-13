@@ -189,11 +189,14 @@ namespace FFXU.Runtime
         private readonly Dictionary<ushort, ReserveIdle.Clip?> _reserveClips = new();
         private readonly List<ushort> _reserveClipDrop = new();
         private ReserveIdle.Clock _reserveClock;
-        // lane B272: held weapon/armour actors staged alongside their reserve holders on HiddenLayer
-        private readonly List<(ActorNode Prop, Actor Actor, ushort Holder)> _reserveGear = new(8);
+        // lane B272: each staged reserve holder's every SkeletonNode_N (gear attach elements, claws' joints)
         private readonly Dictionary<ushort, ReserveHolderCache> _reserveHolderCache = new();
-        private readonly Dictionary<ushort, ReservePropCache> _reservePropCache = new();
-        private readonly Dictionary<string, Dictionary<int, Vector3>> _reservePointOffsets = new(StringComparer.OrdinalIgnoreCase);
+        // lane B284: the reserve members' worn gear, loaded by FFXU (the game loads none for a member who starts in reserve)
+        private readonly UI.Battle.ReserveGearStage _reserveGearStage = new();
+        private readonly HashSet<ushort> _reserveHolderNodes = new();
+        private readonly HashSet<ushort> _reserveWeaponPlaced = new();
+        /// <summary>Lane B284: the reserve gear stage (the portraits draw its pieces; the checks read it).</summary>
+        internal UI.Battle.ReserveGearStage ReserveGear => _reserveGearStage;
 
         private sealed class ReserveHolderCache
         {
@@ -202,15 +205,6 @@ namespace FFXU.Runtime
             public readonly List<(Transform Target, int Element)> ExtraBones = new();
         }
 
-        private sealed class ReservePropCache
-        {
-            public ClassicLibrary.Instance? Instance;
-            public readonly Dictionary<int, Transform> Nodes = new();
-            public ushort[] Bases = Array.Empty<ushort>();
-            public int FollowHolderSlot = -1, FollowElement = -1;
-            public ClassicLibrary.Instance? FollowHolderInstance;
-            public readonly List<(Transform Gear, Transform Holder)> Follow = new();
-        }
         /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
         internal static bool ReserveIdleBenchOff;
         /// <summary>Lane B145, for the checks: how many reserve poses were played (it stops when the swap screen shuts).</summary>
@@ -221,18 +215,20 @@ namespace FFXU.Runtime
         /// <summary>True while a staged reserve slot is still waiting for its background clip read (prevents T-pose flash).</summary>
         internal bool IsReserveIdlePending(ushort slot) => _portraitReserveSlots.Contains(slot) && !_reserveRestApplied.Contains(slot);
 
-        internal void SetPortraitReserveSlots(IReadOnlyList<int>? slots)
+        internal void SetPortraitReserveSlots(IReadOnlyList<int>? slots, IReadOnlyList<uint>? gear = null)
         {
             if (slots == null || slots.Count == 0)
             {
                 if (_portraitReserveSlots.Count > 0)
                 {
                     _portraitReserveSlots.Clear(); _reserveRestApplied.Clear(); _reserveClips.Clear();
-                    _reserveHolderCache.Clear(); _reservePropCache.Clear();
+                    _reserveHolderCache.Clear();
                 }
+                _reserveGearStage.HideAll();
                 _reserveClock.Detach();
                 return;
             }
+            _reserveGearStage.SetWants(slots, gear);
             _portraitReserveSlots.Clear();
             for (int i = 0; i < slots.Count; i++)
                 if (slots[i] >= 0 && slots[i] <= ushort.MaxValue) _portraitReserveSlots.Add((ushort)slots[i]);
@@ -1849,9 +1845,10 @@ namespace FFXU.Runtime
                     _reserveRestApplied.Clear();
                     _reserveClips.Clear();
                     _reserveHolderCache.Clear();
-                    _reservePropCache.Clear();
                     _reserveClock.Detach();
                 }
+                // lane B284: the battle's gear models go with the battle
+                if (_reserveGearStage.Count > 0) _reserveGearStage.Clear();
             }
             _poseBatch.BeginFrame();
             float actorAlpha = view.Cut ? 1 : view.Alpha;
@@ -1861,7 +1858,7 @@ namespace FFXU.Runtime
             bool highDetail = Looks.ModelDetail.ModelDetailSettings.HighDetailFieldEnabled;
             _socketProps.Clear();
             _directSocketProps.Clear();
-            _reserveGear.Clear();
+            _reserveHolderNodes.Clear();
             _replacementClothCount = 0;
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
                 ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
@@ -1954,29 +1951,23 @@ namespace FFXU.Runtime
                     && IsPortraitSlot(a.Slot, a.Parent, snapActors, _portraitSlots, battleView)
                     && (GameStateView.CulledByGameCamera(a, magic) || GameStateView.HiddenByBattleCamera(a, magic));
                 bool reservePortrait = !shown && !portraitOnly && _portraitReserveSlots.Contains(a.Slot) && n.Instance != null && !HideCharacters;
-                // lane B272: stage held weapon/armour actors alongside reserve holders on HiddenLayer (same portrait path as CTB)
-                bool reserveGear = ShouldStageReserveGear(a, shown, portraitOnly, reservePortrait, _portraitReserveSlots)
-                    && n.Instance != null && !HideCharacters;
-                bool active = (shown || portraitOnly || reservePortrait || reserveGear) && n.Instance != null && !HideCharacters;
+                // lane B284: a reserve member's gear is ReserveGearStage's (the save's worn gear), never the game's actors
+                // (a member swapped out mid-battle may keep them, one who started in reserve has none: one rule for both)
+                bool active = (shown || portraitOnly || reservePortrait) && n.Instance != null && !HideCharacters;
                 if (n.Instance != null)
                 {
                     if (shown && n.Root.layer != 0) SetLayer(n.Root, 0);
-                    else if ((portraitOnly || reservePortrait || reserveGear) && n.Root.layer != HiddenLayer) SetLayer(n.Root, HiddenLayer);
+                    else if ((portraitOnly || reservePortrait) && n.Root.layer != HiddenLayer) SetLayer(n.Root, HiddenLayer);
                 }
                 n.Root.SetActive(active);
-                if (reserveGear)
-                {
-                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
-                    if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance!, _hidden.Mask(a.Slot), n.HiddenApplied);
-                    _reserveGear.Add((n, a, (ushort)a.Parent));
-                    continue;
-                }
                 if (reservePortrait)
                 {
                     if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
                     n.Root.transform.SetPositionAndRotation(new Vector3(0f, -10000f, 0f), Quaternion.identity);
                     n.Root.transform.localScale = Vector3.one;
-                    if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance!, _hidden.Mask(a.Slot), n.HiddenApplied);
+                    _reserveHolderNodes.Add(a.Slot);
+                    if (!_noHiddenParts)
+                        n.HiddenApplied = _hidden.Apply(n.Instance!, ReserveHiddenMask(a.Slot, n.GameModel), n.HiddenApplied);
                     // lane B145: the member's own idle loop, every drawn frame, by the game's clock (blended GameTime:
                     // follows game speed, frozen while paused); clips load off the main thread so the first open never
                     // hitches and BattlePortraits skips drawing until the first pose is applied
@@ -2015,7 +2006,6 @@ namespace FFXU.Runtime
                 _reserveRestApplied.Remove(a.Slot);
                 _reserveClips.Remove(a.Slot);
                 _reserveHolderCache.Remove(a.Slot);
-                _reservePropCache.Remove(a.Slot);
                 if (!active || n.Instance == null)
                 {
                     if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
@@ -2088,7 +2078,7 @@ namespace FFXU.Runtime
             _posedFrame = Time.frameCount;
             if (_poseBatch.LastRetargeted > 0 && Animation.RetargetReport.On) ReportRetarget();
             if (_socketProps.Count > 0) PlaceOnSockets(_socketProps, deferDirect: true);
-            if (_reserveGear.Count > 0) PlaceReserveGear();
+            PlaceReserveGear();
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
@@ -3375,7 +3365,7 @@ namespace FFXU.Runtime
             _reserveRestApplied.Clear();
             _reserveClips.Clear();
             _reserveHolderCache.Clear();
-            _reservePropCache.Clear();
+            _reserveGearStage.Clear();
             if (_loadHold.Holding)
             {
                 _loadHold.ForceRelease(Time.realtimeSinceStartupAsDouble);
@@ -3596,155 +3586,75 @@ namespace FFXU.Runtime
             }
         }
 
-        private Vector3 ReservePointOffset(string model, int element)
+        /// <summary>
+        /// Lane B284: the models of reserve holder <paramref name="slot"/> to cut away: the game's hidden parts, and
+        /// Rikku's (c007) forearm, model 1, while her claw is on it (the game's <c>MsHideArm(6, 1)</c>, as
+        /// <see cref="UI.PartyPicker.PartyPickerStage"/> does).
+        /// </summary>
+        private ulong ReserveHiddenMask(ushort slot, string gameModel)
         {
-            if (string.IsNullOrEmpty(model) || element < 0) return Vector3.zero;
-            if (!_reservePointOffsets.TryGetValue(model, out var byElem))
-            {
-                byElem = new Dictionary<int, Vector3>();
-                if (GameHost.Instance?.Game is { } game)
-                {
-                    var pts = game.ClassicCharacterPoints(model);
-                    for (int i = 0; i < pts.Length; i++)
-                    {
-                        var p = pts[i];
-                        if (p.element < 0 || p.kind != 1 || p.offset == null || p.offset.Length < 3) continue;
-                        if (p.id != 0x0e && p.id != 0x0f) continue;
-                        byElem[p.element] = new Vector3(-p.offset[0] * 100f, p.offset[1] * 100f, p.offset[2] * 100f);
-                    }
-                }
-                _reservePointOffsets[model] = byElem;
-            }
-            return byElem.TryGetValue(element, out var off) ? off : Vector3.zero;
+            ulong mask = _hidden.Mask(slot);
+            if (_reserveWeaponPlaced.Contains(slot) && string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
+                mask |= 1UL << 1;
+            return mask;
         }
 
         /// <summary>
-        /// Lane B272: places every reserve party member's held weapon/armour actors on their posed holder's
-        /// <see cref="Actor.ParentBone"/> transform on <see cref="HiddenLayer"/>, matching active CTB portraits and
-        /// <see cref="UI.PartyPicker.PartyPickerStage"/> (rigid base elements and limb-following claws included).
+        /// Lane B284: loads the reserve members' worn weapons and armour (<see cref="UI.Battle.ReserveGearStage"/>) and
+        /// binds them to each posed holder's attach elements (points 0x0e/0x0f) on <see cref="HiddenLayer"/>, after the
+        /// holders' idles are applied. A holder still waiting for its idle keeps its gear hidden.
         /// </summary>
         private void PlaceReserveGear()
         {
-            const string prefix = "SkeletonNode_";
-            for (int i = 0; i < _reserveGear.Count; i++)
-            {
-                var (prop, a, holderSlot) = _reserveGear[i];
-                if (prop.Instance == null || !_actors.TryGetValue(holderSlot, out var holder)
-                    || holder.Instance == null || !holder.Root.activeInHierarchy || !_reserveRestApplied.Contains(holderSlot))
-                {
-                    prop.Root.SetActive(false);
-                    continue;
-                }
-                var holderCache = EnsureReserveHolderCache(holderSlot, holder);
-                Transform? bone = holder.Bones?.ElementTransform(a.ParentBone);
-                if (bone == null) holderCache.AllBones.TryGetValue(a.ParentBone, out bone);
-                if (bone == null || !float.IsFinite(bone.position.x + bone.position.y + bone.position.z))
-                {
-                    prop.Root.SetActive(false);
-                    continue;
-                }
-                var localOff = ReservePointOffset(holder.GameModel, a.ParentBone);
-                UI.PartyPicker.PartyPickerStage.GearRoot(bone.position, bone.rotation, localOff, out var at, out var turn);
-                prop.Root.transform.SetPositionAndRotation(at, turn);
-                prop.Root.transform.localScale = Vector3.one;
+            var stage = _reserveGearStage;
+            if (stage.Holders.Count == 0 && stage.Count == 0) { _reserveWeaponPlaced.Clear(); return; }
+            if (!UI.Battle.ReserveGearStage.Measure) { PlaceReserveGearNow(stage); return; }
+            long ticks = System.Diagnostics.Stopwatch.GetTimestamp(), bytes = Allocation.AllocCounter.TotalBytes();
+            PlaceReserveGearNow(stage);
+            UI.Battle.ReserveGearStage.Ticks += System.Diagnostics.Stopwatch.GetTimestamp() - ticks;
+            long allocated = Allocation.AllocCounter.Since(bytes);
+            if (allocated >= 0 && UI.Battle.ReserveGearStage.Bytes >= 0) UI.Battle.ReserveGearStage.Bytes += allocated;
+            else UI.Battle.ReserveGearStage.Bytes = -1;
+            UI.Battle.ReserveGearStage.Frames++;
+        }
 
-                if (!_reservePropCache.TryGetValue(a.Slot, out var pc))
-                    _reservePropCache[a.Slot] = pc = new ReservePropCache();
-                bool fresh = !ReferenceEquals(pc.Instance, prop.Instance);
-                if (fresh)
+        private void PlaceReserveGearNow(UI.Battle.ReserveGearStage stage)
+        {
+            stage.Tick(_library, transform, HiddenLayer, _cancel.Token);
+            stage.SyncDetail();
+            _reserveWeaponPlaced.Clear();
+            var holders = stage.Holders;
+            for (int i = 0; i < holders.Count; i++)
+            {
+                ushort slot = holders[i];
+                bool posed = _reserveHolderNodes.Contains(slot) && _reserveRestApplied.Contains(slot)
+                    && _actors.TryGetValue(slot, out var holder) && holder.Instance != null && holder.Root.activeInHierarchy;
+                if (!posed || !_actors.TryGetValue(slot, out holder) || holder.Instance == null)
                 {
-                    pc.Instance = prop.Instance;
-                    pc.Nodes.Clear();
-                    var all = prop.Instance.Root.GetComponentsInChildren<Transform>(true);
-                    for (int k = 0; k < all.Length; k++)
-                    {
-                        var t = all[k];
-                        if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                        if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
-                        if (!pc.Nodes.ContainsKey(elem)) pc.Nodes.Add(elem, t);
-                    }
-                    int mc = a.Models.Count;
-                    pc.Bases = mc > 0 ? new ushort[mc] : Array.Empty<ushort>();
-                    for (int m = 0; m < mc; m++) pc.Bases[m] = (ushort)a.Models[m].Base;
-                    if (prop.Bones != null) { prop.Bones.Invalidate(); prop.Bones.Rest(); }
-                    if (pc.Bases.Length > 0)
-                        UI.PartyPicker.PartyPickerStage.PlaceRigidParts(prop.Instance.Root.transform, prop.Instance.Parts, pc.Bases, pc.Nodes);
-                    pc.FollowHolderSlot = -1;
-                    pc.FollowHolderInstance = null;
-                    pc.Follow.Clear();
+                    stage.Place(slot, null, null, null, default, show: false);
+                    continue;
                 }
-                if (pc.FollowHolderSlot != holderSlot || pc.FollowElement != a.ParentBone || !ReferenceEquals(pc.FollowHolderInstance, holder.Instance))
-                {
-                    pc.FollowHolderSlot = holderSlot;
-                    pc.FollowElement = a.ParentBone;
-                    pc.FollowHolderInstance = holder.Instance;
-                    pc.Follow.Clear();
-                    foreach (var pair in UI.PartyPicker.PartyPickerStage.MatchFollow(pc.Nodes, holderCache.AllBones, a.ParentBone))
-                        pc.Follow.Add(pair);
-                }
-                for (int f = 0; f < pc.Follow.Count; f++)
-                {
-                    var (gearBone, holderBone) = pc.Follow[f];
-                    if (gearBone != null && holderBone != null)
-                        gearBone.SetPositionAndRotation(holderBone.position, holderBone.rotation);
-                }
+                var cache = EnsureReserveHolderCache(slot, holder);
+                var points = UI.PartyPicker.PartyPickerStage.PointsOf(holder.GameModel);
+                if (stage.Place(slot, holder.Instance, holder.Bones, cache.AllBones, points, show: true))
+                    _reserveWeaponPlaced.Add(slot);
             }
         }
 
-        /// <summary>Lane B272: true when <paramref name="a"/> is a held weapon/armour actor bound to a staged reserve holder.</summary>
-        internal static bool ShouldStageReserveGear(Actor a, bool shown, bool portraitOnly, bool reservePortrait, HashSet<ushort> reserveSlots) =>
-            !shown && !portraitOnly && !reservePortrait && !ActorGroup.Disabled
-            && a.Parent >= 0 && a.Parent <= ushort.MaxValue && reserveSlots.Contains((ushort)a.Parent);
+        /// <summary>Lane B284, for the checks: the reserve slots staged and the gear stage's pieces (allocates).</summary>
+        internal string DescribeReserveGear()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append("reserve slots");
+            foreach (var slot in _portraitReserveSlots) sb.Append(' ').Append(slot);
+            sb.Append("; ").Append(_reserveGearStage.Describe());
+            return sb.ToString();
+        }
 
         /// <summary>
         /// Lane B145, for the checks: each staged reserve member's slot, model, the motion it plays (-1: rest pose) and
         /// a sum of its bones' local rotations (it changes from frame to frame while the idle plays).
         /// </summary>
-        /// <summary>
-        /// Review B272, for the checks: every actor held by a staged reserve member, with its node's state (loaded,
-        /// active, layer) and whether it was staged this frame. Diagnostics only (allocates).
-        /// </summary>
-        internal int ReserveGearActorCount(IReadOnlyList<Actor>? actors)
-        {
-            if (actors == null || _portraitReserveSlots.Count == 0) return 0;
-            int n = 0;
-            for (int i = 0; i < actors.Count; i++)
-            {
-                int p = actors[i].Parent;
-                if (p >= 0 && p <= ushort.MaxValue && _portraitReserveSlots.Contains((ushort)p)) n++;
-            }
-            return n;
-        }
-
-        internal string DescribeReserveGear(IReadOnlyList<Actor>? actors)
-        {
-            var sb = new System.Text.StringBuilder();
-            sb.Append("reserve slots");
-            foreach (var slot in _portraitReserveSlots) sb.Append(' ').Append(slot);
-            sb.Append("; staged gear ").Append(_reserveGear.Count);
-            if (actors == null) return sb.ToString();
-            sb.Append("; actors");
-            for (int i = 0; i < actors.Count; i++)
-            {
-                var a = actors[i];
-                if (a.Parent < 0 && !_portraitReserveSlots.Contains(a.Slot)) continue;
-                sb.Append(" [").Append(a.Slot).Append(' ').Append(a.Model).Append(" p").Append(a.Parent)
-                    .Append(" h0x").Append(a.Hidden.ToString("x")).Append(']');
-            }
-            for (int i = 0; i < actors.Count; i++)
-            {
-                var a = actors[i];
-                if (a.Parent < 0 || a.Parent > ushort.MaxValue || !_portraitReserveSlots.Contains((ushort)a.Parent)) continue;
-                sb.Append("; held ").Append(a.Slot).Append(" by ").Append(a.Parent).Append(' ').Append(a.Model)
-                    .Append(" bone ").Append(a.ParentBone).Append(" hidden 0x").Append(a.Hidden.ToString("x"))
-                    .Append(" holderOf ").Append(ActorGroup.HolderOf(actors, a.Slot, UI.Battle.BattleData.Shared.View));
-                if (!_actors.TryGetValue(a.Slot, out var n)) { sb.Append(" no node"); continue; }
-                sb.Append(n.Instance == null ? (n.Loading == null ? " not loading" : " loading") : " loaded")
-                    .Append(n.Root.activeSelf ? " active" : " inactive").Append(" layer ").Append(n.Root.layer);
-            }
-            return sb.ToString();
-        }
-
         internal void DescribeReserveIdles(List<(ushort Slot, string Model, int Motion, float Pose)> into)
         {
             into.Clear();
