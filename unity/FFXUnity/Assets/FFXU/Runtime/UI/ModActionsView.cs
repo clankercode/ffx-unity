@@ -157,6 +157,13 @@ namespace FFXU.Runtime.UI
             Rebuild(true);
         }
 
+        /// <summary>The live self-check: <paramref name="text"/> in the box (drawn) and in force, as typed.</summary>
+        internal void TypeFilter(string text)
+        {
+            _filter.SetValueWithoutNotify(text ?? "");
+            SetFilter(text);
+        }
+
         private static void Run(ModActionGroup group, ModAction action)
         {
             int before = ModActions.NoteVersion;
