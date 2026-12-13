@@ -64,14 +64,10 @@ namespace FFXU.Runtime
         private readonly bool _noMorph = GameSettings.Flag("no-morph");
         /// <summary><c>--no-hold</c>: show the map the moment it is ready, as before (the pop-in check's before clip).</summary>
         private readonly bool _noHold = GameSettings.Flag("no-hold");
-        /// <summary><c>--no-load-hold</c>: do not pause the game or sound while a room loads (diagnostic toggle).</summary>
+        /// <summary><c>--no-load-hold</c>: do not pause game updates while a room loads (diagnostic toggle).</summary>
         private readonly bool _noLoadHold = GameSettings.Flag("no-load-hold");
         private readonly RoomLoadHold _loadHold = new();
         private readonly PauseHolds.Owner _loadHoldPauseOwner = new("room load");
-        private readonly PauseHolds.Owner _loadHoldAudioOwner = new("room load");
-        /// <summary>Lane B190: the room-load hold pauses the sound only once it has lasted a quarter second.</summary>
-        private DeferredAudioHold? _loadHoldAudio;
-        private DeferredAudioHold LoadHoldAudio => _loadHoldAudio ??= new DeferredAudioHold(on => AudioPause.Hold(_loadHoldAudioOwner, on), DeferredAudioHold.RunDelay());
         private GameHost? _loadHoldHost;
         private bool _waitingForFfxuAssets;
         private int _lastIncomingComing;
@@ -472,7 +468,6 @@ namespace FFXU.Runtime
                         Debug.LogWarning($"ffx: room load hold for {w.Level} refused: {host.Game?.LastError}");
                         return;
                     }
-                    LoadHoldAudio.Begin(now);
                     _loadHoldHost = host;
                     Debug.Log($"ffx: room load hold engaged for {w.Level}");
                     ClassicLibrary.MapTrace?.Invoke("hold-start", w.Level, "");
@@ -505,18 +500,12 @@ namespace FFXU.Runtime
                     }
                     break;
                 default:
-                    if (_loadHold.Holding)
-                    {
-                        LoadHoldAudio.Tick(now);
-                        AudioPause.SyncNative();
-                    }
                     break;
             }
         }
 
         private void ReleaseLoadHoldHandles()
         {
-            LoadHoldAudio.End();
             (_loadHoldHost ?? GameHost.Instance)?.HoldPause(_loadHoldPauseOwner, false);
             _loadHoldHost = null;
         }

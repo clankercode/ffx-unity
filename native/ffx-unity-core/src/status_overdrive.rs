@@ -433,6 +433,45 @@ fn read_gear_slot<S: Source>(mem: &mut Overlay<'_, S>, slot: u8, kana: u8) -> Op
     })
 }
 
+/// Scans `STATUS_ROM` for Overdrive commands of `chr_id` (`a == chr_id && b == 0`) that `chr_id` has learnt
+/// (`MsGetSaveCommand(chr_id, id) != 0`), writing up to `out.len()` IDs into `out` and returning how many were
+/// written. Shared by Triangle › Overdrive (`read_overdrive`) and the Ronso Rage reader (`crate::ronso`).
+pub(crate) fn learned_overdrives_into<S: Source>(
+    mem: &mut Overlay<'_, S>,
+    chr_id: u8,
+    out: &mut [u16],
+) -> usize {
+    let rom = STATUS_ROM.get(mem);
+    if rom == 0 || out.is_empty() {
+        return 0;
+    }
+    let (list, _) = excel_data(mem, 0, rom);
+    if list == 0 {
+        return 0;
+    }
+    let mut n = 0usize;
+    let chr_i32 = i32::from(chr_id);
+    for i in 0..MAX_STATUS_ROM_SCAN {
+        let at = list.wrapping_add((i as u32) * 4);
+        let a = mem.read::<u8>(at);
+        if a == 0xff {
+            break;
+        }
+        let b = mem.read::<u8>(at.wrapping_add(1));
+        if a == chr_id && b == 0 {
+            let id = mem.read::<u16>(at.wrapping_add(2));
+            if ms_get_save_command(mem, chr_i32, u32::from(id)) != 0 {
+                out[n] = id;
+                n += 1;
+                if n >= out.len() {
+                    break;
+                }
+            }
+        }
+    }
+    n
+}
+
 fn scan_status_rom_commands<S: Source>(
     mem: &Overlay<'_, S>,
     a_match: u8,
@@ -1111,16 +1150,14 @@ pub fn read_overdrive<S: Source>(
                     });
                 }
             } else {
-                let cmds = scan_status_rom_commands(&mem, chr_id, 0);
-                for id in cmds.into_iter().take(MAX_OVERDRIVE_TECHS) {
-                    let owned = ms_get_save_command(&mut mem, i32::from(chr_id), u32::from(id)) != 0;
-                    if owned {
-                        s.techs.push(OverdriveTechEntry {
-                            id,
-                            kind: TECH_KIND_COMMAND,
-                            learned: 1,
-                        });
-                    }
+                let mut ids = [0u16; MAX_OVERDRIVE_TECHS];
+                let count = learned_overdrives_into(&mut mem, chr_id, &mut ids);
+                for &id in &ids[..count] {
+                    s.techs.push(OverdriveTechEntry {
+                        id,
+                        kind: TECH_KIND_COMMAND,
+                        learned: 1,
+                    });
                 }
             }
         }

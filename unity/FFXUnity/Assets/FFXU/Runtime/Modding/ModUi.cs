@@ -71,6 +71,8 @@ namespace FFXU.Modding
         public ModShow Show = ModShow.Field | ModShow.Battle;
         /// <summary>The battler the window floats over (0..31), or -1.</summary>
         public int Follow = -1;
+        /// <summary>API 10 (lane B270): draw without panel chrome (transparent background, no border/padding), for floating icons.</summary>
+        public bool Bare;
         public string Title = "";
         /// <summary>The elements; the first <see cref="Count"/> are in use (the rest are kept to be reused).</summary>
         public readonly List<ModItem> Items = new List<ModItem>();
