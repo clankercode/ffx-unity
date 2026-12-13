@@ -143,6 +143,13 @@ fn resident(dir: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// An FFX-2 model's own motion groups (`resident0..3.mgrp`).
+fn x2_resident(dir: &str, name: &str) -> Vec<String> {
+    (0..4)
+        .map(|r| format!("ffx_ps2/ffx2/master/jppc/chr/{dir}/{name}/mot/resident{r}.mgrp"))
+        .collect()
+}
+
 /// Lane B252: the battle idle a model's `.chr` names, the motion number
 /// (such as `0x109e`) it stands in from a battle's start and goes back to
 /// after its turn. Header word `0x40` points at the model's system motion
@@ -505,9 +512,13 @@ impl Importer {
     }
 
     /// The attachment points of model `name`'s PS2 model ([`points_in`]);
-    /// empty without its `.chr`.
+    /// empty without its `.chr`. Names prefixed with `x2_` read from `FFX2_Data.vbf`.
     #[must_use]
     pub fn character_points(&self, name: &str) -> Vec<Point> {
+        let lower = name.trim().to_ascii_lowercase();
+        if let Some(x2_name) = lower.strip_prefix("x2_") {
+            return self.x2_character_points(x2_name);
+        }
         chr_path(name)
             .and_then(|p| self.read(&p).ok())
             .map(|b| points_in(&b))
@@ -516,17 +527,54 @@ impl Importer {
 
     /// Lane B252: model `name`'s battle idle motion number ([`battle_idle_in`]);
     /// `None` without its `.chr` or when it names none of its own.
+    /// Names prefixed with `x2_` read from `FFX2_Data.vbf`.
     #[must_use]
     pub fn battle_idle(&self, name: &str) -> Option<u16> {
+        let lower = name.trim().to_ascii_lowercase();
+        if let Some(x2_name) = lower.strip_prefix("x2_") {
+            let character = ffx_motion::character_id(x2_name)?;
+            let chr = self.read_x2(&x2_chr_path(x2_name)?).ok()?;
+            if let Some(idle) = battle_idle_in(&chr, character) {
+                return Some(idle);
+            }
+            // Some FFX-2 dresspheres (e.g. c026 Rikku Thief) leave the .chr slot-1 table zero and put their
+            // single standing/menu idle clip in resident3.mgrp (fallback: first clip in resident1.mgrp).
+            let (dir, _) = kind_of(x2_name)?;
+            for r in [3u8, 1] {
+                let path = format!("ffx_ps2/ffx2/master/jppc/chr/{dir}/{x2_name}/mot/resident{r}.mgrp");
+                let Ok(bytes) = self.read_x2(&path) else { continue };
+                if bytes.len() <= 16 {
+                    continue;
+                }
+                let Ok(group) = ffx_motion::MotionGroup::parse(&bytes) else { continue };
+                for seq in group.sequences.iter().filter(|s| s.character == character) {
+                    if let Some(m) = seq
+                        .motions
+                        .iter()
+                        .find(|m| m.number >= 0x1000 && m.script.first() == Some(&1))
+                    {
+                        return Some(m.number);
+                    }
+                }
+            }
+            return None;
+        }
         let character = ffx_motion::character_id(name)?;
         let chr = self.read(&chr_path(name)?).ok()?;
         battle_idle_in(&chr, character)
     }
 
     /// Lane B252: model `name`'s base element per model ([`model_bases_in`]);
-    /// empty without its `.chr`.
+    /// empty without its `.chr`. Names prefixed with `x2_` read from `FFX2_Data.vbf`.
     #[must_use]
     pub fn model_bases(&self, name: &str) -> Vec<u16> {
+        let lower = name.trim().to_ascii_lowercase();
+        if let Some(x2_name) = lower.strip_prefix("x2_") {
+            return x2_chr_path(x2_name)
+                .and_then(|p| self.read_x2(&p).ok())
+                .map(|b| model_bases_in(&b))
+                .unwrap_or_default();
+        }
         chr_path(name)
             .and_then(|p| self.read(&p).ok())
             .map(|b| model_bases_in(&b))
@@ -622,13 +670,29 @@ impl Importer {
     /// the clip index after it).
     #[must_use]
     pub fn motion_clip(&self, name: &str, number: u16) -> Option<MotionClip> {
-        let (dir, _) = kind_of(name)?;
-        let character = ffx_motion::character_id(name)?;
-        for path in resident(dir, name) {
-            if !self.has(&path) {
-                continue;
-            }
-            let Ok(bytes) = self.read(&path) else { continue };
+        let lower = name.trim().to_ascii_lowercase();
+        let (is_x2, base) = match lower.strip_prefix("x2_") {
+            Some(rest) => (true, rest),
+            None => (false, name),
+        };
+        let (dir, _) = kind_of(base)?;
+        let character = ffx_motion::character_id(base)?;
+        let paths = if is_x2 {
+            x2_resident(dir, base)
+        } else {
+            resident(dir, base)
+        };
+        for path in paths {
+            let bytes = if is_x2 {
+                let Ok(b) = self.read_x2(&path) else { continue };
+                b
+            } else {
+                if !self.has(&path) {
+                    continue;
+                }
+                let Ok(b) = self.read(&path) else { continue };
+                b
+            };
             if bytes.len() <= 16 {
                 continue;
             }
