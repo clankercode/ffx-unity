@@ -155,6 +155,7 @@ namespace FFXU.Modding
             yield return Shot("02-scrolled");
             // the filter box takes the keys only when asked: Tab and the pad's North hand it the keys, Esc and the
             // pad's East leave it (and only it: the page stays open, the cursor where it was)
+            Log($"filter box before Tab: {page.FocusReport()}; window focused {Application.isFocused}");
             yield return _input.TapAndWait(Key.Tab, () => page.FilterFocused, 2.0);
             if (!page.FilterFocused) { Finish(false, "Tab did not put the keys in the filter box: " + page.FocusReport()); yield break; }
             yield return _input.TapAndWait(Key.Escape, () => !page.FilterFocused, 2.0);

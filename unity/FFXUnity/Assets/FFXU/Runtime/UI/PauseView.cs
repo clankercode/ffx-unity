@@ -1130,7 +1130,7 @@ namespace FFXU.Runtime.UI
         private void ModsInput(in MenuKeys i)
         {
             _dirty = true;
-            if (_mods.FilterFocused)
+            if (_mods.FilterHasKeys)
             {
                 if (i.Escape || i.Pad == 8192) _mods.Back();
                 else if (i.Enter || i.Down || i.Pad == 4096) _mods.Navigate(false, true, false, false);
