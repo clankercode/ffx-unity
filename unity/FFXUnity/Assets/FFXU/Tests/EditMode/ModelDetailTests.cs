@@ -1416,5 +1416,31 @@ namespace FFXU.Tests.EditMode
             foreach (string s in new[] { "", "  ", "ffx", "x2-thief-ish", "c0011" })
                 Assert.AreEqual(ModelDetailSettings.OutfitFfx, ModelDetailSettings.NormalizeYunaOutfit(s), s);
         }
+
+        [Test]
+        public void X2ModelThatFailsToImportFallsBackToTheFfxModel()
+        {
+            // review (B302): with FFX2_Data.vbf present but a model unreadable, the slot counted as failed and the
+            // character was never drawn. The library now reports the failure and the resolver keeps the FFX model.
+            string yunaX2 = ModelDetailSettings.OutfitX2YunaGunner;
+            string rikkuX2 = ModelDetailSettings.OutfitX2RikkuThief;
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, rikkuX2, true));
+            int rev = ModelDetailSettings.Revision;
+            ModelDetailSettings.MarkX2Failed("x2_c001");
+            Assert.Greater(ModelDetailSettings.Revision, rev, "a failure re-resolves the views");
+            Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", false, false, true, yunaX2, rikkuX2, true));
+            // the HD pair and Rikku are unaffected; a failed HD model falls back to the HD FFX model, not to nothing
+            Assert.AreEqual("x2_c201", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, rikkuX2, true));
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, true, yunaX2, rikkuX2, true));
+            ModelDetailSettings.MarkX2Failed("x2_c201");
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c102", false, false, false, yunaX2, rikkuX2, true));
+            Assert.AreEqual("c102", ModelDetailSettings.ResolveModel("c002", true, false, false, yunaX2, rikkuX2, true),
+                "Remastered HD field falls back to the FFX HD model");
+            // FFX models failing are not FFX-2 swaps and change nothing
+            rev = ModelDetailSettings.Revision;
+            ModelDetailSettings.MarkX2Failed("c007");
+            Assert.AreEqual(rev, ModelDetailSettings.Revision);
+            Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, true, yunaX2, rikkuX2, true));
+        }
     }
 }

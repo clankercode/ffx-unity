@@ -70,6 +70,19 @@ namespace FFXU.Runtime.Looks.ModelDetail
             [("c107", "x2_c202")] = "c107>x2_c202",
         };
 
+        private static readonly HashSet<string> X2Failed = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Review (B302): the library could not import FFX-2 model <paramref name="model"/> (<c>x2_*</c>); from now on the
+        /// resolver keeps the FFX model for it (field, battle, menus) instead of leaving the slot undrawn.
+        /// </summary>
+        public static void MarkX2Failed(string? model)
+        {
+            if (!IsX2Model(model) || !X2Failed.Add(model!)) return;
+            Debug.LogWarning($"ffx x2-models: {model} could not be imported; keeping the FFX model");
+            _revision++;
+        }
+
         /// <summary>True when <paramref name="model"/> names an FFX-2 character model (<c>x2_*</c>).</summary>
         public static bool IsX2Model(string? model) =>
             !string.IsNullOrEmpty(model) && model.StartsWith("x2_", StringComparison.OrdinalIgnoreCase);
@@ -377,20 +390,25 @@ namespace FFXU.Runtime.Looks.ModelDetail
             if (x2Available)
             {
                 bool wantHdField = enabled && !classic && !inBattle;
+                string? pick = null;
                 if (YunaOutfits.TryGetValue(NormalizeYunaOutfit(yunaOutfit), out var yunaPair))
                 {
                     if (string.Equals(gameModel, "c002", StringComparison.OrdinalIgnoreCase))
-                        return wantHdField ? yunaPair.HighDetail : yunaPair.Standard;
-                    if (string.Equals(gameModel, "c102", StringComparison.OrdinalIgnoreCase))
-                        return yunaPair.HighDetail;
+                        pick = wantHdField ? yunaPair.HighDetail : yunaPair.Standard;
+                    else if (string.Equals(gameModel, "c102", StringComparison.OrdinalIgnoreCase))
+                        pick = yunaPair.HighDetail;
                 }
-                if (RikkuOutfits.TryGetValue(NormalizeRikkuOutfit(rikkuOutfit), out var rikkuPair))
+                if (pick == null && RikkuOutfits.TryGetValue(NormalizeRikkuOutfit(rikkuOutfit), out var rikkuPair))
                 {
                     if (string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
-                        return wantHdField ? rikkuPair.HighDetail : rikkuPair.Standard;
-                    if (string.Equals(gameModel, "c107", StringComparison.OrdinalIgnoreCase))
-                        return rikkuPair.HighDetail;
+                        pick = wantHdField ? rikkuPair.HighDetail : rikkuPair.Standard;
+                    else if (string.Equals(gameModel, "c107", StringComparison.OrdinalIgnoreCase))
+                        pick = rikkuPair.HighDetail;
                 }
+                // review (B302): an FFX-2 model the import refused (archive present but the model unreadable) falls back
+                // to the FFX model, so the character is never left undrawn.
+                if (pick != null && (X2Failed.Count == 0 || !X2Failed.Contains(pick)))
+                    return pick;
             }
             if (inBattle || !enabled || classic)
                 return gameModel;
@@ -561,6 +579,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             _testX2Available = null;
             _cachedX2Checked = false;
             _cachedX2Value = false;
+            X2Failed.Clear();
             _revision++;
         }
     }
