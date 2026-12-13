@@ -20,6 +20,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         public string Name;
         public uint Hp, MaxHp, Mp, MaxMp;
         public byte Level;
+        /// <summary>KO'd (wins over HP ratio thresholds in B94 classification).</summary>
+        public bool Ko;
         /// <summary>The game's cursor is on it.</summary>
         public bool IsCursor;
         /// <summary>The game refuses it: greyed, as the game draws it.</summary>
@@ -75,6 +77,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     var m = s.Save.Members[chr];
                     row.Hp = m.Hp; row.MaxHp = m.MaxHp; row.Mp = m.Mp; row.MaxMp = m.MaxMp; row.Level = m.SphereLevels;
+                    row.Ko = m.MaxHp > 0u && m.Hp == 0u;
                 }
                 Rows.Add(row);
             }
