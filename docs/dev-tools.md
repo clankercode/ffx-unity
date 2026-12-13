@@ -1413,6 +1413,9 @@ Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` 
 - `--picker-closeup=MODEL` (lane B247), with `--selftest-party-picker --picker-shots=DIR`: in the pictures that member's
   cell is drawn close on the hips (a garment and the legs it hangs over) instead of the whole body; the rest of the
   picker as the player sees it.
+- `--picker-hurt` (optional `--picker-battle=F,G,N`, lane B285), with `--selftest-party-picker`: runs a quick battle at 4×
+  to hurt one ally below 50% HP (`picker-hp-low`) and one at or below 25% HP (`picker-hp-critical`), returns via the game's
+  win, opens the Status picker, captures both looks, and verifies the live HP classes on the cards.
 
 ## Equipment page (lane B153)
 
@@ -1571,6 +1574,18 @@ splits a marked line in every `--subtitle-name-style` but Legacy, whoever it nam
 help and the status line (slots 16-17) are never marked. Without the mark, only a first line equal to a saved party
 name splits (B250's rule). A line of words, a choice row, a pen-moved table, a number, or a name with nothing said
 after it is never split.
+Lane B282 (the owner, 2026-12-13: "scaling for just subtitles (on top of UI scaling)"): Settings › Interface ›
+"Subtitle size" (beside "Subtitle background" and "Subtitle speaker") scales subtitle text from 50% to 200%
+(default 100%, saved in `UserSettings.SubtitleScale`; `--subtitle-scale=N` overrides for one run and greys the row;
+Confirm or Reset returns to 100%). One helper (`SubtitleScale`) multiplies `InterfaceScale` by the subtitle setting,
+clamps to what fits (`MaxCombinedScale = 2.0`, `MinCharsAcross = 24`, 8 px physical floor), and snaps scaled font sizes
+and coordinates to whole physical pixels. Only plateless subtitle windows (`MessageView.IsSubtitleWindow`: bare lines
+excluding blitzball 2D-aligned stat names/pitched logs and non-movie 2D route-map labels) scale; menus, plated dialogue
+boxes, choices, tutorials, shops and HUD keep their size. `--selftest-subtitle-scale=field|battle|movie|settings|cost`
+(`Runtime/SelfTests/SubtitleScaleSelfTest.cs`) captures the scale/look matrix (`--subtitle-shots=DIR`,
+`--subtitle-scales=50,100,200`, `--subtitle-ui-scales=100,162`, `--subtitle-looks=remastered,classic`,
+`--subtitle-battle=F,G,N`, `--subtitle-skip-movie`, `--subtitle-with-band`, `--subtitle-reveal-skip`) and measures
+steady-state frame work and GC allocation.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
