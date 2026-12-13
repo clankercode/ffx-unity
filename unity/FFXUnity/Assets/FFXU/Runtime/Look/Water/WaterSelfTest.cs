@@ -281,8 +281,8 @@ namespace FFXU.Runtime.Looks.Water
                 yield return Frames(3, "f7-back");
                 if (!AllKeyed(runtime) && runtime.Look != WaterLook.Classic) { Finish(false, "F7 back: the keyword did not come back"); yield break; }
                 if (plane != null && runtime.Look == WaterLook.ClearReflections && runtime.Method == WaterReflectionMethod.Planar
-                    && runtime.MirroredHidden != runtime.MirroredParts)
-                { Finish(false, "F7 back: the game's mirrored parts were not hidden again"); yield break; }
+                    && BakedHidden(runtime) is { } back)
+                { Finish(false, "F7 back: " + back); yield break; }
                 f7Checked = true;
                 Log("switch: Classic (setting and F7) restores the game's water the next frame, and the look again");
             }
@@ -697,8 +697,15 @@ namespace FFXU.Runtime.Looks.Water
         {
             if (!AllKeyed(r)) return "a water material lacks the Remastered keyword";
             if (r.MirrorFrame < Time.frameCount - 1 && StateView3D.Instance is { } w && MirrorWanted(w)) return "the mirror did not draw";
-            if (r.MirroredHidden != r.MirroredParts) return "the game's mirrored parts are not all hidden";
-            return null;
+            return BakedHidden(r);
+        }
+
+        /// <summary>Lane B296: the game's baked reflection stays drawn under the mirror (hidden only with --water-hide-baked).</summary>
+        private static string? BakedHidden(WaterRuntime r)
+        {
+            int want = WaterRules.HidesBakedReflection(true, WaterRuntime.HideBaked) ? r.MirroredParts : 0;
+            return r.MirroredHidden == want ? null
+                : $"{r.MirroredHidden} of the game's {r.MirroredParts} mirrored parts hidden (want {want})";
         }
 
         private static List<(Vector3 From, Vector3 At)> ParseCams(string? arg)

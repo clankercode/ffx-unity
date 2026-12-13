@@ -20,12 +20,62 @@ namespace FFXU.Runtime.Looks.FallingWater
         internal string? Error;
         internal bool Battle;
 
-        internal bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || Battle && s.World.Battle)
-            && !s.World.MapChange && StateView3D.Instance?.MapLevel == s.World.Level;
+        internal bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || Battle && s.World.Battle || _jumped)
+            && !s.World.MapChange && (!_jumped || !s.World.MapLoading) && StateView3D.Instance?.MapLevel == s.World.Level;
+
+        private bool _jumped;
+
+        /// <summary>Lane B296: a 3D room loaded from the save is shown (not the title), control or not.</summary>
+        private static bool RoomShown(GameHost host) => host.View.Current is { } s && s.World.Map > 0 && !s.World.MapChange
+            && !s.World.MapLoading && !string.IsNullOrEmpty(StateView3D.Instance?.MapLevel) && StateView3D.Instance!.MapLevel == s.World.Level
+            && !s.World.Level.Contains("/titl/");
+
+        /// <summary>
+        /// Lane B296: <c>--falling-water-warp</c> was given. The rooms it reaches (Bevelle's falls) may be in a cutscene,
+        /// so after the jump a room counts as settled once it is shown, with or without the player's control.
+        /// </summary>
+        internal static bool Warped => GameSettings.Arg("falling-water-warp") is { Length: > 0 };
 
         internal IEnumerator Reach(GameHost host, GameObject on, Func<bool> late)
         {
-            while (!late() && !Settled(host)) yield return null;
+            // lane B296: a warp waits only for the save's room (a cutscene there may keep control away)
+            if (Warped) { while (!late() && !RoomShown(host)) yield return null; }
+            else while (!late() && !Settled(host)) yield return null;
+            // lane B296: --falling-water-warp=MAP[,ENTRANCE] jumps there first (the room graph's jump), for falls no
+            // developer save starts beside (Bevelle's bvyt00 205, bvyt10 195); see Warped
+            if (GameSettings.Arg("falling-water-warp") is { Length: > 0 } warp)
+            {
+                var wp = warp.Split(',');
+                int entrance = 0;
+                if (wp.Length > 1 && !int.TryParse(wp[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out entrance))
+                { Error = "--falling-water-warp takes MAP[,ENTRANCE]"; yield break; }
+                var game = host.Game;
+                if (game == null) { Error = "the game is not running"; yield break; }
+                // a map number, or (lane B296 census) a room code looked up in the room graph, e.g. bsil05
+                if (!int.TryParse(wp[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int map))
+                {
+                    var task = FFXU.Runtime.DebugTools.RoomGraphData.LoadAsync(game, host.GameDirectory ?? Paths.Game, Paths.Data, "us");
+                    while (!task.IsCompleted && !late()) yield return null;
+                    if (!task.IsCompleted || task.IsFaulted) { Error = $"--falling-water-warp: no room graph for '{wp[0]}'"; yield break; }
+                    map = -1;
+                    // a room's Code is its area (bvyt); the room is the level's last folder (/map/bvyt/bvyt10/)
+                    string folder = "/" + wp[0].Trim('/') + "/";
+                    foreach (var r in task.Result.Model.Rooms)
+                        if (r.Level.EndsWith(folder, StringComparison.OrdinalIgnoreCase)) { map = r.Map; break; }
+                    if (map < 0) { Error = $"--falling-water-warp: no field room is named '{wp[0]}'"; yield break; }
+                    Debug.Log($"ffx falling water: warp {wp[0]} is map {map}");
+                }
+                // the game may refuse for a while (a scene starting): ask again for up to a minute
+                double askUntil = Time.realtimeSinceStartupAsDouble + 60;
+                string? check = game.MapJumpRefusal(map, entrance);
+                while (!string.IsNullOrEmpty(check) && !late() && Time.realtimeSinceStartupAsDouble < askUntil)
+                { yield return null; check = game.MapJumpRefusal(map, entrance); }
+                if (!string.IsNullOrEmpty(check)) { Error = $"the jump to map {map} was refused: {check}"; yield break; }
+                if (!game.RequestMapJump(map, entrance)) { Error = $"the jump to map {map} was refused: {game.LastError}"; yield break; }
+                _jumped = true;
+                while (!late() && host.View.Current?.World.Map != map) yield return null;
+                while (!late() && !Settled(host)) yield return null;
+            }
             var walker = RoomAnimTest.Walker(on);
             foreach (var step in (GameSettings.Arg("falling-water-walk") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
             {

@@ -54,6 +54,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             yield return Probe(host);
             int trace = GameSettings.Int("falling-water-probe-trace", 0);
             if (trace > 0) yield return Trace(host, trace);
+            if (GameSettings.Int("falling-water-probe-clip", 0) is int clip && clip > 0) yield return Clips(host, clip);
             Finish(true, "probed");
         }
 
@@ -144,6 +145,9 @@ namespace FFXU.Runtime.Looks.FallingWater
         /// How the listed draws move: for <paramref name="updates"/> captures in a row, each listed id's draws, vertices,
         /// mean and range of UV, the centre of its positions and its mean colour (one line each).
         /// </summary>
+        // lane B296 census: per traced id, updates seen, draws held, draws the quad-by-quad exception drew whole
+        private readonly SortedDictionary<string, (int Seen, int Held, int Paired, long Last)> _census = new(StringComparer.Ordinal);
+
         private IEnumerator Trace(GameHost host, int updates)
         {
             var draw = EffectsRuntime.Instance?.Draw;
@@ -159,7 +163,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                 for (int i = 0; i < c.Draws.Count; i++)
                 {
                     string? id = draw.IdOf(i);
-                    if (!FallingWaterRules.Effect(id)) continue;
+                    if (!Traced(id)) continue;
                     var d = c.Draws[i];
                     int visible = d.VisibleVertices;
                     if (visible <= 0) continue;
@@ -174,6 +178,22 @@ namespace FFXU.Runtime.Looks.FallingWater
                     a.Draws++; a.V += visible;
                     acc[id!] = a;
                 }
+                // lane B296 census: per id, the updates seen, those with a held growth, and those the quad-by-quad
+                // exception drew whole (written once at the end of the trace)
+                for (int i = 0; i < c.Draws.Count; i++)
+                {
+                    string? id = draw.IdOf(i);
+                    if (!Traced(id)) continue;
+                    _census.TryGetValue(id!, out var t);
+                    if (t.Last != c.Update) { t.Seen++; t.Last = c.Update; }
+                    if (c.Draws[i].HeldVertices > 0) t.Held++;
+                    _census[id!] = t;
+                }
+                foreach (int i in draw.GrowthPaired)
+                    if (i < c.Draws.Count && draw.IdOf(i) is { } pid && Traced(pid) && _census.TryGetValue(pid, out var t)) { t.Paired++; _census[pid] = t; }
+                // lane B296: --falling-water-probe-dump=ID writes that id's every vertex (colour, UV, point, whether a
+                // drawn primitive uses it) for each traced update to DIR/dump.txt
+                if (GameSettings.Arg("falling-water-probe-dump") is { Length: > 0 } dumpId) Dump(draw, c, dumpId);
                 _report.AppendLine($"  trace update {c.Update}:");
                 foreach (var kv in acc)
                 {
@@ -182,6 +202,99 @@ namespace FFXU.Runtime.Looks.FallingWater
                         $"    {kv.Key}: {a.Draws}d {a.V}v uv {a.Uv.x / v:F3},{a.Uv.y / v:F3} [{a.Lo.x:F2}..{a.Hi.x:F2}, {a.Lo.y:F2}..{a.Hi.y:F2}] p {(a.P / v).x:F1},{(a.P / v).y:F1},{(a.P / v).z:F1} col {a.Col.r / v:F2},{a.Col.g / v:F2},{a.Col.b / v:F2},{a.Col.a / v:F2} {a.Tex}"));
                 }
             }
+            int paired = 0;
+            foreach (var kv in _census)
+            {
+                var t = kv.Value; paired += t.Paired;
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  census {kv.Key}: seen {t.Seen} updates, held {t.Held} draws, drawn whole by the pair rule {t.Paired}"));
+            }
+            _report.AppendLine(FormattableString.Invariant($"  census total: {_census.Count} ids, {paired} draws drawn whole by the pair rule"));
+        }
+
+        private void Dump(EffectDrawView draw, EffectDrawView.Frame c, string id)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < c.Draws.Count; i++)
+            {
+                if (draw.IdOf(i) != id) continue;
+                var d = c.Draws[i];
+                var used = new HashSet<int>();
+                for (int k = 0; k < d.IndexCount; k++) used.Add(c.Indices[d.IndexFirst + k]);
+                sb.AppendLine(FormattableString.Invariant(
+                    $"update {c.Update} draw {i} key {d.Key:X} vertices {d.Vertices} held {d.HeldVertices} indices {d.IndexCount} pass {d.Pass}"));
+                for (int k = 0; k < d.Vertices; k++)
+                {
+                    int v = d.First + k;
+                    Color col = c.Colours[v]; Vector2 uv = c.Uvs[v]; Vector3 p = c.Positions[v];
+                    sb.AppendLine(FormattableString.Invariant(
+                        $"  {k,3} {(used.Contains(k) ? 'i' : '.')} col {col.r:F3},{col.g:F3},{col.b:F3},{col.a:F3} uv {uv.x:F3},{uv.y:F3} p {p.x:F1},{p.y:F1},{p.z:F1}"));
+                }
+            }
+            File.AppendAllText(Path.Combine(_dir, "dump.txt"), sb.ToString());
+        }
+
+        /// <summary>
+        /// Lane B296: <c>--falling-water-probe-ids=ID,...</c> names the effects to trace and frame (any id, listed or
+        /// not; a trailing <c>*</c> takes every id starting so); without it the trace takes the listed falls.
+        /// </summary>
+        private static readonly string[] Ids = (GameSettings.Arg("falling-water-probe-ids") ?? "")
+            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+
+        private static bool Traced(string? id)
+        {
+            if (id == null) return false;
+            if (Ids.Length == 0) return FallingWaterRules.Effect(id);
+            foreach (var want in Ids)
+                if (want.EndsWith("*", StringComparison.Ordinal) ? id.StartsWith(want.Substring(0, want.Length - 1), StringComparison.Ordinal)
+                        : id == want) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B296: <c>--falling-water-probe-clip=S</c> keeps S seconds of 60 fps frames of the traced effects
+        /// (framed on their box; the game's camera when <c>--falling-water-probe-view=game</c>) at each speed of
+        /// <c>--falling-water-probe-speeds=1,2</c>, in each look of <c>--falling-water-probe-looks=remastered,classic</c>:
+        /// <c>DIR/&lt;look&gt;-x&lt;speed&gt;/0000.jpg</c>.
+        /// </summary>
+        private IEnumerator Clips(GameHost host, int seconds)
+        {
+            var world = StateView3D.Instance!;
+            var draw = EffectsRuntime.Instance?.Draw;
+            if (GameSettings.Arg("falling-water-probe-view") != "game" && draw != null)
+            {
+                var c = draw.Capture;
+                Bounds box = default; bool any = false;
+                for (int i = 0; i < c.Draws.Count; i++)
+                {
+                    if (!Traced(draw.IdOf(i))) continue;
+                    var d = c.Draws[i];
+                    for (int k = d.First; k < d.First + d.VisibleVertices && k < c.VertexCount; k++)
+                        if (Valid(c.Positions[k])) { if (!any) { box = new Bounds(c.Positions[k], Vector3.zero); any = true; } else box.Encapsulate(c.Positions[k]); }
+                }
+                if (any) FallingWaterPlace.Frame(world, box);
+            }
+            foreach (var d in FindObjectsByType<UnityEngine.UIElements.UIDocument>(FindObjectsSortMode.None)) d.enabled = false;
+            foreach (var cv in FindObjectsByType<Canvas>(FindObjectsSortMode.None)) cv.enabled = false;
+            var recorder = new FallingWaterClip();
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (var look in (GameSettings.Arg("falling-water-probe-looks") ?? "remastered").Split(','))
+            {
+                LiveLook.Set(look == "classic", "falling-water probe");
+                foreach (var sp in (GameSettings.Arg("falling-water-probe-speeds") ?? "1").Split(','))
+                {
+                    if (!double.TryParse(sp, System.Globalization.NumberStyles.Float, inv, out double speed)) continue;
+                    host.Game?.SetSpeed(speed);
+                    double settle = Time.realtimeSinceStartupAsDouble + 1;
+                    while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+                    string name = FormattableString.Invariant($"{look}-x{speed:0.#}");
+                    yield return recorder.Record(Path.Combine(_dir, name), seconds, _ => { });
+                    _report.AppendLine(FormattableString.Invariant(
+                        $"  clip {name}: {recorder.Kept} frames, frame gap median {recorder.Median:F1} ms, p95 {recorder.P95:F1} ms"));
+                }
+            }
+            host.Game?.SetSpeed(1);
+            world.CloseUp = null;
         }
 
         private IEnumerator Shot(string name)
