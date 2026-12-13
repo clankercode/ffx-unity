@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
+using FFXU.Runtime.Effects;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -880,7 +881,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             }
             if (xs.Count < 8) return result;
 
-            xs.Sort();
+            FloatSort.Sort(xs); // lane B315: the order of List<float>.Sort(), no comparer a call
             float medX = xs[xs.Count / 2];
             float maxAbsX = 0f;
             for (int i = 0; i < xs.Count; i++)
