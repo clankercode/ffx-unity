@@ -17,13 +17,15 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Modding
 {
     /// <summary>
-    /// <c>--selftest-ronso-hint=teach|no-teach|unjoined|cost --devsave=N --battle=F,G,N [--party=HEX] --mods
-    /// --assume-focus [--ronso-shots=DIR] [--ronso-cost=S]</c>: isolates the bundled <c>ronso-hint</c> mod and verifies:
+    /// <c>--selftest-ronso-hint=teach|no-teach|unjoined|cost|shot --devsave=N --battle=F,G,N [--party=HEX] --mods
+    /// --assume-focus [--ronso-shots=DIR] [--ronso-cost=S] [--ronso-ui-scale=F] [--ronso-shot-tag=NAME]</c>:
+    /// isolates the bundled <c>ronso-hint</c> mod and verifies:
     /// <list type="bullet">
     /// <item><c>teach</c>: a teaching enemy gets an icon (picture <c>before-lancet.png</c>), Kimahri uses Lancet on it,
     /// <c>rage_learnt</c> fires and the icon disappears (picture <c>after-lancet.png</c>);</item>
     /// <item><c>no-teach</c>: Kimahri joined, enemies teach no Ronso Rage, 0 icons (<c>no-teach.png</c>);</item>
     /// <item><c>unjoined</c>: before Kimahri joins, teaching enemy present, 0 icons (<c>unjoined.png</c>);</item>
+    /// <item><c>shot</c>: captures a still of the icon on screen (for 4:3 and UI scale 1.5 visual checks);</item>
     /// <item><c>cost</c>: A/B/A/B main-thread work minus waits, render thread, GPU and GC alloc per frame in battle
     /// with <c>ronso-hint</c> off vs on while an icon is shown.</item>
     /// </list>
@@ -258,7 +260,10 @@ namespace FFXU.Modding
             }
 
             if (_mode != "teach")
-            { Finish(false, $"unknown mode '{_mode}' (use teach, no-teach, unjoined, cost)"); yield break; }
+            { Finish(false, $"unknown mode '{_mode}' (use teach, no-teach, unjoined, shot, cost)"); yield break; }
+
+            if (!mods.State.KimahriInBattle)
+            { Finish(false, "teach mode requires Kimahri active in battle (--party=03...): " + DescribeState(mods)); yield break; }
 
             // `teach` mode: capture before-lancet, then drive Kimahri to use Lancet on targetIdx.
             int iconsBefore = mod.OpenWindows.Count;
@@ -268,6 +273,7 @@ namespace FFXU.Modding
             double driveStart = Time.realtimeSinceStartupAsDouble;
             while (!mods.State.KimahriRages.Contains(targetRage))
             {
+                if (_finish) yield break;
                 if (Time.realtimeSinceStartupAsDouble > deadline || Time.realtimeSinceStartupAsDouble - driveStart > 60)
                 { Finish(false, $"timed out waiting for Lancet to teach 0x{targetRage:x4}: {DescribeState(mods)}"); yield break; }
                 if (Stalled(host, "lancet")) yield break;
@@ -281,6 +287,8 @@ namespace FFXU.Modding
 
             // Wait a few frames for the rage_learnt event & window close to render cleanly.
             for (int i = 0; i < 20; i++) yield return null;
+            if (!mods.State.Battle)
+            { Finish(false, $"battle ended immediately after Lancet before verifying in-battle icon removal: {DescribeState(mods)}"); yield break; }
             int iconsAfter = mod.OpenWindows.Count;
             if (mods.Window(ModId, "ronso" + targetIdx) != null)
             { Finish(false, $"icon ronso{targetIdx} still open after learning 0x{targetRage:x4}: {DescribeState(mods)}"); yield break; }
@@ -344,19 +352,18 @@ namespace FFXU.Modding
             }
 
             // Depth 0 on Kimahri's turn: Lancet lives under Special (or Skill).
-            int row = FindRow(m, text, "Special");
-            if (row < 0 || _triedDepth0Rows.Contains(row))
+            int specialRow = FindRow(m, text, "Special");
+            int skillRow = FindRow(m, text, "Skill");
+            int row = specialRow >= 0 && !_triedDepth0Rows.Contains(specialRow) ? specialRow
+                : skillRow >= 0 && !_triedDepth0Rows.Contains(skillRow) ? skillRow
+                : -1;
+            if (row < 0)
             {
-                int skillRow = FindRow(m, text, "Skill");
-                if (skillRow >= 0 && !_triedDepth0Rows.Contains(skillRow)) row = skillRow;
-                else if (row < 0) row = skillRow;
-                else { _triedDepth0Rows.Clear(); }
+                Finish(false, $"Kimahri's command menu has no usable Lancet under Special ({specialRow}) or Skill ({skillRow})");
+                return;
             }
-            if (row >= 0)
-            {
-                _openedDepth0Row = row;
-                DriveRow(host, s, m, row, now);
-            }
+            _openedDepth0Row = row;
+            DriveRow(host, s, m, row, now);
         }
 
         private void DriveRow(GameHost host, Snapshot s, Menus m, int wanted, double now)
