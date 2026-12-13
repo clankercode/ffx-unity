@@ -20,9 +20,230 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private static bool _parsedCli;
         private static bool? _cliSmoothHands;
         private static bool? _cliHighDetailField;
+        private static string? _cliYunaOutfit;
+        private static string? _cliRikkuOutfit;
+        private static bool _cliNoX2Data;
+        private static Dictionary<string, string>? _cliX2Proto;
         private static bool? _testSmoothHands;
         private static bool? _testHighDetailField;
+        private static string? _testYunaOutfit;
+        private static string? _testRikkuOutfit;
+        private static bool? _testX2Available;
+        private static bool _cachedX2Checked;
+        private static bool _cachedX2Value;
+        private const long X2MissRecheckMs = 1000;
+        private static long _x2MissUntilMs;
+        private static Func<bool>? _testX2Probe;
+        private static long? _testNowMs;
         private static int _revision;
+
+        /// <summary>Stored outfit id for default FFX appearance.</summary>
+        public const string OutfitFfx = "";
+        /// <summary>Stored outfit id for Yuna's FFX-2 Gunner appearance (standard <c>x2_c001</c>, HD <c>x2_c201</c>).</summary>
+        public const string OutfitX2YunaGunner = "x2-gunner";
+        /// <summary>Stored outfit id for Rikku's FFX-2 Thief appearance (standard <c>x2_c026</c>, HD <c>x2_c202</c>).</summary>
+        public const string OutfitX2RikkuThief = "x2-thief";
+        /// <summary>Label shown in Settings › Graphics › Character models when <c>FFX2_Data.vbf</c> is absent.</summary>
+        public const string MissingX2DataLabel = "FFX-2 data not found";
+
+        private readonly struct OutfitPair
+        {
+            public readonly string Standard;
+            public readonly string HighDetail;
+            public OutfitPair(string standard, string highDetail) { Standard = standard; HighDetail = highDetail; }
+        }
+
+        // Outfit-id registry shaped so additional FFX-2 dresspheres can be added later without changing settings schema.
+        private static readonly Dictionary<string, OutfitPair> YunaOutfits = new(StringComparer.OrdinalIgnoreCase)
+        {
+            [OutfitX2YunaGunner] = new OutfitPair("x2_c001", "x2_c201"),
+        };
+
+        private static readonly Dictionary<string, OutfitPair> RikkuOutfits = new(StringComparer.OrdinalIgnoreCase)
+        {
+            [OutfitX2RikkuThief] = new OutfitPair("x2_c026", "x2_c202"),
+        };
+
+        private static readonly Dictionary<(string, string), string> X2PoolKeys = new()
+        {
+            [("c002", "x2_c001")] = "c002>x2_c001",
+            [("c002", "x2_c201")] = "c002>x2_c201",
+            [("c102", "x2_c201")] = "c102>x2_c201",
+            [("c007", "x2_c026")] = "c007>x2_c026",
+            [("c007", "x2_c202")] = "c007>x2_c202",
+            [("c107", "x2_c202")] = "c107>x2_c202",
+        };
+
+        private static readonly HashSet<string> X2Failed = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Review (B302): the library could not import FFX-2 model <paramref name="model"/> (<c>x2_*</c>); from now on the
+        /// resolver keeps the FFX model for it (field, battle, menus) instead of leaving the slot undrawn.
+        /// </summary>
+        public static void MarkX2Failed(string? model)
+        {
+            if (!IsX2Model(model) || !X2Failed.Add(model!)) return;
+            Debug.LogWarning($"ffx x2-models: {model} could not be imported; keeping the FFX model");
+            _revision++;
+        }
+
+        /// <summary>True when <paramref name="model"/> names an FFX-2 character model (<c>x2_*</c>).</summary>
+        public static bool IsX2Model(string? model) =>
+            !string.IsNullOrEmpty(model) && model.StartsWith("x2_", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Lane B302: FFX Rikku's claws (<c>c007</c> weapon point element 8) are forearm-replacing meshes paired with
+        /// <c>MsHideArm(6, 1)</c> on <c>c007</c>. On FFX-2 Rikku (<c>x2_c026</c>/<c>x2_c202</c>) her own sleeved forearm
+        /// cannot be cut away per-part, so the claw overlaps her arm and hand; hide the claw prop cleanly while keeping
+        /// her left-arm targe (element 43) and Yuna's staff/armlet.
+        /// </summary>
+        public static bool ShouldHideHeldProp(string? holderVisualModel, int parentBone) =>
+            parentBone == 8
+            && (string.Equals(holderVisualModel, "x2_c026", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(holderVisualModel, "x2_c202", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>True when the dev-only <c>--x2-proto=...</c> test override is active.</summary>
+        public static bool HasX2Proto { get { EnsureCli(); return _cliX2Proto != null && _cliX2Proto.Count > 0; } }
+
+        /// <summary>
+        /// True when sibling <c>data/FFX2_Data.vbf</c> is present and not hidden by <c>--no-x2-data</c> or
+        /// <c>FFXU_DISABLE_X2_ARCHIVE=1</c>. Cached once the archive is open.
+        /// </summary>
+        public static bool X2ArchiveAvailable
+        {
+            get
+            {
+                if (_testX2Available.HasValue) return _testX2Available.Value;
+                EnsureCli();
+                if (_cliNoX2Data) return false;
+                if (_cachedX2Checked) return _cachedX2Value;
+                // review (B302): the resolver asks this per actor several times a frame; with a swap chosen and no
+                // archive, every call was a native env read + file stat. A miss is re-checked at most once a second
+                // (the owner may still drop the file in while the game runs).
+                long now = _testNowMs ?? System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency;
+                if (_x2MissUntilMs != 0 && now < _x2MissUntilMs) return false;
+                bool has = _testX2Probe != null ? _testX2Probe() : Interop.FfxGame.ClassicHasX2Archive();
+                if (has)
+                {
+                    _cachedX2Value = true;
+                    _cachedX2Checked = true;
+                    _x2MissUntilMs = 0;
+                }
+                else
+                {
+                    _x2MissUntilMs = now + X2MissRecheckMs;
+                    if (_x2MissUntilMs == 0) _x2MissUntilMs = 1;
+                }
+                return has;
+            }
+        }
+
+        /// <summary>Whether <c>--x2-yuna</c> pins Yuna's outfit for this run.</summary>
+        public static bool YunaOutfitCommandLine { get { EnsureCli(); return _cliYunaOutfit != null; } }
+
+        /// <summary>Whether <c>--x2-rikku</c> pins Rikku's outfit for this run.</summary>
+        public static bool RikkuOutfitCommandLine { get { EnsureCli(); return _cliRikkuOutfit != null; } }
+
+        /// <summary>Effective outfit id for Yuna (<see cref="OutfitFfx"/> or <see cref="OutfitX2YunaGunner"/>).</summary>
+        public static string YunaOutfitPreference
+        {
+            get
+            {
+                if (_testYunaOutfit != null) return _testYunaOutfit;
+                EnsureCli();
+                if (_cliYunaOutfit != null) return _cliYunaOutfit;
+                try { return NormalizeYunaOutfit(UserSettings.Current.YunaModel); }
+                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return OutfitFfx; }
+            }
+        }
+
+        /// <summary>Effective outfit id for Rikku (<see cref="OutfitFfx"/> or <see cref="OutfitX2RikkuThief"/>).</summary>
+        public static string RikkuOutfitPreference
+        {
+            get
+            {
+                if (_testRikkuOutfit != null) return _testRikkuOutfit;
+                EnsureCli();
+                if (_cliRikkuOutfit != null) return _cliRikkuOutfit;
+                try { return NormalizeRikkuOutfit(UserSettings.Current.RikkuModel); }
+                catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return OutfitFfx; }
+            }
+        }
+
+        /// <summary>True when any FFX-2 character swap is currently active (in either look).</summary>
+        public static bool AnyX2Active =>
+            (HasX2Proto || YunaOutfitPreference.Length > 0 || RikkuOutfitPreference.Length > 0) && X2ArchiveAvailable;
+
+        // review (B302): the resolver runs per actor several times a frame, so these compare in place (no Trim/ToLower).
+        private static readonly string[] YunaAliases = { "x2", "ffx2", "ffx-2", "gunner", "x2-gunner", "c001", "x2_c001" };
+        private static readonly string[] RikkuAliases = { "x2", "ffx2", "ffx-2", "thief", "x2-thief", "c026", "x2_c026" };
+
+        private static bool MatchesAlias(string raw, string[] aliases)
+        {
+            int start = 0, end = raw.Length;
+            while (start < end && char.IsWhiteSpace(raw[start])) start++;
+            while (end > start && char.IsWhiteSpace(raw[end - 1])) end--;
+            int len = end - start;
+            for (int i = 0; i < aliases.Length; i++)
+                if (aliases[i].Length == len
+                    && string.Compare(raw, start, aliases[i], 0, len, StringComparison.OrdinalIgnoreCase) == 0)
+                    return true;
+            return false;
+        }
+
+        public static string NormalizeYunaOutfit(string? raw) =>
+            raw != null && MatchesAlias(raw, YunaAliases) ? OutfitX2YunaGunner : OutfitFfx;
+
+        public static string NormalizeRikkuOutfit(string? raw) =>
+            raw != null && MatchesAlias(raw, RikkuAliases) ? OutfitX2RikkuThief : OutfitFfx;
+
+        public static string ToggleYunaOutfit(string? current) =>
+            NormalizeYunaOutfit(current).Length == 0 ? OutfitX2YunaGunner : OutfitFfx;
+
+        public static string ToggleRikkuOutfit(string? current) =>
+            NormalizeRikkuOutfit(current).Length == 0 ? OutfitX2RikkuThief : OutfitFfx;
+
+        public static string? ResolveYunaOverride(string? arg, bool flag)
+        {
+            if (!string.IsNullOrWhiteSpace(arg))
+            {
+                var sw = ParseSwitch(arg);
+                if (sw.HasValue) return sw.Value ? OutfitX2YunaGunner : OutfitFfx;
+                string norm = NormalizeYunaOutfit(arg);
+                return norm.Length > 0 || string.Equals(arg!.Trim(), "ffx", StringComparison.OrdinalIgnoreCase) ? norm : null;
+            }
+            return flag ? OutfitX2YunaGunner : null;
+        }
+
+        public static string? ResolveRikkuOverride(string? arg, bool flag)
+        {
+            if (!string.IsNullOrWhiteSpace(arg))
+            {
+                var sw = ParseSwitch(arg);
+                if (sw.HasValue) return sw.Value ? OutfitX2RikkuThief : OutfitFfx;
+                string norm = NormalizeRikkuOutfit(arg);
+                return norm.Length > 0 || string.Equals(arg!.Trim(), "ffx", StringComparison.OrdinalIgnoreCase) ? norm : null;
+            }
+            return flag ? OutfitX2RikkuThief : null;
+        }
+
+        /// <summary>Graphics page label for Settings › Graphics › Character models › Yuna.</summary>
+        public static string YunaOutfitLabel(UserSettings prefs)
+        {
+            EnsureCli();
+            if (!X2ArchiveAvailable) return MissingX2DataLabel;
+            string outfit = _cliYunaOutfit ?? NormalizeYunaOutfit(prefs.YunaModel);
+            return outfit.Length > 0 ? "FFX-2" : "FFX";
+        }
+
+        /// <summary>Graphics page label for Settings › Graphics › Character models › Rikku.</summary>
+        public static string RikkuOutfitLabel(UserSettings prefs)
+        {
+            EnsureCli();
+            if (!X2ArchiveAvailable) return MissingX2DataLabel;
+            string outfit = _cliRikkuOutfit ?? NormalizeRikkuOutfit(prefs.RikkuModel);
+            return outfit.Length > 0 ? "FFX-2" : "FFX";
+        }
 
         /// <summary>
         /// Verified low-poly gameplay to high-poly cutscene character pairs in FFX_Data.vbf.
@@ -150,24 +371,68 @@ namespace FFXU.Runtime.Looks.ModelDetail
 
         /// <summary>
         /// Resolves the visual character model for a game-requested model id.
-        /// Battle ALWAYS returns <paramref name="gameModel"/> unchanged (normal battle models).
-        /// Classic look ALWAYS returns <paramref name="gameModel"/> unchanged.
-        /// Cutscenes that already request <c>c10x</c> stay as they are.
+        /// Applies active FFX-2 character swaps in both looks (falling back to FFX for special story outfits like
+        /// <c>c041</c>, <c>c122</c>, <c>c80x</c> or when <c>FFX2_Data.vbf</c> is missing). Otherwise applies
+        /// High-detail field models (Remastered field rooms only; battle always keeps normal models).
         /// </summary>
-        public static string ResolveModel(string gameModel, bool inBattle) =>
-            ResolveModel(gameModel, enabled: HighDetailPreference, classic: LiveLook.Classic, inBattle: inBattle);
+        public static string ResolveModel(string gameModel, bool inBattle)
+        {
+            string yuna = YunaOutfitPreference;
+            string rikku = RikkuOutfitPreference;
+            bool needX2 = HasX2Proto || yuna.Length > 0 || rikku.Length > 0;
+            return ResolveModel(gameModel, enabled: HighDetailPreference, classic: LiveLook.Classic, inBattle: inBattle,
+                yunaOutfit: yuna, rikkuOutfit: rikku, x2Available: needX2 && X2ArchiveAvailable);
+        }
 
-        /// <summary>Pure resolver used by runtime and EditMode tests.</summary>
+        /// <summary>Pure resolver used by runtime and EditMode tests (reads current Yuna/Rikku outfit preferences).</summary>
         public static string ResolveModel(string gameModel, bool enabled, bool classic, bool inBattle)
         {
-            if (inBattle || !enabled || classic || string.IsNullOrEmpty(gameModel))
+            string yuna = YunaOutfitPreference;
+            string rikku = RikkuOutfitPreference;
+            bool needX2 = HasX2Proto || yuna.Length > 0 || rikku.Length > 0;
+            return ResolveModel(gameModel, enabled, classic, inBattle, yuna, rikku, needX2 && X2ArchiveAvailable);
+        }
+
+        /// <summary>Pure resolver with explicit FFX-2 outfit ids and archive availability (for EditMode tests).</summary>
+        public static string ResolveModel(string gameModel, bool enabled, bool classic, bool inBattle,
+            string yunaOutfit, string rikkuOutfit, bool x2Available)
+        {
+            if (string.IsNullOrEmpty(gameModel))
+                return gameModel;
+            EnsureCli();
+            if (x2Available && _cliX2Proto != null && _cliX2Proto.TryGetValue(gameModel, out var x2Proto))
+                return x2Proto;
+            if (x2Available)
+            {
+                bool wantHdField = enabled && !classic && !inBattle;
+                string? pick = null;
+                if (YunaOutfits.TryGetValue(NormalizeYunaOutfit(yunaOutfit), out var yunaPair))
+                {
+                    if (string.Equals(gameModel, "c002", StringComparison.OrdinalIgnoreCase))
+                        pick = wantHdField ? yunaPair.HighDetail : yunaPair.Standard;
+                    else if (string.Equals(gameModel, "c102", StringComparison.OrdinalIgnoreCase))
+                        pick = yunaPair.HighDetail;
+                }
+                if (pick == null && RikkuOutfits.TryGetValue(NormalizeRikkuOutfit(rikkuOutfit), out var rikkuPair))
+                {
+                    if (string.Equals(gameModel, "c007", StringComparison.OrdinalIgnoreCase))
+                        pick = wantHdField ? rikkuPair.HighDetail : rikkuPair.Standard;
+                    else if (string.Equals(gameModel, "c107", StringComparison.OrdinalIgnoreCase))
+                        pick = rikkuPair.HighDetail;
+                }
+                // review (B302): an FFX-2 model the import refused (archive present but the model unreadable) falls back
+                // to the FFX model, so the character is never left undrawn.
+                if (pick != null && (X2Failed.Count == 0 || !X2Failed.Contains(pick)))
+                    return pick;
+            }
+            if (inBattle || !enabled || classic)
                 return gameModel;
             return HighPolyMap.TryGetValue(gameModel, out var high) ? high : gameModel;
         }
 
         /// <summary>
-        /// Stable pool/cache key distinguishing swapped <c>c00x&gt;c10x</c> instances from native <c>c10x</c>
-        /// cutscene models without allocating per frame for known party swaps.
+        /// Stable pool/cache key distinguishing swapped <c>c00x&gt;c10x</c> / <c>c00x&gt;x2_*</c> instances from native
+        /// models without allocating per frame for known party swaps.
         /// </summary>
         public static string PoolKey(string gameModel, string visualModel)
         {
@@ -179,6 +444,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
             {
                 return cached;
             }
+            if (X2PoolKeys.TryGetValue((gameModel, visualModel), out var x2Cached))
+                return x2Cached;
             return gameModel + ">" + visualModel;
         }
 
@@ -216,8 +483,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 return ((lowMask & 1UL) << 1) | ((lowMask & 2UL) >> 1);
             }
 
-            // c102..c108 have eyeballs + one unified full-body model id (no separate arm/skirt/goggle sub-models).
-            // Only hide all parts of c10x if every body part of c00x is hidden at once.
+            // c102..c108 and FFX-2 models (x2_*) use different ffx_model_id layouts than FFX c00x.
+            // Only hide all parts if every body part of the game model is hidden at once.
             if (LowBodyPartMasks.TryGetValue(gameModel, out ulong allBody)
                 && allBody != 0UL
                 && (lowMask & allBody) == allBody)
@@ -261,6 +528,28 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 ?? ParseSwitch(GameSettings.Arg("high-poly-models"));
             if (!_cliHighDetailField.HasValue && (GameSettings.Flag("high-detail-field-models") || GameSettings.Flag("high-poly-models")))
                 _cliHighDetailField = true;
+
+            _cliYunaOutfit = ResolveYunaOverride(GameSettings.Arg("x2-yuna"), GameSettings.Flag("x2-yuna"));
+            _cliRikkuOutfit = ResolveRikkuOverride(GameSettings.Arg("x2-rikku"), GameSettings.Flag("x2-rikku"));
+            _cliNoX2Data = GameSettings.Flag("no-x2-data");
+            _cliX2Proto = BuildFlavor.IsDev ? ParseX2Proto(GameSettings.Arg("x2-proto")) : null;
+        }
+
+        private static Dictionary<string, string>? ParseX2Proto(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in raw.Split(','))
+            {
+                var trimmed = entry.Trim();
+                int sep = trimmed.IndexOf(':');
+                if (sep <= 0 || sep + 1 >= trimmed.Length) continue;
+                string from = trimmed.Substring(0, sep).Trim();
+                string to = trimmed.Substring(sep + 1).Trim();
+                if (from.Length > 0 && IsX2Model(to))
+                    map[from] = to.ToLowerInvariant();
+            }
+            return map.Count > 0 ? map : null;
         }
 
         /// <summary>For EditMode tests only: overrides preferences deterministically.</summary>
@@ -269,6 +558,22 @@ namespace FFXU.Runtime.Looks.ModelDetail
             _testSmoothHands = smoothHands;
             _testHighDetailField = highDetailField;
             _revision++;
+        }
+
+        /// <summary>For EditMode tests only: overrides FFX-2 character outfits and archive presence.</summary>
+        internal static void OverrideX2ForTest(string? yunaOutfit, string? rikkuOutfit, bool? x2Available)
+        {
+            _testYunaOutfit = yunaOutfit != null ? NormalizeYunaOutfit(yunaOutfit) : null;
+            _testRikkuOutfit = rikkuOutfit != null ? NormalizeRikkuOutfit(rikkuOutfit) : null;
+            _testX2Available = x2Available;
+            _revision++;
+        }
+
+        /// <summary>For EditMode tests only: replaces the native archive check and the clock its miss cache uses.</summary>
+        internal static void OverrideX2ProbeForTest(Func<bool>? probe, long? nowMs)
+        {
+            _testX2Probe = probe;
+            _testNowMs = nowMs;
         }
 
         /// <summary>For EditMode tests only: simulates command-line flags without spawning a process.</summary>
@@ -285,8 +590,21 @@ namespace FFXU.Runtime.Looks.ModelDetail
             _parsedCli = false;
             _cliSmoothHands = null;
             _cliHighDetailField = null;
+            _cliYunaOutfit = null;
+            _cliRikkuOutfit = null;
+            _cliNoX2Data = false;
+            _cliX2Proto = null;
             _testSmoothHands = null;
             _testHighDetailField = null;
+            _testYunaOutfit = null;
+            _testRikkuOutfit = null;
+            _testX2Available = null;
+            _cachedX2Checked = false;
+            _cachedX2Value = false;
+            _x2MissUntilMs = 0;
+            _testX2Probe = null;
+            _testNowMs = null;
+            X2Failed.Clear();
             _revision++;
         }
     }

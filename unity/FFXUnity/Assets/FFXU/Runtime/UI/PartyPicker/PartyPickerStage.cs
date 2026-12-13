@@ -178,6 +178,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             ["c006"] = new MemberPoints(new AttachSpec(121, Vector3.zero), new AttachSpec(96, new Vector3(0f, -0.3f, 0.9f))),
             ["c007"] = new MemberPoints(new AttachSpec(8, Vector3.zero), new AttachSpec(43, new Vector3(-1.6f, 0f, 0.4f))),
             ["c008"] = new MemberPoints(new AttachSpec(113, Vector3.zero), new AttachSpec(-1, Vector3.zero)),
+            // Lane B302: in PartyPicker/Reserve menus x2_c001 plays its FFX-2 Gunner stance (hands empty, point 0x0e at
+            // floor origin) and x2_c026 cannot hide its sleeved forearm for FFX's claw, so hide held weapons (-1) in
+            // menu/reserve stages while keeping armlet/targe. (Active battle keeps Yuna's staff in her hands.)
+            ["x2_c001"] = new MemberPoints(new AttachSpec(-1, Vector3.zero), new AttachSpec(40, Vector3.zero)),
+            ["x2_c026"] = new MemberPoints(new AttachSpec(-1, Vector3.zero), new AttachSpec(128, Vector3.zero)),
         };
 
         private readonly Dictionary<string, Member> _kept = new(StringComparer.Ordinal);
@@ -418,7 +423,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _prefetchArmours[i] = arm;
                 if (model.Length > 0)
                 {
-                    var m = Keep(model);
+                    string visual = Looks.ModelDetail.ModelDetailSettings.ResolveModel(model, inBattle: true);
+                    var m = Keep(visual);
                     AssignGear(m, wep, arm);
                 }
             }
@@ -604,7 +610,10 @@ namespace FFXU.Runtime.UI.PartyPicker
             bool allAlreadyInAtlas = _atlas != null && !_atlasNeedsClear && _atlasBackdrop == _backdrop && n > 0;
             for (int i = 0; i < MaxCells; i++)
             {
-                Member? want = i < n && rows[i].Model.Length > 0 ? Keep(rows[i].Model) : null;
+                string resolved = i < n && rows[i].Model.Length > 0
+                    ? Looks.ModelDetail.ModelDetailSettings.ResolveModel(rows[i].Model, inBattle: true)
+                    : "";
+                Member? want = resolved.Length > 0 ? Keep(resolved) : null;
                 bool gearChanged = false;
                 if (want != null)
                 {
@@ -997,6 +1006,10 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private bool AssignGear(Member m, string weaponModel, string armourModel)
         {
+            // Lane B302: hide held FFX weapons on FFX-2 models in PartyPicker (empty-hand Gunner idle / sleeved
+            // Thief forearm) so no weapon ever lies on the floor or overlaps the arm; keep armlet/targe.
+            if (Looks.ModelDetail.ModelDetailSettings.IsX2Model(m.Model))
+                weaponModel = "";
             bool changed = false;
             if (!string.Equals(m.WantWeapon, weaponModel, StringComparison.Ordinal))
             {
@@ -1141,7 +1154,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (m.Load.IsCompletedSuccessfully && m.Load.Result is { } asset)
                 {
                     EnsureStage();
-                    m.Make = asset.Instantiate(_stage!.transform, _cancel.Token, drapeCloth: true);
+                    bool drape = !Looks.ModelDetail.ModelDetailSettings.IsX2Model(m.Model);
+                    m.Make = asset.Instantiate(_stage!.transform, _cancel.Token, drapeCloth: drape);
                 }
                 else m.Failed = true;
                 if (!m.ClipKnown && ReserveIdle.TryFor(m.Model, 0, out var early)) { m.Clip = early; m.ClipKnown = true; }
@@ -1373,6 +1387,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 wep = fb.Weapon;
                 arm = fb.Armour;
             }
+            if (Looks.ModelDetail.ModelDetailSettings.IsX2Model(model))
+                wep = new AttachSpec(-1, Vector3.zero);
             var spec = new MemberPoints(wep, arm);
             // an empty answer (no game yet) is not kept, so a later ask reads the real points
             if (foundAny || GameHost.Instance?.Game != null) PointsCache[model] = spec;
