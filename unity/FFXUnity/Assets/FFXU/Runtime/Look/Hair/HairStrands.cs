@@ -61,6 +61,19 @@ namespace FFXU.Runtime.Looks.Hair
             return Count + " strands [" + string.Join(" ", parts) + "]" + (Merged > 0 ? " +" + Merged + " merged" : "")
                 + (Dropped > 0 ? " (" + Dropped + " shorter left rigid)" : "");
         }
+
+        /// <summary>Diagnostics: each strand's root and tip from the head centre, in head radii (bind space, -Y up).</summary>
+        internal string Geometry(Vector3 headCenter, float headRadius)
+        {
+            var sb = new System.Text.StringBuilder();
+            float r = Mathf.Max(headRadius, 1e-4f);
+            for (int s = 0; s < Count; s++)
+            {
+                Vector3 a = (NodeBind[s * Nodes] - headCenter) / r, b = (NodeBind[s * Nodes + Nodes - 1] - headCenter) / r;
+                sb.Append(System.FormattableString.Invariant($" s{s} root({a.x:F2},{a.y:F2},{a.z:F2}) tip({b.x:F2},{b.y:F2},{b.z:F2})"));
+            }
+            return sb.ToString();
+        }
     }
 
     /// <summary>Finding the strands of a rebuilt part (worker thread, no Unity objects).</summary>
@@ -74,15 +87,20 @@ namespace FFXU.Runtime.Looks.Hair
         internal const float MaxRootSpread = .5f;
         /// <summary>Strands whose roots lie within this share of the head radius share one chain.</summary>
         internal const float MergeReach = .5f;
+        /// <summary>A strand's tip must end at least this many head radii from the head centre (off the scalp).</summary>
+        internal const float MinTipReach = 1.25f;
 
         /// <summary>
         /// Groups the acquired sheets of <paramref name="data"/> into strands: vertices welded by position and joined
         /// by triangles; a group without pins joins the nearest group within <see cref="BridgeReach"/>; distance along
         /// the surface from the pins gives each vertex its arc fraction. Writes UV4.zw = (strand + 1, fraction) for
         /// strand vertices (UV4.xy, B185's weights, are kept) and returns the strands' rest nodes; null when none.
+        /// With <paramref name="headCenter"/> (bind space, -Y up) only strands that hang off the head count: the tip
+        /// ends below the head centre, further out than the root and at least <see cref="MinTipReach"/> radii out.
+        /// Scalp and fringe locks that lie along the skull (c007, c107's top hair) stay on B185's offsets.
         /// </summary>
         internal static HairStrandSet? Solve(LoopSubdivider.SubdividedMeshData data, IEnumerable<int> acquired,
-            Func<int, int, bool> isPin, float headRadius)
+            Func<int, int, bool> isPin, float headRadius, Vector3? headCenter = null)
         {
             var uv4 = data.Uvs[4];
             if (uv4 == null || uv4.Length != data.Vertices.Length) return null;
@@ -218,10 +236,12 @@ namespace FFXU.Runtime.Looks.Hair
             // Strands: the pinned component each node was reached from.
             var lengths = new Dictionary<int, float>();
             var sizes = new Dictionary<int, int>();
+            var tipNode = new Dictionary<int, int>();
             for (int i = 0; i < count; i++)
             {
                 if (root[i] < 0) continue;
                 lengths.TryGetValue(root[i], out float l);
+                if (!tipNode.ContainsKey(root[i]) || dist[i] > l) tipNode[root[i]] = i;
                 lengths[root[i]] = Mathf.Max(l, dist[i]);
                 sizes.TryGetValue(root[i], out int n); sizes[root[i]] = n + 1;
             }
@@ -243,9 +263,19 @@ namespace FFXU.Runtime.Looks.Hair
                     if (nodePin[i] && root[i] == comp) nearest = Mathf.Min(nearest, (nodePos[i] - centre).magnitude);
                 return nearest <= MaxRootSpread * lengths[comp];
             }
-            var order = new List<int>();
-            foreach (var kv in lengths) if (kv.Value >= MinLength * headRadius && Hangs(kv.Key)) order.Add(kv.Key);
             Vector3 RootOf(int comp) => pinSum[comp] / pinCount[comp];
+            // Off the head: a lock that ends on the scalp or above the head centre would fold into the skull when
+            // it re-hangs; only strands whose tips hang away from and below the head are chains.
+            bool OffHead(int comp)
+            {
+                if (headCenter is not { } c) return true;
+                Vector3 tip = nodePos[tipNode[comp]] - c;
+                float rootReach = (RootOf(comp) - c).magnitude;
+                return tip.y > 0f && tip.magnitude > rootReach && tip.magnitude >= MinTipReach * headRadius;
+            }
+            var order = new List<int>();
+            foreach (var kv in lengths)
+                if (kv.Value >= MinLength * headRadius && Hangs(kv.Key) && OffHead(kv.Key)) order.Add(kv.Key);
             order.Sort((a, b) =>
             {
                 int c = lengths[b].CompareTo(lengths[a]);
@@ -507,6 +537,13 @@ namespace FFXU.Runtime.Looks.Hair
                 }
             }
         }
+
+        /// <summary>
+        /// The ground the strands rest on: the actor's root height, but never above the bottom of the head sphere (a
+        /// head is never inside the ground; a lying motion or a lifted root can put the root at the hips or higher).
+        /// </summary>
+        internal static float FloorFor(float rootY, in HairColliders colliders) =>
+            colliders.HeadRadius > 1e-4f ? Mathf.Min(rootY, colliders.HeadCenter.y - colliders.HeadRadius) : rootY;
 
         private static float ChainLength(Vector3[] rest, int b)
         {

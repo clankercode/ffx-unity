@@ -791,7 +791,7 @@ namespace FFXU.Runtime
                 {
                     var request = PlanHairSurfaces(model, head, primary);
                     var built = SolveHairSurfaces(request, head, out var strands);
-                    surfaces = UploadHairSurfaces(request, built, strands);
+                    surfaces = UploadHairSurfaces(request, built, strands, head);
                     _hairSurfaces.Add(key, surfaces);
                     if (BuildFlavor.IsDev)
                         Debug.Log($"ffx hair surface prep: {_name} draped={model.DrapeCloth} smooth={smooth} ({HairPrepCost.Since(started)})");
@@ -926,7 +926,7 @@ namespace FFXU.Runtime
 
             /// <summary>Main thread: uploads the rebuilt sheets as Unity meshes.</summary>
             private (int, Mesh, int[], HashSet<int>, Looks.Hair.HairStrandSet?)[] UploadHairSurfaces(HairSurfaceRequest request,
-                LoopSubdivider.SubdividedMeshData[] built, Looks.Hair.HairStrandSet?[] strands)
+                LoopSubdivider.SubdividedMeshData[] built, Looks.Hair.HairStrandSet?[] strands, PartyHairMeshInfo head)
             {
                 var surfaces = new (int, Mesh, int[], HashSet<int>, Looks.Hair.HairStrandSet?)[built.Length];
                 for (int i = 0; i < built.Length; i++)
@@ -937,7 +937,7 @@ namespace FFXU.Runtime
                     HairPrepCost.Add(HairPrepCost.Mesh, mesh);
                     surfaces[i] = (request.Indices[i], uploaded, plan.Slots, plan.Acquired, strands[i]);
                     Debug.Log($"ffx hair surface: {_name} part {request.Indices[i]} slots [{string.Join(",", plan.Slots)}] acquired [{string.Join(",", plan.Acquired)}] verts {plan.Data.Vertices.Length}->{built[i].Vertices.Length}"
-                        + (strands[i] is { } set ? " " + set.Describe() : ""));
+                        + (strands[i] is { } set ? " " + set.Describe() + set.Geometry(head.HeadCenterBind, head.Profile.HeadColliderRadius) : ""));
                 }
                 return surfaces;
             }

@@ -87,6 +87,27 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void ALockAlongTheScalpIsNoStrandButABraidOffTheHeadIs()
+        {
+            // Head centre at the origin, radius .84; bind space -Y up. A lock pinned at the crown runs down the back of
+            // the skull and ends at the nape, closer to the centre than its root (c007's top hair); a braid pinned at
+            // the nape hangs down and back, away from the head (c107's braids).
+            var v = new List<Vector3>(); var pins = new List<bool>();
+            var scalp = new List<int>(); var braid = new List<int>();
+            Strip(v, scalp, pins, new Vector3(0, -1.3f, .3f), new Vector3(0, 1.3f, .45f), 5);
+            Strip(v, braid, pins, new Vector3(0, .3f, .75f), new Vector3(0, 2.4f, 1.6f), 6);
+            var data = Mesh(v, new List<int[]> { scalp.ToArray(), braid.ToArray() });
+
+            var set = HairStrands.Solve(data, new[] { 0, 1 }, (sub, i) => pins[i], .84f, Vector3.zero);
+
+            Assert.IsNotNull(set);
+            Assert.AreEqual(1, set!.Count, "only the braid hangs off the head");
+            var uv4 = data.Uvs[4]!;
+            foreach (int i in scalp) Assert.AreEqual(0f, uv4[i].z, "the scalp lock stays on B185's offsets");
+            foreach (int i in braid) Assert.AreEqual(1f, uv4[i].z, "the braid is strand 1");
+        }
+
+        [Test]
         public void SheetsWithoutPinsMakeNoStrands()
         {
             var v = new List<Vector3>(); var pins = new List<bool>(); var tris = new List<int>();
@@ -165,6 +186,16 @@ namespace FFXU.Tests.EditMode
             var st = Strand(new Vector3(0, 1, 0), Vector3.right);
             Run(st, Vector3.right, 3f, 60f, floorY: .2f);
             for (int k = 0; k < K; k++) Assert.GreaterOrEqual(st.Pos[k].y, .2f - 1e-4f, $"node {k} above the floor");
+        }
+
+        [Test]
+        public void AFloorAboveTheHeadDropsToTheBottomOfTheHead()
+        {
+            // Lying with the root lifted above the head (a hip-rooted lying motion): the floor must not sit above
+            // the head, or the strands would be pushed up against gravity.
+            var c = new HairColliders(new Vector3(0, 1, 0), .5f, false, Vector3.zero, Vector3.zero, Vector3.zero, 0f);
+            Assert.AreEqual(.5f, HairStrandSolver.FloorFor(1.3f, c), 1e-5f);
+            Assert.AreEqual(.2f, HairStrandSolver.FloorFor(.2f, c), 1e-5f, "a floor below the head stays");
         }
 
         [Test]

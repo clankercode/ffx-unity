@@ -244,7 +244,8 @@ namespace FFXU.Runtime.Looks.Hair
                 var data = built[k];
                 if (part.Acquired.Count == 0) continue;
                 result[k] = HairStrands.Solve(data, part.Acquired,
-                    (sub, i) => IsPinOrUnknown(part, sub, data.Colors, data.Uvs[2], i), info.Profile.HeadColliderRadius);
+                    (sub, i) => IsPinOrUnknown(part, sub, data.Colors, data.Uvs[2], i), info.Profile.HeadColliderRadius,
+                    info.HeadCenterBind);
             }
             return result;
         }
