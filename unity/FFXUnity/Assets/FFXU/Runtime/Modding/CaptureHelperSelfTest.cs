@@ -148,6 +148,7 @@ namespace FFXU.Modding
             }
             // Outside battle the first three are the front line; no capture weapon on any developer save.
             Debug.Log("ffx selftest capture-helper: field: " + Describe(mods));
+            if (FFXU.Interop.FfxGame.MissingNative is { Length: > 0 } missing) { Finish(false, missing); yield break; }
             if (!mods.State.ArenaKnown) { Finish(false, "the arena list was not read in the field: " + Describe(mods)); yield break; }
 
             if (_mode == "capture")
@@ -159,7 +160,12 @@ namespace FFXU.Modding
                     { Finish(false, $"--give-capture: '{c}' is not a character 0-17"); yield break; }
                     chrs.Add(chr);
                 }
-                if (!host.Game.SelfCheckGiveCapture(chrs.ToArray())) { Finish(false, "Capture refused: " + host.Game.LastError); yield break; }
+                if (!host.Game.SelfCheckGiveCapture(chrs.ToArray()))
+                {
+                    string why = FFXU.Interop.FfxGame.MissingNative is { Length: > 0 } m ? m : host.Game.LastError;
+                    Finish(false, "Capture refused: " + why);
+                    yield break;
+                }
             }
             if (!host.Game.RequestBattle(f, g, n)) { Finish(false, $"RequestBattle({f},{g},{n}) refused: {host.Game.LastError}"); yield break; }
             Debug.Log($"ffx selftest capture-helper: requested battle {f},{g},{n}");
