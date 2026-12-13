@@ -776,6 +776,29 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
   `docs/lanes/briefs/B270-ronso-hint.md`).
 
+## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
+
+Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports/`. (16:10 Anima crash → B265.)
+- **Summon looks** (mcyt06 1604 Shiva's ice shards glitch, 1605 her face upside down in the shards' reflection,
+  1606_2 cold air flickers at her feet, 1606 Anima's summon floor textures) → **lane B271 `summon-looks`** (Opus
+  high; brief `docs/lanes/briefs/B271-summon-looks.md`).
+- **Battle info** (mcyt06 1602 Protect/Shell/Nul* visible while aiming, 1607 Anima's overdrive gauge shown when the
+  game shows one, kami00_a 1401 weapons on the party-switch portraits, maca02 1703 Encounters mod HP bars drawn for
+  enemies out of view) → **lane B272 `battle-info`** (agy Neon; brief `docs/lanes/briefs/B272-battle-info.md`).
+- Queued, to brief when a slot frees:
+  - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
+    30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → B273 `ui-scale`.
+  - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
+    names as they do for other named characters. Fix the class: the name detection, all speakers. → B274
+    `speaker-names`.
+  - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
+    camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
+    sphere fix and make it hold for every recorded sphere. → B275 `sphere-playback`.
+  - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
+    overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
+  - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
+    not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
 Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
