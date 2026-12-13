@@ -140,14 +140,69 @@ if [[ "$command" == test ]]; then
         fi
     fi
 fi
+# How this test invocation selects targets and what the test binaries themselves must receive.
+# Cargo runs each executable it just built; after the build we run private copies instead.
+parse_test_invocation() {
+    local args=("$@")
+    test_no_run=0
+    test_doc_only=0
+    test_target_selected=0
+    test_has_filter=0
+    test_no_fail_fast=0
+    test_quiet=0
+    test_help=0
+    libtest_args=()
+    local i arg
+    for ((i = 0; i < ${#args[@]}; i++)); do
+        arg=${args[i]}
+        case "$arg" in
+            --)
+                for ((i++; i < ${#args[@]}; i++)); do libtest_args+=("${args[i]}"); done
+                break
+                ;;
+            --no-run|--unit-graph) test_no_run=1 ;;
+            --doc) test_doc_only=1; test_target_selected=1 ;;
+            --no-fail-fast) test_no_fail_fast=1 ;;
+            -h|--help) test_help=1; test_target_selected=1 ;;
+            --lib|--bins|--tests|--examples|--benches|--all-targets)
+                test_target_selected=1
+                ;;
+            --test|--bin|--example|--bench)
+                test_target_selected=1
+                (( ++i ))
+                ;;
+            --test=*|--bin=*|--example=*|--bench=*)
+                test_target_selected=1
+                ;;
+            -p|--package|--exclude|-j|--jobs|-F|--features|--color|--config|-Z|--profile|--target|--target-dir|-m|--manifest-path|--message-format|--lockfile|--lockfile-path)
+                (( ++i ))
+                ;;
+            -q|--quiet)
+                test_quiet=1
+                libtest_args+=(--quiet)
+                ;;
+            -*) ;;
+            *)
+                # Cargo skips doctests when a positional TESTNAME filter is passed before `--`
+                # (unless `--doc` is explicitly given).
+                test_has_filter=1
+                libtest_args+=("$arg")
+                ;;
+        esac
+    done
+}
+if [[ "$command" == test ]]; then
+    parse_test_invocation "${test_args[@]}"
+fi
 case "$command" in
     build|test|clippy)
         FFX_RUST_DIR="$("$repo/tools/ffx-rust-source.sh" --write-config)"
         export FFX_RUST_DIR
         take_build_lock
-        # Cargo locks the shared target only while it compiles; a test run then executes (and re-executes) the
-        # built files for minutes. A second checkout's build in that window replaced a test binary and an rlib
-        # under release 123 twice (2026-12-10). Hold the target for the whole build/clippy/test run.
+        # Cargo locks the shared target only while it compiles; a test run then executes the built
+        # files for minutes. Build and clippy hold the target throughout. Test holds it while the test
+        # executables are compiled and copied out, then releases it while the private copies run (the
+        # release 123 failures came from another checkout replacing binaries/rlibs mid-run).
         mkdir -p "$CARGO_TARGET_DIR"
         exec 8> "$CARGO_TARGET_DIR/.ffxu-target.lock"
         if ! flock -n 8; then
@@ -176,14 +231,122 @@ case "$command" in
         ;;
     test)
         skips="$(mktemp "${TMPDIR:-/tmp}/ffxu-native-skips.XXXXXX")"
+        work=
         _native_test_cleanup() {
             rm -f -- "${skips:-}"
+            if [[ -n "${work:-}" ]]; then
+                rm -rf -- "$work"
+            fi
             build_lock_exit
         }
         trap _native_test_cleanup EXIT
         export FFXU_TEST_SKIPS="$skips"
         status=0
-        "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
+        if (( test_help || test_no_run || test_doc_only )); then
+            # Compile-only and documentation-only runs keep Cargo's own path (and lock) unchanged.
+            "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" "${test_args[@]}" || status=$?
+        else
+            work="$(mktemp -d "${TMPDIR:-/tmp}/ffxu-native-test.XXXXXX")"
+            private="$work/bin"
+            mkdir -p -- "$private"
+            # Build the test executables with the shared target locked. --no-run goes before the
+            # test binary's own `--` arguments, then the same build in JSON gives their exact paths.
+            compile_args=()
+            separated=0
+            for arg in "${test_args[@]}"; do
+                if [[ "$arg" == -- ]]; then
+                    compile_args+=(--no-run)
+                    separated=1
+                fi
+                compile_args+=("$arg")
+            done
+            (( separated )) || compile_args+=(--no-run)
+            compile_status=0
+            "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" \
+                "${compile_args[@]}" > "$work/build.log" 2>&1 || compile_status=$?
+            # Cargo's --no-run prints an `Executable` line per target; a real test run prints
+            # `Running` instead (test_runner.py writes those below). Keep the former out of the log,
+            # and keep Cargo's build messages and compile errors on stderr like `cargo test`.
+            python3 -I "$repo/native/test_runner.py" filter-log "$work/build.log" "  Executable " >&2
+            if (( compile_status != 0 )); then
+                status=$compile_status
+            else
+                json_args=()
+                separated=0
+                for ((i = 0; i < ${#test_args[@]}; i++)); do
+                    arg=${test_args[i]}
+                    if (( ! separated )); then
+                        if [[ "$arg" == -- ]]; then
+                            json_args+=(--no-run --message-format=json)
+                            separated=1
+                        elif [[ "$arg" == --message-format=* ]]; then
+                            continue
+                        elif [[ "$arg" == --message-format ]]; then
+                            (( ++i ))
+                            continue
+                        fi
+                    fi
+                    json_args+=("$arg")
+                done
+                (( separated )) || json_args+=(--no-run --message-format=json)
+                json_status=0
+                "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" \
+                    "${json_args[@]}" > "$work/cargo.json" 2> "$work/cargo-json.err" || json_status=$?
+                if (( json_status != 0 )); then
+                    cat -- "$work/cargo-json.err" >&2
+                    status=$json_status
+                else
+                    prepare_status=0
+                    python3 -I "$repo/native/test_runner.py" prepare \
+                        "$work/cargo.json" "$work/build.log" "$private" > "$work/manifest.json" || prepare_status=$?
+                    if (( prepare_status != 0 )); then
+                        status=$prepare_status
+                    else
+                        doc_wanted=0
+                        doc_status=0
+                        if (( ! test_target_selected && ! test_has_filter )) && python3 -I "$repo/native/test_runner.py" has-doctests "$work/manifest.json"; then
+                            # No target selection means Cargo also runs library doctests when a
+                            # selected package has a library target. Build and run those while the
+                            # target lock is still held, and replay their output after unit tests.
+                            doc_wanted=1
+                            doc_args=()
+                            separated=0
+                            for arg in "${test_args[@]}"; do
+                                if [[ "$arg" == -- ]]; then
+                                    doc_args+=(--doc)
+                                    separated=1
+                                fi
+                                doc_args+=("$arg")
+                            done
+                            (( separated )) || doc_args+=(--doc)
+                            "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release \
+                                "${pkg_args[@]}" "${doc_args[@]}" > "$work/doc.log" 2>&1 || doc_status=$?
+                        fi
+                        # Compiling is done: another checkout may use the shared target while the copies run.
+                        flock -u 8
+                        exec 8>&-
+                        export FFXU_NATIVE_NO_FAIL_FAST="$test_no_fail_fast"
+                        export FFXU_NATIVE_QUIET="$test_quiet"
+                        export FFXU_NATIVE_FAILURES="$work/failed-targets"
+                        : > "$FFXU_NATIVE_FAILURES"
+                        "${cap[@]}" python3 -I "$repo/native/test_runner.py" run \
+                            "$work/manifest.json" -- "${libtest_args[@]}" || status=$?
+                        unset FFXU_NATIVE_NO_FAIL_FAST FFXU_NATIVE_QUIET FFXU_NATIVE_FAILURES
+                        if (( doc_wanted )) && (( status == 0 || test_no_fail_fast )); then
+                            # One Cargo test run prints `Finished` once, before the unit tests; the
+                            # doctest phase has no second one.
+                            python3 -I "$repo/native/test_runner.py" filter-log "$work/doc.log" "    Finished "
+                            if (( status == 0 )); then
+                                status=$doc_status
+                            fi
+                        fi
+                        if (( test_no_fail_fast )) && [[ -s "$work/failed-targets" ]]; then
+                            python3 -I "$repo/native/test_runner.py" summarize "$work/failed-targets"
+                        fi
+                    fi
+                fi
+            fi
+        fi
         skipped="$(grep . "$skips" 2>/dev/null | sort -u | grep -c . || true)"
         if [[ "$skipped" -gt 0 ]]; then
             grep . "$skips" | sort -u | sed 's/^/  skipped (no game): /'
