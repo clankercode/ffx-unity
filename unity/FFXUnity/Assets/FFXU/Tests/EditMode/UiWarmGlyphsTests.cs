@@ -122,6 +122,114 @@ namespace FFXU.Tests
                 Assert.That(PauseView.LanguageGlyphs(cjk), Is.Empty, $"{cjk} must not add extra Lato glyphs");
         }
 
+        [Test]
+        public void BootAndLanguageGlyphWarmUpSpreadsAcrossMultipleUpdates()
+        {
+            var ttf = Resources.Load<Font>("Lato-Regular");
+            Assert.That(ttf, Is.Not.Null, "Lato-Regular resource must exist");
+            foreach (string lang in new[] { "de", "es" })
+            {
+                var font = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(ttf);
+                var go = new GameObject("UiWarmGlyphsTests host");
+                PauseView? view = null;
+                try
+                {
+                    var ui = go.AddComponent<Ui>();
+                    var root = new UnityEngine.UIElements.VisualElement();
+                    view = new PauseView(root, ui);
+                    string expected = PauseView.WarmGlyphs + PauseView.LanguageGlyphs(lang);
+
+                    view.WarmUp(font, lang);
+                    Assert.That(view.HasPendingGlyphWarm, Is.True, $"{lang}: WarmUp must queue glyphs instead of rasterizing all in one update");
+                    Assert.That(view.WarmGlyphsSteps, Is.EqualTo(0), $"{lang}: no slice warmed synchronously inside WarmUp");
+                    Assert.That(font.characterTable.Count, Is.EqualTo(0), $"{lang}: atlas empty before first WarmTick");
+
+                    int steps = 0;
+                    while (view.HasPendingGlyphWarm && steps < 200)
+                    {
+                        int before = font.characterTable.Count;
+                        view.WarmTickForTest();
+                        int added = font.characterTable.Count - before;
+                        Assert.That(added, Is.LessThanOrEqualTo(PauseView.WarmGlyphSliceSize),
+                            $"{lang}: step {steps} added {added} glyphs, over slice size {PauseView.WarmGlyphSliceSize}");
+                        steps++;
+                    }
+                    int expectedGlyphSteps = (expected.Length + PauseView.WarmGlyphSliceSize - 1) / PauseView.WarmGlyphSliceSize;
+                    Assert.That(view.HasPendingGlyphWarm, Is.False, $"{lang}: all queued glyphs warmed");
+                    Assert.That(view.WarmGlyphsSteps, Is.EqualTo(expectedGlyphSteps), $"{lang}: glyph slices spread across expected updates");
+
+                    var present = new HashSet<uint>();
+                    for (int i = 0; i < font.characterTable.Count; i++) present.Add(font.characterTable[i].unicode);
+                    foreach (char c in expected)
+                        Assert.That(present.Contains(c), Is.True, $"{lang}: missing warmed glyph '{c}' (U+{(int)c:X4})");
+
+                    // Switching to another Western language also spreads over updates rather than warming all at once.
+                    string other = lang == "de" ? "es" : "de";
+                    string otherGlyphs = PauseView.LanguageGlyphs(other);
+                    view.WarmLanguageGlyphs(font, other);
+                    Assert.That(view.HasPendingGlyphWarm, Is.True, $"{other}: language switch queues glyphs");
+                    int switchSteps = 0;
+                    while (view.HasPendingGlyphWarm && switchSteps < 50)
+                    {
+                        int before = font.characterTable.Count;
+                        view.WarmTickForTest();
+                        int added = font.characterTable.Count - before;
+                        Assert.That(added, Is.LessThanOrEqualTo(PauseView.WarmGlyphSliceSize),
+                            $"{other}: language switch step {switchSteps} added {added} glyphs");
+                        switchSteps++;
+                    }
+                    Assert.That(switchSteps, Is.GreaterThanOrEqualTo(2), $"{other}: language switch spans multiple updates");
+                    present.Clear();
+                    for (int i = 0; i < font.characterTable.Count; i++) present.Add(font.characterTable[i].unicode);
+                    foreach (char c in otherGlyphs)
+                        Assert.That(present.Contains(c), Is.True, $"{other}: missing language-switch glyph '{c}' (U+{(int)c:X4})");
+                }
+                finally
+                {
+                    view?.Dispose();
+                    UnityEngine.Object.DestroyImmediate(go);
+                    UnityEngine.Object.DestroyImmediate(font);
+                }
+            }
+        }
+
+        /// <summary>Review of B269: a menu opened before the slices finish takes every queued glyph in one call.</summary>
+        [Test]
+        public void AMenuOpenedBeforeTheSlicesFinishWarmsTheRestAtOnce()
+        {
+            var ttf = Resources.Load<Font>("Lato-Regular");
+            Assert.That(ttf, Is.Not.Null, "Lato-Regular resource must exist");
+            var font = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(ttf);
+            var go = new GameObject("UiWarmGlyphsTests early open");
+            PauseView? view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(new UnityEngine.UIElements.VisualElement(), ui);
+                string expected = PauseView.WarmGlyphs + PauseView.LanguageGlyphs("de");
+                view.WarmUp(font, "de");
+                for (int i = 0; i < 3; i++) view.WarmTickForTest(); // step 0 and two slices
+                Assert.That(view.HasPendingGlyphWarm, Is.True, "glyphs still queued after two slices");
+                int before = font.characterTable.Count;
+                view.FlushGlyphWarm();
+                Assert.That(view.HasPendingGlyphWarm, Is.False, "the fallback empties the queue");
+                Assert.That(view.GlyphFlushes, Is.EqualTo(1), "one synchronous batch");
+                Assert.That(view.GlyphFlushAdded, Is.EqualTo(font.characterTable.Count - before));
+                var present = new HashSet<uint>();
+                for (int i = 0; i < font.characterTable.Count; i++) present.Add(font.characterTable[i].unicode);
+                foreach (char c in expected)
+                    Assert.That(present.Contains(c), Is.True, $"missing '{c}' (U+{(int)c:X4}) after the fallback");
+                view.FlushGlyphWarm();
+                Assert.That(view.GlyphFlushes, Is.EqualTo(1), "nothing queued: no second batch");
+            }
+            finally
+            {
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(font);
+            }
+        }
+
         /// <summary>
         /// Scans Lua source for non-ASCII, non-CJK glyphs in string literals (<c>"..."</c>, <c>'...'</c>,
         /// <c>[[...]]</c>), skipping Lua comments and <c>ffxu.log(...)</c> lines.
