@@ -439,7 +439,8 @@ flame. `--fire-census-shot-levels=klyt05,...` keeps `screen-map*-{classic,remast
 **Field pyreflies (lane B197).** `--selftest-field-pyreflies=DIR` (dev builds) loads each room of
 `--fp-rooms=SAVE[:MAP[:ENTRANCE]],...` (default `47:105`, genk01's cutscene), dwells `--fp-dwell=S` (6) at
 `--fp-speed=X`, then pauses and writes `DIR/census.tsv` (each pyrefly-art draw: program, kind, texture and folder,
-quads, hidden or not) and `DIR/rooms.tsv` (cards, flies, cards left to the game, draws hidden), with
+quads, hidden or not), `DIR/rooms.tsv` (cards, flies, cards left to the game, draws hidden) and `DIR/groups.tsv`
+(per-key head spread over the dwell updates for `PyreflyCardTracker.ScatteredHeads`), with
 `<label>-<map>-remastered.png` and `-classic.png` from the same paused frame. `--fp-clip=N` keeps N 60 fps frames of each
 room in the look being run (`--pyreflies=classic` for the game's) under `DIR/clip-<label>-<look>/`, and
 `--fp-clip-both` adds N more frames of the game's own cards with the same camera; `--fp-cost=S` measures the first room Classic / Remastered / Classic again

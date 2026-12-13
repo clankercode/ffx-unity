@@ -76,6 +76,7 @@ namespace FFXU.Tests
             Assert.That(ActorFadeDepth.SizeMatches(1280, 720, 1280, 720), Is.True, "exact full-res match");
             Assert.That(ActorFadeDepth.SizeMatches(640, 360, 1280, 720), Is.False, "half-res must not match full-res");
             Assert.That(ActorFadeDepth.SizeMatches(1280, 719, 1280, 720), Is.False, "height mismatch rejected");
+            Assert.That(ActorFadeDepth.SizeMatches(1279, 720, 1280, 720), Is.False, "width mismatch rejected");
         }
 
         /// <summary>Review (B249): the front-surface rule is the Remastered look's; Classic reads no depth (F7 live).</summary>

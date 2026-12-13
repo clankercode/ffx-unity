@@ -393,27 +393,30 @@ namespace FFXU.Runtime.Effects.Remaster
                 }
                 else
                 {
+                    float3 pos = it.Position;
+                    float depth = math.dot(pos - EyeAt, Forward);
+                    float px = depth * PxPerDist;
+                    bool headInFront = depth > MinDepth && Finite(pos) && px > 1e-6f;
+                    float rawQuadPx = 0f;
+                    float farWarm = 0f;
+                    if (headInFront)
+                    {
+                        float worldRadius = 0.5f * it.Scale * it.HeroBoost;
+                        float vanillaPx = worldRadius / px;
+                        rawQuadPx = vanillaPx * 4.4f * it.Size;
+                        farWarm = PyreSmokeMath.FarWarmth(rawQuadPx / PyreSmokeMath.FarWarmthFloorPx, FarFade != 0);
+                    }
                     int n = GatherPlaced(it, sb, out bool anyInFront, out float maxLight);
                     if (n >= 2 && anyInFront && maxLight > 1e-4f)
                     {
-                        Ribbon(n, it.PlacedAge, it.History, it.TrailScale, it.Hue, it.Seed, 1.6f, 4.2f, true, sb, vb);
+                        Ribbon(n, it.PlacedAge, it.History, it.TrailScale, it.Hue, it.Seed, 1.6f, 4.2f, true, sb, vb, farWarm);
                         c.x = n;
                     }
-                    if (it.Light > 0.002f)
+                    if (it.Light > 0.002f && headInFront)
                     {
-                        float3 pos = it.Position;
-                        float depth = math.dot(pos - EyeAt, Forward);
-                        float px = depth * PxPerDist;
-                        if (depth > MinDepth && Finite(pos) && px > 1e-6f)
-                        {
-                            float worldRadius = 0.5f * it.Scale * it.HeroBoost;
-                            float vanillaPx = worldRadius / px;
-                            float rawQuadPx = vanillaPx * 4.4f * it.Size;
-                            PyreSmokeMath.PlacedGlow(rawQuadPx, it.Size, FarFade != 0, out float quadPx, out float extent);
-                            float farWarm = PyreSmokeMath.FarWarmth(rawQuadPx / PyreSmokeMath.FarWarmthFloorPx, FarFade != 0);
-                            Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, KindPlaced), new float4(it.Hue, it.Seed, it.Light, extent), farWarm);
-                            c.y = 1; c.z = 1;
-                        }
+                        PyreSmokeMath.PlacedGlow(rawQuadPx, it.Size, FarFade != 0, out float quadPx, out float extent);
+                        Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, KindPlaced), new float4(it.Hue, it.Seed, it.Light, extent), farWarm);
+                        c.y = 1; c.z = 1;
                     }
                 }
                 Counts[i] = c;
@@ -600,7 +603,7 @@ namespace FFXU.Runtime.Effects.Remaster
 
             // PyreSmoke.EmitRibbon into the item's scratch vertices (from vb)
             private void Ribbon(int n, float age, float history, float widthScale, float hue, float seed, float minPxHead,
-                float minPxTail, bool attenuate, int sb, int vb)
+                float minPxTail, bool attenuate, int sb, int vb, float farWarm = 0f)
             {
                 float invHistory = 1f / history;
                 float3 lastSide = float3.zero;
@@ -672,7 +675,6 @@ namespace FFXU.Runtime.Effects.Remaster
                         ? math.length(delta - view * (math.dot(delta, view) / viewSqr))
                         : math.length(delta);
                     float ageSpan = math.abs(Ages[sb + i0] - Ages[sb + i1]);
-                    float farWarm = attenuate && floorPx > 1e-6f ? PyreSmokeMath.FarWarmth(Half[sb + i] / floorPx, FarFade != 0) : 0f;
                     var cc = new Vector2(ageSpan / MaxF(span, 1e-4f * (1f + ageSpan)), farWarm);
                     Scratch[vb + 2 * i] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
                     a.x = half;
@@ -813,11 +815,12 @@ namespace FFXU.Runtime.Effects.Remaster
         /// <summary>
         /// Lane B262: how strongly a distant placed field pyrefly warms toward the game's golden-green hue (0 for near
         /// flies where <paramref name="sizeShare"/> &gt;= 1, death bursts, and when <paramref name="farFlyFade"/> is
-        /// off). <paramref name="sizeShare"/> is the fly's un-floored screen size over its near floor
-        /// (<c>quadPx / 13</c> for light quads; <c>half / floorPx</c> for trails).
+        /// off). <paramref name="sizeShare"/> is the fly's un-floored screen glow size over
+        /// <see cref="FarWarmthFloorPx"/>, computed once per placed fly and shared by its light quad and trail ribbon
+        /// so near flies (even on tight turns) keep the exact palette.
         /// </summary>
-        internal const float FarWarmthFloorPx = 13f;
-        internal const float MaxFarWarmth = 0.78f;
+        internal const float FarWarmthFloorPx = 20f;
+        internal const float MaxFarWarmth = 0.85f;
 
         internal static float FarWarmth(float sizeShare, bool farFlyFade)
         {
