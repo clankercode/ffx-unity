@@ -1265,7 +1265,7 @@ the pane's columns with the game's text and with + and − marks worked out from
 their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
 panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
 has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
-`--gear-ui-scale=P` (80 to 130) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-ui-scale=P` (30 to 400, the Settings percentage) sets the Interface scale for the run, to check the placement at a large one.
 `--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
 work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
 a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
@@ -1568,7 +1568,7 @@ band and without the gap. Nothing in the message view listens to F7 any more.
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
-  Lane B200: `--blitz-ui-scale=P` (80..130) sets the Interface scale for the run's pictures (not saved).
+  Lane B200: `--blitz-ui-scale=P` (30..400) sets the Interface scale for the run's pictures (not saved).
   Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
@@ -1764,7 +1764,7 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 
 - **Settings › Interface › Autosave indicator**: `Chocobo` (default, original procedural 10-frame chibi running chocobo sprite sheet), `Text` (`"Autosaving…"`), or `Off`. Command-line override for one run: `--autosave-indicator=chocobo|text|off` (pins the row; an unknown value is ignored). The sheet's pixels are drawn on a worker thread from start-up (~80 ms off the main thread) and the texture (mipmapped, trilinear) is made the first time the chocobo shows.
 - **`--selftest-autosave-chocobo[=verify|clip|cost]`** (`Runtime/SelfTests/AutosaveChocoboSelfTest.cs`):
-  - `verify` (default): checks size (48–64 px at 1080p, scaled with UI scale), animation progress, Chocobo / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
+  - `verify` (default): checks size (48–64 px at 1080p at panel scale 1, the size before B273; divided by the Interface scale's panel scale), animation progress, Chocobo / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
   - `clip`: records a 60 fps clip (`FrameClip`, `frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`) of a full 3.0 s autosave lifecycle (fade-in, running cycle, fade-out).
   - `cost`: measures uncapped A-B-A `hidden_before` / `shown_chocobo` / `hidden_after` main-thread work (minus present/FPS waits), render-thread time, and GPU frame time (mean + p95) for `--autosave-cost-s=S` seconds per phase.
 - Tests: `tools/unity.sh test EditMode "Autosave|OpeningView|UiSelfTest|GameSettings"`.
