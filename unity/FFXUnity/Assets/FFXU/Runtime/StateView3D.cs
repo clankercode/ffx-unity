@@ -3489,7 +3489,7 @@ namespace FFXU.Runtime
 
         /// <summary>
         /// Lane B272: indexes every <c>SkeletonNode_N</c> transform under a staged reserve holder (including unskinned
-        /// leaf attach sockets skipped by <see cref="BoneDriver"/> and Wakka's pruned <c>56 -&gt; 57</c> weapon chain
+        /// leaf attach sockets skipped by <see cref="BoneDriver"/> and the c005 model's pruned <c>56 -&gt; 57</c> weapon chain
         /// under right palm <c>SkeletonNode_50</c>) so reserve portraits attach equipped weapons/armour cleanly.
         /// </summary>
         private ReserveHolderCache EnsureReserveHolderCache(ushort slot, ActorNode holder)

@@ -32,17 +32,18 @@ namespace FFXU.Modding
         private int _buffActor = -1;
         private bool _castTried;
         private int _buffStage, _encStage;
-        // Belgemine duel approach state (--battle-info-belgemine --devsave=47)
-        private bool _belgemine;
+        // the aeon duel's approach (--battle-info-duel --devsave=47)
+        private bool _duel;
         private double _belgReadyAt, _nextJump, _nextTalk;
 
         // Cost benchmark recorders (Main Thread minus waits/sleeps, plus GC.Alloc)
         private double _costDuration;
         private double _costStart;
         private bool _costActive;
-        private ProfilerRecorder _mainRec, _presentRec, _targetFpsRec, _gcRec;
-        private readonly List<double> _mainMs = new(1024);
-        private long _gcTotal, _allocStart;
+        private ProfilerRecorder _mainRec, _presentRec, _targetFpsRec, _gcRec, _gpuRec;
+        private readonly List<double> _mainMs = new(1 << 15), _gpuMs = new(1 << 15);
+        private long _gcTotal, _allocStart, _modBytes;
+        private int _modFrames;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -54,7 +55,7 @@ namespace FFXU.Modding
         private void Awake()
         {
             _mode = (GameSettings.Arg("selftest-battle-info") ?? "all-dev").ToLowerInvariant();
-            _belgemine = GameSettings.Flag("battle-info-belgemine");
+            _duel = GameSettings.Flag("battle-info-duel");
             string dir = GameSettings.Arg("battle-info-shots") ?? "battle-info-shots";
             _shotDir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
             Directory.CreateDirectory(_shotDir);
@@ -94,6 +95,7 @@ namespace FFXU.Modding
             if (_presentRec.Valid) _presentRec.Dispose();
             if (_targetFpsRec.Valid) _targetFpsRec.Dispose();
             if (_gcRec.Valid) _gcRec.Dispose();
+            if (_gpuRec.Valid) _gpuRec.Dispose();
         }
 
         private void LateUpdate()
@@ -141,7 +143,7 @@ namespace FFXU.Modding
                 if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); return false; }
                 return true;
             }
-            if (_belgemine)
+            if (_duel)
             {
                 if (s.World.Map != 0x4b)
                 {
@@ -287,13 +289,13 @@ namespace FFXU.Modding
                     if (m.BattleWindow != 0 && m.BattleDepth == 0) { _tookClassic = false; Go(5, now); }
                     break;
 
-                case 5: // cast a party buff (Nul*/Protect/Shell) via Yuna's Wht Magic, else Defend (BitDefend)
+                case 5: // cast a party buff (Nul*/Protect/Shell) from character 1's white magic, else Defend (BitDefend)
                     if (m.BattleWindow == 0 || v.ActingActor != BattleView.NoActor) return;
                     if (_buffStage == 0)
                     {
                         if (m.BattleCharacter == 1 && m.BattleDepth == 0)
                         {
-                            // Walk Down to Wht Magic (row 4 on Yuna: Attack, Summon, Skill, Special, Wht Magic)
+                            // walk down to white magic (row 4 for character 1)
                             if (m.BattleCursor != 4) { Tap(host, s, Down, now, 0.28); return; }
                             if (Tap(host, s, Confirm, now, 0.35)) _buffStage = 1;
                             return;
@@ -368,7 +370,7 @@ namespace FFXU.Modding
                     }
                     break;
 
-                case 6: // have Tidus/Auron Defend so Tidus has both NulBlaze + Defend, then wait for Yuna's next turn
+                case 6: // the others Defend (a second status beside the buff), then wait for character 1's next turn
                     if (m.BattleWindow != 0 && m.BattleDepth == 0 && v.ActingActor == BattleView.NoActor)
                     {
                         if (m.BattleCharacter != 1)
@@ -393,13 +395,13 @@ namespace FFXU.Modding
                         if (buffed >= 0)
                         {
                             _buffActor = buffed;
-                            Debug.Log($"ffx battle-info: Yuna turn, opening Cure on buffedActor={_buffActor} mask=0x{v.Find(_buffActor)!.StatusMask:x}");
+                            Debug.Log($"ffx battle-info: character 1's turn, opening a heal on buffedActor={_buffActor} mask=0x{v.Find(_buffActor)!.StatusMask:x}");
                             Go(7, now);
                         }
                     }
                     break;
 
-                case 7: // open Yuna's Wht Magic (row 4) -> Cure (row 0) so target list opens straight on party!
+                case 7: // character 1's white magic (row 4), first spell (row 0): the target list opens on the party
                     if (!m.BattleTarget.Open)
                     {
                         if (m.BattleWindow != 0 && m.BattleDepth == 0)
@@ -472,7 +474,7 @@ namespace FFXU.Modding
             }
         }
 
-        // ---- Mode 2: enemy-od (Anima at mcyt06 or Belgemine's aeon) ------------------------------------------------
+        // ---- Mode 2: enemy-od (a boss's summoned aeon, or the aeon duel's) ------------------------------------------
 
         private void TickEnemyOd(GameHost host, Ui ui, Snapshot s, double now)
         {
@@ -494,7 +496,7 @@ namespace FFXU.Modding
 
             switch (_phase)
             {
-                case 0: // fight / advance at x4 until an enemy with LimitBar appears (e.g. Seymour summons Anima in --battle=41,0,0)
+                case 0: // fight at x4 until an enemy with LimitBar appears (--battle=41,0,0: the boss summons one)
                     if (odEnemy != null)
                     {
                         if (_spedUp) { _spedUp = false; host.Game!.SetSpeed(1.0); }
@@ -506,20 +508,14 @@ namespace FFXU.Modding
                     if (v.ActingActor != BattleView.NoActor) return;
                     if (m.BattleTarget.Open)
                     {
-                        var text = data.Text ?? ui.GameText;
-                        bool hasSeymour = false;
-                        int seymourIdx = -1;
-                        if (text != null)
+                        // aim at the boss: the living enemy with the most HP (no names; it summons the gauge's owner)
+                        int bossIdx = -1, bossHp = -1;
+                        foreach (var sb in s.Battlers)
                         {
-                            for (int i = 0; i < v.BattlerCount; i++)
-                            {
-                                var bi = v.Battlers[i];
-                                if (!bi.Monster || bi.Dead) continue;
-                                if (data.Name(s, text, bi.Index).IndexOf("Seymour", StringComparison.OrdinalIgnoreCase) >= 0)
-                                { hasSeymour = true; seymourIdx = bi.Index; break; }
-                            }
+                            if (sb.Index < BattlerInfo.FirstMonster || sb.Hp <= 0 || sb.MaxHp <= bossHp) continue;
+                            bossHp = sb.MaxHp; bossIdx = sb.Index;
                         }
-                        if (hasSeymour && m.BattleTarget.Character != seymourIdx)
+                        if (bossIdx >= 0 && m.BattleTarget.Character != bossIdx)
                             Tap(host, s, Down, now, 0.25);
                         else
                             Tap(host, s, Confirm, now, 0.3);
@@ -530,11 +526,11 @@ namespace FFXU.Modding
                     }
                     break;
 
-                case 1: // in Belgemine's duel, Yuna must Summon (row 1) first, then hit Ixion once so its OD gauge fills > 0
+                case 1: // in the aeon duel, character 1 summons (row 1) first, then hits the rival aeon once so its gauge fills
                     if (odEnemy == null) return;
-                    if (_belgemine && odEnemy.Limit == 0 && now - _phaseAt < 45.0)
+                    if (_duel && odEnemy.Limit == 0 && now - _phaseAt < 45.0)
                     {
-                        // Summon Valefor on Yuna (char 1, row 1), then Attack Ixion once with Valefor so Ixion's OD gauge fills!
+                        // summon (character 1, row 1), then attack the rival aeon once so its gauge fills
                         if (v.ActingActor == BattleView.NoActor)
                         {
                             if (m.BattleTarget.Open) { Tap(host, s, Confirm, now, 0.3); return; }
@@ -654,7 +650,7 @@ namespace FFXU.Modding
                         Go(2, now);
                         return;
                     }
-                    // Drive Yuna to cast Cure (row 4 -> row 0 -> Confirm) to trigger a party-focused battle camera cut
+                    // character 1 casts a heal (row 4, row 0, Confirm): the battle camera turns to the party
                     if (v.ActingActor == BattleView.NoActor)
                     {
                         if (m.BattleTarget.Open) { Tap(host, s, Confirm, now, 0.35); return; }
@@ -691,10 +687,14 @@ namespace FFXU.Modding
                     _presentRec = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 1);
                     _targetFpsRec = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS", 1);
                     _gcRec = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame", 1);
+                    _gpuRec = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time", 1);
                     _costActive = true;
                     _costStart = now;
                     _mainMs.Clear();
+                    _gpuMs.Clear();
                     _gcTotal = 0;
+                    _modBytes = 0;
+                    _modFrames = 0;
                     _allocStart = AllocCounter.TotalBytes();
                     Debug.Log("ffx battle-info cost: measuring...");
                 }
@@ -710,22 +710,36 @@ namespace FFXU.Modding
                 _mainMs.Add(workNs * 1e-6);
             }
             if (_gcRec.Valid && _gcRec.LastValue >= 0) _gcTotal += _gcRec.LastValue;
+            // review B272: the GPU's frame and the mods' own bytes (ModRuntime measures them around its Tick)
+            if (_gpuRec.Valid && _gpuRec.Count > 0 && _gpuRec.LastValue > 0) _gpuMs.Add(_gpuRec.LastValue * 1e-6);
+            if (ModRuntime.Instance is { LastFrameBytes: >= 0 } mods) { _modBytes += mods.LastFrameBytes; _modFrames++; }
 
             double want = _costDuration > 0 ? _costDuration : 10.0;
             if (now - _costStart >= want && _mainMs.Count >= 30)
             {
-                double sum = 0;
-                for (int i = 0; i < _mainMs.Count; i++) sum += _mainMs[i];
-                double meanMs = sum / _mainMs.Count;
-                _mainMs.Sort();
-                double p95Ms = _mainMs[(int)Math.Min(_mainMs.Count - 1, _mainMs.Count * 0.95)];
+                Dist(_mainMs, out double meanMs, out double p95Ms, out double p99Ms);
+                Dist(_gpuMs, out double gpuMean, out double gpuP95, out double gpuP99);
                 long allocDelta = AllocCounter.Since(_allocStart);
                 double meanGc = allocDelta >= 0 ? (double)allocDelta / _mainMs.Count : (double)_gcTotal / _mainMs.Count;
+                double modGc = _modFrames > 0 ? (double)_modBytes / _modFrames : -1;
                 DisposeRecorders();
                 Finish(true, string.Format(CultureInfo.InvariantCulture,
-                    "cost frames={0} mean_main_ms={1:F3} p95_main_ms={2:F3} mean_gc_b={3:F1}",
-                    _mainMs.Count, meanMs, p95Ms, meanGc));
+                    "cost frames={0} mean_main_ms={1:F3} p95_main_ms={2:F3} p99_main_ms={3:F3} gpu_frames={4} " +
+                    "mean_gpu_ms={5:F3} p95_gpu_ms={6:F3} p99_gpu_ms={7:F3} mean_gc_b={8:F1} mods_gc_b={9:F1}",
+                    _mainMs.Count, meanMs, p95Ms, p99Ms, _gpuMs.Count, gpuMean, gpuP95, gpuP99, meanGc, modGc));
             }
+        }
+
+        private static void Dist(List<double> xs, out double mean, out double p95, out double p99)
+        {
+            mean = p95 = p99 = -1;
+            if (xs.Count == 0) return;
+            double sum = 0;
+            for (int i = 0; i < xs.Count; i++) sum += xs[i];
+            mean = sum / xs.Count;
+            xs.Sort();
+            p95 = xs[(int)Math.Min(xs.Count - 1, xs.Count * 0.95)];
+            p99 = xs[(int)Math.Min(xs.Count - 1, xs.Count * 0.99)];
         }
 
         private void Finish(bool ok, string msg)
