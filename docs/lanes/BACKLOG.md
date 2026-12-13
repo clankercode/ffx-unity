@@ -759,6 +759,14 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
   `docs/lanes/briefs/B265-anima-crash.md`).
 - **Stop screen unreadable at 16:9** (headline is the whole chain, buttons under the hints and off the panel).
   → **lane B266 `stop-screen`** (Opus medium; brief `docs/lanes/briefs/B266-stop-screen.md`).
+  **B266 landed 856c6e67e** (head 48705f8f4; Opus-medium review: land with follow-ups, 2 fixes: the load-failure
+  screen focuses "Choose game folder" after showing its footer; the boot-error self-test checks the laid-out
+  screen). Stop screen 24/24 at 4 sizes × UI 1/1.3/1.5 × both looks. Follow-ups:
+  - (a) truncate or wrap translated button labels;
+  - (b) the self-tests leave the window at the last size they tried;
+  - (c) no EditMode test runs the real layout;
+  - (d) `ShortReason`'s Substring can split a surrogate pair;
+  - (e) show the footer inside `Button(footer:true)`, so no setup screen can focus a hidden footer button.
 - **Macalania cloister skip** (owner, 16:5x): offered on the way in, when the cloister is in its solved state
   before Seymour; a choice then leaves the skip not working on the way out. Owner save 290 (after Seymour) for the
   way out: `.scratch/owner-2026-12-13d/`. → **lane B268 `macalania-cloister`** (Opus high; brief
