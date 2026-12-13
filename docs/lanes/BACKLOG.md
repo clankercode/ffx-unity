@@ -797,6 +797,10 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
     medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
+    **Landed dd79bbcb6** (Opus medium review: land with follow-ups; fix 179e6d25e makes the cap a window fit,
+    `InterfaceScale.FitPanel`: 162% on landscape windows, 121% portrait; owner check 247). Follow-ups: (a) owner
+    decision: should big windows reach more of 162-400% (a pixel-based UI scale mode)? (b) live size while
+    dragging; (c) Esc-box threshold in portrait.
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
     names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
     `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
@@ -804,6 +808,9 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
     sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,
     2026-12-13 18:2x; brief `docs/lanes/briefs/B275-sphere-playback.md`; no earlier Jecht fix found in git).
+    **Landed 0ea467332** (own Opus medium review: land with follow-ups, no must-fix). The flicker's cause was
+    already fixed by B261 effect-hold (in 153); this lane pins it with a test of sphere sheets' unused UVs, adds
+    `--pose-warp-scene` and fixes the probe and warp self-tests. Owner check 248.
   - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
