@@ -1120,8 +1120,10 @@ namespace FFXU.Runtime.Effects.Remaster
                     if (!(px > 1e-6f)) continue;
                     float worldRadius = 0.5f * s.Scale * s.HeroBoost;
                     float vanillaPx = worldRadius / px;
-                    PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * s.Size, s.Size, PyreSmoke.FarFlyFade, out float quadPx, out float extent);
-                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmoke.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent));
+                    float rawQuadPx = vanillaPx * 4.4f * s.Size;
+                    PyreSmokeMath.PlacedGlow(rawQuadPx, s.Size, PyreSmoke.FarFlyFade, out float quadPx, out float extent);
+                    float farWarm = PyreSmokeMath.FarWarmth(rawQuadPx / PyreSmokeMath.FarWarmthFloorPx, PyreSmoke.FarFlyFade);
+                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmoke.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent), farWarm);
                     lights++;
                 }
                 PlacedCulledNow = culled;
@@ -1132,16 +1134,17 @@ namespace FFXU.Runtime.Effects.Remaster
             PlacedCulled = _placed != null && _placedActiveCount > 0 ? PlacedCulledNow : 0;
         }
 
-        private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b)
+        private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b, float farWarm = 0f)
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
             // a large light quad's height stops at 36 px of 540 (PyreSmokeMath.LightQuadYScale); corner y scaled with it
             float ys = PyreSmokeMath.LightQuadYScale(a.w, b.w);
             int v = _vertexCount;
+            var cc = new Vector2(0f, farWarm);
             for (int k = 0; k < 4; k++)
             {
                 float x = k == 0 || k == 3 ? -1 : 1, y = (k < 2 ? -1 : 1) * ys;
-                _vertices[v + k] = new Vertex { Position = at + half * (x * right + y * up), A = new Vector4(x, y, a.z, a.w), B = b };
+                _vertices[v + k] = new Vertex { Position = at + half * (x * right + y * up), A = new Vector4(x, y, a.z, a.w), B = b, C = cc };
             }
             if (a.w > 1.5f)
             {
@@ -1458,7 +1461,8 @@ namespace FFXU.Runtime.Effects.Remaster
                     ? (delta - view * (Vector3.Dot(delta, view) / viewSqr)).magnitude
                     : delta.magnitude;
                 float ageSpan = Mathf.Abs(_ages[i0] - _ages[i1]);
-                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), 0f);
+                float farWarm = attenuate && floorPx > 1e-6f ? PyreSmokeMath.FarWarmth(_half[i] / floorPx, PyreSmoke.FarFlyFade) : 0f;
+                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), farWarm);
                 _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
                 a.x = half;
                 _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
