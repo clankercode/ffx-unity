@@ -1878,6 +1878,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (Guadosalam) and the Macalania sphere at ×2 in Remastered and in Classic: the water sheet stays whole with no
      dark flickering blocks. Lightning flashes are the game's own.
      Result:
+249. **Macalania cloister skip on the way out** (B268 macalania-cloister, 855628a6b). Your save 290 (after
+     Seymour), or any save inside the Cloister of Trials at story 1542-1549: the skip offer shows; take the prize
+     ("Prize taken: Luck Sphere · Trial skipped", one Luck Sphere added). You arrive in the Great Hall, not the
+     antechamber; walk down to the trigger and the escape scene plays as normal. On a save from the way in (before
+     the trial) no offer shows.
+     Result:
 
 ## Done
 

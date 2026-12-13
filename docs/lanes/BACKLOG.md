@@ -778,7 +778,14 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
 - **Macalania cloister skip** (owner, 16:5x): offered on the way in, when the cloister is in its solved state
   before Seymour; a choice then leaves the skip not working on the way out. Owner save 290 (after Seymour) for the
   way out: `.scratch/owner-2026-12-13d/`. → **lane B268 `macalania-cloister`** (Opus high; brief
-  `docs/lanes/briefs/B268-macalania-cloister.md`).
+  `docs/lanes/briefs/B268-macalania-cloister.md`). **LANDED 855628a6b** (31b26f8e3; Opus medium review REVIEW2:
+  land with follow-ups, fix cb41b5dfd `--cloister-linger=S`; the offer only in each trial's unsolved window
+  (Macalania 1542-1549, others 0), the way out goes forward to the Great Hall (106, entrance 1, story 1550 as the
+  game writes); native 22/22, mutation caught, Cloister 10/10, live x-boss PASS, sweep 3/3). Owner check 249.
+  Follow-ups:
+  - (a) `AChoiceOnTheWayInDoesNotHideTheOfferOnTheWayOut` also passes on the old code;
+  - (b) Macalania below 1542 says "not yet open" where the others say "not done";
+  - (c) no native test runs the exit step (live runs only).
 - **Owner idea 2026-12-13 17:2x:** in battle, an icon over each enemy that can still teach Kimahri a Ronso Rage
   (Lancet), as a Lua mod. Needs Lua API 10 (each enemy's Rage, Kimahri's learnt Rages, a learnt event) and a
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
