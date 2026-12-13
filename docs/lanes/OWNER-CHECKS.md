@@ -1849,6 +1849,18 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      to 66-72°, side-on); middle members look as before. Does the turn read well? At 4:3 his arm and sword overlap
      Wakka's card: acceptable, or shrink him instead?
      Result:
+243. **Menus open without a first-open hitch; rename page** (B263 ui-leftovers, 994a0fc20). Any save, a non-English
+     language (German or Spanish): open Items and Abilities for the first time; no pause, text drawn at once.
+     Esc › Rename characters at 16:9 and 4:3: each subtitle sits on its name's line.
+     Result:
+244. **Farplane ghosts and far pyreflies** (B262 farplane-polish, c98c9eabb). Reach the Farplane (ikai06), Remastered:
+     look at a faded ghost close up and far away; its edges have no dark specks. Far pyreflies look as warm as in
+     Classic.
+     Result:
+245. **The "game stopped" screen fits at 16:9** (B266 stop-screen, 856c6e67e). If the game stops again (e.g. the
+     Anima crash before B265 lands), at a normal 16:9 window: a short headline, the report scrolls, every button is
+     visible and reachable by keys, pad and mouse; Copy report copies the full text.
+     Result:
 
 ## Done
 

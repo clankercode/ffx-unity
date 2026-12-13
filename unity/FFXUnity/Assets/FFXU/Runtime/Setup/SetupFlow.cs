@@ -665,14 +665,58 @@ namespace FFXU.Runtime.Setup
             _loading = false;
             Ui.Show(_card, true);
             _card.style.opacity = 1;
-            Screen("Welcome back.", allowRetry ? error : "The game did not start. " + error + " Choose a folder and restart FFX Unity to try again.");
-            Button("Choose game folder", () => {
+            // lane B266 review: the boot-error self-test can stand a long native caller chain in for the real error
+            if (_bootErrorTest && GameSettings.Flag("firstrun-boot-error-chain")) error = GameStoppedSelfTest.LongChainReason();
+            // lane B266: the copy line is short (a native error can carry a whole caller chain); the full error scrolls in
+            // the body, and the buttons sit in the footer, which never shrinks, so they stay whole at any window shape
+            string full = (error ?? "").Trim();
+            // only a native error with a caller chain is cut; plain setup errors stay whole in the copy line
+            string shortError = full.Contains(" called from ") || full.Contains(" <- ") ? GameStoppedRules.ShortReason(full) : full;
+            Screen("Welcome back.", allowRetry ? shortError : "The game did not start. " + shortError + " Choose a folder and restart FFX Unity to try again.");
+            if (shortError != full) Label(_body, "setup-detail", full);
+            var choose = Button("Choose game folder", () => {
                 if (!allowRetry) _changing = true; // The pinned core installs process-global state once.
                 Picker(allowRetry ? "Choose a Steam copy of the game." : "Choose a copy to use the next time FFX Unity starts.", _candidate?.Path);
-            }, true);
-            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); });
+            }, true, footer: true);
+            // lane B266 review: keyboard and pad reach the action at once (as on the other setup screens). The footer was
+            // hidden while loading (LateUpdate shows it only later) and a hidden element takes no focus: show it now and
+            // try for a few ticks, until the button has laid out; never after it took the focus once.
+            Ui.Show(_footer, true);
+            int tries = 0;
+            choose.schedule.Execute(() => { tries++; choose.Focus(); }).Every(50)
+                .Until(() => tries >= 10 || choose.panel == null || choose.panel.focusController?.focusedElement == choose);
+            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); }, footer: true);
             Debug.Log("FFXU setup: returned to welcome: " + error);
-            if (_bootErrorTest) FinishTest(!allowRetry && _body.Q<Button>() is { text: "Choose game folder" });
+            if (_bootErrorTest) StartCoroutine(BootErrorCheck(!allowRetry, choose));
+        }
+
+        /// <summary>
+        /// The boot-error self-test's verdict (lane B266 review), after the screen has laid out: the footer button is the
+        /// one asked for, focused, and wholly inside the card, which is inside the window; with
+        /// <c>--firstrun-boot-error-chain</c> the copy line is short and the full chain is in the body. A picture goes to
+        /// <c>--firstrun-shot-dir</c> when given.
+        /// </summary>
+        private System.Collections.IEnumerator BootErrorCheck(bool noRetry, Button choose)
+        {
+            yield return Settle();
+            var problems = new List<string>();
+            if (!noRetry) problems.Add("the failure offered a retry");
+            if (_footer.Q<Button>() != choose || choose.text != "Choose game folder") problems.Add("no Choose game folder button");
+            if (choose.panel?.focusController?.focusedElement != choose) problems.Add("Choose game folder is not focused");
+            Rect root = _root.worldBound, card = _card.worldBound, button = choose.worldBound;
+            bool Inside(Rect outer, Rect inner) => inner.width > 0 && inner.height > 0 && inner.xMin >= outer.xMin - 0.5f
+                && inner.yMin >= outer.yMin - 0.5f && inner.xMax <= outer.xMax + 0.5f && inner.yMax <= outer.yMax + 0.5f;
+            if (!Inside(root, card)) problems.Add($"card {card} runs off the window {root}");
+            if (!Inside(card, button)) problems.Add($"button {button} is not wholly inside the card {card}");
+            if (GameSettings.Flag("firstrun-boot-error-chain"))
+            {
+                if (_copy.text.Contains(" <- ")) problems.Add("the copy line holds the caller chain");
+                if (_body.Q<Label>(className: "setup-detail") is not { } detail || !detail.text.Contains(" <- "))
+                    problems.Add("the body does not hold the full error");
+            }
+            Shot("boot-error");
+            Debug.Log("FFXU setup: boot-error check: " + (problems.Count == 0 ? "ok" : string.Join("; ", problems)));
+            FinishTest(problems.Count == 0);
         }
 
         private void LateUpdate()
