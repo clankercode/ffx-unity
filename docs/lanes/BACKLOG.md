@@ -2321,7 +2321,14 @@ and room). Grouped by cause; started lanes first.
   survey of which screens they open and which FFXU doesn't draw yet; queued after B289, which surveys Flash screens.
 - **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
   7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
-  drop the unused `RagdollGuard.Append`.
+  drop the unused `RagdollGuard.Append`. Owner check 261.
+- **B284 reserve-weapons:** landed be462c586 (Opus-high review: land with follow-ups, fix fa8740a91 win-battle leak
+  check, 10 made = 10 destroyed; native 574/0/2, EditMode 112/112, sweep 3/3). Owner check 262. Follow-ups: the
+  brief's "BattleMenu" filter matches no test class; `PointsCache` is static (main thread only); `PlaceReserveGear`
+  runs every frame (0.033 ms); up to 24 unused models kept hidden per battle.
+- **B287 load-followups:** landed a065dc3c8 (agy Neon lane, self-checked, no independent review): LoadingScreen
+  clears on GameStopped (fde2dea29); ResultsLoadFlashTest waits for the foliage reveal's done signal, capped at
+  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Follow-up: an independent review when a slot is free.
 
 ## Owner bug reports 2026-12-13 17:28 - 2026-12-14 00:45 (30, builds 151-159)
 
