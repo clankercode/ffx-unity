@@ -1,16 +1,17 @@
-// FFXU (lane B95, load-hold): holds the game update boundary and audio while an incoming room loads.
+// FFXU (lane B95, load-hold; lane B279, load-audio): holds the game update boundary while an incoming room loads; sound keeps playing.
 #nullable enable
 using System;
 
 namespace FFXU.Runtime
 {
     /// <summary>
-    /// Decides when to hold the game's frame boundary (<see cref="GameHost.HoldPause"/>) and sound
-    /// (<see cref="AudioPause"/>) while FFXU imports, reads, or instantiates the incoming room's map or placed
-    /// characters, so cutscenes and voice never play unseen beneath the loading screen or room cover.
+    /// Decides when to hold the game's frame boundary (<see cref="GameHost.HoldPause"/>) while FFXU imports, reads,
+    /// or instantiates the incoming room's map or placed characters, so cutscenes and voice never start unseen beneath
+    /// the loading screen or room cover. Sound is never paused here (lane B279): music and ambience play on as in the
+    /// base game while parked updates prevent new scenes or voice lines from starting early.
     ///
     /// Pure and allocation-free per frame for EditMode tests; <see cref="StateView3D"/> applies each
-    /// <see cref="Decision"/> to <see cref="GameHost"/> and <see cref="AudioPause"/>.
+    /// <see cref="Decision"/> to <see cref="GameHost"/>.
     /// </summary>
     internal sealed class RoomLoadHold
     {

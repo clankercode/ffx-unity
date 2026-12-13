@@ -26,7 +26,7 @@
 - **`\` `\` (a double tap) opens the operations menu** in every build, and two more taps (or Esc, pad B, or a click on the X at its top right) close it. Its rows: the camera mode and the third-person distance, the game speed, Pause and Step one update (the native frame-boundary seams), Save now and Load (the Esc menu's Saves page), and toggles for the FPS HUD and the compact state view. ↑↓ (or W/S, the d-pad) pick a row, ←→ (A/D) change it, Enter (Space, pad A) applies it. While it is open the game gets none of the player's keys, mouse or pad; it does not hold the game (its Pause row does). One tap of `\` still reaches the game: only the press that completes a double tap is kept from it. While another screen holds the input (name entry, the Esc menu, the save screens, the room map, F12's panel) a `\` is that screen's: no tap counts and the menu doesn't open (a `\` typed into a name still types). Save now and Load refuse while the menu's Pause or the free camera holds the game: both wait for a native frame boundary. The game's default key table binds nothing to `\` (DIK 0x2b), so a single tap does nothing in the game unless the player bound `\` in Settings › Controls. A feature adds a row with one call, as for the Developer page: `OperationRows.Toggle("Section", "Name", get, set)` (also `Number`, `Choice`, `Button`, `Add`; `OperationRows.Say` puts a line under the rows). No map-jump row: room warping lives on the Room Graph (`~` › Room graph, dev builds only). The debug launcher (`~`, dev builds) opens it too.
 - **`~` opens the debug launcher** (lane B44; dev builds only, as F12): a start menu of the debug features, at the lower left in the operations menu's style, a name and one line each: Developer panel (F12), Operations menu (`\` `\`), Room map (M), FPS HUD (`-`), Frame times (F9) and the Test helper. ↑↓ (W/S, the d-pad) pick one, Enter (Space, pad A, a click) opens it; `~`, Esc, Backspace, pad B, the mouse's back button or the X at its top right close it. Choosing an entry closes the launcher and opens the feature on the next frame (the press that chose it never reaches it); a toggle (the FPS HUD, the frame times) flips in place and shows On/Off; an entry that can't open now (the room map outside the field) says why under the list. While it is open the game gets none of the player's keys, mouse or pad, and the keys still held when it closes stay away from the game until they are let go. It doesn't open over a screen that holds the input (name entry, the Esc menu, the save screens, the room map, F12's panel, the operations menu). `~` is the `` ` `` key, DIK 0x29: the game's default key table binds nothing to it, and it is a fixed row of `FfxuKeys` (greyed on Settings › Controls), kept from the game and reserved (no rebind of either column can take it). A feature adds its entry with one call, from where it is built: `LauncherEntries.Add("id", "Name", "One line.", open, canOpen)` (`canOpen` returns why not, or null), or `LauncherEntries.Toggle("id", "Name", "One line.", get, set)`.
 - **The test helper** (lane B44; from the launcher): a window of test shortcuts, with tabs along the top (←→ or Tab change the tab, ↑↓ pick a row, Enter runs it; Esc, `~` or the X close it). A tab is added with one call: `TestHelperTabs.Add(new MyTab())` (a `TestHelperTab`: a title, its rows, a line of help). A row may start a job (`TestHelper.Run`, one at a time): while it runs the helper lets go of the input (the game and its views run as for the player), the window shows what it is doing, Escape stops it, and a step that doesn't complete in its time is a red line in the window and an error in the player log (`ffx test helper: ...`). A job also fails as soon as the game stops updating for 5 s, or a walk makes no progress for 5 s.
-  - **Cloisters** (the first tab): the six Cloisters of Trials, each with its state in the game's save (the trial done by the story value, as the native skip decides; the Destruction Sphere by its Anima bit in `g_SaveData + 0xc5c`), and for the chosen one: **Warp to it**, **Warp + skip (no Destruction Sphere)**, **Warp + skip (with Destruction Sphere)** and **Keep this cloister**. The heading says how a warp would get there now.
+  - **Cloisters** (the first tab): the six Cloisters of Trials, each with its state in the game's save (the trial open, done or not yet open by the story value, as the native skip decides: open from the trial's `unsolved_from` up to its done value, so Macalania's solved pass on the way in to Seymour at 1530 is "not yet open" (lane B268); the Destruction Sphere by its Anima bit in `g_SaveData + 0xc5c`), and for the chosen one: **Warp to it**, **Warp + skip (no Destruction Sphere)**, **Warp + skip (with Destruction Sphere)** and **Keep this cloister**. The heading says how a warp would get there now.
   - **How a warp works.** First choice, a save pack: one given to the run (`--cloister-warp-pack=name:PATH[,name:PATH]`, read only) or one kept in FFXU's data folder (`debug/cloister-warps/<name>.pack`), loaded through the native save load (as the Saves page loads; the game takes it from free control in the field). It lands exactly where the pack was made, in a state the game itself saved. Otherwise the nearest developer save and a walk over the room's walk mesh (lane B38's routes and walker, confirming dialogs on the way): Kilika from save 18, Djose 46, Macalania 58, Bevelle 71, Zanarkand 98. On arrival the warp keeps a pack of the room, so the next warp there is a load. Besaid has no developer save on the way (saves 8 and 9 are at story 134 and 200; the cloister needs 154-163): stand in its first room once from your own save and choose Keep this cloister. Not the native map jump: `ffxu_request_map_jump` (used by the Room Graph) sets no story flag itself (only the target room's own event runs), so a cloister warp still uses a save pack or a walk to reach a state the game made itself. The kept packs are made by the player's own game in their data folder and are never shipped.
   - **The skips** are the cloister skip's own (`CloisterView.PickChoice`, the offer panel's choices 1 and 2), and the job checks the game after: the room left, the story at or past the trial's done value, the speed back at 1×, and the Anima bit set with the sphere (no other bit changed) or the bits unchanged without it. A trial already done in the save, or "with sphere" where the panel greys it, fails at once with the reason.
   - `--selftest-debug-launcher --devsave=7 --language=en --assume-focus [--launcher-cloisters=besaid,macalania] [--cloister-warp-pack=besaid:PATH] [--launcher-shots=DIR]` presses `~` on a virtual keyboard (the launcher must open and hold the input, list its six entries, close on a second `~` and give the input back, and open again on a third), chooses Test helper, shows the Cloisters tab, and runs Warp + skip (with Destruction Sphere, or no Destruction Sphere when suffixed with `:no-sphere`, e.g. `kilika:no-sphere`) for each cloister listed, checking the bits as above (the next warp starts from wherever the game then stands: Besaid's skip ends in the Valefor scene and movie). Pictures with `--launcher-shots`: `launcher.png`, `helper-cloisters.png`, `after-<name>.png`. Each step fails after 5 s without progress; the run after `--selftest-timeout` (420 s). Besaid needs a pack (`--cloister-warp-pack`, a copy in the run's own folder, used through that run's data folder and deleted after); without one its warp must refuse at once with a red line, and the check expects that.
@@ -275,7 +275,9 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on x-left (the GPU box). With `--pose-watch=S` (and `--pose-shots`, no `--pose-closeup`), `--pose-clip=N` keeps N frames at 60 fps of the scene itself (`watch-clip/NNNN.jpg` and `clip.csv`), and `--pose-watch-actor=MODEL` writes a per-update bone and cloth trace (`trace-MODEL.txt`).
 - `--pose-warp=MAP,ENT` (lane B227, with `--pose-watch=S`): once the developer save's own field is ready, jump to room `MAP`
   through entrance `ENT` and follow it there instead, so a developer save can stand in for a save in another room (the run
-  fails when the room gives no field control with its models posed within 60 s). A close-up (`--pose-closeup=MODEL`) waits
+  fails when the room gives no field control with its models posed within 60 s). `--pose-warp-scene` (lane B275) is for a
+  room that is a scene (a recorded sphere's own `??mm????` map plays with the game holding the control): the warp ends
+  once its models are posed, control or not. A close-up (`--pose-closeup=MODEL`) waits
   until nothing covers the screen (the game's own fade, the effects' fade, FFXU's loading screen), 20 s at most, and logs it
   (`ffx pose: close-up ... waits for the screen`, then `... the screen cleared after N s`): a clip taken under the game's
   own fade-in starts dark. If a cover outlasts `--pose-watch` before a close-up has been taken, the watch waits within the
@@ -650,8 +652,9 @@ load's map jump would wait behind the open menu.
 
 Where the load leaves something, its prompt says so and promises no quick save ("Load Save 3? Leaves this cutscene;
 progress since your last save is lost."). The loading screen covers the whole route, from the press to the loaded
-room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the game's mix is faded out
-under it. The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
+room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the abandoned battle or
+scene's mix is faded out only until the loaded room's map change begins (`LoadCoverRule.DuckAudio`, lane B279: normal
+title and field loads never duck sound). The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
 Lua API is unchanged.
 
 `--selftest-load-anywhere --devsave=7` (a fresh `--data-dir`, `--language=en --assume-focus`; `--battle=F,G,N` picks
@@ -808,17 +811,15 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/xleft.sh fetch STAMP/data/bus-dump`.
 
-### Short room holds keep the sound (lane B190)
+### Room holds keep the sound playing (lanes B190, B279)
 
-The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold hold the game's update boundary while FFXU finishes
-a room. They used to pause the whole mix at once too, and a battle's load engages the room-load hold again and again
-(the owner's build-104 log at ×2: six holds of 10-32 ms while `mihn00_b` loaded), so the battle's intro music faded out
-and in six times. Now each such hold pauses the sound only once it has lasted 0.25 s (`DeferredAudioHold`,
-`Runtime/AudioPause.cs`); the update hold alone keeps any new voice or scene from starting unseen. The Esc menu and
-"Pause while minimized" still pause the sound at once. `--load-hold-audio-delay=S` sets the delay for one run (0: the
-old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
-pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
-(`startPauses`, `startUnderruns` on each battle line), and fails on any.
+The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold (`FoliageRevealHold`) hold only the game's update
+boundary while FFXU finishes a room, so new cutscenes and voice lines never start unseen. They never pause the mix or
+Unity's `AudioListener` (`Runtime/AudioPause.cs` logs every actual holder and duration): music and ambience play on
+through loading screens and transitions, as in the base game. Only owner-initiated pauses (the Esc menu and "Pause while
+minimized") hold `AudioPause`. `--selftest-results-load-flash --rlf-music-gaps` counts the mix's pauses and underruns
+across battle start, battle end/results (`startPauses`, `endPauses`, `startUnderruns`) and cold room changes
+(`--rlf-mode=room`), and fails on any.
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
@@ -1265,7 +1266,7 @@ the pane's columns with the game's text and with + and − marks worked out from
 their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
 panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
 has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
-`--gear-ui-scale=P` (80 to 130) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-ui-scale=P` (30 to 400, the Settings percentage) sets the Interface scale for the run, to check the placement at a large one.
 `--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
 work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
 a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
@@ -1322,6 +1323,16 @@ tools/xleft.sh run --timeout 400 -- --devsave=7 --language=en --assume-focus --m
 tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --assume-focus --mute \
   --selftest-mods="${box#*:}/samples-mods" --battle=8,0,4 --mods-battle-stay=25
 ```
+
+`--selftest-ronso-hint=teach|no-teach|unjoined|cost|shot --devsave=N --battle=F,G,N [--party=HEX] --mods --assume-focus [--ronso-shots=DIR] [--ronso-cost=S] [--ronso-ui-scale=F] [--ronso-shot-tag=NAME]`
+(lane B270) isolates FFXU's bundled `ronso-hint` mod (API 10) and checks:
+- `teach`: a teaching enemy shows an icon (`before-lancet.png`), Kimahri uses Lancet on it, `rage_learnt` fires and the icon disappears (`after-lancet.png`);
+- `no-teach`: Kimahri joined in a battle with no teaching enemies shows 0 icons (`no-teach.png`);
+- `unjoined`: a save before Kimahri joins shows 0 icons even with a teaching enemy (`unjoined.png`);
+- `cost`: A/B/A/B main-thread work minus waits, render thread, GPU and GC alloc per frame in battle with `ronso-hint` off vs on while an icon is drawn
+  (only this mod is turned off and on, the loader stays on; the UI panel phase is logged too; with `--pc-menu-alloc-trace` each player-loop
+  system's time a frame is logged per window, which names the system a difference lives in);
+- `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
 ### Followers on the drawn model (lane B146)
 
@@ -1579,7 +1590,7 @@ after it is never split.
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
-  Lane B200: `--blitz-ui-scale=P` (80..130) sets the Interface scale for the run's pictures (not saved).
+  Lane B200: `--blitz-ui-scale=P` (30..400) sets the Interface scale for the run's pictures (not saved).
   Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
@@ -1775,7 +1786,7 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 
 - **Settings › Interface › Autosave indicator**: `Chocobo` (default, original procedural 10-frame chibi running chocobo sprite sheet), `Text` (`"Autosaving…"`), or `Off`. Command-line override for one run: `--autosave-indicator=chocobo|text|off` (pins the row; an unknown value is ignored). The sheet's pixels are drawn on a worker thread from start-up (~80 ms off the main thread) and the texture (mipmapped, trilinear) is made the first time the chocobo shows.
 - **`--selftest-autosave-chocobo[=verify|clip|cost]`** (`Runtime/SelfTests/AutosaveChocoboSelfTest.cs`):
-  - `verify` (default): checks size (48–64 px at 1080p, scaled with UI scale), animation progress, Chocobo / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
+  - `verify` (default): checks size (48–64 px at 1080p at panel scale 1, the size before B273; divided by the Interface scale's panel scale), animation progress, Chocobo / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
   - `clip`: records a 60 fps clip (`FrameClip`, `frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`) of a full 3.0 s autosave lifecycle (fade-in, running cycle, fade-out).
   - `cost`: measures uncapped A-B-A `hidden_before` / `shown_chocobo` / `hidden_after` main-thread work (minus present/FPS waits), render-thread time, and GPU frame time (mean + p95) for `--autosave-cost-s=S` seconds per phase.
 - Tests: `tools/unity.sh test EditMode "Autosave|OpeningView|UiSelfTest|GameSettings"`.

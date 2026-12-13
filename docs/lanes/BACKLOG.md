@@ -778,11 +778,25 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
 - **Macalania cloister skip** (owner, 16:5x): offered on the way in, when the cloister is in its solved state
   before Seymour; a choice then leaves the skip not working on the way out. Owner save 290 (after Seymour) for the
   way out: `.scratch/owner-2026-12-13d/`. → **lane B268 `macalania-cloister`** (Opus high; brief
-  `docs/lanes/briefs/B268-macalania-cloister.md`).
+  `docs/lanes/briefs/B268-macalania-cloister.md`). **LANDED 855628a6b** (31b26f8e3; Opus medium review REVIEW2:
+  land with follow-ups, fix cb41b5dfd `--cloister-linger=S`; the offer only in each trial's unsolved window
+  (Macalania 1542-1549, others 0), the way out goes forward to the Great Hall (106, entrance 1, story 1550 as the
+  game writes); native 22/22, mutation caught, Cloister 10/10, live x-boss PASS, sweep 3/3). Owner check 249.
+  Follow-ups:
+  - (a) `AChoiceOnTheWayInDoesNotHideTheOfferOnTheWayOut` also passes on the old code;
+  - (b) Macalania below 1542 says "not yet open" where the others say "not done";
+  - (c) no native test runs the exit step (live runs only).
 - **Owner idea 2026-12-13 17:2x:** in battle, an icon over each enemy that can still teach Kimahri a Ronso Rage
   (Lancet), as a Lua mod. Needs Lua API 10 (each enemy's Rage, Kimahri's learnt Rages, a learnt event) and a
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
   `docs/lanes/briefs/B270-ronso-hint.md`).
+  **LANDED 0affc37b1** (e16a111c9; Opus high review: land with follow-ups, 4 fixes: no game names in git, bare
+  windows refuse buttons/lists/keys, cost A/B turns off only this mod, followed windows move by translate +
+  DynamicTransform: repaint +0.38 → +0.04 ms; native 645/0/4, ModdingTests 115/115, sweep 3/3, live x-boss
+  teach 2→0 / no-teach 0 / unjoined 0). Owner check 250. Follow-ups:
+  - (a) B272 battle-info moves to Lua API 11 on B270's API 10 pieces, keeping the translate move;
+  - (b) about +1.1 KB/frame GC outside the mods while followed windows show: trace with the alloc counter;
+  - (c) owner's call: marks show while Kimahri is KO'd or in reserve (rule keys on "joined"); only in battle?
 
 ## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
 
@@ -797,6 +811,11 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
     medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
+    **Landed dd79bbcb6** (Opus medium review: land with follow-ups; fix 179e6d25e makes the cap a window fit,
+    `InterfaceScale.FitPanel`: 162% on landscape windows, 121% portrait; owner check 247). Follow-ups: (a) owner
+    decided 2026-12-13: no bigger than the fit; a much better scaler that goes way smaller; (b) live size while
+    dragging; (c) Esc-box threshold in portrait. All three → **lane B280 `ui-scale-2`** (Opus high; brief
+    `docs/lanes/briefs/B280-ui-scale-2.md`).
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
     names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
     `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
@@ -804,10 +823,21 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
     sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,
     2026-12-13 18:2x; brief `docs/lanes/briefs/B275-sphere-playback.md`; no earlier Jecht fix found in git).
+    **Landed 0ea467332** (own Opus medium review: land with follow-ups, no must-fix). The flicker's cause was
+    already fixed by B261 effect-hold (in 153); this lane pins it with a test of sphere sheets' unused UVs, adds
+    `--pose-warp-scene` and fixes the probe and warp self-tests. Owner check 248.
   - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
     not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+  - **Audio pauses during loads** (owner message 19:4x): the base game never stops sound for a load. → B279
+    `load-audio` (agy Neon). **Landed 798bd7982** (8fb096038; agy Neon review: land, no fixes). The room-load and
+    foliage-reveal holds paused the whole mix after 0.25 s; they now hold only the game's updates. Only the Esc menu
+    and "Pause while minimized" pause sound (an IL-scanning test enforces it). Load-anywhere out of a battle, scene
+    or movie ducks only until the loaded room's map change starts. Pauses from loads 0 in every live run (battle
+    ×1/×2 both looks, room change, title reloads, 7 load-anywhere places), 151/151, 2 mutations caught, sweep 3/3.
+    Owner check 251. Follow-ups: (a) `LoadingScreen` could clear on `host.GameStopped`; (b) `ResultsLoadFlashTest`
+    should wait for foliage reveals over 1 s.
 
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 

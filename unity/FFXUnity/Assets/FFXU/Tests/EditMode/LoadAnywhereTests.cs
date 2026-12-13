@@ -147,15 +147,46 @@ namespace FFXU.Tests.EditMode
             var c = new LoadCoverRule();
             Assert.That(c.Holding(0, "/map/a", "/map/a", false, false, 10), Is.False, "nothing asked");
             c.Begin(0);
+            Assert.That(c.DuckAudio, Is.False, "a normal title/field load never ducks sound");
             Assert.That(c.Holding(1, "/map/a", "/map/a", false, false, 20), Is.True, "the press: the file is read");
-            Assert.That(c.Holding(5, "/btlmap/x", "/btlmap/x", false, false, 30), Is.True, "a battle being left");
+            Assert.That(c.Holding(5, "/btlmap/x", "/btlmap/x", false, false, 30), Is.True, "waiting");
             c.Queued(6);
             Assert.That(c.Immediate, Is.True, "once queued, cover shows immediately with no old-room flash");
+            Assert.That(c.DuckAudio, Is.False, "snapping the visual cover on Queued must not duck sound on a normal load");
             Assert.That(c.Holding(6, "/map/a", "/map/a", false, false, 40), Is.True, "the game took the load: nothing moved yet");
             Assert.That(c.Holding(7, "/map/b", "/map/a", true, false, 0), Is.True, "the jump");
             Assert.That(c.Holding(8, "/map/b", "/map/b", false, true, 3), Is.True, "B95's room hold holds the game");
             Assert.That(c.Holding(9, "/map/b", "/map/b", false, false, 6), Is.False, "the loaded room is shown");
-            Assert.That(c.Active || c.Immediate, Is.False);
+            Assert.That(c.Active || c.Immediate || c.DuckAudio, Is.False);
+        }
+
+        [Test]
+        public void LeavingABattleOrSceneDucksOnlyUntilTheLoadedRoomMapJumpBegins()
+        {
+            var c = new LoadCoverRule();
+            c.Begin(0);
+            Assert.That(c.DuckAudio, Is.False);
+            c.Leaving();
+            Assert.That(c.Immediate && c.DuckAudio, Is.True, "SaveController.Load Begin()+Leaving() ducks the abandoned scene's audio");
+            Assert.That(c.Holding(1, "/btlmap/x", "/btlmap/x", false, false, 30), Is.True);
+            Assert.That(c.DuckAudio, Is.True);
+            c.Queued(2);
+            Assert.That(c.Holding(2, "/map/a", "/map/a", false, false, 40), Is.True);
+            Assert.That(c.DuckAudio, Is.True, "still before the loaded room's map change starts");
+            Assert.That(c.Holding(3, "/map/b", "/map/a", true, false, 0), Is.True);
+            Assert.That(c.DuckAudio, Is.False, "once the loaded room begins loading, its audio plays on");
+            Assert.That(c.Holding(4, "/map/b", "/map/b", false, true, 3), Is.True);
+            Assert.That(c.DuckAudio, Is.False, "room-load hold keeps loaded room audio playing");
+            Assert.That(c.Holding(5, "/map/b", "/map/b", false, false, 6), Is.False);
+            Assert.That(c.Active || c.Immediate || c.DuckAudio, Is.False);
+
+            // Leaving a battle/scene into the same room (no mapChange): unducks when the loaded event starts.
+            c.Begin(10, immediate: true);
+            c.Queued(11);
+            Assert.That(c.Holding(11, "/map/a", "/map/a", false, false, 500), Is.True);
+            Assert.That(c.DuckAudio, Is.True);
+            Assert.That(c.Holding(12, "/map/a", "/map/a", false, false, 2), Is.False);
+            Assert.That(c.Active || c.Immediate || c.DuckAudio, Is.False);
         }
 
         [Test]
@@ -173,15 +204,18 @@ namespace FFXU.Tests.EditMode
         public void TheCoverNeverHoldsForever()
         {
             var c = new LoadCoverRule();
-            c.Begin(0);
+            c.Begin(0, immediate: true);
+            Assert.That(c.DuckAudio, Is.True);
             Assert.That(c.Holding(LoadCoverRule.AskLimit + 1, "/map/a", "/map/a", false, false, 1), Is.False);
-            c.Begin(0);
+            Assert.That(c.DuckAudio, Is.False, "AskLimit timeout clears DuckAudio");
+            c.Begin(0, immediate: true);
             c.Queued(1);
             Assert.That(c.Holding(1 + LoadCoverRule.RoomLimit + 1, "/map/a", "/map/a", false, false, 1), Is.False);
+            Assert.That(c.DuckAudio, Is.False, "RoomLimit timeout clears DuckAudio");
             c.Begin(0, immediate: true);
-            Assert.That(c.Immediate, Is.True);
+            Assert.That(c.Immediate && c.DuckAudio, Is.True);
             c.Fail();
-            Assert.That(c.Active || c.Immediate, Is.False, "a refused load leaves no cover");
+            Assert.That(c.Active || c.Immediate || c.DuckAudio, Is.False, "a refused load leaves no cover or duck");
         }
     }
 }
