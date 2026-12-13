@@ -197,7 +197,7 @@ namespace FFXU.Runtime
             string? level = host.View.Current?.World.Level;
             if (!game.RequestMapJump(map, entrance)) { Finish(false, $"the jump to {map}/{entrance} was not queued: {game.LastError}"); yield break; }
             yield return Until(() => host.View.Current is { } s && (s.World.MapChange || s.World.Level != level || game.State.Entrance == entrance), 15);
-            yield return Settled(host, ui, 60);
+            yield return Settled(host, ui, 60, map);
             if (_done) yield break;
             int now = game.State.Entrance;
             float far = Vector3.Distance(Leader(host), sphere);
@@ -289,14 +289,14 @@ namespace FFXU.Runtime
             if (now != 0) Finish(false, $"the encounter booster stayed at {now}");
         }
 
-        private IEnumerator Settled(GameHost host, Ui ui, double seconds)
+        private IEnumerator Settled(GameHost host, Ui ui, double seconds, int? targetMap = null)
         {
             double since = 0;
             yield return Until(() =>
             {
                 if (host.View.Current is not { } s) return false;
-                bool field = s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Paused && !s.World.MapChange
-                    && StateView3D.Instance?.MapLevel == s.World.Level && !ui.SaveBusy && ui.OwnedSaveKind == 0 && !ui.Pause.Blocking;
+                bool field = WarpWait.IsReady(host, targetMap ?? s.World.Map, requireControl: true)
+                    && !s.World.Battle && !s.World.Paused && !ui.SaveBusy && ui.OwnedSaveKind == 0 && !ui.Pause.Blocking;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (!field) { since = 0; return false; }
                 if (since == 0) since = now;

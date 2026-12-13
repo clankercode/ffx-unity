@@ -72,8 +72,9 @@ namespace FFXU.Runtime
         private bool _checkSettings;
         private bool _leakSwapX2;
         private int _roomLeakCount;
-        private int _jumpMap = -1, _jumpEnt;
-        private string _jumpFromLevel = "";
+        private int _jumpMap = -1, _jumpEnt, _jumpTargetMap = -1;
+        private bool _jumped;
+        private readonly WarpWait.ControlOrGrace _warpGate = new WarpWait.ControlOrGrace();
         private float _handDist = 5.4f;
         private float _faceDist = 8.6f;
         private float _bodyDist = 33.0f;
@@ -148,15 +149,19 @@ namespace FFXU.Runtime
 
             if (_phase == 0)
             {
-                if (!FieldReady(world, s, now)) return;
+                bool ready = _jumped && _battle == null
+                    ? WarpRoomReady(host, world, s, _jumpTargetMap, now)
+                    : FieldReady(world, s, now);
+                if (!ready) return;
                 if (_jumpMap >= 0)
                 {
-                    _jumpFromLevel = s.World.Level;
                     if (!host.Game.RequestMapJump(_jumpMap, _jumpEnt))
                     {
                         Finish(false, $"RequestMapJump({_jumpMap},{_jumpEnt}) failed");
                         return;
                     }
+                    _jumpTargetMap = _jumpMap;
+                    _warpGate.Reset();
                     _jumpMap = -1;
                     _phase = 2;
                     _readySince = -1;
@@ -221,9 +226,18 @@ namespace FFXU.Runtime
             }
             else if (_phase == 2)
             {
-                if (s.World.Level == _jumpFromLevel || !FieldReady(world, s, now)) return;
+                if (!WarpRoomReady(host, world, s, _jumpTargetMap, now)) return;
+                _jumped = true;
                 _phase = 0;
             }
+        }
+
+        private bool WarpRoomReady(GameHost host, StateView3D world, Snapshot s, int targetMap, double now)
+        {
+            // B309 review: control as before (FieldReady asked for it) where the room gives it, else the grace
+            if (s.World.Battle || !_warpGate.Step(host, targetMap, now) || !Ready(world, s)) { _readySince = -1; return false; }
+            if (_readySince < 0) _readySince = now;
+            return now - _readySince > 1.5;
         }
 
         private bool FieldReady(StateView3D world, Snapshot s, double now)
@@ -411,9 +425,10 @@ namespace FFXU.Runtime
                 }
 
                 double deadline = Time.realtimeSinceStartupAsDouble + 25.0;
+                var leakGate = new WarpWait.ControlOrGrace(); // B309 review: control as before, else the grace
                 while (Time.realtimeSinceStartupAsDouble < deadline)
                 {
-                    if (host.View.Current is { } cur && cur.World.Level != prevLevel && Ready(world, cur) && cur.World.PlayerControl)
+                    if (host.View.Current is { } cur && leakGate.Step(host, targetMap, Time.realtimeSinceStartupAsDouble) && Ready(world, cur))
                         break;
                     yield return null;
                 }
