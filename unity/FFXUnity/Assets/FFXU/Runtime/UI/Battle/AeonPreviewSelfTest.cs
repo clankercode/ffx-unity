@@ -326,7 +326,7 @@ namespace FFXU.Runtime.UI.Battle
             string name = aeon == null ? "?" : card.NameText;
             string line = $"{how} cell {cell}: {(aeon == null ? "-" : AeonPreviewModel.Describe(aeon))}; card \"{card.NameText}\" "
                 + $"HP {card.HpText} MP {card.MpText} OD {card.OverdriveText} [{Stats(card)}] cmds \"{card.CommandsText}\" "
-                + $"ods \"{card.OverdrivesText}\" portrait {card.PortraitKind} at {card.Placement}";
+                + $"ods \"{card.OverdrivesText}\" portrait {card.PortraitKind} (idle {card.IdleText}) at {card.Placement}";
             Debug.Log("ffx aeon-preview: " + line);
             _log.AppendLine(line);
             _checked++;

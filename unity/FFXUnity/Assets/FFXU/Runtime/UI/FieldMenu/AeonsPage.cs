@@ -189,7 +189,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _modelId = id;
                 if (id != 0)
                 {
-                    _preview ??= new EnemyModelPreview(ModelSize);
+                    _preview ??= new EnemyModelPreview(ModelSize, idle: true);
                     _preview.SetModel(PartyPickerState.ModelName(id));
                 }
                 else _preview?.Release();

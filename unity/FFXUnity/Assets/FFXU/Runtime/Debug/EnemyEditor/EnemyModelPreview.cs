@@ -23,6 +23,13 @@ namespace FFXU.Runtime.DebugTools
         private const int DefaultSize = 256;
         private const float Fov = 28f;
         private const float TurnSeconds = 10f;
+        /// <summary>Lane B252: the fixed three-quarter turn an idling model is shown at (degrees about up).</summary>
+        internal const float IdleYaw = -24f;
+        /// <summary>Lane B252: room around the posed figure's extent, as a share of its largest side.</summary>
+        internal const float IdlePad = 0.03f;
+        /// <summary>Lane B252: the share of the picture the padded figure may fill (the rest is margin).</summary>
+        internal const float IdleFill = 0.94f;
+        private const int IdleSamples = 8;
 
         private struct DrawCall
         {
@@ -68,6 +75,16 @@ namespace FFXU.Runtime.DebugTools
         private CommandBuffer? _commands;
 
         private string _modelName = "";
+        // lane B252: aeon previews pose the model in its battle idle at a fixed three-quarter view, framed to fill
+        private readonly bool _idle, _round;
+        private StateView3D.BoneDriver? _bones;
+        private ReserveIdle.Clip? _clip;
+        private bool _clipKnown, _idleFramed;
+        private float _idleAge;
+        private readonly List<SkinnedMeshRenderer> _skins = new List<SkinnedMeshRenderer>();
+        private readonly List<Vector3> _framePoints = new List<Vector3>();
+        private readonly List<Vector3> _bakedVerts = new List<Vector3>();
+        private Mesh? _bakeMesh;
         private Matrix4x4 _view = Matrix4x4.identity;
         private Matrix4x4 _projection = Matrix4x4.identity;
         private Vector3 _eye;
@@ -77,7 +94,9 @@ namespace FFXU.Runtime.DebugTools
         private int _drawnFrame = -1, _rpFrame = -1, _requestedFrame = -1;
 
         internal RenderTexture? Texture => _target;
-        internal bool Ready => _ready && _drawnOnce;
+        internal bool Ready => _ready && _drawnOnce && (!_idle || _idleFramed);
+        /// <summary>For the checks: the idle clip the model plays (null: rest pose or not known yet).</summary>
+        internal ReserveIdle.Clip? IdleClip => _clip;
         internal bool Failed => _failed;
         internal string ModelName => _modelName;
         /// <summary>The frame the preview last drew (model close-up pictures wait for a fresh one).</summary>
@@ -86,9 +105,15 @@ namespace FFXU.Runtime.DebugTools
         internal int DrawCount => _draws.Count;
         internal Material DrawMaterial(int i) => _draws[i].Material;
 
-        internal EnemyModelPreview(int size = DefaultSize)
+        /// <param name="size">The square picture's side in pixels.</param>
+        /// <param name="idle">Lane B252: pose the model in its battle idle (<see cref="ReserveIdle"/>) at a fixed
+        /// three-quarter view framed to fill the picture, instead of turning it in its rest pose.</param>
+        /// <param name="round">The picture is shown in a circle: frame the figure inside it, not the square.</param>
+        internal EnemyModelPreview(int size = DefaultSize, bool idle = false, bool round = false)
         {
             _size = Mathf.Clamp(size, 64, 2048);
+            _idle = idle;
+            _round = round;
             var right = Vector3.Cross(Vector3.up, CameraDir).normalized;
             _studioDirs[0] = (CameraDir + 0.55f * Vector3.up + 0.45f * right).normalized;
             _studioDirs[1] = (-CameraDir + 0.30f * Vector3.up - 0.60f * right).normalized;
@@ -130,7 +155,18 @@ namespace FFXU.Runtime.DebugTools
                 _renderRequested = false;
                 return;
             }
-            _pivot.localRotation = Quaternion.Euler(0f, _spinAge * 360f / TurnSeconds, 0f);
+            if (_idle)
+            {
+                if (!AdvanceIdle(dt))
+                {
+                    _renderRequested = false;
+                    return;
+                }
+            }
+            else
+            {
+                _pivot.localRotation = Quaternion.Euler(0f, _spinAge * 360f / TurnSeconds, 0f);
+            }
 
             int frame = Time.frameCount;
             if (ShouldUseFallback(_rpFrame, _requestedFrame, _drawnFrame, frame))
@@ -161,6 +197,11 @@ namespace FFXU.Runtime.DebugTools
                 _target.Release();
                 DestroyObject(_target);
                 _target = null;
+            }
+            if (_bakeMesh != null)
+            {
+                DestroyObject(_bakeMesh);
+                _bakeMesh = null;
             }
             if (_commands != null)
             {
@@ -323,6 +364,160 @@ namespace FFXU.Runtime.DebugTools
             model.Root.SetActive(true);
             _ready = _draws.Count > 0;
             if (!_ready) _failed = true;
+            if (_idle && _ready)
+            {
+                _bones = new StateView3D.BoneDriver(model);
+                _skins.Clear();
+                foreach (var part in model.Parts)
+                    if (part.Renderer is SkinnedMeshRenderer skin)
+                    {
+                        // posed offscreen (its layer is culled from the world camera): skin on every draw
+                        skin.forceMatrixRecalculationPerRender = true;
+                        _skins.Add(skin);
+                    }
+                pivot.localRotation = Quaternion.Euler(0f, IdleYaw, 0f);
+            }
+        }
+
+        /// <summary>
+        /// Lane B252: the idle's clip (read off the main thread), the framing once it is known, then the pose for
+        /// this frame. False while the clip is still being read (nothing is drawn yet).
+        /// </summary>
+        private bool AdvanceIdle(float dt)
+        {
+            if (_bones == null || _pivot == null) return false;
+            if (!_clipKnown)
+            {
+                if (!ReserveIdle.TryFor(_modelName, 0, out _clip)) return false;
+                _clipKnown = true;
+            }
+            if (!_idleFramed)
+            {
+                FrameIdle();
+                _idleFramed = true;
+                _idleAge = 0f;
+            }
+            _idleAge += dt;
+            if (_clip != null)
+            {
+                if (_idleAge >= _clip.Length) _idleAge %= _clip.Length;
+                _bones.Play(_clip, _idleAge);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Lane B252: frames the figure as it idles (its skinned surface at <see cref="IdleSamples"/> points of the
+        /// loop, rigid parts by their bounds) to fill the picture from the fixed view, as the party portraits are
+        /// framed on their bodies. Bones alone miss what hangs past them (a horn, a wing) and count bones the skin
+        /// never reaches (a root left on the ground under a flier). Runs once per model.
+        /// </summary>
+        private void FrameIdle()
+        {
+            _framePoints.Clear();
+            int samples = _clip != null ? IdleSamples : 1;
+            for (int k = 0; k < samples; k++)
+            {
+                if (_clip != null) _bones!.Play(_clip, _clip.Length * k / samples);
+                AddFigurePoints();
+            }
+            if (_bakeMesh != null) _bakeMesh.Clear();
+            _bakedVerts.Clear();
+            if (_framePoints.Count < 2) return;
+            if (!FitView(_framePoints, CameraDir, Fov, IdlePad, IdleFill, _round, out var centre, out float distance, out float reach)) return;
+            var eye = centre + CameraDir * distance;
+            _view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
+            _view.SetRow(2, -_view.GetRow(2));
+            _eye = eye;
+            _near = Mathf.Max(0.02f, distance - reach * 2f);
+            _far = distance + reach * 2f;
+            _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
+            _framePoints.Clear();
+        }
+
+        /// <summary>Lane B252: the drawn figure's points in world space (the view is built there; the stage sits at the origin, unturned).</summary>
+        private void AddFigurePoints()
+        {
+            if (_instance == null) return;
+            foreach (var part in _instance.Parts)
+            {
+                var renderer = part.Renderer;
+                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                if (renderer is SkinnedMeshRenderer skin)
+                {
+                    _bakeMesh ??= new Mesh { name = "FFXU aeon frame bake" };
+                    skin.BakeMesh(_bakeMesh, true);
+                    _bakeMesh.GetVertices(_bakedVerts);
+                    var t = skin.transform;
+                    var m = Matrix4x4.TRS(t.position, t.rotation, Vector3.one);
+                    for (int i = 0; i < _bakedVerts.Count; i++) AddFramePoint(m.MultiplyPoint3x4(_bakedVerts[i]));
+                }
+                else if (part.Mesh != null)
+                {
+                    var m = renderer.transform.localToWorldMatrix;
+                    var b = part.Mesh.bounds;
+                    for (int corner = 0; corner < 8; corner++)
+                        AddFramePoint(m.MultiplyPoint3x4(b.center + Vector3.Scale(b.extents, new Vector3(
+                            (corner & 1) == 0 ? -1f : 1f, (corner & 2) == 0 ? -1f : 1f, (corner & 4) == 0 ? -1f : 1f))));
+                }
+            }
+        }
+
+        private void AddFramePoint(Vector3 p)
+        {
+            if (float.IsFinite(p.x + p.y + p.z)) _framePoints.Add(p);
+        }
+
+        /// <summary>
+        /// Lane B252: the view of <paramref name="points"/> from direction <paramref name="toCamera"/> (a square
+        /// picture, vertical field <paramref name="fov"/> degrees) that just holds their extent padded by
+        /// <paramref name="pad"/> of its largest side, filling <paramref name="fill"/> of the picture: the point the
+        /// camera looks at, its distance, and the padded figure's reach from that point (for the clip planes). With
+        /// <paramref name="round"/> every point stays inside the picture's inscribed circle, not only its square.
+        /// </summary>
+        internal static bool FitView(List<Vector3> points, Vector3 toCamera, float fov, float pad, float fill, bool round,
+            out Vector3 centre, out float distance, out float reach)
+        {
+            centre = Vector3.zero; distance = 0f; reach = 0f;
+            if (points == null || points.Count == 0 || !(fov > 1f && fov < 170f) || !(fill > 0.05f)) return false;
+            var forward = -toCamera.normalized;
+            var right = Vector3.Cross(Vector3.up, forward).normalized;
+            if (right.sqrMagnitude < 0.5f) return false;
+            var up = Vector3.Cross(forward, right);
+            float x0 = float.MaxValue, x1 = float.MinValue, y0 = float.MaxValue, y1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
+            for (int i = 0; i < points.Count; i++)
+            {
+                var p = points[i];
+                float x = Vector3.Dot(p, right), y = Vector3.Dot(p, up), z = Vector3.Dot(p, forward);
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+                if (z < z0) z0 = z;
+                if (z > z1) z1 = z;
+            }
+            float side = Mathf.Max(1e-3f, Mathf.Max(x1 - x0, Mathf.Max(y1 - y0, z1 - z0)));
+            float margin = Mathf.Max(0f, pad) * side;
+            float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1), cz = 0.5f * (z0 + z1);
+            centre = right * cx + up * cy + forward * cz;
+            float tan = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad) * fill;
+            // the camera sits `distance` back from the centre: a point `dz` nearer is (distance + dz) deep, and must
+            // stay within that depth times tan of the centre line, its padding included
+            float need = 0f;
+            for (int i = 0; i < points.Count; i++)
+            {
+                var p = points[i];
+                float dx = Mathf.Abs(Vector3.Dot(p, right) - cx) + margin;
+                float dy = Mathf.Abs(Vector3.Dot(p, up) - cy) + margin;
+                float dz = Vector3.Dot(p, forward) - cz - margin;
+                float off = round ? Mathf.Sqrt(dx * dx + dy * dy) : Mathf.Max(dx, dy);
+                float d = off / tan - dz;
+                if (d > need) need = d;
+            }
+            float halfDepth = 0.5f * (z1 - z0) + margin;
+            distance = Mathf.Max(need, halfDepth + 0.05f);
+            reach = 0.5f * Mathf.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)) + margin;
+            return float.IsFinite(distance) && distance > 0f;
         }
 
         private Bounds ComputeBounds(ClassicLibrary.Instance model)
@@ -452,6 +647,14 @@ namespace FFXU.Runtime.DebugTools
             }
             _loadTask = null;
             _draws.Clear();
+            _bones = null;
+            _clip = null;
+            _clipKnown = false;
+            _idleFramed = false;
+            _idleAge = 0f;
+            _skins.Clear();
+            _framePoints.Clear();
+            _bakedVerts.Clear();
             _ready = false;
             _failed = false;
             _drawnOnce = false;

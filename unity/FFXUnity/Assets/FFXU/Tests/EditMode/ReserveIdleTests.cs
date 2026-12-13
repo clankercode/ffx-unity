@@ -199,4 +199,54 @@ public sealed class ReserveIdleTests
             ReserveIdle.For("c009", (uint)(0x0009_0000 | i));
         Assert.That(ReserveIdle.CacheCount, Is.LessThanOrEqualTo(ReserveIdle.MaxCacheEntries));
     }
+
+    [Test]
+    public void AnAeonsIdleIsTheOneItsChrNamesReadOnceAndThePartyTableNeedsNoRead()
+    {
+        int reads = 0;
+        ReserveIdle.IdleReadOverride = m =>
+        {
+            reads++;
+            return m switch { "s002" => 0x1001, "s001" => 0x1000, "s099" => 0x0fff, _ => -1 };
+        };
+        // lane B252: the party's verified table wins without a read; an aeon's comes from its .chr
+        Assert.That(ReserveIdle.IdleOf("c001"), Is.EqualTo(0x109e));
+        Assert.That(reads, Is.EqualTo(0));
+        Assert.That(ReserveIdle.IdleOf("s002"), Is.EqualTo(0x1001));
+        Assert.That(ReserveIdle.IdleOf("s002"), Is.EqualTo(0x1001));
+        Assert.That(reads, Is.EqualTo(1), "kept after the first read");
+        // a value that is no motion number, or none, is no idle
+        Assert.That(ReserveIdle.IdleOf("s099"), Is.EqualTo(-1));
+        Assert.That(ReserveIdle.IdleOf("s005"), Is.EqualTo(-1));
+        var into = new List<int>();
+        ReserveIdle.Candidates("s001", 0, into);
+        Assert.That(into, Is.EqualTo(new[] { 0x1000 }));
+    }
+
+    [Test]
+    public void TryForGivesAnAeonItsIdleWithoutBlockingTheCaller()
+    {
+        var gate = new System.Threading.ManualResetEventSlim(false);
+        ReserveIdle.IdleReadOverride = m => { gate.Wait(2000); return m == "s003" ? 0x1001 : -1; };
+        ReserveIdle.AsyncReadOverride = (m, n) => m == "s003" && n == 0x1001 ? ClipBytes(6, 4) : Array.Empty<byte>();
+        // the .chr read is on a worker: the first asks return at once
+        Assert.That(ReserveIdle.TryFor("s003", 0, out var none), Is.False);
+        Assert.That(none, Is.Null);
+        Assert.That(ReserveIdle.TryFor("s003", 0, out _), Is.False);
+        gate.Set();
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        ReserveIdle.Clip? clip = null;
+        while (!ReserveIdle.TryFor("s003", 0, out clip) && DateTime.UtcNow < deadline)
+            System.Threading.Thread.Sleep(5);
+        Assert.That(clip, Is.Not.Null);
+        Assert.That(clip!.Motion, Is.EqualTo(0x1001));
+        Assert.That(clip.Kind, Is.EqualTo(0), "the battle idle, not a field idle");
+        // a model naming no idle settles on the rest pose
+        deadline = DateTime.UtcNow.AddSeconds(2);
+        bool done;
+        while (!(done = ReserveIdle.TryFor("s005", 0, out clip)) && DateTime.UtcNow < deadline)
+            System.Threading.Thread.Sleep(5);
+        Assert.That(done, Is.True);
+        Assert.That(clip, Is.Null);
+    }
 }
