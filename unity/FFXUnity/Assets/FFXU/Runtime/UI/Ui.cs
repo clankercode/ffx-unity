@@ -1419,6 +1419,11 @@ namespace FFXU.Runtime.UI
         /// it); re-applied each frame because what fits changes with the window's shape.</summary>
         private float _scaleSetting = float.NaN;
 
+        /// <summary>Review of lane B280: the Interface scale the panel is drawn at: the one last given to
+        /// <see cref="SetScale"/> (a self-test's, unsaved), else the saved setting. Boxes sized with the scale
+        /// (<see cref="ScaledBox"/>) read this, so they match what is drawn.</summary>
+        internal float ScaleSetting => float.IsNaN(_scaleSetting) ? UserSettings.Current.UiScale : _scaleSetting;
+
         /// <summary>Lane B282: the active panel scale (for <see cref="SubtitleScale"/>; works even before Awake in EditMode).</summary>
         internal float CurrentPanelScale =>
             _settings != null && _settings.scaleMode == PanelScaleMode.ScaleWithScreenSize && _settings.scale > 0f
