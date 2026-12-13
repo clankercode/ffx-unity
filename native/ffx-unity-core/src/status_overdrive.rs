@@ -491,6 +491,9 @@ pub struct PartyApEntry {
     pub _pad: [u8; 2],
 }
 
+const _: () = assert!(std::mem::size_of::<PartyApEntry>() == 12);
+const _: () = assert!(std::mem::align_of::<PartyApEntry>() == 4);
+
 /// Reads AP toward the next Sphere Level and the AP required for it (`MsGetNextAP`) for all 8 playable characters.
 /// Returns `None` while `PLY_ROM` is not mapped/loaded yet. Read-only and allocation-free.
 #[must_use]
@@ -1709,5 +1712,15 @@ mod tests {
         // chr 3 (untouched): slv_avail=0, slv_spent=0 -> n=0, next_ap(0, 2, 5, 10) = 10.
         assert_eq!(entries[3].ap_toward_next, 0);
         assert_eq!(entries[3].next_slv_total_ap, 10);
+    }
+
+    #[test]
+    fn party_ap_entry_layout_matches_c_abi() {
+        assert_eq!(std::mem::size_of::<PartyApEntry>(), 12);
+        assert_eq!(std::mem::align_of::<PartyApEntry>(), 4);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, ap_toward_next), 0);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, next_slv_total_ap), 4);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, slv_available), 8);
+        assert_eq!(std::mem::offset_of!(PartyApEntry, slv_spent), 9);
     }
 }

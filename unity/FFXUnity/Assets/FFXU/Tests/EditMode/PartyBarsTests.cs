@@ -1,5 +1,8 @@
 #nullable enable
+using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using FFXU.Interop;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -85,7 +88,19 @@ namespace FFXU.Tests
             Assert.That(lowFill, Is.GreaterThanOrEqualTo(0));
             Assert.That(critFill, Is.GreaterThan(lowFill), "Critical HP bar rule comes after Low");
             Assert.That(koVal, Is.GreaterThan(critFill), "KO HP rule comes after Critical");
+            Assert.That(uss, Does.Contain(".field-party-level.party-slv-max .field-party-bar-slv { background-color: #d4c4f7; }"));
             Assert.That(uss, Does.Contain(".field-party-classic .field-party-bar, .field-party-classic .field-party-bar-fill { border-radius: 0; }"));
+        }
+
+        [Test]
+        public void PartyApEntryStructLayoutMatchesNativeAbi()
+        {
+            Assert.That(Marshal.SizeOf<PartyApEntry>(), Is.EqualTo(FfxGame.PartyApEntrySize));
+            Assert.That(FfxGame.PartyApEntrySize, Is.EqualTo(12));
+            Assert.That(Marshal.OffsetOf<PartyApEntry>(nameof(PartyApEntry.ApTowardNext)), Is.EqualTo((IntPtr)0));
+            Assert.That(Marshal.OffsetOf<PartyApEntry>(nameof(PartyApEntry.NextSlvTotalAp)), Is.EqualTo((IntPtr)4));
+            Assert.That(Marshal.OffsetOf<PartyApEntry>(nameof(PartyApEntry.SlvAvailable)), Is.EqualTo((IntPtr)8));
+            Assert.That(Marshal.OffsetOf<PartyApEntry>(nameof(PartyApEntry.SlvSpent)), Is.EqualTo((IntPtr)9));
         }
     }
 }

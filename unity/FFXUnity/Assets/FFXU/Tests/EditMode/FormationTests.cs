@@ -477,16 +477,17 @@ namespace FFXU.Tests
             var text = new FakeText();
             var snap = MakeSnapshot(
                 (0, 500, 500, 40, 40, 3),  // full HP/MP
-                (1, 200, 500, 0, 80, 1),   // low HP (40%), 0 MP
+                (1, 200, 500, 0, 80, 0),   // low HP (40%), 0 MP, S.Lv 0 AP 0
                 (2, 100, 500, 20, 40, 99), // critical HP (20%), 50% MP, maxed S.Lv
-                (3, 0, 500, 10, 40, 2));   // reserve KO
+                (3, 0, 500, 10, 40, 2),    // reserve KO
+                (8, 1200, 1200, 80, 80, 99)); // aeon: no S.Lv bar
             var ap = new PartyApEntry[FfxGame.PartyApCount];
             ap[0] = new PartyApEntry { ApTowardNext = 250, NextSlvTotalAp = 1000, SlvAvailable = 3 };
-            ap[1] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 500, SlvAvailable = 1 };
+            ap[1] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 500, SlvAvailable = 0 };
             ap[2] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 22000, SlvAvailable = 99 };
             ap[3] = new PartyApEntry { ApTowardNext = 400, NextSlvTotalAp = 800, SlvAvailable = 2 };
 
-            var state = MakeState(new byte[] { 0, 1, 2, 3 }, partyMask: 3, listMax: 4, swapFrom: 0, swapTo: -1);
+            var state = MakeState(new byte[] { 0, 1, 2, 3, 8 }, partyMask: 3, listMax: 5, swapFrom: 0, swapTo: -1);
             ulong k1 = FormationModel.ChangeKey(state, snap, classic: false, ap);
             ap[0].ApTowardNext = 500;
             ulong k2 = FormationModel.ChangeKey(state, snap, classic: false, ap);
@@ -502,7 +503,9 @@ namespace FFXU.Tests
             Assert.That(r1.Q("formation-active-1-hp-fill").style.width.value.value, Is.EqualTo(40f).Within(0.01f));
             Assert.That(r1.Q(className: "formation-stat-cell-hp").ClassListContains(BattleHudView.HpLowClass), Is.True);
             Assert.That(r1.Q("formation-active-1-mp-fill").style.display.value, Is.EqualTo(DisplayStyle.None));
-            Assert.That(r1.Q("formation-active-1-slv-fill").style.display.value, Is.EqualTo(DisplayStyle.None));
+            var r1SlvFill = r1.Q("formation-active-1-slv-fill");
+            Assert.That(r1SlvFill.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(r1SlvFill.style.display.value, Is.EqualTo(DisplayStyle.None));
 
             var r2 = view.RowElementForTest(2)!;
             Assert.That(r2.Q(className: "formation-stat-cell-hp").ClassListContains(BattleHudView.HpCriticalClass), Is.True);
@@ -513,6 +516,12 @@ namespace FFXU.Tests
             Assert.That(r3.Q("formation-reserve-0-hp-fill").style.display.value, Is.EqualTo(DisplayStyle.None));
             Assert.That(r3.Q(className: "formation-stat-cell-hp").ClassListContains(PartyBars.HpKoClass), Is.True);
             Assert.That(r3.Q("formation-reserve-0-slv-fill").style.width.value.value, Is.EqualTo(50f).Within(0.01f));
+
+            var r4 = view.RowElementForTest(4)!;
+            var r4SlvFill = r4.Q("formation-reserve-1-slv-fill");
+            Assert.That(r4SlvFill.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r4SlvFill.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r4.Q(className: "formation-stat-cell-slv").ClassListContains(PartyBars.SlvMaxClass), Is.False);
         }
 
         [Test]

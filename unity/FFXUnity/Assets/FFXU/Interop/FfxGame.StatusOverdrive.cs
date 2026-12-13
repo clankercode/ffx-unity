@@ -9,7 +9,7 @@ namespace FFXU.Interop
     /// <c>MsGetNextAP</c>, lane B277). Matches <c>ffxu_party_ap_entry</c> in
     /// <c>native/include/ffx_unity_status_overdrive.h</c>.
     /// </summary>
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Size = FfxGame.PartyApEntrySize)]
     public struct PartyApEntry
     {
         public uint ApTowardNext;
@@ -26,6 +26,8 @@ namespace FFXU.Interop
     public sealed partial class FfxGame
     {
         public const int PartyApCount = 8;
+        public const int PartyApEntrySize = 12;
+        private static readonly bool _partyApSizeOk = Marshal.SizeOf<PartyApEntry>() == PartyApEntrySize;
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_status_state(IntPtr g, out NativeMethods.Buffer state);
@@ -83,7 +85,7 @@ namespace FFXU.Interop
         /// </summary>
         public int PartyApProgress(PartyApEntry[] entries)
         {
-            if (_game == IntPtr.Zero || _noPartyApProgress || entries == null || entries.Length < PartyApCount)
+            if (!_partyApSizeOk || _game == IntPtr.Zero || _noPartyApProgress || entries == null || entries.Length < PartyApCount)
                 return 0;
             try
             {

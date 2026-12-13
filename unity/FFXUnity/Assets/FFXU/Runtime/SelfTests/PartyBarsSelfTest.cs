@@ -413,7 +413,7 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator HurtAndEarnApViaBattle(GameHost host, Ui ui)
         {
-            Debug.Log($"ffx selftest party-bars: starting quick battle ({_battleField},{_battleGroup},{_battleFormation}) at 4x to hurt allies and earn AP");
+            Debug.Log($"ffx selftest party-bars: starting quick battle ({_battleField},{_battleGroup},{_battleFormation}) at 4x to hurt allies");
             host.Game!.SetSpeed(4.0);
             host.Game.RequestBattle(_battleField, _battleGroup, _battleFormation);
             double deadline = Time.realtimeSinceStartupAsDouble + 55.0;
