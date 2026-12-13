@@ -46,6 +46,7 @@ namespace FFXU.Runtime.UI
         private readonly List<Row>[] _rows = new List<Row>[Categories.Length];
         private readonly List<PcMenuAudioRow> _audio = new();
         private PcMenuScaleRow _scale; // lane B273
+        private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
         private readonly List<DisplayInfo> _monitors = new();
         private readonly List<Vector2Int> _resolutions = new();
         private readonly UserSettings _prefs = UserSettings.Current;
@@ -76,6 +77,7 @@ namespace FFXU.Runtime.UI
             internal Func<bool> EnabledWhen;
             internal PcMenuAudioRow Audio;
             internal PcMenuScaleRow Scale; // lane B273: the Interface scale slider
+            internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
             internal string Name, Value, Text, Override;
             internal int Source;
             internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true;
@@ -428,6 +430,7 @@ namespace FFXU.Runtime.UI
                 () => MessageView.SubtitleNameStyles[MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle)],
                 d => _prefs.SubtitleNameStyle = (MessageView.SubtitleNameStyle(_prefs.SubtitleNameStyle)
                     + Math.Sign(d) + MessageView.SubtitleNameStyles.Length) % MessageView.SubtitleNameStyles.Length);
+            SubtitleScaleRow(InterfacePage, "Subtitle size"); // lane B282: 50%-200% on top of Interface scale
             // lane B217 (autosave-chocobo): Chocobo (default), Text ("Autosaving…"), or Off
             bool autosaveIndicatorCli = AutosaveChocobo.CliPinned;
             Choice(InterfacePage, "Autosave indicator",
@@ -576,12 +579,36 @@ namespace FFXU.Runtime.UI
             row.Scale = _scale = new PcMenuScaleRow(_pages[page], name, () => _prefs.UiScale, (v, apply) =>
             {
                 _prefs.UiScale = InterfaceScale.Clamp(v);
-                if (apply) { _ui.SetScale(_prefs.UiScale); Persist(false); }
+                if (apply) { _ui.SetScale(_prefs.UiScale); _subtitleScale?.Refresh(); Persist(false); }
                 if (_rows[page].Contains(row)) FocusRow(page, row);
             });
             row.Element = row.Scale.Root;
             row.Element.usageHints |= UsageHints.DynamicColor;
             row.Change = d => row.Scale.Step(d); // confirm (0) does nothing
+            foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
+            _rows[page].Add(row);
+        }
+
+        /// <summary>Lane B282: the Subtitle size slider row (50%-200% on top of Interface scale). Steps and drags apply
+        /// live; Confirm or the Reset button returns to 100%. Greyed and locked when <c>--subtitle-scale</c> is set.</summary>
+        private void SubtitleScaleRow(int page, string name)
+        {
+            bool pinned = SubtitleScale.CliPinned;
+            var row = new Row { Name = name, Enabled = !pinned, BaseEnabled = !pinned };
+            row.SubtitleScale = _subtitleScale = new PcMenuSubtitleScaleRow(_pages[page], name,
+                () => SubtitleScale.EffectiveSetting,
+                () => _prefs.UiScale,
+                v =>
+                {
+                    if (pinned) return;
+                    _prefs.SubtitleScale = SubtitleScale.Clamp(v);
+                    _ui.Messages?.SyncSubtitleScale();
+                    Persist(false);
+                    if (_rows[page].Contains(row)) FocusRow(page, row);
+                }, pinned);
+            row.Element = row.SubtitleScale.Root;
+            row.Element.usageHints |= UsageHints.DynamicColor;
+            row.Change = d => row.SubtitleScale.Step(d);
             foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
             _rows[page].Add(row);
         }
@@ -782,7 +809,7 @@ namespace FFXU.Runtime.UI
         {
             if (!RowAvailable(row)) return;
             row.Change(step);
-            if (_binding == null) Persist(row.Audio == null && row.Scale == null);
+            if (_binding == null) Persist(row.Audio == null && row.Scale == null && row.SubtitleScale == null);
             if (_page == ModsPageIndex && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); return; } // lane B62
             // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
             Refresh(_page, false);
@@ -799,6 +826,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
             _scale?.Refresh(); // lane B273
+            _subtitleScale?.Refresh(); // lane B282
             SetCategory(RememberedPage(_prefs.SettingsPage, Categories.Length)); // lane B182: the page shown last
         }
         /// <summary>The page to open on: the one shown last, or the first when that page no longer exists (the
@@ -845,7 +873,7 @@ namespace FFXU.Runtime.UI
             var row = rows[_row];
             if ((left || right) && row.Column >= 0) SwitchColumn(left ? -1 : 1);
             else if (left || right) Change(row, left ? -1 : 1);
-            else if (confirm) Change(row, row.Audio != null || row.Scale != null ? 0 : 1);
+            else if (confirm) Change(row, row.Audio != null || row.Scale != null || row.SubtitleScale != null ? 0 : 1);
         }
         internal bool Back()
         {
@@ -854,6 +882,8 @@ namespace FFXU.Runtime.UI
         }
         /// <summary>Lane B273: the Interface scale row, for tests.</summary>
         internal PcMenuScaleRow ScaleRowForTest => _scale;
+        /// <summary>Lane B282: the Subtitle size row, for tests.</summary>
+        internal PcMenuSubtitleScaleRow SubtitleScaleRowForTest => _subtitleScale;
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
         internal static bool? ParseRagdollArg(string arg) => arg is "on" or "On" or "true" ? true : arg is "off" or "Off" or "false" ? false : (bool?)null;
 
@@ -872,7 +902,7 @@ namespace FFXU.Runtime.UI
         internal bool TryRowTextForTest(int page, string name, out string text)
         {
             foreach (var r in _rows[page])
-                if (r.Name == name) { text = r.Button?.text ?? r.Scale?.ValueText ?? r.Text ?? ""; return true; }
+                if (r.Name == name) { text = r.Button?.text ?? r.Scale?.ValueText ?? r.SubtitleScale?.ValueText ?? r.Text ?? ""; return true; }
             text = null; return false;
         }
         internal bool TryRowEnabledForTest(int page, string name, out bool enabled, out bool greyed)
@@ -960,6 +990,7 @@ namespace FFXU.Runtime.UI
                 bool selected = _inRows && i == _row;
                 if (rows[i].Audio != null) rows[i].Audio.Select(selected);
                 else if (rows[i].Scale != null) rows[i].Scale.Select(selected);
+                else if (rows[i].SubtitleScale != null) rows[i].SubtitleScale.Select(selected);
                 else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
         }
@@ -1608,6 +1639,7 @@ namespace FFXU.Runtime.UI
             if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             if (open) RefreshModKeys(); // lane B91
             if (open) _scale?.Tick(UnityEngine.InputSystem.Mouse.current is { } mouse && mouse.leftButton.isPressed); // lane B273
+            if (open) _subtitleScale?.Tick(); // lane B282
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }
