@@ -159,9 +159,9 @@ namespace FFXU.Runtime.SelfTests
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
             _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
             _sizesOnBare = GameSettings.Flag("blitz-sizes-bare");
-            // lane B200: --blitz-ui-scale=P (80..130): the Interface scale for this run's pictures, not saved
+            // lane B200: --blitz-ui-scale=P (30..400): the Interface scale for this run's pictures, not saved
             int uiScale = GameSettings.Int("blitz-ui-scale", 0);
-            if (uiScale >= 80 && uiScale <= 130) _uiScale = uiScale / 100f;
+            if (uiScale >= 30 && uiScale <= 400) _uiScale = uiScale / 100f; // lane B273: 30%-400%
             // lane B180: walk the half-time team menus with the game's cursor and check the match's cards and arrows
             _menus = GameSettings.Flag("blitz-menus");
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
