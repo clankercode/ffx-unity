@@ -23,6 +23,14 @@ namespace FFXU.Runtime.UI
         private int _settingsPage;
         private bool _cursorSetting, _savesChecked;
         private double _speed;
+        private int _speedStep = 1; // lane B318: down from the top speed (x16), else up
+        private int _gamePageStep; // lane B318: the Game page's speed buttons (GamePage), a sub-step a frame
+        private bool _gamePageDone;
+        private float _gamePageScale;
+        private double _clickedSpeed = -1;
+        private uint _rateFrom; // lane B318: 3 s of the run's own speed, for the log's update rate
+        private double _rateAt;
+        private int _rateFrames;
         private UnityEngine.InputSystem.Keyboard _uxKeyboard;
         private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
         private int _parameterStep;
@@ -238,6 +246,7 @@ namespace FFXU.Runtime.UI
                         0 => "the field and a warm PC menu",
                         20 => "the speed step to apply, save and show its notice",
                         21 => "the speed setting to be saved",
+                        23 => "3 s of the run's own speed, for the log's update rate",
                         _ => "the speed to return and the notice to hide",
                     };
                     if (_phase < 20) limit = SelfTestProgress.BootStallSeconds;
@@ -329,6 +338,8 @@ namespace FFXU.Runtime.UI
                     ui.Pause.SelectHome(PauseView.HomeRow.Settings); Next(now); break;
                 case 7 when ui.Pause.Screen == "Options" && now - _entered > 0.12:
                     if (s.Update != _eventFrame) { Finish(false, $"game advanced from {_eventFrame} to {s.Update} while held"); break; }
+                    // Lane B318 (speed-16x): the Game page's speed buttons first (three UI scales, a click), one sub-step a frame.
+                    if (_settingsPage == OptionsPanel.GamePage && !_gamePageDone && GamePage(ui, host, s, now)) break;
                     // CaptureScreenshot writes this frame's end: shoot, and change the category on a later frame.
                     if (PageShot("settings-" + OptionsPanel.Categories[_settingsPage].ToLowerInvariant())) break;
                     if (++_settingsPage < OptionsPanel.Categories.Length)
@@ -451,8 +462,8 @@ namespace FFXU.Runtime.UI
         private void Next(double now) { _phase++; _entered = now; _tapRetry.Reset(); }
         /// <summary>
         /// The speed hotkeys' step (the keys are off in self-ending runs, so it calls the hotkeys' own step): one step
-        /// up from the live speed, applied, saved and shown (the speed-notice picture), then one back, and the notice
-        /// gone after 1.5 s. Phases 20-22; true when done.
+        /// from the live speed (up; down from the top one, x16), applied, saved and shown (the speed-notice picture), then
+        /// one back, and the notice gone after 1.5 s. Phases 20-22; true when done.
         /// </summary>
         private bool SpeedStep(Ui ui, GameHost host, double now)
         {
@@ -460,10 +471,11 @@ namespace FFXU.Runtime.UI
             {
                 case 20 when _speed < 0:
                     _speed = host.Game.Speed;
-                    ui.Pause.StepSpeedForTest(host.Game, 1); _entered = now; break;
+                    _speedStep = Math.Abs(_speed - UserSettings.MaxSpeed) < 1e-9 ? -1 : 1;
+                    ui.Pause.StepSpeedForTest(host.Game, _speedStep); _entered = now; break;
                 case 20 when now - _entered > 0.2:
                     // Checked on the frame the picture is taken: a capture frame can outlast the notice's 1.5 s on llvmpipe.
-                    int next = UserSettings.StepSpeed(_speed, 1);
+                    int next = UserSettings.StepSpeed(_speed, _speedStep);
                     if (!_pageShot && (Math.Abs(host.Game.Speed - UserSettings.Speeds[next]) > 1e-9 || UserSettings.Current.Speed != UserSettings.Speeds[next]
                         || !ui.Pause.SpeedNoticeShown || ui.Pause.SpeedNotice != UserSettings.SpeedNotices[next]))
                     { Finish(false, $"the speed step from x{_speed} gave x{host.Game.Speed} (stored x{UserSettings.Current.Speed}, notice '{ui.Pause.SpeedNotice}', shown {ui.Pause.SpeedNoticeShown})"); break; }
@@ -471,14 +483,14 @@ namespace FFXU.Runtime.UI
                     _phase = 21; _entered = now; break;
                 case 21 when now - _entered > 1.0:
                     // Saved like the Game page's row (written 0.5 s after the change).
-                    if (UserSettings.Load(Paths.Data).Speed != UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)])
+                    if (UserSettings.Load(Paths.Data).Speed != UserSettings.Speeds[UserSettings.StepSpeed(_speed, _speedStep)])
                     { Finish(false, "the speed step was not saved"); break; }
-                    ui.Pause.StepSpeedForTest(host.Game, -1);
+                    ui.Pause.StepSpeedForTest(host.Game, -_speedStep);
                     _phase = 22; _entered = now; break;
                 case 22 when now - _entered > 1.7:
                     if (ui.Pause.SpeedNoticeShown || Math.Abs(host.Game.Speed - _speed) > 1e-9)
                     { Finish(false, "the speed notice did not hide after 1.5 s, or the step back did not restore the speed"); break; }
-                    Debug.Log($"ffx selftest: ok   the speed step: x{UserSettings.Speeds[UserSettings.StepSpeed(_speed, 1)]} applied, saved and shown, back to x{_speed}, the notice hid");
+                    Debug.Log($"ffx selftest: ok   the speed step: x{UserSettings.Speeds[UserSettings.StepSpeed(_speed, _speedStep)]} applied, saved and shown, back to x{_speed}, the notice hid");
                     return true;
             }
             return false;
@@ -492,7 +504,91 @@ namespace FFXU.Runtime.UI
                 if (!FieldReady(s, now) || !ui.Pause.Warm) return;
                 _speed = -1; _phase = 20; _entered = now;
             }
-            if (SpeedStep(ui, host, now)) Finish(true, "the speed step applied, saved, named and hid its notice");
+            if (_phase < 23)
+            {
+                // Lane B318 (speed-16x): then 3 s of the run's own speed for the log (x1, x3 and x16 compared: --speed=)
+                if (SpeedStep(ui, host, now)) { _phase = 23; _rateFrom = s.Update; _rateAt = now; _rateFrames = Time.frameCount; }
+                return;
+            }
+            if (now - _rateAt < 3) return;
+            double seconds = now - _rateAt;
+            double rate = (s.Update - _rateFrom) / seconds;
+            Debug.Log($"ffx selftest: game update rate {rate:F1} updates a second at x{UserSettings.SpeedNumber(host.Game.Speed)} "
+                + $"({rate / 30:0.00}x of the 30 at x1), {(Time.frameCount - _rateFrames) / seconds:F0} frames a second drawn, "
+                + $"{rate / Math.Max(1, Time.frameCount - _rateFrames):0.00} updates a frame, in {s.World.Level}");
+            Finish(true, $"the speed step applied, saved, named and hid its notice; {rate:F1} updates a second at x{UserSettings.SpeedNumber(host.Game.Speed)}");
+        }
+
+        /// <summary>
+        /// Lane B318 (speed-16x): the Game page's speed buttons, as laid out now. At the UI scales 75% and 125% (the user's
+        /// own is put back) and at the user's own the row is read back: every label whole in its button, every button in its
+        /// row, the row in its page (a picture at 75% and 125% when pictures are taken). Then a mouse click on the button of
+        /// the speed after the saved one picks it, and the saved speed is put back. One sub-step a frame; true when this
+        /// frame was one. A picture is taken in a frame of its own (CaptureScreenshot writes the frame's end).
+        /// </summary>
+        private bool GamePage(Ui ui, GameHost host, Snapshot s, double now)
+        {
+            var row = ui.Pause.Options.SpeedRowForTest;
+            switch (_gamePageStep)
+            {
+                case 0:
+                    _gamePageScale = UserSettings.Current.UiScale; ui.SetScale(0.75f); break;
+                case 1:
+                    if (!SpeedButtonsFit(ui, 0.75f)) return true;
+                    break;
+                case 2:
+                    Shot("settings-game-75"); ui.SetScale(1.25f); break;
+                case 3:
+                    if (!SpeedButtonsFit(ui, 1.25f)) return true;
+                    break;
+                case 4:
+                    Shot("settings-game-125"); ui.SetScale(_gamePageScale); break;
+                case 5:
+                {
+                    if (!SpeedButtonsFit(ui, _gamePageScale)) return true;
+                    // a click picks: the button of the speed after the saved one
+                    int next = UserSettings.StepSpeed(UserSettings.Current.Speed, 1);
+                    if (next != UserSettings.SpeedIndex(UserSettings.Current.Speed))
+                    {
+                        _clickedSpeed = UserSettings.Current.Speed;
+                        SelfTestInput.SendPointer(row.Buttons[next], true, "mouse");
+                    }
+                    _entered = now;
+                    break;
+                }
+                case 6 when now - _entered > 0.3:
+                {
+                    if (_clickedSpeed >= 0)
+                    {
+                        double picked = UserSettings.Speeds[UserSettings.StepSpeed(_clickedSpeed, 1)];
+                        double stored = UserSettings.Load(Paths.Data).Speed;
+                        bool clicked = Math.Abs(UserSettings.Current.Speed - picked) < 1e-9 && Math.Abs(host.Game.Speed - picked) < 1e-9
+                            && row.Chosen == UserSettings.SpeedIndex(picked) && Math.Abs(stored - picked) < 1e-9;
+                        Debug.Log($"ffx selftest: {(clicked ? "ok   " : "")}a mouse click on the {UserSettings.SpeedLabels[UserSettings.SpeedIndex(picked)]} button picks "
+                            + $"x{UserSettings.SpeedNumber(picked)} (stored x{UserSettings.SpeedNumber(UserSettings.Current.Speed)}, applied x{UserSettings.SpeedNumber(host.Game.Speed)}, "
+                            + $"saved x{UserSettings.SpeedNumber(stored)}, button {row.Chosen} marked)");
+                        if (!clicked) { Finish(false, "a mouse click on a Game speed button did not pick it"); return true; }
+                        ui.Pause.Options.SetSpeed(_clickedSpeed); // stored again, as the speed keys' step leaves it, and shown
+                        host.Game.SetSpeed(_clickedSpeed);
+                        _clickedSpeed = -1;
+                    }
+                    _entered = now;
+                    break;
+                }
+                case 7 when now - _entered > 0.8: // the restored speed is written 0.5 s after: before the page's picture
+                    _gamePageDone = true; _gamePageStep = 0; return false;
+            }
+            _gamePageStep++;
+            return true;
+        }
+
+        private bool SpeedButtonsFit(Ui ui, float scale)
+        {
+            string report = ui.Pause.Options.SpeedRowLayout(out bool fits);
+            string at = $"at UI {InterfaceScale.Percent(scale)} ({InterfaceScale.Percent(InterfaceScale.Shown(scale))} shown), {Screen.width}x{Screen.height}: {report}";
+            if (fits) Debug.Log($"ffx selftest: ok   the Game speed buttons fit {at}");
+            else Finish(false, $"the Game speed buttons do not fit {at}");
+            return fits;
         }
 
         /// <summary>
