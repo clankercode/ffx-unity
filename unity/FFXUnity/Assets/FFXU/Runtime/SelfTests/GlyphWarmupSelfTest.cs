@@ -36,7 +36,7 @@ namespace FFXU.Runtime.SelfTests
         private const int ItemsId = 0, AbilitiesId = 1, EquipmentId = 2;
         private const double StallSeconds = 5.0;
 
-        private bool _audit, _done, _warmGameGlyphs;
+        private bool _audit, _done, _warmGameGlyphs, _earlyOpen;
         // Menus whose first open grew the Lato atlas (a glyph the boot warm-up missed): the run fails on any.
         private readonly List<string> _grew = new();
         private int _waitSerial;
@@ -53,7 +53,13 @@ namespace FFXU.Runtime.SelfTests
         {
             _audit = GameSettings.Flag("glyph-audit");
             _warmGameGlyphs = !GameSettings.Flag("no-warm-game-glyphs");
+            // Review of B269: hold the sliced glyph warm-up so the first menu opens with glyphs still queued (a menu
+            // opened in the ~20 updates after boot or a language change); the open must take them in one batch.
+            _earlyOpen = GameSettings.Flag("glyph-early-open");
+            if (_earlyOpen) PauseView.HoldGlyphSlicesForTest = true;
         }
+
+        private void OnDestroy() { if (_earlyOpen) PauseView.HoldGlyphSlicesForTest = false; }
 
         private IEnumerator Start()
         {
@@ -66,7 +72,7 @@ namespace FFXU.Runtime.SelfTests
                 if (host != null && host.Started && host.Game != null && ui != null
                     && host.View.Current is { } s && s.Save.Valid && s.World.PlayerControl
                     && !s.World.Battle && !s.World.MapLoading && !s.World.Fading
-                    && s.Menus.MainMask == 0 && !s.Menus.EscMenu && ui.Pause.Warm)
+                    && s.Menus.MainMask == 0 && !s.Menus.EscMenu && (ui.Pause.Warm || _earlyOpen && ui.Pause.HasPendingGlyphWarm))
                 {
                     break;
                 }
@@ -89,6 +95,33 @@ namespace FFXU.Runtime.SelfTests
                 font != null ? font.characterTable.Count : -1,
                 font != null ? font.atlasTextureCount : -1,
                 stepList));
+
+            if (_earlyOpen)
+            {
+                // 0. Triangle opened while glyphs are still queued: the fallback warms them in one call before the menu's
+                // layout, and the layout itself adds nothing.
+                int flushes = ui.Pause.GlyphFlushes;
+                Debug.Log($"ffx selftest glyph-warmup: early open with the Esc menu warm={ui.Pause.Warm}, glyphs queued={ui.Pause.HasPendingGlyphWarm}");
+                yield return MeasureMenuOpen("early-triangle", font,
+                    () => host.TapUpdates(TriangleScan),
+                    () => host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0 && cs.Menus.MainOptionList.Count > 0,
+                    settleFrames: 25, exclude: () => ui.Pause.GlyphFlushChars);
+                if (_done) yield break;
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx selftest glyph-warmup: early open fallback flushes={0} added={1} ms={2:F3} queued after={3}",
+                    ui.Pause.GlyphFlushes - flushes, ui.Pause.GlyphFlushAdded, ui.Pause.GlyphFlushMs, ui.Pause.HasPendingGlyphWarm));
+                if (ui.Pause.GlyphFlushes == flushes || ui.Pause.HasPendingGlyphWarm)
+                { Finish(false, "early open: the queued glyphs were not warmed at the menu's open"); yield break; }
+                PauseView.HoldGlyphSlicesForTest = false;
+                for (int k = 0; k < 4 && host.View.Current is { } c0 && c0.Menus.MainMask != 0; k++)
+                {
+                    host.TapUpdates(CancelScan);
+                    yield return WaitSeconds(0.35);
+                }
+                yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainMask == 0 && ui.Pause.Warm, "close early Triangle, Esc menu warm");
+                if (_done) yield break;
+                yield return WaitSeconds(0.4);
+            }
 
             // 1. Triangle main menu (party names, place name)
             yield return MeasureMenuOpen("triangle", font,
@@ -166,6 +199,27 @@ namespace FFXU.Runtime.SelfTests
             // Optional full audit of decoded game text across Western languages.
             if (_audit) RunAudit(game, host.View.Current!);
 
+            // Review of B269: is the first slice's ~3.4 ms Mono JIT? By now TryAddCharacters is long compiled, so a fresh
+            // font asset's first 2-glyph add shows what a first add costs without JIT (atlas texture creation).
+            var lato = Resources.Load<Font>("Lato-Regular");
+            if (lato != null)
+            {
+                var fresh = FontAsset.CreateFontAsset(lato);
+                try
+                {
+                    long j0 = Stopwatch.GetTimestamp();
+                    fresh.TryAddCharacters(PauseView.WarmGlyphs.Substring(0, 2), out _);
+                    long j1 = Stopwatch.GetTimestamp();
+                    fresh.TryAddCharacters(PauseView.WarmGlyphs.Substring(2, 2), out _);
+                    long j2 = Stopwatch.GetTimestamp();
+                    Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                        "ffx selftest glyph-warmup: fresh asset after JIT: first 2-glyph add {0:F3} ms, second {1:F3} ms (boot step 1 {2})",
+                        (j1 - j0) * 1000.0 / Stopwatch.Frequency, (j2 - j1) * 1000.0 / Stopwatch.Frequency,
+                        ui.Pause.WarmGlyphsStepMs.Count > 0 ? ui.Pause.WarmGlyphsStepMs[0].ToString("F3", CultureInfo.InvariantCulture) : "-"));
+                }
+                finally { Destroy(fresh); }
+            }
+
             string boot = string.Format(CultureInfo.InvariantCulture,
                 "bootWarmMs={0:F3} bootWarmMaxMs={1:F3} bootWarmSteps={2}",
                 ui.Pause.WarmGlyphsMs, ui.Pause.WarmGlyphsMaxStepMs, ui.Pause.WarmGlyphsSteps);
@@ -208,7 +262,8 @@ namespace FFXU.Runtime.SelfTests
             }
         }
 
-        private IEnumerator MeasureMenuOpen(string label, FontAsset? font, Action trigger, Func<bool> ready, int settleFrames = 12)
+        private IEnumerator MeasureMenuOpen(string label, FontAsset? font, Action trigger, Func<bool> ready, int settleFrames = 12,
+            Func<string>? exclude = null)
         {
             var beforeChars = SnapshotChars(font);
             int atlasesBefore = font != null ? font.atlasTextureCount : 0;
@@ -256,7 +311,9 @@ namespace FFXU.Runtime.SelfTests
 
             var afterChars = SnapshotChars(font);
             int atlasesAfter = font != null ? font.atlasTextureCount : 0;
-            var added = afterChars.Where(cp => !beforeChars.Contains(cp)).OrderBy(cp => cp).ToArray();
+            // glyphs the early-open fallback warmed in its one batch are not layout growth
+            string skip = exclude?.Invoke() ?? "";
+            var added = afterChars.Where(cp => !beforeChars.Contains(cp) && skip.IndexOf((char)cp) < 0).OrderBy(cp => cp).ToArray();
             string addedStr = added.Length == 0
                 ? "none"
                 : string.Join(" ", added.Select(cp => $"'{(char)cp}'(U+{cp:X4})"));
