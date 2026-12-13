@@ -597,6 +597,33 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Lane B290: a text field that takes the keys only when asked. It starts unfocusable, so UI Toolkit's own
+        /// navigation can never move into it while it is merely shown (the Mods page's filter box, live 2026-12-14; the
+        /// bug report's hidden field, B135). A click on it focuses it; when the focus leaves the field and its parts,
+        /// it is unfocusable again. The owner asks for the keys with <see cref="FocusField"/> (for example on Tab).
+        /// </summary>
+        internal static void FocusOnDemand(VisualElement? field)
+        {
+            if (field == null) return;
+            SetInputFocusable(field, false);
+            field.RegisterCallback<PointerDownEvent>(_ => FocusField(field), TrickleDown.TrickleDown);
+            field.RegisterCallback<FocusOutEvent>(e =>
+            {
+                // the focus moving between the field and its own text input is not leaving it
+                if (e.relatedTarget is VisualElement next && (next == field || field.Contains(next))) return;
+                SetInputFocusable(field, false);
+            });
+        }
+
+        /// <summary>Hands <paramref name="field"/> (set up by <see cref="FocusOnDemand"/>) the keys.</summary>
+        internal static void FocusField(VisualElement? field)
+        {
+            if (field == null) return;
+            SetInputFocusable(field, true);
+            field.Focus();
+        }
+
+        /// <summary>
         /// Disables UI Toolkit focus on <paramref name="root"/> and every descendant in its visual hierarchy
         /// (including internal <see cref="ScrollView"/> scroller sliders and <see cref="Slider"/> draggers),
         /// so arrow-key navigation never moves focus into off-screen or non-focusable UI controls.

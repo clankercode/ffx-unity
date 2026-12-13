@@ -157,6 +157,24 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TheFilterBoxTakesTheKeysOnlyWhenAsked()
+        {
+            // focusable while merely shown, UI Toolkit's navigation moved the focus into it and every arrow sent the
+            // cursor back to the top (the live check, 2026-12-14)
+            Publish(30, 10);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.FilterShown, Is.True);
+            Assert.That(page.FilterFocusable, Is.False, "shown, but no focus can land in it");
+            _view.HandleOpenInput(Keys(toggle: true));
+            Assert.That(page.FilterFocusable, Is.True, "Tab hands it the keys");
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(page.FilterFocusable, Is.False, "leaving it takes them back");
+        }
+
+        [Test]
         public void AShortListHasNoFilterBox()
         {
             Publish(2, 3);
