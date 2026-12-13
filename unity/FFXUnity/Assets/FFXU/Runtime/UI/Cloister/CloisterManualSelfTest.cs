@@ -37,6 +37,13 @@ namespace FFXU.Runtime.UI.Cloister
     {
         private const double StepLimit = 5.0;
         private const double StallSeconds = 5.0;
+        /// <summary>
+        /// The whole run's default deadline (<c>--selftest-timeout</c> overrides it). 180 s left no room (B306 review): boot,
+        /// Besaid's choice window, the Kilika warp (its own steps have their limits and a 5 s stall check), the cloister's
+        /// two checks and their menus took 170-200 s on local-box and test-box while other players shared the box, and a run
+        /// ended "timed out warping to Kilika" seconds short. A stall still fails in 5 s, so the extra room hides no hang.
+        /// </summary>
+        private const int DefaultTimeoutSeconds = 300;
         private static readonly int[] ArrowScans = { 0xc8, 0xd0, 0xcb, 0xcd }; // Up, Down, Left, Right
 
         private readonly SelfTestInput _input = new SelfTestInput("CloisterManualKB", "CloisterManualPad");
@@ -173,7 +180,9 @@ namespace FFXU.Runtime.UI.Cloister
             return false;
         }
 
-        private static void Say(string msg) => Debug.Log($"ffx selftest cloister-manual: {msg}");
+        // Each line carries the seconds since start-up, so a slow run shows which stage took its time.
+        private static void Say(string msg) =>
+            Debug.Log($"ffx selftest cloister-manual: [t={Time.realtimeSinceStartupAsDouble:F1}s] {msg}");
 
         private string DumpGates(GameHost host, Ui ui, string tag)
         {
@@ -209,7 +218,7 @@ namespace FFXU.Runtime.UI.Cloister
 
         private IEnumerator Run()
         {
-            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
+            double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", DefaultTimeoutSeconds);
             bool Late() => _finished || Time.realtimeSinceStartupAsDouble > deadline;
 
             // 1. Wait for game start + field control + warm PC menu.
@@ -709,8 +718,9 @@ namespace FFXU.Runtime.UI.Cloister
             if (_finished) return;
             _finished = true;
             _input.Dispose();
-            if (pass) Debug.Log($"ffx selftest cloister-manual PASS: {detail}");
-            else Debug.LogError($"ffx selftest cloister-manual FAIL: {detail}");
+            string at = $" (t={Time.realtimeSinceStartupAsDouble:F1}s)";
+            if (pass) Debug.Log($"ffx selftest cloister-manual PASS: {detail}{at}");
+            else Debug.LogError($"ffx selftest cloister-manual FAIL: {detail}{at}");
 #if !UNITY_EDITOR
             SelfTestExit.Quit(pass ? 0 : 1);
 #endif
