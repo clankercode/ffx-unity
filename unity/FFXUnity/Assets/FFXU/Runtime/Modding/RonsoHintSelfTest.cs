@@ -499,6 +499,10 @@ namespace FFXU.Modding
                     var modMs = new List<double>(8192);
                     var modBytes = new List<double>(8192);
                     var gcBytes = new List<double>(8192);
+                    // Review B270: with --pc-menu-alloc-trace every player-loop system is timed; their per-window means
+                    // name the system an on/off difference lives in (the mod's own time and the panel phase did not show it).
+                    int systems = phases.Installed ? phases.TraceCount : 0;
+                    var systemTicks = new double[systems + 1];
                     long firstUpdate = GameHost.Instance.View.Current is { } c0 ? (long)c0.Update : 0;
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
                     while (Time.realtimeSinceStartupAsDouble < end)
@@ -513,6 +517,8 @@ namespace FFXU.Modding
                         if (g > 0) gpuMs.Add(g);
                         modMs.Add(mods.LastFrameTicks * 1000.0 / Stopwatch.Frequency);
                         if (phases.Installed) panelMs.Add(phases.LastPanelMs);
+                        for (int i = 0; i < systems; i++) systemTicks[i] += phases.TraceLastFrameTicks(i);
+                        if (systems > 0) systemTicks[systems] += phases.RenderLastFrameTicks;
                         if (mods.LastFrameBytes >= 0) modBytes.Add(mods.LastFrameBytes);
                         if (gcKnown)
                         {
@@ -529,6 +535,16 @@ namespace FFXU.Modding
                         + $"gap {Stat(gap, "ms")} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})";
                     lines.Add(line);
                     Debug.Log("ffx selftest ronso-hint: cost " + line);
+                    if (systems > 0 && gap.Count > 0)
+                    {
+                        var parts = new List<string>();
+                        double toMs = 1000.0 / Stopwatch.Frequency / gap.Count;
+                        for (int i = 0; i < systems; i++)
+                            if (systemTicks[i] * toMs >= 0.01)
+                                parts.Add($"{phases.TraceName(i)}={(systemTicks[i] * toMs).ToString("F3", CultureInfo.InvariantCulture)}");
+                        parts.Add($"(srp_render)={(systemTicks[systems] * toMs).ToString("F3", CultureInfo.InvariantCulture)}");
+                        Debug.Log($"ffx selftest ronso-hint: cost systems {name} (ms a frame): " + string.Join(" ", parts));
+                    }
                 }
             }
             finally
