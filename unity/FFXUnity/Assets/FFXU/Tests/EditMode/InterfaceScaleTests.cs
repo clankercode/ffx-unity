@@ -175,6 +175,14 @@ namespace FFXU.Tests
                 Assert.That(row.ValueText, Does.StartWith("400%"));
                 row.Dragged(InterfaceScale.ToPosition(1.02f));
                 Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f));
+                // above 125% (panel scale 1) the Esc menu's box takes nearly the whole window, so its rows fit
+                _view.FitShell();
+                Assert.That(_view.LargeShellForTest, Is.False, "100%");
+                options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Interface scale", 1);
+                for (int i = 0; i < 4; i++) options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Interface scale", 1);
+                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1.5f).Within(1e-6f));
+                _view.FitShell();
+                Assert.That(_view.LargeShellForTest, Is.True, "150%");
             }
             finally { UserSettings.Current.UiScale = saved; }
         }
