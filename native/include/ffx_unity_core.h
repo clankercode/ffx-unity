@@ -188,6 +188,22 @@ typedef struct ffxu_ronso {
 uint32_t ffxu_ronso_record(ffxu_game *g, ffxu_ronso *out,
                            uint16_t *rages, uint32_t rages_cap,
                            uint16_t *enemy_rages, uint32_t enemies_cap);
+/* ffxu_capture_record (lane B291, shared with B289 arena-ui): the monster arena's list as the game counts it
+ * (AtelCheckCaptMonster's 139 rows at 0x00c86708: areas[i] = row +4, the Area Conquest area 2..14 or 100..102;
+ * species[i] = row +2), captures[i] (MsGetMonsterCapture(i), 0..10), the first three party members (battle party
+ * in battle, front line outside it; 0xff empty) and whether each one's equipped weapon has Capture (0x807a), and
+ * enemy_arena[k] (actor 20 + k + 0x6d6, the arena fiend; 0xffff when absent, inactive or none). party and
+ * party_capture hold 3 entries. Read-only; any array may be NULL. Returns 1 when the arena list was read, else 0. */
+typedef struct ffxu_capture {
+    uint32_t valid;         /* 1 */
+    uint32_t in_battle;     /* 1 in battle: party is the battle party */
+    uint32_t capture_ready; /* 1 when one of the first three has a Capture weapon */
+    uint32_t rows;          /* rows written into captures/areas/species */
+} ffxu_capture;
+uint32_t ffxu_capture_record(ffxu_game *g, ffxu_capture *out,
+                             uint8_t *party, uint8_t *party_capture,
+                             uint8_t *captures, uint8_t *areas, uint16_t *species, uint32_t rows_cap,
+                             uint16_t *enemy_arena, uint32_t enemies_cap);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */
