@@ -1,9 +1,10 @@
 //! C boundary helpers. These never dereference an audio-thread handle.
 mod ap_share; // optional full-party AP share at battle end
-mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
+mod arena; // lane B289 (arena-ui)
 mod atel; // lane B68 (atel-view)
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
+mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod core;
@@ -37,6 +38,7 @@ mod media;
 mod minigame; // lane B163 (small-fixes)
 mod lightning; // lane B248 (thunder-plains)
 mod ronso; // lane B270 (ronso-hint)
+mod capture; // lane B291 (capture-helper)
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod sensor; // lane B48 (sensor)

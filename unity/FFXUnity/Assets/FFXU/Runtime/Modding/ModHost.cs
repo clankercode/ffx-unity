@@ -23,6 +23,8 @@ namespace FFXU.Modding
         Lightning,
         // API 10 (lane B270)
         RageLearnt, EnemiesChanged,
+        // API 13 (lane B291; API 12 is lane B290's)
+        CapturesChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -113,6 +115,7 @@ namespace FFXU.Modding
             "turn", "damage", "room_enter", "look_changed", "menu_open", "menu_close", "item_got", "key",
             "motion", "lightning",
             "rage_learnt", "enemies_changed",
+            "captures_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -122,6 +125,8 @@ namespace FFXU.Modding
         private const int FirstApi9Event = (int)ModEvent.Lightning;
         /// <summary>The first event of API 10 (lane B270).</summary>
         private const int FirstApi10Event = (int)ModEvent.RageLearnt;
+        /// <summary>The first event of API 13 (lane B291).</summary>
+        private const int FirstApi13Event = (int)ModEvent.CapturesChanged;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -165,6 +170,8 @@ end";
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
             internal Table State, Room, Leader, PartyData, Lightning, Kimahri, KimahriRages;
+            /// <summary>API 13 (lane B291): ffxu.state.arena and its arrays, ffxu.state.capture and its arrays.</summary>
+            internal Table Arena, ArenaCaptures, ArenaAreas, ArenaSpecies, Capture, CaptureMembers, CaptureWeapons;
             internal readonly List<Table> Members = new List<Table>();
             internal readonly ModState Pushed = new ModState();
             internal bool PushedOnce, PauseHeld, HandlersDirty;
@@ -545,6 +552,8 @@ end";
                 m.Kimahri.Set("rages", ReadOnly(m, m.KimahriRages, "ffxu.state.kimahri.rages"));
                 m.State.Set("kimahri", ReadOnly(m, m.Kimahri, "ffxu.state.kimahri"));
             }
+            // API 13 (lane B291): the monster arena's captures and list, and the first three's Capture weapons
+            if (m.Manifest.Api >= 13) Api13Tables(m, ffxu);
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -754,6 +763,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi13Event && m.Manifest.Api < 13) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 13 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi10Event && m.Manifest.Api < 10) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 10 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi9Event && m.Manifest.Api < 9) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 9 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi6Event && m.Manifest.Api < 6) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 6 (mod.toml says api = {m.Manifest.Api})");
@@ -919,6 +929,7 @@ end";
             m.Pushed.Battlers.Clear();
             m.Pushed.KimahriRages.Clear();
             m.State = m.Room = m.Leader = m.PartyData = m.Lightning = m.Kimahri = m.KimahriRages = null;
+            m.Arena = m.ArenaCaptures = m.ArenaAreas = m.ArenaSpecies = m.Capture = m.CaptureMembers = m.CaptureWeapons = null;
             m.ReadOnly = null;
             m.Script = null;
             m.PushedOnce = false;
@@ -997,6 +1008,7 @@ end";
             if (m.Manifest.Api >= 2) PushState2(m, all);
             if (m.Manifest.Api >= 9) PushState9(m, all);
             if (m.Manifest.Api >= 10) PushState10(m, all);
+            if (m.Manifest.Api >= 13) PushState13(m, all);
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

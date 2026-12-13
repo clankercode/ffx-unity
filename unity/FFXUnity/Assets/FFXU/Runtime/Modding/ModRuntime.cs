@@ -227,6 +227,7 @@ namespace FFXU.Modding
                 MotionEvents(s);
                 LightningEvent();
                 RonsoEvents(battleStarted);
+                CaptureEvents();
                 _host.Fire(ModEvent.Update);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
@@ -267,6 +268,33 @@ namespace FFXU.Modding
             _ronso.Update(_state, battleStarted, _host, LogRageLearnt);
         }
 
+        // API 13 (lane B291): `captures_changed` when the arena's counts, the first three or their Capture weapons change
+        private readonly FfxGame.CaptureBuffers _capture = new FfxGame.CaptureBuffers();
+        private bool _captureValid;
+        private readonly CaptureTracker _captures = new CaptureTracker();
+
+        /// <summary>Whether a running mod asks for mod API <paramref name="api"/> or later (no allocation).</summary>
+        private bool RunningApi(int api)
+        {
+            var mods = _host.Mods;
+            for (int i = 0; i < mods.Count; i++)
+                if (mods[i].Running && mods[i].Manifest.Api >= api) return true;
+            return false;
+        }
+
+        private void CaptureRead(FfxGame game)
+        {
+            FfxGame.CaptureRecord record = default;
+            _captureValid = RunningApi(13) && game.Capture(out record, _capture);
+            if (_captureValid) _captures.Read(_state, record, _capture);
+            else _captures.Clear(_state);
+        }
+
+        private void CaptureEvents()
+        {
+            if (_captures.Changed(_state)) _host.Fire(ModEvent.CapturesChanged);
+        }
+
         private void TurnOn()
         {
             _on = true;
@@ -302,6 +330,9 @@ namespace FFXU.Modding
             _outcome.Take(); // a battle cut off by mods going off starts the next one clean
             _ronsoValid = false;
             _ronso.Reset();
+            _captureValid = false;
+            _captures.Clear(_state);
+            _captures.Reset();
             Debug.Log("ffx mods: off");
         }
 
@@ -422,6 +453,9 @@ namespace FFXU.Modding
                 _state.KimahriInBattle = false;
                 if (_state.KimahriRages.Count > 0) _state.KimahriRages.Clear();
             }
+            // API 13 (lane B291): the arena's captures and list, the first three's Capture weapons, the enemies' fiends;
+            // read only while a running mod asks for API 13
+            CaptureRead(game);
             Battlers(s);
             Motions(s);
             _state.HasLeader = false;
@@ -589,6 +623,9 @@ namespace FFXU.Modding
             mb.Revealed = !enemy || sensor.PartySensor || (uint)index < (uint)_scanned.Length && _scanned[index];
             int enemySlot = index - BattlerInfo.FirstMonster;
             mb.RonsoRage = _ronsoValid && enemy && (uint)enemySlot < (uint)_ronsoEnemyRages.Length ? _ronsoEnemyRages[enemySlot] : 0;
+            int arena = _captureValid && enemy && (uint)enemySlot < (uint)_capture.EnemyArena.Length ? _capture.EnemyArena[enemySlot] : FfxGame.NoArenaFiend;
+            if (arena < FfxGame.CaptureRows) { mb.ArenaId = arena; mb.Captures = _state.ArenaCaptures[arena]; }
+            else { mb.ArenaId = -1; mb.Captures = 0; }
         }
 
         /// <summary>

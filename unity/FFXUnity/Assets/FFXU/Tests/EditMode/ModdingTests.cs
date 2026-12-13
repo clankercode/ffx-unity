@@ -1266,6 +1266,236 @@ end)", Toml("lt", 9));
             Assert.That(_services.Logs("tr").Count, Is.EqualTo(3));
         }
 
+        // ---- API 13 (lane B291): the monster arena and Capture weapons ------------------------------------------------
+
+        /// <summary>A known arena list of <paramref name="rows"/> fiends in areas 2.. (two per area), all captures 0.</summary>
+        private void ArenaList(int rows = 6)
+        {
+            _state.ArenaKnown = true;
+            for (int i = 0; i < _state.ArenaAreas.Length; i++)
+            {
+                _state.ArenaAreas[i] = i < rows ? 2 + i / 2 : 0;
+                _state.ArenaSpecies[i] = i < rows ? 1000 + i % 3 : 0;
+                _state.ArenaCaptures[i] = 0;
+            }
+            _state.ArenaVersion++;
+        }
+
+        [Test]
+        public void Api13ExposesArenaCapturesAreaProgressAndEnemyArenaFieldsReadOnly()
+        {
+            ArenaList();
+            _state.ArenaCaptures[0] = 3; _state.ArenaCaptures[1] = 10; _state.ArenaCaptures[3] = 1;
+            _state.ArenaVersion++;
+            _state.CaptureReady = true;
+            _state.CaptureMembers[0] = 0; _state.CaptureMembers[1] = 4; _state.CaptureMembers[2] = -1;
+            _state.CaptureWeapons[1] = true;
+            _state.Battle = true;
+            _state.Battlers.Add(new ModBattler { Index = 0, Name = "P0", Revealed = true, ArenaId = -1 });
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, ArenaId = 0, Captures = 3 });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "E21", Enemy = true, ArenaId = -1 });
+            Write("c13", @"
+                ffxu.on('update', function()
+                  local a, c = ffxu.state.arena, ffxu.state.capture
+                  local d2, t2 = ffxu.area_progress(2)
+                  local d3, t3 = ffxu.area_progress(3)
+                  local d9, t9 = ffxu.area_progress(9)
+                  ffxu.log(string.format('%s %d %d %d %d %d %d', tostring(a.known), #a.captures, a.captures[1], a.captures[2],
+                    a.areas[3], a.species[2], a.max))
+                  ffxu.log(string.format('area %d/%d %d/%d %d/%d', d2, t2, d3, t3, d9, t9))
+                  ffxu.log(string.format('cap %s %s %s %s %s %s', tostring(c.ready), tostring(c.members[1]),
+                    tostring(c.members[2]), tostring(c.members[3]), tostring(c.weapons[1]), tostring(c.weapons[2])))
+                  local e1, e2, p1 = ffxu.state.enemies[1], ffxu.state.enemies[2], ffxu.state.battlers[1]
+                  ffxu.log(string.format('enemy %s %s %s %s %s', tostring(e1.arena_id), tostring(e1.captures),
+                    tostring(e2.arena_id), tostring(e2.captures), tostring(p1.arena_id)))
+                  local ok1 = pcall(function() a.captures[1] = 9 end)
+                  local ok2 = pcall(function() c.ready = false end)
+                  ffxu.log('ro ' .. tostring(ok1) .. ' ' .. tostring(ok2))
+                end)
+                ffxu.on('captures_changed', function() ffxu.log('changed ' .. ffxu.state.arena.captures[1]) end)", Toml("c13", 13));
+            Write("c12", @"
+                ffxu.on('update', function()
+                  local e1 = ffxu.state.enemies[1]
+                  ffxu.log(tostring(ffxu.state.arena) .. ' ' .. tostring(ffxu.state.capture) .. ' ' .. tostring(ffxu.area_progress)
+                    .. ' ' .. tostring(e1.arena_id) .. ' ' .. tostring(e1.captures))
+                end)", Toml("c12", 12));
+            Write("c12ev", "ffxu.on('captures_changed', function() end)", Toml("c12ev", 12));
+
+            var host = Load();
+            Assert.That(host.Find("c13").Running, Is.True, host.Find("c13").Error);
+            Assert.That(host.Find("c12").Running, Is.True, host.Find("c12").Error);
+            Assert.That(host.Find("c12ev").Running, Is.False, "API 12 cannot handle captures_changed");
+            Assert.That(host.Find("c12ev").Error, Does.Contain("mod API 13"));
+
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            var logs = _services.Logs("c13");
+            Assert.That(logs, Does.Contain("true 139 3 10 3 1001 10"), "139 rows; captures, areas and species by row");
+            Assert.That(logs, Does.Contain("area 2/2 1/2 0/0"), "area 2: row 1 at 3 and row 2 at 10, area 3: row 4 at 1");
+            Assert.That(logs, Does.Contain("cap true 0 4 false false true"), "members by character, false for an empty slot");
+            Assert.That(logs, Does.Contain("enemy 0 3 nil nil nil"), "an arena fiend's row and count; others nil");
+            Assert.That(logs, Does.Contain("ro false false"), "arena and capture tables are read-only");
+            Assert.That(_services.Logs("c12"), Does.Contain("nil nil nil nil nil"), "API 12 sees none of API 13");
+
+            _state.ArenaCaptures[0] = 4;
+            _state.ArenaVersion++;
+            _state.Update = 3;
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(_services.Logs("c13"), Does.Contain("changed 4"), "the arrays follow ArenaVersion");
+        }
+
+        [Test]
+        public void AreaProgressCountsTheAreasFiendsCapturedAtLeastOnce()
+        {
+            Assert.That(_state.AreaProgress(2), Is.EqualTo((0, 0)), "nothing before the list is known");
+            ArenaList();
+            Assert.That(_state.AreaProgress(2), Is.EqualTo((0, 2)));
+            _state.ArenaCaptures[0] = 1;
+            Assert.That(_state.AreaProgress(2), Is.EqualTo((1, 2)), "one capture is enough (Area Conquest's rule)");
+            _state.ArenaCaptures[1] = 10;
+            Assert.That(_state.AreaProgress(2), Is.EqualTo((2, 2)));
+            Assert.That(_state.AreaProgress(4), Is.EqualTo((0, 2)), "rows 4 and 5");
+            Assert.That(_state.AreaProgress(0), Is.EqualTo((0, 0)), "rows past the list are no area");
+        }
+
+        [Test]
+        public void CaptureTrackerCopiesTheReadAndSaysChangedOnlyOnChanges()
+        {
+            var t = new CaptureTracker();
+            var b = new FFXU.Interop.FfxGame.CaptureBuffers();
+            for (int i = 0; i < 4; i++) { b.Areas[i] = (byte)(2 + i / 2); b.Species[i] = (ushort)(1000 + i); }
+            b.Captures[0] = 2;
+            b.Party[0] = 0; b.Party[1] = 2; b.Party[2] = 0xff;
+            b.PartyCapture[1] = 1;
+            var rec = new FFXU.Interop.FfxGame.CaptureRecord { Valid = 1, CaptureReady = 1, Rows = 139 };
+            t.Read(_state, rec, b);
+            Assert.That(_state.ArenaKnown, Is.True);
+            Assert.That(_state.ArenaCaptures[0], Is.EqualTo(2));
+            Assert.That(_state.ArenaAreas[3], Is.EqualTo(3));
+            Assert.That(_state.ArenaSpecies[3], Is.EqualTo(1003));
+            Assert.That(_state.CaptureReady, Is.True);
+            Assert.That(_state.CaptureMembers, Is.EqualTo(new[] { 0, 2, -1 }));
+            Assert.That(_state.CaptureWeapons, Is.EqualTo(new[] { false, true, false }));
+            Assert.That(t.Changed(_state), Is.False, "the first look seeds, it never fires");
+
+            int v = _state.ArenaVersion;
+            t.Read(_state, rec, b);
+            Assert.That(_state.ArenaVersion, Is.EqualTo(v), "the same read keeps the version");
+            Assert.That(t.Changed(_state), Is.False);
+
+            b.Captures[0] = 3;
+            t.Read(_state, rec, b);
+            Assert.That(_state.ArenaVersion, Is.EqualTo(v + 1));
+            Assert.That(t.Changed(_state), Is.True, "a capture");
+            Assert.That(t.Changed(_state), Is.False, "once");
+
+            b.PartyCapture[1] = 0;
+            rec.CaptureReady = 0;
+            t.Read(_state, rec, b);
+            Assert.That(t.Changed(_state), Is.True, "the weapon came off");
+
+            t.Clear(_state);
+            Assert.That(_state.ArenaKnown, Is.False);
+            Assert.That(_state.ArenaCaptures[0], Is.EqualTo(0));
+            Assert.That(_state.CaptureMembers, Is.EqualTo(new[] { -1, -1, -1 }));
+            Assert.That(t.Changed(_state), Is.True, "losing the list is a change");
+        }
+
+        [Test]
+        public void EnemiesChangedFiresWhenAnEnemysCapturesChange()
+        {
+            Write("ec", "ffxu.on('enemies_changed', function() ffxu.log('ec') end)", Toml("ec", 13));
+            var host = Load();
+            _services.Calls.Clear();
+            var tracker = new RonsoTracker();
+            _state.Battle = true;
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, ArenaId = 5, Captures = 2 });
+            tracker.Update(_state, true, host);
+            tracker.Update(_state, false, host);
+            Assert.That(_services.Logs("ec").Count, Is.EqualTo(1));
+            var e = _state.Battlers[0];
+            e.Captures = 3;
+            _state.Battlers[0] = e;
+            tracker.Update(_state, false, host);
+            Assert.That(_services.Logs("ec").Count, Is.EqualTo(2), "a capture mid-battle redraws the labels");
+        }
+
+        [Test]
+        public void BundledCaptureHelperLabelsArenaFiendsUnderTenOnlyWithACaptureWeapon()
+        {
+            string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, "capture-helper"))) Assert.Ignore("StreamingAssets/mods/capture-helper not present");
+            var off = new ModHost(_services, _state, id => null, () => 0);
+            off.LoadAll(_dir, bundledRoot);
+            Assert.That(off.Find("capture-helper").Manifest.Enabled, Is.False, "off by default");
+            Assert.That(off.Find("capture-helper").Running, Is.False);
+            off.UnloadAll();
+
+            var host = new ModHost(_services, _state, id => id == "capture-helper" ? true : (bool?)false, () => 0);
+            host.LoadAll(_dir, bundledRoot);
+            var mod = host.Find("capture-helper");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(mod.Bundled, Is.True);
+
+            ArenaList();
+            _state.Battle = true;
+            _state.CaptureReady = false;
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, ArenaId = 0, Captures = 0 });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "E21", Enemy = true, ArenaId = 1, Captures = 7 });
+            _state.Battlers.Add(new ModBattler { Index = 22, Name = "E22", Enemy = true, ArenaId = 2, Captures = 10 });
+            _state.Battlers.Add(new ModBattler { Index = 23, Name = "E23", Enemy = true, ArenaId = -1 });
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "no labels without a Capture weapon");
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "the update handler goes after the first sync");
+            Assert.That(host.Handles(ModEvent.Frame), Is.False);
+
+            _state.CaptureReady = true;
+            _state.Update = 3;
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(2), "20 and 21; 22 is at 10, 23 isn't an arena fiend");
+            var w20 = Window(host, "capture-helper", "cap20");
+            var w21 = Window(host, "capture-helper", "cap21");
+            Assert.That(w20.Follow, Is.EqualTo(20));
+            Assert.That(w20.Show, Is.EqualTo(ModShow.Battle));
+            Assert.That(w20.Items[0].Text, Is.EqualTo("Captured 0/10"));
+            Assert.That(w21.Items[0].Text, Is.EqualTo("Captured 7/10"));
+
+            // 21 is captured: its label counts up; at 10 it goes
+            var e21 = _state.Battlers[1];
+            e21.Captures = 8; _state.Battlers[1] = e21;
+            _state.Update = 4;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(Window(host, "capture-helper", "cap21").Items[0].Text, Is.EqualTo("Captured 8/10"));
+            e21.Captures = 10; _state.Battlers[1] = e21;
+            _state.Update = 5;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(Window(host, "capture-helper", "cap21"), Is.Null, "a fiend at 10 shows nothing");
+
+            // a dead enemy loses its label; the weapon coming off clears the rest
+            var e20 = _state.Battlers[0];
+            e20.Dead = true; _state.Battlers[0] = e20;
+            _state.Update = 6;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0));
+            e20.Dead = false; _state.Battlers[0] = e20;
+            _state.Update = 7;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            _state.CaptureReady = false;
+            _state.Update = 8;
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "no labels once the Capture weapon is gone");
+
+            _state.CaptureReady = true;
+            _state.Update = 9;
+            host.Fire(ModEvent.CapturesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            _state.Battle = false;
+            host.Fire(ModEvent.BattleEnd, 3.0, "won");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "battle_end clears every label");
+        }
+
         private static string Toml2(string id, string extra = "") => Toml(id, 2, extra);
 
         private ModWindow Window(ModHost host, string mod, string id)
@@ -1290,7 +1520,7 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(12));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(13));
         }
 
         [Test]

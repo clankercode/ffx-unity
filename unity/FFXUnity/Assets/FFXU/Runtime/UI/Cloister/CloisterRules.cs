@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using FFXU.Api;
 using FFXU.Interop;
 
 namespace FFXU.Runtime.UI.Cloister
@@ -58,6 +59,18 @@ namespace FFXU.Runtime.UI.Cloister
             && !string.IsNullOrEmpty(worldLevel)
             && worldLevel.StartsWith("/map/", StringComparison.Ordinal)
             && string.Equals(viewMapLevel, worldLevel, StringComparison.Ordinal);
+
+        /// <summary>
+        /// Whether UI or live game-menu state blocks showing the cloister offer panel on this frame.
+        /// Delegates menu checks to <see cref="CutsceneSkip.HasBlockingMenu"/> and
+        /// <see cref="CutsceneSkip.HasNameEntry"/> so stale battle-only fields (such as
+        /// <c>Menus.BattleWindow</c> left non-zero after a fight) never hide the offer on the field.
+        /// </summary>
+        internal static bool IsOfferUiBlocked(Snapshot s, bool sceneReady, bool uiBlocked) =>
+            !sceneReady
+            || uiBlocked
+            || CutsceneSkip.HasBlockingMenu(s)
+            || CutsceneSkip.HasNameEntry(s);
 
         /// <summary>
         /// Whether choice 1 (take the Destruction Sphere's prize) is greyed out, and why.
