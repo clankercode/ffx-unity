@@ -20,15 +20,13 @@ namespace FFXU.Runtime.Looks.FallingWater
         internal string? Error;
         internal bool Battle;
 
-        internal bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || Battle && s.World.Battle || _jumped)
-            && !s.World.MapChange && (!_jumped || !s.World.MapLoading) && StateView3D.Instance?.MapLevel == s.World.Level;
+        internal bool Settled(GameHost host) => host.View.Current is { } s
+            && WarpWait.IsReady(host, s.World.Map, requireControl: !(Battle && s.World.Battle || _jumped));
 
         private bool _jumped;
 
-        /// <summary>Lane B296: a 3D room loaded from the save is shown (not the title), control or not.</summary>
-        private static bool RoomShown(GameHost host) => host.View.Current is { } s && s.World.Map > 0 && !s.World.MapChange
-            && !s.World.MapLoading && !string.IsNullOrEmpty(StateView3D.Instance?.MapLevel) && StateView3D.Instance!.MapLevel == s.World.Level
-            && !s.World.Level.Contains("/titl/");
+        /// <summary>Lane B296/B309: a 3D room loaded from the save is shown (not the title), control or not.</summary>
+        private static bool RoomShown(GameHost host) => WarpWait.AnyRoomShown(host);
 
         /// <summary>
         /// Lane B296: <c>--falling-water-warp</c> was given. The rooms it reaches (Bevelle's falls) may be in a cutscene,
@@ -73,8 +71,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                 if (!string.IsNullOrEmpty(check)) { Error = $"the jump to map {map} was refused: {check}"; yield break; }
                 if (!game.RequestMapJump(map, entrance)) { Error = $"the jump to map {map} was refused: {game.LastError}"; yield break; }
                 _jumped = true;
-                while (!late() && host.View.Current?.World.Map != map) yield return null;
-                while (!late() && !Settled(host)) yield return null;
+                while (!late() && !WarpWait.IsReady(host, map)) yield return null;
             }
             var walker = RoomAnimTest.Walker(on);
             foreach (var step in (GameSettings.Arg("falling-water-walk") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))

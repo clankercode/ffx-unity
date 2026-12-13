@@ -1140,8 +1140,8 @@ namespace FFXU.Runtime
                 while (!_finish)
                 {
                     var s = State;
-                    bool ok = s != null && s.World.Map == warp && s.World.PlayerControl && !s.World.MapChange && !s.World.MapLoading
-                        && !s.World.SceneLoading && Leader(s) != null && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0;
+                    bool ok = WarpWait.IsReady(Host, warp, requireControl: true) && s != null
+                        && !s.World.SceneLoading && Leader(s) != null && StateView3D.Instance is { ModelsPending: 0 };
                     if (ok && settled < 0) settled = Time.realtimeSinceStartupAsDouble;
                     if (!ok) settled = -1;
                     if (settled >= 0 && Time.realtimeSinceStartupAsDouble - settled > 1.2) break;

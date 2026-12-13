@@ -54,9 +54,10 @@ namespace FFXU.Runtime.Looks.Foliage
 
         // lane B295: --foliage-any-state takes rooms the game enters in a cutscene (no control), from its own camera
         private static readonly bool AnyState = GameSettings.Flag("foliage-any-state");
-        private static bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || AnyState) && !s.World.MapChange
-            && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && StateView3D.Instance?.MapLevel == s.World.Level
-            && StateView3D.Instance.ModelsPending == 0;
+        private static bool Settled(GameHost host, bool requireControl = true) => host.View.Current is { } s
+            && WarpWait.IsReady(host, s.World.Map, requireControl: requireControl && !AnyState)
+            && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+            && StateView3D.Instance is { ModelsPending: 0 };
 
         private double _deadline = double.MaxValue;
         private bool Late() => Time.realtimeSinceStartupAsDouble > _deadline;
@@ -105,6 +106,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 if (alternatives.Count > 0) rooms.Add(alternatives);
             }
             var walker = RoomAnimTest.Walker(gameObject);
+            bool jumped = false;
             // Lane B113: optional direct map jump (--foliage-jump=MAP[,ENTRANCE]) once the initial save settles,
             // matching MapSelfTest's --map-jump so checks can reach any room (cloisters, temples, squares) cleanly.
             if (GameSettings.Arg("foliage-jump") is { Length: > 0 } jumpSpec)
@@ -125,13 +127,16 @@ namespace FFXU.Runtime.Looks.Foliage
                     yield return null;
                 if (!host.Game!.RequestMapJump(targetMap, entrance))
                 { Finish(false, $"jump to map 0x{targetMap:x} refused: {host.Game.LastError}"); yield break; }
-                while (!Late() && host.View.Current?.World.Map != targetMap) yield return null;
+                // B309 review: control as before where the room gives it (Settled used to ask for it), else the grace
+                var jumpGate = new WarpWait.ControlOrGrace();
+                while (!Late() && !(jumpGate.Step(host, targetMap, Time.realtimeSinceStartupAsDouble) && StateView3D.Instance is { ModelsPending: 0 })) yield return null;
                 if (Late()) { Finish(false, $"timed out waiting for map 0x{targetMap:x} ({Where(host)})"); yield break; }
+                jumped = true;
             }
             int step = 0;
             while (true)
             {
-                while (!Late() && !Settled(host)) yield return null;
+                while (!Late() && !Settled(host, requireControl: rooms.Count > 0 || !jumped)) yield return null;
                 if (Late()) { Finish(false, $"timed out before the room settled ({Where(host)})"); yield break; }
                 // the room's people and props, and the foliage's set-up
                 while (!Late() && !foliage.Ready) yield return null;
@@ -1290,9 +1295,9 @@ namespace FFXU.Runtime.Looks.Foliage
                     break;
                 }
                 double stepLimit = Time.realtimeSinceStartupAsDouble + 30.0;
-                while (!late() && Time.realtimeSinceStartupAsDouble < stepLimit && host.View.Current?.World.Map != target)
-                    yield return null;
-                while (!late() && Time.realtimeSinceStartupAsDouble < stepLimit && (!Settled(host) || !foliage.Ready))
+                var stepGate = new WarpWait.ControlOrGrace(); // B309 review: control as before, else the grace
+                while (!late() && Time.realtimeSinceStartupAsDouble < stepLimit
+                    && !(stepGate.Step(host, target, Time.realtimeSinceStartupAsDouble) && StateView3D.Instance is { ModelsPending: 0 } && foliage.Ready))
                     yield return null;
                 if (late() || Time.realtimeSinceStartupAsDouble >= stepLimit)
                 {
@@ -1349,9 +1354,9 @@ namespace FFXU.Runtime.Looks.Foliage
             if (host.Game!.RequestMapJump(offTarget, 0))
             {
                 double offLimit = Time.realtimeSinceStartupAsDouble + 30.0;
-                while (!late() && Time.realtimeSinceStartupAsDouble < offLimit && host.View.Current?.World.Map != offTarget)
-                    yield return null;
-                while (!late() && Time.realtimeSinceStartupAsDouble < offLimit && (!Settled(host) || !foliage.Ready))
+                var offGate = new WarpWait.ControlOrGrace(); // B309 review: control as before, else the grace
+                while (!late() && Time.realtimeSinceStartupAsDouble < offLimit
+                    && !(offGate.Step(host, offTarget, Time.realtimeSinceStartupAsDouble) && StateView3D.Instance is { ModelsPending: 0 } && foliage.Ready))
                     yield return null;
                 for (int f = 0; f < 3; f++) yield return null;
                 CountPathRenderTextures(out int offTot, out int offPath, out int offTemp);
