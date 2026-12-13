@@ -25,8 +25,9 @@ namespace FFXU.Runtime.SelfTests
     /// <item><c>--rlf-clip=DIR</c>: 60 fps <see cref="FrameClip"/> of battle #1's end through results and back to field.</item>
     /// <item><c>--rlf-log=FILE</c>: per-frame CSV around every battle end (default <c>results-load-flash.csv</c> in data dir).</item>
     /// <item><c>--rlf-allow-flash</c>: report flash counts without failing (for before-fix evidence).</item>
-    /// <item><c>--rlf-music-gaps</c> (lane B190): also fail when a battle's start (its request until 2 s after it drew)
-    /// paused the game's mix or the output ran dry; each battle line reports both either way.</item>
+    /// <item><c>--rlf-music-gaps</c> (lanes B190, B279): also fail when a battle start, battle end/results/field return
+    /// (<c>startPauses</c>, <c>endPauses</c>), or cold room change (<c>--rlf-mode=room</c>) paused the game's mix or the
+    /// output ran dry; each battle/room line reports both either way.</item>
     /// <item><c>--rlf-room-jump=MAP</c> or <c>--rlf-room-devsave=N</c>: target for <c>--rlf-mode=room</c>.</item>
     /// <item><c>--rlf-census=DIR</c> (lane B248 review): a texture census of each battle's end and the 3 s after it
     /// (<see cref="TextureCensus"/>): <c>census.csv</c>, new render textures' contents and saturated frames as JPEGs.</item>
@@ -222,8 +223,8 @@ namespace FFXU.Runtime.SelfTests
                     if (!inEndWindow && sawCleanBattle && (now - cleanBattleAt > 0.3)
                         && (end.Open || viewOpen || !battle || s.World.Level != battleLevel || fadeOut))
                     {
-                        // the start's window ends with the battle (a short won battle can end within 2 s; the field
-                        // room after it is another music start, with its own long hold that may pause the sound)
+                        // the start's window ends with the battle (a short won battle can end within 2 s; the end
+                        // window below separately counts pauses through results and the field return)
                         if (startPauses < 0)
                         {
                             startPauses = AudioPause.NativePauses - pauses0;

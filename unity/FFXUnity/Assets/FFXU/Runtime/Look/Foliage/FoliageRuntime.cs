@@ -27,10 +27,10 @@ namespace FFXU.Runtime.Looks.Foliage
     /// <see cref="FoliageBudgetSplitter"/>) with async GPU texture probes and pure computation on a worker thread.
     /// While set-up runs, the room shows cleanly without foliage; once every layer is ready, all materials, meshes,
     /// and generated flora are revealed together in a single atomic frame.</para>
-    /// <para>Lane B141: a room shown under a full cover (the game's black fade, or the loading screen) holds the game
-    /// and its sound at that covered update until its foliage is revealed (<see cref="FoliageRevealHold"/>, capped at
-    /// 2 s), so the picture the cover lifts to already has its plants. The layers fade at twice their old distances
-    /// (<see cref="FoliageDistances"/>).</para>
+    /// <para>Lane B141/B279: a room shown under a full cover (the game's black fade, or the loading screen) holds the
+    /// game's updates (never its sound) at that covered update until its foliage is revealed (<see cref="FoliageRevealHold"/>,
+    /// capped at 2 s), so the picture the cover lifts to already has its plants. The layers fade at twice their old
+    /// distances (<see cref="FoliageDistances"/>).</para>
     /// </summary>
     [DefaultExecutionOrder(160)] // after StateView3D (100) and ShadowView (150): prop shadow casters are classified on Classic/Map before materials swap
     public sealed class FoliageRuntime : MonoBehaviour
@@ -212,7 +212,7 @@ namespace FFXU.Runtime.Looks.Foliage
         public int SetupFrames { get; private set; }
         /// <summary>Wall time from room change until foliage became visible, ms.</summary>
         public double ArrivalMs { get; private set; }
-        /// <summary>Lane B141: the current room's foliage holds the game (and sound) under its cover until it is revealed.</summary>
+        /// <summary>Lane B141/B279: the current room's foliage holds the game's updates (never sound) under its cover until it is revealed.</summary>
         public bool RevealHolding => _revealHold.Holding;
         /// <summary>Lane B141: how long the last reveal hold kept the game, ms (0 when none held).</summary>
         public double LastRevealHoldMs => _revealHold.LastHoldMs;

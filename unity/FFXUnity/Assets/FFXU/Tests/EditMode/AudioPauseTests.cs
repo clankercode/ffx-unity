@@ -107,6 +107,11 @@ namespace FFXU.Tests
             Assert.That(forbiddenHolders, Is.Empty,
                 "Only owner-initiated pauses (Esc menu, Pause while minimized) may hold AudioPause; loading/transition holds must not pause sound");
 
+            var audioPauseNativeCallers = hits.Where(h => h.Target == setAudioPaused).Select(h => h.RootType).Distinct().ToList();
+            var audioPauseListenerCallers = hits.Where(h => h.Target == setListenerPause).Select(h => h.RootType).Distinct().ToList();
+            Assert.That(audioPauseNativeCallers, Does.Contain(typeof(AudioPause)), "the scan sees AudioPause -> FfxGame.SetAudioPaused");
+            Assert.That(audioPauseListenerCallers, Does.Contain(typeof(AudioPause)), "the scan sees AudioPause -> AudioListener.pause");
+
             var directAudioCallers = hits
                 .Where(h => (h.Target == setAudioPaused || h.Target == setListenerPause) && h.RootType != typeof(AudioPause))
                 .Select(h => $"{h.RootType.FullName}.{h.Caller.Name} -> {h.Target.DeclaringType?.Name}.{h.Target.Name}")
