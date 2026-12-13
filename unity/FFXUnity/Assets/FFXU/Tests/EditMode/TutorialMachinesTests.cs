@@ -3,6 +3,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Text;
+using FFXU.Api;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI.Arena;
@@ -491,6 +492,44 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.SkipTutorialButton.SuppressAutoSkipAfterMonitor(102.9, 100.0), Is.True);
             Assert.That(FFXU.Runtime.UI.SkipTutorialButton.SuppressAutoSkipAfterMonitor(103.1, 100.0), Is.False);
             Assert.That(FFXU.Runtime.UI.SkipTutorialButton.SuppressAutoSkipAfterMonitor(10.0, -1000.0), Is.False);
+        }
+
+        [Test]
+        public void SkipTutorialSettingWinsOutsideTheMonitorGraceAndForcedWinsAlways()
+        {
+            // Review of lane B304: the grace only turns the setting off right after a Sphere Monitor frame.
+            double none = ArenaPage.NoSphereMonitor;
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.AutoSkipWanted(null, 500.0, none, true), Is.True,
+                "a story tutorial with no Sphere Monitor before it is skipped when the setting says Skip");
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.AutoSkipWanted(null, 500.0, 499.0, true), Is.False,
+                "a tutorial picked on a Sphere Monitor plays");
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.AutoSkipWanted(null, 500.0, 496.0, true), Is.True,
+                "after the grace the setting decides again");
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.AutoSkipWanted(null, 500.0, 499.0, false), Is.False);
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.AutoSkipWanted(true, 500.0, 499.0, false), Is.True);
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.AutoSkipWanted(false, 500.0, none, true), Is.False);
+        }
+
+        [Test]
+        public void SphereMonitorStampResetsOnRoomChangeLoadBattleAndTitle()
+        {
+            // Review of lane B304: the stamp must not carry a "play this tutorial" into another room or a load.
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.MonitorStampResets(null), Is.True, "no game");
+            var s = new Snapshot();
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.MonitorStampResets(s), Is.True, "title: no save loaded");
+            s.Save.Valid = true;
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.MonitorStampResets(s), Is.False, "field, same room");
+            s.World.MapChange = true;
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.MonitorStampResets(s), Is.True, "room change");
+            s.World.MapChange = false;
+            s.World.MapLoading = true;
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.MonitorStampResets(s), Is.True, "map load (save load, F7 reload)");
+            s.World.MapLoading = false;
+            s.World.SceneLoading = true;
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.MonitorStampResets(s), Is.True, "scene load");
+            s.World.SceneLoading = false;
+            s.World.Battle = true;
+            Assert.That(FFXU.Runtime.UI.SkipTutorialButton.MonitorStampResets(s), Is.True, "battle");
         }
 
         [Test]
