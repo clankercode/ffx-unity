@@ -467,7 +467,9 @@ namespace FFXU.Runtime
                 var s = host.View.Current;
                 if (s != null)
                 {
-                    if (!arrived && s.World.Level != from)
+                    // lane B275: a sphere's own map can play in the very level the save stands in (bsmm0000, map 252,
+                    // is a scene in bsil00), so the map number arriving counts too
+                    if (!arrived && (s.World.Level != from || s.World.Map == map))
                     {
                         arrived = true;
                         seen = s.World.Level;
