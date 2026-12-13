@@ -14,21 +14,21 @@ Read-only, zero-GC C ABI `ffxu_ronso_record` (`native/ffx-unity-core/src/ronso.r
 - Bundled mod `StreamingAssets/mods/ronso-hint` (`enabled = true`, API 10, event-driven) + original 64×64 Ronso medallion PNG (`tools/make-ronso-icon.py`, no game art). Documented in `docs/modding.md`.
 
 ## Teaching enemies verified against game data
-`ronso::tests::game_data_ronso_rage_census_matches_status_rom` checked all 12 `st_number.bin` Rages (`0x3068` Jump starting + 11 learnable) across every `mNNN.bin` spoils record (29 teaching monsters, 0 invalid values, 0 underwater):
+`ronso::tests::game_data_ronso_rage_census_matches_status_rom` checked all 12 `st_number.bin` Rages (`0x3068` starting + 11 learnable) across every `mNNN.bin` spoils record (29 teaching monsters, 0 invalid values, 0 underwater):
 
-| Rage | Command | Teaching enemies |
-|---|---|---|
-| Fire Breath | `0x3069` | `m055` Dual Horn, `m056` Valaha, `m057` Grendel, `m228` Dual Horn |
-| Seed Cannon | `0x306a` | `m039` Ragora, `m040` Grat, `m221` Sandragora, `m234` Ragora |
-| Self-Destruct | `0x306b` | `m193` Bomb, `m194` Grenade, `m218` Puroboros, `m226` Bomb |
-| Thrust Kick | `0x306c` | `m195` YKT-63, `m196` YKT-11 |
-| Stone Breath | `0x306d` | `m185` Basilisk, `m186` Anacondaur |
-| Aqua Breath | `0x306e` | `m087` Chimera, `m088` Chimera Brain, `m227` Chimera |
-| Doom | `0x306f` | `m050` Ghost, `m220` Wraith |
-| White Wind | `0x3070` | `m021` Dark Flan, `m219` Spirit |
-| Bad Breath | `0x3071` | `m064` Malboro, `m065` Great Malboro |
-| Mighty Guard | `0x3072` | `m085` Behemoth, `m086` Behemoth King |
-| Nova | `0x3073` | `m100` Omega Weapon, `m276` Nemesis |
+| Command | Teaching monsters (file IDs) |
+|---|---|
+| `0x3069` | `m055`, `m056`, `m057`, `m228` |
+| `0x306a` | `m039`, `m040`, `m221`, `m234` |
+| `0x306b` | `m193`, `m194`, `m218`, `m226` |
+| `0x306c` | `m195`, `m196` |
+| `0x306d` | `m185`, `m186` |
+| `0x306e` | `m087`, `m088`, `m227` |
+| `0x306f` | `m050`, `m220` |
+| `0x3070` | `m021`, `m219` |
+| `0x3071` | `m064`, `m065` |
+| `0x3072` | `m085`, `m086` |
+| `0x3073` | `m100`, `m276` |
 
 ## Tests (verified failing without their change)
 - Native: `tools/native.sh clippy` clean (`-D warnings`); `tools/native.sh test linux -p ffx-unity-core --lib -- ronso status_overdrive` -> **6/6 passed**, 0 skipped (`ronso` reader + `status_overdrive` + full game-data census).
@@ -36,10 +36,10 @@ Read-only, zero-GC C ABI `ffxu_ronso_record` (`native/ffx-unity-core/src/ronso.r
 
 ## Live checks, pictures, cost and sweep
 All live runs used developer saves with `--mods --assume-focus --language=en` and 0 log-scan exceptions:
-- **Teaching + Lancet (`--devsave=45 --battle=30,0,4`)**: PASS. Both Basilisks (`0x306d`) show the icon (`before-lancet.png`, zoomed `before-lancet-zoom.png`); Kimahri Lancets Basilisk A -> `ffx mods: rage_learnt 0x306d` -> both icons vanish immediately mid-battle (`after-lancet.png`, zoomed `after-lancet-zoom.png`).
+- **Teaching + Lancet (`--devsave=45 --battle=30,0,4`)**: PASS. Both teaching enemies (`0x306d`) show the icon (`before-lancet.png`, zoomed `before-lancet-zoom.png`); Kimahri uses Lancet on the first -> `ffx mods: rage_learnt 0x306d` -> both icons vanish immediately mid-battle (`after-lancet.png`, zoomed `after-lancet-zoom.png`).
 - **4:3 + UI scale 1.5 (`1024x768`, `--ronso-ui-scale=1.5`)**: PASS (`4x3-scale15.png`), icons crisp and well-placed.
-- **No teaching enemy (`--devsave=45 --battle=34,0,0`)**: PASS (`no-teach.png`), Larva + Gold Element, 0 icons.
-- **Before Kimahri joins (`--devsave=7 --battle=30,0,4`)**: PASS (`unjoined.png`), `joined=False`, 2 Basilisks, 0 icons.
+- **No teaching enemy (`--devsave=45 --battle=34,0,0`)**: PASS (`no-teach.png`), no teaching enemy, 0 icons.
+- **Before Kimahri joins (`--devsave=7 --battle=30,0,4`)**: PASS (`unjoined.png`), `joined=False`, 2 teaching enemies, 0 icons.
 - **Cost (`x-left --exclusive`, 1861×1024 Vulkan, 2 icons, 6 s A/B/A/B)**:
   - `GPU during the run: others 0.5% on average, 1.1% at most (18:38:18 gnome-shell:1.1), over 19 samples; GPU busy 51% on average; shader clock 800-1245 MHz, memory clock 100-875 MHz; box CPU busy 24% on average, 30% at most`.
   - Off (off-1 / off-2): `mods` 0.000 ms, `mods alloc` 0 B, frame GC p95/p99 2480/2480 B, `mainWork` 2.860 / 2.874 ms, `render` 1.361 / 1.339 ms, `gpu` 3.176 / 3.169 ms.
