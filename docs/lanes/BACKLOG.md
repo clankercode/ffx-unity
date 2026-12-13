@@ -784,6 +784,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
   B260 ready bbc292c6a (report 5de288f7f): only cards whose gear crosses the safe edge turn inward (≤72°), middle
   members unchanged; 39/39, sweep 3/3 → Opus-high review `review-picker-framing`.
+  **B260 landed 95ee80cb9** (owner check 242; agy Neon lane, Opus-high review: land with follow-ups, 1 fix 416defb0f:
+  no outward turn, leftovers go to the card shift; B258 merged, both sides). Off-axis shift, stage aspect 1.24, gear
+  hull and idle sampling all needed; inward turn 72°/66°/60° at 4:3/16:9/21:9; first open 2.62 → 2.65 ms, open
+  0.881 → 0.888 ms, GPU +0.15 ms (wider cells). Follow-ups: (a) rule for gear that can't fit at 72° (clip or
+  shrink); (b) time the framing work done while the picker is shut; (c) tests for the turn search and the screen
+  budgets; (d) GPU +0.15 ms (widen edge cells only); (e) live resize with the picker open not run.
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long

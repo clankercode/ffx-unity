@@ -1844,6 +1844,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      with no stutter.
      Result:
 
+242. **Party picker keeps gear on screen** (B260 picker-framing, 95ee80cb9). Devsave 109, Triangle › Status, both looks,
+     at 4:3, 16:9 and 21:9: Tidus's and Auron's swords stay on screen; edge members turn toward the party (Tidus up
+     to 66-72°, side-on); middle members look as before. Does the turn read well? At 4:3 his arm and sword overlap
+     Wakka's card: acceptable, or shrink him instead?
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
