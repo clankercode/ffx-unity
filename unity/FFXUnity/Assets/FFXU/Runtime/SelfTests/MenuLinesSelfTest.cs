@@ -158,18 +158,24 @@ namespace FFXU.Runtime.SelfTests
                     yield break;
                 }
 
-                // Switch to Tab 1 (Set Mode) on the bar first.
-                if (od.State.Focus == OverdriveFocus.Bar && od.State.BarCursor != 1)
+                Debug.Log($"ffx selftest menu-lines: Overdrive opened chr={od.State.ChrId} focus={od.State.Focus} bar={od.State.BarCursor} learned={od.State.LearnedModeCount}");
+
+                // Return to Bar if OpenMainOption's confirm entered OverdrivesList, then switch to Tab 1 (Set Mode).
+                if (od.State.Focus != OverdriveFocus.ModesList)
                 {
-                    od.ClickTabForTest(1);
-                    yield return WaitUntil("overdrive tab 1", () =>
-                        od.State.BarCursor == 1 || od.State.Focus == OverdriveFocus.ModesList, StallSeconds);
-                    if (_done) yield break;
-                    yield return WaitSeconds(0.2);
+                    if (od.State.Focus != OverdriveFocus.Bar || od.State.BarCursor != 1)
+                    {
+                        od.ClickTabForTest(1);
+                        yield return WaitUntil("overdrive tab 1", () =>
+                            (od.State.Focus == OverdriveFocus.Bar && od.State.BarCursor == 1 && od.State.InputReady)
+                            || (od.State.Focus == OverdriveFocus.ModesList && od.State.InputReady), StallSeconds);
+                        if (_done) yield break;
+                        yield return WaitSeconds(0.2);
+                    }
                 }
 
-                // While on the bar, scan party members with R1 to pick the member with the most learned modes (>= 3 preferred).
-                if (od.State.Focus == OverdriveFocus.Bar && od.State.LearnedModeCount < 3)
+                // While on the bar, scan party members with R1 to pick the member with the most learned modes (>= 4 preferred, e.g. Kimahri 5/17 on devsave 95).
+                if (od.State.Focus == OverdriveFocus.Bar && od.State.LearnedModeCount < 4)
                 {
                     int members = Math.Max(1, (int)od.State.MemberCount);
                     int bestCount = od.State.LearnedModeCount;
@@ -182,7 +188,7 @@ namespace FFXU.Runtime.SelfTests
                             bestCount = od.State.LearnedModeCount;
                             bestChr = od.State.ChrId;
                         }
-                        if (bestCount >= 3) break;
+                        if (bestCount >= 4) break;
                         byte prev = od.State.ChrId;
                         yield return TapUntil(host, R1Scan, "overdrive switch member", () => od.State.ChrId != prev);
                         if (_done) yield break;
@@ -197,21 +203,23 @@ namespace FFXU.Runtime.SelfTests
                     }
                 }
 
-                // Confirm into ModesList.
+                // Confirm into ModesList (ClickTabForTest(1) when already on BarCursor == 1 confirms cleanly).
                 if (od.State.Focus != OverdriveFocus.ModesList)
                 {
-                    if (od.State.Focus == OverdriveFocus.Bar && od.State.BarCursor != 1)
+                    if (od.State.Focus != OverdriveFocus.Bar || od.State.BarCursor != 1)
                     {
                         od.ClickTabForTest(1);
                         yield return WaitUntil("overdrive tab 1 reselect", () =>
-                            od.State.BarCursor == 1 || od.State.Focus == OverdriveFocus.ModesList, StallSeconds);
+                            (od.State.Focus == OverdriveFocus.Bar && od.State.BarCursor == 1)
+                            || od.State.Focus == OverdriveFocus.ModesList, StallSeconds);
                         if (_done) yield break;
                         yield return WaitSeconds(0.18);
                     }
                     if (od.State.Focus != OverdriveFocus.ModesList)
                     {
-                        yield return TapUntil(host, ConfirmScan, "overdrive modes list",
-                            () => od.State.Focus == OverdriveFocus.ModesList && od.State.InputReady);
+                        od.ClickTabForTest(1);
+                        yield return WaitUntil("overdrive modes list", () =>
+                            od.State.Focus == OverdriveFocus.ModesList && od.State.InputReady, StallSeconds);
                         if (_done) yield break;
                     }
                 }
