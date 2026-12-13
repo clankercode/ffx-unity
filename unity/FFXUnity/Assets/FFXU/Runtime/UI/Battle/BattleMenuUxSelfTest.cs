@@ -49,6 +49,10 @@ namespace FFXU.Runtime.UI.Battle
         private long _p2Plays;
         private int _p2Frames;
         private int _reopenClicks; // lane B284: Party clicks made for the reopen step
+        // review B284: live reserve gear pieces before leaving the battle, and the win request it sends
+        private long _reopenGearLive;
+        private bool _winSent;
+        private double _winAt;
         private Vector2 _p1Point;
         private int _lockCureParty, _lockCureEnemy, _lockAttackEnemy, _lockAttackParty, _lockDriftPassed;
         private int _lockSub, _lockChooser = -1, _lockWantActor = -1, _lockSweepStep;
@@ -1084,8 +1088,41 @@ namespace FFXU.Runtime.UI.Battle
                     _captureWait = 6; _shotSub = 3; return;
                 }
                 Debug.Log($"ffx battle-ux: part2-swap reopen {StateView3D.Instance?.DescribeReserveGear()}");
+                // review B284: leave the battle (win it) and check every reserve gear piece went with it
+                _reopenGearLive = ReserveGearStage.Made - ReserveGearStage.Destroyed;
+                _winSent = false;
+                Go(46, now);
+                return;
+            }
+
+            // Phase 46 (review B284): the battle won, back on the field: no reserve gear piece is left alive
+            if (_phase == 46)
+            {
+                if (s.World.Battle)
+                {
+                    if (!_winSent || (now - _phaseAt > 4 && data.View.BattleActive && now - _winAt > 4))
+                    {
+                        // the request waits for a settled turn; shut the Party list first so the win is not taken as a pick
+                        if (view.ReserveOpen) Tap(host, s, Cancel, now, 0.4);
+                        else if (host.Game is { } g && g.RequestBattleWin()) { _winSent = true; _winAt = now; }
+                    }
+                    if (now - _phaseAt > 60)
+                        Finish(false, $"part2-swap leave: the battle did not end ({StateView3D.Instance?.DescribeReserveGear()})");
+                    return;
+                }
+                if (now - _phaseAt < 1.0) return;
+                int left = StateView3D.Instance?.ReserveGear.Count ?? -1;
+                long live = ReserveGearStage.Made - ReserveGearStage.Destroyed;
+                if (left != 0 || live != 0)
+                {
+                    if (now - _phaseAt < 6.0) return;
+                    Finish(false, $"part2-swap leave: {left} reserve gear pieces kept, {live} live (made {ReserveGearStage.Made}, "
+                        + $"destroyed {ReserveGearStage.Destroyed}) after the battle :: {StateView3D.Instance?.DescribeReserveGear()}");
+                    return;
+                }
                 Finish(true, $"part2-swap ({tag}): swapped {_p2OldChooser} -> {_p2SwapIn}; reopened list: {_p2Rows}/{_p2Rows} reserve portraits "
-                    + $"hold their weapons, {_p2OldChooser} among them");
+                    + $"hold their weapons, {_p2OldChooser} among them; left the battle: {_reopenGearLive} live gear pieces -> 0 "
+                    + $"(made {ReserveGearStage.Made} = destroyed {ReserveGearStage.Destroyed})");
             }
         }
 
