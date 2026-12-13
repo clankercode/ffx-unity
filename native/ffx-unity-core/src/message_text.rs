@@ -169,9 +169,12 @@ fn read_game_text(mem: &Overlay<'_>, at: u32, limit: u32) -> Option<Vec<u8>> {
 pub(crate) const SPEAKER_MARK: [u8; 2] = [0x08, 0x53];
 /// `g_MacroDic` (`0x01869eb0`): the macro dictionary's section table (`MacroDic_Section`: `table - 0x4c + code * 4`).
 const MACRO_DIC: u32 = 0x0186_9eb0;
-/// The dictionaries of people's names: section 6 (code `19`, the story's speakers: Barthello, Jecht, Seymour)
-/// and 7 (code `1a`, the blitzball players and crowd: Datto, Letty).
-const NAME_SECTIONS: [u32; 2] = [6, 7];
+/// The dictionaries of people's names, by the macro code that names them: `19` (`macrodic.dcp` section 6, the
+/// story's speakers) and `1a` (section 7, the blitzball players and crowd). `MacroDic_Section(n)` and
+/// `TOGetChangeMacroAddress` read the section of code `n` at `table - 0x4c + n * 4`, so code `0x13 + k` is file
+/// section `k` (review of lane B274: the lane read `table - 0x4c + 6 * 4`, before the table, and no plain name
+/// ever matched in the game).
+const NAME_CODES: [u32; 2] = [0x19, 0x1a];
 /// `g_SaveChrNames` (`0x01132ddc`): the party's and aeons' names, 0x14 bytes each.
 const SAVE_CHR_NAMES: u32 = 0x0113_2ddc;
 /// The longest first line looked up as a plain name.
@@ -258,31 +261,46 @@ fn draws_after(bytes: &[u8]) -> bool {
 }
 
 /// Whether `name` (game-encoded characters) is an entry of the name dictionaries or a party member's name.
+///
+/// Review of lane B274: the dictionaries' entries (two sections, about 200 names) are read past the overlay's
+/// dependency tracking: tracked, every short plain first line kept some 400 reads that the text cache compared again
+/// on every frame. The dictionary is loaded once (`MacroDic_Load`, a text language needs a restart) and its table
+/// pointer is still tracked, so a reload still expands the text again. The party's names stay tracked (a rename).
 fn plain_name(mem: &Overlay<'_>, name: &[u8]) -> bool {
     let table: u32 = mem.read(MACRO_DIC);
     if table != 0 {
-        for section in NAME_SECTIONS {
-            let at: u32 = mem.read(table.wrapping_sub(0x4c).wrapping_add(section * 4));
+        let untracked = |at: u32, out: &mut [u8]| {
+            if !mem.reader.read_bytes(at, out) {
+                out.fill(0);
+            }
+        };
+        let u16_at = |at: u32| {
+            let mut b = [0u8; 4];
+            untracked(at, &mut b);
+            (u32::from_le_bytes(b), u32::from(u16::from_le_bytes([b[0], b[1]])))
+        };
+        for code in NAME_CODES {
+            let (at, _) = u16_at(table.wrapping_sub(0x4c).wrapping_add(code * 4));
             if at == 0 {
                 continue;
             }
-            let count = u32::from(mem.read::<u16>(at)) / 4;
+            let count = u16_at(at).1 / 4;
             for e in 0..count.min(0x400) {
-                let text = at.wrapping_add(u32::from(mem.read::<u16>(at.wrapping_add(e * 4))));
-                if game_string_is(mem, text, name) {
+                let text = at.wrapping_add(u16_at(at.wrapping_add(e * 4)).1);
+                if game_string_is(&untracked, text, name) {
                     return true;
                 }
             }
         }
     }
-    (0..18).any(|id| game_string_is(mem, SAVE_CHR_NAMES + id * 0x14, name))
+    (0..18).any(|id| game_string_is(&|at, out: &mut [u8]| mem.read_bytes(at, out), SAVE_CHR_NAMES + id * 0x14, name))
 }
 
 /// Whether the NUL-ended game string at `at` is `want`, byte for byte.
-fn game_string_is(mem: &Overlay<'_>, at: u32, want: &[u8]) -> bool {
+fn game_string_is(read: &dyn Fn(u32, &mut [u8]), at: u32, want: &[u8]) -> bool {
     let mut got = [0u8; MAX_NAME + 1];
     let len = want.len() + 1;
-    mem.read_bytes(at, &mut got[..len]);
+    read(at, &mut got[..len]);
     got[..want.len()] == *want && got[want.len()] == 0
 }
 

@@ -1205,8 +1205,9 @@ fn albhed_test_override_handles_non_utf8_os_args() {
 }
 
 // Lane B274: who speaks a subtitle. Synthetic bytes only (game-encoded: 0x50 'A', 0x70 'a', 0x3a space, 0x03 line
-// break); a fake name dictionary at 0xa000 with section 6 at 0xa100 (entry 0 "Ari") and section 7 at 0xa200 (entry 0
-// "Bo"), and party name 0 "Tee".
+// break); a fake name dictionary at 0xa000 whose code-19 section (file section 6) is at 0xa100 (entry 0 "Ari") and
+// code-1a section (file section 7) at 0xa200 (entry 0 "Bo"), placed where `MacroDic_Section` reads them
+// (`table - 0x4c + code * 4`), and party name 0 "Tee".
 fn speaker_memory() -> BTreeMap<u32, u8> {
     let mut m = BTreeMap::new();
     let mut put = |at: u32, data: &[u8]| {
@@ -1215,8 +1216,8 @@ fn speaker_memory() -> BTreeMap<u32, u8> {
         }
     };
     put(super::MACRO_DIC, &0xa000u32.to_le_bytes());
-    put(0xa000 - 0x4c + 6 * 4, &0xa100u32.to_le_bytes());
-    put(0xa000 - 0x4c + 7 * 4, &0xa200u32.to_le_bytes());
+    put(0xa000 - 0x4c + 0x19 * 4, &0xa100u32.to_le_bytes());
+    put(0xa000 - 0x4c + 0x1a * 4, &0xa200u32.to_le_bytes());
     put(0xa100, &[4, 0, 0, 0]); // one entry, its text at +4
     put(0xa104, &[0x50, 0x81, 0x78, 0]); // "Ari"
     put(0xa200, &[4, 0, 0, 0]);
@@ -1322,8 +1323,40 @@ fn a_marked_window_text_carries_the_mark_after_the_expanded_name() {
     let text = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
     let first_break = text.iter().position(|&b| b == 3).expect("a line break");
     assert_eq!(&text[first_break - 2..first_break], &super::SPEAKER_MARK, "{text:02x?}");
+    // review of lane B274: the game's own expansion of `{19:30}` reads the section the plain-name lookup reads
+    assert_eq!(&text[..first_break - 2], &[0x50, 0x81, 0x78], "{text:02x?}");
     // battle help and the status line are not subtitles
     let mut cache = super::TextCache::default();
     let help = cache.resolve(&mut mem, 16, 0, 0x7000, 32);
     assert!(!help.windows(2).any(|w| w == super::SPEAKER_MARK), "{help:02x?}");
+}
+
+#[test]
+fn a_plain_name_line_keeps_no_dictionary_reads_as_cache_dependencies() {
+    // review of lane B274: the dictionaries' ~200 entries were dependencies of every short plain first line, all
+    // compared again on every frame; only the table pointer (a reload) and the party's names (a rename) count
+    let mut bytes = speaker_memory();
+    for (i, b) in [0x50u8, 0x81, 0x78, 0x03, 0x50, 0x70, 0].iter().enumerate() {
+        bytes.insert(0x7000 + i as u32, *b);
+    }
+    let reader = |at: u32, out: &mut [u8]| {
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = *bytes.get(&(at + i as u32)).unwrap_or(&0);
+        }
+        true
+    };
+    let mut mem = super::Overlay {
+        reader: &reader,
+        writes: Default::default(),
+        language: 1,
+        albhed: false,
+        reads: Default::default(),
+        tracking: false,
+    };
+    let mut cache = super::TextCache::default();
+    let text = cache.resolve(&mut mem, 0, 0, 0x7000, 32);
+    assert!(text.windows(2).any(|w| w == super::SPEAKER_MARK), "{text:02x?}");
+    let reads = &cache.windows[0].as_ref().expect("cached").reads;
+    assert!(reads.iter().any(|d| d.addr == super::MACRO_DIC), "the table pointer is a dependency");
+    assert!(!reads.iter().any(|d| (0xa000 - 0x4c..0xa300).contains(&d.addr)), "dictionary reads were kept");
 }
