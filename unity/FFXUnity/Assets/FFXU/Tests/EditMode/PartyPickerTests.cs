@@ -555,10 +555,15 @@ namespace FFXU.Tests
 
             // Row 0 -> Row 1 with Down; Row 1 -> Row 0 with Up; Left/Right along each row.
             Assert.That(PartyPickerView.ResolveGridMove(state, 4, 0, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(4));
-            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 1, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(5));
-            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 2, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(6));
+            // Review fix (B293): the short second row is drawn centred (x 0.5, 1.5, 2.5 under columns 0-3), so each
+            // card of row 0 goes to the nearest drawn card below, not the one sharing its left-aligned column index.
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 1, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(4),
+                "card 1 sits midway over 4 and 5: the tie goes to the lower row");
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 2, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(5));
             Assert.That(PartyPickerView.ResolveGridMove(state, 4, 3, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(6),
-                "short second row falls back to nearest card below");
+                "short centred second row: nearest drawn card below");
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 6, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Up), Is.EqualTo(2),
+                "card 6 is drawn between 2 and 3, not under 2 alone");
             Assert.That(PartyPickerView.ResolveGridMove(state, 4, 4, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Up), Is.EqualTo(0));
             Assert.That(PartyPickerView.ResolveGridMove(state, 4, 5, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Right), Is.EqualTo(6));
             Assert.That(PartyPickerView.ResolveGridMove(state, 4, 5, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Left), Is.EqualTo(4));
