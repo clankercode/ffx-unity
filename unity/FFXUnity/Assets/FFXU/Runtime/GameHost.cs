@@ -247,6 +247,7 @@ namespace FFXU.Runtime
                     Game.SetNativeOpening(NativeOpening);
                     Game.SetMessageSkip(UI.MessageSkip.Active);
                     Game.SetApShare(UI.ApShare.Active);
+                    Game.SetAlwaysSensor(UI.AlwaysSensor.Active);
                     if (BuildFlavor.IsDev && GameSettings.Flag("atel-stall")) FfxGame.EnableAtelStallCheck();
                     // lane C2: the shadow replays the game's Atel interpreter, recorded from the boot on (docs/shadow.md)
                     if (GameSettings.Flag("shadow") && !FfxGame.EnableAtelShadow()) Debug.LogWarning("ffx shadow: the plug-in has no Atel record");

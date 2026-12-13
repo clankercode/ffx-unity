@@ -156,6 +156,70 @@ state. It is the same key the self-test's stall check uses (lane B213).
   allocations minus reclaimed) from cumulative bytes allocated. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
+### Interface scale (lane B273)
+
+- **Settings › Interface › Interface scale** is a slider from 30% to 400%,
+  logarithmic so 100% sits near the middle. It snaps to round stops: 5% steps
+  below 100%, 10% to 200%, 25% above. Left/Right, the pad and the mouse wheel
+  step one stop and apply at once; a mouse drag shows the value as it moves
+  and applies it when the button is let go.
+- **The new 100% is 0.8× the size before** (owner, 2026-12-13). The setting
+  (`UserSettings.UiScale`, 1 = 100%) is unchanged: an old settings file reads
+  100% and gets the smaller size, with no migration.
+- **One function gives the panel scale**: `InterfaceScale.Panel(setting)` =
+  0.8 × setting, at most `InterfaceScale.FitPanel()`: the largest panel scale
+  at which the window's layout area still holds the area every view was
+  checked in (1280×720 at 1.3, where the battle party panel and CTB list
+  nearly meet). The panel scales with the screen (Expand), so every landscape
+  window (1280×720, 1920×1080, 3440×1440, 3840×2160, 4:3) has that same room
+  and stops at 162%; a portrait window fits less. Larger settings are kept and
+  shown as "400% (fits at 162%)". `Ui` re-applies the scale each frame, so a
+  resized window gets what fits. `Ui.SetScale(setting)`, `Ui.Awake`, `SkipFmvButton` and
+  `SkipTutorialButton` read it; the bug report writes both the setting and the
+  panel scale. Self-test flags that take a UI scale (`--gear-ui-scale`,
+  `--blitz-ui-scale`, `--tutorial-ui-scale`, `--portrait-ui-scale`) take the
+  setting, 30 to 400. `--ui-scale=P` (`150`, `150%` or `1.5`) sets it for a
+  run, for checks and pictures (with `--selftest-ux --ux-shots=DIR`: the Esc
+  menu, every Settings page and a dialogue choice; `--selftest-battle`: a
+  battle). Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
+- **The Esc menu and Settings box** is sized in screen percent while its
+  rows grow with the scale, so above 106% (panel scale 0.85) it takes nearly
+  the whole window (`pc-shell-large`, `PauseView.FitShell`, checked each open
+  frame so a slider change while open applies at once). At 125% the old
+  compact box cut off "Quit to desktop" at 16:9.
+- Not scaled by it: the developer overlays (F9, F12: `DevPanelScale`), the
+  loading screen, the setup flow and the mods' panels, which keep their own
+  sizes as before.
+
+### Subtitle size (lane B282)
+
+- **Settings › Interface › Subtitle size** (beside Subtitle background and
+  Subtitle speaker) is a semi-logarithmic slider from 50% to 200% (100% at the
+  middle; 5% steps below 100%, 10% steps above) with a Reset button (and Confirm
+  resets to 100%). Saved as `UserSettings.SubtitleScale` (default 1 = 100%).
+  `--subtitle-scale=N` (percent or factor) overrides it for one run and greys
+  and locks the row.
+- **One effective-size helper (`SubtitleScale`)**: multiplies the active
+  `InterfaceScale` panel scale by `SubtitleScale` and clamps to what fits the
+  window's safe area (`MaxCombinedScale = 2.0`, width-fit `MinCharsAcross = 24`,
+  and an 8 px physical readability floor). At 100% the multiplier is strictly
+  `1.0` and all inline overrides stay `StyleKeyword.Null` (identical to before
+  lane B282). At other sizes, body/speaker font sizes and panel coordinates snap
+  to whole physical pixels so smaller subtitles stay crisp without half-pixel
+  blur.
+- **Scope (`MessageView.IsSubtitleWindow`)**: scales only plateless subtitle
+  windows (`IsBare`: kinds 1 and 2 with no choice rows), excluding blitzball
+  2D-aligned stat-row name tags (`blitz && IsCornerAnchor`), pitched blitzball
+  logs (`UsesGamePitch`), and non-movie 2D route-map borderless labels
+  (`IsBorderlessLabel`). Scales body text, stroke/fill layers, speaker names
+  (all styles), soft band outsets (kept ≥ `BandFeather`), and page-break marks;
+  updates live mid-scene with zero per-frame allocation when unchanged. Plated
+  dialogue boxes, choices, tutorials, shops, menus, and HUD are untouched.
+- **Layout**: grows upward from the bottom edge inside `SafeArea`, wraps inside
+  the safe width, clears `#battle-party` in battle (`ClearObstacle`), and clears
+  `SkipFmvButton` during movies (`ClearLeftObstacle`).
+- Tests: `Tests/EditMode/SubtitleScaleTests.cs`.
+
 ### The left rail's map and place (lane B111)
 
 Under the wordmark the rail shows where the player is (`PauseInfoView`, filled
@@ -692,6 +756,19 @@ not petrified `+0xdce == 0`, and having accumulated `AP > START_AP`) in `g_BtlTo
 and `g_BtlCountsBattle` (skipping Game Over and Soft Reset), so all party members appear
 on the results screen and receive AP through the game's own `MsBtlGetTerm` and
 `BtlEnd_CountApSteps` pipeline as if they had participated.
+
+### Always-on Sensor (`AlwaysSensor`, lane B281)
+
+**Settings › Game › Sensor** (`UserSettings.AlwaysSensor`, default **Off**; choices
+**Off** / **Always on**; command line `--always-sensor=on|off` or `--always-sensor`)
+pushes the switch live to the native Sensor observer (`ffxu_set_always_sensor` in
+`native/ffx-unity-core/src/sensor.rs`). Display-only: nothing is written to game memory.
+When **Always on**, targeting a single fiend behaves as if a party member with Sensor is
+active (HP, elemental affinities, active statuses, and Sensor help show without a Sensor
+weapon). In the battle aiming HUD, fiends with the hidden-from-Sensor bit (`+0x5b8` bit 3)
+stay hidden until Scanned, and group targets, `LIBRA_AUTO`, the battle help toggle, and
+Scan are unchanged. (Lua mods' `revealed` flag mirrors `PartySensor`, matching a real
+Sensor weapon.)
 
 ### Triangle-menu Formation page (`Formation/`, lane B117)
 

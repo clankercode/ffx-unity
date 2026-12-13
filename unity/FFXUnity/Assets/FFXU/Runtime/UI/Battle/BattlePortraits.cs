@@ -38,6 +38,8 @@ namespace FFXU.Runtime.UI.Battle
             /// <summary>The battler shown (-1: free), the size asked for, the size last drawn at, and its canvas render size.</summary>
             public int Battler, Size, Shown, CanvasSize, HeldDraws;
             public bool Ready, Framed;
+            /// <summary>Review B272, for the checks: the last draw was a reserve member (the party-switch list).</summary>
+            public bool Reserve;
             public string Why;
             /// <summary>For the checks: how the picture was framed last (<see cref="Aim"/>'s path).</summary>
             public string? Path;
@@ -385,6 +387,11 @@ namespace FFXU.Runtime.UI.Battle
         }
         internal double DrawnAt(int cell) => _cells[cell].Drawn;
         internal int HeldDrawCount(int cell) => (uint)cell < Cells ? _cells[cell].HeldDraws : 0;
+        /// <summary>Review B272, for the checks: the slot holds a ready picture of a reserve member.</summary>
+        internal bool IsReadyReserve(int cell) => (uint)cell < Cells && InUse(_cells[cell]) && _cells[cell].Ready && _cells[cell].Reserve;
+        /// <summary>Lane B272: held weapons on <see cref="StateView3D.HiddenLayer"/> draw for culled CTB and reserve portraits.</summary>
+        internal static bool AllowHeldLayer(int layer, bool culled, bool isReserve) =>
+            layer != StateView3D.HiddenLayer || culled || isReserve;
         internal bool FramingOf(int cell, out Vector3 centre, out float radius)
         {
             if ((uint)cell < Cells && _cells[cell].Framed)
@@ -946,6 +953,7 @@ namespace FFXU.Runtime.UI.Battle
                 isReserve = true;
                 int slot = reserve.Slot >= 0 ? reserve.Slot : BattleHudView.ActorOf(s, reserve.Index)?.Slot ?? -1;
                 if (slot < 0) return Skip(ref c, "no reserve slot");
+                holderSlot = slot;
                 model = world.ActorModel((ushort)slot);
                 if (model == null || model.Parts.Count == 0) return Skip(ref c, "no reserve model");
                 if (!model.Root.activeInHierarchy) return Skip(ref c, "reserve model inactive");
@@ -1053,7 +1061,7 @@ namespace FFXU.Runtime.UI.Battle
                     {
                         if (world.ActorModel(_heldSlots[h]) is not { } heldModel || heldModel.Parts.Count == 0) continue;
                         if (!heldModel.Root.activeInHierarchy) continue;
-                        if (!culled && heldModel.Root.layer == StateView3D.HiddenLayer) continue;
+                        if (!AllowHeldLayer(heldModel.Root.layer, culled, isReserve)) continue;
                         var heldDraws = ListOf(heldModel, now).Draws;
                         if (heldDraws.Count == 0) continue;
                         if (heldDrawCount == 0)
@@ -1076,6 +1084,7 @@ namespace FFXU.Runtime.UI.Battle
                 }
             }
             c.HeldDraws = heldDrawCount;
+            c.Reserve = isReserve;
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];

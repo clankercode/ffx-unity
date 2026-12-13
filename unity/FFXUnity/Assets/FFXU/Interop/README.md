@@ -128,8 +128,9 @@ index on sheet `0x3dc0` from `item.bin` byte `+0x14` (`-1` when unavailable). Di
 renaming (`RefreshCharRenameCatalog`, `CharRenameSeq`, `CharRenameCatalog`, `ApplyCharRename` in
 `FfxGame.NameEntry.cs`, `native/include/ffx_unity_name_entry.h`) reads all 18 `g_SaveChrNames` slots
 and active-language key tables and writes validated names on the game thread (including while paused).
-The native library exports 230 `ffxu_*` symbols at this revision (`nm -D`).
+List or count the exported `ffxu_*` symbols on the built library with `nm -D --defined-only unity/FFXUnity/Assets/FFXU/Plugins/Linux/x86_64/libffx_unity_core.so | awk '$3 ~ /^ffxu_/'` (pipe to `wc -l` for the total).
 
 Before game start, `CheckInstallation` (`ffxu_game_check`) and `OpenClassicForSetup` run on a worker without a game handle; the check callback reports SHA-256 bytes on that worker. `ClassicRecentJson` (`ffxu_classic_recent`, `abi/import_recent.rs`) lists the latest classic imports and their state for the loading screen; any thread.
 
 `SetApShare` (`ffxu_set_ap_share` / `ffxu_ap_share`, `FfxGame.ApShare.cs`, `native/include/ffx_unity_ap_share.h`) toggles optional full-party AP share (disabled by default) in the native core's `MsBtlGetTerm` hook (`native/ffx-unity-core/src/ap_share.rs`); safe before `Start` and live mid-battle.
+`SetAlwaysSensor` (`ffxu_set_always_sensor` / `ffxu_always_sensor`, `FfxGame.Sensor.cs`, `native/include/ffx_unity_battle.h`) toggles optional always-on Sensor (disabled by default, display-only, nothing written to game memory) in `native/ffx-unity-core/src/sensor.rs`; safe before `Start` and live mid-battle.
