@@ -59,6 +59,9 @@ namespace FFXU.Shadow
 
         public static void Compare(ShadowReport r, in ShadowSample at, string csharp, string native)
         {
+            // Review of lane B274: the core marks a speaker's line with a code of its own (MessageView.SpeakerMark), which
+            // is not in the game's bytes: it is no difference between the two decoders.
+            native = native.Replace(MessageView.SpeakerMark, "");
             r.Compare(at, "text", FoldQuotes(csharp), FoldQuotes(native));
             r.Compare(at, "quotes", csharp, native);
         }
