@@ -2852,6 +2852,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 33: late per-turn hash compare follows the host's battle** (ffx-multiplayer, 2026-12-13, mod main e2f0857;
+  no wire change). A guest's late compare waits ≤180 s with no host End, closes 60 s after End, caps at 240 s, and
+  stops on host change; the overworld fiend flee/overkill toast waits for results to close. Only once FFXU hashes.
 - **Batch 34: start-rules HashNoCues** (ffx-multiplayer, 2026-12-13, mod main 8f8a5fe; hash change, vectors
   `docs/hash-no-cues-vectors.json` sha256 23c7ddb1…). Start-rules bit 0x80: the save hash leaves out the cue byte.
   Pose caps2 bit 0x40 says a client's hash honours 0x80; a Unity client sets 0x40 only once its hash does. FFXU has no
