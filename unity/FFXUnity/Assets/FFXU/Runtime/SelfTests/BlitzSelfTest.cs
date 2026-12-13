@@ -159,11 +159,13 @@ namespace FFXU.Runtime.SelfTests
             _costSeconds = Math.Clamp(GameSettings.Int("blitz-cost", 0), 0, 60);
             _drill = Math.Max(0, GameSettings.Int("blitz-drill", 3));
             _sizesOnBare = GameSettings.Flag("blitz-sizes-bare");
-            // lane B200: --blitz-ui-scale=P (30..400): the Interface scale for this run's pictures, not saved
-            int uiScale = GameSettings.Int("blitz-ui-scale", 0);
-            if (uiScale >= 30 && uiScale <= 400) _uiScale = uiScale / 100f; // lane B273: 30%-400%
+            // lane B200: --blitz-ui-scale=P (percent, or min/max): the Interface scale for this run's pictures, not
+            // saved
+            if (FFXU.Runtime.UI.InterfaceScale.Parse(GameSettings.Arg("blitz-ui-scale")) is float uiScale)
+                _uiScale = uiScale;
             // lane B180: walk the half-time team menus with the game's cursor and check the match's cards and arrows
             _menus = GameSettings.Flag("blitz-menus");
+            _markAll = GameSettings.Flag("blitz-mark-all"); // lane B283
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
             {
@@ -406,6 +408,8 @@ namespace FFXU.Runtime.SelfTests
                             lastChange = Time.realtimeSinceStartupAsDouble;
                         }
                     }
+                    if (tour == 0 && _markAll && ui != null && s.World.Map == HalftimeRoom && _halftimeVisits == 1)
+                        tour = MarkAllKey(s, ui);
                     bool pickedDrill = false;
                     int scan = tour == Hold ? 0 : tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, out pickedDrill);
                     if (pickedDrill) { _drillPicked = true; Log($"tutorial: topic {_drill} picked"); }
@@ -656,11 +660,21 @@ namespace FFXU.Runtime.SelfTests
                 // else Confirm opens a player's ability list again and again
                 string trimmed = text.TrimEnd();
                 if (m.Choice >= 0 && rows > 2 && m.Choice < rows - 1
-                    && (trimmed.EndsWith("ＯＫ", StringComparison.Ordinal) || trimmed.EndsWith("OK", StringComparison.Ordinal)))
+                    && (IsTeamList(ui, m) || trimmed.EndsWith("ＯＫ", StringComparison.Ordinal)
+                        || trimmed.EndsWith("OK", StringComparison.Ordinal)))
                     return DownScan;
             }
             // the result screens (room 212, bltz0201) wait for a button with no waiting window: Confirm moves them on
             return WantsConfirm(s) || s.World.Map == ResultRoom ? ConfirmScan : 0;
+        }
+
+        // lane B283: the half-time team lists (Set Techs, Set Mark) by the game's message number, in every language: their
+        // last row leaves the list ("Done" in English, not "OK"), any other row opens a player's grid again and again
+        private static bool IsTeamList(Ui? ui, Message m)
+        {
+            if (ui?.Blitz.State is not { SetUp: true } state) return false;
+            int msg = state.MessageIn(m.Window);
+            return msg == SetTechsList || msg == SetMarkList;
         }
 
         private static bool WantsConfirm(Snapshot s)
@@ -973,6 +987,10 @@ namespace FFXU.Runtime.SelfTests
                     .Append(',').Append(m.Z[i].ToString("0"));
             for (int st = 0; st < FFXU.Runtime.UI.Blitz.BlitzState.Stats; st++)
                 b.Append(" st").Append(st).Append(' ').Append(m.StatOf(st, 0)).Append('/').Append(m.StatOf(st, 8));
+            // lane B283: the record's Tech Copy counts (chances/presses/copied/missed, state bits, the window's half)
+            b.Append(" techcopy ").Append(m.TechCopyChances).Append('/').Append(m.TechCopyPresses).Append('/')
+                .Append(m.TechCopyCopied).Append('/').Append(m.TechCopyMissed).Append(" 0x").Append(m.TechCopyFlags.ToString("x"))
+                .Append(" h").Append(m.TechCopyPhase);
             return b.ToString();
         }
 

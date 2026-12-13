@@ -283,6 +283,8 @@ pub struct BlitzState {
     pub setup_stats: [[i16; SLOTS]; SETUP_STATS],
     /// The message each window shows (an index into the event's table), `0xff` none or past 254.
     pub window_msg: [u8; WINDOWS],
+    /// Lane B283: auto Tech Copy's counters this run (bytes 788..800).
+    pub techcopy: crate::blitz_techcopy::Counts,
 }
 
 impl Default for BlitzState {
@@ -324,6 +326,7 @@ impl Default for BlitzState {
             marks: [0xff; SLOTS],
             setup_stats: [[0; SLOTS]; SETUP_STATS],
             window_msg: [0xff; WINDOWS],
+            techcopy: crate::blitz_techcopy::Counts { last_player: 0xff, ..Default::default() },
         }
     }
 }
@@ -554,6 +557,28 @@ fn window_cursor<S: Source>(src: &S, w: u32) -> i8 {
     match (b(2), b(4), b(5)) {
         (Some(cursor), Some(first), Some(end)) if end > first && cursor >= first => cursor - first,
         _ => -1,
+    }
+}
+
+/// Lane B283: a running match's variable table (`bltz0000` or `bltz0002`; not the tutorial or the team menus), for
+/// readers outside this module (`crate::blitz_techcopy`). Read-only.
+pub struct MatchVars(Vars);
+
+impl MatchVars {
+    /// The match running now, `None` when no match runs (one byte read then).
+    pub fn find<S: Source>(src: &S) -> Option<MatchVars> {
+        if rd::<u8, S>(src, BLTZ_FLAG).unwrap_or(0) == 0 {
+            return None;
+        }
+        match event_layout(src)? {
+            l @ (Layout::First | Layout::Later) => Vars::find(src, l).map(MatchVars),
+            _ => None,
+        }
+    }
+
+    /// Element `index` of `bltz0000` variable `n` (see `Vars::get`).
+    pub fn get<S: Source>(&self, src: &S, n: u32, index: u32) -> Option<i32> {
+        self.0.get(src, n, index)
     }
 }
 
@@ -841,6 +866,16 @@ fn encode_v2(s: &BlitzState, b: &mut [u8; BYTES]) {
         }
     }
     b[780..788].copy_from_slice(&s.window_msg);
+    // lane B283: auto Tech Copy
+    let t = &s.techcopy;
+    b[788..790].copy_from_slice(&t.chances.to_le_bytes());
+    b[790..792].copy_from_slice(&t.presses.to_le_bytes());
+    b[792..794].copy_from_slice(&t.copied.to_le_bytes());
+    b[794..796].copy_from_slice(&t.missed.to_le_bytes());
+    b[796] = t.last_tech;
+    b[797] = t.last_player;
+    b[798] = t.state;
+    b[799] = t.phase;
 }
 
 /// `g_MacroDic` (`0x01869eb0`): the loaded macro dictionary's section pointers, as `MacroDic_Section` reads them
@@ -1024,7 +1059,10 @@ pub fn observe(shared: &Arc<Shared>) {
             return;
         }
         let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let state = read(&arena, snap.update);
+            let mut state = read(&arena, snap.update);
+            if (state.flags & FLAG_ACTIVE) != 0 {
+                state.techcopy = crate::blitz_techcopy::counts();
+            }
             if (state.flags & (FLAG_ACTIVE | FLAG_SETUP)) != 0 {
                 refresh_names(&arena);
             }
@@ -1468,6 +1506,8 @@ mod tests {
         assert_eq!(&b[386..390], &[0xff; 4]);
         assert_eq!(b[488], 0xff);
         assert_eq!(&b[780..788], &[0xff; 8]);
-        assert!(b[788..].iter().all(|&x| x == 0));
+        // lane B283: no auto Tech Copy counts in a record read outside the observer
+        assert!(b[788..796].iter().all(|&x| x == 0));
+        assert_eq!((b[796], b[797], b[798], b[799]), (0, 0xff, 0, 0));
     }
 }

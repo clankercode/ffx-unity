@@ -104,6 +104,78 @@ namespace FFXU.Runtime.SelfTests
             return 0;
         }
 
+        // lane B283: --blitz-mark-all marks, at the first half-time, opponent row p for each of our players p through the
+        // game's Set Mark menu. A swimmer can only copy a technique from the opponent he marks (bltz0000's candidate list
+        // checks v14[slot] == the user), so a run warped into a match with no marks never sees a Tech Copy window.
+        private bool _markAll;
+        private MarkAllWalk _markAllWalk = MarkAllWalk.Start;
+
+        /// <summary>The mark-all walk's key in room 347 (0: leave it to <see cref="KeyFor"/>).</summary>
+        private int MarkAllKey(Snapshot s, Ui ui)
+        {
+            var state = ui.Blitz.State;
+            if (!state.SetUp || _markAllWalk.Done) return 0;
+            var marks = Showing(s, state, MarkList);
+            var setMark = marks == null ? Showing(s, state, SetMarkList) : null;
+            int key = _markAllWalk.Step(marks == null ? -1 : (int)(marks.Flags >> 8), marks?.Choice ?? 0,
+                setMark == null ? -1 : (int)(setMark.Flags >> 8), setMark?.Choice ?? 0, out int marked, out bool finished);
+            if (marked >= 0) Log($"mark-all: player row {marked} marks opponent row {marked}");
+            if (finished) Log($"mark-all: {marked + 1} players marked; marks now {MarksText(state)}");
+            return key;
+        }
+
+        /// <summary>
+        /// The mark-all walk over the half-time lists: in the Set Mark list (players + a last "leave" row) pick player row
+        /// p, then in his Mark list (opponents + a last "no mark" row) pick opponent row p, for p = 0, 1, ... in turn.
+        /// Returns the key to tap, 0 to leave the list to <see cref="KeyFor"/> (its Confirm or, at the end, its walk to the
+        /// last row). Rows are the list's row count, -1 when that list is not showing.
+        /// </summary>
+        internal struct MarkAllWalk
+        {
+            internal int Next, Picked;
+            internal static MarkAllWalk Start => new MarkAllWalk { Next = 0, Picked = -1 };
+            internal bool Done => Next < 0;
+
+            internal int Step(int markRows, int markChoice, int setMarkRows, int setMarkChoice, out int marked,
+                out bool finished)
+            {
+                marked = -1;
+                finished = false;
+                if (Next < 0) return 0;
+                if (markRows >= 0)
+                {
+                    int target = Picked;
+                    if (target < 0 || target >= markRows - 1) return 0; // not ours to answer: KeyFor's Confirm
+                    if (markChoice < target) return DownScan;
+                    if (markChoice > target) return UpScan;
+                    marked = target;
+                    Next = target + 1;
+                    Picked = -1;
+                    return ConfirmScan;
+                }
+                if (setMarkRows < 0) return 0;
+                int players = setMarkRows - 1;
+                if (Next >= players)
+                {
+                    marked = players - 1;
+                    finished = true;
+                    Next = -1;
+                    return 0; // KeyFor's team-list rule goes Down to the last row and Confirms it
+                }
+                if (setMarkChoice < Next) return DownScan;
+                if (setMarkChoice > Next) return UpScan;
+                Picked = Next;
+                return ConfirmScan;
+            }
+        }
+
+        private static string MarksText(BlitzState state)
+        {
+            var b = new System.Text.StringBuilder();
+            for (int i = 0; i < 6; i++) b.Append(i == 0 ? "" : ",").Append(state.Mark[i]);
+            return b.ToString();
+        }
+
         /// <summary>Each new choice window in room 347 once (the game's text, its rows as FFXU draws them, the cards).</summary>
         private bool MenuShotWanted(Snapshot s, int openFor) =>
             _menus && s.World.Map == HalftimeRoom && openFor >= ChoiceHoldUpdates / 2 && _choiceText != null
