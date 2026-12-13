@@ -2042,6 +2042,55 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Anima summon, both looks: the effects look as before, with no stray or stretched triangles.
      Result:
 
+278. **Blitzball set-up colours, alignment, mark table** (B299 blitz-setup-2, 35e97b718). (1) On a set-up screen
+     with more players than places, only players already placed are blue; unplaced ones (Jumal, Jassu) are white.
+     (2) At 70% and 100% Interface scale, the names in Positions and Set Mark sit on the LF..GL rows and the bracket
+     page text sits in its bars. (3) Set Mark → Mark:: the comparison table is in the bottom-right panel, clear of the
+     lists and help text, at 4:3 and 21:9. (4) Dialogue and tutorial windows outside Blitzball look as in 165.
+     Result:
+
+279. **Sphere Monitors and Triangle › Help** (B304 tutorial-machines, f9bbec1d3). (1) Walk up to a Sphere Monitor
+     (Calm Lands entrance, Thunder Plains agency or Kilika Inn) in Remastered, then Classic (F7): the menu opens in
+     FFXU's field-menu style with Tutorials, Fiend Info (where practice fiends exist) and Basic Terms. (2) With mouse,
+     keyboard and pad: Basic Terms is a two-column grid; Battle Mode a diagram with callout cards; The CTB Window a
+     tall diagram beside the text; Overdrives a diagram above the text; Elements all three paragraphs. (3) The top
+     menu shows Exit, pages below it Back. (4) With "Story tutorials: Skip" on, a tutorial picked from the monitor
+     plays, with the manual Skip button. (5) Leave the room, then reach a story tutorial: it is skipped as before.
+     (6) Triangle › Help › Basic Terms › Overdrives: the same diagram layout. (7) Close and reopen a diagram page a
+     few times: no slowdown builds up.
+     Result:
+
+280. **Status page, Monster Arena and Help keep their keys** (B306 cloister-followups, c56322770; lead fix acd5c21dd).
+     (1) Triangle › Status: switch characters with L1/R1 and scroll the right column with the mouse wheel. (2) At the
+     Monster Arena keeper and in Triangle › Help, move through the lists and an article with arrows and the wheel. (3)
+     Close the menu, then press Tab and Left in the field: nothing hidden takes the keys from the game.
+     Result:
+
+281. **Yuna and Rikku in their FFX-2 looks** (B302 x2-models, db3211e56; needs `FFX2_Data.vbf` beside
+     `FFX_Data.vbf`). (1) Esc › Settings › Graphics › Character models: set Yuna and/or Rikku to FFX-2; they swap live.
+     (2) In a field room stand still, then run, and press F7 a few times: Rikku's scarf tails and Yuna's braid and
+     half-skirt hang and swing without poking into the body. (3) In battle Yuna holds her FFX staff and Rikku wears her
+     targe with no claw over her sleeve; CTB portraits, the Party swap list and the Triangle menu's Party Picker,
+     Status and Equipment show the FFX-2 models. (4) Set both back to FFX: Rikku's claw is back in battle and nothing
+     of the FFX-2 models stays.
+     Result:
+
+282. **Gear flames sit on the weapon** (B300 battle-fx-2, c29839b37). (1) Mt. Gagazet battle (or any battle) with
+     Rikku holding a fire weapon, Remastered look: the flame is about claw size and burns on her claw hand, idle and
+     when she attacks, never over her body. (2) Wakka's fire ball burns on the ball, not inside it; Lulu's doll has a
+     small flame on the doll. (3) Press F7 for Classic: the flames sit in about the same places; swords (Tidus, Auron)
+     are unchanged. (4) Thrust Kick (Bevelle, YKT-63 as the last enemy): the camera cuts to YKT-63 and the kicked
+     member is gone when it cuts back, in both looks. That is the game's own behaviour; say whether FFXU should add
+     its own fly-off.
+     Result:
+
+283. **Voice holds only in story talk** (B307 voice-hold-scope, 5dc23610f). (1) At ×2, voiced story lines (devsave 6,
+     the Rikku/Blitzball talk) stay up as long as at ×1, as since B294; voiced field talk (Belgemine before her aeon
+     tutorial) still holds. (2) Windows in menus and tutorial panels (the aeon tutorial's own boxes, Esc menus) no
+     longer wait for any voice: one Confirm moves on at once. (3) The cutscene skip is no slower than before. Try ×2
+     in a tutorial panel: it should not hang on after a sound ends.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

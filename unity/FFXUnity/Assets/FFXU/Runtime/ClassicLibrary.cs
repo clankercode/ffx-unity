@@ -83,6 +83,8 @@ namespace FFXU.Runtime
                 {
                     _errors.Add(key);
                     if (!_quiet.Contains(key)) Debug.LogWarning($"ffx: classic {d.kind} {d.name}: {d.error}");
+                    // review (B302): an FFX-2 swap whose model failed falls back to the FFX model everywhere
+                    if (d.kind == "chr") Looks.ModelDetail.ModelDetailSettings.MarkX2Failed(d.name);
                 }
             }
         }
@@ -93,7 +95,12 @@ namespace FFXU.Runtime
             if (!Open || _errors.Contains(key) || !_pending.Add(key)) return null;
             if (quiet) _quiet.Add(key);
             if (kind == "map") MapTrace?.Invoke("import-request", name, "");
-            if (!_game.ClassicRequest(kind, name)) { _pending.Remove(key); _errors.Add(key); }
+            if (!_game.ClassicRequest(kind, name))
+            {
+                _pending.Remove(key);
+                _errors.Add(key);
+                if (kind == "chr") Looks.ModelDetail.ModelDetailSettings.MarkX2Failed(name);
+            }
             return null;
         }
         public bool Failed(string kind, string name) => _errors.Contains((kind, name));

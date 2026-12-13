@@ -2347,7 +2347,13 @@ and room). Grouped by cause; started lanes first.
   lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
 - **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): lane B304
   `tutorial-machines` (agy Neon, started 2026-12-14 after B289 landed): survey first, then build the screens FFXU
-  doesn't draw, the B289 way.
+  doesn't draw, the B289 way. **Landed f9bbec1d3** (e51469d3c; Opus-high review: land with follow-ups, 3 fixes:
+  diagram textures freed on page close cead2dc74, monitor-pick skip grace resets on title/battle/room/load
+  ae1877d53, B289 arena=help self-test waits for the screen 234738871; native 709/0/4, EditMode 72/72, sweep 3/3).
+  Follow-ups: (a) a diagram's first show costs 1-5 ms on the main thread (crop, flip, mip upload): move to a worker
+  or drop the mips; (b) remove the stale `#[allow(dead_code)]` on `SBIN_HELP` and the second `getters_table` read
+  in `arena.rs`; (c) no live check that a monitor-picked tutorial plays with "Story tutorials: Skip" on (owner
+  check 279); (d) self-tests that send Confirm on a timer should wait for the screen's own state (class fix).
 - **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
   7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
   drop the unused `RagdollGuard.Append`. Owner check 261.
@@ -2425,6 +2431,11 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     characters close together).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
     subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
+    **Landed 35e97b718** (95b854a1c; Opus-medium review: land with follow-ups, no fixes; filtered EditMode 190/190,
+    sweep 3/3). Follow-ups: (a) a small left pad for Positions/Set Mark names at 50-70% Interface scale (owner's
+    call); (b) at 4:3 a card taller than ~270 px stays bottom-right over the right of the bottom panel; (c) a
+    `--blitz-menus` step for the bracket page; (d) the >6-player colour case needs a bigger-team save; (e) no test
+    pins the pitched→unpitched translate reset in MessageView; (f) no live run of a coloured choice outside Blitzball.
   - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
     fire too big and off the hand in Remastered (mtgz01_a 2358; B276 did Auron's).
   - **B301 `cloister-shiva`**: Macalania cloister skip not offered after the Seymour fight from a save before it
@@ -3214,3 +3225,37 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   oldest. Release 164's walk check waited about 30 min behind lane players. Fix: a FIFO ticket queue (a numbered
   ticket dir; the lowest live ticket goes next) with release.sh players first. Small tools lane; tests on scratch
   lock files.
+
+- **B308 xboss-fifo landed ea028a9ae** (d65e9913b; agy lane, Opus-medium review: land with follow-ups, 2 fixes:
+  helper copy inside the best-effort rsync 919d95040, queue test drops inherited hold overrides 27d60b43e). Under an
+  ffx-multiplayer HOLDS, x-boss waiters queue first come first served (`~/.ffxu-mp-hold.q/`), release players first.
+  Follow-ups: the HOLDS path has run only in the unit test, so watch the first live HOLDS; shellcheck not installed;
+  `.counter` never resets (harmless).
+
+- **B306 cloister-followups landed c56322770** (4598689ea; glm-5.4 lane, Opus-medium review: land with follow-ups,
+  1 fix 193d86cdf manual cloister check 300 s + timed lines). Hidden Status/Arena scrollers take no focus; a
+  reflection test checks every field-menu page; cloister self-tests are dev-only. Post-land the page test caught
+  B304's Arena article scroller (the lanes never met); lead fix acd5c21dd. Owner check 280. Follow-ups: (a) run the
+  settle loop's battle/results branch live once; (b) the Kilika warp takes ~150 s of the manual check (B309 may
+  help); (c) Status self-test's 10 s menu-open limit fails under load (B310); (d) 8 self-tests force battle wins
+  without an IsDev gate (B310); (e) the page test sees only constructor-built controls.
+- **B302 x2-models landed db3211e56** (792fc6055; Opus lane, Opus-high review: land with follow-ups, 5 fixes:
+  outfit lookup 0 B/frame f1bcd1ce4, failed import falls back to FFX 8f83e52e4, missing archive probed at most 1/s
+  b6ca26dd8, `pose/cloth` probe bd3673bc7, drape reads bones once per tick 8cd7e3578). Owner check 281. Follow-ups:
+  (a) `fx.blend-begin`/`fx.tick` allocate every battle frame (not lane code); (b) a quiet swap on/off cost run on a
+  box with the archive; (c) hiku08 close-up framing; (d) the battle model-detail self-test needs `--devsave=105`
+  with `--battle=34,0,0` (dev-tools.md).
+- **B300 battle-fx-2 landed c29839b37** (2e4d33a82; Opus lane, Opus-medium review: land with follow-ups, no code
+  fixes). Compact gear flames sized from the gear's shown box and centred on the game's own fire centroid (Rikku's
+  claw, Wakka's ball, Lulu's doll). Thrust Kick: the game hides the kicked member (0x12) and never animates them.
+  Owner check 282. Follow-ups: (1) owner decision on an FFXU fly-off for ejected members (Thrust Kick, Banish-type,
+  Bribe, Yojimbo leaving); (2) check the other ejections live; (3) enemy burning gear live; (4) weapon-fire pass p95
+  +0.3-0.6 ms with three plumes (FireReplacement mesh build and lights), if wanted; (5) `--pose-fight` stalls in
+  Classic at YKT-63.
+- **B307 voice-hold-scope landed 5dc23610f** (8e0ca6634; Opus lane, Opus-high review: land with follow-ups, no
+  fixes). The ×2 voice hold applies only to dialogue windows (`is_dialogue_window`); menu and tutorial-panel windows
+  no longer wait for a voice. Owner check 283. Follow-ups: (a) a native test that pins the per-tick drop in
+  `on_control_message_window` (and whether the sticky drop should be re-checked per press); (b) `voice_x1_ms` returns
+  a stale `last_closed` for an inactive slot: return -1 or clear it on room change/load; (c) a `--msg-trace` census of
+  voiced opens over story devsaves; (d) the B98 msg-skip self-test's 50 ms double press can merge on a busy box: hold
+  each press for two updates.

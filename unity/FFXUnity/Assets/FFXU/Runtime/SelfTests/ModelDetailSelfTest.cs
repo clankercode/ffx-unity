@@ -61,11 +61,16 @@ namespace FFXU.Runtime
         };
 
         private string _shotDir = "";
+        private string _clipDir = "";
+        private int _clipFrames = 150;
         private string _prefix = "md";
         private string? _battle, _party;
         private string[] _actorFilter = Array.Empty<string>();
         private string[] _views = { "full", "body", "face", "hand-l", "hand-r" };
         private bool _verifyLive;
+        private bool _walkBeforeCapture;
+        private bool _checkSettings;
+        private bool _leakSwapX2;
         private int _roomLeakCount;
         private int _jumpMap = -1, _jumpEnt, _jumpTargetMap = -1;
         private bool _jumped;
@@ -90,10 +95,15 @@ namespace FFXU.Runtime
         private void Awake()
         {
             _shotDir = GameSettings.Arg("md-shots") ?? "";
+            _clipDir = GameSettings.Arg("md-clip") ?? "";
+            _clipFrames = Math.Max(30, GameSettings.Int("md-clip-frames", 150));
             _prefix = GameSettings.Arg("md-prefix") ?? "md";
             _battle = GameSettings.Arg("battle");
             _party = GameSettings.Arg("party");
             _verifyLive = GameSettings.Flag("md-verify-live");
+            _walkBeforeCapture = GameSettings.Flag("md-walk");
+            _checkSettings = GameSettings.Flag("md-check-settings");
+            _leakSwapX2 = GameSettings.Flag("md-leak-swap-x2");
             _roomLeakCount = Math.Max(0, GameSettings.Int("md-room-leak", 0));
             if (GameSettings.Arg("md-jump") is { Length: > 0 } jmp)
             {
@@ -161,6 +171,12 @@ namespace FFXU.Runtime
                 {
                     _running = true;
                     StartCoroutine(RoomLeakSequence(host, world, _roomLeakCount));
+                    return;
+                }
+                if (_checkSettings)
+                {
+                    _running = true;
+                    StartCoroutine(CheckSettingsSequence(host));
                     return;
                 }
                 if (_verifyLive)
@@ -233,6 +249,45 @@ namespace FFXU.Runtime
 
         private static bool Ready(StateView3D world, Snapshot s) =>
             world.MapLevel == s.World.Level && world.Posed.Models > 0 && world.ModelsPending == 0;
+
+        private IEnumerator CheckSettingsSequence(GameHost host)
+        {
+            if (_shotDir.Length > 0) Directory.CreateDirectory(_shotDir);
+            var ui = UI.Ui.Instance;
+            if (ui?.Pause == null || host.Game == null) { Finish(false, "no UI Pause/Options instance"); yield break; }
+            ui.Pause.Open(host, host.Game, settings: true);
+            for (int f = 0; f < 6; f++) yield return null;
+            ui.Pause.Options.SetCategory(UI.OptionsPanel.GraphicsPage);
+            for (int f = 0; f < 6; f++) yield return null;
+            ui.Pause.Options.FocusAndStepRowForTest(UI.OptionsPanel.GraphicsPage, "Rikku", 0);
+            for (int f = 0; f < 6; f++) yield return null;
+
+            bool hasYuna = ui.Pause.Options.TryRowTextForTest(UI.OptionsPanel.GraphicsPage, "Yuna", out string yunaTxt);
+            bool hasRikku = ui.Pause.Options.TryRowTextForTest(UI.OptionsPanel.GraphicsPage, "Rikku", out string rikkuTxt);
+            ui.Pause.Options.TryRowEnabledForTest(UI.OptionsPanel.GraphicsPage, "Yuna", out bool yunaEn, out bool yunaGrey);
+            ui.Pause.Options.TryRowEnabledForTest(UI.OptionsPanel.GraphicsPage, "Rikku", out bool rikkuEn, out bool rikkuGrey);
+            bool avail = ModelDetailSettings.X2ArchiveAvailable;
+
+            if (_shotDir.Length > 0)
+            {
+                yield return new WaitForEndOfFrame();
+                yield return SavePng(Path.Combine(Path.GetFullPath(_shotDir), $"{_prefix}-settings-graphics.png"));
+            }
+
+            bool ok = hasYuna && hasRikku;
+            if (avail)
+            {
+                ok &= yunaEn && rikkuEn && (yunaTxt.Contains("FFX") && !yunaTxt.Contains("not found"))
+                    && (rikkuTxt.Contains("FFX") && !rikkuTxt.Contains("not found"));
+            }
+            else
+            {
+                ok &= !yunaEn && !rikkuEn && yunaGrey && rikkuGrey
+                    && yunaTxt.Contains(ModelDetailSettings.MissingX2DataLabel)
+                    && rikkuTxt.Contains(ModelDetailSettings.MissingX2DataLabel);
+            }
+            Finish(ok, $"x2Avail={avail} yuna=\"{yunaTxt}\"(en={yunaEn},grey={yunaGrey}) rikku=\"{rikkuTxt}\"(en={rikkuEn},grey={rikkuGrey})");
+        }
 
         private IEnumerator VerifyLiveSequence(GameHost host, StateView3D world)
         {
@@ -344,6 +399,15 @@ namespace FFXU.Runtime
                     LiveLook.Set(false, "leak-check");
                     yield return null;
                 }
+                // Lane B302: exercise live Yuna/Rikku FFX <-> FFX-2 swaps alongside room changes and F7.
+                if (_leakSwapX2 && step > 0 && step % 4 == 0)
+                {
+                    UserSettings.Current.YunaModel = ModelDetailSettings.ToggleYunaOutfit(UserSettings.Current.YunaModel);
+                    UserSettings.Current.RikkuModel = ModelDetailSettings.ToggleRikkuOutfit(UserSettings.Current.RikkuModel);
+                    ModelDetailSettings.NotifyChanged();
+                    yield return null;
+                    yield return null;
+                }
 
                 bool jumped = false;
                 double jumpDeadline = Time.realtimeSinceStartupAsDouble + 5.0;
@@ -404,21 +468,52 @@ namespace FFXU.Runtime
             Looks.AmbientOcclusion.SsaoSelfTest.ApplySourceArg(
                 Looks.AmbientOcclusion.AmbientOcclusionRuntime.FindFeature(), m => Debug.Log("ffx model-detail: " + m));
 
+            if (_clipDir.Length > 0)
+            {
+                var clip = new UI.Battle.Overdrive.FrameClip(Path.GetFullPath(_clipDir), _clipFrames);
+                int idleCut = _walkBeforeCapture && !inBattle ? _clipFrames / 3 : _clipFrames;
+                for (int fi = 0; fi < _clipFrames; fi++)
+                {
+                    if (_walkBeforeCapture && !inBattle && fi == idleCut)
+                        GameInput.SyntheticStick = new Vector2(0.35f, 1.0f);
+                    if (inBattle && (fi == 20 || fi == 35))
+                        host.Tap(0x1c); // Confirm Attack -> Target on battle turn
+                    yield return new WaitForEndOfFrame();
+                    clip.Frame(host.View.Current?.Update ?? 0u);
+                }
+                if (_walkBeforeCapture && !inBattle) GameInput.SyntheticStick = Vector2.zero;
+                double drain = Time.realtimeSinceStartupAsDouble + 15.0;
+                while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
+                clip.Close();
+                Debug.Log($"ffx model-detail: clip saved {_clipDir} frames={clip.Frames} skipped={clip.Skipped}");
+            }
+
             if (inBattle)
             {
                 for (int i = 0; i < 30; i++) yield return null;
             }
 
-            string syncModel = _actorFilter.Length > 0 ? _actorFilter[0] : "c001";
-            double syncDeadline = Time.realtimeSinceStartupAsDouble + 4.5;
-            while (Time.realtimeSinceStartupAsDouble < syncDeadline && host.View.Current is { } ss)
+            if (_walkBeforeCapture && !inBattle)
             {
-                var a = FindActor(ss, syncModel);
-                if (a != null && a.MotionFrame >= 0f && a.MotionFrame <= 2.5f) break;
-                yield return null;
+                // Hold synthetic stick so the leader is captured mid-stride (B302 feasibility walk check).
+                GameInput.SyntheticStick = new Vector2(0.35f, 1.0f);
+                double walkUntil = Time.realtimeSinceStartupAsDouble + 0.55;
+                while (Time.realtimeSinceStartupAsDouble < walkUntil) yield return null;
+            }
+            else
+            {
+                string syncModel = _actorFilter.Length > 0 ? _actorFilter[0] : "c001";
+                double syncDeadline = Time.realtimeSinceStartupAsDouble + 4.5;
+                while (Time.realtimeSinceStartupAsDouble < syncDeadline && host.View.Current is { } ss)
+                {
+                    var a = FindActor(ss, syncModel);
+                    if (a != null && a.MotionFrame >= 0f && a.MotionFrame <= 2.5f) break;
+                    yield return null;
+                }
             }
 
             bool paused = host.Game != null && host.Game.SetPaused(true);
+            if (_walkBeforeCapture) GameInput.SyntheticStick = Vector2.zero;
             for (int i = 0; i < 4; i++) yield return null;
 
             var snap = host.View.Current;
@@ -431,15 +526,16 @@ namespace FFXU.Runtime
 
             LogDiagnostics(world, snap, inBattle);
 
-            // Battle rule assertion: in battle, NO actor may ever be swapped to c10x!
+            // Battle rule assertion: in battle, NO actor may ever be swapped to FFX c10x (FFX-2 x2_* swaps are allowed).
             if (inBattle)
             {
                 foreach (var a in snap.Actors)
                 {
-                    if (GameStateView.Drawn(a) && world.IsModelSwapped(a.Slot))
+                    string? vis = world.VisualModelName(a.Slot);
+                    if (GameStateView.Drawn(a) && world.IsModelSwapped(a.Slot) && !ModelDetailSettings.IsX2Model(vis))
                     {
                         if (paused) host.Game?.SetPaused(false);
-                        Finish(false, $"battle rule violated: {a.Model}#{a.Slot} was swapped to {world.VisualModelName(a.Slot)} in battle");
+                        Finish(false, $"battle rule violated: {a.Model}#{a.Slot} was swapped to {vis} in battle");
                         yield break;
                     }
                 }
