@@ -2527,6 +2527,69 @@ namespace FFXU.Runtime
             return true;
         }
 
+        private readonly Dictionary<string, int> _weaponLinePart = new(16, StringComparer.Ordinal);
+
+        /// <summary>
+        /// Lane B276: a held weapon's own line as drawn this frame. <paramref name="part"/> is the transform of its largest
+        /// shown mesh (the blade of a sword, the shaft of a spear, the body of a doll), posed and interpolated like
+        /// the rest of the model; <paramref name="localGrip"/> and <paramref name="localTip"/> are the two ends of that
+        /// mesh's longest local extent (the grip the end nearer the weapon's root, the hand) and
+        /// <paramref name="localCentre"/> its bounds' centre, all in <paramref name="part"/>'s space. A flame placed
+        /// through <paramref name="part"/> each frame sits on the mesh exactly as it is drawn. False when the weapon is
+        /// not shown (see <see cref="WeaponShown"/>) or has no readable mesh.
+        /// </summary>
+        internal bool WeaponLine(ushort slot, out Transform? part, out Vector3 localGrip, out Vector3 localTip, out Vector3 localCentre)
+        {
+            part = null; localGrip = localTip = localCentre = Vector3.zero;
+            if (!_actors.TryGetValue(slot, out var n) || n.Instance == null || n.Root == null
+                || !n.Root.activeInHierarchy || n.Root.layer == HiddenLayer) return false;
+            var parts = n.Instance.Parts;
+            int best = -1;
+            if (!string.IsNullOrEmpty(n.PoolKey) && _weaponLinePart.TryGetValue(n.PoolKey, out int cachedPart)
+                && cachedPart < parts.Count && MeshOf(parts[cachedPart]) != null)
+                best = cachedPart;
+            else
+            {
+                float biggest = -1f;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    var mesh = MeshOf(parts[i]);
+                    if (mesh == null) continue;
+                    Vector3 e = mesh.bounds.size;
+                    float vol = e.x * e.y * e.z + e.sqrMagnitude;
+                    if (vol > biggest) { biggest = vol; best = i; }
+                }
+                if (best >= 0 && !string.IsNullOrEmpty(n.PoolKey)) _weaponLinePart[n.PoolKey] = best;
+            }
+            if (best < 0) return false;
+            var r = parts[best].Renderer;
+            if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) return false;
+            // a skinned part's bounds are in its root bone's space (weapons are rigid; a replacement may be skinned)
+            Bounds b;
+            if (r is SkinnedMeshRenderer sk) { b = sk.localBounds; part = sk.rootBone != null ? sk.rootBone : r.transform; }
+            else { b = MeshOf(parts[best])!.bounds; part = r.transform; }
+            Vector3 ext = b.extents;
+            Vector3 axis = ext.x >= ext.y && ext.x >= ext.z ? new Vector3(ext.x, 0f, 0f)
+                : ext.y >= ext.z ? new Vector3(0f, ext.y, 0f) : new Vector3(0f, 0f, ext.z);
+            localCentre = b.center;
+            Vector3 a0 = b.center - axis, a1 = b.center + axis;
+            // the grip is the end nearer the hand (the weapon's root sits at the holder's bone)
+            Vector3 hand = part.InverseTransformPoint(n.Root.transform.position);
+            bool flip = (a1 - hand).sqrMagnitude < (a0 - hand).sqrMagnitude;
+            localGrip = flip ? a1 : a0;
+            localTip = flip ? a0 : a1;
+            return true;
+        }
+
+        private static Mesh? MeshOf(in ClassicLibrary.Part p)
+        {
+            var r = p.Renderer;
+            if (r == null) return null;
+            return p.Mesh != null ? p.Mesh
+                : r is SkinnedMeshRenderer skin ? skin.sharedMesh
+                : r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
+        }
+
         /// <summary>Lane B178: a box's longest side over its middle one (1 for a cube; a sword is 5-15).</summary>
         internal static float Elongation(Vector3 size)
         {
