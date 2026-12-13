@@ -548,36 +548,33 @@ namespace FFXU.Runtime.UI.SphereGrid
         private static void WriteRing(MeshWriteData mesh, int baseVertex, float cx, float cy, float rOuter, float rInner,
             int segments, Color32 tint)
         {
-            float step = Mathf.PI * 2f / segments;
-            for (int k = 0; k < segments; k++)
+            Vector2[] unit = SphereGridCanvas.GetUnitCircle(segments);
+            int n = unit.Length;
+            for (int k = 0; k < n; k++)
             {
-                float a = k * step;
-                float ux = Mathf.Cos(a);
-                float uy = Mathf.Sin(a);
+                Vector2 u = unit[k];
                 mesh.SetNextVertex(new Vertex
                 {
-                    position = new Vector3(cx + ux * rOuter, cy + uy * rOuter, Vertex.nearZ),
+                    position = new Vector3(cx + u.x * rOuter, cy + u.y * rOuter, Vertex.nearZ),
                     tint = tint,
                 });
             }
-            for (int k = 0; k < segments; k++)
+            for (int k = 0; k < n; k++)
             {
-                float a = k * step;
-                float ux = Mathf.Cos(a);
-                float uy = Mathf.Sin(a);
+                Vector2 u = unit[k];
                 mesh.SetNextVertex(new Vertex
                 {
-                    position = new Vector3(cx + ux * rInner, cy + uy * rInner, Vertex.nearZ),
+                    position = new Vector3(cx + u.x * rInner, cy + u.y * rInner, Vertex.nearZ),
                     tint = tint,
                 });
             }
-            for (int k = 0; k < segments; k++)
+            for (int k = 0; k < n; k++)
             {
-                int k1 = k + 1 < segments ? k + 1 : 0;
+                int k1 = k + 1 < n ? k + 1 : 0;
                 ushort o0 = (ushort)(baseVertex + k);
                 ushort o1 = (ushort)(baseVertex + k1);
-                ushort i0 = (ushort)(baseVertex + segments + k);
-                ushort i1 = (ushort)(baseVertex + segments + k1);
+                ushort i0 = (ushort)(baseVertex + n + k);
+                ushort i1 = (ushort)(baseVertex + n + k1);
                 mesh.SetNextIndex(o0); mesh.SetNextIndex(o1); mesh.SetNextIndex(i1);
                 mesh.SetNextIndex(o0); mesh.SetNextIndex(i1); mesh.SetNextIndex(i0);
             }

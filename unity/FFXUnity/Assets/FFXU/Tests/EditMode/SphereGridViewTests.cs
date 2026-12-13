@@ -617,5 +617,55 @@ namespace FFXU.Tests
             Assert.That(rikkuChip.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
             Assert.That(rikkuChip.ClassListContains("sg-unlock-chip-active"), Is.True, "active character chip highlighted");
         }
+
+        [Test]
+        public void LinkTessellationCacheReusesGeometryWhileZoomUnchangedAndInvalidatesOnScaleOrBoardChange()
+        {
+            var board = new FFXU.Runtime.UI.SphereGrid.SphereGridBoard();
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.SetKind(1, bits: 0x0100, amount: 4, glyph: 0x0a);
+            board.AddNode(100, 0, kind: 1);   // 0
+            board.AddNode(0, 100, kind: 1);   // 1
+            board.AddNode(0, 0, kind: 1);     // 2 (arc anchor)
+            board.AddLink(0, 1, anchor: 2);   // 0: curved arc
+            board.AddLink(0, 2);              // 1: straight
+            board.RebuildAdjacencyIfNeeded();
+
+            using var canvas = new FFXU.Runtime.UI.SphereGrid.SphereGridCanvas();
+            canvas.BeginLinkCacheFrame(board, 1.25f);
+            canvas.ResolveLinkStrip(board, 0, 1.25f, 4f, out var pts0, out var mit0, out int s0, out int c0);
+            canvas.ResolveLinkStrip(board, 1, 1.25f, 4f, out _, out _, out _, out int c1);
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(2));
+            Assert.That(canvas.LastLinkCacheHits, Is.EqualTo(0));
+            Assert.That(c0, Is.GreaterThan(4));
+            Assert.That(c1, Is.EqualTo(2));
+
+            // Panning frame at same zoom: 100% cache hits, identical cached buffers, zero allocations.
+            canvas.BeginLinkCacheFrame(board, 1.25f);
+            long beforeAlloc = System.GC.GetAllocatedBytesForCurrentThread();
+            canvas.ResolveLinkStrip(board, 0, 1.25f, 4f, out var pts0Hit, out var mit0Hit, out int s0Hit, out int c0Hit);
+            canvas.ResolveLinkStrip(board, 1, 1.25f, 4f, out _, out _, out _, out _);
+            long allocBytes = System.GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
+            Assert.That(canvas.LastLinkCacheHits, Is.EqualTo(2));
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(2));
+            Assert.That(pts0Hit, Is.SameAs(pts0));
+            Assert.That(mit0Hit, Is.SameAs(mit0));
+            Assert.That(s0Hit, Is.EqualTo(s0));
+            Assert.That(c0Hit, Is.EqualTo(c0));
+            Assert.That(allocBytes, Is.EqualTo(0L), "cached link lookup during panning must allocate 0 bytes");
+
+            // Zoom change invalidates cache and re-tessellates at new scale.
+            canvas.BeginLinkCacheFrame(board, 2.50f);
+            canvas.ResolveLinkStrip(board, 0, 2.50f, 4f, out _, out _, out _, out int cZoomed);
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(3));
+            Assert.That(cZoomed, Is.GreaterThan(c0), "zooming in must increase adaptive arc subdivisions");
+
+            // Board geometry change invalidates cache at the same scale.
+            board.AddNode(200, 0, kind: 1);
+            board.RebuildAdjacencyIfNeeded();
+            canvas.BeginLinkCacheFrame(board, 2.50f);
+            canvas.ResolveLinkStrip(board, 0, 2.50f, 4f, out _, out _, out _, out _);
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(4));
+        }
     }
 }
