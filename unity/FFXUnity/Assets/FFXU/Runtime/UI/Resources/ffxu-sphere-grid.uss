@@ -147,7 +147,7 @@
 .sg-dock-area {
     position: relative;
     flex-grow: 1;
-    min-height: 0;
+    min-height: 160px;
     margin-top: 10px;
 }
 

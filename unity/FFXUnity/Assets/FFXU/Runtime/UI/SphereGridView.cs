@@ -1012,22 +1012,12 @@ namespace FFXU.Runtime.UI
             }
         }
 
-        private bool SyncDockLayout(Rect area)
+        private bool SyncDockLayout(Rect area) => SyncDockLayout(area, _dockArea.worldBound.y);
+
+        private bool SyncDockLayout(Rect area, float dockWorldY)
         {
-            if (area.height <= 100f) return false;
-            float colTop = float.IsNaN(_hudColumn.layout.y) ? 14f : _hudColumn.layout.y;
-            float dockRel = _dockArea.layout.y;
-            float dockTop;
-            if (!float.IsNaN(dockRel) && dockRel > 1f)
-            {
-                dockTop = Mathf.Round(colTop + dockRel);
-            }
-            else
-            {
-                float topBottom = _topBar.layout.yMax;
-                if (float.IsNaN(topBottom) || topBottom < 40f) topBottom = 56f;
-                dockTop = Mathf.Round(colTop + topBottom + 10f);
-            }
+            if (area.height <= 100f || float.IsNaN(dockWorldY) || dockWorldY <= 1f) return false;
+            float dockTop = Mathf.Round(dockWorldY);
             if (Mathf.Abs(dockTop - _lastDockTop) <= 1f && Mathf.Abs(area.height - _lastMaxHeightArea) <= 2f)
                 return false;
 
