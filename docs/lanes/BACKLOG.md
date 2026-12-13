@@ -772,6 +772,7 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   Picker own work 0.74 → 0.86 ms, 0 new GC; 178/178, native 615/0, sweep 3/3. Follow-ups: (a) Tidus's blade leaves
   the screen at 16:9 as the first card (frame cells with gear bounds); (b) `BattleCameraBar.DrawnBound` not reset on
   HUD dispose; (c) `ClassicModelBases` reads the archive on the main thread once per gear stage.
+  (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
