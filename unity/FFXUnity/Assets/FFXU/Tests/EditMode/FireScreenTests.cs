@@ -539,12 +539,16 @@ public sealed class FireScreenTests
 
         public void Hide(ushort slot) => Info[slot] = (false, Info[slot].Size, Info[slot].Elongation);
 
+        /// <summary>Review B276: a mesh centre off its part's origin (a skinned gear's bounds move as it is posed).</summary>
+        public readonly System.Collections.Generic.Dictionary<ushort, Vector3> Centres = new System.Collections.Generic.Dictionary<ushort, Vector3>();
+
         /// <summary>Lane B276: the weapon's own line: its root is the mesh's part, the box's longest side grip (-) to tip (+).</summary>
         public bool Line(ushort slot, out Transform part, out Vector3 grip, out Vector3 tip, out Vector3 centre)
         {
             part = null; grip = tip = centre = Vector3.zero;
             if (!Info.TryGetValue(slot, out var i) || !i.Shown) return false;
             part = Roots[slot].transform;
+            centre = Centres.TryGetValue(slot, out var c) ? c : Vector3.zero;
             Vector3 e = 0.5f * i.Size;
             Vector3 axis = e.x >= e.y && e.x >= e.z ? new Vector3(e.x, 0f, 0f) : e.y >= e.z ? new Vector3(0f, e.y, 0f) : new Vector3(0f, 0f, e.z);
             grip = -axis; tip = axis;
@@ -1251,6 +1255,30 @@ public sealed class FireScreenTests
         doll.position += new Vector3(-2f, 1f, 0f);
         tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(0, 1.0 / 30.0, 0.5f, false, false));
         Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "follows the doll as drawn");
+    }
+
+    [Test]
+    public void GearFollowsItsMeshEveryDrawnFrameNotOnlyAtCaptures()
+    {
+        // review B276 (Lulu's doll 0.29 units off on the second drawn frame of an update at x1.5): a skinned gear's mesh
+        // moves about its part between captures; the plume follows the line as drawn this frame, not the capture's copy
+        using var w = new FakeWeapons();
+        w.Character(2, new Vector3(20f, 0f, 30f));
+        var doll = w.Add(15, 2, new Vector3(20f, 5f, 30f), new Vector3(1f, 1.2f, 0.8f), 1.5f);
+        var cap = new FakeCapture();
+        uint lulu = WeaponOwner(2);
+        for (int i = 0; i < 6; i++) cap.Card(lulu, doll.position + new Vector3(0.1f * i, 0.3f * i, 0f));
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        var moment = new GameMoment(0, 1.0 / 30.0, 0.5f, false, false);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "on the doll at the capture");
+        // the next drawn frame, same capture: the doll's mesh has moved 0.6 about its part
+        w.Centres[15] = new Vector3(0.6f, 0.1f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(sources[0].Base, doll.TransformPoint(w.Centres[15])), Is.LessThan(0.01f),
+            "on the doll as drawn this frame");
     }
 
     [Test]
