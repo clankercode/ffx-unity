@@ -569,6 +569,7 @@ end";
             if (m.Manifest.Api >= 6) Api6(m, ffxu); // lane B172
             if (m.Manifest.Api >= 7) Api7(m, ffxu); // lane B180
             if (m.Manifest.Api >= 8) Api8(m, ffxu); // lane B211
+            if (m.Manifest.Api >= 12) Api12(m, ffxu); // lane B290
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -919,6 +920,7 @@ end";
             StopApi3(m);
             StopApi5(m);
             StopApi6(m);
+            StopApi12(m); // lane B290
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
