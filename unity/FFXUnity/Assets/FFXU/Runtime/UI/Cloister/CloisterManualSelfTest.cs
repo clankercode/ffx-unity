@@ -30,6 +30,7 @@ namespace FFXU.Runtime.UI.Cloister
     /// text focus, and zero Unity "Layout update is struggling" warnings.</item>
     /// </list>
     /// Fails promptly if game updates stall for 5 s while running.
+    /// Installs in dev builds only (<see cref="BuildFlavor.IsDev"/>).
     /// </summary>
     [DefaultExecutionOrder(1120)]
     internal sealed class CloisterManualSelfTest : MonoBehaviour
@@ -54,8 +55,10 @@ namespace FFXU.Runtime.UI.Cloister
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameSettings.Flag("selftest-cloister-manual"))
-                new GameObject("Cloister manual self-test").AddComponent<CloisterManualSelfTest>();
+            // Dev builds only, as the other self-tests are (B306): it warps the player between rooms and presses keys
+            // into the game's menus.
+            if (!BuildFlavor.IsDev || !GameSettings.Flag("selftest-cloister-manual")) return;
+            new GameObject("Cloister manual self-test").AddComponent<CloisterManualSelfTest>();
         }
 
         private void OnEnable() => Application.logMessageReceived += OnLog;
