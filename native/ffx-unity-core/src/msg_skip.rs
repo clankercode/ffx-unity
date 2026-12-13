@@ -135,6 +135,23 @@ pub fn fast_enabled() -> bool {
     FAST_ENABLED.load(Ordering::Acquire)
 }
 
+/// Review B294: whether FFXU's cutscene skip (`CutsceneSkip`, ×8) drives the scene. Set by C# each frame it changes.
+static CUTSCENE_SKIP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Review B294: tells the voice hold that FFXU's cutscene skip runs (`true`) or not (`false`).
+pub fn set_cutscene_skip_active(active: bool) {
+    CUTSCENE_SKIP_ACTIVE.store(active, Ordering::Release);
+}
+
+/// Review B294: whether a voiced line's end may be held at all (see `Slot::hold_voice_end`): not in battle, and not
+/// while FFXU's cutscene skip runs: the skip asks to get through the scene fast, and the scene's script waits on the
+/// same voice state (`Native_SoundWait_Poll`), so a hold there made every voiced line of a skipped scene take its ×1
+/// time (devsave 6: three holds, 9.84 s → 10.38 s).
+#[must_use]
+pub const fn voice_hold_allowed(in_battle: bool, cutscene_skip: bool) -> bool {
+    !in_battle && !cutscene_skip
+}
+
 /// Clears per-session window tracking on game stop/restart (keeps setting).
 pub fn reset() {
     TRACE_TAIL.store(0, Ordering::Relaxed);
@@ -719,7 +736,7 @@ fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
         return ret;
     }
     // Lane B294: above ×1 a voiced field line stays up as long as at ×1 (see `Slot::hold_voice_end`).
-    if e.mem().read::<u8>(BTL_STATUS) != 0 {
+    if !voice_hold_allowed(e.mem().read::<u8>(BTL_STATUS) != 0, CUTSCENE_SKIP_ACTIVE.load(Ordering::Acquire)) {
         return ret;
     }
     let speed = crate::media::requested_speed();
@@ -1853,6 +1870,15 @@ mod tests {
         let mut long = Slot { active: true, voice_heard: true, ticks_open: 600, ..Slot::default() };
         assert!(long.hold_voice_end(3999, 4.0));
         assert!(!long.hold_voice_end(VOICE_HOLD_CAP_MS, 4.0));
+    }
+
+    #[test]
+    fn no_voice_hold_in_battle_or_while_the_cutscene_skip_runs() {
+        // Review B294: the skip at ×8 held three voiced lines of devsave 6's scene for their ×1 time.
+        assert!(voice_hold_allowed(false, false));
+        assert!(!voice_hold_allowed(false, true));
+        assert!(!voice_hold_allowed(true, false));
+        assert!(!voice_hold_allowed(true, true));
     }
 
     #[test]
