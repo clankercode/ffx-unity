@@ -38,7 +38,7 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass != PassUi2d || d.Vertices == 0 || d.IndexCount < (d.LineList ? 2 : 3)) continue;
+                if (d.Pass != PassUi2d || d.VisibleVertices == 0 || d.IndexCount < (d.LineList ? 2 : 3)) continue;
                 ui2d++;
                 if (IsFullScreenBlackCover(frame, d))
                 {
@@ -55,7 +55,7 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass == PassUi2d && d.Vertices > 0 && d.IndexCount >= (d.LineList ? 2 : 3)) return true;
+                if (d.Pass == PassUi2d && d.VisibleVertices > 0 && d.IndexCount >= (d.LineList ? 2 : 3)) return true;
             }
             return false;
         }
@@ -66,10 +66,11 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal static bool IsFullScreenBlackCover(EffectDrawView.Frame frame, EffectDrawView.Draw d)
         {
-            if (d.Pass != PassUi2d || d.Vertices < 4 || d.LineList) return false;
+            int visible = d.VisibleVertices;
+            if (d.Pass != PassUi2d || visible < 4 || d.LineList) return false;
             float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
             float maxU = 0f, maxV = 0f;
-            int end = Mathf.Min(d.First + d.Vertices, frame.Positions.Length);
+            int end = Mathf.Min(d.First + visible, frame.Positions.Length);
             for (int i = d.First; i < end; i++)
             {
                 var p = frame.Positions[i];
@@ -91,7 +92,7 @@ namespace FFXU.Runtime.Effects
         private static float MaxEffectiveAlpha(EffectDrawView.Frame frame, EffectDrawView.Draw d)
         {
             float max = 0f;
-            int end = Mathf.Min(d.First + d.Vertices, frame.Colours.Length);
+            int end = Mathf.Min(d.First + d.VisibleVertices, frame.Colours.Length);
             for (int i = d.First; i < end; i++)
             {
                 float a = Mathf.Clamp01(frame.Colours[i].a * 2f);
