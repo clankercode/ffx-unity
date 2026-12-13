@@ -87,13 +87,18 @@ namespace FFXU.Runtime.Setup
             return false;
         }
 
+        /// <summary>Lane B280: the panel scale the screen draws at: the Interface scale's, at most
+        /// <see cref="LoadingView.MaxPanelScale"/> (its list's box is window percent and holds its rows only up to
+        /// it).</summary>
+        internal static float Scale => Mathf.Min(UI.InterfaceScale.Current, LoadingView.MaxPanelScale);
+
         private void Build()
         {
             _settings = ScriptableObject.CreateInstance<PanelSettings>();
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = new Vector2Int(1280, 720);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
-            _settings.scale = UI.InterfaceScale.Current; // lane B280
+            _settings.scale = Scale; // lane B280
             _settings.sortingOrder = 70; // above the game's UI, below the welcome (80)
             _settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             // a child of its own: a UIDocument on GameHost's object would take in the panels made under it later
@@ -133,10 +138,10 @@ namespace FFXU.Runtime.Setup
         private void LateUpdate()
         {
             // lane B280: the screen's list and name follow the Interface scale as the game UI does (its layout is in
-            // window percent, so only the text's size changes)
+            // window percent, so only the text's size changes), up to the size its list's box holds
             if (_settings != null)
             {
-                float scale = UI.InterfaceScale.Current;
+                float scale = Scale;
                 if (Mathf.Abs(_settings.scale - scale) > 1e-4f) _settings.scale = scale;
             }
             // lane B148: the game's mix is ducked only while a load's cover holds (never left on by a skipped frame

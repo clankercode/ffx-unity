@@ -29,7 +29,12 @@ namespace FFXU.Runtime
         /// <summary>Lane B129: still draw gate (catches cold-still or post-scale RT reallocation regressions) and report longest-frame gate.</summary>
         private static readonly double StillGateMs = System.Math.Max(3.0, GateMs);
         private static readonly double ReportGateMs = System.Math.Max(15.0, GateMs * 3.0);
-        private enum Step { WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, SettleScale, OpenScaled, CloseScaled, SettleReport, ReportOpen, ReportWait, DragOpen, DragSettle, Drag, DragHold, Done }
+        private enum Step
+        {
+            WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome,
+            Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, SettleScale, OpenScaled, CloseScaled,
+            SettleReport, ReportOpen, ReportWait, DragOpen, DragSettle, Drag, DragRest, DragHoldSettle, DragHold, Done,
+        }
         private Step _step;
         private readonly SelfTestProgress _stall = new("PcMenuBench");
         private int _frames, _pressFrame = -1, _nav, _edgeCount, _reportReadyFrame = -1;
@@ -354,16 +359,29 @@ namespace FFXU.Runtime
                     Next(Step.DragOpen);
                     break;
                 case Step.DragOpen:
-                    // Settings › Interface, the scale row focused (as a mouse press on its slider does)
+                    // Settings › Interface, a press held on the scale slider (as the mouse's left button)
                     if (_frames == 1) InputSystem.QueueStateEvent(_keys, _none);
-                    if (!ui.Pause.Blocking) { if (_frames > 30) { Finish(false, "the menu did not open for the drag"); return; } break; }
+                    if (!ui.Pause.Blocking)
+                    {
+                        if (_frames > 30) { Finish(false, "the menu did not open for the drag"); return; }
+                        break;
+                    }
                     if (_frames == 2) ui.Pause.SelectHome(PauseView.HomeRow.Settings);
                     if (_frames == 6) ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
                     if (_frames < 30) break;
-                    if (ui.Pause.Options?.ScaleRowForTest is not { } dragRow) { Finish(false, "no Interface scale row"); return; }
+                    if (ui.Pause.Options is not { ScaleRowForTest: { } dragRow } dragOptions)
+                    {
+                        Finish(false, "no Interface scale row");
+                        return;
+                    }
                     _dragRow = dragRow;
-                    _dragRow.PressForTest();
-                    _dragFrom = InterfaceScale.ToPosition(UserSettings.Current.UiScale);
+                    // the drag's stops must not reach the player's settings.json: saving is held and the setting put
+                    // back
+                    _dragOptions = dragOptions; dragOptions.SuppressSaveForTest = true;
+                    _dragSaved = UserSettings.Current.UiScale;
+                    _dragFrom = InterfaceScale.ToPosition(_dragSaved);
+                    FillDragStops();
+                    _dragRow.PressForTest(); _dragRow.HoldForTest = true;
                     Next(Step.DragSettle);
                     break;
                 case Step.DragSettle:
@@ -372,27 +390,50 @@ namespace FFXU.Runtime
                     Next(Step.Drag);
                     break;
                 case Step.Drag:
-                    // One frame per stop, floor to top and back: each frame a new size (the worst case of a drag). The
-                    // work, render and GPU of the frame before are sampled each frame.
+                    // Held and moved to a new stop every frame, floor to top and back (the fastest drag): the knob and
+                    // the value follow; the UI's size waits for a rest. The frame before is sampled each frame.
                     if (_frames > 1) SampleDrag(m);
-                    int span = DragStops * 2;
-                    if (_frames <= span)
+                    if (_frames <= _dragStopCount * 2)
                     {
-                        int k = _frames <= DragStops ? _frames : span - _frames;
-                        _dragRow.Dragged((float)k / DragStops);
+                        int k = _frames <= _dragStopCount ? _frames - 1 : _dragStopCount * 2 - _frames;
+                        _dragRow.Dragged(_dragStops[k]);
                         break;
                     }
                     ReportDrag("drag_each_frame", m.EndWindow("drag_each_frame"));
-                    _dragRow.Dragged(_dragFrom);
+                    m.BeginWindow();
+                    Next(Step.DragRest);
+                    break;
+                case Step.DragRest:
+                    // Held and resting on a stop: the UI takes it after the rest, one relayout per rest (4 rests)
+                    if (_frames > 1) SampleDrag(m);
+                    if (_frames <= DragRests * DragRestFrames)
+                    {
+                        int r = (_frames - 1) / DragRestFrames;
+                        int stop = (r + 1) * (_dragStopCount - 1) / (DragRests + 1);
+                        if ((_frames - 1) % DragRestFrames == 0) _dragRow.Dragged(_dragStops[stop]);
+                        break;
+                    }
+                    ReportDrag("drag_rest", m.EndWindow("drag_rest"));
+                    _dragRow.Dragged(_dragFrom); // back to the setting the bench started at, applied after its rest
+                    Next(Step.DragHoldSettle);
+                    break;
+                case Step.DragHoldSettle:
+                    if (_frames < SettleScaleFrames) break;
                     m.BeginWindow();
                     Next(Step.DragHold);
                     break;
                 case Step.DragHold:
                     // Held within one stop: the pointer moves a little each frame, the size stays
                     if (_frames > 1) SampleDrag(m);
-                    if (_frames <= Window / 2) { _dragRow.Dragged(_dragFrom + ((_frames & 1) == 0 ? 1e-4f : 0f)); break; }
+                    if (_frames <= Window / 2)
+                    {
+                        _dragRow.Dragged(_dragFrom + ((_frames & 1) == 0 ? 1e-4f : 0f));
+                        break;
+                    }
                     ReportDrag("drag_hold", m.EndWindow("drag_hold"));
                     _dragRow.Release();
+                    UserSettings.Current.UiScale = _dragSaved; // the drag's stops never stay in the player's settings
+                    _dragOptions.SuppressSaveForTest = false;
                     ui.SetScale(_restoreScale);
                     Finish(_pass, _pass ? "gates" : string.Join("; ", _failures));
                     break;
@@ -400,17 +441,39 @@ namespace FFXU.Runtime
         }
 
         // ---- lane B280: the Interface scale drag ----
-        private const int DragStops = 120;
+        private const int MaxDragStops = 200, DragRests = 4, DragRestFrames = 90;
+        private const int DragSamples = MaxDragStops * 2 + Window;
         private PcMenuScaleRow _dragRow;
-        private float _dragFrom;
-        private readonly double[] _dragWork = new double[DragStops * 2 + Window], _dragRender = new double[DragStops * 2 + Window],
-            _dragGpu = new double[DragStops * 2 + Window];
+        private OptionsPanel _dragOptions;
+        private float _dragFrom, _dragSaved;
+        // the slider positions of the window's stops, floor to top (InterfaceScale.Step), so each frame is a new stop
+        private readonly float[] _dragStops = new float[MaxDragStops];
+        private int _dragStopCount;
+        private readonly double[] _dragWork = new double[DragSamples], _dragRender = new double[DragSamples],
+            _dragGpu = new double[DragSamples];
         private int _dragSamples;
+
+        private void FillDragStops()
+        {
+            float at = InterfaceScale.Shown(0f);
+            _dragStopCount = 0;
+            while (_dragStopCount < MaxDragStops)
+            {
+                _dragStops[_dragStopCount++] = InterfaceScale.ToPosition(at);
+                float next = InterfaceScale.Step(at, 1);
+                if (!(next > at + 1e-4f)) break;
+                at = next;
+            }
+            Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx pc-menu drag: {0} stops, {1} to {2}",
+                _dragStopCount, InterfaceScale.Percent(InterfaceScale.Shown(0f)), InterfaceScale.Percent(at)));
+        }
 
         private void SampleDrag(PcMenuMeasurements m)
         {
             if (_dragSamples >= _dragWork.Length) return;
-            _dragWork[_dragSamples] = WorkMs(m); _dragRender[_dragSamples] = Ms(_render); _dragGpu[_dragSamples] = Ms(_gpu);
+            _dragWork[_dragSamples] = WorkMs(m);
+            _dragRender[_dragSamples] = Ms(_render);
+            _dragGpu[_dragSamples] = Ms(_gpu);
             _dragSamples++;
         }
 
@@ -420,8 +483,10 @@ namespace FFXU.Runtime
         {
             var c = CultureInfo.InvariantCulture;
             Debug.Log(w.Format(name));
-            Debug.Log(string.Format(c, "ffx pc-menu {0}: samples={1} work_ms {2} render_ms {3} gpu_ms {4} heap_growth_B={5} gc={6}",
-                name, _dragSamples, Stats(_dragWork, _dragSamples), Stats(_dragRender, _dragSamples), Stats(_dragGpu, _dragSamples),
+            Debug.Log(string.Format(c,
+                "ffx pc-menu {0}: samples={1} work_ms {2} render_ms {3} gpu_ms {4} heap_growth_B={5} gc={6}",
+                name, _dragSamples, Stats(_dragWork, _dragSamples), Stats(_dragRender, _dragSamples),
+                Stats(_dragGpu, _dragSamples),
                 w.HeapGrowth, w.Collections));
             _dragSamples = 0;
         }

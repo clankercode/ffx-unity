@@ -917,20 +917,23 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Lane B280: the Esc menu's box at 100% (shares of its safe area): Settings 84% × 76%
         /// (<c>.pc-shell</c>), the other pages 70% × 60% (<c>.pc-shell-compact</c>).</summary>
-        internal static readonly Rect ShellAt100 = new Rect(0.08f, 0.12f, 0.84f, 0.76f), CompactAt100 = new Rect(0.15f, 0.20f, 0.70f, 0.60f);
-        /// <summary>Lane B280: the most of its safe area the box takes above 100% (B273's large box, 2%/3% insets).</summary>
+        internal static readonly Rect ShellAt100 = new Rect(0.08f, 0.12f, 0.84f, 0.76f),
+            CompactAt100 = new Rect(0.15f, 0.20f, 0.70f, 0.60f);
+        /// <summary>Lane B280: the most of its safe area the box takes above 100% (B273's large box, 2%/3%
+        /// insets).</summary>
         internal static readonly Vector2 ShellMax = new Vector2(0.96f, 0.94f);
         internal Rect ShellForTest => Shell(_box.ClassListContains("pc-shell-compact"), ScaledBox.Grow());
         internal VisualElement BoxForTest => _box;
 
-        /// <summary>Lane B280: the box for a page at <paramref name="grow"/> (<see cref="ScaledBox"/>): below 100% it keeps
-        /// its size at 100% in panel units, so the menu shrinks as one; above, it grows with its rows up to
-        /// <see cref="ShellMax"/>. Replaces B273's fixed switch to a near-full box above panel scale 0.85, which did not
-        /// know the window's shape.</summary>
-        internal static Rect Shell(bool compact, float grow) => ScaledBox.Place(compact ? CompactAt100 : ShellAt100, grow, ShellMax);
+        /// <summary>Lane B280: the box for a page at <paramref name="grow"/> (<see cref="ScaledBox"/>): below 100% it
+        /// keeps its size at 100% in panel units, so the menu shrinks as one; above, it grows with its rows up to
+        /// <see cref="ShellMax"/>. Replaces B273's fixed switch to a near-full box above panel scale 0.85, which did
+        /// not know the window's shape.</summary>
+        internal static Rect Shell(bool compact, float grow) =>
+            ScaledBox.Place(compact ? CompactAt100 : ShellAt100, grow, ShellMax);
 
-        /// <summary>Lane B273, lane B280: the box follows the Interface scale (checked each open frame: the slider changes
-        /// the scale while it is open; a still box costs a compare and no style change).</summary>
+        /// <summary>Lane B273, lane B280: the box follows the Interface scale (checked each open frame: the slider
+        /// changes the scale while it is open; a still box costs a compare and no style change).</summary>
         internal void FitShell() => ScaledBox.SetInsets(_box, ShellForTest);
 
         /// <summary>The open menu's frame: the backdrop, and the page redrawn only when something changed.</summary>

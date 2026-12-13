@@ -27,8 +27,9 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_box, false);
         }
 
-        /// <summary>Lane B280: the line's box is 40% of the battle area wide at 100%, centred; it keeps that size in panel
-        /// units at a smaller Interface scale and grows with a larger one (up to 80%), as <see cref="ScaledBox"/> does.</summary>
+        /// <summary>Lane B280: the line's box is 40% of the battle area wide at 100%, centred; it keeps that size in
+        /// panel units at a smaller Interface scale and grows with a larger one (up to 80%), as <see cref="ScaledBox"/>
+        /// does.</summary>
         internal const float WidthAt100 = 0.40f, MaxWidth = 0.80f;
 
         internal static void FitWidth(VisualElement box, float grow)

@@ -11,8 +11,8 @@ namespace FFXU.Runtime.UI
     /// One place that turns the saved <see cref="UserSettings.UiScale"/> (1 = "100%") into a panel scale. The owner
     /// (2026-12-13): the old 100% was too big, so the new 100% draws at <see cref="Base"/> (0.8×) of it. The setting
     /// keeps reading 100%, and a settings file saved before (UiScale 1) gets the smaller size with no migration.
-    /// <para>Lane B280 (the owner: "we don't need to go that high ... it needs to be able to go way smaller"): the range
-    /// is real at both ends and depends on the window.</para>
+    /// <para>Lane B280 (the owner: "we don't need to go that high ... it needs to be able to go way smaller"): the
+    /// range is real at both ends and depends on the window.</para>
     /// <list type="bullet">
     /// <item><b>Top</b> (<see cref="TopPercent(int, int)"/>): the largest setting the window can show. Every game-UI
     /// panel scales with the screen (<see cref="SafeArea.Reference"/>, Expand), so a panel scale gives the same logical
@@ -45,13 +45,16 @@ namespace FFXU.Runtime.UI
         /// <summary>The game UI's body text in panel units (<c>.ui-game { font-size: 22px }</c> in ffxu.uss: menu rows,
         /// dialogue, the battle menu).</summary>
         public const float BodyTextUnits = 22f;
-        /// <summary>The smallest body text the slider goes to, in physical pixels (lane B280 brief: about 7-8).</summary>
+        /// <summary>The smallest body text the slider goes to, in physical pixels (lane B280 brief: about
+        /// 7-8).</summary>
         public const float MinBodyPixels = 7f;
-        /// <summary>The stored range: the smallest floor any window gets (an 8K window's is 7%) and the landscape top.</summary>
+        /// <summary>The stored range: the smallest floor any window gets (an 8K window's is 7%) and the landscape
+        /// top.</summary>
         public const float Min = 0.05f, Max = 1.62f;
         private const int MinPercent = 5, MaxPercent = 162;
 
-        /// <summary>The window the no-size overloads use: the screen's, or a test's (<see cref="WindowForTest"/>).</summary>
+        /// <summary>The window the no-size overloads use: the screen's, or a test's
+        /// (<see cref="WindowForTest"/>).</summary>
         internal static int Width => _testWidth > 0 ? _testWidth : Screen.width;
         internal static int Height => _testHeight > 0 ? _testHeight : Screen.height;
         private static int _testWidth, _testHeight;
@@ -91,11 +94,13 @@ namespace FFXU.Runtime.UI
         /// <summary>The largest panel scale that fits the current window.</summary>
         public static float FitPanel() => FitPanel(Width, Height);
 
-        /// <summary>The largest setting the window shows, as a whole percent (162 landscape, 121 at 1080×1920).</summary>
+        /// <summary>The largest setting the window shows, as a whole percent (162 landscape, 121 at
+        /// 1080×1920).</summary>
         public static int TopPercent(int width, int height) =>
             Mathf.Clamp(Mathf.FloorToInt(FitPanel(width, height) / Base * 100f + 1e-3f), MinPercent, MaxPercent);
 
-        /// <summary>The smallest setting the window shows, as a whole percent: body text at <see cref="MinBodyPixels"/>.</summary>
+        /// <summary>The smallest setting the window shows, as a whole percent: body text at
+        /// <see cref="MinBodyPixels"/>.</summary>
         public static int FloorPercent(int width, int height)
         {
             if (width <= 0 || height <= 0) return MinPercent;
@@ -111,7 +116,8 @@ namespace FFXU.Runtime.UI
         /// <summary>The setting drawn in the current window.</summary>
         public static float Shown(float setting) => Shown(setting, Width, Height);
 
-        /// <summary>The panel scale for a setting in a window: <see cref="Base"/> × the setting the window shows.</summary>
+        /// <summary>The panel scale for a setting in a window: <see cref="Base"/> × the setting the window
+        /// shows.</summary>
         public static float Panel(float setting, int width, int height) => Base * Shown(setting, width, height);
 
         /// <summary>The panel scale for a setting in the current window.</summary>
@@ -147,7 +153,8 @@ namespace FFXU.Runtime.UI
 
         public static float Step(float setting, int direction) => Step(setting, direction, Width, Height);
 
-        /// <summary>The stop nearest <paramref name="setting"/> in a window (by ratio, as the slider is logarithmic).</summary>
+        /// <summary>The stop nearest <paramref name="setting"/> in a window (by ratio, as the slider is
+        /// logarithmic).</summary>
         public static float Snap(float setting, int width, int height)
         {
             int lo = FloorPercent(width, height), hi = TopPercent(width, height);
@@ -183,7 +190,8 @@ namespace FFXU.Runtime.UI
 
         public static float SnapPosition(float position) => SnapPosition(position, Width, Height);
 
-        /// <summary>"100%": the whole percent of a setting (the strings are made once, so a label allocates nothing).</summary>
+        /// <summary>"100%": the whole percent of a setting (the strings are made once, so a label allocates
+        /// nothing).</summary>
         public static string Percent(float setting)
         {
             int p = Mathf.RoundToInt(Clamp(setting) * 100f);
@@ -191,7 +199,8 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Parses a self-test's or the command line's percent or factor ("150", "150%", "1.5"; a bare number
-        /// above 4 is a percent), or <c>min</c>/<c>max</c> (the stored ends, drawn at the window's floor and top).</summary>
+        /// above 4 is a percent), or <c>min</c>/<c>max</c> (the stored ends, drawn at the window's floor and
+        /// top).</summary>
         public static float? Parse(string? value)
         {
             if (string.IsNullOrWhiteSpace(value)) return null;

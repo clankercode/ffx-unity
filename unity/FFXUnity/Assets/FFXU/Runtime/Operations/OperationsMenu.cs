@@ -140,7 +140,8 @@ namespace FFXU.Runtime.Operations
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
-            if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.84f); // lane B280: the box follows the Interface scale
+            // lane B280: the box follows the Interface scale
+            if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.84f);
             _version = -1; _saidSeq = -1; _repeatDir = 0;
             Present();
             Debug.Log("ffx operations: menu opened");
