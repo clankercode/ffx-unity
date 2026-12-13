@@ -34,6 +34,8 @@ namespace FFXU.Runtime.Setup
         private readonly LoadingWaitRule _waitRule = new();
         private bool _off;
         private int _nextNote;
+        private bool _lastLoadDucked;
+        private double _loadDuckedSince = -1;
         private Func<int, string>? _weaponOf;
         // the party's weapon names by gear record and language, asked of the game once each
         private readonly System.Collections.Generic.Dictionary<(long Record, byte Language), string> _weaponNames = new();
@@ -108,6 +110,25 @@ namespace FFXU.Runtime.Setup
             _view = new LoadingView(root);
         }
 
+        private void SetLoadDucked(bool on, string level, string shown)
+        {
+            GameAudio.LoadDucked = on;
+            if (on == _lastLoadDucked) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            _lastLoadDucked = on;
+            if (on)
+            {
+                _loadDuckedSince = now;
+                Debug.Log($"ffx: audio-duck: +LoadDucked level={level} shown={shown}");
+            }
+            else
+            {
+                double ms = _loadDuckedSince >= 0 ? Math.Max(0.0, (now - _loadDuckedSince) * 1000.0) : 0.0;
+                _loadDuckedSince = -1;
+                Debug.Log(FormattableString.Invariant($"ffx: audio-duck: -LoadDucked held={ms:F0}ms level={level} shown={shown}"));
+            }
+        }
+
         private void LateUpdate()
         {
             // lane B148: the game's mix is ducked only while a load's cover holds (never left on by a skipped frame
@@ -115,10 +136,10 @@ namespace FFXU.Runtime.Setup
             if (GameHost.Instance is not { Started: true } host)
             {
                 if (Saves.LoadCover.Rule.Active) Saves.LoadCover.Fail();
-                GameAudio.LoadDucked = false;
+                SetLoadDucked(false, "", "");
                 return;
             }
-            if (GameAudio.LoadDucked && !Saves.LoadCover.Rule.Active) GameAudio.LoadDucked = false;
+            if (GameAudio.LoadDucked && !Saves.LoadCover.Rule.Active) SetLoadDucked(false, "", "");
             if (host.View.Current is not { } snapshot) return;
             var world = StateView3D.Instance;
             if (world == null) return;
@@ -129,7 +150,7 @@ namespace FFXU.Runtime.Setup
                 if (offCover.Active)
                     offCover.Holding(Time.realtimeSinceStartupAsDouble, level, world.MapLevel ?? "",
                         snapshot.World.MapChange, world.LoadHeld, snapshot.World.EventFrame);
-                GameAudio.LoadDucked = false;
+                SetLoadDucked(false, level, world.MapLevel ?? "");
                 return;
             }
             bool shown = world.MapLevel == level;
@@ -156,7 +177,7 @@ namespace FFXU.Runtime.Setup
             bool loadCover = cover.Active && cover.Holding(Time.realtimeSinceStartupAsDouble, level, world.MapLevel ?? "",
                 snapshot.World.MapChange, world.LoadHeld, snapshot.World.EventFrame);
             bool immediate = loadCover && cover.Immediate;
-            GameAudio.LoadDucked = immediate;
+            SetLoadDucked(loadCover && cover.DuckAudio, level, world.MapLevel ?? "");
             waiting |= loadCover;
             // lane B141: a room shown under the screen keeps it until its foliage is revealed (the foliage holds the game)
             if (!waiting && Shown && Looks.Foliage.FoliageRuntime.Instance is { RevealHolding: true }) waiting = true;

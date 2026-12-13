@@ -650,8 +650,9 @@ load's map jump would wait behind the open menu.
 
 Where the load leaves something, its prompt says so and promises no quick save ("Load Save 3? Leaves this cutscene;
 progress since your last save is lost."). The loading screen covers the whole route, from the press to the loaded
-room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the game's mix is faded out
-under it. The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
+room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the abandoned battle or
+scene's mix is faded out only until the loaded room's map change begins (`LoadCoverRule.DuckAudio`, lane B279: normal
+title and field loads never duck sound). The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
 Lua API is unchanged.
 
 `--selftest-load-anywhere --devsave=7` (a fresh `--data-dir`, `--language=en --assume-focus`; `--battle=F,G,N` picks
@@ -808,17 +809,15 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/test-box.sh (not published) fetch STAMP/data/bus-dump`.
 
-### Short room holds keep the sound (lane B190)
+### Room holds keep the sound playing (lanes B190, B279)
 
-The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold hold the game's update boundary while FFXU finishes
-a room. They used to pause the whole mix at once too, and a battle's load engages the room-load hold again and again
-(the owner's build-104 log at ×2: six holds of 10-32 ms while `mihn00_b` loaded), so the battle's intro music faded out
-and in six times. Now each such hold pauses the sound only once it has lasted 0.25 s (`DeferredAudioHold`,
-`Runtime/AudioPause.cs`); the update hold alone keeps any new voice or scene from starting unseen. The Esc menu and
-"Pause while minimized" still pause the sound at once. `--load-hold-audio-delay=S` sets the delay for one run (0: the
-old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
-pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
-(`startPauses`, `startUnderruns` on each battle line), and fails on any.
+The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold (`FoliageRevealHold`) hold only the game's update
+boundary while FFXU finishes a room, so new cutscenes and voice lines never start unseen. They never pause the mix or
+Unity's `AudioListener` (`Runtime/AudioPause.cs` logs every actual holder and duration): music and ambience play on
+through loading screens and transitions, as in the base game. Only owner-initiated pauses (the Esc menu and "Pause while
+minimized") hold `AudioPause`. `--selftest-results-load-flash --rlf-music-gaps` counts the mix's pauses and underruns
+across battle start, battle end/results (`startPauses`, `endPauses`, `startUnderruns`) and cold room changes
+(`--rlf-mode=room`), and fails on any.
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
