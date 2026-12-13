@@ -40,7 +40,6 @@ namespace FFXU.Runtime.UI.PartyPicker
         private const float BodySideMargin = 0.02f;
         private const float GearSideMargin = 0.015f;
         private const float MaxInwardYaw = 72f;
-        private const float MaxOutwardYaw = 54f;
         private const int IdleEnvelopeSamples = 4;
         /// <summary>The most character models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
         internal const int MaxKept = 12;
@@ -1990,25 +1989,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                         if (bestOverflow <= 1e-4f) break;
                     }
                 }
-                // Fall back to the opposite direction only if inward yaw still overflows significantly.
-                if (bestOverflow > 0.12f)
-                {
-                    for (int step = 6; step <= (int)MaxOutwardYaw; step += 6)
-                    {
-                        float target = -preferDir * step;
-                        MeasureCachedExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
-                        float ov = PickerFraming.ScreenOverflow(cMin, cMax, safeMin, safeMax, maxShift);
-                        if (ov + 0.08f < bestOverflow)
-                        {
-                            bestOverflow = ov;
-                            bestOverride = true;
-                            bestYaw = target;
-                            bestMin = cMin;
-                            bestMax = cMax;
-                            if (bestOverflow <= 1e-4f) break;
-                        }
-                    }
-                }
+                // No outward fallback (review): turning away from the party showed the member's back with the gear across
+                // its neighbour; what inward turns can't bring inside, the card shift in PlaceOverflowQuad does.
             }
 
             ScratchBodyPts.Clear();
@@ -2188,6 +2170,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }
             }
             ScratchHullVerts.Clear();
+            // A big weapon mesh would keep its vertex buffer alive in the static scratch list: let it go.
+            if (ScratchHullVerts.Capacity > 4096) ScratchHullVerts.Capacity = 0;
             if (!any) return Array.Empty<Vector3>();
             int unique = 0;
             for (int d = 0; d < 26; d++)
