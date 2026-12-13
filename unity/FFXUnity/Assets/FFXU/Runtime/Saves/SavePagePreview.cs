@@ -15,7 +15,11 @@ namespace FFXU.Runtime.Saves
             var settings = ScriptableObject.CreateInstance<PanelSettings>();
             settings.themeStyleSheet = Resources.Load<ThemeStyleSheet>("GameUiTheme");
             settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-            settings.referenceResolution = new Vector2Int(1280, 720);
+            settings.referenceResolution = SafeArea.Reference(Screen.width, Screen.height);
+            settings.screenMatchMode = PanelScreenMatchMode.Expand;
+            // lane B280: drawn at the Interface scale as the game's own Load page (--ui-scale=P for pictures)
+            if (InterfaceScale.Parse(GameSettings.Arg("ui-scale")) is float runScale) UserSettings.Current.UiScale = runScale;
+            settings.scale = InterfaceScale.Current;
             settings.sortingOrder = 100;
             var doc = new GameObject("Save page preview").AddComponent<UIDocument>();
             doc.panelSettings = settings;

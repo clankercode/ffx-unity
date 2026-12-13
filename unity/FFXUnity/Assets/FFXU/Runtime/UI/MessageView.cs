@@ -416,6 +416,13 @@ namespace FFXU.Runtime.UI
 
         internal const float DefaultMaxShare = 0.68f;
 
+        /// <summary>Lane B280: the 68% at 100% Interface scale; at a smaller one the box keeps its width in panel
+        /// units (<see cref="ScaledBox"/>), so a line wraps where it does at 100%, not 2.5× as long at 40%.</summary>
+        internal static float DefaultShare(float grow) =>
+            ScaledBox.Share(DefaultMaxShare, Mathf.Min(1f, grow), DefaultMaxShare);
+
+        private static float DefaultShareNow() => DefaultShare(ScaledBox.Grow());
+
         /// <summary>
         /// Lane B167: the rich-text tag that puts a label's lines <paramref name="pitch"/> points apart.
         /// </summary>
@@ -1708,6 +1715,7 @@ namespace FFXU.Runtime.UI
             internal int State;
             private float _drawn = -1;
             private float _maxWidth = -1;
+            private float _defaultShare = DefaultMaxShare;
             private bool _tight;
             /// <summary>
             /// Review of lane B167: the farthest pen column of the text (<see cref="PenReach"/>), -1 none.
@@ -1990,7 +1998,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(Band, false);
                 Panel.Add(Band);
                 Panel.style.minWidth = DefaultMinWidth;
-                Panel.style.maxWidth = Length.Percent(68);
+                Panel.style.maxWidth = Length.Percent(DefaultShareNow() * 100f); // lane B280
                 // lane B29: its opacity changes every frame of a fade: a colour update, not a re-tessellation
                 Panel.usageHints = UsageHints.DynamicColor;
                 // review of lane B200: wrap Body and Fill together so Yoga stretches Fill (position: absolute, 0/0/0/0)
@@ -2087,9 +2095,10 @@ namespace FFXU.Runtime.UI
 
             private void ResetWidthLimit()
             {
-                if (_maxWidth < 0) return;
-                _maxWidth = -1;
-                Panel.style.maxWidth = Length.Percent(68);
+                float share = DefaultShareNow();
+                if (_maxWidth < 0 && Mathf.Abs(share - _defaultShare) < 1e-4f) return;
+                _maxWidth = -1; _defaultShare = share;
+                Panel.style.maxWidth = Length.Percent(share * 100f);
                 Panel.style.minWidth = _tight ? 0f : DefaultMinWidth;
             }
 
@@ -2098,7 +2107,7 @@ namespace FFXU.Runtime.UI
                 // review of lane B167: a text with pen columns may be as wide as the game's frame (its columns' room)
                 float columns = ColumnMaxWidth(PenReach, view);
                 bool wide = float.IsFinite(columns);
-                float defaultMax = wide ? columns : view.x * DefaultMaxShare;
+                float defaultMax = wide ? columns : view.x * DefaultShareNow();
                 float want = float.IsFinite(maxWidth) && maxWidth < defaultMax ? maxWidth : wide ? columns : -1f;
                 if (want < 0) { ResetWidthLimit(); return; }
                 if (_maxWidth < 0 || Mathf.Abs(want - _maxWidth) > 0.5f)
