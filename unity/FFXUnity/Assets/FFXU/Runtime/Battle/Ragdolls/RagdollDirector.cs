@@ -544,6 +544,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 RagdollModel.PartyForward = forward; RagdollModel.PartyForwardKnown = true;
                 Debug.Log($"ffx ragdolls: the party's models face {forward:F2} in their root's space");
             }
+            // lane B278: the fighter's own pusher (kinematic capsules on the same bones) leaves the physics scene before
+            // the limp rig is made where it is: the two never share a step or a broad phase. Pushers() makes a new one
+            // once the fighter stands again.
+            if (_pushers.TryGetValue(a.Slot, out var own)) { own.Rig.Destroy(); _pushers.Remove(a.Slot); }
             var rig = new RagdollRig(plan, body.Bones, _world!.transform, false, BodyMass, _material);
             if (rig.Broken != null) { Refuse(a.Slot, a.Id, a.Model, rig.Broken); rig.Destroy(); return false; }
             body.Rig = rig;
@@ -569,7 +573,6 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _bodies.Add(body);
             _justFell = true;
             Falls++;
-            if (_pushers.TryGetValue(a.Slot, out var own)) own.Rig.Reach(false);
             Debug.Log($"ffx ragdolls: {a.Model}#{a.Slot} (battler {battler}) falls at update {s.Update}: {plan.Bodies.Length} bodies, size {rig.Size:F1}, "
                 + $"floor {body.Floor:F2}, from {root.position:F1}{(body.WeaponCount > 0 ? $", holding {WeaponNames(body)}" : "")}"
                 + $"{((SimulatedKo & 1u << battler) != 0 ? " (a drawing-only KO of the self-check; the game's fighter is not KO'd)" : "")}");
@@ -894,13 +897,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
         }
 
+        /// <summary>Steps the verify scan has checked this battle (for its summary at the battle's end).</summary>
+        private int _verified;
+
         /// <summary>
         /// <c>--ragdoll-verify</c>: before a physics step, every body, collider and joint the step will take; the first bad
         /// value is logged with its owner (the character, the body and its bone, or the floor). Off: nothing runs.
         /// </summary>
-        /// <summary>Steps the verify scan has checked this battle (for its summary at the battle's end).</summary>
-        private int _verified;
-
         private void VerifyStep(uint update, int k)
         {
             _verified++;
