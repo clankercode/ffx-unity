@@ -170,8 +170,15 @@ namespace FFXU.Tests
             Assert.That(page.FilterFocusable, Is.False, "shown, but no focus can land in it");
             _view.HandleOpenInput(Keys(toggle: true));
             Assert.That(page.FilterFocusable, Is.True, "Tab hands it the keys");
+            Assert.That(page.FilterHasKeys, Is.True, "the keys go to the box from the Tab on, though it focuses a frame later");
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.Zero, "Down leaves the box, not the list");
+            Assert.That(page.FilterHasKeys, Is.False);
+            _view.HandleOpenInput(Keys(toggle: true));
             _view.HandleOpenInput(Keys(back: true));
             Assert.That(page.FilterFocusable, Is.False, "leaving it takes them back");
+            Assert.That(page.FilterHasKeys, Is.False, "Esc before the box focused still cancels it");
+            Assert.That(_view.Screen, Is.EqualTo("Mods"), "and the page stays open");
         }
 
         [Test]

@@ -54,6 +54,8 @@ namespace FFXU.Runtime.UI
                 + $"shown {_filterOn}, on a panel {_filter.panel != null}, on screen {FfxuKeys.IsElementVisibleOnScreen(_filter)}";
         }
         internal bool FilterFocused => _filterOn && _filter.panel?.focusController?.focusedElement is VisualElement f && (f == _filter || _filter.Contains(f));
+        /// <summary>The box has the keys or is about to (Tab was pressed; it takes them next frame).</summary>
+        internal bool FilterHasKeys => _filterOn && (_focusFrom >= 0 || FilterFocused);
 
         internal ModActionsView(VisualElement parent, Ui ui)
         {
@@ -110,6 +112,16 @@ namespace FFXU.Runtime.UI
         internal void Tick()
         {
             if (!_shown) return;
+            // the box takes the keys a frame after Tab or the pad's North: that same Tab reaches UI Toolkit as a key
+            // press at the panel (nothing had the focus when it came), whose own Tab handling would move the focus
+            // straight out of a box focused in the same frame (live, focused window, 2026-12-14); for a few frames
+            // the box takes it back if that press lands late
+            if (_focusFrom >= 0)
+            {
+                int age = Time.frameCount - _focusFrom;
+                if (age >= 1 && !FilterFocused) FfxuKeys.FocusField(_filter);
+                if (age >= FocusFrames) _focusFrom = -1;
+            }
             if (_version != ModActions.Version) Rebuild(false);
             if (_noteVersion != ModActions.NoteVersion) { _noteVersion = ModActions.NoteVersion; Ui.Text(_note, ModActions.Note); }
         }
@@ -117,7 +129,7 @@ namespace FFXU.Runtime.UI
         /// <summary>One frame's moves. <paramref name="toggle"/> (Tab) puts the keys in the filter box.</summary>
         internal void Navigate(bool up, bool down, bool confirm, bool toggle)
         {
-            if (FilterFocused)
+            if (FilterHasKeys)
             {
                 if (confirm || down) { BlurFilter(); if (_rows.Count > 0) Move(0); }
                 return;
@@ -131,7 +143,7 @@ namespace FFXU.Runtime.UI
         /// menu goes back.</summary>
         internal bool Back()
         {
-            if (FilterFocused) { BlurFilter(); return true; }
+            if (FilterHasKeys) { BlurFilter(); return true; }
             if (_level == Level.Mods) return false;
             if (_level == Level.Filter) { _filter.SetValueWithoutNotify(""); _filterText = ""; }
             _level = Level.Mods;
@@ -276,11 +288,20 @@ namespace FFXU.Runtime.UI
         private void FocusFilter()
         {
             if (!_filterOn) return;
-            FfxuKeys.FocusField(_filter);
+            FfxuKeys.SetInputFocusable(_filter, true);
+            _focusFrom = Time.frameCount;
         }
+
+        /// <summary>Frames after Tab in which the box (re)takes the keys.</summary>
+        private const int FocusFrames = 3;
+        private int _focusFrom = -1;
+
+        /// <summary>Tests: the frame passed that hands the box the keys (what <see cref="Tick"/> does a frame on).</summary>
+        internal void TickFocusForTest() { if (_focusFrom >= 0) { _focusFrom = Time.frameCount - FocusFrames; Tick(); } }
 
         private void BlurFilter()
         {
+            _focusFrom = -1;
             var focused = _filter.panel?.focusController?.focusedElement as VisualElement;
             if (focused != null && (focused == _filter || _filter.Contains(focused))) focused.Blur();
             FfxuKeys.SetInputFocusable(_filter, false);
