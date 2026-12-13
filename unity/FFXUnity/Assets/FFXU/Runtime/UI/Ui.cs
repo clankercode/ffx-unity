@@ -1176,6 +1176,18 @@ namespace FFXU.Runtime.UI
             // Esc / View / Settings already went to Pause.ReadOpenInput; only directional/confirm act on Stopped.
             if (!stoppedKeys.Escape && !stoppedKeys.View && !stoppedKeys.Settings)
                 Stopped.HandleInput(stoppedKeys, playStation);
+            // lane B266: keyboard and pad scroll the report box (the mouse wheel already does)
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            var gp = UnityEngine.InputSystem.Gamepad.current;
+            float pages = 0f;
+            if (kb != null && kb.pageDownKey.wasPressedThisFrame) pages += 1f;
+            if (kb != null && kb.pageUpKey.wasPressedThisFrame) pages -= 1f;
+            if (gp != null)
+            {
+                float y = gp.rightStick.ReadValue().y;
+                if (Mathf.Abs(y) > 0.3f) pages -= y * Time.unscaledDeltaTime * 2.5f;
+            }
+            Stopped.ScrollReport(pages);
         }
 
         private static PauseView.MenuKeys ReadStoppedKeys(out bool playStation)
@@ -1259,7 +1271,7 @@ namespace FFXU.Runtime.UI
 
         internal void CopyStoppedReport()
         {
-            string report = GameHost.Instance is { StoppedReport: { Length: > 0 } r } ? r : Stopped.HeadlineText;
+            string report = GameHost.Instance is { StoppedReport: { Length: > 0 } r } ? r : GameStoppedRules.FormatHeadline(GameHost.Instance?.StoppedReason ?? "");
             GUIUtility.systemCopyBuffer = report;
             Stopped.SetStatus("Report copied to clipboard.");
         }

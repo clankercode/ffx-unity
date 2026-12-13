@@ -50,6 +50,11 @@
     the save and warp refusals, both looks, Esc twice, F10 open and close, Load a save and Back, the arguments and
     environment of both relaunches (its `relaunch environment:` line: `FFXU_STOP_GAME_AT` is set in this process and
     absent from the relaunch), Insert.
+    Add `--stop-sizes=WxH,...` (and `--stop-ui-scales=1,1.5`, `--stop-shots-dir=DIR`) to show a long made-up caller
+    chain at each size, scale and look, save `stop-WxH-uiS-LOOK.png` and check the layout (lane B266): headline at most
+    two lines, report box at least 40 px tall and scrolling, buttons and key hints inside the panel with no overlap.
+    The headline is short (`GameStoppedRules.ShortReason`: no caller chain, at most 80 characters); the full chain is
+    in the report box and in Copy report. Below 600 px of layer height the four buttons sit in a 2×2 grid.
   - `--selftest-farplane --loadpack=PATH --assume-focus` (dev builds) proves the Farplane entrance on a save that
     stands before it: holds Up, lets the entrance scene play to control on map 257, walks South out. It fails when
     the game stops on the way. `PATH` is a save given to the run; none is shipped.
