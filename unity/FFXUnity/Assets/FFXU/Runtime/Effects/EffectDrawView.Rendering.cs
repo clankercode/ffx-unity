@@ -964,7 +964,7 @@ namespace FFXU.Runtime.Effects
         /// blend start's while blending); every vertex (point, colour, UV, drawn or not) of a draw covering over 3% of the
         /// view or with colours out of range. A frame with stray colours can be tied to the draw that made it.
         /// </summary>
-        internal void CensusDraws(Action<string> line)
+        internal void CensusDraws(Action<string> line, bool everyVertex = false)
         {
             var c = Capture;
             line($"capture update={c.Update} draws={c.Draws.Count} verts={c.VertexCount} parts={_parts.Count} "
@@ -988,7 +988,7 @@ namespace FFXU.Runtime.Effects
                 line($"draw {i} key={d.Key:X} share={share:F3} tex={d.Texture} pass={d.Pass} verts={d.Vertices} held={d.HeldVertices} "
                     + $"flags={d.Flags:X} tech={d.Technique} form={l.Form} tx={l.Textured} src={l.Src} dst={l.Dst} op={l.Op} "
                     + $"mask={l.Mask} col={Range(lo, hi)}" + (starts ? $" start={Range(slo, shi)}" : ""));
-                if (share <= 0.03f && hi.x <= 1.5f && hi.y <= 1.5f && hi.z <= 1.5f && lo.x >= -0.001f && lo.y >= -0.001f)
+                if (!everyVertex && share <= 0.03f && hi.x <= 1.5f && hi.y <= 1.5f && hi.z <= 1.5f && lo.x >= -0.001f && lo.y >= -0.001f)
                     continue;
                 for (int k = d.First; k < end; k++)
                 {

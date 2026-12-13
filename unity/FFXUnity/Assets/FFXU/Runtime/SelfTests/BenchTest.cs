@@ -555,10 +555,23 @@ namespace FFXU.Runtime
             _census.Append("frame ").Append(frame).Append(" game ").Append(GameHost.Instance?.View.Current?.Update ?? 0)
                 .Append(" cursor ").Append(view.Cursor.Drawn).Append('/').Append(view.Cursor.Newest)
                 .Append(" weight ").Append(view.BlendWeight.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
-            view.CensusDraws(l => _census.Append(l).Append('\n'));
+            view.CensusDraws(l => _census.Append(l).Append('\n'), CensusVertices);
         }
 
+        /// <summary>Lane B271 diagnostic: while the clip records, logs the speed asked and the clock's whenever either changes.</summary>
+        private void NoteSpeed()
+        {
+            if (GameHost.Instance?.Game is not { } game) return;
+            double asked = game.Speed, running = game.RunningSpeed;
+            if (Math.Abs(asked - _notedAsked) < 1e-6 && Math.Abs(running - _notedRunning) < 1e-6) return;
+            _notedAsked = asked; _notedRunning = running;
+            Debug.Log($"ffx bench: clip frame {_clip?.Frames ?? 0} update {GameHost.Instance?.View.Current?.Update ?? 0}: speed asked {asked:0.##}, running {running:0.##}");
+        }
+        private double _notedAsked = -1, _notedRunning = -1;
+
         private static readonly (int From, int To)? CensusRange = ParseRange(GameSettings.Arg("bench-fx-census"));
+        /// <summary>Lane B271: <c>--bench-fx-census-verts</c> lists every vertex of every draw, not only the large or odd ones.</summary>
+        private static readonly bool CensusVertices = GameSettings.Flag("bench-fx-census-verts");
         private System.Text.StringBuilder? _census;
         private string? _censusDir;
 
@@ -579,6 +592,7 @@ namespace FFXU.Runtime
                 Application.targetFrameRate = 60;
                 _clip?.Frame(GameHost.Instance?.View.Current?.Update ?? 0);
                 CensusFrame(_clip?.Frames ?? 0);
+                NoteSpeed();
             }
             if (_census != null) { File.WriteAllText(Path.Combine(_censusDir!, "fx-census.txt"), _census.ToString()); _census = null; }
             double deadline = Time.realtimeSinceStartupAsDouble + 15;
