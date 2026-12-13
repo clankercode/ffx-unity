@@ -411,7 +411,13 @@ namespace FFXU.Tests
             {
                 using var customize = new CustomizePage(host.Safe, null);
                 customize.Show(true);
-                var customizeHeader = host.Safe.Q<VisualElement>("customize-panel").Q(className: "equip-header");
+                var customizePanel = host.Safe.Q<VisualElement>("customize-panel");
+                // Match CustomizePage.Apply(list: false): hide the right-column abilities/lower panes while _piece occupies RightColumn.
+                var abilitiesList = customizePanel.Q<VisualElement>("customize-abilities");
+                if (abilitiesList != null) Ui.Show(abilitiesList, false);
+                var lowerBox = customizePanel.Q(className: "equip-lower");
+                if (lowerBox != null) Ui.Show(lowerBox, false);
+                var customizeHeader = customizePanel.Q(className: "equip-header");
                 Assert.That(RunHeaderMatrix(host, new[]
                 {
                     ("Customize header", customizeHeader),
