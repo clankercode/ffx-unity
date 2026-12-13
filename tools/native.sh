@@ -147,6 +147,7 @@ parse_test_invocation() {
     test_no_run=0
     test_doc_only=0
     test_target_selected=0
+    test_has_filter=0
     test_no_fail_fast=0
     test_quiet=0
     test_help=0
@@ -181,7 +182,12 @@ parse_test_invocation() {
                 libtest_args+=(--quiet)
                 ;;
             -*) ;;
-            *) libtest_args+=("$arg") ;;
+            *)
+                # Cargo skips doctests when a positional TESTNAME filter is passed before `--`
+                # (unless `--doc` is explicitly given).
+                test_has_filter=1
+                libtest_args+=("$arg")
+                ;;
         esac
     done
 }
@@ -298,7 +304,7 @@ case "$command" in
                     else
                         doc_wanted=0
                         doc_status=0
-                        if (( ! test_target_selected )) && python3 -I "$repo/native/test_runner.py" has-doctests "$work/manifest.json"; then
+                        if (( ! test_target_selected && ! test_has_filter )) && python3 -I "$repo/native/test_runner.py" has-doctests "$work/manifest.json"; then
                             # No target selection means Cargo also runs library doctests when a
                             # selected package has a library target. Build and run those while the
                             # target lock is still held, and replay their output after unit tests.

@@ -216,22 +216,38 @@ def runtime_environment(test):
     return env
 
 
+def _package_name(test):
+    package_id = test.get("package_id", "")
+    if "#" in package_id:
+        head = package_id.split("#", 1)[0]
+        tail = head.rsplit("/", 1)[-1]
+        if "@" in tail:
+            return tail.split("@", 1)[0]
+        if tail:
+            return tail
+    cwd = test.get("cwd", "")
+    return Path(cwd).name if cwd else ""
+
+
 def target_selector(test):
     """The target flag Cargo names in a `test failed, to rerun pass ...` line."""
     target = test.get("target", {})
     kinds = target.get("kind", [])
     name = target.get("name", "?")
     if "lib" in kinds:
-        return "--lib"
-    if "bin" in kinds:
-        return f"--bin {name}"
-    if "test" in kinds:
-        return f"--test {name}"
-    if "example" in kinds:
-        return f"--example {name}"
-    if "bench" in kinds:
-        return f"--bench {name}"
-    return str(name)
+        flag = "--lib"
+    elif "bin" in kinds:
+        flag = f"--bin {name}"
+    elif "test" in kinds:
+        flag = f"--test {name}"
+    elif "example" in kinds:
+        flag = f"--example {name}"
+    elif "bench" in kinds:
+        flag = f"--bench {name}"
+    else:
+        flag = str(name)
+    pkg = _package_name(test)
+    return f"-p {pkg} {flag}" if pkg else flag
 
 
 def run(manifest_path, arguments):
