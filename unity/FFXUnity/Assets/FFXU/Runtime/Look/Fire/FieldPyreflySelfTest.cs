@@ -53,6 +53,26 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly List<string> _failures = new();
         private readonly PyreflyCardTracker.TrackedSnapshot[] _snap = new PyreflyCardTracker.TrackedSnapshot[PyreSmoke.MaxPlaced];
 
+        // lane B262: per-update keyed-group head-spread census across field pyrefly rooms (groups.tsv)
+        private readonly struct SpreadKey : IEquatable<SpreadKey>
+        {
+            public readonly string Program;
+            public readonly uint Hi;
+            public SpreadKey(string program, uint hi) { Program = program; Hi = hi; }
+            public bool Equals(SpreadKey o) => Hi == o.Hi && string.Equals(Program, o.Program, StringComparison.Ordinal);
+            public override bool Equals(object? obj) => obj is SpreadKey o && Equals(o);
+            public override int GetHashCode() => HashCode.Combine(Program, Hi);
+        }
+        private sealed class SpreadFrame { public int Head, Trail; public float Width; public Vector3 Min, Max; }
+        private sealed class SpreadStats
+        {
+            public int Updates, MultiHeadUpdates, MaxHead, MaxTrail, ScatteredUpdates;
+            public bool DrewWisp;
+            public float MaxSpread, MaxRatio, WidthAtMaxRatio, SpreadAtMaxRatio;
+        }
+        private readonly Dictionary<SpreadKey, SpreadFrame> _spreadFrame = new();
+        private readonly Dictionary<SpreadKey, SpreadStats> _spreadRoom = new();
+
         // the clip's encoder (as B79's)
         private readonly ConcurrentQueue<(string Path, byte[] Pixels, int Width, int Height)> _queue = new();
         private readonly AutoResetEvent _wake = new(false);
@@ -126,6 +146,7 @@ namespace FFXU.Runtime.Looks.Fire
             while (!Late() && !Settled(host)) yield return null;
             var tsv = new StringBuilder("room\tmap\tlevel\tupdate\tid\tdraw\tkind\ttexture\tverts\tquads\thidden\n");
             var summary = new StringBuilder("room\tmap\tlevel\tprograms\tcards\tflies\trefused\thidden_draws\tother_hidden\tmax_err\n");
+            var groupsTsv = new StringBuilder("room\tmap\tlevel\tprogram\thi32\tdrew_wisp\tupdates\tmulti_head_updates\tmax_head\tmax_trail\tmax_spread\tspread_at_max_ratio\twidth_at_max_ratio\tmax_ratio\tscattered_updates\n");
             bool costDone = false;
             foreach (var room in _rooms)
             {
@@ -149,12 +170,22 @@ namespace FFXU.Runtime.Looks.Fire
                 if (_cam is { } fc && world != null) { world.CloseUpFov = _camFov; world.CloseUp = fc; }
                 // the room plays: its pyreflies come and go
                 int maxCards = 0, maxFlies = 0;
+                _spreadRoom.Clear();
+                uint lastSpreadUpdate = uint.MaxValue;
                 for (double t0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - t0 < _dwell;)
                 {
                     yield return null;
                     maxCards = Math.Max(maxCards, fire.FieldPyreflies.LiveCardCount);
                     maxFlies = Math.Max(maxFlies, fire.FieldPyreflies.ActiveFlyCount);
+                    var cur = host.View.Current;
+                    if (cur != null && cur.Update != lastSpreadUpdate)
+                    {
+                        lastSpreadUpdate = cur.Update;
+                        SampleGroupSpreads(effects.Draw, fire.FieldPyreflies, cur.World.Level);
+                    }
                 }
+                FlushRoomSpreads(groupsTsv, room.Label, host.View.Current);
+                File.WriteAllText(Path.Combine(_outDir, "groups.tsv"), groupsTsv.ToString());
                 if (_clipFrames > 0 && _autoCam && world != null) AimAtCards(fire.FieldPyreflies, world);
                 if (_clipFrames > 0)
                 {
@@ -204,6 +235,7 @@ namespace FFXU.Runtime.Looks.Fire
             }
             File.WriteAllText(Path.Combine(_outDir, "census.tsv"), tsv.ToString());
             File.WriteAllText(Path.Combine(_outDir, "rooms.tsv"), summary.ToString());
+            File.WriteAllText(Path.Combine(_outDir, "groups.tsv"), groupsTsv.ToString());
             while (Volatile.Read(ref _pending) > 0 && !Late()) yield return null;
             Finish(_failures.Count == 0, _failures.Count == 0 ? $"{_rooms.Count} room(s)" : string.Join("; ", _failures));
         }
@@ -267,6 +299,146 @@ namespace FFXU.Runtime.Looks.Fire
             return s != null && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0
                 && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
                 && s.World.Map != TitleMap && s.World.Map != MemoCheckMap && s.World.Map != LoopDemoMap;
+        }
+
+        // lane B262: sample keyed-group head spreads on each game update of the dwell (exact same quad extraction as PyreflyCardTracker)
+        private void SampleGroupSpreads(EffectDrawView draw, FieldPyreflies fp, string level)
+        {
+            string? map = FieldPyreflyArt.MapCodeOf(level);
+            if (string.IsNullOrEmpty(map)) return;
+            var frame = draw.Capture;
+            var draws = frame.Draws;
+            _spreadFrame.Clear();
+            for (int i = 0; i < draws.Count; i++)
+            {
+                var d = draws[i];
+                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                uint hi32 = (uint)(d.Key >> 32);
+                if (d.Key == 0 || hi32 == 0) continue;
+                var kind = FieldPyreflyArt.Classify(map, d.Texture);
+                if (kind == FieldPyreflyArt.Kind.Other) continue;
+                string? id = draw.IdOf(i);
+                if (id == null || !FieldPyreflyArt.IsFieldProgram(id)) continue;
+                var key = new SpreadKey(id, hi32);
+                if (!_spreadFrame.TryGetValue(key, out var g)) { g = new SpreadFrame(); _spreadFrame[key] = g; }
+                int quads = d.IndexCount / 6;
+                if (kind == FieldPyreflyArt.Kind.Wisp) { g.Trail += quads; continue; }
+                for (int q = 0; q < quads; q++)
+                {
+                    if (!TryExtractSpreadQuad(frame, in d, d.IndexFirst + q * 6, out var center, out float width)) continue;
+                    if (g.Head == 0) { g.Min = center; g.Max = center; }
+                    else { g.Min = Vector3.Min(g.Min, center); g.Max = Vector3.Max(g.Max, center); }
+                    g.Head++;
+                    if (width > g.Width) g.Width = width;
+                }
+            }
+            foreach (var kv in _spreadFrame)
+            {
+                var g = kv.Value;
+                if (!_spreadRoom.TryGetValue(kv.Key, out var st)) { st = new SpreadStats(); _spreadRoom[kv.Key] = st; }
+                st.Updates++;
+                if (fp.DrewWisp(kv.Key.Program)) st.DrewWisp = true;
+                if (g.Head > st.MaxHead) st.MaxHead = g.Head;
+                if (g.Trail > st.MaxTrail) st.MaxTrail = g.Trail;
+                if (g.Head > 1)
+                {
+                    st.MultiHeadUpdates++;
+                    Vector3 extent = g.Max - g.Min;
+                    float spread = extent.magnitude;
+                    if (spread > st.MaxSpread) st.MaxSpread = spread;
+                    float ratio = g.Width > 1e-5f ? spread / g.Width : 0f;
+                    if (ratio > st.MaxRatio)
+                    {
+                        st.MaxRatio = ratio;
+                        st.SpreadAtMaxRatio = spread;
+                        st.WidthAtMaxRatio = g.Width;
+                    }
+                    if (PyreflyCardTracker.ScatteredHeads(extent, g.Width)) st.ScatteredUpdates++;
+                }
+            }
+        }
+
+        private void FlushRoomSpreads(StringBuilder dst, string label, FFXU.Api.Snapshot? s)
+        {
+            int map = s?.World.Map ?? -1;
+            string level = s?.World.Level ?? "-";
+            foreach (var kv in _spreadRoom)
+            {
+                var st = kv.Value;
+                dst.Append(label).Append('\t').Append(map).Append('\t').Append(level).Append('\t')
+                    .Append(kv.Key.Program).Append('\t').Append(kv.Key.Hi.ToString("X8")).Append('\t')
+                    .Append(st.DrewWisp ? 1 : 0).Append('\t').Append(st.Updates).Append('\t').Append(st.MultiHeadUpdates).Append('\t')
+                    .Append(st.MaxHead).Append('\t').Append(st.MaxTrail).Append('\t')
+                    .Append(st.MaxSpread.ToString("F4", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(st.SpreadAtMaxRatio.ToString("F4", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(st.WidthAtMaxRatio.ToString("F4", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(st.MaxRatio.ToString("F4", CultureInfo.InvariantCulture)).Append('\t')
+                    .Append(st.ScatteredUpdates).Append('\n');
+            }
+        }
+
+        private static bool TryExtractSpreadQuad(EffectDrawView.Frame frame, in EffectDrawView.Draw d, int idxBase, out Vector3 center, out float width)
+        {
+            center = default;
+            width = 0f;
+            if (idxBase < 0 || idxBase + 6 > frame.Indices.Length) return false;
+            int i0 = frame.Indices[idxBase + 0], i1 = frame.Indices[idxBase + 1], i2 = frame.Indices[idxBase + 2];
+            int i3 = frame.Indices[idxBase + 3], i4 = frame.Indices[idxBase + 4], i5 = frame.Indices[idxBase + 5];
+            bool aDegen = i0 == i1 || i1 == i2 || i0 == i2;
+            bool bDegen = i3 == i4 || i4 == i5 || i3 == i5;
+            if (aDegen && bDegen) return false;
+            int maxLocal = d.Vertices;
+            if ((uint)i0 >= (uint)maxLocal || (uint)i1 >= (uint)maxLocal || (uint)i2 >= (uint)maxLocal
+                || (uint)i3 >= (uint)maxLocal || (uint)i4 >= (uint)maxLocal || (uint)i5 >= (uint)maxLocal) return false;
+            int vBase = d.First;
+            if (vBase < 0 || vBase + maxLocal > frame.Positions.Length || vBase + maxLocal > frame.Colours.Length) return false;
+            Vector3 pa0 = default, pa1 = default, pa2 = default, pb0 = default, pb1 = default, pb2 = default;
+            float area2 = 0f;
+            if (!aDegen)
+            {
+                pa0 = frame.Positions[vBase + i0]; pa1 = frame.Positions[vBase + i1]; pa2 = frame.Positions[vBase + i2];
+                if (!EffectDrawView.ValidPoint(pa0) || !EffectDrawView.ValidPoint(pa1) || !EffectDrawView.ValidPoint(pa2)) return false;
+                area2 += Vector3.Cross(pa1 - pa0, pa2 - pa0).magnitude;
+            }
+            if (!bDegen)
+            {
+                pb0 = frame.Positions[vBase + i3]; pb1 = frame.Positions[vBase + i4]; pb2 = frame.Positions[vBase + i5];
+                if (!EffectDrawView.ValidPoint(pb0) || !EffectDrawView.ValidPoint(pb1) || !EffectDrawView.ValidPoint(pb2)) return false;
+                area2 += Vector3.Cross(pb1 - pb0, pb2 - pb0).magnitude;
+            }
+            if (!(area2 > 1e-6f)) return false;
+            int u0, u1, u2, u3 = -1;
+            if (aDegen) { u0 = i3; u1 = i4; u2 = i5; }
+            else
+            {
+                u0 = i0; u1 = i1; u2 = i2;
+                if (!bDegen)
+                {
+                    if (i3 != u0 && i3 != u1 && i3 != u2) u3 = i3;
+                    else if (i4 != u0 && i4 != u1 && i4 != u2) u3 = i4;
+                    else if (i5 != u0 && i5 != u1 && i5 != u2) u3 = i5;
+                }
+            }
+            Color c0 = frame.Colours[vBase + u0];
+            if (float.IsNaN(c0.a) || float.IsInfinity(c0.a) || c0.a <= 0.002f || c0.a > 4f) return false;
+            if (u3 >= 0)
+            {
+                Vector3 p0 = frame.Positions[vBase + u0], p1 = frame.Positions[vBase + u1], p2 = frame.Positions[vBase + u2], p3 = frame.Positions[vBase + u3];
+                center = (p0 + p1 + p2 + p3) * 0.25f;
+                float maxD2 = (p1 - p0).sqrMagnitude;
+                float d2 = (p2 - p0).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p3 - p0).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p2 - p1).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p3 - p1).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                d2 = (p3 - p2).sqrMagnitude; if (d2 > maxD2) maxD2 = d2;
+                width = Mathf.Sqrt(maxD2) * 0.70710678f;
+            }
+            else
+            {
+                center = (!aDegen ? (pa0 + pa1 + pa2) : (pb0 + pb1 + pb2)) * (1f / 3f);
+                width = Mathf.Sqrt(0.5f * area2);
+            }
+            return true;
         }
 
         /// <summary>The held capture's pyrefly draws and the flies standing in for them.</summary>
