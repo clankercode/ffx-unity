@@ -476,11 +476,13 @@ namespace FFXU.Runtime.UI
             var at = covered ? new Translate(-100000, 0) : new Translate(0, 0);
             if (_safe.style.translate.value.x.value != at.x.value) _safe.style.translate = at;
             if (!covered) return;
+            _cameraBar.ClearDrawnBound();
             for (int i = 0; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
         }
 
         internal void Dispose()
         {
+            _cameraBar.Dispose();
             _overdrive.Dispose();
             if (Current == this) Current = null;
         }
