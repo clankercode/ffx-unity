@@ -184,6 +184,19 @@ namespace FFXU.Runtime.UI
         private bool? _messageSkipFast;
         private bool? _apShare;
         private bool? _alwaysSensor;
+        private bool? _autoTechCopy;
+        private readonly FFXU.Runtime.UI.Blitz.BlitzAutoTechCopy.Results _techCopyResults = new();
+        private Func<int, string> _techCopyNameFn;
+        private Func<int, string> _techCopyName => _techCopyNameFn ??= TechCopyName;
+
+        /// <summary>A technique's name from the game's dictionary (27), null when not read.</summary>
+        private string TechCopyName(int id)
+        {
+            var bytes = _text.Game?.BlitzName(FfxGame.BlitzTechs, id);
+            if (bytes == null) return null;
+            string name = MessageView.Clean(_text.Raw(bytes));
+            return name.Length > 0 ? name : null;
+        }
         private long _decoded = -1;
         private int _lookRevision = Looks.LiveLook.Revision;
         private bool _reportedFailure, _startup;
@@ -541,6 +554,9 @@ namespace FFXU.Runtime.UI
             // lane B281 (always-sensor): push Off/Always on into the native core on startup and live changes.
             bool alwaysSensor = AlwaysSensor.Active;
             if (_alwaysSensor != alwaysSensor) { _alwaysSensor = alwaysSensor; game.SetAlwaysSensor(alwaysSensor); }
+            // lane B283 (blitz-techcopy): push Off/On into the native core on startup and live changes.
+            bool autoTechCopy = FFXU.Runtime.UI.Blitz.BlitzAutoTechCopy.Active;
+            if (_autoTechCopy != autoTechCopy) { _autoTechCopy = autoTechCopy; game.SetBlitzAutoTechCopy(autoTechCopy); }
             try
             {
                 if (!_startup)
@@ -600,6 +616,8 @@ namespace FFXU.Runtime.UI
                     Battle.Render(s, _text);
                     bool blitzBlocked = Pause.Blocking || _menuSaves || _menuRename;
                     Blitz.Render(s, game, blitzBlocked);
+                    // lane B283: a line for each auto Tech Copy result (the game's own message doesn't name the tech)
+                    if (_techCopyResults.Step(Blitz.State, _techCopyName) is { } techCopyLine) Notice(techCopyLine);
                     if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, s, _text, blitzBlocked);
                     else BlitzCards.Hide();
                     long renderBegan = MessageCost != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;

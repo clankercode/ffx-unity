@@ -250,6 +250,11 @@ namespace FFXU.Runtime
         // --always-sensor=on|off (or --always-sensor).
         public bool AlwaysSensor;
 
+        // lane B283 (blitz-techcopy): Settings › Game › Blitzball › "Auto Tech Copy". False (the default): the game as
+        // it was. True: FFXU presses Tech Copy's button for the player in the window's second half (the copy can still
+        // fail; nothing is written to the game). Command line: --blitz-auto-techcopy=on|off (or --blitz-auto-techcopy).
+        public bool BlitzAutoTechCopy;
+
         // lane B101 (dev-panel-scale): Settings › Developer › "Developer panel size" (0.75, 1.0, 1.25, 1.5; default 1.0).
         // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
@@ -410,6 +415,8 @@ namespace FFXU.Runtime
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
             run.AlwaysSensor = UI.AlwaysSensor.ResolveOverride(arg("always-sensor"), flag("always-sensor")) ?? AlwaysSensor;
+            run.BlitzAutoTechCopy = UI.Blitz.BlitzAutoTechCopy.ResolveOverride(arg(UI.Blitz.BlitzAutoTechCopy.ArgName),
+                flag(UI.Blitz.BlitzAutoTechCopy.ArgName)) ?? BlitzAutoTechCopy;
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);

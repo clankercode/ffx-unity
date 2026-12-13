@@ -248,6 +248,8 @@ namespace FFXU.Runtime
                     Game.SetMessageSkip(UI.MessageSkip.Active);
                     Game.SetApShare(UI.ApShare.Active);
                     Game.SetAlwaysSensor(UI.AlwaysSensor.Active);
+                    Game.SetBlitzAutoTechCopy(UI.Blitz.BlitzAutoTechCopy.Active);
+                    if (BuildFlavor.IsDev && GameSettings.Flag("blitz-techcopy-watch")) Game.SetBlitzTechCopyWatch(true);
                     if (BuildFlavor.IsDev && GameSettings.Flag("atel-stall")) FfxGame.EnableAtelStallCheck();
                     // lane C2: the shadow replays the game's Atel interpreter, recorded from the boot on (docs/shadow.md)
                     if (GameSettings.Flag("shadow") && !FfxGame.EnableAtelShadow()) Debug.LogWarning("ffx shadow: the plug-in has no Atel record");
