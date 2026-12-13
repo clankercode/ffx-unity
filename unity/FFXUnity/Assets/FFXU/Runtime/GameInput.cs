@@ -363,7 +363,9 @@ namespace FFXU.Runtime
         /// <summary>
         /// Queues one update-paced press of <paramref name="scan"/> only when no synthetic tap of that key is already
         /// queued, held, in its release gap, or active as a wall-timed tap (<see cref="IsScanTapBusy(int, double)"/>).
-        /// Returns true when a press was queued, false when <paramref name="scan"/> was busy or out of range.
+        /// Returns true when a press was queued; false when <paramref name="scan"/> was busy or out of range, and when
+        /// <see cref="TapUpdates"/> drops the press (the game holds the PC's input, or <see cref="DroppedTapScan"/> is
+        /// that scan).
         /// </summary>
         internal bool TapUpdatesIfIdle(int scan, int updates = 2) =>
             TapUpdatesIfIdle(scan, updates, Time.realtimeSinceStartupAsDouble);
@@ -371,8 +373,9 @@ namespace FFXU.Runtime
         internal bool TapUpdatesIfIdle(int scan, int updates, double now)
         {
             if ((uint)scan > 255 || scan <= 1 || IsScanTapBusy(scan, now)) return false;
+            int queued = _queued[scan];
             TapUpdates(scan, updates);
-            return true;
+            return _queued[scan] > queued;
         }
 
         /// <summary>

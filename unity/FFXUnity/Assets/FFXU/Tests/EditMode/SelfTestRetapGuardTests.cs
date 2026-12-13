@@ -138,6 +138,29 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void TapIfIdleSaysSoWhenThePressIsDropped()
+        {
+            // The planted-stall scan (--skip-plant-stall, lane B213): GameInput drops its presses, so none is queued,
+            // and a caller that advances its retry clock only on a queued press must not hear that one went out. A
+            // caller that read `true` here would wait on a press that never existed.
+            var input = new GameInput();
+            int dropped = GameInput.DroppedTapScan;
+            try
+            {
+                GameInput.DroppedTapScan = TriangleScan;
+                Assert.That(SelfTestInput.TapIfIdle(input, TriangleScan, 2, 10.0), Is.False,
+                    "a dropped press was not queued");
+                Assert.That(input.IsScanTapBusy(TriangleScan, 10.0), Is.False,
+                    "nothing is in flight for the dropped scan");
+                Assert.That(SelfTestInput.TapIfIdle(input, ConfirmScan, 2, 10.0), Is.True,
+                    "other scans are queued as before");
+            }
+            finally { GameInput.DroppedTapScan = dropped; }
+            Assert.That(SelfTestInput.TapIfIdle(input, TriangleScan, 2, 10.0), Is.True,
+                "with the plant off the taps go through again");
+        }
+
+        [Test]
         public void ScanTapRetryTryTapSkipsWhileBusyAcrossSlowBoxHitchAndRetriesOnceIdle()
         {
             var input = new GameInput();
