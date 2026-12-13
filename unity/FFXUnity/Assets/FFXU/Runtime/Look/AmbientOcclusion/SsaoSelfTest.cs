@@ -104,7 +104,7 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
             }
         }
 
-        private IEnumerator WaitRoomSettled(double maxSeconds)
+        private IEnumerator WaitRoomSettled(double maxSeconds, int targetMap = -1)
         {
             double start = Time.realtimeSinceStartupAsDouble;
             double end = start + maxSeconds;
@@ -116,11 +116,11 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
                 var world = StateView3D.Instance;
                 var s = host?.View.Current;
                 bool mapReady = s != null && world != null
-                    && !s.World.MapChange && !s.World.SceneLoading
+                    && (targetMap >= 0 ? WarpWait.IsReady(host, targetMap) : WarpWait.IsReady(host, s.World.Map))
+                    && !s.World.SceneLoading
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
-                    && world.MapLevel == s.World.Level
                     && world.ModelsPending == 0;
-                bool ctrlOk = s != null && (s.World.PlayerControl || (Time.realtimeSinceStartupAsDouble - start > 4.0));
+                bool ctrlOk = targetMap >= 0 || (s != null && (s.World.PlayerControl || (Time.realtimeSinceStartupAsDouble - start > 4.0)));
                 if (mapReady && ctrlOk)
                 {
                     if (readySince < 0) readySince = Time.realtimeSinceStartupAsDouble;
@@ -173,7 +173,7 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
                 if (s != null && (s.World.Map == map || s.World.MapChange || s.World.SceneLoading)) break;
                 yield return null;
             }
-            yield return WaitRoomSettled(waitSeconds);
+            yield return WaitRoomSettled(waitSeconds, map);
         }
 
         private IEnumerator EnterBattle(int field, int group, int formation)

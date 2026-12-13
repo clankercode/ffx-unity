@@ -67,8 +67,8 @@ namespace FFXU.Runtime
         private string[] _views = { "full", "body", "face", "hand-l", "hand-r" };
         private bool _verifyLive;
         private int _roomLeakCount;
-        private int _jumpMap = -1, _jumpEnt;
-        private string _jumpFromLevel = "";
+        private int _jumpMap = -1, _jumpEnt, _jumpTargetMap = -1;
+        private bool _jumped;
         private float _handDist = 5.4f;
         private float _faceDist = 8.6f;
         private float _bodyDist = 33.0f;
@@ -138,15 +138,18 @@ namespace FFXU.Runtime
 
             if (_phase == 0)
             {
-                if (!FieldReady(world, s, now)) return;
+                bool ready = _jumped && _battle == null
+                    ? WarpRoomReady(host, world, s, _jumpTargetMap, now)
+                    : FieldReady(world, s, now);
+                if (!ready) return;
                 if (_jumpMap >= 0)
                 {
-                    _jumpFromLevel = s.World.Level;
                     if (!host.Game.RequestMapJump(_jumpMap, _jumpEnt))
                     {
                         Finish(false, $"RequestMapJump({_jumpMap},{_jumpEnt}) failed");
                         return;
                     }
+                    _jumpTargetMap = _jumpMap;
                     _jumpMap = -1;
                     _phase = 2;
                     _readySince = -1;
@@ -205,9 +208,17 @@ namespace FFXU.Runtime
             }
             else if (_phase == 2)
             {
-                if (s.World.Level == _jumpFromLevel || !FieldReady(world, s, now)) return;
+                if (!WarpRoomReady(host, world, s, _jumpTargetMap, now)) return;
+                _jumped = true;
                 _phase = 0;
             }
+        }
+
+        private bool WarpRoomReady(GameHost host, StateView3D world, Snapshot s, int targetMap, double now)
+        {
+            if (s.World.Battle || !WarpWait.IsReady(host, targetMap) || !Ready(world, s)) { _readySince = -1; return false; }
+            if (_readySince < 0) _readySince = now;
+            return now - _readySince > 1.5;
         }
 
         private bool FieldReady(StateView3D world, Snapshot s, double now)
@@ -349,7 +360,7 @@ namespace FFXU.Runtime
                 double deadline = Time.realtimeSinceStartupAsDouble + 25.0;
                 while (Time.realtimeSinceStartupAsDouble < deadline)
                 {
-                    if (host.View.Current is { } cur && cur.World.Level != prevLevel && Ready(world, cur) && cur.World.PlayerControl)
+                    if (host.View.Current is { } cur && WarpWait.IsReady(host, targetMap) && Ready(world, cur))
                         break;
                     yield return null;
                 }

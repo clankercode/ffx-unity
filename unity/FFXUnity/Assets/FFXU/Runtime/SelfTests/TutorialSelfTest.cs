@@ -127,7 +127,7 @@ namespace FFXU.Runtime
                     Enter(Phase.Jump, now);
                     return;
                 case Phase.Jump:
-                    if (s.World.Map == _map) { Enter(Phase.Approach, now); return; }
+                    if (WarpWait.IsReady(host, _map, requireControl: !tutorial && !AnyWaiting(s))) { Enter(Phase.Approach, now); return; }
                     foreach (string r in game.RequestResults())
                     {
                         Debug.Log("ffx selftest tutorial: request result: " + r);

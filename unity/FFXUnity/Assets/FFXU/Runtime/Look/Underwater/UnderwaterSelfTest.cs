@@ -175,7 +175,7 @@ namespace FFXU.Runtime.Looks.Underwater
                     host.Game.RequestMapJump(_dry, 0);
                     return;
                 case 1:
-                    if (s.World.Map != _dry || !s.World.PlayerControl) { _phaseAt = now; return; }
+                    if (!WarpWait.IsReady(host, _dry)) { _phaseAt = now; return; }
                     if (now - _phaseAt < _settle) return;
                     Debug.Log($"ffx selftest underwater: in the dry room {_dry} at update {s.Update} (level {s.World.Level}, water bits {runtime?.Sense.Water ?? -1}, 2D layers only {StateView3D.Instance?.LayersOnly})");
                     Next(now);

@@ -179,7 +179,13 @@ namespace FFXU.Runtime
                 var world = StateView3D.Instance;
                 var s = host?.View.Current;
                 if (host != null && host.Error.Length != 0) { Finish(false, host.Error); yield break; }
-                bool ready = FieldReady() && (expectedMap < 0 || s!.World.Map == expectedMap)
+                bool ready = (expectedMap >= 0
+                    ? host is { Started: true } && s != null && world != null
+                        && WarpWait.IsReady(host, expectedMap)
+                        && !s.World.Battle && MapPrefetch.IsMapLevel(s.World.Level)
+                        && world.Posed.Models > 0 && world.ModelsPending == 0
+                        && !s.World.Level.Contains("/titl/")
+                    : FieldReady())
                     && (FoliageRuntime.Instance == null || FoliageRuntime.Instance.Ready);
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (ready)

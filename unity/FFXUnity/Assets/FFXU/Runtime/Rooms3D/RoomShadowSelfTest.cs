@@ -617,8 +617,8 @@ namespace FFXU.Runtime.Rooms3D
                 Progress($"waiting map {map}");
                 var s = Host.View.Current;
                 var w = StateView3D.Instance;
-                bool ok = s != null && w != null && s.World.Map == map && !s.World.MapChange && !s.World.SceneLoading
-                    && w.MapLevel == s.World.Level && w.ModelsPending == 0
+                bool ok = WarpWait.IsReady(Host, map) && s != null && w != null && !s.World.SceneLoading
+                    && w.ModelsPending == 0
                     && (w.RebuiltRoom == null || w.RebuiltRoom.Drawing || w.RebuiltRoom.Built);
                 if (ok) { if (since < 0) since = Time.realtimeSinceStartupAsDouble; if (Time.realtimeSinceStartupAsDouble - since > 0.8) yield break; }
                 else since = -1;
