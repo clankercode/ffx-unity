@@ -456,6 +456,7 @@ impl Game {
         crate::shop::reset();
         crate::formation::reset();
         crate::blitz::reset();
+        crate::blitz_techcopy::reset();
         crate::equipment::reset();
         crate::spoil_gear::reset();
         crate::party_picker::reset();
@@ -1053,6 +1054,8 @@ fn run_game(
     crate::shop::observe(s);
     // lane B117: Triangle-menu Formation page state, stored before the snapshot it goes with is published
     crate::formation::observe(s);
+    // lane B283: auto Tech Copy, before the blitz record so it carries this update's counts
+    crate::blitz_techcopy::observe(s);
     // lane B154: the blitzball match's state, likewise
     crate::blitz::observe(s);
     // lane B153: Triangle-menu Equipment page state, stored before the snapshot it goes with is published
