@@ -115,7 +115,7 @@ namespace FFXU.Runtime.UI
         private bool _apCompactSwapped, _apWaitingSync, _lastExchangeForAnim, _lastHeldForAnim, _lastGearFull, _trayWantEmpty = true;
         private bool _lastFrameAnimating;
         private float _lastFrameCurveStep;
-        private float _lastPanelStep, _lastApStep, _lastSpoilsStep, _lastItemsStep, _lastGilStep, _lastGearStep, _lastExchangeWStep, _lastTrayStep, _lastFullStep;
+        private float _lastPanelStep, _lastApStep, _lastSpoilsStep, _lastItemsStep, _lastGilStep, _lastGearStep, _lastExchangeWStep, _lastExchangeFadeStep, _lastTrayStep, _lastFullStep;
         private bool _lastApLockedForTest;
         private readonly float[] _lastRowHStep = new float[ResultsModel.MaxMembers];
         private readonly float[] _lastRowSlideStep = new float[ResultsModel.MaxMembers];
@@ -242,8 +242,11 @@ namespace FFXU.Runtime.UI
                     return;
                 case "gil":
                 case "items":
-                case "gear":
                 case "held":
+                    sizeAllowed = Math.Max(baseLim, Math.Max(_lastSpoilsStep, Math.Max(_lastExchangeWStep, _lastExchangeFadeStep)) * margin + pad);
+                    posAllowed = Math.Max(baseLim, Math.Max(_lastPanelStep, _lastExchangeWStep) * margin + pad);
+                    return;
+                case "gear":
                     sizeAllowed = Math.Max(baseLim, Math.Max(_lastSpoilsStep, _lastExchangeWStep) * margin + pad);
                     posAllowed = Math.Max(baseLim, Math.Max(_lastPanelStep, _lastExchangeWStep) * margin + pad);
                     return;
@@ -280,7 +283,7 @@ namespace FFXU.Runtime.UI
             _lastApLockedForTest = _apHeightLocked;
             if (!AnyAnimatorActive)
             {
-                _lastPanelStep = _lastApStep = _lastSpoilsStep = _lastItemsStep = _lastGilStep = _lastGearStep = _lastExchangeWStep = _lastTrayStep = _lastFullStep = 0f;
+                _lastPanelStep = _lastApStep = _lastSpoilsStep = _lastItemsStep = _lastGilStep = _lastGearStep = _lastExchangeWStep = _lastExchangeFadeStep = _lastTrayStep = _lastFullStep = 0f;
                 Array.Clear(_lastRowHStep, 0, _lastRowHStep.Length);
                 Array.Clear(_lastRowSlideStep, 0, _lastRowSlideStep.Length);
                 Array.Clear(_lastItemHStep, 0, _lastItemHStep.Length);
@@ -313,8 +316,12 @@ namespace FFXU.Runtime.UI
             float panelStep = _appearAnim.MaxCurveStep(stepDt) * 16f + _headMarginAnim.MaxCurveStep(stepDt)
                 + apStep + spoilsStep + fullStep;
             float spoilsW = _spoils.layout.width > 1f ? _spoils.layout.width : 1046f;
-            // Under the _leftPane swap, _gearColumn shifts by 1/6 of spoilsW while _normalCols/_heldColumn cross-fade.
-            float colWidthStep = _exchangeAnim.Active ? _exchangeAnim.MaxCurveStep(stepDt) * (spoilsW * 0.25f) : 0f;
+            float spoilsH = _spoils.layout.height > 1f ? _spoils.layout.height : 320f;
+            // Under the _leftPane swap, _gearColumn shifts by 1/6 of spoilsW while _normalCols/_heldColumn cross-fade
+            // linearly across the 0.50 midpoint (analytical fade step = 2 * exStep * min(colW, spoilsH)).
+            float exStep = _exchangeAnim.Active ? _exchangeAnim.MaxCurveStep(stepDt) : 0f;
+            float colWidthStep = exStep * (spoilsW * 0.25f);
+            float colFadeStep = exStep * 2f * Math.Min(spoilsW * 0.35f, spoilsH);
             _lastApStep = apStep;
             _lastItemsStep = itemsStep;
             _lastGilStep = gilStep;
@@ -324,7 +331,8 @@ namespace FFXU.Runtime.UI
             _lastSpoilsStep = spoilsStep;
             _lastPanelStep = panelStep;
             _lastExchangeWStep = colWidthStep;
-            float bound = Math.Max(Math.Max(panelStep, colWidthStep), maxRowSlide);
+            _lastExchangeFadeStep = colFadeStep;
+            float bound = Math.Max(Math.Max(panelStep, Math.Max(colWidthStep, colFadeStep)), maxRowSlide);
             return bound * 1.15f + 1.5f;
         }
         /// <summary>
@@ -415,34 +423,29 @@ namespace FFXU.Runtime.UI
 
             _panel = Ui.Panel(_root, "battle-end");
             _panel.AddToClassList("br-panel");
-            _panel.usageHints = UsageHints.GroupTransform;
+            _panel.usageHints = UsageHints.DynamicTransform;
             _panel.style.position = Position.Relative;
             _panel.pickingMode = PickingMode.Position;
             // trickle-down: the gear rows stop their clicks, and the panel must still see the ones they don't use
             _panel.RegisterCallback<ClickEvent>(OnClick, TrickleDown.TrickleDown);
             _head = Box(_panel, "br-head");
-            _head.usageHints = UsageHints.GroupTransform;
             Ui.Label(_head, "ui-title", "Battle results");
             _phase = Ui.Label(_head, "br-phase");
 
             _apSection = Box(_panel, "br-members");
             _apSection.AddToClassList("br-section");
-            _apSection.usageHints = UsageHints.GroupTransform;
             var apHead = Box(_apSection, "br-section-head");
             Ui.Label(apHead, "br-label", "AP earned");
             _bonus = Ui.Label(apHead, "br-bonus");
             _apRows = Box(_apSection, "br-ap-rows");
-            _apRows.usageHints = UsageHints.GroupTransform;
             for (int i = 0; i < _rows.Length; i++) _rows[i] = new MemberRow(_apRows);
 
             _spoils = Box(_panel, "br-spoils");
-            _spoils.usageHints = UsageHints.GroupTransform;
             // Left pane glides 2/3 <-> 1/2 while [Gil | Items] and [Equipment held] cross-fade cleanly inside it
             // without ever squeezing all four columns side-by-side into narrow slivers.
             _leftPane = Box(_spoils, "br-spoils-left");
-            _leftPane.usageHints = UsageHints.GroupTransform;
             _normalCols = Box(_leftPane, "br-spoils-normal");
-            _normalCols.usageHints = UsageHints.GroupTransform;
+            _normalCols.usageHints = UsageHints.DynamicTransform;
             _gilSection = Column(_normalCols, "Gil", out _);
             _gilSection.AddToClassList("br-col-gil");
             _gil = new Amount(_gilSection, "br-gil");
@@ -461,7 +464,7 @@ namespace FFXU.Runtime.UI
             // the exchange replaces the gil and item pages, as the game's does (the AP rows stay)
             _heldColumn = Column(_leftPane, "Equipment held", out _heldTitle);
             _heldColumn.AddToClassList("br-col-held");
-            _heldColumn.usageHints = UsageHints.GroupTransform;
+            _heldColumn.usageHints = UsageHints.DynamicTransform;
             _above = More(_heldColumn, -ScrollStep);
             _held = ui.Menu(_heldColumn, "spoils-held");
             _below = More(_heldColumn, ScrollStep);
@@ -474,7 +477,6 @@ namespace FFXU.Runtime.UI
 
             _gearColumn = Column(_spoils, "Equipment won", out _wonTitle);
             _gearColumn.AddToClassList(GearColumnClass);
-            _gearColumn.usageHints = UsageHints.GroupTransform;
             _gearBox = Box(_gearColumn, "br-gear-box");
             _gear = ui.Menu(_gearBox, "spoils-gear");
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
@@ -486,7 +488,6 @@ namespace FFXU.Runtime.UI
             _weaponModelLookup = LookupWeaponModel;
             _spoilLabelOf = g => _lastText != null ? _lastText.Gear(g) : "";
             _modelsTray = Box(_gearColumn, "br-models");
-            _modelsTray.usageHints = UsageHints.GroupTransform;
             _modelsGrid = Box(_modelsTray, "br-spoil-grid");
             _modelsGrid.usageHints = UsageHints.DynamicTransform;
             for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i] = new SpoilTile(_modelsGrid, _modelsStage);
@@ -507,7 +508,6 @@ namespace FFXU.Runtime.UI
             });
 
             _fullBox = Box(_panel, "br-full-box");
-            _fullBox.usageHints = UsageHints.GroupTransform;
             _full = Ui.Label(_fullBox, "br-full");
             Ui.Show(_fullBox, false);
 
@@ -522,7 +522,6 @@ namespace FFXU.Runtime.UI
             Ui.Show(_card, false);
 
             _hintRow = Box(_panel, "br-hint");
-            _hintRow.usageHints = UsageHints.GroupTransform;
             _hint = Ui.Label(_hintRow, "br-hint-key");
             _pointer = Ui.Label(_hintRow, "br-hint-pointer");
             _back = Ui.Label(_hintRow, "br-done", "Back");
@@ -1361,16 +1360,19 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        private static float QuantizeLayout(float value, bool active) => active ? MathF.Round(value * 2f) * 0.5f : value;
+
         private void ApplyAnimatedStyles()
         {
-            // Head margin
-            float hm = _headMarginAnim.Value;
+            // Head margin (quantize active Yoga layout writes to 0.5 UI pt so uncapped high-FPS frames skip no-op
+            // sub-pixel Yoga + UIR rebuilds while settling on the exact float target when done).
+            float hm = QuantizeLayout(_headMarginAnim.Value, _headMarginAnim.Active);
             if (Math.Abs(hm - _appliedHeadMargin) > 0.01f) { _appliedHeadMargin = hm; _head.style.marginBottom = hm; }
 
             // AP rows height lock & cross-fade opacity
             if (_apHeightLocked)
             {
-                float ah = _apHeightAnim.Value;
+                float ah = QuantizeLayout(_apHeightAnim.Value, _apHeightAnim.Active);
                 if (Math.Abs(ah - _appliedApHeight) > 0.01f) { _appliedApHeight = ah; _apRows.style.height = ah; }
                 ApplyOpacity(_apRows, ComputeApFadeOpacity(_apFadeT), ref _appliedApOpacity);
                 if (!_apHeightAnim.Active && !_apFadeActive)
@@ -1383,33 +1385,36 @@ namespace FFXU.Runtime.UI
             }
 
             // Gil counted box
-            ApplyCollapsibleBox(_countedBox, _countedHeightAnim.Value, _countedMarginAnim.Value, _countedOpacityAnim.Value,
+            ApplyCollapsibleBox(_countedBox,
+                QuantizeLayout(_countedHeightAnim.Value, _countedHeightAnim.Active),
+                QuantizeLayout(_countedMarginAnim.Value, _countedMarginAnim.Active),
+                _countedOpacityAnim.Value,
                 !_countedHeightAnim.Active && _countedHeightAnim.Target <= 0.01f,
                 ref _appliedCountedH, ref _appliedCountedM, ref _appliedCountedO);
 
             // Empty labels
-            ApplyCollapsibleLabel(_noItems, _noItemsHeightAnim.Value, _noItemsOpacityAnim.Value,
+            ApplyCollapsibleLabel(_noItems, QuantizeLayout(_noItemsHeightAnim.Value, _noItemsHeightAnim.Active), _noItemsOpacityAnim.Value,
                 !_noItemsHeightAnim.Active && _noItemsHeightAnim.Target <= 0.01f,
                 ref _appliedNoItemsH, ref _appliedNoItemsO);
-            ApplyCollapsibleLabel(_noGear, _noGearHeightAnim.Value, _noGearOpacityAnim.Value,
+            ApplyCollapsibleLabel(_noGear, QuantizeLayout(_noGearHeightAnim.Value, _noGearHeightAnim.Active), _noGearOpacityAnim.Value,
                 !_noGearHeightAnim.Active && _noGearHeightAnim.Target <= 0.01f,
                 ref _appliedNoGearH, ref _appliedNoGearO);
 
             // Gear & held row heights and box height
-            float grh = _gearRowHeightAnim.Value;
+            float grh = QuantizeLayout(_gearRowHeightAnim.Value, _gearRowHeightAnim.Active);
             if (Math.Abs(grh - _appliedGearRowH) > 0.01f) { _appliedGearRowH = grh; _gear.RowHeight = grh; }
-            float gbh = _gearBoxHeightAnim.Value;
+            float gbh = QuantizeLayout(_gearBoxHeightAnim.Value, _gearBoxHeightAnim.Active);
             if (Math.Abs(gbh - _appliedGearBoxH) > 0.01f) { _appliedGearBoxH = gbh; _gearBox.style.height = gbh; }
-            float gt = _gearTopAnim.Value;
+            float gt = QuantizeLayout(_gearTopAnim.Value, _gearTopAnim.Active);
             if (Math.Abs(gt - _appliedGearTop) > 0.01f) { _appliedGearTop = gt; _gearBox.style.marginTop = gt; }
-            float hrh = _heldRowHeightAnim.Value;
+            float hrh = QuantizeLayout(_heldRowHeightAnim.Value, _heldRowHeightAnim.Active);
             if (Math.Abs(hrh - _appliedHeldRowH) > 0.01f) { _appliedHeldRowH = hrh; _held.RowHeight = hrh; }
 
             // 3D spoils tray
-            float th = _trayHeightAnim.Value;
-            float tm = _trayMarginAnim.Value;
+            float th = QuantizeLayout(_trayHeightAnim.Value, _trayHeightAnim.Active);
+            float tm = QuantizeLayout(_trayMarginAnim.Value, _trayMarginAnim.Active);
             float to = _trayOpacityAnim.Value;
-            bool trayHide = _trayWantEmpty && !_trayHeightAnim.Active && th <= 0.01f;
+            bool trayHide = _trayWantEmpty && !_trayHeightAnim.Active && _trayHeightAnim.Value <= 0.01f;
             if (trayHide)
             {
                 if (Shown(_modelsTray))
@@ -1429,16 +1434,16 @@ namespace FFXU.Runtime.UI
             }
 
             // Exchange columns cross-fade/slide: _leftPane glides 2/3 <-> 1/2 while [Gil|Items] and [Held] cross-fade
-            // cleanly across the 0.42 midpoint so neither side is ever squeezed into narrow slivers.
+            // linearly in ex across 0.50 (single-eased because _exchangeAnim.Value is already Hermite-eased).
             float ex = _exchangeAnim.Value;
-            if (Math.Abs(ex - _appliedExchange) > 0.0005f)
+            float exLayout = _exchangeAnim.Active ? MathF.Round(ex * 200f) * 0.005f : ex;
+            if (Math.Abs(exLayout - _appliedExchange) > 0.0005f)
             {
-                _appliedExchange = ex;
-                _leftPane.style.flexGrow = 2f - ex;
-                const float SwapMid = 0.42f;
-                if (ex < SwapMid)
+                _appliedExchange = exLayout;
+                _leftPane.style.flexGrow = 2f - exLayout;
+                if (exLayout < 0.5f)
                 {
-                    float fade = ResultsSizeAnimator.EvalCurve(ex / SwapMid);
+                    float fade = exLayout * 2f;
                     Ui.Show(_normalCols, true);
                     _normalCols.style.opacity = 1f - fade;
                     _normalCols.style.translate = new StyleTranslate(new Translate(new Length(-10f * fade), new Length(0f)));
@@ -1447,7 +1452,7 @@ namespace FFXU.Runtime.UI
                 }
                 else
                 {
-                    float fade = ResultsSizeAnimator.EvalCurve((ex - SwapMid) / (1f - SwapMid));
+                    float fade = (exLayout - 0.5f) * 2f;
                     Ui.Show(_normalCols, false);
                     _normalCols.style.opacity = 0f;
                     Ui.Show(_heldColumn, true);
@@ -1463,11 +1468,11 @@ namespace FFXU.Runtime.UI
                 float rootW = _root.contentRect.width;
                 float availPanelW = rootW > 1f ? Math.Min(1080f, rootW * 0.9f) : 1080f;
                 float innerW = Math.Max(100f, availPanelW - 44f);
-                float curColInnerW = (innerW + 12f) / (3f - ex) - 12f - 20f;
+                float curColInnerW = (innerW + 12f) / (3f - exLayout) - 12f - 20f;
                 if (curColInnerW > 1f && curColInnerW < _lastGridMaxW)
                     gridScale = Mathf.Clamp(curColInnerW / _lastGridMaxW, 0.5f, 1f);
             }
-            if (Math.Abs(gridScale - _appliedGridScale) > 0.002f)
+            if (Math.Abs(gridScale - _appliedGridScale) > 0.005f)
             {
                 _appliedGridScale = gridScale;
                 _modelsGrid.style.scale = new StyleScale(new Scale(new Vector3(gridScale, gridScale, 1f)));
@@ -1476,7 +1481,7 @@ namespace FFXU.Runtime.UI
             // Spoils height envelope during exchange transitions
             if (_spoilsHeightLocked)
             {
-                float sh = _spoilsHeightAnim.Value;
+                float sh = QuantizeLayout(_spoilsHeightAnim.Value, _spoilsHeightAnim.Active);
                 if (Math.Abs(sh - _appliedSpoilsH) > 0.01f) { _appliedSpoilsH = sh; _spoils.style.height = sh; }
                 if (!_spoilsHeightAnim.Active && !_exchangeAnim.Active)
                 {
@@ -1487,10 +1492,11 @@ namespace FFXU.Runtime.UI
             }
 
             // Full banner (unclipped text opacity gated on box openness)
-            ApplyCollapsibleBox(_fullBox, _fullHeightAnim.Value, _fullMarginAnim.Value, _fullOpacityAnim.Value,
+            float fh = QuantizeLayout(_fullHeightAnim.Value, _fullHeightAnim.Active);
+            ApplyCollapsibleBox(_fullBox, fh, QuantizeLayout(_fullMarginAnim.Value, _fullMarginAnim.Active), _fullOpacityAnim.Value,
                 !_fullHeightAnim.Active && _fullHeightAnim.Target <= 0.01f,
                 ref _appliedFullH, ref _appliedFullM, ref _appliedFullO);
-            ApplyOpacity(_full, ResultsSizeAnimator.RowContentOpacity(_fullHeightAnim.Value, 12f, 24f), ref _appliedFullTextO);
+            ApplyOpacity(_full, ResultsSizeAnimator.RowContentOpacity(fh, 12f, 24f), ref _appliedFullTextO);
 
             // Done / Back buttons
             ApplyFadingButton(_done, _doneOpacityAnim.Value, !_doneOpacityAnim.Active && _doneOpacityAnim.Target <= 0.01f, ref _appliedDoneO);
@@ -1966,7 +1972,6 @@ namespace FFXU.Runtime.UI
             {
                 Root = Box(parent, "ui-row", PickingMode.Position);
                 Root.AddToClassList("br-member");
-                Root.usageHints = UsageHints.GroupTransform;
                 _flash = Box(Root, "br-flash");
                 _body = Box(Root, "br-member-body");
                 _body.usageHints = UsageHints.DynamicTransform;
@@ -2162,7 +2167,7 @@ namespace FFXU.Runtime.UI
 
             private void ApplyRowStyle()
             {
-                float h = _heightAnim.Value;
+                float h = QuantizeLayout(_heightAnim.Value, _heightAnim.Active);
                 if (Math.Abs(h - _appliedH) > 0.01f) { _appliedH = h; Root.style.height = h; }
                 bool clip = h < _bodyTargetH - 0.1f;
                 if (clip != _appliedClip) { _appliedClip = clip; Root.style.overflow = clip ? Overflow.Hidden : Overflow.Visible; }
@@ -2170,10 +2175,10 @@ namespace FFXU.Runtime.UI
                 if (border != _appliedBorder) { _appliedBorder = border; Root.style.borderBottomWidth = border; }
                 if (Math.Abs(_bodyTargetH - _appliedBodyH) > 0.01f) { _appliedBodyH = _bodyTargetH; _body.style.height = _bodyTargetH; }
                 float o = ResultsSizeAnimator.RowContentOpacity(h, 22f, DenseMemberH);
-                if (Math.Abs(o - _appliedBodyO) > 0.002f) { _appliedBodyO = o; _body.style.opacity = o; }
+                if (Math.Abs(o - _appliedBodyO) > 0.005f) { _appliedBodyO = o; _body.style.opacity = o; }
                 float sx = _slideAnim.Value;
                 float bodyY = (h - _bodyTargetH) * 0.5f;
-                if (float.IsNaN(_appliedSlideX) || Math.Abs(sx - _appliedSlideX) > 0.02f || Math.Abs(bodyY - _appliedBodyY) > 0.02f)
+                if (float.IsNaN(_appliedSlideX) || Math.Abs(sx - _appliedSlideX) > 0.1f || Math.Abs(bodyY - _appliedBodyY) > 0.1f)
                 {
                     _appliedSlideX = sx;
                     _appliedBodyY = bodyY;
@@ -2223,7 +2228,6 @@ namespace FFXU.Runtime.UI
             internal ItemRow(VisualElement parent)
             {
                 Root = Box(parent, "br-item", PickingMode.Position);
-                Root.usageHints = UsageHints.GroupTransform;
                 _body = Box(Root, "br-item-body");
                 _body.usageHints = UsageHints.DynamicTransform;
                 _iconSlot = Box(_body, "br-item-icon-slot");
@@ -2324,7 +2328,7 @@ namespace FFXU.Runtime.UI
 
             private void ApplyStyle()
             {
-                float h = _heightAnim.Value;
+                float h = QuantizeLayout(_heightAnim.Value, _heightAnim.Active);
                 if (Math.Abs(h - _appliedH) > 0.01f) { _appliedH = h; Root.style.height = h; }
                 bool clip = h < _bodyTargetH - 0.1f;
                 if (clip != _appliedClip) { _appliedClip = clip; Root.style.overflow = clip ? Overflow.Hidden : Overflow.Visible; }
@@ -2332,9 +2336,9 @@ namespace FFXU.Runtime.UI
                 if (border != _appliedBorder) { _appliedBorder = border; Root.style.borderBottomWidth = border; }
                 if (Math.Abs(_bodyTargetH - _appliedBodyH) > 0.01f) { _appliedBodyH = _bodyTargetH; _body.style.height = _bodyTargetH; }
                 float o = ResultsSizeAnimator.RowContentOpacity(h, 18f, TightItemH);
-                if (Math.Abs(o - _appliedBodyO) > 0.002f) { _appliedBodyO = o; _body.style.opacity = o; }
+                if (Math.Abs(o - _appliedBodyO) > 0.005f) { _appliedBodyO = o; _body.style.opacity = o; }
                 float bodyY = (h - _bodyTargetH) * 0.5f;
-                if (float.IsNaN(_appliedBodyY) || Math.Abs(bodyY - _appliedBodyY) > 0.02f)
+                if (float.IsNaN(_appliedBodyY) || Math.Abs(bodyY - _appliedBodyY) > 0.1f)
                 {
                     _appliedBodyY = bodyY;
                     _body.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(bodyY)));
