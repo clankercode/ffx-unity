@@ -123,7 +123,9 @@ namespace FFXU.Runtime.Cameras
 
         internal void Clear()
         {
-            foreach (var go in _made) if (go != null) Object.Destroy(go);
+            // B278 review: out of the physics scene at once (Object.Destroy waits for the frame's end, and the ragdolls
+            // step PhysX in LateUpdate before it), as the ragdoll rigs leave it
+            foreach (var go in _made) if (go != null) { go.SetActive(false); Object.Destroy(go); }
             _made.Clear();
             _pending = null;
             _baking = null; // a bake in flight finishes on its own; its result is not used
