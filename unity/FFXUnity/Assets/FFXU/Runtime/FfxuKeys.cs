@@ -597,6 +597,57 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Lane B290: a text field that takes the keys only when asked. It starts unfocusable, so UI Toolkit's own
+        /// navigation can never move into it while it is merely shown (the Mods page's filter box, live 2026-12-14; the
+        /// bug report's hidden field, B135). A click on it focuses it; when the focus leaves the field and its parts,
+        /// it is unfocusable again. The owner asks for the keys with <see cref="FocusField"/> (for example on Tab).
+        /// While it has the focus, UI Toolkit's own navigation events and Tab key-downs stop at the field (as
+        /// CharacterRenameView and GameStoppedView do for navigation): the owner's keys already act, and the Tab that
+        /// asked for the keys otherwise reaches the now-focused field, which moves the focus straight out again (live,
+        /// focused window, 2026-12-14).
+        /// </summary>
+        internal static void FocusOnDemand(VisualElement? field)
+        {
+            if (field == null) return;
+            SetInputFocusable(field, false);
+            field.RegisterCallback<PointerDownEvent>(_ => FocusField(field), TrickleDown.TrickleDown);
+            field.RegisterCallback<NavigationMoveEvent>(StopNavigation, TrickleDown.TrickleDown);
+            field.RegisterCallback<NavigationSubmitEvent>(StopNavigation, TrickleDown.TrickleDown);
+            field.RegisterCallback<NavigationCancelEvent>(StopNavigation, TrickleDown.TrickleDown);
+            // a text field's own Tab handling moves the focus on: Tab belongs to the owner (it asked for the keys)
+            field.RegisterCallback<KeyDownEvent>(StopTab, TrickleDown.TrickleDown);
+            field.RegisterCallback<FocusOutEvent>(e =>
+            {
+                // the focus moving between the field and its own text input is not leaving it
+                if (e.relatedTarget is VisualElement next && (next == field || field.Contains(next))) return;
+                SetInputFocusable(field, false);
+            });
+        }
+
+        /// <summary>A navigation event at a <see cref="FocusOnDemand"/> field goes no further and moves no focus.</summary>
+        internal static void StopNavigation(EventBase e)
+        {
+            e.StopPropagation();
+            (e.target as VisualElement)?.focusController?.IgnoreEvent(e);
+        }
+
+        /// <summary>A Tab key-down at a <see cref="FocusOnDemand"/> field is not typed and moves no focus.</summary>
+        internal static void StopTab(KeyDownEvent e)
+        {
+            if (e.keyCode != KeyCode.Tab && e.character != '\t') return;
+            e.StopImmediatePropagation();
+            (e.target as VisualElement)?.focusController?.IgnoreEvent(e);
+        }
+
+        /// <summary>Hands <paramref name="field"/> (set up by <see cref="FocusOnDemand"/>) the keys.</summary>
+        internal static void FocusField(VisualElement? field)
+        {
+            if (field == null) return;
+            SetInputFocusable(field, true);
+            field.Focus();
+        }
+
+        /// <summary>
         /// Disables UI Toolkit focus on <paramref name="root"/> and every descendant in its visual hierarchy
         /// (including internal <see cref="ScrollView"/> scroller sliders and <see cref="Slider"/> draggers),
         /// so arrow-key navigation never moves focus into off-screen or non-focusable UI controls.
