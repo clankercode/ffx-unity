@@ -36,5 +36,17 @@ namespace FFXU.Tests
             Assert.That(root.style.alignItems.keyword, Is.EqualTo(StyleKeyword.Null));
             Assert.That(root.style.minWidth.value.value, Is.EqualTo(160f));
         }
+
+        // review B291: in a window the label and value fill (the encounters mod's "Gold Element" HP bar), the bar's head
+        // drew them touching; the value keeps a gap from the label, as a row's value does.
+        [Test]
+        public void BarHeadKeepsAGapBetweenLabelAndValue()
+        {
+            var head = ModWindowFrame.BarHead(new Label("Gold Element"), new Label("1200 / 1200"));
+            Assert.That(head.childCount, Is.EqualTo(2), "label, then value");
+            Assert.That(head.style.justifyContent.value, Is.EqualTo(Justify.SpaceBetween));
+            Assert.That(head[1].style.marginLeft.value.value, Is.GreaterThanOrEqualTo(8f),
+                "the value keeps a gap from the label");
+        }
     }
 }

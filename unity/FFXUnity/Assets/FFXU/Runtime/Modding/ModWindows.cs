@@ -276,12 +276,7 @@ namespace FFXU.Modding
                 {
                     var bar = new VisualElement { pickingMode = PickingMode.Ignore };
                     bar.style.marginTop = 3; bar.style.marginBottom = 4;
-                    var head = new VisualElement { pickingMode = PickingMode.Ignore };
-                    head.style.flexDirection = FlexDirection.Row;
-                    head.style.justifyContent = Justify.SpaceBetween;
-                    head.Add(TextLabel(12, Top));
-                    head.Add(TextLabel(14, TextColor));
-                    bar.Add(head);
+                    bar.Add(ModWindowFrame.BarHead(TextLabel(12, Top), TextLabel(14, TextColor)));
                     var track = new VisualElement { pickingMode = PickingMode.Ignore };
                     track.style.height = 5; track.style.backgroundColor = BarBack;
                     Round(track, 2);
@@ -672,6 +667,20 @@ namespace FFXU.Modding
                 // contents (min-width 160) drew them against its right edge
                 st.alignItems = new StyleEnum<Align>(StyleKeyword.Null);
             }
+        }
+
+        /// <summary>A bar's head: <paramref name="label"/> at the left, <paramref name="value"/> at the right.</summary>
+        public static VisualElement BarHead(Label label, Label value)
+        {
+            var head = new VisualElement { pickingMode = PickingMode.Ignore };
+            head.style.flexDirection = FlexDirection.Row;
+            head.style.justifyContent = Justify.SpaceBetween;
+            head.Add(label);
+            // review B291: a gap, as a row's value has, so a window whose label and value fill it doesn't draw them
+            // touching ("Gold Element1200 / 1200")
+            value.style.marginLeft = 12;
+            head.Add(value);
+            return head;
         }
     }
 }
