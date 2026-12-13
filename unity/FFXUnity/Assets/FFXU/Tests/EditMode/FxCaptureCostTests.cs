@@ -833,6 +833,69 @@ public sealed class FxCaptureCostTests
         for (int i = 0; i < a1; i++) Assert.Less(fast[i], f.Draws[1].First + 3);
     }
 
+    // Lane B275: a grid sheet over the whole view, like a recorded sphere's water sheets (kami03 fp38: 480 vertices,
+    // untextured, One/One). Its UV channel is the game's leftover memory: a few slots hold floats past UvLimit.
+    private static WireDraw SphereSheet(ulong key, uint flags, string texture, int cells, Func<int, Vector2> uv)
+    {
+        int side = cells + 1;
+        var d = new WireDraw { Key = key, Flags = flags, Texture = texture, Positions = new Vector3[side * side],
+            Colours = new Color[side * side], Uvs = new Vector2[side * side], Indices = new ushort[6 * cells * cells] };
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+            {
+                int i = y * side + x;
+                d.Positions[i] = new Vector3(x * 10f, y * 10f, 50f);
+                d.Colours[i] = new Color(.1f, .3f, .35f, .5f);
+                d.Uvs[i] = uv(i);
+            }
+        int k = 0;
+        for (int y = 0; y < cells; y++)
+            for (int x = 0; x < cells; x++)
+            {
+                ushort a = (ushort)(y * side + x), b = (ushort)(a + 1), c = (ushort)(a + side), e = (ushort)(c + 1);
+                d.Indices[k++] = a; d.Indices[k++] = b; d.Indices[k++] = c;
+                d.Indices[k++] = b; d.Indices[k++] = e; d.Indices[k++] = c;
+            }
+        return d;
+    }
+
+    [Test]
+    public void SphereSheetWithLeftoverUvsIsDrawnWholeByBuild()
+    {
+        // lane B275 (owner reports 1520 maca00, 1552 kami03, build 150): Jyscal's and the Macalania sphere scenes drew
+        // dark, hard-edged holes. Their full-view water sheets are untextured (flags 0x2, NoTexture, One/One) and their
+        // UV channel holds leftover floats; build 150 applied B248's UV rule to every draw, so each primitive touching
+        // one was dropped. B261 applies it only where the shader samples a texture. This drives the real Build: the
+        // untextured sheet is drawn whole, and a textured sheet with the same leftover UVs still loses those primitives.
+        const int cells = 8;
+        int triangles = 2 * cells * cells;
+        Func<int, Vector2> leftover = i => i % 7 == 3 ? new Vector2(-431602080f, 128.58f) : new Vector2((i % 9) / 8f, (i / 9) / 8f);
+        var view = new EffectDrawView();
+        var tex = new Texture2D(1, 1);
+        try
+        {
+            var bytes = Wire(140, SphereSheet(0xD26D880000000Cul, 0x2, "NoTexture", cells, leftover));
+            Assert.IsTrue(view.Capture.Decode(bytes, bytes.Length));
+            Assert.IsFalse(EffectDrawView.LookOf(view.Capture.Draws[0], view.Capture.Blends).Textured, "the sheet samples no texture");
+            view.BuildForTest("/map/kami/kami03/", new uint[] { 0 }, tex);
+            Assert.AreEqual(1, view.Shown.Draws, "the untextured sheet is drawn");
+            Assert.AreEqual(3 * triangles, view.BuiltIndicesForTest, "every triangle of the sheet, leftover UVs or not");
+
+            // the same sheet, textured: a leftover UV there is a stale slot, and its triangles stay out (B248's rule)
+            bytes = Wire(141, SphereSheet(0xD26D880000000Cul, 0xA, "sheet", cells, leftover));
+            Assert.IsTrue(view.Capture.Decode(bytes, bytes.Length));
+            view.BuildForTest("/map/kami/kami03/", new uint[] { 0 }, tex);
+            Assert.AreEqual(1, view.Shown.Draws);
+            Assert.Less(view.BuiltIndicesForTest, 3 * triangles, "a textured draw drops the triangles of stale UVs");
+            Assert.Greater(view.BuiltIndicesForTest, 0);
+        }
+        finally
+        {
+            view.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+    }
+
     [Test]
     public void SharedGrowthHoldAppliesToFallingWaterAndUi2dPaths()
     {
