@@ -193,6 +193,43 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary>Review of B269: a menu opened before the slices finish takes every queued glyph in one call.</summary>
+        [Test]
+        public void AMenuOpenedBeforeTheSlicesFinishWarmsTheRestAtOnce()
+        {
+            var ttf = Resources.Load<Font>("Lato-Regular");
+            Assert.That(ttf, Is.Not.Null, "Lato-Regular resource must exist");
+            var font = UnityEngine.TextCore.Text.FontAsset.CreateFontAsset(ttf);
+            var go = new GameObject("UiWarmGlyphsTests early open");
+            PauseView? view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(new UnityEngine.UIElements.VisualElement(), ui);
+                string expected = PauseView.WarmGlyphs + PauseView.LanguageGlyphs("de");
+                view.WarmUp(font, "de");
+                for (int i = 0; i < 3; i++) view.WarmTickForTest(); // step 0 and two slices
+                Assert.That(view.HasPendingGlyphWarm, Is.True, "glyphs still queued after two slices");
+                int before = font.characterTable.Count;
+                view.FlushGlyphWarm();
+                Assert.That(view.HasPendingGlyphWarm, Is.False, "the fallback empties the queue");
+                Assert.That(view.GlyphFlushes, Is.EqualTo(1), "one synchronous batch");
+                Assert.That(view.GlyphFlushAdded, Is.EqualTo(font.characterTable.Count - before));
+                var present = new HashSet<uint>();
+                for (int i = 0; i < font.characterTable.Count; i++) present.Add(font.characterTable[i].unicode);
+                foreach (char c in expected)
+                    Assert.That(present.Contains(c), Is.True, $"missing '{c}' (U+{(int)c:X4}) after the fallback");
+                view.FlushGlyphWarm();
+                Assert.That(view.GlyphFlushes, Is.EqualTo(1), "nothing queued: no second batch");
+            }
+            finally
+            {
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(font);
+            }
+        }
+
         /// <summary>
         /// Scans Lua source for non-ASCII, non-CJK glyphs in string literals (<c>"..."</c>, <c>'...'</c>,
         /// <c>[[...]]</c>), skipping Lua comments and <c>ffxu.log(...)</c> lines.

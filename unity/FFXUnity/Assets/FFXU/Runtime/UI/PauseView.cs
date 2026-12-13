@@ -314,6 +314,43 @@ namespace FFXU.Runtime.UI
         private int _warmGlyphCursor;
         private readonly System.Collections.Generic.List<double> _warmGlyphStepMs = new System.Collections.Generic.List<double>(24);
         private readonly char[] _warmGlyphBuf = new char[WarmGlyphSliceSize];
+        /// <summary>Self-test seam (--glyph-early-open): while set, no slice runs, so a menu can open with glyphs queued.</summary>
+        internal static bool HoldGlyphSlicesForTest;
+        /// <summary>The last synchronous fallback (a menu opened with glyphs still queued): glyphs added and its ms.</summary>
+        internal int GlyphFlushAdded { get; private set; }
+        internal double GlyphFlushMs { get; private set; }
+        internal int GlyphFlushes { get; private set; }
+        internal string GlyphFlushChars { get; private set; } = "";
+
+        /// <summary>
+        /// Review of B269: the slices finish about 20 updates after boot (or a language change), and the game's own menus
+        /// (Triangle, shops, save screens, name entry) are not held back by the Esc menu's warm-up. When one opens with
+        /// glyphs still queued, warm all of them now, in one call before its first layout, as the warm-up did before
+        /// B269, so no menu adds a glyph while it lays out.
+        /// </summary>
+        internal void FlushGlyphWarm()
+        {
+            if (!HasPendingGlyphWarm) return;
+            var sb = new System.Text.StringBuilder(_warmGlyphQueue.Length - _warmGlyphCursor);
+            for (int i = _warmGlyphCursor; i < _warmGlyphQueue.Length; i++)
+            {
+                char c = _warmGlyphQueue[i];
+                if (!_warmFont.HasCharacter(c, searchFallbacks: false, tryAddCharacter: false)) sb.Append(c);
+            }
+            _warmGlyphQueue = "";
+            _warmGlyphCursor = 0;
+            if (sb.Length == 0) return;
+            int before = _warmFont.characterTable.Count;
+            string batch = sb.ToString();
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _warmFont.TryAddCharacters(batch, out _);
+            GlyphFlushChars += batch;
+            GlyphFlushMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            GlyphFlushAdded = _warmFont.characterTable.Count - before;
+            GlyphFlushes++;
+            Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "ffx pc-menu: a menu opened with {0} glyphs still queued; warmed them at once ({1:F2} ms)", GlyphFlushAdded, GlyphFlushMs));
+        }
 
         private void EnqueueWarmGlyphs(string chars)
         {
@@ -337,7 +374,7 @@ namespace FFXU.Runtime.UI
 
         private bool WarmGlyphSlice(bool isBoot)
         {
-            if (!HasPendingGlyphWarm) return false;
+            if (!HasPendingGlyphWarm || HoldGlyphSlicesForTest) return false;
             int count = 0;
             while (_warmGlyphCursor < _warmGlyphQueue.Length && count < WarmGlyphSliceSize)
             {
@@ -770,6 +807,7 @@ namespace FFXU.Runtime.UI
         private void Open(GameHost host, FfxGame game, bool settings, bool pad, Gamepad device, bool dry)
         {
             if (_open || !_warm && !dry) return;
+            if (!dry) FlushGlyphWarm(); // review of B269: a language change's slices may not have finished yet
             long began = Measurements != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
             _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
