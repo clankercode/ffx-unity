@@ -31,6 +31,10 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private static bool? _testX2Available;
         private static bool _cachedX2Checked;
         private static bool _cachedX2Value;
+        private const long X2MissRecheckMs = 1000;
+        private static long _x2MissUntilMs;
+        private static Func<bool>? _testX2Probe;
+        private static long? _testNowMs;
         private static int _revision;
 
         /// <summary>Stored outfit id for default FFX appearance.</summary>
@@ -113,11 +117,22 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 EnsureCli();
                 if (_cliNoX2Data) return false;
                 if (_cachedX2Checked) return _cachedX2Value;
-                bool has = Interop.FfxGame.ClassicHasX2Archive();
+                // review (B302): the resolver asks this per actor several times a frame; with a swap chosen and no
+                // archive, every call was a native env read + file stat. A miss is re-checked at most once a second
+                // (the owner may still drop the file in while the game runs).
+                long now = _testNowMs ?? System.Diagnostics.Stopwatch.GetTimestamp() * 1000 / System.Diagnostics.Stopwatch.Frequency;
+                if (_x2MissUntilMs != 0 && now < _x2MissUntilMs) return false;
+                bool has = _testX2Probe != null ? _testX2Probe() : Interop.FfxGame.ClassicHasX2Archive();
                 if (has)
                 {
                     _cachedX2Value = true;
                     _cachedX2Checked = true;
+                    _x2MissUntilMs = 0;
+                }
+                else
+                {
+                    _x2MissUntilMs = now + X2MissRecheckMs;
+                    if (_x2MissUntilMs == 0) _x2MissUntilMs = 1;
                 }
                 return has;
             }
@@ -554,6 +569,13 @@ namespace FFXU.Runtime.Looks.ModelDetail
             _revision++;
         }
 
+        /// <summary>For EditMode tests only: replaces the native archive check and the clock its miss cache uses.</summary>
+        internal static void OverrideX2ProbeForTest(Func<bool>? probe, long? nowMs)
+        {
+            _testX2Probe = probe;
+            _testNowMs = nowMs;
+        }
+
         /// <summary>For EditMode tests only: simulates command-line flags without spawning a process.</summary>
         internal static void OverrideCliForTest(bool? smoothHands, bool? highDetailField)
         {
@@ -579,6 +601,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
             _testX2Available = null;
             _cachedX2Checked = false;
             _cachedX2Value = false;
+            _x2MissUntilMs = 0;
+            _testX2Probe = null;
+            _testNowMs = null;
             X2Failed.Clear();
             _revision++;
         }

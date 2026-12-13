@@ -23,6 +23,7 @@ namespace FFXU.Tests.EditMode
         {
             ModelDetailSettings.ResetForTest();
             LiveLook.ForgetForTest();
+            UserSettings.ResetForTest(); // review (B302): some tests set the swap on UserSettings.Current
         }
 
         [Test]
@@ -1441,6 +1442,36 @@ namespace FFXU.Tests.EditMode
             ModelDetailSettings.MarkX2Failed("c007");
             Assert.AreEqual(rev, ModelDetailSettings.Revision);
             Assert.AreEqual("x2_c026", ModelDetailSettings.ResolveModel("c007", false, false, true, yunaX2, rikkuX2, true));
+        }
+
+        [Test]
+        public void MissingX2ArchiveIsNotProbedEveryResolve()
+        {
+            // review (B302): with a swap chosen and no FFX2_Data.vbf, every resolve (several per actor per frame)
+            // asked native for the file. A miss is now re-checked at most once a second; a found archive sticks.
+            ModelDetailSettings.OverrideX2ForTest(ModelDetailSettings.OutfitX2YunaGunner, ModelDetailSettings.OutfitFfx, null);
+            int probes = 0;
+            bool present = false;
+            long now = 10_000;
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return present; }, now);
+            for (int i = 0; i < 50; i++)
+                Assert.AreEqual("c002", ModelDetailSettings.ResolveModel("c002", inBattle: false));
+            Assert.AreEqual(1, probes, "one native check for 50 resolves inside a second");
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return present; }, now + 999);
+            ModelDetailSettings.ResolveModel("c002", inBattle: false);
+            Assert.AreEqual(1, probes, "still inside the second");
+            present = true;
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return present; }, now + 1000);
+            Assert.AreEqual("x2_c001", ModelDetailSettings.ResolveModel("c002", inBattle: false), "file found on recheck");
+            Assert.AreEqual(2, probes);
+            for (int i = 0; i < 20; i++) ModelDetailSettings.ResolveModel("c002", inBattle: false);
+            Assert.AreEqual(2, probes, "a found archive is cached");
+            // option off: nothing asks for the archive at all
+            ModelDetailSettings.ResetForTest();
+            ModelDetailSettings.OverrideX2ForTest(ModelDetailSettings.OutfitFfx, ModelDetailSettings.OutfitFfx, null);
+            ModelDetailSettings.OverrideX2ProbeForTest(() => { probes++; return true; }, now);
+            for (int i = 0; i < 20; i++) ModelDetailSettings.ResolveModel("c002", inBattle: false);
+            Assert.AreEqual(2, probes, "swap off never probes");
         }
     }
 }
