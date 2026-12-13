@@ -199,9 +199,9 @@ namespace FFXU.Tests
         [Test]
         public void EnemyLimitRulesShowsGaugeOnlyWhenGameFlagAndMagicAllow()
         {
-            var anima = new BattlerInfo { Index = 20, Flags = 0x40, Limit = 15, LimitMax = 20 };
-            Assert.That(EnemyLimitRules.ShouldShow(anima, battleActive: true, magicId: 0), Is.True);
-            Assert.That(EnemyLimitRules.Fill(anima), Is.EqualTo(0.75f).Within(1e-4f));
+            var boss = new BattlerInfo { Index = 20, Flags = 0x40, Limit = 15, LimitMax = 20 };
+            Assert.That(EnemyLimitRules.ShouldShow(boss, battleActive: true, magicId: 0), Is.True);
+            Assert.That(EnemyLimitRules.Fill(boss), Is.EqualTo(0.75f).Within(1e-4f));
 
             // Ordinary enemy without game's STAT_LIMIT_BAR_FLAG
             var dingo = new BattlerInfo { Index = 21, Flags = 0, Limit = 10, LimitMax = 20 };
@@ -214,9 +214,9 @@ namespace FFXU.Tests
             // Dead enemy, ended battle, zero max, and suppressed magic ids 0x130 / 0x254
             var dead = new BattlerInfo { Index = 20, Flags = 0x42, Limit = 15, LimitMax = 20 };
             Assert.That(EnemyLimitRules.ShouldShow(dead, battleActive: true, magicId: 0), Is.False);
-            Assert.That(EnemyLimitRules.ShouldShow(anima, battleActive: false, magicId: 0), Is.False);
-            Assert.That(EnemyLimitRules.ShouldShow(anima, battleActive: true, magicId: EnemyLimitRules.NoBarMagic1), Is.False);
-            Assert.That(EnemyLimitRules.ShouldShow(anima, battleActive: true, magicId: EnemyLimitRules.NoBarMagic2), Is.False);
+            Assert.That(EnemyLimitRules.ShouldShow(boss, battleActive: false, magicId: 0), Is.False);
+            Assert.That(EnemyLimitRules.ShouldShow(boss, battleActive: true, magicId: EnemyLimitRules.NoBarMagic1), Is.False);
+            Assert.That(EnemyLimitRules.ShouldShow(boss, battleActive: true, magicId: EnemyLimitRules.NoBarMagic2), Is.False);
             var zeroMax = new BattlerInfo { Index = 20, Flags = 0x40, Limit = 0, LimitMax = 0 };
             Assert.That(EnemyLimitRules.ShouldShow(zeroMax, battleActive: true, magicId: 0), Is.False);
         }
@@ -234,13 +234,13 @@ namespace FFXU.Tests
             var rawSensor = EmptySensorRecord();
             Assert.That(sensor.Parse(rawSensor, rawSensor.Length), Is.True);
 
-            var anima = new BattlerInfo { Index = 20, Flags = 0x40, Limit = 15, LimitMax = 20, HasStatusMask = true };
-            Assert.That(view.RenderTargetHelp(text, sensor, anima, battleActive: true, magicId: 0), Is.True);
+            var boss = new BattlerInfo { Index = 20, Flags = 0x40, Limit = 15, LimitMax = 20, HasStatusMask = true };
+            Assert.That(view.RenderTargetHelp(text, sensor, boss, battleActive: true, magicId: 0), Is.True);
             Assert.That(view.EnemyOdShown, Is.True);
             Assert.That(view.EnemyOdFill, Is.EqualTo(0.75f).Within(1e-4f));
 
             // Suppressed magic hides it
-            Assert.That(view.RenderTargetHelp(text, sensor, anima, battleActive: true, magicId: EnemyLimitRules.NoBarMagic1), Is.False);
+            Assert.That(view.RenderTargetHelp(text, sensor, boss, battleActive: true, magicId: EnemyLimitRules.NoBarMagic1), Is.False);
             Assert.That(view.EnemyOdShown, Is.False);
 
             // Ordinary enemy never shows it
@@ -258,24 +258,24 @@ namespace FFXU.Tests
             var actors = new List<Actor>
             {
                 new Actor { Slot = 0, Parent = -1, Kind = 0, Model = "c001", Drawn = true },
-                new Actor { Slot = 3, Parent = -1, Kind = 0, Model = "c006", Drawn = false, Hidden = 0x12 }, // reserve Auron
-                new Actor { Slot = 15, Parent = 3, Kind = 4, Model = "w030", Drawn = false, Hidden = 0x12 }, // Auron katana
-                new Actor { Slot = 16, Parent = 3, Kind = 4, Model = "w031", Drawn = false, Hidden = 0x12 }, // Auron bracer
-                new Actor { Slot = 4, Parent = -1, Kind = 0, Model = "c004", Drawn = false, Hidden = 0x12 }, // reserve Lulu
-                new Actor { Slot = 17, Parent = 4, Kind = 4, Model = "w040", Drawn = false, Hidden = 0x12 }, // Lulu doll
+                new Actor { Slot = 3, Parent = -1, Kind = 0, Model = "c006", Drawn = false, Hidden = 0x12 }, // reserve c006
+                new Actor { Slot = 15, Parent = 3, Kind = 4, Model = "w030", Drawn = false, Hidden = 0x12 }, // its weapon
+                new Actor { Slot = 16, Parent = 3, Kind = 4, Model = "w031", Drawn = false, Hidden = 0x12 }, // its second held part
+                new Actor { Slot = 4, Parent = -1, Kind = 0, Model = "c004", Drawn = false, Hidden = 0x12 }, // reserve c004
+                new Actor { Slot = 17, Parent = 4, Kind = 4, Model = "w040", Drawn = false, Hidden = 0x12 }, // its weapon
             };
             var held = new List<ushort>();
             ActorGroup.CollectHeldSlots(actors, 3, held, null);
-            Assert.That(held, Is.EquivalentTo(new ushort[] { 15, 16 }), "reserve Auron collects katana and bracer");
+            Assert.That(held, Is.EquivalentTo(new ushort[] { 15, 16 }), "the reserve c006 collects both held parts");
 
             held.Clear();
             ActorGroup.CollectHeldSlots(actors, 4, held, null);
-            Assert.That(held, Is.EquivalentTo(new ushort[] { 17 }), "reserve Lulu collects doll");
+            Assert.That(held, Is.EquivalentTo(new ushort[] { 17 }), "the reserve c004 collects its weapon");
 
             // Reserve gear staging & HiddenLayer portrait acceptance (fails without Item 3 changes)
             var reserveSlots = new HashSet<ushort> { 3, 4 };
             Assert.That(StateView3D.ShouldStageReserveGear(actors[2], false, false, false, reserveSlots), Is.True,
-                "reserve Auron's katana stages on HiddenLayer");
+                "the reserve weapon stages on HiddenLayer");
             Assert.That(StateView3D.ShouldStageReserveGear(actors[0], true, false, false, reserveSlots), Is.False,
                 "active party member is not reserve gear");
             Assert.That(BattlePortraits.AllowHeldLayer(StateView3D.HiddenLayer, culled: false, isReserve: true), Is.True,
@@ -289,16 +289,16 @@ namespace FFXU.Tests
         [Test]
         public void BattlerVisibilityHidesBattleCameraHiddenAndOffScreenEnemies()
         {
-            // Reproduces 2026-12-13_1703_maca02: Wendigo Hidden=0x12 Drawn=false, Guado Guardians Hidden=0 Drawn=false
+            // An owner report (2026-12-13 17:03): the main enemy Hidden=0x12 Drawn=false, its helpers Hidden=0 Drawn=false
             var identity = new float[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-            var wendigo = new Actor { Slot = 10, Model = "m212", Drawn = false, Hidden = 0x12, Alpha = 1f, World = identity };
-            var guado = new Actor { Slot = 7, Model = "m213", Drawn = false, Hidden = 0, Alpha = 1f, World = identity };
+            var hiddenEnemy = new Actor { Slot = 10, Model = "m212", Drawn = false, Hidden = 0x12, Alpha = 1f, World = identity };
+            var undrawnHelper = new Actor { Slot = 7, Model = "m213", Drawn = false, Hidden = 0, Alpha = 1f, World = identity };
             var visibleParty = new Actor { Slot = 0, Model = "c001", Drawn = true, Hidden = 0, Alpha = 1f, World = identity };
 
-            Assert.That(ModRuntime.IsBattlerActorVisible(wendigo, magic: 0, ownCamera: false), Is.False,
-                "battle-camera-hidden Wendigo (0x12) must not be visible");
-            Assert.That(ModRuntime.IsBattlerActorVisible(guado, magic: 0, ownCamera: false), Is.False,
-                "undrawn Guado Guardian must not be visible");
+            Assert.That(ModRuntime.IsBattlerActorVisible(hiddenEnemy, magic: 0, ownCamera: false), Is.False,
+                "an enemy the battle camera hides (0x12) is not visible");
+            Assert.That(ModRuntime.IsBattlerActorVisible(undrawnHelper, magic: 0, ownCamera: false), Is.False,
+                "an undrawn helper is not visible");
             Assert.That(ModRuntime.IsBattlerActorVisible(visibleParty, magic: 0, ownCamera: false), Is.True);
 
             // Hidden actor even if projecting dead-centre reports onScreen=false, inFront=false
@@ -312,7 +312,7 @@ namespace FFXU.Tests
             Assert.That(on, Is.False, "off-screen enemy must have x/y nil");
             Assert.That(front, Is.True);
 
-            // Tall monster on screen whose head extends past the top edge (B248 Gold Element) stays onScreen=true
+            // Tall monster on screen whose head extends past the top edge (lane B248) stays onScreen=true
             ModRuntime.BattlerVisibility(true, true, new Vector3(0.5f, 1.15f, 100f), true, new Vector3(0.5f, 0.55f, 100f),
                 out on, out front, out x, out y);
             Assert.That(on, Is.True, "tall on-screen monster stays visible so label clamps to top edge");
@@ -359,19 +359,19 @@ end)");
             _state.Update = 1;
             _state.Battlers.Add(new ModBattler
             {
-                Index = 0, Name = "Tidus", Hp = 500, MaxHp = 520,
+                Index = 0, Name = "Hero", Hp = 500, MaxHp = 520,
                 HasStatusMask = true, StatusMask = Mask(BattleStatuses.BitProtect, BattleStatuses.BitHaste),
                 Limit = 60, LimitMax = 100, OnScreen = true, X = 0.2f, Y = 0.5f, InFront = true,
             });
             _state.Battlers.Add(new ModBattler
             {
-                Index = 20, Name = "Anima", Enemy = true, Revealed = false, Hp = 18000, MaxHp = 18000,
+                Index = 20, Name = "Boss", Enemy = true, Revealed = false, Hp = 18000, MaxHp = 18000,
                 HasStatusMask = true, StatusMask = Mask(BattleStatuses.BitPoison),
                 Limit = 15, LimitMax = 20, LimitBar = true, OnScreen = true, X = 0.6f, Y = 0.3f, InFront = true,
             });
             _state.Battlers.Add(new ModBattler
             {
-                Index = 21, Name = "Wendigo", Enemy = true, Revealed = true, Hp = 12000, MaxHp = 18000,
+                Index = 21, Name = "Beast", Enemy = true, Revealed = true, Hp = 12000, MaxHp = 18000,
                 HasStatusMask = true, StatusMask = 0,
                 Limit = 10, LimitMax = 20, LimitBar = false, OnScreen = true, X = 0.5f, Y = 0.4f, InFront = true,
             });
@@ -383,24 +383,26 @@ end)");
             var logs9 = _services.Logs("st9");
             Assert.That(logs9, Does.Contain("nil|nil|nil"), "API 9 mods do not see new battler fields");
 
-            // Check bundled encounters mod behavior (unrevealed Anima gets OD bar only; Wendigo hides when off-screen)
-            if (host.Find("encounters") is { Running: true } enc)
+            // the bundled encounters mod: the unscanned boss gets only its Overdrive bar; the scanned beast hides off screen
+            var enc = host.Find("encounters");
+            Assert.That(enc, Is.Not.Null, "the bundled encounters mod is found");
+            Assert.That(enc.Running, Is.True, enc.Error);
             {
                 ModWindow FindWin(string id)
                 {
                     foreach (var w in enc.OpenWindows) if (w.Id == id) return w;
                     return null;
                 }
-                var animaWin = FindWin("hp20");
-                Assert.That(animaWin, Is.Not.Null, "unrevealed Anima with limit_bar shows Overdrive window");
-                Assert.That(animaWin.Count, Is.EqualTo(1), "must not leak unrevealed HP bar");
-                Assert.That(animaWin.Items[0].Id, Is.EqualTo("od"));
+                var bossWin = FindWin("hp20");
+                Assert.That(bossWin, Is.Not.Null, "an unscanned enemy with limit_bar shows its Overdrive window");
+                Assert.That(bossWin.Count, Is.EqualTo(1), "must not leak unrevealed HP bar");
+                Assert.That(bossWin.Items[0].Id, Is.EqualTo("od"));
 
-                var wendigoWin = FindWin("hp21");
-                Assert.That(wendigoWin, Is.Not.Null, "on-screen revealed Wendigo shows HP window");
-                Assert.That(wendigoWin.Count, Is.EqualTo(1));
+                var beastWin = FindWin("hp21");
+                Assert.That(beastWin, Is.Not.Null, "an on-screen scanned enemy shows its HP window");
+                Assert.That(beastWin.Count, Is.EqualTo(1));
 
-                // Now Wendigo goes off-screen / hidden by battle camera
+                // the beast goes off screen (or the battle camera hides it)
                 var hidden = _state.Battlers[2];
                 hidden.OnScreen = false;
                 hidden.InFront = false;
@@ -408,9 +410,62 @@ end)");
                 _state.Update = 2;
                 host.Fire(ModEvent.Update);
 
-                Assert.That(FindWin("hp21"), Is.Null, "off-screen / battle-camera-hidden Wendigo closes its HP bar");
-                Assert.That(FindWin("hp20"), Is.Not.Null, "on-screen Anima keeps its Overdrive bar");
+                Assert.That(FindWin("hp21"), Is.Null, "an off-screen or camera-hidden enemy closes its HP bar");
+                Assert.That(FindWin("hp20"), Is.Not.Null, "the on-screen boss keeps its Overdrive bar");
             }
+        }
+
+        [Test]
+        public void BattleInfoFieldsAddNoAllocationsWhenOnlyTheHeadsMove()
+        {
+            // review B272: a battler's table is rewritten each update its head moves on the screen; the API 10 fields
+            // (statuses, limit_bar, limit, limit_max) must be written only when they change, so an API 10 mod costs
+            // no more blocks a frame than an API 9 one (bundled encounters mod: +5 KB a frame before)
+            int Blocks(int api)
+            {
+                string root = Path.Combine(_dir, "api" + api);
+                Directory.CreateDirectory(root);
+                string folder = Path.Combine(root, "probe");
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "mod.toml"), $"id = \"probe\"\nname = \"probe\"\nversion = \"1.0\"\napi = {api}\n");
+                File.WriteAllText(Path.Combine(folder, "main.lua"), "ffxu.on('update', function() end)");
+                _state.Battlers.Clear();
+                _state.Battle = true;
+                for (int i = 0; i < 4; i++)
+                    _state.Battlers.Add(new ModBattler
+                    {
+                        Index = i < 2 ? i : 18 + i, Name = "b" + i, Enemy = i >= 2, Revealed = true, Hp = 100, MaxHp = 100,
+                        HasStatusMask = true, StatusMask = Mask(BattleStatuses.BitProtect), Limit = 5, LimitMax = 20,
+                        LimitBar = i == 3, OnScreen = true, InFront = true, X = 0.5f, Y = 0.5f,
+                    });
+                var host = new ModHost(_services, _state, _ => true, () => 0);
+                host.LoadAll(root, null);
+                Assert.That(host.Find("probe").Running, Is.True, host.Find("probe").Error);
+                int frame = 0;
+                void Move()
+                {
+                    for (int k = 0; k < 20; k++)
+                    {
+                        frame++;
+                        for (int i = 0; i < _state.Battlers.Count; i++)
+                        {
+                            var b = _state.Battlers[i];
+                            b.X = 0.25f + (frame % 97) * 0.005f;
+                            b.Y = 0.25f + (frame % 89) * 0.005f;
+                            _state.Battlers[i] = b;
+                        }
+                        _state.Update = frame;
+                        host.Fire(ModEvent.Update);
+                    }
+                }
+                Move(); // warm
+                int blocks = Allocations.Least(Move);
+                host.UnloadAll();
+                return blocks;
+            }
+            int api9 = Blocks(9), api10 = Blocks(ModManifest.CurrentApi);
+            Assert.That(api9, Is.GreaterThan(0), "the API 9 fields (x, y and the rest) still allocate when the heads move");
+            Assert.That(api10, Is.EqualTo(api9), $"API {ModManifest.CurrentApi} allocates {api10} blocks over 20 updates vs API 9's {api9}");
         }
 
         private void WriteMod(string id, int api, string lua)

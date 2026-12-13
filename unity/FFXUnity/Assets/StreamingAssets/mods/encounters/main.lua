@@ -55,7 +55,7 @@ local function draw()
 end
 
 -- HP and Overdrive labels over on-screen enemies (HP when Sensor or Scan has shown it; Overdrive when the game's
--- enemy gauge flag is active, e.g. Anima or rival aeons). Hidden whenever the enemy is dead, off-screen or hidden by
+-- enemy gauge flag is active: boss and rival aeons). Hidden whenever the enemy is dead, off-screen or hidden by
 -- the battle camera (b.x is nil).
 local labelled, labelKeys = {}, {}
 local function labels()

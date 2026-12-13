@@ -2641,7 +2641,7 @@ mod tests {
         m.put(p0 + 0x60f, &[1]); // NulBlaze
         m.put(p0 + 0x616, &(1u16 << 9).to_le_bytes()); // Auto-Life
 
-        // Monster 20 (Anima-style boss): overdrive bar active (+0x718, +0x719, +0x15, +0x40=1.0, limit_max=100) + Doom + Threaten
+        // Monster 20 (a boss aeon): overdrive bar active (+0x718, +0x719, +0x15, +0x40=1.0, limit_max=100) + Doom + Threaten
         let mon = TOP + 20 * SIZE;
         m.put(mon + 0x5bc, &[60, 100]);
         m.put(mon + 0x718, &[1, 1]);
