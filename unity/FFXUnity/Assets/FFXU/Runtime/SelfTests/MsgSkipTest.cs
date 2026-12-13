@@ -21,16 +21,73 @@ namespace FFXU.Runtime.SelfTests
     /// configured cadence, and logs exact open-to-close wall time and game updates for each line. When
     /// <c>--msg-skip-double-ms=50</c> is set for talk <c>K</c> (a talk opening two consecutive lines, e.g.
     /// <c>--devsave=27 --msg-skip-warp=77,0 --msg-skip-worker=12 --msg-skip-double-ms=50</c>, Luca <c>lchb18</c>
-    /// worker 12), sends two Confirm presses 50 ms apart once Line 1 is dismissable and asserts
+    /// worker 12), sends two Confirm presses once Line 1 is dismissable and asserts
     /// that Line 1 closes while Line 2 stays open for at least 0.6 s before a third press closes it cleanly.
+    /// Since lane B311 each press is held for <see cref="DoublePressHoldUpdates"/> game updates and released for
+    /// two, so <c>--msg-skip-double-ms</c> is only the least wait before Press 2 is queued: the two rising edges
+    /// reach the game at least four updates apart (~133 ms at ×1), never merged.
     /// </summary>
     internal sealed class MsgSkipTest : MonoBehaviour
     {
         private const int ConfirmScan = 0x1c;
+        internal const int DoublePressHoldUpdates = 2;
         private const double StallSeconds = 12.0;
         private const double DialogueMaxSeconds = 25.0;
         private const double DoubleHoldCheckSeconds = 0.60;
         private const int ClipFps = 60, MaxClipFrames = 900;
+
+        /// <summary>
+        /// Lane B311: update-paced double-press driver for <c>--msg-skip-double-ms</c>. Each press is held for
+        /// <see cref="DoublePressHoldUpdates"/> game updates via <see cref="GameInput.TapUpdates"/> (with its
+        /// 2-update release gap), and Press 2 waits until Press 1's rising edge has reached the game before queuing,
+        /// so a slow frame can never drop a press or merge both into one rising edge.
+        /// </summary>
+        internal struct DoublePressState
+        {
+            public int Step;
+            public int PressesSentBefore;
+            public double NextPressAt;
+            public double SecondEdgeAt;
+
+            public void Reset(double firstPressAt)
+            {
+                Step = 0;
+                PressesSentBefore = 0;
+                NextPressAt = firstPressAt;
+                SecondEdgeAt = -1.0;
+            }
+
+            public int SentDelta(int pressesSent) => pressesSent - PressesSentBefore;
+
+            /// <summary>
+            /// Advances the double-press state machine. Returns <c>1</c> to queue Press 1, <c>2</c> to queue Press 2,
+            /// or <c>0</c> otherwise. Sets <see cref="SecondEdgeAt"/> and <paramref name="secondEdgeJustSent"/> once
+            /// two distinct Confirm rising edges have reached the game.
+            /// </summary>
+            public int StepFrame(double now, double gapSeconds, int pressesSent, out bool secondEdgeJustSent)
+            {
+                secondEdgeJustSent = false;
+                if (Step == 0 && now >= NextPressAt)
+                {
+                    Step = 1;
+                    PressesSentBefore = pressesSent;
+                    NextPressAt = now + gapSeconds;
+                    return 1;
+                }
+                if (Step == 1 && now >= NextPressAt && SentDelta(pressesSent) >= 1)
+                {
+                    Step = 2;
+                    return 2;
+                }
+                if (Step == 2 && SentDelta(pressesSent) >= 2)
+                {
+                    Step = 3;
+                    SecondEdgeAt = now;
+                    secondEdgeJustSent = true;
+                }
+                return 0;
+            }
+        }
 
         private enum Phase { WaitReady, WaitWarp, TriggerTalk, WaitOpen, InDialogue, DoubleVerify, PostClose, Done }
         private Phase _phase = Phase.WaitReady;
@@ -44,7 +101,8 @@ namespace FFXU.Runtime.SelfTests
         private double _holdSeconds = 0.025;
         private double _phaseAt, _openAt, _nextPressAt, _closeAt, _bootDeadline, _secondPressAt;
         private uint _openUpdate, _closeUpdate, _lastUpdate;
-        private int _presses, _closedWindows, _pressesSentBeforeDouble;
+        private int _presses, _closedWindows;
+        private DoublePressState _doublePress;
         private bool _loggedPreview, _sawLine2Open, _sentLine2Close;
         private byte[] _line1Raw = Array.Empty<byte>();
         private string? _clipDir;
@@ -204,6 +262,7 @@ namespace FFXU.Runtime.SelfTests
                     _sentLine2Close = false;
                     _line1Raw = (byte[])opened.Text.Clone();
                     _nextPressAt = now + _firstPressMs / 1000.0;
+                    _doublePress.Reset(_nextPressAt);
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
                         "ffx msg-skip-test: OPEN talk={0} w={1} st={2} mode=0x{3:x} flags=0x{4:x} upd={5} t={6:F4}",
                         _talkIndex + 1, opened.Window, opened.State, opened.Mode, opened.Flags, s.Update, now));
@@ -220,24 +279,24 @@ namespace FFXU.Runtime.SelfTests
                     }
                     if (IsDoubleTalkActive)
                     {
-                        if (_presses == 0 && now >= _nextPressAt)
+                        int sent = GameInput.PressesSent[ConfirmScan];
+                        int queued = _doublePress.StepFrame(now, _doubleGapMs / 1000.0, sent, out _);
+                        if (queued == 1)
                         {
                             _presses = 1;
-                            _pressesSentBeforeDouble = GameInput.PressesSent[ConfirmScan];
-                            host.Tap(ConfirmScan, _holdSeconds);
-                            _nextPressAt = now + _doubleGapMs / 1000.0;
+                            host.TapUpdates(ConfirmScan, DoublePressHoldUpdates);
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS 1 at +{0:F1}ms upd={1} sent={2}",
-                                (now - _openAt) * 1000.0, s.Update, _pressesSentBeforeDouble));
+                                "ffx msg-skip-test: DOUBLE_PRESS 1 at +{0:F1}ms holdUpd={1} upd={2} sent={3}",
+                                (now - _openAt) * 1000.0, DoublePressHoldUpdates, s.Update, _doublePress.PressesSentBefore));
                         }
-                        else if (_presses == 1 && now >= _nextPressAt)
+                        else if (queued == 2)
                         {
                             _presses = 2;
                             _secondPressAt = now;
-                            host.Tap(ConfirmScan, _holdSeconds);
+                            host.TapUpdates(ConfirmScan, DoublePressHoldUpdates);
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS 2 at +{0:F1}ms (gap={1:F1}ms) upd={2} sent={3}",
-                                (now - _openAt) * 1000.0, _doubleGapMs, s.Update, GameInput.PressesSent[ConfirmScan]));
+                                "ffx msg-skip-test: DOUBLE_PRESS 2 at +{0:F1}ms (gap={1:F1}ms holdUpd={2}) upd={3} sent={4}",
+                                (now - _openAt) * 1000.0, _doubleGapMs, DoublePressHoldUpdates, s.Update, sent));
                             _phase = Phase.DoubleVerify;
                             _phaseAt = now;
                         }
@@ -269,7 +328,16 @@ namespace FFXU.Runtime.SelfTests
                     return;
 
                 case Phase.DoubleVerify:
-                    if (now - _secondPressAt > DialogueMaxSeconds) { Finish(false, "double-press verification timed out"); return; }
+                    if (now - _phaseAt > DialogueMaxSeconds) { Finish(false, "double-press verification timed out"); return; }
+                    int sentNow = GameInput.PressesSent[ConfirmScan];
+                    _doublePress.StepFrame(now, _doubleGapMs / 1000.0, sentNow, out bool edge2JustSent);
+                    if (edge2JustSent)
+                    {
+                        _secondPressAt = _doublePress.SecondEdgeAt;
+                        Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                            "ffx msg-skip-test: DOUBLE_PRESS 2 sent at +{0:F1}ms upd={1} delta={2}",
+                            (now - _openAt) * 1000.0, s.Update, _doublePress.SentDelta(sentNow)));
+                    }
                     bool hasMsg = HasOpenMessage(s, out var curMsg) && curMsg != null;
                     if (!_sawLine2Open)
                     {
@@ -282,7 +350,7 @@ namespace FFXU.Runtime.SelfTests
                                 "ffx msg-skip-test: DOUBLE_LINE2_OPEN at +{0:F1}ms after press 2 upd={1} text=\"{2}\"",
                                 (now - _secondPressAt) * 1000.0, s.Update, p2));
                         }
-                        else if (now - _secondPressAt > 2.0)
+                        else if (now - _phaseAt > 4.0)
                         {
                             Finish(false, $"double-press failed: Line 2 never appeared (hasMsg={hasMsg}, sameAsLine1={(hasMsg && SameText(curMsg!.Text, _line1Raw))})");
                             return;
@@ -293,12 +361,22 @@ namespace FFXU.Runtime.SelfTests
                     {
                         if (!hasMsg)
                         {
-                            Finish(false, $"double-press failed: Line 2 closed prematurely at +{(now - _secondPressAt) * 1000.0:F1}ms after the 50 ms second press");
+                            Finish(false, $"double-press failed: Line 2 closed prematurely at +{(now - _secondPressAt) * 1000.0:F1}ms after the second press");
+                            return;
+                        }
+                        if (_doublePress.Step < 3)
+                        {
+                            if (now - _phaseAt > 2.0)
+                            {
+                                int sentDelta = _doublePress.SentDelta(sentNow);
+                                Finish(false, $"double-press failed: only {sentDelta} distinct Confirm rising edge(s) reached the game (expected >= 2)");
+                                return;
+                            }
                             return;
                         }
                         if (now - _secondPressAt >= DoubleHoldCheckSeconds)
                         {
-                            int sentDelta = GameInput.PressesSent[ConfirmScan] - _pressesSentBeforeDouble;
+                            int sentDelta = _doublePress.SentDelta(sentNow);
                             if (sentDelta < 2)
                             {
                                 Finish(false, $"double-press failed: only {sentDelta} distinct Confirm rising edge(s) reached the game (expected >= 2)");
@@ -307,7 +385,7 @@ namespace FFXU.Runtime.SelfTests
                             _sentLine2Close = true;
                             _nextPressAt = now;
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                                "ffx msg-skip-test: DOUBLE_PRESS_HELD Line 2 stayed open for {0:F0}ms after +50ms press ({1} distinct Confirm edges sent); dismissing Line 2",
+                                "ffx msg-skip-test: DOUBLE_PRESS_HELD Line 2 stayed open for {0:F0}ms after press 2 ({1} distinct Confirm edges sent); dismissing Line 2",
                                 (now - _secondPressAt) * 1000.0, sentDelta));
                         }
                         return;
@@ -323,8 +401,8 @@ namespace FFXU.Runtime.SelfTests
                     if (now >= _nextPressAt)
                     {
                         _presses++;
-                        host.Tap(ConfirmScan, _holdSeconds);
-                        _nextPressAt = now + 0.10;
+                        host.TapUpdates(ConfirmScan, DoublePressHoldUpdates);
+                        _nextPressAt = now + 0.25;
                     }
                     return;
 

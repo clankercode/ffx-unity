@@ -66,6 +66,8 @@ const ATEL_RUN_CTRL_WORKERS: u32 = 0x0086_7950;
 const ATEL_WINDOWS_BUSY: u32 = 0x0086_c8b0;
 const PAD_MAP_BUTTONS: u32 = 0x0088_8c40;
 const SND_GET_STREAM_STATE: u32 = 0x0088_64b0;
+const TK_INIT_SCENE: u32 = 0x0088_e070;
+const TK_MENU_JUMP_TO_LOADED_SCENE: u32 = 0x008b_4ec0;
 
 // Game globals.
 const BTL_STATUS: u32 = 0x0112_a8e0;
@@ -155,11 +157,12 @@ pub const fn voice_hold_allowed(e: Eligibility, cutscene_skip: bool) -> bool {
     !cutscene_skip && is_dialogue_window(e)
 }
 
-/// Lane B307: voiced line's ×1 duration in ms (capped at [`VOICE_HOLD_CAP_MS`]) for window `win`.
-/// - `closed == false`: active slot if active, otherwise `last_closed[win]`.
-/// - `closed == true`: `last_closed[win]` (outgoing page/line once another replaced `slots[win]`).
+/// Lane B307 + B311: voiced line's ×1 duration in ms (capped at [`VOICE_HOLD_CAP_MS`]) for window `win`.
+/// - `closed == false`: active slot only (`-1` if inactive; never falls back to `last_closed`).
+/// - `closed == true`: `last_closed[win]` (outgoing page/line once another replaced `slots[win]`, cleared
+///   on room change and save load).
 ///
-/// Returns `-1` if unvoiced (or invalid window), `0` if voiced and still playing, `> 0` once the
+/// Returns `-1` if unvoiced (or invalid/inactive window), `0` if voiced and still playing, `> 0` once the
 /// voice has ended.
 #[must_use]
 pub fn voice_x1_ms(win: u32, closed: bool) -> i32 {
@@ -167,9 +170,12 @@ pub fn voice_x1_ms(win: u32, closed: bool) -> i32 {
         return -1;
     }
     let t = lock();
-    let slot = if closed || !t.slots[win as usize].active {
+    let slot = if closed {
         &t.last_closed[win as usize]
     } else {
+        if !t.slots[win as usize].active {
+            return -1;
+        }
         &t.slots[win as usize]
     };
     if !slot.voice_heard {
@@ -677,6 +683,16 @@ impl Tracker {
             }
         }
     }
+
+    /// Lane B311 + review: forgets every window of the room being left (a room change or a load).
+    /// `TkInitScene` closes all message windows itself (`TOAllCloseMessageWindow`), but a slot only
+    /// moves to `last_closed` on the next `TOControlMessageWindow` tick, which would carry the old
+    /// room's line past this clear; so the active slots go too. Dropping a slot can only end our hold
+    /// early (the game's own timing), never add one.
+    fn clear_room(&mut self) {
+        self.slots = [Self::empty_slot(); 8];
+        self.last_closed = [Self::empty_slot(); 8];
+    }
 }
 
 pub fn register(table: &mut Table) {
@@ -693,6 +709,8 @@ pub fn register(table: &mut Table) {
         ),
         (TO_GET_CONTROL_PAD_STATUS, Link::Rust(on_get_control_pad_status)),
         (SND_GET_STREAM_STATE, Link::Rust(on_snd_get_stream_state)),
+        (TK_INIT_SCENE, Link::Rust(on_init_scene)),
+        (TK_MENU_JUMP_TO_LOADED_SCENE, Link::Rust(on_jump_to_loaded_scene)),
     ] {
         assert!(table.chain(at, hook), "missing msg_skip port {at:#x}");
     }
@@ -805,6 +823,20 @@ fn any_window_open(e: &Exec) -> bool {
         }
     }
     false
+}
+
+fn on_init_scene(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if e.is_main() {
+        lock().clear_room();
+    }
+    next.call(e, args)
+}
+
+fn on_jump_to_loaded_scene(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if e.is_main() {
+        lock().clear_room();
+    }
+    next.call(e, args)
 }
 
 fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -2204,13 +2236,14 @@ mod tests {
         // Once voice end is noted -> 18 * 1000 / 30 = 600 ms.
         lock().slots[0].note_voice_end();
         assert_eq!(voice_x1_ms(0, false), 600);
-        // After close (moved to last_closed, active slot reset) -> still 600 ms.
+        // After close (moved to last_closed, active slot reset): closed=false returns -1 (no stale
+        // fallback), while closed=true still reads last_closed (600 ms).
         {
             let mut t = lock();
             t.last_closed[0] = t.slots[0];
             t.slots[0] = Slot::default();
         }
-        assert_eq!(voice_x1_ms(0, false), 600);
+        assert_eq!(voice_x1_ms(0, false), -1);
         assert_eq!(voice_x1_ms(0, true), 600);
         // Replaced by a new unvoiced line: closed=false reads active (-1), closed=true reads outgoing (600).
         lock().slots[0] = Slot {
@@ -2247,5 +2280,238 @@ mod tests {
         // No voice heard yet: Confirm does not release a later voice.
         s.on_confirm();
         assert!(!s.voice_released);
+    }
+
+    fn noop_port(_: &mut Exec, _: &Args) -> Ret {
+        Ret::eax(0)
+    }
+
+    /// Sets up a `test_exec` with `TO_CONTROL_MESSAGE_WINDOW`, `TK_INIT_SCENE`, and
+    /// `TK_MENU_JUMP_TO_LOADED_SCENE` stubbed to no-ops beneath `msg_skip::register`, and seeds
+    /// window 0 as an eligible unvoiced field dialogue window whose crawl finished inside its lock.
+    fn setup_control_window_exec(atel_state: u16, pad_fn_override: Option<u32>) -> Exec {
+        use ffx_host::table::{Entry, Port};
+
+        let mut table = ffx_host::ports::table();
+        for (addr, words) in [
+            (TO_CONTROL_MESSAGE_WINDOW, 0),
+            (TK_INIT_SCENE, 1),
+            (TK_MENU_JUMP_TO_LOADED_SCENE, 0),
+        ] {
+            table.register(
+                addr,
+                Entry {
+                    name: "msg_skip_test_noop",
+                    conv: Conv::Cdecl,
+                    words,
+                    port: Port::Exec(noop_port),
+                },
+            );
+        }
+        register(&mut table);
+        let exec = crate::test_support::test_exec(table);
+        set_fast_enabled(true);
+        let mw: u32 = 0x0200_0000;
+        let page_ptr: u32 = 0x0200_1000;
+        {
+            let mut m = exec.mem();
+            let normal_pad = m.rebase(TO_FUNC_PAD_MESSAGE_NORMAL);
+            m.write(BTL_STATUS, 0u8);
+            m.write(MENU_MAIN_MASK, 0u32);
+            m.write(MESSAGE_WINDOW_MODE, 0u32);
+            m.write(MENU_DUMMY_CONTROLER_FLAG, 0u8);
+            m.write(ATEL_BANK, 0i8);
+            m.write(ATEL_MSG_WINDOWS + 0x14, atel_state);
+            m.write(ATEL_MSG_WINDOWS + 0x16, 0x80u16);
+            m.write(ATEL_MSG_WINDOWS + 0x18, 0x3002u32);
+            m.write(ATEL_MSG_WINDOWS + 0x1d, 0u8);
+            m.write(TO_MSG_WINDOWS, mw);
+            m.write(mw, 1u16);
+            m.write(mw + 0x12, 0u16);
+            m.write(mw + 0x1c, 0u16);
+            m.write(mw + 0x1e, 0u16);
+            m.write(mw + 0x2e, 3u16);
+            m.write(mw + 0x94, page_ptr);
+            m.write(mw + 0xfc, pad_fn_override.unwrap_or(normal_pad));
+            m.write(TO_PAD_TRIG, 0u16);
+            m.write(VOICE_STANDBY_FLAG, 0u32);
+            m.write(VOICE_START_FLAG, 0u32);
+            m.write(VOICE_PLAYING_FLAG, 0u32);
+            m.write(SOUND_WAIT_FLAG, 0u32);
+            for i in 0..4u32 {
+                m.write(SND_VOICE_FLAGS + i * 4, 0u32);
+            }
+        }
+        lock().slots[0] = Slot {
+            active: true,
+            eligible: true,
+            saw_voice: false,
+            crawl_finished: true,
+            ticks_open: 0,
+            opened_ms: wall_ms(),
+            text_ptr: page_ptr,
+            classic_ticks: 100,
+            fast_ticks: 10,
+            page_ptr,
+            ..Slot::default()
+        };
+        exec
+    }
+
+    #[test]
+    fn control_message_window_keeps_hold_for_state_2_and_normal_pad() {
+        let _guard = HookTestGuard::acquire();
+        // State 2 + normal pad handler keep eligibility and the held status.
+        let mut exec = setup_control_window_exec(2, None);
+        assert_eq!(exec.call_cdecl(TO_GET_MESSAGE_STATUS, &[0]).unwrap(), 2);
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        {
+            let slot = lock().slots[0];
+            assert!(slot.active && slot.eligible, "state 2 + normal pad must keep eligibility");
+            assert_eq!(slot.ticks_open, 1);
+        }
+        assert!(is_window_status_held(0));
+        assert_eq!(exec.call_cdecl(TO_GET_MESSAGE_STATUS, &[0]).unwrap(), 2);
+
+        // State 1 (opening) + normal pad handler also keeps eligibility.
+        let mut exec_opening = setup_control_window_exec(1, None);
+        exec_opening.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(lock().slots[0].eligible, "state 1 + normal pad must keep eligibility");
+        assert!(is_window_status_held(0));
+    }
+
+    #[test]
+    fn control_message_window_drops_hold_on_menu_bank_and_choice_and_stays_sticky() {
+        let _guard = HookTestGuard::acquire();
+        const TO_FUNC_PAD_MESSAGE_SELECT: u32 = 0x008b_64e0;
+
+        // 1. Menu bit (MENU_MAIN_MASK != 0) drops eligibility and hold, and stays sticky after clearing.
+        let mut exec = setup_control_window_exec(2, None);
+        exec.mem().write(MENU_MAIN_MASK, 0x2u32);
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(!lock().slots[0].eligible, "menu bit must drop eligibility");
+        assert!(!is_window_status_held(0), "menu bit must drop status hold");
+        assert_eq!(exec.call_cdecl(TO_GET_MESSAGE_STATUS, &[0]).unwrap(), 3);
+        exec.mem().write(MENU_MAIN_MASK, 0u32);
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(!lock().slots[0].eligible, "per-tick drop must remain sticky after menu bit clears");
+
+        // 2. Non-zero bank (ATEL_BANK = 1) drops eligibility and hold.
+        let mut exec = setup_control_window_exec(2, None);
+        {
+            let mut m = exec.mem();
+            m.write(ATEL_BANK, 1i8);
+            // Keep bank-1 atel_state=2 so we test the bank check rather than window close.
+            m.write(ATEL_MSG_WINDOWS + 8 * ATEL_MSG_STRIDE + 0x14, 2u16);
+        }
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(!lock().slots[0].eligible, "bank 1 must drop eligibility");
+        assert!(!is_window_status_held(0), "bank 1 must drop status hold");
+
+        // 3a. Choice window via high byte of atel_flags.
+        let mut exec = setup_control_window_exec(2, None);
+        exec.mem().write(ATEL_MSG_WINDOWS + 0x16, 0x0200u16);
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(!lock().slots[0].eligible, "choice atel_flags must drop eligibility");
+        assert!(!is_window_status_held(0));
+
+        // 3b. Choice window via atel_mode (0x20).
+        let mut exec = setup_control_window_exec(2, None);
+        exec.mem().write(ATEL_MSG_WINDOWS + 0x1d, 0x20u8);
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(!lock().slots[0].eligible, "choice atel_mode must drop eligibility");
+        assert!(!is_window_status_held(0));
+
+        // 3c. Choice window via msg_sel_1e.
+        let mut exec = setup_control_window_exec(2, None);
+        exec.mem().write(0x0200_0000 + 0x1e, 1u16);
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(!lock().slots[0].eligible, "choice msg_sel_1e must drop eligibility");
+        assert!(!is_window_status_held(0));
+
+        // 3d. Choice window via non-normal pad handler (TOFuncPadMessageSelect).
+        let mut exec = setup_control_window_exec(2, None);
+        let select_pad = exec.mem().rebase(TO_FUNC_PAD_MESSAGE_SELECT);
+        exec.mem().write(0x0200_0000 + 0xfc, select_pad);
+        exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+        assert!(!lock().slots[0].eligible, "non-normal pad handler must drop eligibility");
+        assert!(!is_window_status_held(0));
+    }
+
+    #[test]
+    fn voice_x1_ms_clears_last_closed_on_room_change_and_load() {
+        let _guard = HookTestGuard::acquire();
+        let mut exec = setup_control_window_exec(2, None);
+        let seed_last_closed = || {
+            let mut t = lock();
+            t.slots = [Tracker::empty_slot(); 8];
+            let mut s0 = Slot {
+                active: true,
+                voice_heard: true,
+                ticks_open: 18,
+                ..Slot::default()
+            };
+            s0.note_voice_end();
+            let mut s3 = Slot {
+                active: true,
+                voice_heard: true,
+                ticks_open: 36,
+                ..Slot::default()
+            };
+            s3.note_voice_end();
+            t.last_closed[0] = s0;
+            t.last_closed[3] = s3;
+        };
+
+        // Inactive slot with closed=false returns -1 even when last_closed is populated.
+        seed_last_closed();
+        assert_eq!(voice_x1_ms(0, false), -1);
+        assert_eq!(voice_x1_ms(0, true), 600);
+        assert_eq!(voice_x1_ms(3, false), -1);
+        assert_eq!(voice_x1_ms(3, true), 1200);
+
+        // Room change (TkInitScene) clears last_closed across all windows.
+        exec.call_cdecl(TK_INIT_SCENE, &[70]).unwrap();
+        assert_eq!(voice_x1_ms(0, true), -1);
+        assert_eq!(voice_x1_ms(3, true), -1);
+
+        // Save load (TkMenuJumpToLoadedScene) also clears last_closed across all windows.
+        seed_last_closed();
+        assert_eq!(voice_x1_ms(0, true), 600);
+        assert_eq!(voice_x1_ms(3, true), 1200);
+        exec.call_cdecl(TK_MENU_JUMP_TO_LOADED_SCENE, &[]).unwrap();
+        assert_eq!(voice_x1_ms(0, true), -1);
+        assert_eq!(voice_x1_ms(3, true), -1);
+    }
+
+    /// Review B311: `TkInitScene` closes every message window itself (`TOAllCloseMessageWindow`), but a
+    /// slot only moves to `last_closed` on the next `TOControlMessageWindow` tick. A voiced line still open
+    /// when the room changes must not land in `last_closed` after the clear and be read in the new room.
+    #[test]
+    fn voice_x1_ms_line_open_across_room_change_or_load_is_not_kept() {
+        let _guard = HookTestGuard::acquire();
+        for (at, args) in [(TK_INIT_SCENE, &[70u32][..]), (TK_MENU_JUMP_TO_LOADED_SCENE, &[][..])] {
+            let mut exec = setup_control_window_exec(2, None);
+            {
+                let mut t = lock();
+                let s = &mut t.slots[0];
+                s.eligible = false;
+                s.saw_voice = true;
+                s.voice_heard = true;
+                s.ticks_open = 18;
+                s.note_voice_end();
+            }
+            assert_eq!(voice_x1_ms(0, false), 600, "{at:#x}: the open voiced line reads 600 ms");
+            exec.call_cdecl(at, args).unwrap();
+            // The game closed the window during the scene change; the next control tick sees it closed.
+            {
+                let mut m = exec.mem();
+                m.write(ATEL_MSG_WINDOWS + 0x14, 0u16);
+                m.write(0x0200_0000u32, 0u16);
+            }
+            exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+            assert_eq!(voice_x1_ms(0, false), -1, "{at:#x}: no active slot after the change");
+            assert_eq!(voice_x1_ms(0, true), -1, "{at:#x}: the old room's line must not be kept");
+        }
     }
 }

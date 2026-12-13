@@ -20,8 +20,9 @@ void ffxu_set_message_skip(ffxu_game *g, int32_t fast);
  * been up as long as at x1; never while the cutscene skip runs. Safe with NULL g. */
 void ffxu_set_cutscene_skip_active(ffxu_game *g, int32_t active);
 
-/* Lane B307: voiced line's x1 duration in ms (capped at 4000) for window 0..7; -1 unvoiced, 0 voice still playing.
- * With closed != 0 reads the outgoing closed/turned slot for that window. Safe with NULL g. */
+/* Lane B307 + B311: voiced line's x1 duration in ms (capped at 4000) for window 0..7; -1 unvoiced/inactive,
+ * 0 voice still playing. With closed == 0 reads only the active slot; with closed != 0 reads the outgoing
+ * closed/turned slot (cleared on room change and save load). Safe with NULL g. */
 int32_t ffxu_message_voice_x1_ms(ffxu_game *g, uint32_t window, int32_t closed);
 
 #endif
