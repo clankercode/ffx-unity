@@ -1010,12 +1010,13 @@ namespace FFXU.Tests
             Physics.Simulate(RagdollClock.Step);
             // the pose it follows turns to NaN (a body fitted to a bad skin): the next follow moves nothing
             rig.Parts[2].Centre = new Vector3(float.NaN, 0, 0);
-            var placed = rig.Parts.Select(p => p.Body.position).ToArray();
+            // the transforms: a broken rig leaves the physics scene (B278 review), and an inactive body reads no place
+            var placed = rig.Parts.Select(p => p.At.position).ToArray();
             rig.Follow(true, 1);
             Assert.That(rig.Broken, Is.Not.Null, "a pose it can't take breaks the pusher");
             Physics.Simulate(RagdollClock.Step);
             AllFinite(rig, "pusher after a bad pose");
-            for (int b = 0; b < placed.Length; b++) Assert.That(rig.Parts[b].Body.position, Is.EqualTo(placed[b]), $"body {b} not moved");
+            for (int b = 0; b < placed.Length; b++) Assert.That(rig.Parts[b].At.position, Is.EqualTo(placed[b]), $"body {b} not moved");
             rig.Destroy();
         }
 
@@ -1029,6 +1030,24 @@ namespace FFXU.Tests
             rig.Parts[3].Body.position = new Vector3(0, 5e6f, 0);
             Assert.That(rig.Validate(), Is.False, "a body thrown out of reach");
             Assert.That(rig.Broken, Is.Not.Null);
+            rig.Destroy();
+        }
+
+        [Test]
+        public void ARigBrokenBetweenStepsLeavesThePhysicsSceneAtOnce()
+        {
+            // B278 review: at ×4 one frame runs up to eight steps and the director drops a broken rig only after them; a
+            // rig Validate breaks after the first must take no part in the rest
+            using var scene = new Scene();
+            var (rig, bones, _) = GuardRig(scene, false);
+            Fall(rig);
+            Assert.That(InScene(rig, bones[0].position), "a falling rig is in the scene");
+            rig.Parts[3].Body.position = new Vector3(0, 5e6f, 0);
+            Assert.That(rig.Validate(), Is.False);
+            Physics.SyncTransforms();
+            Assert.That(rig.Parts.All(p => !p.Body.gameObject.activeInHierarchy), "a broken rig's bodies leave the physics scene");
+            Assert.That(InScene(rig, bones[0].position), Is.False, "the next step of the same frame never meets it");
+            Physics.Simulate(RagdollClock.Step);
             rig.Destroy();
         }
 

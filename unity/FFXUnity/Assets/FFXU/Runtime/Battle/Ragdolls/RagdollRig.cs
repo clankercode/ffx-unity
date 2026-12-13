@@ -67,6 +67,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // nothing of a broken rig takes part in the next step
             for (int b = 0; b < Parts.Length; b++)
                 if (Parts[b].Body != null) { Parts[b].Body.isKinematic = true; Parts[b].Body.detectCollisions = false; }
+            // B278 review: out of the physics scene at once. A rig broken by Validate between two steps of one frame (×4:
+            // up to eight) would otherwise stay in PhysX, at the place it can't take, until the director drops it after them.
+            if (Root != null) Root.SetActive(false);
         }
 
         /// <summary>Whether a body's place and turn can be given to PhysX; breaks the rig (with the body named) when not.</summary>
