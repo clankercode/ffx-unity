@@ -235,6 +235,11 @@ namespace FFXU.Runtime.UI.Battle
             {
                 var slot = _slots[i];
                 if (!slot.Ready || slot.Pivot == null) continue;
+                if (slot.Instance != null)
+                {
+                    StageDetailSync.Sync(slot.Instance, out bool detailSwapped);
+                    if (detailSwapped) CollectDraws(slot, slot.Instance);
+                }
                 anyReady = true;
                 float angle = (_spinAge * 360f / TurnSeconds) + i * 35f;
                 slot.Pivot.localRotation = Quaternion.Euler(0f, angle, 0f);
@@ -470,6 +475,14 @@ namespace FFXU.Runtime.UI.Battle
             if (!ReferenceEquals(slot.Instance, model)) { slot.Instance = model; CollectDraws(slot, model); }
             else RefreshDraws(slot);
             return slot.Draws;
+        }
+
+        /// <summary>Tests (lane B258): stages a pre-instantiated model into slot 0 so Tick exercises detail sync.</summary>
+        internal void StageSlotForTest(ClassicLibrary.Instance model, string modelName = "c002")
+        {
+            _slots[0].ModelName = modelName;
+            _activeCount = Math.Max(_activeCount, 1);
+            StageSlot(_slots[0], model);
         }
 
         private Bounds ComputeBounds(ClassicLibrary.Instance model)
