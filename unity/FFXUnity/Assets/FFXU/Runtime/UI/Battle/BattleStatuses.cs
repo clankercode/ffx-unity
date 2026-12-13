@@ -226,7 +226,7 @@ namespace FFXU.Runtime.UI.Battle
         /// </summary>
         public static bool ShouldShow(BattlerInfo? b, bool battleActive, int magicId)
         {
-            if (b == null || !battleActive || !b.Monster || b.Dead || !b.LimitBar || b.LimitMax <= 0)
+            if (b == null || !battleActive || !b.Monster || b.Dead || b.NotTarget || !b.LimitBar || b.LimitMax <= 0)
                 return false;
             return magicId != NoBarMagic1 && magicId != NoBarMagic2;
         }
