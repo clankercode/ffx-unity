@@ -317,6 +317,11 @@ namespace FFXU.Runtime.SelfTests
                     yield break;
                 }
 
+                // B293 review: Confirm pressed while a two-step walk is still in flight must equip the
+                // mode the page lights (the walk's target), not the one the game cursor passes through.
+                yield return ConfirmDuringWalk(od);
+                if (_done) yield break;
+
                 // Sample 1.0 s of steady-state Overdrive Set Mode frame cost (with SyncLayoutNav active).
                 {
                     long pageTicks = 0;
@@ -366,6 +371,50 @@ namespace FFXU.Runtime.SelfTests
             MenuNavDirection.Right => Key.RightArrow,
             _ => Key.None,
         };
+
+        private IEnumerator ConfirmDuringWalk(OverdrivePage od)
+        {
+            int start = od.State.ListCursor;
+            MenuNavDirection dir = MenuNavDirection.Down;
+            int mid = OverdrivePage.ResolveLayoutMove(od.State, start, dir);
+            int target = mid >= 0 ? OverdrivePage.ResolveLayoutMove(od.State, mid, dir) : -1;
+            if (target < 0)
+            {
+                dir = MenuNavDirection.Up;
+                mid = OverdrivePage.ResolveLayoutMove(od.State, start, dir);
+                target = mid >= 0 ? OverdrivePage.ResolveLayoutMove(od.State, mid, dir) : -1;
+            }
+            int modeId = -1;
+            for (int i = 0; i < Math.Min((int)od.State.ModeCount, OverdriveMenuState.MaxModes); i++)
+            {
+                var r = od.State.Modes[i];
+                if (r.Learned && r.GameListIndex == target) modeId = r.ModeId;
+            }
+            if (target < 0 || modeId < 0)
+            {
+                Debug.Log($"ffx selftest menu-lines: confirm-mid-walk skipped (no two-step target from {DescribeMode(od, start)})");
+                yield break;
+            }
+
+            Key key = KeyFor(dir);
+            yield return _input!.Tap(key, 0.03, 0.03);
+            yield return _input.Tap(key, 0.03, 0.0);
+            bool inFlight = od.Driver.FocusedModeTarget == target;
+            yield return _input.Tap(Key.Enter, 0.06, 0.06);
+            yield return WaitUntil($"confirm-mid-walk equips {DescribeMode(od, target)}",
+                () => od.State.SelectedMode == modeId && od.State.ListCursor == target && !od.Driver.Busy,
+                StallSeconds);
+            if (_done) yield break;
+            yield return WaitSeconds(0.3);
+            if (od.State.SelectedMode != modeId || od.State.ListCursor != target)
+            {
+                Finish(false, $"confirm-mid-walk: selected={od.State.SelectedMode} cursor={DescribeMode(od, od.State.ListCursor)}"
+                    + $" expected mode {modeId} at {DescribeMode(od, target)}");
+                yield break;
+            }
+            Debug.Log($"ffx selftest menu-lines: confirm-mid-walk {dir}x2 {DescribeMode(od, start)} -> {DescribeMode(od, target)}"
+                + $" equipped mode={modeId} walkInFlightAtConfirm={inFlight} OK");
+        }
 
         private static string DescribeMode(OverdrivePage od, int gameIdx)
         {
