@@ -51,6 +51,7 @@ mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod load_stalls; // lane B206 (load-stalls): boot and room-load main-thread stall fixes
 mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags
+mod cheats; // lane B290 (mod-actions): grant AP at the frame boundary
 mod map_jump; // lane B66 (room-warp)
 mod media;
 mod message_text;
@@ -62,6 +63,7 @@ mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, ene
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
+mod primers; // lane B297 (minimap-fixes): the Al Bhed primers placed in the rooms
 mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census
