@@ -1052,6 +1052,45 @@ namespace FFXU.Tests
             other.Destroy();
         }
 
+        /// <summary>Whether a sphere at <paramref name="at"/> meets any of the rig's capsules in the physics scene now.</summary>
+        private static bool InScene(RagdollRig rig, Vector3 at)
+        {
+            foreach (var c in Physics.OverlapSphere(at, 50f, ~0, QueryTriggerInteraction.Collide))
+                foreach (var p in rig.Parts) if (c == p.Capsule) return true;
+            return false;
+        }
+
+        [Test]
+        public void ADestroyedRigLeavesThePhysicsSceneBeforeTheNextStep()
+        {
+            using var scene = new Scene();
+            var pending = new List<GameObject>();
+            // play mode: Object.Destroy leaves the rig until the frame's end; the director steps PhysX before that
+            RagdollRig.DeferredDestroyForTests = pending.Add;
+            try
+            {
+                var (pusher, bones, _) = GuardRig(scene, true);
+                pusher.Reach(true);
+                Physics.SyncTransforms();
+                Assert.That(InScene(pusher, bones[0].position), "a pusher in reach is in the scene");
+                // the fighter falls: its pusher goes and its limp rig is made on the same bones, in the same frame
+                pusher.Destroy();
+                var limp = new RagdollRig(pusher.Plan, bones, bones[0].parent, false, 70);
+                Fall(limp);
+                Assert.That(InScene(pusher, bones[0].position), Is.False, "the step after a drop never meets the dropped rig");
+                Assert.That(InScene(limp, bones[0].position), "the limp rig is in the scene");
+                Assert.That(pusher.Awake, Is.False);
+                for (int k = 0; k < 4; k++) Physics.Simulate(RagdollClock.Step);
+                Assert.That(limp.Validate(), "the limp rig falls soundly alone");
+                limp.Destroy();
+            }
+            finally
+            {
+                RagdollRig.DeferredDestroyForTests = null;
+                foreach (var go in pending) if (go != null) UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         [Test]
         public void ManyFallsAndRefusalsInARowNeverHandPhysXABadBody()
         {

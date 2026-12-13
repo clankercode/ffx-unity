@@ -380,10 +380,22 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return most;
         }
 
+        /// <summary>
+        /// Takes the rig out of the physics scene now and destroys it. Lane B278: <c>Object.Destroy</c> waits for the frame's
+        /// end, and the director steps PhysX before that (in <c>LateUpdate</c>), so a rig that left would take part in one
+        /// more step beside the rig that replaced it. Deactivating it first removes its bodies, joints and capsules at once.
+        /// </summary>
         public void Destroy()
         {
             if (Root == null) return;
-            if (Application.isPlaying) UnityEngine.Object.Destroy(Root); else UnityEngine.Object.DestroyImmediate(Root);
+            Root.SetActive(false);
+            Awake = false;
+            if (DeferredDestroyForTests != null) DeferredDestroyForTests(Root);
+            else if (Application.isPlaying) UnityEngine.Object.Destroy(Root);
+            else UnityEngine.Object.DestroyImmediate(Root);
         }
+
+        /// <summary>Tests: stands in for play mode's <c>Object.Destroy</c>, which leaves the object until the frame's end.</summary>
+        internal static Action<GameObject>? DeferredDestroyForTests;
     }
 }
