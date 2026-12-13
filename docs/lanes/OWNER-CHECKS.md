@@ -1890,6 +1890,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      marks. Try 4:3, 21:9 and Interface scale small and large; the mod can be turned off under Mods. Say if marks
      should hide while Kimahri is KO'd or in reserve.
      Result:
+251. **Sound keeps playing through loads** (B279 load-audio, 798bd7982). Remastered at ×1 and ×2: walk into a new
+     room (or jump to Mi'ihen or Kilika), win a battle through the results back to the field, and load a save from
+     the title and from free control. Music and ambience play straight through every loading screen and
+     transition, with no cut-out and no stutter at battle start. Esc and minimize (with "Pause while minimized")
+     still pause and resume sound.
+     Result:
 
 ## Done
 

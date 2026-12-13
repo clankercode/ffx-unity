@@ -830,6 +830,14 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
     not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+  - **Audio pauses during loads** (owner message 19:4x): the base game never stops sound for a load. → B279
+    `load-audio` (agy Neon). **Landed 798bd7982** (8fb096038; agy Neon review: land, no fixes). The room-load and
+    foliage-reveal holds paused the whole mix after 0.25 s; they now hold only the game's updates. Only the Esc menu
+    and "Pause while minimized" pause sound (an IL-scanning test enforces it). Load-anywhere out of a battle, scene
+    or movie ducks only until the loaded room's map change starts. Pauses from loads 0 in every live run (battle
+    ×1/×2 both looks, room change, title reloads, 7 load-anywhere places), 151/151, 2 mutations caught, sweep 3/3.
+    Owner check 251. Follow-ups: (a) `LoadingScreen` could clear on `host.GameStopped`; (b) `ResultsLoadFlashTest`
+    should wait for foliage reveals over 1 s.
 
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
