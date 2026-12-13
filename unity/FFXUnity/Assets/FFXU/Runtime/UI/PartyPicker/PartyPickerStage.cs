@@ -107,6 +107,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             public readonly List<(Transform Gear, Transform Holder)> Follow = new();
             /// <summary>Lane B252: bone chains only cloth is skinned to (ribbons, braids), root first; hung under gravity after each pose.</summary>
             public Transform[][] Hang = Array.Empty<Transform[]>();
+            /// <summary>Review B252: the body's capsules (bind space, per bone) the hung chains drape around, and their posed copies.</summary>
+            public BodyCapsule[] Body = Array.Empty<BodyCapsule>();
+            public PosedCapsule[] BodyPosed = Array.Empty<PosedCapsule>();
             public string WantWeapon = "";
             public string WantArmour = "";
             public Vector3 Centre;
@@ -1058,6 +1061,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Bones = new StateView3D.BoneDriver(model);
             IndexAllBones(m, root);
             m.Hang = ClothOnlyChains(model, m.AllBones);
+            m.Body = m.Hang.Length > 0 ? ClearOfChains(BodyCapsules(model), m.Hang) : Array.Empty<BodyCapsule>();
+            m.BodyPosed = m.Body.Length > 0 ? new PosedCapsule[m.Body.Length] : Array.Empty<PosedCapsule>();
             m.FollowOf = null;
             m.Follow.Clear();
             m.ArmHidden = false;
@@ -1218,7 +1223,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void PoseGear(Member m)
         {
             if (m.Bones == null || m.Instance == null) return;
-            HangChains(m.Hang);
+            if (m.Hang.Length > 0)
+            {
+                PoseBody(m.Body, m.BodyPosed);
+                HangChains(m.Hang, m.BodyPosed);
+            }
             var pts = PointsOf(m.Model);
             bool hasWeapon = PositionGearPiece(m, m.Weapon, pts.Weapon);
             PositionGearPiece(m, m.Armour, pts.Armour);
@@ -1404,7 +1413,14 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// child lies straight below it (world down), keeping the bone's length. Stateless: the same pose always hangs
         /// the same way, so an idle loop or a paused picker never drifts. A one-bone chain has no child and keeps its pose.
         /// </summary>
-        internal static void HangChains(Transform[][] chains)
+        internal static void HangChains(Transform[][] chains) => HangChains(chains, Array.Empty<PosedCapsule>());
+
+        /// <summary>
+        /// Review B252: as <see cref="HangChains(Transform[][])"/>, but a bone that would hang into the body
+        /// (<paramref name="body"/>, posed this frame) turns only as far as the body's surface: the chain drapes over a
+        /// leaning back or hip instead of passing through the chest. No allocation.
+        /// </summary>
+        internal static void HangChains(Transform[][] chains, PosedCapsule[] body)
         {
             for (int c = 0; c < chains.Length; c++)
             {
@@ -1414,11 +1430,174 @@ namespace FFXU.Runtime.UI.PartyPicker
                     var joint = chain[i];
                     var child = chain[i + 1];
                     if (joint == null || child == null) break;
-                    var along = child.position - joint.position;
-                    if (along.sqrMagnitude < 1e-8f) continue;
-                    joint.rotation = Quaternion.FromToRotation(along, Vector3.down) * joint.rotation;
+                    var from = joint.position;
+                    var along = child.position - from;
+                    float length = along.magnitude;
+                    if (length < 1e-4f) continue;
+                    var dir = KeepOut(from, Vector3.down, length, body);
+                    joint.rotation = Quaternion.FromToRotation(along, dir) * joint.rotation;
                 }
             }
+        }
+
+        /// <summary>
+        /// Review B252: the direction nearest <paramref name="want"/> in which a bone of <paramref name="length"/> from
+        /// <paramref name="from"/> stays out of every capsule: each one it enters pushes its nearest point out along the
+        /// capsule's normal there, and the bone turns to follow (a few rounds, for the joint between chest and hip).
+        /// </summary>
+        internal static Vector3 KeepOut(Vector3 from, Vector3 want, float length, PosedCapsule[] body)
+        {
+            var end = from + want * length;
+            for (int round = 0; round < 4; round++)
+            {
+                bool moved = false;
+                for (int k = 0; k < body.Length; k++)
+                {
+                    var cap = body[k];
+                    if (!(cap.Radius > 0f)) continue;
+                    ClosestOnSegments(from, end, cap.A, cap.B, out float t, out var onBone, out var onAxis);
+                    var off = onBone - onAxis;
+                    float d = off.magnitude;
+                    if (d >= cap.Radius) continue;
+                    Vector3 n;
+                    if (d > 1e-5f) n = off / d;
+                    else
+                    {
+                        // on the axis: out the side the bone starts from
+                        var side = from - onAxis;
+                        var axis = cap.B - cap.A;
+                        if (axis.sqrMagnitude > 1e-10f) side -= axis * (Vector3.Dot(side, axis) / axis.sqrMagnitude);
+                        n = side.sqrMagnitude > 1e-10f ? side.normalized : Vector3.forward;
+                    }
+                    // move the end so the bone's nearest point reaches the surface, then keep the bone's length
+                    end += n * ((cap.Radius - d) / Mathf.Max(t, 0.25f));
+                    var dir = end - from;
+                    if (dir.sqrMagnitude < 1e-10f) return want;
+                    end = from + dir.normalized * length;
+                    moved = true;
+                }
+                if (!moved) break;
+            }
+            return (end - from) / length;
+        }
+
+        private static void ClosestOnSegments(Vector3 p0, Vector3 p1, Vector3 q0, Vector3 q1, out float s, out Vector3 onP, out Vector3 onQ)
+        {
+            var d1 = p1 - p0;
+            var d2 = q1 - q0;
+            var r = p0 - q0;
+            float a = d1.sqrMagnitude, e = d2.sqrMagnitude, f = Vector3.Dot(d2, r);
+            float t;
+            if (a <= 1e-10f && e <= 1e-10f) { s = 0f; t = 0f; }
+            else if (a <= 1e-10f) { s = 0f; t = Mathf.Clamp01(f / e); }
+            else
+            {
+                float c = Vector3.Dot(d1, r);
+                if (e <= 1e-10f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                else
+                {
+                    float b = Vector3.Dot(d1, d2), denom = a * e - b * b;
+                    s = denom > 1e-10f ? Mathf.Clamp01((b * f - c * e) / denom) : 0f;
+                    t = (b * s + f) / e;
+                    if (t < 0f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                    else if (t > 1f) { t = 1f; s = Mathf.Clamp01((b - c) / a); }
+                }
+            }
+            onP = p0 + d1 * s;
+            onQ = q0 + d2 * t;
+        }
+
+        /// <summary>Review B252: a body capsule in its mesh's bind space and the bone that carries it.</summary>
+        internal readonly struct BodyCapsule
+        {
+            public readonly Transform Bone;
+            public readonly Matrix4x4 Bind;
+            public readonly Vector3 A, B;
+            public readonly float Radius;
+            public BodyCapsule(Transform bone, Matrix4x4 bind, Vector3 a, Vector3 b, float radius)
+            { Bone = bone; Bind = bind; A = a; B = b; Radius = radius; }
+        }
+
+        /// <summary>Review B252: a body capsule in world space for this frame's pose.</summary>
+        internal struct PosedCapsule
+        {
+            public Vector3 A, B;
+            public float Radius;
+            public PosedCapsule(Vector3 a, Vector3 b, float radius) { A = a; B = b; Radius = radius; }
+        }
+
+        /// <summary>
+        /// Review B252: capsules fitted to every skinned part's body (its non-cloth submeshes; the cloth world view's
+        /// <see cref="Effects.ClothFallback.FitBody"/>), each on the bone that carries it. Stage time only.
+        /// </summary>
+        private static BodyCapsule[] BodyCapsules(ClassicLibrary.Instance model)
+        {
+            var result = new List<BodyCapsule>();
+            var verts = new List<Vector3>();
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer smr) continue;
+                var mesh = smr.sharedMesh;
+                if (mesh == null || !mesh.isReadable) continue;
+                var bones = smr.bones;
+                var binds = mesh.bindposes;
+                var weights = mesh.boneWeights;
+                if (weights.Length != mesh.vertexCount || binds.Length == 0) continue;
+                verts.Clear();
+                mesh.GetVertices(verts);
+                var body = new bool[verts.Count];
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    if (part.ClothSubmeshes != null && s < part.ClothSubmeshes.Length && part.ClothSubmeshes[s]) continue;
+                    foreach (int v in mesh.GetTriangles(s)) if (v < body.Length) body[v] = true;
+                }
+                foreach (var cap in Effects.ClothFallback.FitBody(verts, weights, body, binds.Length))
+                    if (cap.Bone < bones.Length && bones[cap.Bone] != null)
+                        result.Add(new BodyCapsule(bones[cap.Bone], binds[cap.Bone], cap.A, cap.B, cap.Radius));
+            }
+            return result.ToArray();
+        }
+
+        /// <summary>Review B252: <paramref name="body"/> posed by its bones now (radius by the bone's scale). No allocation.</summary>
+        internal static void PoseBody(BodyCapsule[] body, PosedCapsule[] posed)
+        {
+            for (int k = 0; k < body.Length && k < posed.Length; k++)
+            {
+                var cap = body[k];
+                if (cap.Bone == null) { posed[k] = default; continue; }
+                var m = cap.Bone.localToWorldMatrix * cap.Bind;
+                float scale = m.MultiplyVector(Vector3.right).magnitude;
+                posed[k] = new PosedCapsule(m.MultiplyPoint3x4(cap.A), m.MultiplyPoint3x4(cap.B), cap.Radius * scale);
+            }
+        }
+
+        /// <summary>
+        /// Review B252: a capsule that holds a chain's own root (the head a ribbon is tied to) would push the whole chain
+        /// out of it; such a capsule shrinks to just short of the chain's rest joints, or drops out when that is below a
+        /// fifth of it (the cloth world view's rule). Called once at stage time, on the rest pose.
+        /// </summary>
+        internal static BodyCapsule[] ClearOfChains(BodyCapsule[] body, Transform[][] chains)
+        {
+            var posed = new PosedCapsule[body.Length];
+            PoseBody(body, posed);
+            var kept = new List<BodyCapsule>(body.Length);
+            for (int k = 0; k < body.Length; k++)
+            {
+                float worldR = posed[k].Radius;
+                if (!(worldR > 0f)) continue;
+                float r = worldR;
+                foreach (var chain in chains)
+                    foreach (var joint in chain)
+                    {
+                        if (joint == null) continue;
+                        float d = Effects.ClothFallback.DistanceToSegment(joint.position, posed[k].A, posed[k].B);
+                        if (d < r / 0.95f) r = Mathf.Min(r, 0.95f * d);
+                    }
+                if (r < 0.2f * worldR) continue;
+                var cap = body[k];
+                kept.Add(new BodyCapsule(cap.Bone, cap.Bind, cap.A, cap.B, cap.Radius * (r / worldR)));
+            }
+            return kept.ToArray();
         }
 
         private static bool PositionGearPiece(Member m, GearPiece? g, AttachSpec spec)
@@ -1872,6 +2051,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Skins.Clear();
             m.AllBones.Clear();
             m.ExtraBones.Clear();
+            m.Hang = Array.Empty<Transform[]>();
+            m.Body = Array.Empty<BodyCapsule>();
+            m.BodyPosed = Array.Empty<PosedCapsule>();
         }
 
         private void DestroyGear(GearPiece g)

@@ -707,5 +707,53 @@ namespace FFXU.Tests
                 UnityEngine.Object.DestroyImmediate(root.gameObject);
             }
         }
+
+        [Test]
+        public void HungChainsDrapeOverTheBodyNotThroughIt()
+        {
+            // review B252: Rikku leans forward in her idle, so straight down from her headband runs through her chest;
+            // a chain must hang as far down as the body lets it and no further
+            var root = new UnityEngine.GameObject("c007").transform;
+            try
+            {
+                var id = UnityEngine.Quaternion.identity;
+                var a = Node("SkeletonNode_33", root, new UnityEngine.Vector3(0.1f, 10f, 0f), id);
+                var b = Node("SkeletonNode_34", a, new UnityEngine.Vector3(0f, 1f, 0f), id);
+                var c = Node("SkeletonNode_35", b, new UnityEngine.Vector3(0f, 1f, 0f), id);
+                var d = Node("SkeletonNode_36", c, new UnityEngine.Vector3(0f, 1f, 0f), id);
+                var chains = new[] { new[] { a, b, c, d } };
+                // a torso, leaning under the chain's root: axis from (0,9.4,-0.3) to (0,7,-0.6), radius 0.5
+                var body = new[]
+                {
+                    new PartyPickerStage.PosedCapsule(new UnityEngine.Vector3(0f, 9.4f, -0.3f), new UnityEngine.Vector3(0f, 7f, -0.6f), 0.5f),
+                };
+                PartyPickerStage.HangChains(chains, body);
+                var joints = new[] { a, b, c, d };
+                for (int i = 0; i + 1 < joints.Length; i++)
+                {
+                    var p = joints[i].position;
+                    var q = joints[i + 1].position;
+                    Assert.That(UnityEngine.Vector3.Distance(p, q), Is.EqualTo(1f).Within(1e-3f), "bone length kept");
+                    for (int s = 0; s <= 10; s++)
+                    {
+                        var x = UnityEngine.Vector3.Lerp(p, q, s / 10f);
+                        float dist = FFXU.Runtime.Effects.ClothFallback.DistanceToSegment(x, body[0].A, body[0].B);
+                        Assert.That(dist, Is.GreaterThan(0.5f - 0.02f), $"bone {i} enters the body at {x}");
+                    }
+                }
+                // still hanging: every bone goes down, the body slopes away under it, so the chain ends below its root
+                Assert.That(b.position.y, Is.LessThan(a.position.y));
+                Assert.That(c.position.y, Is.LessThan(b.position.y));
+                Assert.That(d.position.y, Is.LessThan(c.position.y));
+                Assert.That((b.position - a.position).normalized.y, Is.LessThan(-0.5f), "turned only as far as the body asks");
+                // and with no body the same chain hangs straight through
+                PartyPickerStage.HangChains(chains);
+                Assert.That((d.position - a.position).normalized.y, Is.LessThan(-0.999f));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+            }
+        }
     }
 }
