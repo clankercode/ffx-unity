@@ -1657,6 +1657,10 @@ impl Platform for UnityPlatform {
             Device::Keyboard => {
                 let keys = lock(&b.keys);
                 let mut s = keys.to_vec();
+                // lane B283: a key FFXU holds for the game (auto Tech Copy's Confirm), as a player's press arrives
+                if let Some(k) = crate::blitz_techcopy::held_key() {
+                    s[usize::from(k)] |= 0x80;
+                }
                 s.resize(size, 0);
                 Ok(s)
             }

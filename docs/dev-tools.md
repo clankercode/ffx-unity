@@ -836,6 +836,29 @@ texture whose surface was re-made, reads each new 2D colour render texture back 
 with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
 saved). All in `DIR/census.csv`; costly, for diagnosis only.
 
+### Summon bench and effect diagnostics (lane B271)
+
+`--bench=summon` drives Yuna's Summon row; it starts from `--devsave=N` or, like `--bench=field`, from
+`--loadpack=SAVE` (that save's own party and aeons). `--bench-aeon=NAME` picks the aeon by name; `--bench-aeon=N` by
+row, 0 = the first (N presses down from the list's first row, so it reaches rows past the visible ones). Each press is
+logged as `summon press` with the list's rows, so check that line: a lost cursor press summons another aeon.
+`--bench-summon-after=MODEL` lets Yuna summon only once that model is drawn (Seymour's Anima, `m125`); until then every
+fighter attacks. `--bench-fast-speed=S` plays the fight before the summon at speed S and gives the run's own speed back
+once the Summon row is offered. `--bench-summon-wait=SECONDS` (default 200) is how long the summon scene may take to
+become ready. With `--bench-auto-battle` the summon run fights only once its window has opened.
+
+`--bench-clip=DIR` saves the window's frames (60 fps) with `frames.csv` (`frame,update,real_time_s`); the clip starts
+when the aeon is chosen, or with `--bench-clip-model=MODEL` once that model is drawn, and `--bench-clip-frames=N` sets
+its length. While it records, the log has a `clip frame … speed asked …, running …` line whenever either speed
+changes. `--bench-fx-census=FROM-TO` writes `fx-census.txt` for those clip frames: every shown effect draw (key,
+texture, look, colour ranges, held vertices), the screen distortion grid, the screen clips in force and the drawing
+camera; `--bench-fx-census-verts` lists every vertex and each draw's index list.
+
+Two switches change effect draws for one run, to find which draw makes a fault. `--fx-skip=TEXT` leaves out of the
+effect build every draw whose texture name contains TEXT (e.g. `--fx-skip=14112_19`); always-1x draws (`AtOne`) and the
+falling-water shapes still draw. `--fx-hold-last-only` turns off the B271 cross-fade exception of `GrowthHold` (every
+growth held for one update, as before), the "before" of a flicker or cost check.
+
 ## Master and Background volume
 
 Settings > Audio's Master, and Background (the share kept while the window doesn't have the focus), act in two places
@@ -1278,7 +1301,7 @@ the pane's columns with the game's text and with + and − marks worked out from
 their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
 panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
 has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
-`--gear-ui-scale=P` (30 to 400, the Settings percentage) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-ui-scale=P` (a percent, a factor or `min`/`max`, the Settings value) sets the Interface scale for the run, to check the placement at a large one.
 `--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
 work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
 a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
@@ -1464,6 +1487,11 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
   that change. Judge it on test-box `--exclusive`.
+  Lane B280: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one stop per frame
+  from the floor to the top and back with the press held (`drag_each_frame`), rests 90 frames on four stops so each
+  applies (`drag_rest`, one relayout per rest), then holds it within one stop (`drag_hold`). It leaves the saved
+  setting alone. Each logs
+  `ffx pc-menu drag_...: work_ms render_ms gpu_ms` (mean/p95/p99/max), heap growth and collections; reported, not gated.
   Lane B140: these times are the main thread's work, not the box's. A hidden run sits in a control group with a CPU
   quota of 4 cores (`tmc launch` on local-box, `systemd-run` for test-box's headless runs) while the player asks for 5-7,
   so the kernel keeps every thread of it off the processors until a 100 ms period ends: 60-86 of the 120-130 periods
@@ -1597,6 +1625,25 @@ boxes, choices, tutorials, shops and HUD keep their size. `--selftest-subtitle-s
 `--subtitle-battle=F,G,N`, `--subtitle-skip-movie`, `--subtitle-with-band`, `--subtitle-reveal-skip`) and measures
 steady-state frame work and GC allocation.
 
+Lane B283 (the owner: auto Tech Copy). Settings › Game › Blitzball › "Auto Tech Copy: Off / On" (off by default,
+`UserSettings.BlitzAutoTechCopy`; `--blitz-auto-techcopy=on|off`, or the bare flag for On, overrides it for one run
+and greys the row). The game's own rule (`bltz0000`; the module doc of `native/ffx-unity-core/src/blitz_techcopy.rs`
+has it with addresses): when an opponent uses a technique a candidate on our side can still learn, w24 e7 opens the
+window (v144 = 1, phase v219 = 1, the "Techcopy!" banner). w36 e6 moves it to phase 2 after 16 frames and closes it
+16 frames later. w33 e1 reads Confirm every tick (`PadIsHeld(5)`). A press in phase 2 rolls the copy against the
+levels (w24 e8); a press in phase 1 is a silent miss. With the setting on, the core holds the C key (Confirm) in the
+keyboard state the game polls, from the first phase-2 update until the window closes (at most 24 updates). It never
+writes the game's memory. It counts chances, presses, copies (a candidate's learned bit set) and misses into the match
+record (bytes 788..800), and the UI shows "Tech Copy: <technique>" or "Tech Copy missed" after FFXU's presses (the
+game's own message names the learner, not the technique). Off costs one atomic load per update and the game sees no
+key. `--blitz-techcopy-watch` (developer builds) logs the windows with the setting off too. The log lines are
+`ffxu blitz techcopy: uN chance (tech T)`, `press (second half)`, `press taken (ffxu|player)`,
+`press taken in the first half (too early)`, `copied: tech T by slot S (player P)` and `missed: tech T`.
+A window only opens for the swimmers who mark the technique's user: bltz0000 w2 e18 (asm line 24117 on) lists
+slot s in `v140` only when `v14[s]`, his mark, is the user. A match warped in with no marks never has one.
+`--blitz-mark-all` (with `--selftest-blitz`) marks opponent row p for each of our players p at the first half-time
+through the game's Set Mark menu, and the second half can then show Tech Copy windows.
+
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
   Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
@@ -1627,7 +1674,7 @@ steady-state frame work and GC allocation.
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
-  Lane B200: `--blitz-ui-scale=P` (30..400) sets the Interface scale for the run's pictures (not saved).
+  Lane B200: `--blitz-ui-scale=P` (a percent, a factor or `min`/`max`) sets the Interface scale for the run's pictures (not saved).
   Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
