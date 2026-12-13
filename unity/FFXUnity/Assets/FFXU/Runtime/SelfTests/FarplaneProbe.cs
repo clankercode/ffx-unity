@@ -236,11 +236,22 @@ namespace FFXU.Runtime
             }
             if (_warpMap >= 0 && !Late())
             {
-                double ctrl = Time.realtimeSinceStartupAsDouble + 4;
-                while (!Late() && Time.realtimeSinceStartupAsDouble < ctrl && host.View.Current is { } cs && !cs.World.PlayerControl)
+                double ctrl = Time.realtimeSinceStartupAsDouble + 12;
+                string? refusal = null;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < ctrl)
+                {
+                    if (host.View.Current is { } cs && cs.World.PlayerControl)
+                    {
+                        refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
+                        if (string.IsNullOrEmpty(refusal)) break;
+                        bool transient = refusal == FFXU.Interop.FfxGame.MapJumpChecking
+                            || refusal.IndexOf("paused", StringComparison.OrdinalIgnoreCase) >= 0
+                            || refusal.IndexOf("fade", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (!transient) break;
+                    }
                     yield return null;
-                string? refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
-                while (refusal == FFXU.Interop.FfxGame.MapJumpChecking && !Late()) { yield return null; refusal = host.Game.MapJumpRefusal(_warpMap, _warpEnt); }
+                }
+                if (refusal == null) refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
                 if (!string.IsNullOrEmpty(refusal)) { Log($"FAIL: warp {_warpMap}:{_warpEnt} refused: {refusal}"); SelfTestExit.Quit(1); yield break; }
                 string? err = null;
                 yield return FireCensusSelfTest.WarpToMap(host, _warpMap, _warpEnt, Late, e => err = e);
