@@ -75,8 +75,8 @@ namespace FFXU.Runtime.SelfTests
                     && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bn))
                 { _battleField = bf; _battleGroup = bg; _battleFormation = bn; }
             }
-            int pct = GameSettings.Int("party-bars-ui-scale", 0);
-            if (pct >= 80 && pct <= 130) _uiScale = pct / 100f;
+            if (InterfaceScale.Parse(GameSettings.Arg("party-bars-ui-scale")) is { } parsedScale)
+                _uiScale = parsedScale;
         }
 
         private static string? ResolvePath(string? raw)
