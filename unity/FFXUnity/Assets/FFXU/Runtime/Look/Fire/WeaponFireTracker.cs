@@ -38,6 +38,16 @@
 //     game time): every re-measure was a jolt, and above x1 a faster swing trailed further. The trail now follows the
 //     blade's own middle on blended game time (GameMoment), so it is the same at x1, x1.5, x2 and x4 and at any frame
 //     rate, and a cut or a game-time jump starts it over. --weapon-flame-legacy keeps B253's way (the before clip).
+//
+// Lane B300 (owner report 2026-12-13_2358 mtgz01_a, "Rikku's flame weapon in Remastered: the fire is too big, swallows
+// her and misses the hand"). Compact gear (claws, dolls, balls, an enemy's burning club) was sized from the classic
+// sprites' spread with large floors (radius >= 0.9, height >= 2.2, up to 2.2/5.2) and its plume stood on the mesh's
+// centre, rising from there: Rikku's claw hangs below her hand, so a 5.2-tall plume from its centre covered her hip and
+// chest while the claw itself showed under it. Now every compact flame takes its size from the gear's own shown mesh
+// (GearFlameSize: a share of its middle extent, small floors) and its middle sits where the game's own fire burns on the
+// gear (the captured sprites' centre in the gear's part space, kept only when inside the gear's shown box, else the
+// mesh centre), placed on the gear as drawn this frame with the base GearMiddle of the height below it, so the gear
+// burns, not the body above it (and a ball burns on its surface, not hidden inside it). Blades are unchanged.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -84,6 +94,13 @@ namespace FFXU.Runtime.Looks.Fire
         private const ushort UnknownSlot = 0xFFFF;
         /// <summary>A weapon whose largest mesh is this many times longer than wide burns along its line.</summary>
         internal const float BladeElongation = 2.5f;
+        /// <summary>Lane B300: a compact flame's height and radius as shares of its gear's middle shown extent.</summary>
+        internal const float GearHeightShare = 0.55f, GearRadiusShare = 0.15f;
+        /// <summary>Lane B300: a compact flame's bounds (world units): never a bonfire, never a speck.</summary>
+        internal const float GearMinHeight = 0.6f, GearMaxHeight = 3.6f, GearMinRadius = 0.25f, GearMaxRadius = 1.0f;
+        /// <summary>Lane B300: where a compact flame's middle is, as a share of its height above its base (the plume's
+        /// bright body spans about 0..0.9 of it); that middle sits where the game's fire burns on the gear.</summary>
+        internal const float GearMiddle = 0.45f;
         /// <summary>Plumes along a blade: at most this many, about one per <see cref="BladePlumeSpacing"/> units.</summary>
         internal const int MaxBladePlumes = 4;
         internal const float BladePlumeSpacing = 1.6f;
@@ -145,6 +162,9 @@ namespace FFXU.Runtime.Looks.Fire
             public Transform? LinePart;
             public Vector3 LineGrip, LineTip, LineCentre;
             public float RunFrom, RunTo;
+            // lane B300: where the game's own fire burns on compact gear, part space, from the mesh centre (Wakka's
+            // ball burns on its surface: a plume on the centre was hidden inside it)
+            public Vector3 FireOffset;
         }
 
         private readonly WeaponSlot[] _slots = new WeaponSlot[MaxTrackedWeapons];
@@ -238,6 +258,7 @@ namespace FFXU.Runtime.Looks.Fire
                 Vector3 lineAxis = lineTip - lineGrip;
                 float lineLen2 = hasLine ? lineAxis.sqrMagnitude : 1f;
                 float tSum = 0f, tSq = 0f;
+                Vector3 pSum = Vector3.zero; // lane B300: the kept points in the part's space
 
                 // 3. the fire's drawn points near the weapon, in the weapon's own space
                 float weaponDiag = hasBounds ? wb.size.magnitude : 0f;
@@ -272,7 +293,9 @@ namespace FFXU.Runtime.Looks.Fire
                         kept++;
                         if (hasLine)
                         {
-                            float t = Vector3.Dot(p2l.MultiplyPoint3x4(p) - lineGrip, lineAxis) / lineLen2;
+                            Vector3 pl = p2l.MultiplyPoint3x4(p);
+                            pSum += pl;
+                            float t = Vector3.Dot(pl - lineGrip, lineAxis) / lineLen2;
                             tSum += t; tSq += t * t;
                         }
                         Vector3 l = w2l.MultiplyPoint3x4(p);
@@ -392,11 +415,30 @@ namespace FFXU.Runtime.Looks.Fire
                     // sit metres off it; keep the base in the weapon's own shown box (+BladeRunSlack)
                     if (hasBounds) worldCentre = ClampToBox(worldCentre, wb0, BladeRunSlack);
                     localBase = w2l.MultiplyPoint3x4(worldCentre);
-                    float spanX = wMax.x - wMin.x, spanY = wMax.y - wMin.y, spanZ = wMax.z - wMin.z;
-                    float horiz = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
-                    radius = Mathf.Clamp(horiz * 0.48f, 0.90f, 2.20f);
-                    height = Mathf.Clamp(Mathf.Max(spanY * 0.85f, horiz * 1.05f), 2.20f, 5.20f);
+                    if (!Legacy && hasBounds)
+                    {
+                        // lane B300: the gear's own size, not how far the classic sprites spread about it
+                        GearFlameSize(wb0.size, out radius, out height);
+                    }
+                    else
+                    {
+                        float spanX = wMax.x - wMin.x, spanY = wMax.y - wMin.y, spanZ = wMax.z - wMin.z;
+                        float horiz = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
+                        radius = Mathf.Clamp(horiz * 0.48f, 0.90f, 2.20f);
+                        height = Mathf.Clamp(Mathf.Max(spanY * 0.85f, horiz * 1.05f), 2.20f, 5.20f);
+                    }
                     halfLen = 0f;
+                }
+                // lane B300: compact gear burns where the game's fire burns on it (the ball's surface, the claw's
+                // blades); a fire centre outside the gear's shown box is a trail mid-swing and says nothing of where on
+                // the gear it burns, so that capture leaves the settled place alone
+                Vector3 fireOffset = Vector3.zero;
+                bool fireOnGear = false;
+                if (kind == Kind.Compact && hasLine && hasBounds)
+                {
+                    Vector3 firePart = pSum / kept;
+                    fireOnGear = wb0.Contains(linePart!.localToWorldMatrix.MultiplyPoint3x4(firePart));
+                    if (fireOnGear) fireOffset = firePart - lineCentre;
                 }
 
                 int slotIdx = FindOrAllocateSlot(chr);
@@ -420,12 +462,13 @@ namespace FFXU.Runtime.Looks.Fire
                 bool lineChanged = !ReferenceEquals(s.LinePart, hasLine ? linePart : null);
                 s.LinePart = hasLine ? linePart : null;
                 s.LineGrip = lineGrip; s.LineTip = lineTip; s.LineCentre = lineCentre;
-                if (s.Samples == 1 || lineChanged) { s.RunFrom = runFrom; s.RunTo = runTo; }
+                if (s.Samples == 1 || lineChanged) { s.RunFrom = runFrom; s.RunTo = runTo; s.FireOffset = fireOffset; }
                 else
                 {
                     float wr = 1f / Mathf.Min(s.Samples, SettleCap);
                     s.RunFrom = Mathf.Lerp(s.RunFrom, runFrom, wr);
                     s.RunTo = Mathf.Lerp(s.RunTo, runTo, wr);
+                    if (fireOnGear) s.FireOffset = Vector3.Lerp(s.FireOffset, fireOffset, wr);
                 }
                 if (s.Samples == 1)
                 {
@@ -521,7 +564,13 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     s.LineGrip = nowGrip; s.LineTip = nowTip; s.LineCentre = nowCentre;
                 }
-                if (onLine && s.Kind != Kind.Blade) basePos = part!.TransformPoint(s.LineCentre);
+                if (onLine && s.Kind != Kind.Blade)
+                {
+                    // lane B300: the plume's middle where the game's fire burns on the gear (its surface for a ball), not
+                    // its base on the centre (it rose over the body above, or hid inside the ball)
+                    basePos = part!.TransformPoint(s.LineCentre + s.FireOffset);
+                    if (!Legacy) basePos.y -= GearMiddle * s.Height;
+                }
 
                 if (s.Kind == Kind.Blade && FireLook.BladeStyle == BladeFireStyle.Sheet && onLine)
                 {
@@ -725,6 +774,18 @@ namespace FFXU.Runtime.Looks.Fire
         {
             float m = Mathf.Max(c.x, Mathf.Max(c.y, c.z));
             return m > 1e-3f ? c / m : Vector3.zero;
+        }
+
+        /// <summary>
+        /// Lane B300: a compact flame's radius and height from its gear's shown size (world box): shares of the box's
+        /// middle side (steady as the gear turns, unlike its longest or shortest), within the gear bounds.
+        /// </summary>
+        internal static void GearFlameSize(Vector3 shownSize, out float radius, out float height)
+        {
+            float a = Mathf.Abs(shownSize.x), b = Mathf.Abs(shownSize.y), c = Mathf.Abs(shownSize.z);
+            float mid = a + b + c - Mathf.Max(a, Mathf.Max(b, c)) - Mathf.Min(a, Mathf.Min(b, c));
+            radius = Mathf.Clamp(mid * GearRadiusShare, GearMinRadius, GearMaxRadius);
+            height = Mathf.Clamp(mid * GearHeightShare, GearMinHeight, GearMaxHeight);
         }
 
         /// <summary>Lane B253: a sheet's flame height: the blade's measured height, never taller than the run is long.</summary>

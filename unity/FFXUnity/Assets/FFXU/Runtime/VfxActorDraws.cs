@@ -88,6 +88,10 @@ namespace FFXU.Runtime
 
         public bool IsDrawn(ushort slot) => _cur.Count > 0 && _cur.TryGetValue(slot, out var e) && e.VfxDrawn;
 
+        /// <summary>Lane B300 (pose trace): <c>vfx=D/-</c> drawn in the VFX pass, then the mesh alpha when set.</summary>
+        internal string Trace(ushort slot) => _cur.TryGetValue(slot, out var e)
+            ? $"vfx={(e.VfxDrawn ? "D" : "-")}{(e.HasMeshAlpha ? $"/{e.Alpha:F2}" : "")}" : "vfx=none";
+
         public bool WasDrawn(ushort slot) => _prev.Count > 0 && _prev.TryGetValue(slot, out var e) && e.VfxDrawn;
 
         /// <summary>
