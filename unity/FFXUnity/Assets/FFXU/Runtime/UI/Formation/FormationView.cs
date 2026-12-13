@@ -425,6 +425,7 @@ namespace FFXU.Runtime.UI.Formation
 
             Ui.Text(slot.Slv, row.SphereLevels.ToString());
             bool isAeon = row.CharacterId >= FfxGame.PartyApCount;
+            if (slot.SlvFill.parent != null) Ui.Show(slot.SlvFill.parent, !isAeon);
             PartyBars.ApplyFill(slot.SlvFill, PartyBars.SlvProgress(row.SphereLevels, row.ApTowardNext, row.NextSlvTotalAp, isAeon));
             slot.SlvCell.EnableInClassList(PartyBars.SlvMaxClass, !isAeon && row.SphereLevels >= PartyBars.MaxSphereLevels);
         }

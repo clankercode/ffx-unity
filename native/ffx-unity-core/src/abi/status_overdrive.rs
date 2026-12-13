@@ -95,7 +95,8 @@ mod tests {
     fn party_ap_abi_rejects_null_game_null_out_and_short_cap() {
         let mut buf = [crate::status_overdrive::PartyApEntry::default();
             crate::status_overdrive::PARTY_AP_COUNT];
-        // SAFETY: passing null handle / null out / short cap are explicitly guarded by the C ABI.
+        let fake_game = std::ptr::dangling_mut::<Game>();
+        // SAFETY: null game is guarded by with_game; null out and short cap return 0 before touching `g`.
         unsafe {
             assert_eq!(
                 ffxu_party_ap_progress(std::ptr::null_mut(), buf.as_mut_ptr(), buf.len() as u32),
@@ -103,7 +104,7 @@ mod tests {
             );
             assert_eq!(
                 ffxu_party_ap_progress(
-                    std::ptr::null_mut(),
+                    fake_game,
                     std::ptr::null_mut(),
                     crate::status_overdrive::PARTY_AP_COUNT as u32,
                 ),
@@ -111,12 +112,13 @@ mod tests {
             );
             assert_eq!(
                 ffxu_party_ap_progress(
-                    std::ptr::null_mut(),
+                    fake_game,
                     buf.as_mut_ptr(),
                     (crate::status_overdrive::PARTY_AP_COUNT - 1) as u32,
                 ),
                 0
             );
+            assert_eq!(ffxu_party_ap_progress(fake_game, buf.as_mut_ptr(), 0), 0);
         }
     }
 }

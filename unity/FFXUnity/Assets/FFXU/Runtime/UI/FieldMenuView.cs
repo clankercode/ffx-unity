@@ -406,6 +406,7 @@ namespace FFXU.Runtime.UI
                     if (_slvProgress != slvKey)
                     {
                         _slvProgress = slvKey;
+                        if (_slvFill.parent != null) Ui.Show(_slvFill.parent, !isAeon);
                         PartyBars.ApplyFill(_slvFill, PartyBars.SlvProgress(slv, apToward, nextAp, isAeon));
                         _slvCell.EnableInClassList(PartyBars.SlvMaxClass, !isAeon && slv >= PartyBars.MaxSphereLevels);
                     }

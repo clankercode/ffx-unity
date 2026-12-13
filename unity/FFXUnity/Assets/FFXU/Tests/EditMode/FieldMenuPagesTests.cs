@@ -81,7 +81,7 @@ namespace FFXU.Tests
         {
             var s = Snap();
             s.Save.Frontline = new byte[] { 0, 1, 2 };
-            s.Save.Backline = new byte[] { 3, 4 };
+            s.Save.Backline = new byte[] { 3, 4, 5, 8 };
             // 0: full HP/MP, 50% S.Lv
             s.Save.Members[0].Hp = 200; s.Save.Members[0].MaxHp = 200;
             s.Save.Members[0].Mp = 50; s.Save.Members[0].MaxMp = 50;
@@ -102,6 +102,16 @@ namespace FFXU.Tests
             s.Save.Members[4].Hp = 100; s.Save.Members[4].MaxHp = 200;
             s.Save.Members[4].Mp = 10; s.Save.Members[4].MaxMp = 20;
             s.Save.Members[4].SphereLevels = 0;
+            // 5 (reserve): S.Lv 0, AP 0 -> reads empty (track visible, fill hidden)
+            s.Save.Members[5].Hp = 380; s.Save.Members[5].MaxHp = 380;
+            s.Save.Members[5].Mp = 92; s.Save.Members[5].MaxMp = 92;
+            s.Save.Members[5].SphereLevels = 0;
+            // 8 (aeon): no S.Lv bar at all (track hidden even if SphereLevels == 99)
+            s.Save.Members.Add(new PartyMember
+            {
+                Index = 8, Hp = 1200, MaxHp = 1200, Mp = 100, MaxMp = 100, SphereLevels = 99,
+                Commands = new byte[12],
+            });
 
             var ap = new PartyApEntry[FfxGame.PartyApCount];
             ap[0] = new PartyApEntry { ApTowardNext = 500, NextSlvTotalAp = 1000, SlvAvailable = 2 };
@@ -109,6 +119,7 @@ namespace FFXU.Tests
             ap[2] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 22000, SlvAvailable = 99 };
             ap[3] = new PartyApEntry { ApTowardNext = 750, NextSlvTotalAp = 1000, SlvAvailable = 4 };
             ap[4] = new PartyApEntry { ApTowardNext = 1200, NextSlvTotalAp = 1000, SlvAvailable = 0 }; // over-cap clamp
+            ap[5] = new PartyApEntry { ApTowardNext = 0, NextSlvTotalAp = 5, SlvAvailable = 0 };
 
             var root = new VisualElement();
             var type = typeof(FieldMenuView).GetNestedType("PartyTable", System.Reflection.BindingFlags.NonPublic)!;
@@ -155,6 +166,19 @@ namespace FFXU.Tests
             var r4 = root.Q("field-party-row-4");
             Assert.That(r4.Q(className: "field-party-hp").ClassListContains(BattleHudView.HpLowClass), Is.False);
             Assert.That(r4.Q("field-party-row-4-slv-fill").style.width.value.value, Is.EqualTo(100f).Within(0.01f));
+
+            // Row 5 (reserve S.Lv 0, AP 0 -> empty bar: track shown, fill hidden)
+            var r5 = root.Q("field-party-row-5");
+            var r5SlvFill = r5.Q("field-party-row-5-slv-fill");
+            Assert.That(r5SlvFill.parent.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(r5SlvFill.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // Row 6 (aeon chr=8 -> no S.Lv bar at all: track hidden, fill hidden, no SlvMaxClass)
+            var r6 = root.Q("field-party-row-6");
+            var r6SlvFill = r6.Q("field-party-row-6-slv-fill");
+            Assert.That(r6SlvFill.parent.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r6SlvFill.style.display.value, Is.EqualTo(DisplayStyle.None));
+            Assert.That(r6.Q(className: "field-party-level").ClassListContains(PartyBars.SlvMaxClass), Is.False);
 
             // Live update while open: heal row 2 HP & MP, add AP to row 1.
             s.Save.Members[2].Hp = 200;
