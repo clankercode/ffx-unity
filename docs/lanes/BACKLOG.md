@@ -853,6 +853,9 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     (252 now).
   - **Subtitle size** (owner request 2026-12-13 22:xx: "scaling for just subtitles (on top of UI scaling)") → **lane
     B282 `subtitle-scale`** (agy Neon; brief `docs/lanes/briefs/B282-subtitle-scale.md`).
+  - **Blitzball auto Tech Copy** (owner request 2026-12-13 22:3x: press Tech Copy for the player so fast play
+    doesn't miss chances; the copy can still fail; a small Blitzball section beside AP share) → **lane B283
+    `blitz-techcopy`** (Opus high; brief `docs/lanes/briefs/B283-blitz-techcopy.md`).
   - **Audio pauses during loads** (owner message 19:4x): the base game never stops sound for a load. → B279
     `load-audio` (agy Neon). **Landed 798bd7982** (8fb096038; agy Neon review: land, no fixes). The room-load and
     foliage-reveal holds paused the whole mix after 0.25 s; they now hold only the game's updates. Only the Esc menu
