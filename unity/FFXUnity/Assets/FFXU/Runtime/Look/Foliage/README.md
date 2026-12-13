@@ -185,8 +185,10 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
   - **Desert room (`FloraBiomeRules.IsDesertRoom`):** no ground-grass materials and ≥ 75% of the level opaque floor
     area is sand. A desert is never a natural room, so its palms don't bring moss, tufts or meadows.
   - **Sea flora gate (`FloraBiomeRules.AllowsSeaFlora`):** the seabed scatter (`FloraUnderwater`) grows only under
-    open water: `IndoorFactor < .85` and (a sky or wind > .05). Via Purifico (`bvyt09/10`), temple pools, Luca's
-    stadium pools, Gagazet caves and the Zanarkand dome get none.
+    open water: the room's live `IndoorFactor < .85` and (a sky or wind > .05). Roofed, still water gets none: Via
+    Purifico (`bvyt10`, indoor 1.00, no wind) and Luca's covered pools (`lchb04/05`). Gagazet's cave pool (`mtgz06`)
+    keeps its seabed plants: live, its indoor factor is 0.00 and its wind 0.66 (a natural pool open to the mountain).
+    Offline census indoor factors (B126's) disagree for some rooms (mtgz06 1.0 there); the player's log is the truth.
   - **View fade (`Foliage.hlsl` `FloraViewFade`):** an item that would cover > 40% of the drawing camera's view height
     fades, gone at 70%, in every flora instance shader (grass, bushes, cover, detail, joint plants, sea plants). It
     follows the camera's lens, so the game's narrow cutscene cameras are never blocked.
