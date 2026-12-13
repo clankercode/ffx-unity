@@ -14,6 +14,7 @@ using FFXU.Runtime.UI.FieldMenu;
 using Unity.Profiling;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using Debug = UnityEngine.Debug;
 
 namespace FFXU.Modding
@@ -146,9 +147,29 @@ namespace FFXU.Modding
             if (page.RowCount != Mods + 1 || !page.FilterShown || page.Current != ModActionsView.Level.Mods)
             { Finish(false, $"Mods page: {page.RowCount} rows, filter {page.FilterShown}, level {page.Current}"); yield break; }
             yield return Shot("01-esc-mods");
-            for (int i = 0; i < 25; i++) yield return _input.Tap(Key.DownArrow);
-            if (page.Cursor != 25) { Finish(false, $"25 downs left the cursor on {page.Cursor}"); yield break; }
+            if (page.FilterFocused || page.FilterFocusable) { Finish(false, "the filter box holds the keys before it was asked"); yield break; }
+            // 15 keyboard downs, then 10 on the pad's D-pad
+            for (int i = 0; i < 15; i++) yield return _input.Tap(Key.DownArrow);
+            for (int i = 0; i < 10; i++) yield return _input.TapPad(GamepadButton.DpadDown);
+            if (page.Cursor != 25) { Finish(false, $"15 key + 10 pad downs left the cursor on {page.Cursor}"); yield break; }
             yield return Shot("02-scrolled");
+            // the filter box takes the keys only when asked: Tab and the pad's North hand it the keys, Esc and the
+            // pad's East leave it (and only it: the page stays open, the cursor where it was)
+            yield return _input.TapAndWait(Key.Tab, () => page.FilterFocused, 2.0);
+            if (!page.FilterFocused) { Finish(false, "Tab did not put the keys in the filter box"); yield break; }
+            yield return _input.TapAndWait(Key.Escape, () => !page.FilterFocused, 2.0);
+            yield return WaitFrames(3);
+            if (page.FilterFocused || ui.Pause.Screen != "Mods" || !ui.Pause.Blocking || page.Current != ModActionsView.Level.Mods)
+            { Finish(false, $"Esc in the filter box: focused {page.FilterFocused}, screen {ui.Pause.Screen}, level {page.Current}"); yield break; }
+            yield return _input.TapPad(GamepadButton.North);
+            yield return Wait(() => page.FilterFocused, 2.0);
+            if (!page.FilterFocused) { Finish(false, "the pad's North did not put the keys in the filter box"); yield break; }
+            yield return _input.TapPad(GamepadButton.East);
+            yield return Wait(() => !page.FilterFocused, 2.0);
+            yield return WaitFrames(3);
+            if (page.FilterFocused || ui.Pause.Screen != "Mods" || !ui.Pause.Blocking)
+            { Finish(false, $"the pad's East in the filter box: focused {page.FilterFocused}, screen {ui.Pause.Screen}"); yield break; }
+            Log($"filter box: Tab/North in, Esc/East out; page still open, cursor {page.Cursor}");
             // a rebuild of the whole list (the filter's cost per keystroke)
             var watch = Stopwatch.StartNew();
             for (int i = 0; i < 10; i++) page.SetFilter(i % 2 == 0 ? "test action 7" : "");

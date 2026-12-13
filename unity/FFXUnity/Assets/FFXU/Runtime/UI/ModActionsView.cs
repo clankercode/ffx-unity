@@ -44,6 +44,8 @@ namespace FFXU.Runtime.UI
         internal bool FilterShown => _filterOn;
         internal string Description => _description.text;
         internal string NoteText => _note.text;
+        /// <summary>The filter box can take the keys (only between Tab or a click and leaving it).</summary>
+        internal bool FilterFocusable => _filter.focusable;
         internal bool FilterFocused => _filterOn && _filter.panel?.focusController?.focusedElement is VisualElement f && (f == _filter || _filter.Contains(f));
 
         internal ModActionsView(VisualElement parent, Ui ui)
@@ -57,6 +59,9 @@ namespace FFXU.Runtime.UI
             _filter.textEdition.placeholder = "Filter: type a mod, action or word";
             _filter.textEdition.hidePlaceholderOnFocus = false;
             _filter.RegisterValueChangedCallback(e => SetFilter(e.newValue));
+            // the box takes the keys only when asked (Tab or a click): focusable while merely shown, UI Toolkit's own
+            // navigation moved the focus into it and every arrow then sent the cursor back to the top (live, 2026-12-14)
+            FfxuKeys.FocusOnDemand(_filter);
             _root.Add(_filter);
             _scroll = new ScrollView();
             _scroll.AddToClassList("pc-settings-scroll");
@@ -71,7 +76,6 @@ namespace FFXU.Runtime.UI
             _note = Ui.Label(_root, "ui-copy", "");
             _note.AddToClassList("pc-mods-note");
             Ui.Show(_filter, false);
-            FfxuKeys.SetInputFocusable(_filter, false);
             OptionsPanel.Move(_root, false);
         }
 
@@ -191,7 +195,6 @@ namespace FFXU.Runtime.UI
             {
                 _filterOn = filterWanted;
                 Ui.Show(_filter, filterWanted);
-                FfxuKeys.SetInputFocusable(_filter, filterWanted);
                 if (!filterWanted) { _filterText = ""; _filter.SetValueWithoutNotify(""); }
             }
             if (_level == Level.Actions && _group != null)
@@ -266,14 +269,14 @@ namespace FFXU.Runtime.UI
         private void FocusFilter()
         {
             if (!_filterOn) return;
-            FfxuKeys.SetInputFocusable(_filter, true);
-            _filter.Focus();
+            FfxuKeys.FocusField(_filter);
         }
 
         private void BlurFilter()
         {
             var focused = _filter.panel?.focusController?.focusedElement as VisualElement;
             if (focused != null && (focused == _filter || _filter.Contains(focused))) focused.Blur();
+            FfxuKeys.SetInputFocusable(_filter, false);
         }
     }
 }
