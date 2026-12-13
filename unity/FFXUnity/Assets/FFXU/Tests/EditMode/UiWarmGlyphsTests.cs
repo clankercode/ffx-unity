@@ -154,10 +154,9 @@ namespace FFXU.Tests
                             $"{lang}: step {steps} added {added} glyphs, over slice size {PauseView.WarmGlyphSliceSize}");
                         steps++;
                     }
-                    int expectedSteps = (expected.Length + PauseView.WarmGlyphSliceSize - 1) / PauseView.WarmGlyphSliceSize;
+                    int expectedGlyphSteps = (expected.Length + PauseView.WarmGlyphSliceSize - 1) / PauseView.WarmGlyphSliceSize;
                     Assert.That(view.HasPendingGlyphWarm, Is.False, $"{lang}: all queued glyphs warmed");
-                    Assert.That(steps, Is.EqualTo(expectedSteps), $"{lang}: spread across expected number of updates");
-                    Assert.That(view.WarmGlyphsSteps, Is.EqualTo(expectedSteps), $"{lang}: step counter matches");
+                    Assert.That(view.WarmGlyphsSteps, Is.EqualTo(expectedGlyphSteps), $"{lang}: glyph slices spread across expected updates");
 
                     var present = new HashSet<uint>();
                     for (int i = 0; i < font.characterTable.Count; i++) present.Add(font.characterTable[i].unicode);
