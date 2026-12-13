@@ -441,9 +441,6 @@ namespace FFXU.Runtime
                 for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
                 if (!game.SetBattleParty(bytes)) Debug.Log("ffx bench: --party not written");
             }
-            // lane B300: burning weapons in the window, for the weapon flames' cost (with --weapon-fire=none for the base)
-            if (Looks.Fire.TorchBobSelfTest.ParseChrs(GameSettings.Arg("give-firestrike")) is { } fs && !game.SelfCheckGiveFirestrike(fs))
-                Debug.Log("ffx bench: Firestrike refused: " + game.LastError);
             return game.RequestBattle(field, group, formation);
         }
 
