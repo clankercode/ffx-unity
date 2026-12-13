@@ -2394,7 +2394,11 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
   - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
     fire too big and off the hand in Remastered (mtgz01_a 2358; B276 did Auron's).
   - **B301 `cloister-shiva`**: Macalania cloister skip not offered after the Seymour fight from a save before it
-    (mcyt05 0045; B268 landed in 159, so this is on the fixed code).
+    (mcyt05 0045; B268 landed in 159, so this is on the fixed code). Landed 1a4a3cd98 (agy, review agy: land with
+    follow-ups). Follow-ups: (a) quick win: `FfxuKeys.DisableFocusRecursive(colRightScroll)` at
+    `UI/FieldMenu/StatusPage.cs:170` (focus leak from 64f83d56c, breaks `--selftest-cloister-manual --devsave=7`);
+    (b) gate `CloisterSelfTest.Install()` and `CloisterManualSelfTest.Install()` on `BuildFlavor.IsDev`;
+    (c) harden the self-test settle loop (`CloisterSelfTest.cs:807-813`).
   - **Rin's shop blank** (hiku05 1934): worked after a restart on build 155 (hiku05 1939). Not reproduced; recheck.
 
 ## Waiting for the owner to recheck

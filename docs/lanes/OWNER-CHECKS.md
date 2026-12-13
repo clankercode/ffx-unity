@@ -1988,6 +1988,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      the gil). Mouse: first click focuses, second confirms, hover never moves the cursor. Esc, F7 and alt-tab while
      in the lists leave no stuck keys.
      Result:
+269. **Macalania cloister skip after Seymour** (B301 cloister-shiva, 1a4a3cd98). From a save before the Seymour fight
+     in Macalania Temple: win, name Shiva, walk out into the Cloister of Trials. The skip offer shows at the entrance
+     and again after the ice bridge breaks, and never on the way in before Seymour. "Skip it + Destruction Sphere"
+     gives the prize once and lands at the top of the Great Hall stairs with the Guado escape scene ready.
+     Result:
 
 ## Done
 
