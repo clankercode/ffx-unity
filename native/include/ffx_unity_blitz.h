@@ -80,7 +80,8 @@ typedef struct ffxu_game ffxu_game;
  *  524 i16[8][16] setup_stats (bltz0200 per slot: HP v60, SP v71, EN v65,
  *                 AT v63, PA v66, BL v68, SH v67, CA v69)
  *  780 u8[8] window_msg (the message each window shows; 0xff none)
- * lane B283 (auto Tech Copy, this run's counts; zero while it is off and unwatched):
+ * lane B283 (auto Tech Copy, this run's counts; while it is off and unwatched
+ * they stay 0, last_player 0xff):
  *  788 u16 chances (Tech Copy windows opened: v144 0 -> 1)
  *  790 u16 presses (windows FFXU pressed Confirm in, second half only)
  *  792 u16 copied (a candidate's learned bit for the technique came on: v97/v98)
