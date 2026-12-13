@@ -296,36 +296,110 @@ namespace FFXU.Runtime.UI
             _ => language ?? "",
         };
 
+        /// <summary>
+        /// Lane B269: max Lato glyphs rasterized per update during boot and language warm-up so no single update
+        /// exceeds ~0.5 ms (whole boot batch was ~5-6 ms in one call, per-language ~0.7-1.1 ms).
+        /// </summary>
+        internal const int WarmGlyphSliceSize = 6;
         internal double WarmGlyphsMs { get; private set; }
+        internal double WarmGlyphsMaxStepMs { get; private set; }
+        internal int WarmGlyphsSteps { get; private set; }
         internal double WarmLanguageGlyphsMs { get; private set; }
+        internal double WarmLanguageGlyphsMaxStepMs { get; private set; }
         internal string WarmedLanguage { get; private set; } = "";
+        internal bool HasPendingGlyphWarm => _warmFont != null && _warmGlyphCursor < _warmGlyphQueue.Length;
+        private FontAsset _warmFont;
+        private string _warmGlyphQueue = "";
+        private int _warmGlyphCursor;
+        private bool _warmLayersShown;
+
+        private void EnqueueWarmGlyphs(string chars)
+        {
+            if (string.IsNullOrEmpty(chars)) return;
+            if (_warmGlyphCursor >= _warmGlyphQueue.Length)
+            {
+                _warmGlyphQueue = chars;
+                _warmGlyphCursor = 0;
+                return;
+            }
+            System.Text.StringBuilder sb = null;
+            for (int i = 0; i < chars.Length; i++)
+            {
+                char c = chars[i];
+                if (_warmGlyphQueue.IndexOf(c, _warmGlyphCursor) >= 0) continue;
+                if (sb == null) sb = new System.Text.StringBuilder(_warmGlyphQueue, _warmGlyphQueue.Length + chars.Length);
+                sb.Append(c);
+            }
+            if (sb != null) _warmGlyphQueue = sb.ToString();
+        }
+
+        private bool WarmGlyphSlice(bool isBoot)
+        {
+            if (!HasPendingGlyphWarm) return false;
+            int remain = _warmGlyphQueue.Length - _warmGlyphCursor;
+            int count = remain < WarmGlyphSliceSize ? remain : WarmGlyphSliceSize;
+            string slice = _warmGlyphQueue.Substring(_warmGlyphCursor, count);
+            _warmGlyphCursor += count;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _warmFont.TryAddCharacters(slice, out _);
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (isBoot)
+            {
+                WarmGlyphsMs += ms;
+                if (ms > WarmGlyphsMaxStepMs) WarmGlyphsMaxStepMs = ms;
+                WarmGlyphsSteps++;
+            }
+            else
+            {
+                WarmLanguageGlyphsMs += ms;
+                if (ms > WarmLanguageGlyphsMaxStepMs) WarmLanguageGlyphsMaxStepMs = ms;
+            }
+            if (_warmGlyphCursor >= _warmGlyphQueue.Length)
+            {
+                _warmGlyphQueue = "";
+                _warmGlyphCursor = 0;
+            }
+            return true;
+        }
+
+        private void ShowWarmLayers()
+        {
+            if (_warmLayersShown) return;
+            _warmLayersShown = true;
+            Shown(_dim, true); Shown(_box, true); Shown(_pause, true);
+        }
 
         internal void WarmLanguageGlyphs(FontAsset font, string language)
         {
             string norm = NormalizeLanguage(language);
             if (font == null || string.IsNullOrEmpty(norm) || WarmedLanguage == norm) return;
             WarmedLanguage = norm;
+            _warmFont = font;
             string extra = LanguageGlyphs(norm);
-            if (extra.Length == 0) { WarmLanguageGlyphsMs = 0; return; }
-            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            font.TryAddCharacters(extra, out _);
-            WarmLanguageGlyphsMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (_warm) { WarmLanguageGlyphsMs = 0; WarmLanguageGlyphsMaxStepMs = 0; }
+            if (extra.Length == 0) return;
+            EnqueueWarmGlyphs(extra);
         }
 
         internal void WarmUp(FontAsset font, string language = "")
         {
             if (_warm || _warmStep >= 0) return;
             _warmStep = 0;
+            _warmFont = font;
+            _warmGlyphQueue = "";
+            _warmGlyphCursor = 0;
+            _warmLayersShown = false;
+            WarmGlyphsMs = 0;
+            WarmGlyphsMaxStepMs = 0;
+            WarmGlyphsSteps = 0;
+            WarmLanguageGlyphsMs = 0;
+            WarmLanguageGlyphsMaxStepMs = 0;
             if (font != null)
             {
                 string norm = NormalizeLanguage(language);
                 string extra = LanguageGlyphs(norm);
                 if (norm.Length > 0) WarmedLanguage = norm;
-                string batch = extra.Length > 0 ? WarmGlyphs + extra : WarmGlyphs;
-                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                font.TryAddCharacters(batch, out _);
-                WarmGlyphsMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                WarmLanguageGlyphsMs = 0;
+                _warmGlyphQueue = extra.Length > 0 ? WarmGlyphs + extra : WarmGlyphs;
             }
             _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
             // Nearly transparent, not 0: an opacity-0 tree is skipped by the renderer, so its meshes and shaders would
@@ -334,13 +408,28 @@ namespace FFXU.Runtime.UI
             _dim.pickingMode = PickingMode.Ignore;
             _box.pickingMode = PickingMode.Ignore; // invisible while warming: it must not take clicks
             _box.Add(_warmGlyphs);
-            Shown(_dim, true); Shown(_box, true); Shown(_pause, true);
+            // Defer moving the warm-up layers on-screen until Lato glyphs finish warming in slices so UI Toolkit does
+            // not rasterize ~45 ASCII menu glyphs in a single update on the first paint.
+            if (!HasPendingGlyphWarm) ShowWarmLayers();
         }
 
-        /// <summary>One warm-up step a frame: Home, the other menu pages, then each Settings category.</summary>
+        /// <summary>Advances one warm-up tick for EditMode tests; returns true while glyph or page warming ran.</summary>
+        internal bool WarmTickForTest()
+        {
+            if (!_warm) { WarmTick(); return true; }
+            return WarmGlyphSlice(isBoot: false);
+        }
+
+        /// <summary>One warm-up step a frame: sliced Lato glyphs, then Home, the other menu pages, and each Settings category.</summary>
         private void WarmTick()
         {
             if (_warm || _warmStep < 0) return;
+            if (WarmGlyphSlice(isBoot: true))
+            {
+                if (!HasPendingGlyphWarm) ShowWarmLayers();
+                return;
+            }
+            ShowWarmLayers();
             int pages = 1 + 4 + _options.PageCount;
             int step = _warmStep++;
             if (step == 0)
@@ -387,7 +476,9 @@ namespace FFXU.Runtime.UI
                 _dim.style.opacity = 1;
                 _box.pickingMode = PickingMode.Position;
                 _warm = true;
-                Debug.Log($"ffx pc-menu: warm after {_warmStep} frames");
+                Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ffx pc-menu: warm after {0} frames (glyphs: {1} steps, total {2:F2} ms, max {3:F2} ms)",
+                    _warmStep + WarmGlyphsSteps, WarmGlyphsSteps, WarmGlyphsMs, WarmGlyphsMaxStepMs));
             }
         }
 
@@ -758,6 +849,7 @@ namespace FFXU.Runtime.UI
             TickMinigame(game, now);
             if (_speedNoticeUntil > 0 && (now >= _speedNoticeUntil || _open)) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
+            if (HasPendingGlyphWarm) WarmGlyphSlice(isBoot: false);
             if (!_open)
             {
                 if (_audioHeld) ReleaseAudio(); // a close that never reached Resume's release
