@@ -1819,6 +1819,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - No hitch as Yuna's, Rikku's and Lulu's hair appears or on each F7; at most a one-frame swap from plain hair.
      - Garments still hang from their pins; no cloth flicker on the plain meshes.
      Result:
+238. **Party picker gear and aeon previews** (B252 menu-models, e1b214e41). Your reports `0142_kami04` and
+     `0147_kami00_a`. Developer save 109 (or any save with all seven), both looks: Esc → Status:
+     - Tidus holds his sword level from his hand; Auron's sword rests on his shoulder; Yuna's staff is upright.
+     - Rikku's claw is on her forearm, both arms whole; her blue ribbons fall behind her back and hip.
+     - Aeons page: each aeon fills its picture and idles. In a battle, no window label covers the camera bar.
+     Result:
 
 ## Done
 
