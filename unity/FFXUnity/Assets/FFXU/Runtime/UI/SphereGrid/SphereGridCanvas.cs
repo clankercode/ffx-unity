@@ -49,6 +49,10 @@ namespace FFXU.Runtime.UI.SphereGrid
 
         internal SphereGridIconAtlas Atlas => _atlas;
         internal SphereGridVanillaBackdrop VanillaBackdrop => _vanilla;
+        internal int LastVertexCount { get; private set; }
+        internal int LastIndexCount { get; private set; }
+        internal int LastFlushCount { get; private set; }
+        internal double LastDrawMs { get; private set; }
 
         internal bool PollVanillaReady(bool wantVanilla, int texSet)
         {
@@ -86,6 +90,10 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal void Draw(MeshGenerationContext context, SphereGridBoard board, in DrawParams p)
         {
             if (p.Area.width <= 1f || p.Area.height <= 1f) return;
+            long drawStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            LastVertexCount = 0;
+            LastIndexCount = 0;
+            LastFlushCount = 0;
 
             var atlasTex = _atlas.Texture;
             Rect uvWhite = _atlas.CellUv(SphereGridIconAtlas.CellWhite);
@@ -120,6 +128,8 @@ namespace FFXU.Runtime.UI.SphereGrid
             if (board.NodeCount <= 0)
             {
                 Flush(context, atlasTex);
+                LastDrawMs = (System.Diagnostics.Stopwatch.GetTimestamp() - drawStart) * 1000.0
+                    / System.Diagnostics.Stopwatch.Frequency;
                 return;
             }
 
@@ -159,6 +169,8 @@ namespace FFXU.Runtime.UI.SphereGrid
             DrawReticles(context, atlasTex, board, in p, nodeRadius, pulse, uvGlow, uvRingThin, uvRingBold);
 
             Flush(context, atlasTex);
+            LastDrawMs = (System.Diagnostics.Stopwatch.GetTimestamp() - drawStart) * 1000.0
+                / System.Diagnostics.Stopwatch.Frequency;
         }
 
         private void PreparePreviewMasks(SphereGridBoard board, int[]? routeLinks, SweepPlan? sweep)
@@ -844,6 +856,9 @@ namespace FFXU.Runtime.UI.SphereGrid
             if (_quadCount <= 0) return;
             int vCount = _quadCount * 4;
             int iCount = _quadCount * 6;
+            LastVertexCount += vCount;
+            LastIndexCount += iCount;
+            LastFlushCount++;
             MeshWriteData mesh = context.Allocate(vCount, iCount, tex);
             for (int i = 0; i < vCount; i++)
                 mesh.SetNextVertex(_verts[i]);

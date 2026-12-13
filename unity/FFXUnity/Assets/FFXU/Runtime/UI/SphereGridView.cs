@@ -546,6 +546,7 @@ namespace FFXU.Runtime.UI
         // ---- Public / Internal test seams (preserving B32 invariants + new seams) ----
         internal SphereGridPanel Panel => _panel;
         internal SphereGridBoard Board => _board;
+        internal SphereGridCanvas Canvas => _canvas;
         internal SphereGridDriver Driver => _driver;
         internal bool Open => _open;
         internal bool DriverActive => _driver.Active;
@@ -588,6 +589,49 @@ namespace FFXU.Runtime.UI
             _freePan = true;
             _center = _targetCenter = ClampCenter(center);
             _scale = _targetScale = Mathf.Clamp(scale, MinScale, MaxScale);
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        /// <summary>For self-tests: hovers the given node with a synthetic pointer position so the hover card appears.</summary>
+        internal void HoverNodeForTest(int node)
+        {
+            if (node < 0 || node >= _board.NodeCount || !_board.Nodes[node].Valid)
+            {
+                ClearHoverForTest();
+                return;
+            }
+            Rect area = _canvasEl.contentRect;
+            Vector2 origin = CanvasOrigin(area);
+            var n = _board.Nodes[node];
+            _pointerInside = true;
+            _dragging = false;
+            _inspectedNode = -1;
+            _hoveredNode = node;
+            _lastPointerPos = Map(new Vector2(n.X, n.Y), _center, _scale, origin);
+            _hoverKey = null;
+            if (_lastText != null)
+            {
+                int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                UpdateHoverTooltip(_lastText, chr);
+            }
+            _canvasEl.MarkDirtyRepaint();
+        }
+
+        /// <summary>For self-tests: clears any synthetic pointer hover.</summary>
+        internal void ClearHoverForTest()
+        {
+            _pointerInside = false;
+            _hoveredNode = -1;
+            _hoverKey = null;
+            if (_lastText != null)
+            {
+                int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                UpdateHoverTooltip(_lastText, chr);
+            }
+            else
+            {
+                Ui.Show(_hoverBox, false);
+            }
             _canvasEl.MarkDirtyRepaint();
         }
 
