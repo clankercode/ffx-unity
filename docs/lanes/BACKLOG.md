@@ -847,6 +847,7 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   the atlas (Items GC 3.11 → 0.30 MB, Abilities 2.95 → 0.14 MB). Self-tests `--selftest-char-rename` and
   `--selftest-glyph-warmup` now fail on what they check. Follow-up (a): the per-language boot glyphs cost
   0.67-1.0 ms (de/sp at the 1 ms limit; whole boot warm-up ~4.9 ms): spread them over `_warmStep`.
+  (a) + B262 (a), (b), (d) → **lane B269 `small-followups`** (agy Neon, 2026-12-13 17:0x).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
   **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
