@@ -2317,6 +2317,8 @@ and room). Grouped by cause; started lanes first.
   airship's destinations): lane B291 `capture-helper` (Opus, Mod API 13).
 - **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
   Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
+- **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
+  lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
 - **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): not started. First a
   survey of which screens they open and which FFXU doesn't draw yet; queued after B289, which surveys Flash screens.
 - **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
