@@ -863,6 +863,13 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `docs/lanes/briefs/B257-small-followups.md`).
   (a) with B254 (b) → **lane B264 `shadow-entrance`** (agy Neon, 2026-12-13 16:1x; brief
   `docs/lanes/briefs/B264-shadow-entrance.md`).
+  **LANDED 938479bb9** (lane ec99b8ec1; Opus high review: land with follow-ups, 1 fix 443af63a9: a byte-for-byte
+  test of the copied `atel_init_basic_work`/`atel_exec_return` against the ports they replace; native 642/0/4,
+  lockstep 1,335,911 checks / 0 mismatches, sweep 3/3). Follow-ups: (a) the copies can drift from upstream; the new
+  test guards the paths it covers; (b) a live luca0100 entrance-0 run, after `--map-jump` from devsave 7 is fixed
+  (refused "game is paused"; with `--no-load-hold` the room never moved); (c) the 11 worker diffs on
+  `ctrl[2].worker[72]` from the lane's rlf run are still open (not this lane's); (d) nit: census table rows over 120
+  chars. No owner check (shadow harness only).
   **B257 landed 11f34dc6e** (agy Neon lane, Opus medium review: land with follow-ups, 2 fixes f364bb53d). No
   `env::args()` left in native (pure `OsStr` parsers, tests); the camera bar's bound resets on HUD dispose and is
   republished on uncover; the picker reads model bases on a worker with a per-model cache (14 reads / 2.0 ms on the
