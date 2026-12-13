@@ -1046,8 +1046,11 @@ namespace FFXU.Runtime
             /// <summary>Lane B247 / B258: per mesh, the copy whose cloth hangs from its pins (the mesh itself when nothing changed).</summary>
             private readonly Dictionary<Mesh, Mesh> _garmentMeshes = new();
             private readonly Dictionary<Mesh, Task<Mesh?>> _garmentTasks = new();
-            /// <summary>Lane B258: (base mesh, swapped UV2) pairs proven to have no garment vertices to rebind.</summary>
-            private readonly HashSet<(Mesh Mesh, bool Swapped)> _garmentNoChange = new();
+            /// <summary>
+            /// Lane B258: (mesh, draped, swapped UV2) proven to have no garment vertices to rebind. Review B258: the drape
+            /// is in the key because it turns the strips the hang reads.
+            /// </summary>
+            private readonly HashSet<(Mesh Mesh, bool Draped, bool Swapped)> _garmentNoChange = new();
             private readonly List<Effects.ClothView.Binding> _garmentBindings = new();
 
             private bool _thighsChecked;
@@ -1055,7 +1058,7 @@ namespace FFXU.Runtime
 
             /// <summary>Tests: how many source meshes are cached in the garment table (including no-change hits).</summary>
             internal int GarmentCachedCount => _garmentMeshes.Count;
-            /// <summary>Tests: how many (mesh, swapped) pairs are cached as nothing-to-change.</summary>
+            /// <summary>Tests: how many (mesh, draped, swapped) keys are cached as nothing-to-change.</summary>
             internal int GarmentNoChangeCount => _garmentNoChange.Count;
 
             /// <summary>Main thread: caches the model's thigh bone elements from its rig map once per asset.</summary>
@@ -1095,14 +1098,14 @@ namespace FFXU.Runtime
                     if (!TryGetThighs(out int left, out int right))
                     {
                         _garmentMeshes[source] = source;
-                        _garmentNoChange.Add((source, false));
+                        _garmentNoChange.Add((source, false, false));
                         return Task.FromResult<Mesh?>(source);
                     }
                     var bindings = Effects.GarmentSkin.SurfaceBindingsOf(instance.Cloth, skin);
                     if (bindings.Length == 0)
                     {
                         _garmentMeshes[source] = source;
-                        _garmentNoChange.Add((source, false));
+                        _garmentNoChange.Add((source, false, false));
                         return Task.FromResult<Mesh?>(source);
                     }
                     long capAt = HairPrepCost.Mark();
@@ -1112,7 +1115,7 @@ namespace FFXU.Runtime
                     if (arrays == null)
                     {
                         _garmentMeshes[source] = source;
-                        _garmentNoChange.Add((source, false));
+                        _garmentNoChange.Add((source, false, false));
                         return Task.FromResult<Mesh?>(source);
                     }
                     inflight = RunGarmentWorkerAsync(source, arrays, bindings, depth, _assetCancel.Token);
@@ -1154,7 +1157,7 @@ namespace FFXU.Runtime
                     }
                     else
                     {
-                        _garmentNoChange.Add((source, false));
+                        _garmentNoChange.Add((source, false, false));
                     }
                     _garmentMeshes[source] = hung;
                     _garmentTasks.Remove(source);
