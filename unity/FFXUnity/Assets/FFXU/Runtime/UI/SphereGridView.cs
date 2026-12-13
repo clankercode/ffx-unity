@@ -200,6 +200,9 @@ namespace FFXU.Runtime.UI
         private bool _lastVanillaBg;
         private float _lastMaxHeightArea = -1f;
         private float _lastDockTop = -1f;
+        private int _topBarDensity = -1;
+        internal const float CompactTopBarWidth = 1140f;
+        internal const float TightTopBarWidth = 860f;
         private Vector2 _lastCanvasSize;
         private ulong _lastVisualHash;
         private bool _hasVisualHash;
@@ -288,9 +291,10 @@ namespace FFXU.Runtime.UI
 
             _topBar = new VisualElement { name = "sphere-topbar", pickingMode = PickingMode.Position };
             _topBar.AddToClassList("sg-topbar");
+            _topBar.RegisterCallback<GeometryChangedEvent>(e => SyncTopBarDensity(e.newRect.width));
             _hudColumn.Add(_topBar);
 
-            var header = new VisualElement { pickingMode = PickingMode.Ignore };
+            var header = new VisualElement { name = "sphere-topbar-header", pickingMode = PickingMode.Ignore };
             header.AddToClassList("sg-topbar-header");
             _topBar.Add(header);
 
@@ -322,7 +326,7 @@ namespace FFXU.Runtime.UI
             _heroMode.AddToClassList("sg-mode-pill");
             heroRow.Add(_heroMode);
 
-            var partyBar = new VisualElement { pickingMode = PickingMode.Ignore };
+            var partyBar = new VisualElement { name = "sphere-party-bar", pickingMode = PickingMode.Ignore };
             partyBar.AddToClassList("sg-party-bar");
             header.Add(partyBar);
             for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
@@ -331,7 +335,7 @@ namespace FFXU.Runtime.UI
                 _partyPills[c] = new PartyPill(partyBar, () => OnCharacterClicked(chrId));
             }
 
-            var stockBar = new VisualElement { pickingMode = PickingMode.Ignore };
+            var stockBar = new VisualElement { name = "sphere-stock-bar", pickingMode = PickingMode.Ignore };
             stockBar.AddToClassList("sg-stock-bar");
             header.Add(stockBar);
             for (int i = 0; i < 5; i++)
@@ -1374,8 +1378,24 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>Lane B293: 0 normal (&gt;= 1140 px), 1 compact (&lt; 1140 px), 2 tight (&lt; 860 px).</summary>
+        internal static int TopBarDensity(float width) =>
+            width > 1f && width < TightTopBarWidth ? 2
+            : width > 1f && width < CompactTopBarWidth ? 1
+            : 0;
+
+        internal void SyncTopBarDensity(float width)
+        {
+            int density = TopBarDensity(width);
+            if (density == _topBarDensity) return;
+            _topBarDensity = density;
+            _topBar.EnableInClassList("sg-topbar-compact", density >= 1);
+            _topBar.EnableInClassList("sg-topbar-tight", density >= 2);
+        }
+
         private void RenderTopBar(int activeChr)
         {
+            SyncTopBarDensity(_topBar.layout.width);
             ulong key = 14695981039346656037UL;
             key = Mix(key, (ulong)activeChr);
             key = Mix(key, _board.JoinedMask);
