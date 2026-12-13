@@ -163,6 +163,145 @@ fn read_game_text(mem: &Overlay<'_>, at: u32, limit: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Lane B274: put at the end of a window's first line when that line names who speaks (see [`speaker_line`]), so
+/// the subtitle can show the name as a name. Code `08` draws nothing (`TOSetDrawInfo` ignores it, MessageView
+/// skips it) and no shipped message table uses it, so the mark never meets the game's own text.
+pub(crate) const SPEAKER_MARK: [u8; 2] = [0x08, 0x53];
+/// `g_MacroDic` (`0x01869eb0`): the macro dictionary's section table (`MacroDic_Section`: `table - 0x4c + code * 4`).
+const MACRO_DIC: u32 = 0x0186_9eb0;
+/// The dictionaries of people's names: section 6 (code `19`, the story's speakers: Barthello, Jecht, Seymour)
+/// and 7 (code `1a`, the blitzball players and crowd: Datto, Letty).
+const NAME_SECTIONS: [u32; 2] = [6, 7];
+/// `g_SaveChrNames` (`0x01132ddc`): the party's and aeons' names, 0x14 bytes each.
+const SAVE_CHR_NAMES: u32 = 0x0113_2ddc;
+/// The longest first line looked up as a plain name.
+const MAX_NAME: usize = 48;
+
+/// Codes that draw nothing and move no pen (timers, colours, icon mode, the unused group-4 bytes).
+fn draws_nothing(c: u8) -> bool {
+    matches!(c, 0x02 | 0x05 | 0x06 | 0x08 | 0x09 | 0x0a | 0x0c | 0x0d | 0x0e | 0x0f | 0x11 | 0x24..=0x2b)
+}
+
+/// Lane B274: whether the first line of `raw` (a message's own bytes) is who speaks it. The game writes a speaker
+/// as a line of its own above the words, and names it by a macro: `13` a party member's name (`TOGetSaveChrName`),
+/// `19`/`1a` an entry of the name dictionaries (sections 6 and 7 of `g_MacroDic`). A line of name macros only is
+/// a speaker; two joined by a short separator are two speakers at once (`{13:34} & {13:30}`). A few speakers are
+/// plain text in the tables; such a line is a speaker when it equals an entry of those dictionaries or a party
+/// member's name, so every language matches against its own loaded names. Anything else (a line of words, a title,
+/// a choice row, a pen move, a location's name) is not, and a line with nothing after it is not either.
+fn speaker_line(mem: &Overlay<'_>, raw: &[u8]) -> bool {
+    let mut i = 0;
+    let mut names = 0;
+    let mut pending = 0usize; // characters since the last name macro
+    let mut plain: Vec<u8> = Vec::new();
+    let mut line_end = None;
+    while i < raw.len() {
+        let n = msg::skip_code(|j| raw.get(i + j as usize).copied().unwrap_or(0)) as usize;
+        if n == 0 || i + n > raw.len() {
+            return false;
+        }
+        let c = raw[i];
+        match c {
+            3 => {
+                line_end = Some(i + n);
+                break;
+            }
+            0 | 1 => return false,
+            0x13 | 0x19 | 0x1a if n == 2 && raw[i + 1] >= 0x30 => {
+                if !plain.is_empty() && names == 0 || pending > 3 {
+                    return false;
+                }
+                names += 1;
+                pending = 0;
+                plain.clear();
+            }
+            4 | 0x2c..=0xff => {
+                if names > 0 {
+                    pending += 1;
+                } else if plain.len() + n <= MAX_NAME {
+                    plain.extend_from_slice(&raw[i..i + n]);
+                } else {
+                    return false;
+                }
+            }
+            _ if draws_nothing(c) => {}
+            _ => return false,
+        }
+        i += n;
+    }
+    let Some(rest) = line_end else { return false };
+    if !draws_after(&raw[rest..]) {
+        return false;
+    }
+    if names > 0 {
+        // characters after the last name are words ("{13:30}!"), not a separator
+        return pending == 0;
+    }
+    !plain.is_empty() && plain_name(mem, &plain)
+}
+
+/// Whether `bytes` draw a character or a macro before their end.
+fn draws_after(bytes: &[u8]) -> bool {
+    let mut i = 0;
+    while i < bytes.len() {
+        let n = msg::skip_code(|j| bytes.get(i + j as usize).copied().unwrap_or(0)) as usize;
+        if n == 0 {
+            return false;
+        }
+        match bytes[i] {
+            4 | 0x2c..=0xff | 0x0b | 0x12..=0x23 => return true,
+            _ => {}
+        }
+        i += n;
+    }
+    false
+}
+
+/// Whether `name` (game-encoded characters) is an entry of the name dictionaries or a party member's name.
+fn plain_name(mem: &Overlay<'_>, name: &[u8]) -> bool {
+    let table: u32 = mem.read(MACRO_DIC);
+    if table != 0 {
+        for section in NAME_SECTIONS {
+            let at: u32 = mem.read(table.wrapping_sub(0x4c).wrapping_add(section * 4));
+            if at == 0 {
+                continue;
+            }
+            let count = u32::from(mem.read::<u16>(at)) / 4;
+            for e in 0..count.min(0x400) {
+                let text = at.wrapping_add(u32::from(mem.read::<u16>(at.wrapping_add(e * 4))));
+                if game_string_is(mem, text, name) {
+                    return true;
+                }
+            }
+        }
+    }
+    (0..18).any(|id| game_string_is(mem, SAVE_CHR_NAMES + id * 0x14, name))
+}
+
+/// Whether the NUL-ended game string at `at` is `want`, byte for byte.
+fn game_string_is(mem: &Overlay<'_>, at: u32, want: &[u8]) -> bool {
+    let mut got = [0u8; MAX_NAME + 1];
+    let len = want.len() + 1;
+    mem.read_bytes(at, &mut got[..len]);
+    got[..want.len()] == *want && got[want.len()] == 0
+}
+
+/// Puts [`SPEAKER_MARK`] at the end of `out`'s first line (before its first line break).
+fn mark_speaker(out: &mut Vec<u8>) {
+    let mut i = 0;
+    while i < out.len() {
+        let n = msg::skip_code(|j| out.get(i + j as usize).copied().unwrap_or(0)) as usize;
+        if n == 0 {
+            return;
+        }
+        if out[i] == 3 {
+            out.splice(i..i, SPEAKER_MARK);
+            return;
+        }
+        i += n;
+    }
+}
+
 /// Where [`albhed_text`] has `TOConvAlbhedWord` write a character.
 const ALBHED_OUT: u32 = SCRATCH + 0x40;
 /// Where it hands the port the character to translate.
@@ -492,12 +631,17 @@ impl TextCache {
         mem.tracking = true;
         let mut out = Vec::new();
         if let Some(mut raw) = read_game_text(mem, at, limit) {
+            // Lane B274: read on the game's own bytes, before Al Bhed or macros change them.
+            let speaker = slot < 16 && speaker_line(mem, &raw);
             if mem.albhed {
                 raw = albhed_text(mem, &raw);
             }
-            out.reserve(raw.len());
+            out.reserve(raw.len() + SPEAKER_MARK.len());
             let mut budget = MAX_MACROS;
             expand(mem, window, &raw, 0, &mut budget, &mut out);
+            if speaker {
+                mark_speaker(&mut out);
+            }
         }
         mem.tracking = false;
         // Coalesce adjacent mapped reads, but keep failed lookups separate:
