@@ -17,6 +17,10 @@ namespace FFXU.Runtime.UI.Arena
         public const byte FlagDimmed = 0x40;
         public const byte FlagCanExit = 0x80;
 
+        public const byte KindText = 0;
+        public const byte KindValue = 3;
+        public const byte KindPicture = 6;
+
         public const short NavNone = -1;
         public const short NavOtherPage = -2;
 
@@ -40,6 +44,10 @@ namespace FFXU.Runtime.UI.Arena
         public bool FromDialog => (Flags & FlagFromDialog) != 0;
         public bool Dimmed => (Flags & FlagDimmed) != 0;
         public bool CanExit => (Flags & FlagCanExit) != 0;
+        public bool IsPicture => Kind == KindPicture;
+        public int PictureId => Kind == KindPicture ? DigitValue : -1;
+        public int PictureWidth => Kind == KindPicture ? BaseX : 0;
+        public int PictureHeight => Kind == KindPicture ? BaseY : 0;
     }
 
     /// <summary>
@@ -64,6 +72,10 @@ namespace FFXU.Runtime.UI.Arena
         public const ushort FlagDialogOpen = 0x08;
         public const ushort FlagArenaUnlocked = 0x10;
         public const ushort FlagIsMonsterArena = 0x20;
+        public const ushort FlagTargetCanBack = 0x40;
+        public const ushort FlagTargetCanExit = 0x80;
+        public const ushort FlagTargetHasPrev = 0x100;
+        public const ushort FlagTargetHasNext = 0x200;
 
         public ushort Flags;
         public uint Update;
@@ -84,6 +96,12 @@ namespace FFXU.Runtime.UI.Arena
         public bool DialogOpen => (Flags & FlagDialogOpen) != 0;
         public bool ArenaUnlocked => (Flags & FlagArenaUnlocked) != 0;
         public bool IsMonsterArena => (Flags & FlagIsMonsterArena) != 0;
+        public bool IsSphereMonitor => Sbin == SbinSphereMonitor;
+        public bool IsHelp => Sbin == SbinHelp;
+        public bool TargetCanBack => (Flags & FlagTargetCanBack) != 0;
+        public bool TargetCanExit => (Flags & FlagTargetCanExit) != 0;
+        public bool TargetHasPrev => (Flags & FlagTargetHasPrev) != 0;
+        public bool TargetHasNext => (Flags & FlagTargetHasNext) != 0;
 
         public void Clear()
         {
