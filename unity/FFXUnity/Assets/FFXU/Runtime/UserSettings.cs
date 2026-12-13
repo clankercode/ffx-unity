@@ -449,7 +449,7 @@ namespace FFXU.Runtime
             Voice = Bounded(Voice, 0, 1);
             Movies = Bounded(Movies, 0, 1);
             Background = Bounded(Background, 0, 1);
-            UiScale = UI.InterfaceScale.Clamp(UiScale); // lane B273: 30%-400%
+            UiScale = UI.InterfaceScale.Clamp(UiScale); // lane B280: 5%-162% kept; each window draws its own range
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);

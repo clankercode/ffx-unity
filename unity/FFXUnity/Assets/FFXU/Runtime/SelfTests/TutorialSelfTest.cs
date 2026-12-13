@@ -70,8 +70,7 @@ namespace FFXU.Runtime
             _worker = Number(GameSettings.Arg("tutorial-worker"), 11);
             _costSeconds = Math.Min(20, Math.Max(0, GameSettings.Int("tutorial-cost", 0)));
             _skipAfterSeconds = Math.Min(60, Math.Max(0, GameSettings.Int("tutorial-skip-after", 0)));
-            int uiScalePct = GameSettings.Int("tutorial-ui-scale", 0);
-            if (uiScalePct >= 30 && uiScalePct <= 400) _uiScale = uiScalePct / 100f; // lane B273: 30%-400%
+            if (InterfaceScale.Parse(GameSettings.Arg("tutorial-ui-scale")) is float uiScale) _uiScale = uiScale; // lane B280: percent or min/max
             string? shots = GameSettings.Arg("tutorial-shots");
             _shots = shots == null ? null : Path.IsPathRooted(shots) ? Path.GetFullPath(shots) : Path.Combine(Paths.Data, shots);
             _started = Time.realtimeSinceStartupAsDouble;

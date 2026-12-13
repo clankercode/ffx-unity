@@ -38,6 +38,7 @@ namespace FFXU.Runtime.DebugTools
 
         private bool _open, _captured, _built;
         private VisualElement? _layer, _tabs, _rows, _log;
+        private VisualElement? _box; // lane B280: sized with the Interface scale (ScaledBox.FitCorner)
         private ScrollView? _scroll;
         private int _shownCursor = -1;
         private Label? _info, _help;
@@ -161,6 +162,7 @@ namespace FFXU.Runtime.DebugTools
             if (_job == null && !_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
+            if (_box != null) UI.ScaledBox.FitCorner(_box, 0.44f, 0.88f); // lane B280: the box follows the Interface scale
             _tabsVersion = -1; _repeatDir = 0;
             Present();
             PresentLog();
@@ -315,7 +317,7 @@ namespace FFXU.Runtime.DebugTools
             _layer.style.left = 0; _layer.style.right = 0; _layer.style.top = 0; _layer.style.bottom = 0;
             if (Resources.Load<StyleSheet>("pc-menu") is { } style) _layer.styleSheets.Add(style);
             UiOrder.AddFront(root, _layer); // lane B123: a front layer, never moved behind
-            var box = Ui.Panel(_layer, "test-helper");
+            var box = _box = Ui.Panel(_layer, "test-helper");
             box.AddToClassList("pc-shell");
             box.pickingMode = PickingMode.Position;
             var s = box.style;

@@ -40,6 +40,7 @@ namespace FFXU.Runtime.Operations
         private readonly DoubleTap _tap = new DoubleTap();
         private bool _open, _captured, _built;
         private VisualElement? _layer;
+        private VisualElement? _box; // lane B280: sized with the Interface scale (ScaledBox.FitCorner)
         private MenuList? _list;
         private Label? _status, _help;
         private Button? _close;
@@ -139,6 +140,7 @@ namespace FFXU.Runtime.Operations
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
+            if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.84f); // lane B280: the box follows the Interface scale
             _version = -1; _saidSeq = -1; _repeatDir = 0;
             Present();
             Debug.Log("ffx operations: menu opened");
@@ -174,7 +176,7 @@ namespace FFXU.Runtime.Operations
             if (Resources.Load<StyleSheet>("pc-menu") is { } style) _layer.styleSheets.Add(style);
             UiOrder.AddFront(root, _layer); // lane B123: a front layer, never moved behind
             // the PC menu's shell, narrower and to the left, so the world (and a camera mode picked here) stays in view
-            var box = Ui.Panel(_layer, "operations-menu");
+            var box = _box = Ui.Panel(_layer, "operations-menu");
             box.AddToClassList("pc-shell");
             box.pickingMode = PickingMode.Position;
             var s = box.style;
