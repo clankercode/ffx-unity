@@ -249,6 +249,25 @@ namespace FFXU.Runtime.UI
                 Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
             }, commandLine: highDetailPinned, enabledWhen: () => !Looks.LiveLook.Classic);
             SettingNote(GraphicsPage, "Uses cutscene party models in field rooms (battle keeps normal models). Cloth is static (sleeves/skirts stay rigid) and Kimahri's fingers stay in rest pose.");
+            // lane B302 (x2-models): Settings > Graphics > Character models (Yuna / Rikku FFX vs FFX-2 default outfits, both looks).
+            SectionHeader(GraphicsPage, "Character models");
+            bool x2YunaPinned = Looks.ModelDetail.ModelDetailSettings.YunaOutfitCommandLine;
+            Choice(GraphicsPage, "Yuna", () => Looks.ModelDetail.ModelDetailSettings.YunaOutfitLabel(_prefs), _ =>
+            {
+                if (!Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable || x2YunaPinned) return;
+                _prefs.YunaModel = Looks.ModelDetail.ModelDetailSettings.ToggleYunaOutfit(_prefs.YunaModel);
+                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+            }, commandLine: x2YunaPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
+                enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable);
+            bool x2RikkuPinned = Looks.ModelDetail.ModelDetailSettings.RikkuOutfitCommandLine;
+            Choice(GraphicsPage, "Rikku", () => Looks.ModelDetail.ModelDetailSettings.RikkuOutfitLabel(_prefs), _ =>
+            {
+                if (!Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable || x2RikkuPinned) return;
+                _prefs.RikkuModel = Looks.ModelDetail.ModelDetailSettings.ToggleRikkuOutfit(_prefs.RikkuModel);
+                Looks.ModelDetail.ModelDetailSettings.NotifyChanged();
+            }, commandLine: x2RikkuPinned && Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable,
+                enabledWhen: () => Looks.ModelDetail.ModelDetailSettings.X2ArchiveAvailable);
+            SettingNote(GraphicsPage, "Uses Yuna (Gunner) and Rikku (Thief) from FFX2_Data.vbf in both Remastered and Classic looks. Story-specific FFX outfits keep their FFX model.");
             Choice(1, "Brightness", () => Mathf.RoundToInt(_prefs.Brightness * 100) + "%", d =>
             { _prefs.Brightness = Mathf.Clamp(Mathf.Round((_prefs.Brightness + d * 0.05f) * 20) / 20, 0.5f, 1.5f); _brightness = _prefs.Brightness; });
             // lane B63 / B75 (anti-aliasing): Remastered only; "Off (Classic look)", greyed and unchangeable while Classic is on

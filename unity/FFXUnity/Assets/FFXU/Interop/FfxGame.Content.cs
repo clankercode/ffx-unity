@@ -51,6 +51,19 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException) { _motionClipMissing = true; return Array.Empty<byte>(); }
         }
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_classic_has_x2_archive();
+        private static bool _hasX2ArchiveMissing;
+        /// <summary>
+        /// Lane B302: true when sibling <c>data/FFX2_Data.vbf</c> is present beside <c>FFX_Data.vbf</c> (and not hidden
+        /// by <c>FFXU_DISABLE_X2_ARCHIVE</c>); false when closed, missing, or running an older library.
+        /// </summary>
+        public static bool ClassicHasX2Archive()
+        {
+            if (_hasX2ArchiveMissing) return false;
+            try { return ffxu_classic_has_x2_archive() != 0; }
+            catch (EntryPointNotFoundException) { _hasX2ArchiveMissing = true; return false; }
+        }
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_classic_battle_idle([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
         private static bool _battleIdleMissing;
         /// <summary>

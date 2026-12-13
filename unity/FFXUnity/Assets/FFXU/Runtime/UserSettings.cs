@@ -158,6 +158,13 @@ namespace FFXU.Runtime
         public bool SmoothHands = true;
         public bool HighDetailFieldModels;
 
+        // Lane B302 (x2-models): Settings › Graphics › Character models ("Yuna: FFX / FFX-2", "Rikku: FFX / FFX-2").
+        // Stored as outfit ids ("" = FFX default, "x2-gunner" / "x2-thief" = FFX-2 default outfits) so additional
+        // dresspheres can be added later without changing the settings schema. Works in both Remastered and Classic.
+        // Command line: --x2-yuna[=on|off|ffx|x2|x2-gunner], --x2-rikku[=on|off|ffx|x2|x2-thief].
+        public string YunaModel = "";
+        public string RikkuModel = "";
+
         // lane B14 (save-anywhere): Anywhere saves on or off (off: a pure run; hides Quick save, Keep as a save and the
         // quick save key, never the save list or Load), and how many quick saves rotate
         public bool AnywhereSaves = true;
@@ -399,6 +406,10 @@ namespace FFXU.Runtime
             run.HighDetailFieldModels = Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("high-detail-field-models"))
                 ?? Looks.ModelDetail.ModelDetailSettings.ParseSwitch(arg("high-poly-models"))
                 ?? (flag("high-detail-field-models") || flag("high-poly-models") ? true : HighDetailFieldModels);
+            run.YunaModel = Looks.ModelDetail.ModelDetailSettings.ResolveYunaOverride(arg("x2-yuna"), flag("x2-yuna"))
+                ?? YunaModel;
+            run.RikkuModel = Looks.ModelDetail.ModelDetailSettings.ResolveRikkuOverride(arg("x2-rikku"), flag("x2-rikku"))
+                ?? RikkuModel;
             run.AntiAliasing = (int)Looks.AntiAliasing.AntiAliasingSettings.Parse(
                 arg("aa"), (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing));
             run.CloisterSkipAsk = UI.Cloister.CloisterRules.ParseSetting(arg("cloister-skip")) ?? CloisterSkipAsk;
@@ -483,6 +494,8 @@ namespace FFXU.Runtime
             AutosaveIndicator = (int)UI.AutosaveChocobo.ClampMode(AutosaveIndicator);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);
             VoiceLanguage = LanguageOverride(VoiceLanguage, "", VoiceLanguages);
+            YunaModel = Looks.ModelDetail.ModelDetailSettings.NormalizeYunaOutfit(YunaModel);
+            RikkuModel = Looks.ModelDetail.ModelDetailSettings.NormalizeRikkuOutfit(RikkuModel);
             Keys ??= Array.Empty<int>();
             PadButtons ??= Array.Empty<int>();
             FfxuKeyBindings ??= Array.Empty<FfxuKeyBinding>();

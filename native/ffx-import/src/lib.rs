@@ -384,6 +384,18 @@ pub struct DevSave {
     pub scenario: u16,
 }
 
+/// Whether the environment hides `FFX2_Data.vbf` (for missing-file tests, never moving game files).
+fn x2_disabled_flag(val: Option<&str>) -> bool {
+    matches!(
+        val.map(str::trim),
+        Some(v) if v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+    )
+}
+
+fn x2_disabled_by_env() -> bool {
+    x2_disabled_flag(std::env::var("FFXU_DISABLE_X2_ARCHIVE").ok().as_deref())
+}
+
 impl Importer {
     /// Opens `game_dir`'s `data/FFX_Data.vbf` (only reads it).
     ///
@@ -410,13 +422,16 @@ impl Importer {
         })
     }
 
-    /// Whether `data/FFX2_Data.vbf` sits beside `data/FFX_Data.vbf`.
+    /// Whether `data/FFX2_Data.vbf` sits beside `data/FFX_Data.vbf` (and is not hidden by `FFXU_DISABLE_X2_ARCHIVE`).
     #[must_use]
     pub fn has_x2_archive(&self) -> bool {
-        self.x2_vbf.is_file()
+        !x2_disabled_by_env() && self.x2_vbf.is_file()
     }
 
     pub(crate) fn x2_archive(&self) -> Option<&ffx_vbf::Archive> {
+        if x2_disabled_by_env() {
+            return None;
+        }
         self.x2_archive
             .get_or_init(|| {
                 if !self.x2_vbf.is_file() {
@@ -2400,6 +2415,68 @@ mod tests {
             chars::x2_chr_path("c026").as_deref(),
             Some("ffx_ps2/ffx2/master/jppc/chr/pc/c026/mdl/c026.chr")
         );
+        assert!(x2_disabled_flag(Some("1")));
+        assert!(x2_disabled_flag(Some("true")));
+        assert!(x2_disabled_flag(Some("YES")));
+        assert!(!x2_disabled_flag(Some("0")));
+        assert!(!x2_disabled_flag(Some("")));
+        assert!(!x2_disabled_flag(None));
+    }
+
+    #[test]
+    fn x2_default_models_import_rig_points_cloth_and_idle() {
+        let Some(dir) = crate::test_support::game_dir("x2_default_models_import_rig_points_cloth_and_idle") else {
+            return;
+        };
+        let imp = Importer::open(&dir).unwrap();
+        if !imp.has_x2_archive() {
+            return;
+        }
+        let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("ffx-import-test-x2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        for (model, min_cloth) in [
+            ("x2_c001", 6usize),
+            ("x2_c026", 11),
+            ("x2_c201", 6),
+            ("x2_c202", 13),
+        ] {
+            let glb = imp.import_character(model, &cache).unwrap();
+            let raw = std::fs::read(&glb).unwrap();
+            assert_eq!(&raw[0..4], b"glTF", "{model} must export a valid GLB");
+            let rig_file = glb.with_extension("rig.json");
+            let rig_text = std::fs::read_to_string(&rig_file).unwrap();
+            let rig_val: Value = serde_json::from_str(&rig_text).unwrap();
+            assert_eq!(rig_val["kind"].as_str(), Some("person"), "{model}");
+            assert!(
+                rig_val["bones"].as_array().map_or(0, Vec::len) >= 22,
+                "{model} needs >=22 canonical bones"
+            );
+            assert!(
+                rig_val["chains"]
+                    .as_array()
+                    .is_some_and(|cs| cs.iter().any(|c| c["name"].as_str().is_some_and(|n| n.starts_with("Cloth")))),
+                "{model} expected Cloth.* chain(s) in rig.json"
+            );
+            let pts = imp.character_points(model);
+            assert!(pts.iter().any(|p| p.id == 0x0e), "{model} missing weapon point 0x0e");
+            assert!(pts.iter().any(|p| p.id == 0x0f), "{model} missing armour point 0x0f");
+            let cloth = imp.character_cloth_params(model);
+            assert!(
+                cloth.len() >= min_cloth,
+                "{model} expected >={min_cloth} cloth strands, got {}",
+                cloth.len()
+            );
+        }
+        for model in ["x2_c001", "x2_c026"] {
+            let idle = imp.battle_idle(model).expect("x2 battle idle");
+            let clip = imp
+                .motion_clip(model, idle)
+                .expect("x2 battle idle clip");
+            assert!(clip.frames > 1 && clip.bones > 100, "{model} bad idle clip");
+        }
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     fn glb_json(glb: &[u8]) -> Value {
