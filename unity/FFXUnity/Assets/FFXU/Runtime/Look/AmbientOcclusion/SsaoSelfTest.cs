@@ -120,7 +120,8 @@ namespace FFXU.Runtime.Looks.AmbientOcclusion
                     && !s.World.SceneLoading
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
                     && world.ModelsPending == 0;
-                bool ctrlOk = targetMap >= 0 || (s != null && (s.World.PlayerControl || (Time.realtimeSinceStartupAsDouble - start > 4.0)));
+                // B309 review: same control-or-4 s rule as before the warp change (the rule already covers cutscene rooms)
+                bool ctrlOk = s != null && (s.World.PlayerControl || (Time.realtimeSinceStartupAsDouble - start > 4.0));
                 if (mapReady && ctrlOk)
                 {
                     if (readySince < 0) readySince = Time.realtimeSinceStartupAsDouble;

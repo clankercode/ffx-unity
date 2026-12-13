@@ -38,6 +38,43 @@ namespace FFXU.Runtime
             return true;
         }
 
+        /// <summary>
+        /// B309 review: how long a look-only wait gives a shown room to hand the player control before it goes on
+        /// without (rooms that open in a cutscene). Rooms that do give control are waited for exactly as before.
+        /// </summary>
+        internal const double ControlGrace = 5.0;
+
+        /// <summary>
+        /// B309 review: "control, or the room shown this long without it". Look-only tests used to wait for control;
+        /// waiting only for "room shown" took their pictures during the room's opening fade wherever control does come.
+        /// One per wait (allocated once, not per frame).
+        /// </summary>
+        internal sealed class ControlOrGrace
+        {
+            private readonly double _grace;
+            private double _shownSince = -1;
+
+            internal ControlOrGrace(double grace = ControlGrace) { _grace = grace; }
+
+            /// <summary>Starts the clock again (a new warp).</summary>
+            internal void Reset() => _shownSince = -1;
+
+            /// <summary>Pure: <paramref name="shown"/> is <see cref="IsReady(Snapshot?, int, string?, bool, bool)"/> in
+            /// room-shown mode; the grace counts only while the room stays shown.</summary>
+            internal bool Step(bool shown, bool control, double now)
+            {
+                if (!shown) { _shownSince = -1; return false; }
+                if (control) return true;
+                if (_shownSince < 0) _shownSince = now;
+                return now - _shownSince >= _grace;
+            }
+
+            /// <summary>Live: <paramref name="host"/>'s room <paramref name="targetMap"/> is shown and has control, or
+            /// has been shown for the grace without it.</summary>
+            internal bool Step(GameHost? host, int targetMap, double now) =>
+                Step(IsReady(host, targetMap), host?.View.Current?.World.PlayerControl == true, now);
+        }
+
         /// <summary>True while any loading cover or room-load hold is up.</summary>
         internal static bool CoverUp =>
             Saves.LoadCover.Rule.Active

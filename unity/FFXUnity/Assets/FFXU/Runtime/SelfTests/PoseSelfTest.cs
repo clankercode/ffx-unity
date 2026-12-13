@@ -462,6 +462,8 @@ namespace FFXU.Runtime
             double start = Time.realtimeSinceStartupAsDouble;
             string seen = from;
             bool arrived = false;
+            // B309 review: control as before (unless --pose-warp-scene), else the grace in rooms that open in a cutscene
+            var gate = new WarpWait.ControlOrGrace();
             while (!_finish && Time.realtimeSinceStartupAsDouble - start < 60)
             {
                 var s = host.View.Current;
@@ -476,7 +478,8 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx pose: warped to {seen} (map {s.World.Map}) after {Time.realtimeSinceStartupAsDouble - start:F1} s");
                     }
                     if (arrived && s.World.Level != seen) seen = s.World.Level;
-                    if (arrived && s.World.Level == seen && WarpWait.IsReady(host, map) && Ready(world!, s))
+                    if (arrived && s.World.Level == seen && (_warpScene ? WarpWait.IsReady(host, map) : gate.Step(host, map, Time.realtimeSinceStartupAsDouble))
+                        && Ready(world!, s))
                     {
                         // lane B227 review: the jump is done. The flag was never cleared, so the update went on returning
                         // at "warping" and the run neither watched nor failed (it ended at the run limit)
