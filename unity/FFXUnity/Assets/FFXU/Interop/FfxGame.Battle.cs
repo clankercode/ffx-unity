@@ -14,12 +14,18 @@ namespace FFXU.Interop
         private static extern int ffxu_battle_spoil_models(IntPtr g, [Out] ushort[] buffer, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_battle_reserve_gear(IntPtr g, [Out] ushort[] buffer, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_aeons(IntPtr g, out NativeMethods.Buffer view);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_end_gear(IntPtr g, [Out] byte[] buffer, uint cap);
 
-        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear;
+        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noReserveGear;
+
+        /// <summary>Lane B284: the u16s <see cref="BattleReserveGear"/> fills (weapon, armour for characters 0..7).</summary>
+        public const int ReserveGearLength = 16;
 
         /// <summary>One <see cref="BattleEndGear"/> record's bytes.</summary>
         public const int EndGearRecord = 20;
@@ -59,6 +65,27 @@ namespace FFXU.Interop
             {
                 _noSpoilModels = true;
                 return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B284: the reserve members' equipped gear model ids (<c>0x4000 | n</c>, 0 none) into
+        /// <paramref name="buffer"/> (at least <see cref="ReserveGearLength"/> long): <c>[2c]</c> the weapon and
+        /// <c>[2c + 1]</c> the armour of character <c>c</c>, 0 for one not in reserve. Returns how many reserve members,
+        /// -1 with a native library from before this call existed (the buffer is then left alone).
+        /// </summary>
+        public int BattleReserveGear(ushort[] buffer)
+        {
+            if (_game == IntPtr.Zero || buffer.Length < ReserveGearLength) return 0;
+            if (_noReserveGear) return -1;
+            try
+            {
+                return Math.Max(0, ffxu_battle_reserve_gear(_game, buffer, (uint)buffer.Length));
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noReserveGear = true;
+                return -1;
             }
         }
 

@@ -168,7 +168,7 @@ namespace FFXU.Runtime.Setup
         /// <summary>Called every frame: <paramref name="waiting"/> is true while the next area is not drawn yet.</summary>
         /// <param name="immediate">Show without <see cref="Delay"/> (lane B148: a load that leaves a battle or a scene
         /// covers it from the first frame).</param>
-        internal void Tick(bool waiting, double now, ClassicLibrary? library, ShowcaseMemory memory, bool immediate = false)
+        internal void Tick(bool waiting, double now, ClassicLibrary? library, ShowcaseMemory memory, bool immediate = false, float? deltaTime = null)
         {
             MaintainSpare(library, memory, now, waiting);
             if (waiting && !_waiting) Begin(now, library);
@@ -177,7 +177,8 @@ namespace FFXU.Runtime.Setup
             float target = show ? 1 : 0;
             if (_alpha != target)
             {
-                _alpha = show && immediate ? 1 : Mathf.MoveTowards(_alpha, target, (float)(Time.unscaledDeltaTime / Fade));
+                float dt = deltaTime ?? Time.unscaledDeltaTime;
+                _alpha = show && immediate ? 1 : Mathf.MoveTowards(_alpha, target, (float)(dt / Fade));
                 _screen.style.opacity = _alpha;
                 Ui.Show(_screen, _alpha > 0);
                 if (show && _shownAt <= 0) _shownAt = now;
@@ -193,6 +194,24 @@ namespace FFXU.Runtime.Setup
                 if (detailSwapped) { CollectDraws(_model); _nextFrame = 0; }
             }
             if (_model != null && now >= _nextFrame && now - _stagedAt >= 0.15) Render(now);
+        }
+
+        /// <summary>
+        /// Lane B287: clears the loading screen immediately (no fade) and releases its active showcase or pending
+        /// work, the same way finishing a load does once its opacity reaches zero.
+        /// </summary>
+        internal void Clear()
+        {
+            bool active = _alpha > 0f || _chosen || _instancing != null || _waiting;
+            _waiting = false;
+            _since = -1;
+            _shownAt = 0;
+            if (!active) return;
+            _alpha = 0f;
+            _screen.style.opacity = 0f;
+            Ui.Show(_screen, false);
+            Listed = default;
+            Release();
         }
 
         // A wait's files: the imports not finished when it began, and every one asked since (both sources).

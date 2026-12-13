@@ -47,6 +47,23 @@ pub unsafe extern "C" fn ffxu_battle_spoil_models(g: *mut Game, out: *mut u16, c
     i32::try_from(n).unwrap_or(0)
 }
 
+/// Lane B284: the newest update's reserve members' equipped weapon and armour model ids
+/// (`battle::reserve_gear_into`: `out[2c]` weapon, `out[2c + 1]` armour of character `c`, 0 none), copied into the
+/// caller's `out` (at least `2 * battle::RESERVE_GEAR_CHARACTERS` u16s). Kept apart from `ffxu_battle_view` so the
+/// "FXBV" layout other lanes extend is not touched. Returns the reserve members written, -1 for a short buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_reserve_gear(g: *mut Game, out: *mut u16, cap: u32) -> i32 {
+    const N: usize = 2 * crate::battle::RESERVE_GEAR_CHARACTERS;
+    if out.is_null() || (cap as usize) < N {
+        return -1;
+    }
+    let mut gear = [0u16; N];
+    let n = unsafe { with_game(g, |_| crate::battle::reserve_gear_into(&crate::battle::view(), &mut gear)) };
+    // SAFETY: the caller passes at least `cap` (>= N) writable u16s.
+    unsafe { ptr::copy_nonoverlapping(gear.as_ptr(), out, N) };
+    i32::try_from(n).unwrap_or(0)
+}
+
 struct HeldAeons {
     update: u32,
     had: bool,
