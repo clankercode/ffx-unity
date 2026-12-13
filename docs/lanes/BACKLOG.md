@@ -862,6 +862,8 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   already equipment-adjusted (tests added); MessageView.cs wrapped to 120. 178/178, sweep 3/3. Follow-ups: (a) the
   docks lost their 160 px minimum height (very short windows); (b) dead fallback branch in `SyncDockLayout`;
   (c) the default "explore" grid self-test stalled walking to an NPC on devsave 109 (likely older).
+- B247 follow-up (a) garment load cost and B246 (b) kept arrays, (c) stages without `SyncDetailMeshes` → **lane B258
+  `detail-load`** (agy Neon, 2026-12-13 12:18; brief `docs/lanes/briefs/B258-detail-load.md`).
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
   **B246 landed 2de672617** (owner check 237; Opus-high review: land with follow-ups, 7 fix commits). Hair is
