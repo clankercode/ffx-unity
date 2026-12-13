@@ -444,8 +444,18 @@ namespace FFXU.Runtime
             var world = StateView3D.Instance;
             string from = world.MapLevel;
             Debug.Log($"ffx pose: warp to map {map} entrance {entrance} asked from {from}");
-            if (host.Game == null || !host.Game.RequestMapJump(map, entrance))
-            { _warpError = $"cannot jump to map {map} entrance {entrance}"; yield break; }
+            // lane B275: the native gate reads the field state only once asked, so a jump asked cold is refused; ask the
+            // pre-check until it clears (as the room-warp self-test does), 10 s at most, and say why when it never does
+            string? why = FFXU.Interop.FfxGame.MapJumpChecking;
+            double asked = Time.realtimeSinceStartupAsDouble;
+            while (host.Game != null && Time.realtimeSinceStartupAsDouble - asked < 10
+                   && (why = host.Game.MapJumpRefusal(map, entrance)) != null)
+                yield return null;
+            if (host.Game == null || why != null || !host.Game.RequestMapJump(map, entrance))
+            {
+                _warpError = $"cannot jump to map {map} entrance {entrance}: {why ?? host.Game?.LastError ?? "no game"}";
+                yield break;
+            }
             double start = Time.realtimeSinceStartupAsDouble;
             string seen = from;
             bool arrived = false;
