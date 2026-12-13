@@ -64,17 +64,41 @@ namespace FFXU.Runtime
 
             private bool HasHairProfile => _kind == "chr" && Looks.Hair.PartyHairProfile.ForModel(_name) != null;
 
-            /// <summary>Lane B246: one variant prepared: what every instance of the model draws for it.</summary>
+            /// <summary>Lane B258: what a prepared variant keeps of a rebuilt hair surface after upload (no mesh arrays or blend shapes).</summary>
+            internal readonly struct PreparedSurface
+            {
+                internal readonly int Part;
+                internal readonly int[] Slots;
+                internal readonly HashSet<int> Acquired;
+
+                internal PreparedSurface(int part, int[] slots, HashSet<int> acquired)
+                {
+                    Part = part;
+                    Slots = slots;
+                    Acquired = acquired;
+                }
+            }
+
+            /// <summary>
+            /// Lane B246 / B258: one variant prepared: only what every instance of the model draws for it after upload
+            /// (the meshes, the hair submesh lists, the primary's hair metadata and the rebuilt sheets' slot sets).
+            /// Drops <see cref="HairSource"/>, <see cref="HairSource.PartPlan"/> (UV2/4/5),
+            /// <see cref="LoopSubdivider.SubdividedMeshData"/> (vertices, normals, expanded blend shapes) and any
+            /// instance <see cref="Effects.ClothView.Binding"/> references once uploaded.
+            /// </summary>
             internal sealed class HairPrepared
             {
                 internal readonly HairVariant Variant;
-                internal readonly HairSource Source;
                 /// <summary>The mesh each part starts from (the smoothed one for a variant that smooths).</summary>
                 internal readonly Mesh?[] Base;
                 /// <summary>A mesh of the variant's own where a part needs one; null where the part draws its base.</summary>
                 internal readonly Mesh?[] Meshes;
-                internal readonly HairSource.PartPlan[] Plan;
-                internal readonly HairSource.Surface[] Surfaces;
+                /// <summary>Per part: the submeshes that stop casting (weighted hair and displaced hair cards); null when none.</summary>
+                internal readonly int[]?[] HairSubmeshes;
+                /// <summary>The primary hair renderer's metadata (null when the model has no weighted hair in this variant).</summary>
+                internal readonly PartyHairMeshInfo? PrimaryInfo;
+                /// <summary>The rebuilt sheets' parts, slots and acquired cloth submeshes (no mesh data or blend shapes).</summary>
+                internal readonly PreparedSurface[] Surfaces;
                 /// <summary>Meshes made for the variant, destroyed with it.</summary>
                 internal readonly List<Mesh> Owned = new();
                 /// <summary>The hair renderer's part (-1: the model has no weighted hair in this variant).</summary>
@@ -86,15 +110,15 @@ namespace FFXU.Runtime
                 internal double CaptureMs, ShapesMs, UploadMs, MaterialsMs, SolveMs, BuildMs;
                 internal double SlowReadMs, SlowWriteMs;
                 internal string SlowRead = "", SlowWrite = "";
-                
-                internal HairPrepared(HairVariant variant, HairSource source, Mesh?[] baseMeshes, Mesh?[] meshes,
-                    HairSource.PartPlan[] plan, HairSource.Surface[] surfaces, int primary, int serial)
+
+                internal HairPrepared(HairVariant variant, Mesh?[] baseMeshes, Mesh?[] meshes,
+                    int[]?[] hairSubmeshes, PartyHairMeshInfo? primaryInfo, PreparedSurface[] surfaces, int primary, int serial)
                 {
                     Variant = variant;
-                    Source = source;
                     Base = baseMeshes;
                     Meshes = meshes;
-                    Plan = plan;
+                    HairSubmeshes = hairSubmeshes;
+                    PrimaryInfo = primaryInfo;
                     Surfaces = surfaces;
                     Primary = primary;
                     Serial = serial;
@@ -249,11 +273,19 @@ namespace FFXU.Runtime
                         ? GetOrCreateDraped(baseMesh, part.ClothSubmeshes, part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget)
                         : baseMesh;
                     if (wantSwappedMesh && hair) HairPrepCost.Add(HairPrepCost.Draped, draped);
-                    // Lane B247: a model whose hair is not rebuilt takes this path for good, so its garment hangs here, as the
-                    // synchronous path hangs it; an instance waiting for a worker's variant draws the plain meshes.
+                    // Lane B247 / B258: a model whose hair is not rebuilt takes this path for good. Never run
+                    // GarmentSkin.Hang synchronously on the main thread: use the cached garment mesh or kick off
+                    // EnsureGarmentAsync on a worker (next sync picks it up automatically, as EnsureSmoothedAsync does).
                     if (garments && !LiveLook.Classic && !Effects.GarmentSkin.Old && part.ClothSubmeshes != null
                         && part.Renderer is SkinnedMeshRenderer garmentSkin)
-                        target = GetOrCreateGarment(target, garmentSkin, instance);
+                    {
+                        if (_garmentMeshes.TryGetValue(target, out var gm)) target = gm;
+                        else
+                        {
+                            allReady = false;
+                            _ = EnsureGarmentAsync(target, garmentSkin, instance, CancellationToken.None);
+                        }
+                    }
                     if (part.Renderer is SkinnedMeshRenderer smr) SwapSkinnedMesh(smr, target);
                     else if (part.Renderer.TryGetComponent<MeshFilter>(out var mf))
                     {
@@ -262,6 +294,8 @@ namespace FFXU.Runtime
                 }
                 instance.AppliedSmooth = wantSmooth && allReady;
                 instance.AppliedHairSurfaceSetting = false;
+                instance.BaseDetailPending = !allReady;
+                instance.StampDetailState();
                 Effects.ClothView.DropBasesWithoutUvs(instance);
                 return allReady;
             }
@@ -299,7 +333,7 @@ namespace FFXU.Runtime
                         SwapSkinnedMesh(smr, mesh);
                         double took = HairPrepCost.MsSince(at);
                         if (took > slowMs) { slowMs = took; slowPart = mesh != null ? mesh.name : "?"; }
-                        var subs = i < prepared.Plan.Length ? prepared.Plan[i].HairSubmeshes : null;
+                        var subs = i < prepared.HairSubmeshes.Length ? prepared.HairSubmeshes[i] : null;
                         if (subs != null && subs.Length > 0)
                         {
                             partHairSubs[i] = subs;
@@ -308,7 +342,7 @@ namespace FFXU.Runtime
                         }
                         if (i == prepared.Primary)
                         {
-                            instance.HairInfo = prepared.Plan[i].Weights!.Info;
+                            instance.HairInfo = prepared.PrimaryInfo;
                             instance.HairRenderer = smr;
                         }
                     }
@@ -328,6 +362,8 @@ namespace FFXU.Runtime
                 instance.HairApplied = prepared.Variant;
                 instance.AppliedSmooth = prepared.Variant.Smooth;
                 instance.AppliedHairSurfaceSetting = prepared.Variant.Sheets;
+                instance.BaseDetailPending = false;
+                instance.StampDetailState();
                 Effects.ClothView.DropBasesWithoutUvs(instance);
                 HairPrepCost.Add(HairPrepCost.Apply, apply);
                 if (HairPrepCost.Logging)
@@ -511,40 +547,26 @@ namespace FFXU.Runtime
                 return hair;
             }
 
-            private bool? _canHang;
-
             /// <summary>
             /// Lane B247: whether a variant asked now hangs its garments from their pins (the Remastered look, not the
             /// old binding), for a model that can: one with a rig map naming its thighs. Main thread; read once an asset.
             /// </summary>
-            private bool GarmentsWanted()
-            {
-                if (LiveLook.Classic || Effects.GarmentSkin.Old) return false;
-                if (!_canHang.HasValue)
-                {
-                    bool can = false;
-                    if (GlbPath != null && System.IO.File.Exists(Animation.RigMaps.PathBeside(GlbPath)))
-                        can = Animation.RigMaps.For(_name, GlbPath) is { } map && Effects.GarmentSkin.Thighs(map, out _, out _);
-                    _canHang = can;
-                }
-                return _canHang.Value;
-            }
+            private bool GarmentsWanted() =>
+                !LiveLook.Classic && !Effects.GarmentSkin.Old && TryGetThighs(out _, out _);
 
-            /// <summary>Main thread: per part, what the garment hang (lane B247) needs of the instance that asked: its cloth
-            /// bindings to the part's renderer and how deep the model's leg bones are. Null where the part hangs as it came.</summary>
+            /// <summary>Main thread: per part, what the garment hang (lane B247 / B258) needs of the instance that asked:
+            /// its cloth surface descriptors (no renderer reference) and how deep the model's leg bones are. Null where
+            /// the part hangs as it came.</summary>
             private Looks.Hair.HairSource.Garment?[] CaptureGarments(HairVariant variant, Instance instance, List<Part> parts)
             {
                 var garments = new Looks.Hair.HairSource.Garment?[parts.Count];
-                if (!variant.Garments || GlbPath == null
-                    || !System.IO.File.Exists(Animation.RigMaps.PathBeside(GlbPath))) return garments;
-                var map = Animation.RigMaps.For(_name, GlbPath);
-                if (map == null || !Effects.GarmentSkin.Thighs(map, out int left, out int right)) return garments;
+                if (!variant.Garments || !TryGetThighs(out int left, out int right)) return garments;
                 for (int i = 0; i < parts.Count; i++)
                 {
                     if (parts[i].ClothSubmeshes == null || parts[i].Renderer is not SkinnedMeshRenderer skin) continue;
-                    var bindings = new List<Effects.ClothView.Binding>();
-                    foreach (var binding in instance.Cloth) if (binding.Renderer == skin) bindings.Add(binding);
-                    garments[i] = new Looks.Hair.HairSource.Garment(bindings.ToArray(),
+                    var bindings = Effects.GarmentSkin.SurfaceBindingsOf(instance.Cloth, skin);
+                    if (bindings.Length == 0) continue;
+                    garments[i] = new Looks.Hair.HairSource.Garment(bindings,
                         Effects.GarmentSkin.LegDepth(skin.bones, left, right));
                 }
                 return garments;
@@ -696,6 +718,10 @@ namespace FFXU.Runtime
                     for (int i = 0; i < parts.Length; i++)
                     {
                         var p = parts[i];
+                        // Lane B258: skip garment capture and solve for meshes already proven to have nothing to change.
+                        if (i < job.Source.Garments.Length && job.Source.Garments[i] != null
+                            && _garmentNoChange.Contains((p.Base, displaced)))
+                            job.Source.Garments[i] = null;
                         job.Data[i] = new HairPartData(p.Base, wantGuides: p.Skinned,
                             wantUv2: displaced && p.MeshIndex >= 0 && p.PrimitiveIndices != null,
                             wantDrape: variant.Drape && p.ClothSubmeshes != null);
@@ -771,6 +797,8 @@ namespace FFXU.Runtime
                             if (mesh != null) job.Meshes[i] = mesh;
                             job.Part++;
                         }
+                        // Lane B258: release the staging arrays right after upload; Materials only needs MaterialMarks/Copies.
+                        job.Data = Array.Empty<HairPartData>();
                         BeginHairMaterials(job);
                         break;
 
@@ -902,9 +930,29 @@ namespace FFXU.Runtime
             private void FinishHairJob(HairJob job)
             {
                 int count = job.Source.Parts.Length;
+                bool displaced = job.Variant.Drape && job.Variant.Retarget != null && job.Variant.Retarget.DisplacementTargets.Count > 0;
                 var bases = new Mesh?[count];
-                for (int i = 0; i < count; i++) bases[i] = job.Source.Parts[i].Base;
-                var prepared = new HairPrepared(job.Variant, job.Source, bases, job.Meshes, job.Plan, job.Surfaces, job.Primary, ++_hairSerial);
+                var hairSubmeshes = new int[]?[count];
+                for (int i = 0; i < count; i++)
+                {
+                    var baseMesh = job.Source.Parts[i].Base;
+                    bases[i] = baseMesh;
+                    hairSubmeshes[i] = i < job.Plan.Length ? job.Plan[i].HairSubmeshes : null;
+                    // Lane B258: cache "nothing to change" per source mesh so later variants skip garment capture & pass.
+                    if (i < job.Source.Garments.Length && job.Source.Garments[i] != null
+                        && i < job.Plan.Length && !job.Plan[i].Garment && baseMesh != null)
+                    {
+                        _garmentNoChange.Add((baseMesh, displaced));
+                        if (!displaced && job.Plan[i].Uv2 == null) _garmentMeshes[baseMesh] = baseMesh;
+                    }
+                }
+                var primaryInfo = job.Primary >= 0 && job.Primary < job.Plan.Length ? job.Plan[job.Primary].Weights?.Info : null;
+                var surfaces = job.Surfaces.Length == 0
+                    ? Array.Empty<PreparedSurface>()
+                    : new PreparedSurface[job.Surfaces.Length];
+                for (int i = 0; i < job.Surfaces.Length; i++)
+                    surfaces[i] = new PreparedSurface(job.Surfaces[i].Part, job.Surfaces[i].Slots, job.Surfaces[i].Acquired);
+                var prepared = new HairPrepared(job.Variant, bases, job.Meshes, hairSubmeshes, primaryInfo, surfaces, job.Primary, ++_hairSerial);
                 foreach (var mesh in job.Meshes) if (mesh != null) prepared.Owned.Add(mesh);
                 prepared.CaptureMs = job.CaptureMs;
                 prepared.ShapesMs = job.ShapesMs;
@@ -966,11 +1014,10 @@ namespace FFXU.Runtime
                 Debug.LogWarning($"ffx hair prep: {_name} {job.Variant} failed ({e.Message}); the model keeps its plain meshes");
                 int count = job.Source.Parts.Length;
                 var bases = new Mesh?[count];
-                var plan = new HairSource.PartPlan[count];
-                for (int i = 0; i < count; i++) { bases[i] = job.Source.Parts[i].Base; plan[i] = new HairSource.PartPlan(); }
+                for (int i = 0; i < count; i++) bases[i] = job.Source.Parts[i].Base;
                 DropHairJob(job);
                 if (_hairJob == job) _hairJob = null;
-                var plain = new HairPrepared(job.Variant, job.Source, bases, new Mesh?[count], plan, Array.Empty<HairSource.Surface>(), -1, ++_hairSerial);
+                var plain = new HairPrepared(job.Variant, bases, new Mesh?[count], new int[]?[count], null, Array.Empty<PreparedSurface>(), -1, ++_hairSerial);
                 CacheHairPrepared(plain);
                 LastHairPrepared = plain;
             }

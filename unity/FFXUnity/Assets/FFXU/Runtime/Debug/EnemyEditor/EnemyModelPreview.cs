@@ -155,6 +155,15 @@ namespace FFXU.Runtime.DebugTools
                 _renderRequested = false;
                 return;
             }
+            if (_instance != null)
+            {
+                StageDetailSync.Sync(_instance, out bool detailSwapped);
+                if (detailSwapped)
+                {
+                    CollectDraws(_instance);
+                    _drawnFrame = -1;
+                }
+            }
             if (_idle)
             {
                 if (!AdvanceIdle(dt))
@@ -331,6 +340,35 @@ namespace FFXU.Runtime.DebugTools
             _far = distance + radius * 2f;
             _projection = Matrix4x4.Perspective(Fov, 1f, _near, _far);
 
+            CollectDraws(model);
+            HideFromWorld();
+            model.Root.SetActive(true);
+            _ready = _draws.Count > 0;
+            if (!_ready) _failed = true;
+            if (_idle && _ready)
+            {
+                _bones = new StateView3D.BoneDriver(model);
+                _skins.Clear();
+                foreach (var part in model.Parts)
+                    if (part.Renderer is SkinnedMeshRenderer skin)
+                    {
+                        // posed offscreen (its layer is culled from the world camera): skin on every draw
+                        skin.forceMatrixRecalculationPerRender = true;
+                        _skins.Add(skin);
+                    }
+                pivot.localRotation = Quaternion.Euler(0f, IdleYaw, 0f);
+            }
+        }
+
+        /// <summary>Tests (lane B258): stages a pre-instantiated model so Tick exercises detail sync.</summary>
+        internal void StageModelForTest(ClassicLibrary.Instance model, string modelName = "c002")
+        {
+            _modelName = modelName;
+            StageModel(model);
+        }
+
+        private void CollectDraws(ClassicLibrary.Instance model)
+        {
             _draws.Clear();
             foreach (var part in model.Parts)
             {
@@ -359,23 +397,6 @@ namespace FFXU.Runtime.DebugTools
                 int j = i - 1;
                 while (j >= 0 && _draws[j].Queue > key.Queue) { _draws[j + 1] = _draws[j]; j--; }
                 _draws[j + 1] = key;
-            }
-            HideFromWorld();
-            model.Root.SetActive(true);
-            _ready = _draws.Count > 0;
-            if (!_ready) _failed = true;
-            if (_idle && _ready)
-            {
-                _bones = new StateView3D.BoneDriver(model);
-                _skins.Clear();
-                foreach (var part in model.Parts)
-                    if (part.Renderer is SkinnedMeshRenderer skin)
-                    {
-                        // posed offscreen (its layer is culled from the world camera): skin on every draw
-                        skin.forceMatrixRecalculationPerRender = true;
-                        _skins.Add(skin);
-                    }
-                pivot.localRotation = Quaternion.Euler(0f, IdleYaw, 0f);
             }
         }
 
