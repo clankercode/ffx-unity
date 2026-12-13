@@ -1,0 +1,178 @@
+#nullable enable
+using System;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>
+    /// Lane B314: EditMode tests for <see cref="ResultsSizeAnimator"/> — single ease-in-out curve, mid-way retargeting
+    /// without a jump or overshoot, exact settlement, frame-rate drop protection, and zero per-frame allocations.
+    /// </summary>
+    public sealed class ResultsSmoothTests
+    {
+        [Test]
+        public void EasesSmoothlyToTargetAndSettlesExactly()
+        {
+            var anim = new ResultsSizeAnimator();
+            anim.Snap(0f);
+            anim.SetTarget(46f, 0.28f);
+            Assert.That(anim.Active, Is.True);
+            Assert.That(anim.Value, Is.EqualTo(0f));
+
+            const float dt = 1f / 60f;
+            float prev = anim.Value;
+            float maxStep = 0f;
+            int frames = 0;
+            while (anim.Active && frames < 120)
+            {
+                bool changed = anim.Step(dt);
+                Assert.That(changed, Is.True);
+                Assert.That(anim.Value, Is.GreaterThanOrEqualTo(prev), "strictly monotonic rise");
+                Assert.That(anim.Value, Is.LessThanOrEqualTo(46f), "no overshoot");
+                float step = anim.Value - prev;
+                if (step > maxStep) maxStep = step;
+                prev = anim.Value;
+                frames++;
+            }
+
+            Assert.That(anim.Active, Is.False, "settled within duration");
+            Assert.That(anim.Value, Is.EqualTo(46f), "settled exactly on target");
+            Assert.That(frames, Is.InRange(15, 20), "0.28s at 60 fps is ~17 frames");
+            Assert.That(maxStep, Is.LessThan(ResultsSmoothSelfTest.BaseStepLimit),
+                $"a 46 px row step ({maxStep:F2} px) stays under 1/8 of row height ({ResultsSmoothSelfTest.BaseStepLimit:F2} px)");
+            Assert.That(anim.Step(dt), Is.False, "settled animator returns false (no layout rebuilds)");
+            Assert.That(anim.Velocity, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void RetargetingMidWaySameDirectionHasNoJumpOrOvershoot()
+        {
+            var anim = new ResultsSizeAnimator();
+            anim.Snap(0f);
+            anim.SetTarget(46f, 0.28f);
+
+            const float dt = 1f / 60f;
+            for (int i = 0; i < 8; i++) anim.Step(dt);
+            float beforeRetarget = anim.Value;
+            float velBefore = anim.Velocity;
+            Assert.That(beforeRetarget, Is.GreaterThan(10f).And.LessThan(36f));
+            Assert.That(velBefore, Is.GreaterThan(0f));
+
+            // Retarget further upward mid-way (e.g. a second row joins while the first is still opening).
+            anim.SetTarget(92f, 0.28f);
+            Assert.That(anim.Value, Is.EqualTo(beforeRetarget), "retarget must never jump on the call itself");
+            Assert.That(anim.Active, Is.True);
+
+            float prev = anim.Value;
+            for (int i = 0; i < 60 && anim.Active; i++)
+            {
+                float allowed = anim.MaxCurveStep(dt) + 0.01f;
+                anim.Step(dt);
+                float step = anim.Value - prev;
+                Assert.That(step, Is.GreaterThanOrEqualTo(0f), "stays monotonic after same-direction retarget");
+                Assert.That(step, Is.LessThanOrEqualTo(allowed), "never exceeds curve max step");
+                Assert.That(anim.Value, Is.LessThanOrEqualTo(92f), "never overshoots new target");
+                prev = anim.Value;
+            }
+            Assert.That(anim.Active, Is.False);
+            Assert.That(anim.Value, Is.EqualTo(92f));
+        }
+
+        [Test]
+        public void RetargetingMidWayOppositeDirectionReversesSmoothlyWithoutJump()
+        {
+            var anim = new ResultsSizeAnimator();
+            anim.Snap(0f);
+            anim.SetTarget(46f, 0.28f);
+
+            const float dt = 1f / 60f;
+            for (int i = 0; i < 8; i++) anim.Step(dt);
+            float peak = anim.Value;
+
+            // Member leaves while still animating in: smoothly reverses back to 0 without jumping or going negative.
+            anim.SetTarget(0f, 0.28f);
+            Assert.That(anim.Value, Is.EqualTo(peak), "no jump on reverse retarget");
+            float prev = anim.Value;
+            for (int i = 0; i < 60 && anim.Active; i++)
+            {
+                anim.Step(dt);
+                Assert.That(anim.Value, Is.LessThanOrEqualTo(prev), "monotonic decrease toward 0");
+                Assert.That(anim.Value, Is.GreaterThanOrEqualTo(0f), "never undershoots 0");
+                Assert.That(prev - anim.Value, Is.LessThanOrEqualTo(ResultsSmoothSelfTest.BaseStepLimit));
+                prev = anim.Value;
+            }
+            Assert.That(anim.Active, Is.False);
+            Assert.That(anim.Value, Is.EqualTo(0f));
+        }
+
+        [Test]
+        public void FrameRateDropClampsStepSoItNeverJumpsInOneFrame()
+        {
+            var anim = new ResultsSizeAnimator();
+            anim.Snap(0f);
+            anim.SetTarget(46f, 0.28f);
+
+            // Simulate a 250 ms hitch (4 fps spike): must advance by at most MaxStepDt (1/30 s), not snap to 46.
+            anim.Step(0.25f);
+            Assert.That(anim.Active, Is.True, "hitch must not snap animation to completion in 1 frame");
+            Assert.That(anim.Value, Is.LessThan(10f), "bounded advance during a 250 ms stall");
+
+            // Invalid/negative dt is ignored safely.
+            float held = anim.Value;
+            Assert.That(anim.Step(0f), Is.False);
+            Assert.That(anim.Step(-0.1f), Is.False);
+            Assert.That(anim.Step(float.NaN), Is.False);
+            Assert.That(anim.Step(float.PositiveInfinity), Is.False);
+            Assert.That(anim.Value, Is.EqualTo(held));
+        }
+
+        [Test]
+        public void CurveDerivativeStaysBoundedAcrossAllValidSlopes()
+        {
+            for (int ki = 0; ki <= 15; ki++)
+            {
+                float k = ki * 0.1f;
+                float prev = ResultsSizeAnimator.EvalCurve(0f, k);
+                Assert.That(prev, Is.EqualTo(0f));
+                const int n = 200;
+                for (int i = 1; i <= n; i++)
+                {
+                    float t = i / (float)n;
+                    float cur = ResultsSizeAnimator.EvalCurve(t, k);
+                    Assert.That(cur, Is.GreaterThanOrEqualTo(prev - 1e-6f), $"monotonic for k={k:F1} at t={t:F3}");
+                    Assert.That(cur, Is.LessThanOrEqualTo(1f + 1e-6f), $"no overshoot for k={k:F1}");
+                    float slope = (cur - prev) * n;
+                    Assert.That(slope, Is.LessThanOrEqualTo(ResultsSizeAnimator.MaxNormSlope + 0.02f),
+                        $"bounded slope for k={k:F1} at t={t:F3}");
+                    prev = cur;
+                }
+                Assert.That(prev, Is.EqualTo(1f));
+            }
+        }
+
+        [Test]
+        public void SameTargetDoesNotRestartRunningAnimationAndAllocatesNothing()
+        {
+            var anim = new ResultsSizeAnimator();
+            anim.Snap(0f);
+            anim.SetTarget(46f, 0.28f);
+            anim.Step(0.05f);
+            float mid = anim.Value;
+
+            // Calling SetTarget every frame with the same target must not reset progress.
+            anim.SetTarget(46f, 0.28f);
+            anim.Step(0.05f);
+            Assert.That(anim.Value, Is.GreaterThan(mid));
+
+            // Zero heap allocations while stepping and retargeting.
+            Assert.That(Allocations.Least(() =>
+            {
+                anim.SetTarget(92f, 0.28f);
+                anim.Step(1f / 60f);
+                anim.SetTarget(92f, 0.28f);
+                anim.Step(1f / 60f);
+            }), Is.EqualTo(0), "ResultsSizeAnimator allocates 0 bytes");
+        }
+    }
+}

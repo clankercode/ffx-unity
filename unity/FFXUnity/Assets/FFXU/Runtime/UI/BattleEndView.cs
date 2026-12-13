@@ -43,7 +43,7 @@ namespace FFXU.Runtime.UI
         private static readonly string[] Plus = Series("+", 100), Times = Series("×", 256);
 
         private readonly Backdrop _root;
-        private readonly VisualElement _backdropLayer, _panel, _apSection, _gilSection, _itemsColumn, _gearColumn, _heldColumn;
+        private readonly VisualElement _backdropLayer, _panel, _apSection, _spoils, _gilSection, _itemsColumn, _gearColumn, _heldColumn, _hintRow;
         private readonly PcMenuBackdrop _backdrop;
         private readonly ResultsBackdropCapture _capture;
         private readonly Label _phase, _bonus, _party, _counted, _noItems, _noGear, _wonTitle, _heldTitle, _full;
@@ -107,6 +107,7 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal BattleEnd Staged;
         internal BattleView StagedView;
+        internal bool StagedAllowLeave;
         private readonly ResultsModel _stagedResults = new();
         /// <summary>For the checks: the exchange is shown, and the rows of the gear held.</summary>
         internal bool ExchangeOpen => _open && _exchange;
@@ -137,6 +138,21 @@ namespace FFXU.Runtime.UI
         internal int SurveyItemOption;
         internal VisualElement ItemsColumn => _itemsColumn;
         internal VisualElement GearColumn => _gearColumn;
+        internal VisualElement PanelElement => _panel;
+        internal VisualElement ApSectionElement => _apSection;
+        internal VisualElement SpoilsElement => _spoils;
+        internal VisualElement GilSectionElement => _gilSection;
+        internal VisualElement HeldColumnElement => _heldColumn;
+        internal VisualElement ModelsTrayElement => _modelsTray;
+        internal VisualElement HintElement => _hintRow;
+        internal VisualElement FullBannerElement => _full;
+        internal int MemberRowCount => _rows.Length;
+        internal VisualElement MemberRowElement(int i) => (uint)i < (uint)_rows.Length ? _rows[i].Root : null;
+        internal int ItemRowCount => _items.Length;
+        internal VisualElement ItemRowElement(int i) => (uint)i < (uint)_items.Length ? _items[i].Root : null;
+        internal int ActiveMemberCount => _count;
+        internal bool IsAnimatingForTest => false;
+        internal float CurveMaxStepForTest(float dt) => 0f;
         /// <summary>
         /// Lane B107: in Equipment won only the 3D tray gives way. The stylesheet gives every child of the column
         /// <c>flex-shrink: 0</c> for it: when the panel is full, flex shrank the equipment list to make room for the
@@ -240,9 +256,9 @@ namespace FFXU.Runtime.UI
             _bonus = Ui.Label(apHead, "br-bonus");
             for (int i = 0; i < _rows.Length; i++) _rows[i] = new MemberRow(_apSection);
 
-            var spoils = Box(_panel, "br-spoils");
+            _spoils = Box(_panel, "br-spoils");
             // the exchange replaces the gil and item pages, as the game's does (the AP rows stay)
-            _gilSection = Column(spoils, "Gil", out _);
+            _gilSection = Column(_spoils, "Gil", out _);
             _gilSection.AddToClassList("br-col-gil");
             _gil = new Amount(_gilSection, "br-gil");
             var party = Box(_gilSection, "br-party");
@@ -250,13 +266,13 @@ namespace FFXU.Runtime.UI
             _party = Ui.Label(party, "br-party-value");
             _counted = Ui.Label(_gilSection, "br-counted");
 
-            _itemsColumn = Column(spoils, "Items", out _);
+            _itemsColumn = Column(_spoils, "Items", out _);
             _itemsColumn.AddToClassList("br-col-items");
             for (int i = 0; i < _items.Length; i++) _items[i] = new ItemRow(_itemsColumn);
             _noItems = Ui.Label(_itemsColumn, "br-empty", "No items");
 
             // as the game's exchange: the gear held on the left (side 0, Left), the gear won on the right (side 1, Right)
-            _heldColumn = Column(spoils, "Equipment held", out _heldTitle);
+            _heldColumn = Column(_spoils, "Equipment held", out _heldTitle);
             _above = More(_heldColumn, -ScrollStep);
             _held = ui.Menu(_heldColumn, "spoils-held");
             _below = More(_heldColumn, ScrollStep);
@@ -267,7 +283,7 @@ namespace FFXU.Runtime.UI
             // a row of the side the game's cursor is not on does nothing by itself: the click on its column moves there
             _otherSide = (_, _) => { };
 
-            _gearColumn = Column(spoils, "Equipment won", out _wonTitle);
+            _gearColumn = Column(_spoils, "Equipment won", out _wonTitle);
             _gearColumn.AddToClassList(GearColumnClass);
             _gear = ui.Menu(_gearColumn, "spoils-gear");
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
@@ -298,14 +314,14 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _cardRows.Length; i++) _cardRows[i] = Ui.Label(_card, "br-card-ability");
             Ui.Show(_card, false);
 
-            var hint = Box(_panel, "br-hint");
-            _hint = Ui.Label(hint, "br-hint-key");
-            _pointer = Ui.Label(hint, "br-hint-pointer");
-            _back = Ui.Label(hint, "br-done", "Back");
+            _hintRow = Box(_panel, "br-hint");
+            _hint = Ui.Label(_hintRow, "br-hint-key");
+            _pointer = Ui.Label(_hintRow, "br-hint-pointer");
+            _back = Ui.Label(_hintRow, "br-done", "Back");
             _back.AddToClassList("br-back");
             _back.pickingMode = PickingMode.Position;
             // the game's Select leaves the exchange; the button is how a mouse or a finger sends it
-            _done = Ui.Label(hint, "br-done", "Done");
+            _done = Ui.Label(_hintRow, "br-done", "Done");
             _done.pickingMode = PickingMode.Position;
             Ui.Show(_root, false);
         }
@@ -371,7 +387,7 @@ namespace FFXU.Runtime.UI
             if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State)) _closing = true;
             var r = BattleData.Shared.Results;
             bool growth = BattleData.Shared.Available;
-            if (Staged != null) { _stagedResults.Update(Staged, view); r = _stagedResults; growth = true; }
+            if (Staged != null) { _stagedResults.Update(Staged, view, StagedAllowLeave); r = _stagedResults; growth = true; }
 
             _count = Math.Min(r.Count, _rows.Length);
             // The exchange needs the panel's height for its lists, and the AP is counted by then: the characters'
