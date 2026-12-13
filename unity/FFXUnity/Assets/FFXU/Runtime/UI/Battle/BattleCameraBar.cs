@@ -58,6 +58,39 @@ namespace FFXU.Runtime.UI.Battle
         /// (the owner's "Camera3053ato3600": "Camera · auto" under "Iron Giant 3053 / 3600").
         /// </summary>
         internal static Rect DrawnBound { get; private set; }
+        private static BattleCameraBar? _boundOwner;
+
+        internal void SetDrawnBound(Rect bound)
+        {
+            if (bound.width > 0f && bound.height > 0f && float.IsFinite(bound.x + bound.y))
+            {
+                DrawnBound = bound;
+                _boundOwner = this;
+            }
+            else ClearDrawnBound();
+        }
+
+        internal void ClearDrawnBound()
+        {
+            if (ReferenceEquals(_boundOwner, this))
+            {
+                DrawnBound = default;
+                _boundOwner = null;
+            }
+        }
+
+        internal void Dispose()
+        {
+            _drawn = false;
+            _game = null;
+            ClearDrawnBound();
+        }
+
+        internal static void ResetForTest()
+        {
+            DrawnBound = default;
+            _boundOwner = null;
+        }
 
         private readonly BattleCameras _cameras;
         private readonly VisualElement _tool, _bar;
@@ -194,7 +227,7 @@ namespace FFXU.Runtime.UI.Battle
                 _pinned = false;
                 Ui.Show(_tool, false);
                 _shown = long.MinValue;
-                DrawnBound = default;
+                ClearDrawnBound();
                 return;
             }
             double now = Time.realtimeSinceStartupAsDouble;
@@ -225,8 +258,7 @@ namespace FFXU.Runtime.UI.Battle
                 Ui.Show(_padCap, pad != null);
             }
             Ui.Show(_tool, true);
-            var bound = _tool.worldBound;
-            DrawnBound = bound.width > 0f && bound.height > 0f && float.IsFinite(bound.x + bound.y) ? bound : default;
+            SetDrawnBound(_tool.worldBound);
         }
 
         /// <summary>

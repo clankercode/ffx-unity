@@ -245,5 +245,43 @@ namespace FFXU.Tests
             // the Controls page lists it with the pad's button, as the room map's
             Assert.AreEqual(".  ·  L3", FfxuKeys.Shown(prefs, FfxuAction.CameraNext));
         }
+
+        [Test]
+        public void DisposingTheBattleHudResetsTheCameraBarDrawnBound()
+        {
+            var root1 = new UnityEngine.UIElements.VisualElement();
+            var root2 = new UnityEngine.UIElements.VisualElement();
+            var hud1 = new FFXU.Runtime.UI.BattleHudView(root1);
+            try
+            {
+                var rect1 = new UnityEngine.Rect(800f, 12f, 220f, 36f);
+                hud1.CameraBar.SetDrawnBound(rect1);
+                Assert.AreEqual(rect1, BattleCameraBar.DrawnBound);
+
+                // Covering the HUD clears the static keep-out bound while hidden.
+                hud1.Cover(true);
+                Assert.AreEqual(default(UnityEngine.Rect), BattleCameraBar.DrawnBound, "covering clears the bound");
+
+                // Re-drawn, then disposed: the bound is reset so post-battle mod windows don't keep out of a stale rect.
+                hud1.Cover(false);
+                hud1.CameraBar.SetDrawnBound(rect1);
+                Assert.AreEqual(rect1, BattleCameraBar.DrawnBound);
+                hud1.Dispose();
+                Assert.AreEqual(default(UnityEngine.Rect), BattleCameraBar.DrawnBound, "disposing resets the bound");
+
+                // Disposing an older HUD must not clobber a newer HUD's live bound.
+                var hud2 = new FFXU.Runtime.UI.BattleHudView(root2);
+                try
+                {
+                    var rect2 = new UnityEngine.Rect(820f, 16f, 200f, 32f);
+                    hud2.CameraBar.SetDrawnBound(rect2);
+                    hud1.Dispose();
+                    Assert.AreEqual(rect2, BattleCameraBar.DrawnBound, "disposing an older HUD leaves the live HUD's bound");
+                }
+                finally { hud2.Dispose(); }
+                Assert.AreEqual(default(UnityEngine.Rect), BattleCameraBar.DrawnBound, "disposing the live HUD clears it");
+            }
+            finally { hud1.Dispose(); }
+        }
     }
 }
