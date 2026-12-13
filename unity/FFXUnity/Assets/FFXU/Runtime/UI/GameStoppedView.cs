@@ -53,6 +53,97 @@ namespace FFXU.Runtime.UI
         internal static string FormatHeadline(string? reason) =>
             $"The game stopped: {CleanReason(reason)}";
 
+        /// <summary>The longest reason the screen's headline shows (two lines of its type in the narrowest panel).</summary>
+        internal const int HeadlineReasonMax = 80;
+
+        /// <summary>
+        /// The headline's reason (lane B266): the reason without the native caller chain (<c>called from a &lt;- b ...</c>)
+        /// or its <c>, an import</c> tag, cut to <see cref="HeadlineReasonMax"/> characters. The whole reason stays in the
+        /// report (<see cref="BuildReport"/>), which the screen's report box shows and Copy report copies.
+        /// </summary>
+        internal static string ShortReason(string? reason)
+        {
+            string text = CleanReason(reason);
+            int chain = text.IndexOf(" called from ", StringComparison.Ordinal);
+            if (chain < 0) chain = text.IndexOf(" <- ", StringComparison.Ordinal);
+            if (chain > 0) text = text.Substring(0, chain).TrimEnd();
+            text = text.Replace(", an import)", ")");
+            if (text.Length > HeadlineReasonMax) text = text.Substring(0, HeadlineReasonMax - 1).TrimEnd() + "…";
+            return text;
+        }
+
+        /// <summary>The screen's headline: "The game stopped: " and <see cref="ShortReason"/>.</summary>
+        internal static string ShortHeadline(string? reason) => $"The game stopped: {ShortReason(reason)}";
+
+        /// <summary>The report box's least height (panel units): a few lines of the report always show.</summary>
+        internal const float MinDetailHeight = 40f;
+
+        /// <summary>
+        /// The screen's layout rule (lane B266), on the laid-out rectangles (panel units, one space): the panel inside the
+        /// screen; every button, the status line and the key hints wholly inside the panel; no two of them overlapping,
+        /// nor the headline or the report box; the report box (when shown) at least <see cref="MinDetailHeight"/> tall.
+        /// Empty when the layout is right; otherwise one line per fault.
+        /// </summary>
+        internal static List<string> LayoutProblems(Rect screen, Rect panel, Rect headline, Rect? detail, Rect[] buttons,
+            Rect status, Rect help)
+        {
+            var problems = new List<string>();
+            const float slack = 0.5f;
+            bool Inside(Rect outer, Rect inner) =>
+                inner.xMin >= outer.xMin - slack && inner.yMin >= outer.yMin - slack
+                && inner.xMax <= outer.xMax + slack && inner.yMax <= outer.yMax + slack;
+            bool Overlap(Rect a, Rect b) =>
+                a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0
+                && a.xMin < b.xMax - slack && b.xMin < a.xMax - slack && a.yMin < b.yMax - slack && b.yMin < a.yMax - slack;
+            string R(Rect r) => FormattableString.Invariant($"({r.x:F0},{r.y:F0} {r.width:F0}x{r.height:F0})");
+            if (!Inside(screen, panel)) problems.Add($"panel {R(panel)} runs off the screen {R(screen)}");
+            var parts = new List<(string Name, Rect Rect)> { ("headline", headline) };
+            if (detail is { } d)
+            {
+                parts.Add(("report box", d));
+                if (d.height < MinDetailHeight - slack) problems.Add($"report box {R(d)} is under {MinDetailHeight:F0} tall");
+            }
+            for (int i = 0; i < buttons.Length; i++) parts.Add(($"button {i}", buttons[i]));
+            parts.Add(("status", status));
+            parts.Add(("key hints", help));
+            foreach (var (name, rect) in parts)
+            {
+                if (name == "status" && rect.height <= 0) continue;
+                if (rect.width <= 0 || rect.height <= 0) problems.Add($"{name} {R(rect)} has no size");
+                else if (!Inside(panel, rect)) problems.Add($"{name} {R(rect)} is not wholly inside the panel {R(panel)}");
+            }
+            for (int i = 0; i < parts.Count; i++)
+                for (int j = i + 1; j < parts.Count; j++)
+                    if (Overlap(parts[i].Rect, parts[j].Rect))
+                        problems.Add($"{parts[i].Name} {R(parts[i].Rect)} overlaps {parts[j].Name} {R(parts[j].Rect)}");
+            return problems;
+        }
+
+        /// <summary>
+        /// The layout rule on a laid-out stopped screen (<paramref name="layer"/>, the <c>game-stopped-layer</c>), its parts
+        /// found by name, plus the headline's two-line limit. Empty when right.
+        /// </summary>
+        internal static List<string> LayoutProblems(VisualElement layer)
+        {
+            var panel = layer.Q("game-stopped-panel");
+            var headline = layer.Q<Label>("game-stopped-headline");
+            var detail = layer.Q("game-stopped-detail-box");
+            var status = layer.Q("game-stopped-status");
+            var help = layer.Q("game-stopped-help");
+            if (panel == null || headline == null || detail == null || status == null || help == null)
+                return new List<string> { "a part of the stopped screen is missing" };
+            var buttons = new Rect[ActionLabels.Length];
+            for (int i = 0; i < buttons.Length; i++) buttons[i] = layer.Q("game-stopped-action-" + i)?.worldBound ?? default;
+            Rect? box = detail.resolvedStyle.display == DisplayStyle.None ? null : detail.worldBound;
+            var problems = LayoutProblems(layer.worldBound, panel.worldBound, headline.worldBound, box, buttons,
+                status.worldBound, help.worldBound);
+            float size = headline.resolvedStyle.fontSize > 0 ? headline.resolvedStyle.fontSize : 22f;
+            if (headline.layout.height > size * 2.9f)
+                problems.Add(FormattableString.Invariant(
+                    $"headline is {headline.layout.height:F0} tall: more than two lines of {size:F0}"));
+            return problems;
+        }
+
         /// <summary>Builds a plain-text report suitable for clipboard copy or bug filing.</summary>
         internal static string BuildReport(string? reason, string? details, Snapshot? snapshot, string? buildLine)
         {
