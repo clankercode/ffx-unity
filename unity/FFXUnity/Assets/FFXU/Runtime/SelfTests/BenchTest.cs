@@ -483,7 +483,7 @@ namespace FFXU.Runtime
             if (press == Confirm && !settled) return false;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
-            if (ClipDir != null) Debug.Log($"ffx bench: summon press {press} at {seen} (update {s.Update})");
+            if (ClipDir != null) Debug.Log($"ffx bench: summon press {press} at {seen} (update {s.Update}, rows {m.BattleIds.Length / 2}: {BitConverter.ToString(m.BattleIds)})");
             if (press == Down && m.BattleDepth > 0 && _summonOpened) _aeonDowns++;
             // the aeon list's confirm: its intro starts now (the clip's start without --bench-clip-model). Only the list
             // the Summon row opened counts: another fighter's target window is a confirm at depth 1 too (lane B271)
