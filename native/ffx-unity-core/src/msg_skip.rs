@@ -444,7 +444,7 @@ pub struct Slot {
     pub voice_heard: bool,
     /// Lane B294: when (wall ms) a held voice end is let through; 0 until the voice first ends.
     pub voice_hold_until_ms: u64,
-    /// Lane B294: Confirm was pressed while the voice end was held: let it through now.
+    /// Lane B294: Confirm was pressed on the voiced line (voice playing or end held): never hold its end.
     pub voice_released: bool,
 }
 
@@ -497,6 +497,17 @@ impl Slot {
         self.crawl_finished = false;
         self.classic_ticks = classic_ticks;
         self.fast_ticks = compute_fast_lock_ticks(classic_ticks);
+        self.voice_heard = false;
+        self.voice_hold_until_ms = 0;
+        self.voice_released = false;
+    }
+
+    /// Lane B294: Confirm while this voiced line is up (its voice playing or its end held): its end is never held
+    /// after that, so one press closes one line, as at ×1.
+    pub const fn on_confirm(&mut self) {
+        if self.active && self.voice_heard {
+            self.voice_released = true;
+        }
     }
 
     /// Lane B294: whether the end of this line's voice must still read as playing. The game closes a voiced line
@@ -1198,12 +1209,11 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
         if voice {
             t.mark_all_voiced();
         }
-        // Lane B294: Confirm lets a held voice end through (as a press during the voice does at ×1).
+        // Lane B294: Confirm on a voiced line (while its voice plays or its end is held) lets the end through, as
+        // a press during the voice does at ×1: the line closes then, never a second press for one line.
         if mem.read::<u16>(TO_PAD_TRIG) & 0x20 != 0 {
             for s in &mut t.slots {
-                if s.voice_hold_until_ms != 0 {
-                    s.voice_released = true;
-                }
+                s.on_confirm();
             }
         }
         for (i, slot) in t.slots.iter_mut().enumerate() {
@@ -1843,5 +1853,19 @@ mod tests {
         let mut long = Slot { active: true, voice_heard: true, ticks_open: 600, ..Slot::default() };
         assert!(long.hold_voice_end(3999, 4.0));
         assert!(!long.hold_voice_end(VOICE_HOLD_CAP_MS, 4.0));
+    }
+
+    #[test]
+    fn confirm_while_the_voice_plays_closes_the_line_with_one_press() {
+        // ×2 run 1: "So, we are officially traitors" took two presses: the first came while the voice played.
+        let mut s = Slot { active: true, voice_heard: true, ticks_open: 94, ..Slot::default() };
+        s.on_confirm();
+        assert!(!s.hold_voice_end(1_000, 2.0));
+        // A new page starts with no voice state.
+        s.start_page(0x10, 2_000, 30);
+        assert!(!s.voice_heard && !s.voice_released && s.voice_hold_until_ms == 0);
+        // No voice heard yet: Confirm does not release a later voice.
+        s.on_confirm();
+        assert!(!s.voice_released);
     }
 }
