@@ -16,6 +16,9 @@ namespace FFXU.Runtime
     /// Lane B32's sphere grid check on the owner's Al Bhed ship saves (or any save): <c>--selftest-sphere-grid=explore</c>
     /// talks, advances the tutorial's plain lines, and logs the grid's zoom, panels and help with a picture at each
     /// change. It is the evidence run for the view; it never writes the save (loadpack copies only).
+    /// Lane B259: the walk and talk needs the Al Bhed ship tutorial (map 71, Rikku); on any other save there is no
+    /// tutorial NPC, so <c>explore</c> opens the grid from the field menu instead (the log says so) and checks the
+    /// same zoom and panel steps. A battle during the walk fails at once.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class SphereGridSelfTest : MonoBehaviour
