@@ -38,8 +38,10 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal const float StageAspect = 1.24f;
         private const float CellEdgeMargin = 0.03f;
         private const float BodySideMargin = 0.04f;
-        private const float GearSideMargin = 0.02f;
-        private const float MaxAbsYawTarget = 56f;
+        private const float GearSideMargin = 0.025f;
+        private const float MaxInwardYaw = 66f;
+        private const float MaxOutwardYaw = 54f;
+        private const int IdleEnvelopeSamples = 4;
         /// <summary>The most character models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
         internal const int MaxKept = 12;
         /// <summary>The most equipped weapon/armour instances kept across party members.</summary>
@@ -216,6 +218,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly float[] _cellFramedSafePMax = new float[MaxCells];
         private readonly float[] _cellFramedMaxShiftP = new float[MaxCells];
         private static readonly List<Vector3> ScratchHullVerts = new();
+        private static readonly List<Vector3> ScratchBodyPts = new(256);
+        private static readonly List<Vector3> ScratchGearPts = new(128);
         private static readonly Vector3[] Dop26Dirs = BuildDop26Dirs();
         private readonly string[] _prefetchModels = new string[MaxCells];
         private readonly string[] _prefetchWeapons = new string[MaxCells];
@@ -485,7 +489,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (!m.Instance.Root.activeSelf) m.Instance.Root.SetActive(true);
                 SetGearActive(m, true);
                 PoseGear(m);
-                EnsureCellExtent(i, m, _prefetchCount, strip: false);
+                EnsureCellExtent(i, m, _prefetchCount, strip: false, poseSeconds: 0f);
                 WarmDrawCell(i, m, warmMark);
                 return;
             }
@@ -779,12 +783,12 @@ namespace FFXU.Runtime.UI.PartyPicker
                 long quant = PickerCadence.PoseKey(sampleT);
                 bool poseNow = PickerCadence.ShouldPose(_cellDrawn[i], _animateOnlyMarked, isMarked, effectivePaused,
                     _cellPoseQuant[i], quant);
+                float poseSeconds = m.Clip != null && m.Clip.Length > 1e-4f ? (float)(sampleT % m.Clip.Length) : 0f;
                 if (poseNow)
                 {
                     if (m.Clip != null)
                     {
-                        float seconds = (float)(sampleT % m.Clip.Length);
-                        PlayPose(m, seconds);
+                        PlayPose(m, poseSeconds);
                         Poses++;
                     }
                     else
@@ -799,7 +803,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     PoseGear(m);
                 }
-                if (EnsureCellExtent(i, m, _cellCount, _animateOnlyMarked))
+                if (EnsureCellExtent(i, m, _cellCount, _animateOnlyMarked, poseSeconds))
                 {
                     _cellCanvasDirty[i] = true;
                     _cellAtlasDirty[i] = true;
@@ -1913,11 +1917,12 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         /// <summary>
         /// Lane B260: projects <paramref name="m"/>'s body bones and equipped gear hull points once per open/gear/layout
-        /// change across unfocused and focused cell views. When held gear would cross a safe screen edge by more than
-        /// the card's clean plinth shift, searches small 3/4 camera yaw turns first to foreshorten the protruding gear
-        /// without shrinking the body or pushing the character onto a neighbour's plinth.
+        /// change across unfocused and focused cell views (and across the idle cycle whenever near a screen edge).
+        /// When held gear would cross a safe screen edge by more than the card's clean plinth shift, searches inward
+        /// 3/4 camera yaw turns first so the companion faces heroically toward the lineup while foreshortening the
+        /// protruding gear without shrinking the body or pushing onto a neighbour's plinth.
         /// </summary>
-        private bool EnsureCellExtent(int cell, Member m, int count, bool strip)
+        private bool EnsureCellExtent(int cell, Member m, int count, bool strip, float poseSeconds)
         {
             if (CellExtentCurrent(cell, m, count, strip)) return false;
             bool weaponReady = GearReady(m.Weapon);
@@ -1936,26 +1941,64 @@ namespace FFXU.Runtime.UI.PartyPicker
             _cellFramedSafePMax[cell] = safeMax;
             _cellFramedMaxShiftP[cell] = maxShift;
 
-            MeasureCellExtent(cell, m, count, strip, hasYawOverride: false, yawTarget: 0f, out float bestMin, out float bestMax);
+            ScratchBodyPts.Clear();
+            ScratchGearPts.Clear();
+            CollectCurrentPoints(m, ScratchBodyPts, ScratchGearPts);
+            MeasureCachedExtent(cell, m, count, strip, hasYawOverride: false, yawTarget: 0f, out float bestMin, out float bestMax);
+
+            // If body+gear approaches a screen edge (or cell edge), sample evenly across the idle clip once so
+            // animation sway never pushes a weapon tip past the screen edge mid-idle.
+            const float swayProbePad = 0.25f;
+            bool nearEdge = !strip && (PickerFraming.ScreenOverflow(bestMin - swayProbePad, bestMax + swayProbePad, safeMin, safeMax, 0f) > 0f
+                || bestMin < -(StageAspect - CellEdgeMargin) || bestMax > (StageAspect - CellEdgeMargin));
+            if (nearEdge && m.Clip != null && m.Clip.Length > 1e-3f)
+            {
+                ScratchBodyPts.Clear();
+                ScratchGearPts.Clear();
+                for (int s = 0; s < IdleEnvelopeSamples; s++)
+                {
+                    PlayPose(m, m.Clip.Length * (s / (float)IdleEnvelopeSamples));
+                    CollectCurrentPoints(m, ScratchBodyPts, ScratchGearPts);
+                }
+                PlayPose(m, poseSeconds);
+                MeasureCachedExtent(cell, m, count, strip, hasYawOverride: false, yawTarget: 0f, out bestMin, out bestMax);
+            }
+
             bool bestOverride = false;
             float bestYaw = 0f;
             float bestOverflow = strip ? 0f : PickerFraming.ScreenOverflow(bestMin, bestMax, safeMin, safeMax, maxShift);
 
             if (!strip && bestOverflow > 1e-4f)
             {
-                // Prefer turning inward toward the centre of the party (left-edge overflow -> +yaw, right-edge -> -yaw)
+                // Search inward toward the centre of the party first (left-edge overflow -> +yaw, right-edge -> -yaw)
                 // so the companion faces heroically toward the lineup rather than away toward the screen border.
                 float overLeft = float.IsFinite(safeMin) ? Math.Max(0f, (safeMin - maxShift) - bestMin) : 0f;
                 float overRight = float.IsFinite(safeMax) ? Math.Max(0f, bestMax - (safeMax + maxShift)) : 0f;
                 int preferDir = overLeft >= overRight ? 1 : -1;
-                for (int step = 6; step <= (int)MaxAbsYawTarget; step += 6)
+                for (int step = 6; step <= (int)MaxInwardYaw; step += 6)
                 {
-                    for (int pass = 0; pass < 2; pass++)
+                    float target = preferDir * step;
+                    MeasureCachedExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
+                    float ov = PickerFraming.ScreenOverflow(cMin, cMax, safeMin, safeMax, maxShift);
+                    if (ov + 1e-4f < bestOverflow)
                     {
-                        float target = (pass == 0 ? preferDir : -preferDir) * step;
-                        MeasureCellExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
+                        bestOverflow = ov;
+                        bestOverride = true;
+                        bestYaw = target;
+                        bestMin = cMin;
+                        bestMax = cMax;
+                        if (bestOverflow <= 1e-4f) break;
+                    }
+                }
+                // Fall back to the opposite direction only if inward yaw still overflows significantly.
+                if (bestOverflow > 0.12f)
+                {
+                    for (int step = 6; step <= (int)MaxOutwardYaw; step += 6)
+                    {
+                        float target = -preferDir * step;
+                        MeasureCachedExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
                         float ov = PickerFraming.ScreenOverflow(cMin, cMax, safeMin, safeMax, maxShift);
-                        if (ov + 1e-4f < bestOverflow)
+                        if (ov + 0.08f < bestOverflow)
                         {
                             bestOverflow = ov;
                             bestOverride = true;
@@ -1965,9 +2008,11 @@ namespace FFXU.Runtime.UI.PartyPicker
                             if (bestOverflow <= 1e-4f) break;
                         }
                     }
-                    if (bestOverflow <= 1e-4f) break;
                 }
             }
+
+            ScratchBodyPts.Clear();
+            ScratchGearPts.Clear();
 
             float screenScale = strip ? 1f : PickerFraming.FitScreenExtent(bestMin, bestMax, safeMin, safeMax, maxShift);
             var (camShift, cellScale) = PickerFraming.FitCellHorizontal(bestMin / screenScale, bestMax / screenScale, StageAspect, CellEdgeMargin);
@@ -1995,19 +2040,52 @@ namespace FFXU.Runtime.UI.PartyPicker
             return cameraChanged;
         }
 
-        private void MeasureCellExtent(int cell, Member m, int count, bool strip, bool hasYawOverride, float yawTarget,
+        private static void CollectCurrentPoints(Member m, List<Vector3> bodyPts, List<Vector3> gearPts)
+        {
+            if (m.Bones != null)
+            {
+                for (int i = 0; i < m.Bones.BoneCount; i++)
+                {
+                    var t = m.Bones.BoneTransform(i);
+                    if (t != null) bodyPts.Add(t.position);
+                }
+            }
+            CollectGearPoints(m, m.Weapon, isWeapon: true, gearPts);
+            CollectGearPoints(m, m.Armour, isWeapon: false, gearPts);
+        }
+
+        private static void CollectGearPoints(Member m, GearPiece? g, bool isWeapon, List<Vector3> into)
+        {
+            if (g == null || g.Instance == null || g.Draws.Count == 0) return;
+            if (isWeapon && ReferenceEquals(m.FollowOf, g) && m.Follow.Count > 0)
+            {
+                for (int i = 0; i < m.Follow.Count; i++)
+                {
+                    var joint = m.Follow[i].Gear;
+                    if (joint != null) into.Add(joint.position);
+                }
+                return;
+            }
+            var hull = g.Hull;
+            if (hull.Length == 0) return;
+            var xform = g.Instance.Root.transform.localToWorldMatrix;
+            for (int i = 0; i < hull.Length; i++)
+                into.Add(xform.MultiplyPoint3x4(hull[i]));
+        }
+
+        private void MeasureCachedExtent(int cell, Member m, int count, bool strip, bool hasYawOverride, float yawTarget,
             out float pMin, out float pMax)
         {
             pMin = float.MaxValue;
             pMax = float.MinValue;
             if (strip)
             {
-                AccumulateCellExtent(cell, m, count, focus: 0f, strip: true, hasYawOverride: false, yawTarget: 0f, ref pMin, ref pMax);
+                AccumulateCachedExtent(cell, m, count, focus: 0f, strip: true, hasYawOverride: false, yawTarget: 0f, ref pMin, ref pMax);
             }
             else
             {
-                AccumulateCellExtent(cell, m, count, focus: 0f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
-                AccumulateCellExtent(cell, m, count, focus: 1f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
+                AccumulateCachedExtent(cell, m, count, focus: 0f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
+                AccumulateCachedExtent(cell, m, count, focus: 1f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
             }
             if (!(pMax >= pMin))
             {
@@ -2016,7 +2094,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
-        private void AccumulateCellExtent(int cell, Member m, int count, float focus, bool strip, bool hasYawOverride,
+        private void AccumulateCachedExtent(int cell, Member m, int count, float focus, bool strip, bool hasYawOverride,
             float yawTarget, ref float pMin, ref float pMax)
         {
             var viewDir = CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget);
@@ -2029,15 +2107,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             var camRight = Vector3.Cross(Vector3.up, forward).normalized;
 
             float bodyMin = float.MaxValue, bodyMax = float.MinValue;
-            if (m.Bones != null)
-            {
-                for (int i = 0; i < m.Bones.BoneCount; i++)
-                {
-                    var t = m.Bones.BoneTransform(i);
-                    if (t == null) continue;
-                    ProjectHorizontal(t.position, eye, forward, camRight, tanHalf, ref bodyMin, ref bodyMax);
-                }
-            }
+            for (int i = 0; i < ScratchBodyPts.Count; i++)
+                ProjectHorizontal(ScratchBodyPts[i], eye, forward, camRight, tanHalf, ref bodyMin, ref bodyMax);
             if (bodyMax >= bodyMin)
             {
                 pMin = Mathf.Min(pMin, bodyMin - BodySideMargin);
@@ -2045,33 +2116,13 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
 
             float gearMin = float.MaxValue, gearMax = float.MinValue;
-            ProjectGear(m, m.Weapon, isWeapon: true, eye, forward, camRight, tanHalf, ref gearMin, ref gearMax);
-            ProjectGear(m, m.Armour, isWeapon: false, eye, forward, camRight, tanHalf, ref gearMin, ref gearMax);
+            for (int i = 0; i < ScratchGearPts.Count; i++)
+                ProjectHorizontal(ScratchGearPts[i], eye, forward, camRight, tanHalf, ref gearMin, ref gearMax);
             if (gearMax >= gearMin)
             {
                 pMin = Mathf.Min(pMin, gearMin - GearSideMargin);
                 pMax = Mathf.Max(pMax, gearMax + GearSideMargin);
             }
-        }
-
-        private static void ProjectGear(Member m, GearPiece? g, bool isWeapon, Vector3 eye, Vector3 forward,
-            Vector3 camRight, float tanHalf, ref float pMin, ref float pMax)
-        {
-            if (g == null || g.Instance == null || g.Draws.Count == 0) return;
-            if (isWeapon && ReferenceEquals(m.FollowOf, g) && m.Follow.Count > 0)
-            {
-                for (int i = 0; i < m.Follow.Count; i++)
-                {
-                    var joint = m.Follow[i].Gear;
-                    if (joint != null) ProjectHorizontal(joint.position, eye, forward, camRight, tanHalf, ref pMin, ref pMax);
-                }
-                return;
-            }
-            var hull = g.Hull;
-            if (hull.Length == 0) return;
-            var xform = g.Instance.Root.transform.localToWorldMatrix;
-            for (int i = 0; i < hull.Length; i++)
-                ProjectHorizontal(xform.MultiplyPoint3x4(hull[i]), eye, forward, camRight, tanHalf, ref pMin, ref pMax);
         }
 
         private static void ProjectHorizontal(Vector3 world, Vector3 eye, Vector3 forward, Vector3 camRight,
@@ -2348,7 +2399,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             else if (hasYawOverride)
             {
                 // Keep overridden edge cards near their foreshortened 3/4 angle with a subtle 4 deg turn-in on focus.
-                float restYaw = yawTarget + (yawTarget >= 0f ? 4f : -4f);
+                float restYaw = yawTarget + (yawTarget >= 0f ? -4f : 4f);
                 yaw = Mathf.Lerp(restYaw, yawTarget, focus);
             }
             else
