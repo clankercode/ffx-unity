@@ -80,14 +80,17 @@ fn main() {
     let active = active_ffx_rust_dir(&manifest_dir, &upstream);
     // Say which carried patches are in: a patched copy is .build/ffx-rust-patched/<rev>-<patch hash>
     // (tools/ffx-rust-source.sh), so `ffxu_version` reads e.g. "<commit>+patched-3961ab61f9cb".
+    let patched_ready = active.join(".ffxu-patched-ready");
     let patches = active
         .file_name()
         .and_then(|n| n.to_str())
-        .filter(|_| active.join(".ffxu-patched-ready").is_file())
+        .filter(|_| patched_ready.is_file())
         .and_then(|n| n.rsplit_once('-'))
         .map_or_else(|| "+unpatched".to_owned(), |(_, hash)| format!("+patched-{hash}"));
     println!("cargo::rustc-env=FFX_RUST_COMMIT={commit}{patches}");
-    println!("cargo::rerun-if-changed={}", active.join(".ffxu-patched-ready").display());
+    if patched_ready.exists() {
+        println!("cargo::rerun-if-changed={}", patched_ready.display());
+    }
     let imports = active.join("crates/ffx-host/src/imports.rs");
     println!("cargo::rerun-if-changed={}", imports.display());
     if std::fs::read_to_string(&imports).is_ok_and(|s| s.contains("pub fn used(&self) -> u32")) {
