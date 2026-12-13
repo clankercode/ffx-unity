@@ -1,0 +1,111 @@
+   Compiling ffx-unity-core v0.1.0 (/data/projects/ffx-unity-wt/sensor-forward-test/native/ffx-unity-core)
+   Compiling ffx-import v0.1.0 (/data/projects/ffx-unity-wt/sensor-forward-test/native/ffx-import)
+    Finished `release` profile [optimized] target(s) in 56.25s
+     Running unittests src/lib.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/56dac917f91e3086/out/ffx_unity_core-56dac917f91e3086)
+
+running 16 tests
+test sensor::tests::always_sensor_respects_group_target_help_toggle_libra_auto_and_depth ... ok
+test sensor::tests::always_sensor_keeps_hidden_fiends_hidden_until_scanned ... ok
+test sensor::tests::always_sensor_reveals_fiend_without_sensor_holder_and_never_mutates_memory ... ok
+test sensor::tests::always_sensor_setting_guard_puts_the_setting_back ... ok
+test sensor::tests::fiend_hidden_from_sensor_hides_hp_until_scanned ... ok
+test sensor::tests::group_target_and_help_toggle_and_libra_auto_are_respected ... ok
+test sensor::tests::info_needs_a_target_pick_at_the_current_depth ... ok
+test sensor::tests::ko_or_incapacitated_sensor_holder_disables_sensor ... ok
+test sensor::tests::menu_look_forces_sensor_and_overrides_the_hidden_bit ... ok
+test sensor::tests::nothing_outside_battle_or_for_a_bad_scan_actor ... ok
+test sensor::tests::only_fiend_slots_are_targets ... ok
+test sensor::tests::read_forwards_the_always_sensor_setting ... ok
+test sensor::tests::scan_popup_reads_full_stats_immunities_and_help_and_roundtrips ... ok
+test sensor::tests::sensor_holders_are_party_slots_with_bit_zero ... ok
+test sensor::tests::with_sensor_reveals_hp_elements_statuses_and_help ... ok
+test sensor::tests::without_sensor_nothing_is_revealed ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 568 filtered out; finished in 0.00s
+
+     Running tests/ap_share.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/09bea34237d6321a/out/ap_share-09bea34237d6321a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/battle_cameras.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/75bf6f8ce1c74574/out/battle_cameras-75bf6f8ce1c74574)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/battle_view.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/506a6103a9e4dc55/out/battle_view-506a6103a9e4dc55)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/char_rename.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/211d89ecd5dac0ce/out/char_rename-211d89ecd5dac0ce)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/fast_paths_battle_ab.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/d36532833902b071/out/fast_paths_battle_ab-d36532833902b071)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/fast_paths_census.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/daa248cf27019855/out/fast_paths_census-daa248cf27019855)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/fast_paths_planted.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/93360b0383c3b255/out/fast_paths_planted-93360b0383c3b255)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/fast_paths_verify.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/3643ad748e545f60/out/fast_paths_verify-3643ad748e545f60)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/fire_catalogue.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/a57c7445bb21b20f/out/fire_catalogue-a57c7445bb21b20f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/float_calls.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/9d1e9c3be46ccb1e/out/float_calls-9d1e9c3be46ccb1e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+     Running tests/load_stalls_census.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/50222acbcb9354da/out/load_stalls_census-50222acbcb9354da)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/motion_blend_snapshot.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/e4bd40cb32b76124/out/motion_blend_snapshot-e4bd40cb32b76124)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+     Running tests/save_guard.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/4397d7952ebba8ff/out/save_guard-4397d7952ebba8ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/world_skip_audit.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/bc4e07219ba73535/out/world_skip_audit-bc4e07219ba73535)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+native test: 0 game-gated tests skipped (game folder present)
+exit 0
