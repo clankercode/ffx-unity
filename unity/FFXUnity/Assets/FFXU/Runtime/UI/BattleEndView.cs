@@ -43,7 +43,7 @@ namespace FFXU.Runtime.UI
         private static readonly Translate OnScreen = new Translate(0, 0), OffScreen = new Translate(-100000, 0);
         private const string Active = "br-section-active", TitleActive = "br-col-title-active";
         private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
-        private static readonly string[] Plus = Series("+", 100), Times = Series("×", 256);
+        private static readonly string[] Plus = Series("+", 100), Times = Series("×", 256), SphereLevels = Series("S.Lv ", 100);
 
         private readonly Backdrop _root;
         private readonly VisualElement _backdropLayer, _panel, _head, _apSection, _apRows, _spoils, _leftPane, _normalCols, _gilSection, _countedBox, _itemsColumn, _gearColumn, _gearBox, _heldColumn, _fullBox, _hintRow;
@@ -318,27 +318,34 @@ namespace FFXU.Runtime.UI
 
             _panel = Ui.Panel(_root, "battle-end");
             _panel.AddToClassList("br-panel");
+            _panel.usageHints = UsageHints.GroupTransform;
             _panel.style.position = Position.Relative;
             _panel.pickingMode = PickingMode.Position;
             // trickle-down: the gear rows stop their clicks, and the panel must still see the ones they don't use
             _panel.RegisterCallback<ClickEvent>(OnClick, TrickleDown.TrickleDown);
             _head = Box(_panel, "br-head");
+            _head.usageHints = UsageHints.GroupTransform;
             Ui.Label(_head, "ui-title", "Battle results");
             _phase = Ui.Label(_head, "br-phase");
 
             _apSection = Box(_panel, "br-members");
             _apSection.AddToClassList("br-section");
+            _apSection.usageHints = UsageHints.GroupTransform;
             var apHead = Box(_apSection, "br-section-head");
             Ui.Label(apHead, "br-label", "AP earned");
             _bonus = Ui.Label(apHead, "br-bonus");
             _apRows = Box(_apSection, "br-ap-rows");
+            _apRows.usageHints = UsageHints.GroupTransform;
             for (int i = 0; i < _rows.Length; i++) _rows[i] = new MemberRow(_apRows);
 
             _spoils = Box(_panel, "br-spoils");
+            _spoils.usageHints = UsageHints.GroupTransform;
             // Left pane glides 2/3 <-> 1/2 while [Gil | Items] and [Equipment held] cross-fade cleanly inside it
             // without ever squeezing all four columns side-by-side into narrow slivers.
             _leftPane = Box(_spoils, "br-spoils-left");
+            _leftPane.usageHints = UsageHints.GroupTransform;
             _normalCols = Box(_leftPane, "br-spoils-normal");
+            _normalCols.usageHints = UsageHints.GroupTransform;
             _gilSection = Column(_normalCols, "Gil", out _);
             _gilSection.AddToClassList("br-col-gil");
             _gil = new Amount(_gilSection, "br-gil");
@@ -357,6 +364,7 @@ namespace FFXU.Runtime.UI
             // the exchange replaces the gil and item pages, as the game's does (the AP rows stay)
             _heldColumn = Column(_leftPane, "Equipment held", out _heldTitle);
             _heldColumn.AddToClassList("br-col-held");
+            _heldColumn.usageHints = UsageHints.GroupTransform;
             _above = More(_heldColumn, -ScrollStep);
             _held = ui.Menu(_heldColumn, "spoils-held");
             _below = More(_heldColumn, ScrollStep);
@@ -369,6 +377,7 @@ namespace FFXU.Runtime.UI
 
             _gearColumn = Column(_spoils, "Equipment won", out _wonTitle);
             _gearColumn.AddToClassList(GearColumnClass);
+            _gearColumn.usageHints = UsageHints.GroupTransform;
             _gearBox = Box(_gearColumn, "br-gear-box");
             _gear = ui.Menu(_gearBox, "spoils-gear");
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
@@ -380,7 +389,9 @@ namespace FFXU.Runtime.UI
             _weaponModelLookup = LookupWeaponModel;
             _spoilLabelOf = g => _lastText != null ? _lastText.Gear(g) : "";
             _modelsTray = Box(_gearColumn, "br-models");
+            _modelsTray.usageHints = UsageHints.GroupTransform;
             _modelsGrid = Box(_modelsTray, "br-spoil-grid");
+            _modelsGrid.usageHints = UsageHints.DynamicTransform;
             for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i] = new SpoilTile(_modelsGrid, _modelsStage);
             _modelsMore = Ui.Label(_modelsTray, "br-spoil-more");
             Ui.Show(_modelsTray, false);
@@ -399,6 +410,7 @@ namespace FFXU.Runtime.UI
             });
 
             _fullBox = Box(_panel, "br-full-box");
+            _fullBox.usageHints = UsageHints.GroupTransform;
             _full = Ui.Label(_fullBox, "br-full");
             Ui.Show(_fullBox, false);
 
@@ -413,6 +425,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_card, false);
 
             _hintRow = Box(_panel, "br-hint");
+            _hintRow.usageHints = UsageHints.GroupTransform;
             _hint = Ui.Label(_hintRow, "br-hint-key");
             _pointer = Ui.Label(_hintRow, "br-hint-pointer");
             _back = Ui.Label(_hintRow, "br-done", "Back");
@@ -623,12 +636,12 @@ namespace FFXU.Runtime.UI
             }
             float gearRowH = _exchange ? (tight ? ExchangeTightRowH : NormalItemH) : (tight ? TightItemH : NormalItemH);
             float heldRowH = tight ? ExchangeTightRowH : NormalItemH;
-            SetAnim(ref _gearRowHeightAnim, gearRowH, snapInitial);
+            SetAnim(ref _gearRowHeightAnim, gearRowH, snapInitial || _gearNames.Count == 0);
             SetAnim(ref _gearBoxHeightAnim, _gearNames.Count * gearRowH, snapInitial);
             SetAnim(ref _gearTopAnim, _exchange ? ExchangeGearTop : 0f, snapInitial);
             SetAnim(ref _noGearHeightAnim, _gearNames.Count == 0 ? EmptyLineH : 0f, snapInitial);
             SetAnim(ref _noGearOpacityAnim, _gearNames.Count == 0 ? 1f : 0f, snapInitial);
-            SetAnim(ref _heldRowHeightAnim, heldRowH, snapInitial);
+            SetAnim(ref _heldRowHeightAnim, heldRowH, snapInitial || !Shown(_heldColumn));
 
             _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
                 !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
@@ -1639,14 +1652,18 @@ namespace FFXU.Runtime.UI
             {
                 Root = Box(parent, "br-amount");
                 Root.AddToClassList(style);
+                Root.usageHints = UsageHints.DynamicTransform;
                 _dim = Ui.Label(Root, "br-amount-dim");
                 _clip = Box(Root, "br-amount-clip");
+                _clip.usageHints = UsageHints.DynamicTransform;
                 _lit = Ui.Label(_clip, "br-amount-lit");
+                _lit.usageHints = UsageHints.DynamicTransform;
                 _edge = Box(_clip, "br-amount-edge");
                 // The bright copy and its clip keep the text's own width (a share of the element's would sweep past
                 // the text wherever the element is laid out wider than it); only their translates move per frame.
                 _dim.RegisterCallback<GeometryChangedEvent>(e =>
                 {
+                    if (Math.Abs(e.newRect.width - _width) <= 0.01f) return;
                     _width = e.newRect.width;
                     _lit.style.width = _width;
                     if (!CountFollow.Legacy) _clip.style.width = _width;
@@ -1752,15 +1769,18 @@ namespace FFXU.Runtime.UI
             {
                 Root = Box(parent, "ui-row", PickingMode.Position);
                 Root.AddToClassList("br-member");
+                Root.usageHints = UsageHints.GroupTransform;
                 _flash = Box(Root, "br-flash");
                 _body = Box(Root, "br-member-body");
+                _body.usageHints = UsageHints.DynamicTransform;
                 _name = Ui.Label(_body, "br-name");
                 _growth = Box(_body, "br-growth");
                 _level = Ui.Label(_growth, "br-level");
                 var bar = Box(_growth, "br-bar");
                 _fill = Box(bar, "br-bar-fill");
+                _fill.usageHints = UsageHints.DynamicTransform;
                 var pips = Box(_growth, "br-pips");
-                for (int i = 0; i < MaxPips; i++) _pips[i] = Box(pips, "br-pip");
+                for (int i = 0; i < MaxPips; i++) { _pips[i] = Box(pips, "br-pip"); _pips[i].usageHints = UsageHints.DynamicTransform; }
                 _more = Ui.Label(pips, "br-more");
                 _next = Ui.Label(_growth, "br-next");
                 _ap = new Amount(Box(_body, "br-ap-cell"), "br-ap");
@@ -1769,7 +1789,8 @@ namespace FFXU.Runtime.UI
 
             internal void Restart()
             {
-                _character = -1; _names = -1; _levels = -1; _nextValue = long.MinValue;
+                // Keep _levels and _nextValue synced with the label text so rejoining with the same values allocates 0 B.
+                _character = -1; _names = -1;
                 _setFill = -1f; _flashAge = FlashTime;
                 _levelUp = false; _shownPips = 0; _gained = 0;
                 _visible = false; _leaving = false; _growthAllowed = false;
@@ -1849,7 +1870,7 @@ namespace FFXU.Runtime.UI
                 {
                     if (_character >= 0 && m.Character != _character)
                     {
-                        _levels = -1; _nextValue = long.MinValue; _setFill = -1f; _flashAge = FlashTime;
+                        _setFill = -1f; _flashAge = FlashTime;
                         _levelUp = false; _shownPips = 0; _gained = 0;
                         _bar.Reset(); _ap.Reset();
                         for (int i = 0; i < MaxPips; i++) { Ui.Show(_pips[i], false); _pipAge[i] = PipPop; }
@@ -1861,7 +1882,13 @@ namespace FFXU.Runtime.UI
                 }
                 if (m.InParty != _front) { _front = m.InParty; Root.EnableInClassList("br-front", _front); }
                 Ui.Show(_growth, growth && !compact);
-                if (m.Levels != _levels) { _levels = m.Levels; _level.text = "S.Lv " + m.Levels.ToString(Numbers); }
+                if (m.Levels != _levels)
+                {
+                    _levels = m.Levels;
+                    _level.text = (uint)m.Levels < (uint)SphereLevels.Length
+                        ? SphereLevels[m.Levels]
+                        : "S.Lv " + m.Levels.ToString(Numbers);
+                }
                 long next = !growth ? -1 : m.NextAp <= 0 ? -2 : m.ToNext;
                 if (next != _nextValue)
                 {
@@ -1999,7 +2026,9 @@ namespace FFXU.Runtime.UI
             internal ItemRow(VisualElement parent)
             {
                 Root = Box(parent, "br-item", PickingMode.Position);
+                Root.usageHints = UsageHints.GroupTransform;
                 _body = Box(Root, "br-item-body");
+                _body.usageHints = UsageHints.DynamicTransform;
                 _iconSlot = Box(_body, "br-item-icon-slot");
                 _icon = new ItemIconElement();
                 _icon.AddToClassList("br-item-icon");
