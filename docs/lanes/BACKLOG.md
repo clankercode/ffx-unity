@@ -881,6 +881,8 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (c) re-bench fx.build-all on kami00 with `--exclusive`, per-probe rows saved (0.557 → 0.541 ms unsaved);
   - (d) a stuck x-boss wrapper held `~/.ffxu-mp-hold.lock` (lead stopped it); xleft.sh could take it with a timeout;
   - (e) RoomAnimTest should say "taken by falling-water" when Remastered falls own the always-1x draws.
+  (a), (c), (e) → **lane B267 `effect-readers`** (agy Neon, 2026-12-13 16:5x; brief
+  `docs/lanes/briefs/B267-effect-readers.md`).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).
