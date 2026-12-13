@@ -1001,8 +1001,8 @@ mod tests {
         set_always_sensor(true);
         assert!(always_sensor());
         drop(setting);
-        // Read under the lock: another test may hold it and be setting the
-        // setting again right now.
+        // Read under the lock: another test may hold it and have the setting
+        // on right now.
         let _next = always_sensor_test_lock();
         assert!(!always_sensor(), "dropped: always-on Sensor is off again");
     }
