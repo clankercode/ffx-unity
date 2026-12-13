@@ -759,6 +759,45 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
   `docs/lanes/briefs/B265-anima-crash.md`).
 - **Stop screen unreadable at 16:9** (headline is the whole chain, buttons under the hints and off the panel).
   → **lane B266 `stop-screen`** (Opus medium; brief `docs/lanes/briefs/B266-stop-screen.md`).
+  **B266 landed 856c6e67e** (head 48705f8f4; Opus-medium review: land with follow-ups, 2 fixes: the load-failure
+  screen focuses "Choose game folder" after showing its footer; the boot-error self-test checks the laid-out
+  screen). Stop screen 24/24 at 4 sizes × UI 1/1.3/1.5 × both looks. Follow-ups:
+  - (a) truncate or wrap translated button labels;
+  - (b) the self-tests leave the window at the last size they tried;
+  - (c) no EditMode test runs the real layout;
+  - (d) `ShortReason`'s Substring can split a surrogate pair;
+  - (e) show the footer inside `Button(footer:true)`, so no setup screen can focus a hidden footer button.
+- **Macalania cloister skip** (owner, 16:5x): offered on the way in, when the cloister is in its solved state
+  before Seymour; a choice then leaves the skip not working on the way out. Owner save 290 (after Seymour) for the
+  way out: `.scratch/owner-2026-12-13d/`. → **lane B268 `macalania-cloister`** (Opus high; brief
+  `docs/lanes/briefs/B268-macalania-cloister.md`).
+- **Owner idea 2026-12-13 17:2x:** in battle, an icon over each enemy that can still teach Kimahri a Ronso Rage
+  (Lancet), as a Lua mod. Needs Lua API 10 (each enemy's Rage, Kimahri's learnt Rages, a learnt event) and a
+  bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
+  `docs/lanes/briefs/B270-ronso-hint.md`).
+
+## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
+
+Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports/`. (16:10 Anima crash → B265.)
+- **Summon looks** (mcyt06 1604 Shiva's ice shards glitch, 1605 her face upside down in the shards' reflection,
+  1606_2 cold air flickers at her feet, 1606 Anima's summon floor textures) → **lane B271 `summon-looks`** (Opus
+  high; brief `docs/lanes/briefs/B271-summon-looks.md`).
+- **Battle info** (mcyt06 1602 Protect/Shell/Nul* visible while aiming, 1607 Anima's overdrive gauge shown when the
+  game shows one, kami00_a 1401 weapons on the party-switch portraits, maca02 1703 Encounters mod HP bars drawn for
+  enemies out of view) → **lane B272 `battle-info`** (agy Neon; brief `docs/lanes/briefs/B272-battle-info.md`).
+- Queued, to brief when a slot frees:
+  - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
+    30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → B273 `ui-scale`.
+  - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
+    names as they do for other named characters. Fix the class: the name detection, all speakers. → B274
+    `speaker-names`.
+  - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
+    camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
+    sphere fix and make it hold for every recorded sphere. → B275 `sphere-playback`.
+  - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
+    overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
+  - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
+    not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
 
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
@@ -784,6 +823,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
   B260 ready bbc292c6a (report 5de288f7f): only cards whose gear crosses the safe edge turn inward (≤72°), middle
   members unchanged; 39/39, sweep 3/3 → Opus-high review `review-picker-framing`.
+  **B260 landed 95ee80cb9** (owner check 242; agy Neon lane, Opus-high review: land with follow-ups, 1 fix 416defb0f:
+  no outward turn, leftovers go to the card shift; B258 merged, both sides). Off-axis shift, stage aspect 1.24, gear
+  hull and idle sampling all needed; inward turn 72°/66°/60° at 4:3/16:9/21:9; first open 2.62 → 2.65 ms, open
+  0.881 → 0.888 ms, GPU +0.15 ms (wider cells). Follow-ups: (a) rule for gear that can't fit at 72° (clip or
+  shrink); (b) time the framing work done while the picker is shut; (c) tests for the turn search and the screen
+  budgets; (d) GPU +0.15 ms (widen edge cells only); (e) live resize with the picker open not run.
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
@@ -831,6 +876,13 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   import warning; grid docks floor at 160 px; `SyncDockLayout` simplified; the explore self-test no longer walks to a
   parked party slot (devsave 109 PASS). Follow-up: the rename rows (`.char-rename-row-left`) were not seen live.
   Rename rows + B250 (e) glyph scan → **lane B263 `ui-leftovers`** (agy Neon, 2026-12-13 16:1x).
+  **B263 landed 994a0fc20** (agy Neon lane, Opus medium review: land with follow-ups, 1 fix e423dcdf7: start
+  language picked once, not every frame). Rename rows seen live: subtitle on the name's baseline at 16:9 and 4:3,
+  `flex-end` kept. Glyph scan covers shipped Lua UI and C# strings (mutations caught); first opens no longer grow
+  the atlas (Items GC 3.11 → 0.30 MB, Abilities 2.95 → 0.14 MB). Self-tests `--selftest-char-rename` and
+  `--selftest-glyph-warmup` now fail on what they check. Follow-up (a): the per-language boot glyphs cost
+  0.67-1.0 ms (de/sp at the 1 ms limit; whole boot warm-up ~4.9 ms): spread them over `_warmStep`.
+  (a) + B262 (a), (b), (d) → **lane B269 `small-followups`** (agy Neon, 2026-12-13 17:0x).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
   **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
@@ -864,6 +916,19 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (e) the lightning dodge is not run live;
   - (f) the place-name pill showed Japanese (雷平原・南部) in the review's English run: check the language source.
   (a), (b) → **lane B261 `effect-hold`** (agy Neon, 2026-12-13 15:0x; brief `docs/lanes/briefs/B261-effect-hold.md`).
+  **B261 landed 9848f6c60** (agy Neon lane, Opus-high review: land with follow-ups, no code fixes). `GrowthHold`
+  is stamped once per capture and every drawing path (Build, AtOne, falls, fire screen, pyrefly cards, 2D overlay)
+  reads `VisibleVertices`; held slots never blend. The UV limit now applies only to textured draws: 20.2 M textured
+  vertices all under 4, so 64 stays; untextured UVs are never read. Tests: 237/233/0/4, 2/2 mutations caught;
+  kami00 `--fx-verify` 0/360, Garuda ×1/×2 PASS, sweep 3/3. Follow-ups:
+  - (a) measurement readers (FireDetector, WeaponFireTracker, ScreenFadeView, FallingWaterPlace, FieldPyreflies,
+    FireRuntime) still read whole `Vertices`; move them to `VisibleVertices`;
+  - (b) REPORT says 21 scenes, `uv_census.json` holds 15 rooms / 3,850 captures (saved in `.scratch/landed/`);
+  - (c) re-bench fx.build-all on kami00 with `--exclusive`, per-probe rows saved (0.557 → 0.541 ms unsaved);
+  - (d) a stuck x-boss wrapper held `~/.ffxu-mp-hold.lock` (lead stopped it); xleft.sh could take it with a timeout;
+  - (e) RoomAnimTest should say "taken by falling-water" when Remastered falls own the always-1x draws.
+  (a), (c), (e) → **lane B267 `effect-readers`** (agy Neon, 2026-12-13 16:5x; brief
+  `docs/lanes/briefs/B267-effect-readers.md`).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).
@@ -882,6 +947,13 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (d) the ffx-rust scene-maps doc says blended layers write no depth: fix it upstream.
   (a)-(c) → **lane B262 `farplane-polish`** (agy Neon, 2026-12-13 16:0x; brief
   `docs/lanes/briefs/B262-farplane-polish.md`).
+  B262 **landed c98c9eabb** (head 7677cd1af; Opus-medium review: land with follow-ups, 1 fix: the census calls
+  the tracker's own quad reader). Full-res fade depth for every faded actor (+0.01 ms GPU); far-fly warmth in
+  `C.y` (Remastered 40° vs the game's 38°). Follow-ups:
+  - (a) test `ActorFadeDepth.Prepare`'s real sizing, not only the helpers;
+  - (b) warmth starts at 20 px, the fade at 13 px: align them or say why;
+  - (c) the hue match rests on 4 flies at one place: measure a second room or camera;
+  - (d) dev-tools.md: `--farplane-cam` takes a from-point and a look-at point, not euler angles.
 - **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
   table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).

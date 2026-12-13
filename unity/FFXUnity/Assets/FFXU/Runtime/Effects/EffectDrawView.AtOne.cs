@@ -93,7 +93,8 @@ namespace FFXU.Runtime.Effects
                 if (!_atActive && !AlwaysAtOne.Effect(_owners.IdAt(i, _level ?? ""))) continue;
                 var d = f.Draws[i];
                 draws++;
-                for (int k = d.First; k < d.First + d.Vertices; k++) sum += f.Colours[k].a + f.Colours[k].r + f.Positions[k].y * .001;
+                int visible = d.VisibleVertices;
+                for (int k = d.First; k < d.First + visible; k++) sum += f.Colours[k].a + f.Colours[k].r + f.Positions[k].y * .001;
             }
             return (draws, sum);
         }
@@ -156,17 +157,21 @@ namespace FFXU.Runtime.Effects
         /// A new capture while active: its listed draws are the newest state, kept while they are within the stretch
         /// being played. None (the effect stopped, or a script took it away): nothing listed is drawn, as the game has it.
         /// </summary>
-        private void AtOneTake(Api.Snapshot state)
+        private void AtOneTake(Api.Snapshot state) => AtOneTakeAt(TicksOf(Capture.Update, state));
+
+        private void AtOneTakeAt(double ticks)
         {
             if (!_atActive) return;
+            if (_growthAppliedRevision != Revision || _growthAppliedUpdate != Capture.Update) ApplyGrowthHold();
             _atLatest.Clear();
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 string id = _owners.IdAt(i, _level);
                 if (AlwaysAtOne.Effect(id) && !FallTaken(id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
             }
-            double ticks = TicksOf(Capture.Update, state);
             if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
+            // lane B261: withhold held tail slots so AppendBlend never blends from them on the next state
+            GrowthHold.WithholdHeld(_atLatest.Draws, _atLatest.Positions);
             // the game's clock went back in the same room (a load, a script's pin): start again from this state, or
             // every newer capture would be refused and the effect would stand still
             if (!double.IsNaN(_atLatestTicks) && ticks < _atLatestTicks)
@@ -296,7 +301,8 @@ namespace FFXU.Runtime.Effects
                 if (share >= 1) continue;
                 // a cross-fade: an alpha-weighted draw by its alpha, an additive one by its colour too
                 bool byAlpha = LookOf(d, _atMix.Blends).Src == BlendMode.SrcAlpha;
-                for (int k = d.First; k < d.First + d.Vertices; k++)
+                int visible = d.VisibleVertices;
+                for (int k = d.First; k < d.First + visible; k++)
                 {
                     var c = _atMix.Colours[k];
                     _atMix.Colours[k] = byAlpha ? new Color(c.r, c.g, c.b, c.a * share) : new Color(c.r * share, c.g * share, c.b * share, c.a * share);
@@ -319,13 +325,13 @@ namespace FFXU.Runtime.Effects
             foreach (var d in _atMix.Draws)
             {
                 var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
-                if (d.Pass > PassAfterPost || d.Vertices == 0 || d.Texture == FrameBufferName) continue;
+                if (d.Pass > PassAfterPost || d.VisibleVertices == 0 || d.Texture == FrameBufferName) continue;
                 var look = LookOf(d, _atMix.Blends);
                 if (look.Mask == 0) continue;
                 string textureKey = look.Textured ? d.Texture : "";
                 if (look.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) continue;
                 int first = used;
-                used = AppendPrimitives(_atMix, d, _atIndices, used);
+                used = AppendPrimitives(_atMix, d, _atIndices, used, look.Textured);
                 if (used == first) continue;
                 var material = MaterialFor(textureKey, look, d.Pass == PassAfterPost, fetchUpdate, _atFetch);
                 // a texture still being read: drawn once it is there
@@ -357,5 +363,41 @@ namespace FFXU.Runtime.Effects
 
         /// <summary>Whether Build leaves draw <paramref name="id"/> out: a listed effect while it plays on its own clock.</summary>
         private bool AtOneSkips(string id) => _atActive && AlwaysAtOne.Effect(id);
+
+        /// <summary>Lane B261, for EditMode tests: feeds Capture into the real always-1x pipeline (GrowthHold + AtOneTake + Keep).</summary>
+        internal void AtOneTakeForTest(string level, uint[] ownerWords, double ticks, Texture2D texture)
+        {
+            _atActive = true;
+            _level = level;
+            int need = 4 + 4 * ownerWords.Length;
+            if (_owners.Bytes.Length < need) _owners.Bytes = new byte[need];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(0, 4), (uint)ownerWords.Length);
+            for (int i = 0; i < ownerWords.Length; i++)
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(4 + 4 * i, 4), ownerWords[i]);
+            _owners.Index(need, Capture.Draws.Count);
+            if (texture != null)
+            {
+                for (int i = 0; i < Capture.Draws.Count; i++)
+                {
+                    string t = Capture.Draws[i].Texture;
+                    if (!string.IsNullOrEmpty(t) && t != FrameBufferName && !_textures.ContainsKey(t))
+                        _textures[t] = texture;
+                }
+            }
+            Revision++;
+            ApplyGrowthHold();
+            AtOneTakeAt(ticks);
+        }
+
+        /// <summary>Lane B261, for EditMode tests: builds the always-1x mesh at playhead <paramref name="headTicks"/>.</summary>
+        internal void AtOneDrawAtForTest(double headTicks)
+        {
+            _atHead.Head = headTicks;
+            AtOneDraw(Capture.Update);
+        }
+
+        internal Mesh AtOneMeshForTest => _atMesh;
+        internal Frame AtOneMixForTest => _atMix;
+        internal int AtOnePartCountForTest => _atParts.Count;
     }
 }
