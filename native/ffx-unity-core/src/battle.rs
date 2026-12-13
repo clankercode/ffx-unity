@@ -248,7 +248,8 @@ impl Turn {
 pub struct Battler {
     pub index: u8,
     /// Bit 0 in the turn order, 1 KO'd, 2 hasted, 3 slowed, 4 shown,
-    /// 5 petrified.
+    /// 5 petrified, 6 enemy overdrive bar shown (lane B272: `MsGetChrLimitBarFlag`
+    /// gates `+0x718`, `+0x719`, `+0x15`, `+0x40 != 0.0`, `!dead`, `limit_max > 0`).
     pub flags: u8,
     /// The CTB icon's kind and number (`+0x5c2`, `+0x5c3`,
     /// `TODrawBtlCtbParts`): kinds 0x14 and 0x16 are numbered per kind in
@@ -282,6 +283,12 @@ pub struct Battler {
     /// field space as the game computed them this update. `None` without a
     /// model or when the model has no point 1.
     pub head: Option<Head>,
+    /// Lane B272: active lasting statuses packed from the battle actor's own
+    /// fields (`docs/formats/battle.md`, `TOBtlMakeStatusBuff`):
+    /// - bits 0..12: `+0x606` (KO/Zombie/Petrify/Poison/Breaks/Confuse/Berserk/Provoke/Threaten)
+    /// - bits 12..25: `+0x608..=+0x614` nonzero duration counters (Sleep..Slow)
+    /// - bits 25..40: `+0x616` extra status bits (Scan..Doom)
+    pub status_mask: u64,
 }
 
 /// A battler's head and feet as its model's points give them (field space,
@@ -477,6 +484,12 @@ pub struct ReserveMember {
     pub max_mp: i32,
     /// Active status labels in raw FFX text encoding (`MsMenuGetText(1, id, 1)`).
     pub statuses: Vec<Vec<u8>>,
+    /// Lane B284: the equipped weapon and armour model ids (`0x4000 | n`, 0 none), read as the party picker reads
+    /// them (`party_picker::equipped_gear_models`). The game loads no gear actors for a member who starts a battle in
+    /// reserve, so the switch portraits load these models themselves. Not in the "FXBV" bytes
+    /// (`ffxu_battle_reserve_gear`).
+    pub weapon_model: u16,
+    pub armour_model: u16,
 }
 
 /// What the battle UI shows of one update.
@@ -633,6 +646,38 @@ fn action(mem: &impl Mem, entry: u32) -> Action {
     }
 }
 
+/// Packs actor `i`'s active lasting statuses into a 40-bit mask from the
+/// battle actor's own fields (`docs/formats/battle.md`, `TOBtlMakeStatusBuff`):
+/// - bits `0..=10`: `+0x606` bits 0..=10 (KO, Zombie, Petrify, Poison, Breaks,
+///   Confuse, Berserk, Provoke), with KO/Petrify OR'd from `+0xdcc`/`+0xdce`
+/// - bit `11`: Threaten (`MsGetStatusThreat`: `+0x606 & 0x800 != 0 && +0x5c6 == 0xff`)
+/// - bits `12..=24`: `+0x608..=+0x614` nonzero duration counters (Sleep, Silence,
+///   Darkness, Shell, Protect, Reflect, NulTide, NulBlaze, NulShock, NulFrost,
+///   Regen, Haste, Slow)
+/// - bits `25..=39`: `+0x616` bits 0..=14 (Scan, Distills, Shield, Boost, Eject,
+///   Auto-Life, Curse, Defend, Guard, Sentinel, Doom)
+fn read_status_mask(mem: &impl Mem, i: u32, a: u32, dead: bool, stone: bool) -> u64 {
+    let perm: u16 = mem.read(a.wrapping_add(0x606));
+    let mut mask = u64::from(perm & 0x07ff);
+    if dead {
+        mask |= 1u64 << 0;
+    }
+    if stone {
+        mask |= 1u64 << 2;
+    }
+    if ffx_battle::minor::bridge::ms_get_status_threat(mem, i) == 1 {
+        mask |= 1u64 << 11;
+    }
+    for k in 0..13u32 {
+        if mem.read::<u8>(a.wrapping_add(0x608 + k)) != 0 {
+            mask |= 1u64 << (12 + k);
+        }
+    }
+    let extra: u16 = mem.read(a.wrapping_add(0x616));
+    mask |= u64::from(extra & 0x7fff) << 25;
+    mask
+}
+
 fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
     let chars: u32 = mem.read(CHR_ARRAY);
     let count = mem.read::<i32>(CHR_COUNT).clamp(0, 256).cast_unsigned();
@@ -645,12 +690,21 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
             }
             let dead = b(0xdcc) != 0;
             let stone = b(0x606) & 4 != 0;
+            let (limit, limit_max) = (b(0x5bc), b(0x5bd));
+            let limit_bar = !dead
+                && limit_max > 0
+                && b(0x718) != 0
+                && b(0x719) != 0
+                && b(0x15) != 0
+                && f32::from_bits(mem.read::<u32>(a.wrapping_add(0x40))) != 0.0;
             let mut flags = u8::from(b(0xdd7) != 0 && !dead && !stone);
             flags |= u8::from(dead) << 1;
             flags |= u8::from(b(0x613) != 0) << 2;
             flags |= u8::from(b(0x614) != 0) << 3;
             flags |= u8::from(b(0xdd2) != 0) << 4;
             flags |= u8::from(stone) << 5;
+            flags |= u8::from(limit_bar) << 6;
+            let status_mask = read_status_mask(mem, i, a, dead, stone);
             let chara: u32 = mem.read(a);
             let slot = if chars != 0 && chara >= chars && (chara - chars).is_multiple_of(CHR_SIZE) {
                 let n = (chara - chars) / CHR_SIZE;
@@ -668,7 +722,6 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 .collect();
             let (icon_type, icon_number, ctb) = (b(0x5c2), b(0x5c3), b(0x65c));
             let id: u16 = mem.read(a.wrapping_add(0xe));
-            let (limit, limit_max) = (b(0x5bc), b(0x5bd));
             let tick = ffx_battle::damage::bridge::ms_get_next_ctb(mem, a, 1, 0, 0);
             Some(Battler {
                 index: i.to_le_bytes()[0],
@@ -684,6 +737,7 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 limit_max,
                 left: 0,
                 head: head(mem, chara),
+                status_mask,
             })
         })
         .collect()
@@ -894,7 +948,7 @@ fn swap_status(mem: &mut impl Mem, actor: u32) -> u8 {
 /// (`MsGetSaveWindow(actor, 0xa)`: `PARTY_EXTRA` order first, then `0..8`,
 /// matching `+0x10 != 0 && +0xdc8 == 0 && +0xdcd == 0`), with their live
 /// battle HP, MP, Overdrive gauge, field character slot, and active statuses.
-fn reserve_members(mem: &impl Mem) -> Vec<ReserveMember> {
+fn reserve_members<M: Mem>(mem: &mut M) -> Vec<ReserveMember> {
     let chars: u32 = mem.read(CHR_ARRAY);
     let count = mem.read::<i32>(CHR_COUNT).clamp(0, 256).cast_unsigned();
     let extra = ffx_battle::ability::bridge::PARTY_EXTRA.get(mem);
@@ -914,11 +968,14 @@ fn reserve_members(mem: &impl Mem) -> Vec<ReserveMember> {
     }
     let mut out = Vec::new();
     for i in order {
-        let a = ms_get_chr(mem, i);
-        let b = |o: u32| mem.read::<u8>(a.wrapping_add(o));
-        if b(0x10) == 0 || b(0xdc8) != 0 || b(0xdcd) != 0 {
+        let a = ms_get_chr(&*mem, i);
+        let joined = |o: u32| mem.read::<u8>(a.wrapping_add(o));
+        if joined(0x10) == 0 || joined(0xdc8) != 0 || joined(0xdcd) != 0 {
             continue;
         }
+        let (weapon_model, armour_model) = crate::party_picker::equipped_gear_models(mem, i.to_le_bytes()[0]);
+        let mem = &*mem;
+        let b = |o: u32| mem.read::<u8>(a.wrapping_add(o));
         let dead = b(0xdcc) != 0;
         let stone = b(0x606) & 4 != 0;
         let mut flags = u8::from(dead);
@@ -949,6 +1006,8 @@ fn reserve_members(mem: &impl Mem) -> Vec<ReserveMember> {
             mp: ffx_battle::actor::bridge::ms_get_ram_chr_mp(mem, i).cast_signed(),
             max_mp: ffx_battle::actor::bridge::ms_get_ram_chr_mp_max(mem, i).cast_signed(),
             statuses,
+            weapon_model,
+            armour_model,
         });
     }
     out
@@ -1115,7 +1174,8 @@ pub fn read<S: Source>(source: &S, update: u32, overkills: &mut Overkills) -> Vi
     } else {
         SWAP_UNAVAILABLE
     };
-    let reserve = if battle_active { reserve_members(&mem) } else { Vec::new() };
+    // lane B284: in an overlay of its own (`MsGetSaveWeapon` takes the memory mutably)
+    let reserve = if battle_active { reserve_members(&mut Overlay::new(source)) } else { Vec::new() };
     // lane B189: the summon list's aeons, in an overlay of their own (the command checks' locals)
     let aeons = command_list
         .as_ref()
@@ -1206,7 +1266,7 @@ fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
 pub const VERSION: u16 = 6;
 const HEADER: usize = 76;
-const BATTLER: usize = 72;
+const BATTLER: usize = 80;
 const GEAR: usize = 8;
 const CELL: usize = 12;
 /// Lane B80: a piece of the gear comparison, and the block (4 bytes, then
@@ -1310,6 +1370,7 @@ pub fn encode(v: &View) -> Vec<u8> {
         for v in [h.head[0], h.head[1], h.head[2], h.feet] {
             b.extend(v.to_le_bytes());
         }
+        b.extend(x.status_mask.to_le_bytes());
         debug_assert_eq!(b.len(), start + BATTLER);
     }
     for t in v.turns.iter().chain(&v.preview_turns) {
@@ -1394,6 +1455,28 @@ pub fn spoil_models_into(v: &View, out: &mut [u16; MAX_SPOIL_MODELS]) -> usize {
     for &model in v.spoil_models.iter().take(MAX_SPOIL_MODELS) {
         out[n] = model.to_le();
         n += 1;
+    }
+    n
+}
+
+/// Lane B284: the most characters [`reserve_gear_into`] hands out (party members `0..8`).
+pub const RESERVE_GEAR_CHARACTERS: usize = 8;
+
+/// Lane B284: the reserve members' equipped gear for `ffxu_battle_reserve_gear`, kept out of the "FXBV" bytes like
+/// [`spoil_models_into`]: `out[2 * c]` is character `c`'s weapon model id and `out[2 * c + 1]` its armour's
+/// (`0x4000 | n`, little-endian), 0 for a character not in reserve now or wearing nothing there. Returns how many
+/// reserve members were written; allocates nothing.
+#[must_use]
+pub fn reserve_gear_into(v: &View, out: &mut [u16; 2 * RESERVE_GEAR_CHARACTERS]) -> usize {
+    out.fill(0);
+    let mut n = 0;
+    for r in &v.reserve {
+        let c = usize::from(r.index);
+        if c < RESERVE_GEAR_CHARACTERS {
+            out[2 * c] = r.weapon_model.to_le();
+            out[2 * c + 1] = r.armour_model.to_le();
+            n += 1;
+        }
     }
     n
 }
@@ -1883,7 +1966,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, HEADER);
         assert_eq!((b[12], b[13], b[14], b[15]), (1, 1, 0, 3));
         assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()), 1 << 20);
-        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 72, 18));
+        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 80, 18));
         assert_eq!(
             b.len(),
             HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS
@@ -2373,6 +2456,7 @@ mod tests {
         let r = &v.reserve[0];
         assert_eq!((r.index, r.flags, r.limit, r.limit_max), (3, 4, 50, 100));
         assert_eq!((r.hp, r.max_hp, r.mp, r.max_mp), (644, 844, 78, 118));
+        assert_eq!((r.weapon_model, r.armour_model), (0, 0), "no gear worn: no models");
         let wire = encode(&v);
         assert_eq!(u16::from_le_bytes([wire[4], wire[5]]), VERSION);
         assert_eq!(wire[51], 0x80 | SWAP_ALLOWED);
@@ -2410,6 +2494,45 @@ mod tests {
         m.put(ply8 + 0x10, &[4]);
         m.put(BTL_LEVELS + 8, &8u16.to_le_bytes());
         assert_eq!(read(&m, 4, &mut Overkills::default()).swap_status, SWAP_AEON_ACTIVE);
+    }
+
+    /// Lane B284: a member who starts the battle in reserve has no gear actors, so the view reads the gear the
+    /// member wears from the save (`ply_save` slots → `MsGetSaveWeapon` records' model at `+0xc`), as the party
+    /// picker does, and hands it out apart from the "FXBV" bytes.
+    #[test]
+    fn reserve_members_carry_their_equipped_gear_models() {
+        let m = battle();
+        let eq = ffx_battle::save::bridge::EQUIPMENT.ptr(&Overlay::new(&m)).addr;
+        // Kimahri (3) in reserve wearing record 12 (weapon w030) and record 13 (armour w0a1)
+        let k = TOP + 3 * SIZE;
+        m.put(k + 0x10, &[1]);
+        m.put(0x0112_c8a3, &[3, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        let ply = 0x0113_205c + 3 * 0x94;
+        m.put(ply + 0x2d, &[12, 13]);
+        m.put(eq + 12 * 22 + 2, &[1]);
+        m.put(eq + 12 * 22 + 0xc, &0x401eu16.to_le_bytes());
+        m.put(eq + 13 * 22 + 2, &[1]);
+        m.put(eq + 13 * 22 + 0xc, &0x40a1u16.to_le_bytes());
+        // Lulu (5) in reserve with a weapon in a free record (+2 = 0) and no armour (0xff): no models
+        let l = TOP + 5 * SIZE;
+        m.put(l + 0x10, &[1]);
+        m.put(0x0113_205c + 5 * 0x94 + 0x2d, &[14, 0xff]);
+        m.put(eq + 14 * 22 + 0xc, &0x4050u16.to_le_bytes());
+        let before = m.0.borrow().clone();
+        let v = read(&m, 7, &mut Overkills::default());
+        assert_eq!(*m.0.borrow(), before, "read must not mutate game memory");
+        let gear: Vec<_> = v.reserve.iter().map(|r| (r.index, r.weapon_model, r.armour_model)).collect();
+        assert_eq!(gear, vec![(3, 0x401e, 0x40a1), (5, 0, 0)]);
+        // the "FXBV" bytes are unchanged by the gear (24-byte records, no statuses)
+        let wire = encode(&v);
+        assert_eq!(wire[71], 2);
+        let mut out = [0xffffu16; 2 * RESERVE_GEAR_CHARACTERS];
+        assert_eq!(reserve_gear_into(&v, &mut out), 2);
+        assert_eq!(&out[6..8], &[0x401e, 0x40a1]);
+        assert_eq!(&out[10..12], &[0, 0]);
+        assert!(out[..6].iter().all(|&x| x == 0), "members not in reserve are cleared");
+        assert_eq!(reserve_gear_into(&View::default(), &mut out), 0);
+        assert!(out.iter().all(|&x| x == 0), "nothing outside a battle");
     }
 
     #[test]
@@ -2579,5 +2702,71 @@ mod tests {
         assert!(ending.list.is_none() && ending.targets.is_none());
         let eb = encode(&ending);
         assert_eq!((eb[71], eb[72], eb[73], eb[74], eb[75]), (0, 0, 0, 0, 0));
+    }
+
+    #[test]
+    fn battler_status_mask_and_limit_bar_flag_roundtrip() {
+        let m = battle();
+        // Party member 0: Protect (+0x60c), Shell (+0x60b), NulBlaze (+0x60f), Auto-Life (+0x616 bit 9), Poison (+0x606 bit 3)
+        let p0 = TOP;
+        m.put(p0 + 0x606, &((1u16 << 3) | (1u16 << 11)).to_le_bytes()); // poison + threaten bit (without +0x5c6 == 0xff)
+        m.put(p0 + 0x60b, &[0xff]); // Shell
+        m.put(p0 + 0x60c, &[0xff]); // Protect
+        m.put(p0 + 0x60f, &[1]); // NulBlaze
+        m.put(p0 + 0x616, &(1u16 << 9).to_le_bytes()); // Auto-Life
+
+        // Monster 20 (a boss aeon): overdrive bar active (+0x718, +0x719, +0x15, +0x40=1.0, limit_max=100) + Doom + Threaten
+        let mon = TOP + 20 * SIZE;
+        m.put(mon + 0x5bc, &[60, 100]);
+        m.put(mon + 0x718, &[1, 1]);
+        m.put(mon + 0x15, &[1]);
+        m.u32(mon + 0x40, 1.0f32.to_bits());
+        m.put(mon + 0x606, &(1u16 << 11).to_le_bytes());
+        m.put(mon + 0x5c6, &[0xff]); // active threaten
+        m.put(mon + 0x616, &(1u16 << 14).to_le_bytes()); // Doom
+
+        // Monster 21 (ordinary enemy): limit_max > 0 but +0x718 == 0 -> limit_bar must stay clear
+        let mon2 = TOP + 21 * SIZE;
+        m.put(mon2 + 0x5bc, &[50, 100]);
+        m.put(mon2 + 0x718, &[0, 1]);
+        m.put(mon2 + 0x15, &[1]);
+        m.u32(mon2 + 0x40, 1.0f32.to_bits());
+
+        let v = read(&m, 99, &mut Overkills::default());
+        let bp0 = v.battlers.iter().find(|x| x.index == 0).unwrap();
+        let want_p0 = (1u64 << 3) | (1u64 << 15) | (1u64 << 16) | (1u64 << 19) | (1u64 << 34);
+        assert_eq!(bp0.status_mask, want_p0, "threaten without +0x5c6==0xff must stay clear");
+        assert_eq!(bp0.flags & 0x40, 0);
+
+        let b20 = v.battlers.iter().find(|x| x.index == 20).unwrap();
+        assert_eq!(b20.flags & 0x40, 0x40, "monster with STAT_LIMIT_BAR_FLAG sets bit 6");
+        assert_eq!((b20.limit, b20.limit_max), (60, 100));
+        assert_eq!(b20.status_mask, (1u64 << 11) | (1u64 << 39));
+
+        let b21 = v.battlers.iter().find(|x| x.index == 21).unwrap();
+        assert_eq!(b21.flags & 0x40, 0, "monster without +0x718 never sets limit_bar");
+
+        // Encoded FXBV carries BATTLER=80 and status_mask at +72..+80
+        let wire = encode(&v);
+        assert_eq!(wire[40] as usize, BATTLER);
+        let at0 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 0).unwrap();
+        assert_eq!(u64::from_le_bytes(wire[at0 + 72..at0 + 80].try_into().unwrap()), want_p0);
+        let at20 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 20).unwrap();
+        assert_eq!(wire[at20 + 1] & 0x40, 0x40);
+        assert_eq!(u64::from_le_bytes(wire[at20 + 72..at20 + 80].try_into().unwrap()), (1u64 << 11) | (1u64 << 39));
+
+        // Clearing +0x719 (camera hide), +0x15, +0x40, or killing actor clears bit 6
+        for (off, val) in [(0x719u32, vec![0u8]), (0x15, vec![0]), (0x40, 0.0f32.to_le_bytes().to_vec()), (0xdcc, vec![1])] {
+            let m2 = battle();
+            let a2 = TOP + 20 * SIZE;
+            m2.put(a2 + 0x5bc, &[60, 100]);
+            m2.put(a2 + 0x718, &[1, 1]);
+            m2.put(a2 + 0x15, &[1]);
+            m2.u32(a2 + 0x40, 1.0f32.to_bits());
+            m2.put(a2 + off, &val);
+            let v2 = read(&m2, 100, &mut Overkills::default());
+            let x2 = v2.battlers.iter().find(|x| x.index == 20).unwrap();
+            assert_eq!(x2.flags & 0x40, 0, "clearing +{off:#x} must hide enemy limit bar");
+        }
     }
 }

@@ -314,7 +314,8 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0 || d.First < 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visible == 0 || d.First < 0) continue;
                 if (!string.Equals(idOf(i), targetId, StringComparison.Ordinal)) continue;
                 var look = EffectDrawView.LookOf(d, frame.Blends);
                 bool subtractive = look.Op == BlendOp.ReverseSubtract || look.Op == BlendOp.Subtract;
@@ -330,7 +331,7 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
                         if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                        if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                        if ((uint)i0 >= (uint)visible || (uint)i1 >= (uint)visible || (uint)i2 >= (uint)visible) continue;
                         int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
                         if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
                         var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
@@ -349,7 +350,7 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 else
                 {
-                    int end = Math.Min(d.First + d.Vertices, vertLimit);
+                    int end = Math.Min(d.First + visible, vertLimit);
                     for (int v = d.First; v < end; v++)
                     {
                         var p = frame.Positions[v];
@@ -457,7 +458,8 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count && drawCount < MaxMeasureDraws; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0 || d.First < 0) continue;
+                int visibleVerts = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visibleVerts == 0 || d.First < 0) continue;
                 string? id = idOf(i);
                 if (!MatchesAnyId(id, targetId, mirroredId, extraId1, extraId2))
                     continue;
@@ -479,7 +481,7 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
                         if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                        if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                        if ((uint)i0 >= (uint)visibleVerts || (uint)i1 >= (uint)visibleVerts || (uint)i2 >= (uint)visibleVerts) continue;
                         int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
                         if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
                         var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
@@ -498,7 +500,7 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 else
                 {
-                    int end = Math.Min(d.First + d.Vertices, vertLimit);
+                    int end = Math.Min(d.First + visibleVerts, vertLimit);
                     for (int v = d.First; v < end; v++)
                     {
                         var p = frame.Positions[v];
@@ -526,7 +528,7 @@ namespace FFXU.Runtime.Looks.Fire
 
                 bool visible = a >= MeasureMinAlpha;
                 bool warm = r >= MeasureWarmMinR && r > b * MeasureWarmRedOverBlue && g <= r * MeasureWarmMaxGreenOverRed;
-                bool multiQuad = d.Vertices > 4;
+                bool multiQuad = visibleVerts > 4;
                 bool halo = (!multiQuad && dHoriz > MaxFlameHoriz && spanY < dHoriz * MeasureOversizedHaloMaxAspect)
                     || (dHoriz > MeasureFlatRingMinHoriz && spanY < dHoriz * MeasureFlatRingMaxAspect);
                 bool displacedSingle = !multiQuad && offXZ > Mathf.Max(MeasureDisplacedMinDist, dHoriz * MeasureDisplacedHorizRatio);
@@ -618,6 +620,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (!keep) continue;
 
                 var d = frame.Draws[st.DrawIndex];
+                int visibleVerts = d.VisibleVertices;
                 var dLook = EffectDrawView.LookOf(d, frame.Blends);
                 int idxEnd = d.IndexFirst >= 0 ? Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length) : 0;
                 if (!d.LineList && d.IndexCount >= 3 && d.IndexFirst >= 0 && idxEnd >= d.IndexFirst + 3)
@@ -626,7 +629,7 @@ namespace FFXU.Runtime.Looks.Fire
                     {
                         int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
                         if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                        if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                        if ((uint)i0 >= (uint)visibleVerts || (uint)i1 >= (uint)visibleVerts || (uint)i2 >= (uint)visibleVerts) continue;
                         int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
                         if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
                         var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
@@ -637,9 +640,9 @@ namespace FFXU.Runtime.Looks.Fire
                         RecordMeasureTri(triCount++, p0, p1, p2, c0, c1, c2, dLook, st.Subtractive);
                     }
                 }
-                else if (!d.LineList && d.Vertices >= 3)
+                else if (!d.LineList && visibleVerts >= 3)
                 {
-                    int end = Math.Min(d.First + d.Vertices, vertLimit);
+                    int end = Math.Min(d.First + visibleVerts, vertLimit);
                     for (int v = d.First; v + 2 < end && triCount < MaxMeasureTris; v += 3)
                     {
                         var p0 = frame.Positions[v]; var p1 = frame.Positions[v + 1]; var p2 = frame.Positions[v + 2];
@@ -823,7 +826,8 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0 || d.First < 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visible == 0 || d.First < 0) continue;
                 if (!string.Equals(idOf(i), targetId, StringComparison.Ordinal)) continue;
                 var look = EffectDrawView.LookOf(d, frame.Blends);
                 bool subtractive = look.Op == BlendOp.ReverseSubtract || look.Op == BlendOp.Subtract;
@@ -832,7 +836,7 @@ namespace FFXU.Runtime.Looks.Fire
                 Vector3 mx = new Vector3(float.MinValue, float.MinValue, float.MinValue);
                 float rr = 0f, rg = 0f, rb = 0f, ra = 0f, er = 0f, eg = 0f, eb = 0f, ea = 0f, lum = 0f, peak = 0f;
                 int vCnt = 0, lCnt = 0;
-                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                int end = Math.Min(d.First + visible, vertLimit);
                 for (int v = d.First; v < end; v++)
                 {
                     var p = frame.Positions[v];
@@ -848,7 +852,7 @@ namespace FFXU.Runtime.Looks.Fire
                 if (matched > 0) sb.Append(" | ");
                 sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture,
                     "d#{0}[{1},f{2},v{3},i{4} raw=({5:F2},{6:F2},{7:F2},{8:F2}) eff=({9:F2},{10:F2},{11:F2},{12:F2}) lum={13:F2}/{14:F2} h={15:F1} y={16:F1} tex={17}]",
-                    i, blend, look.Form, d.Vertices, d.IndexCount,
+                    i, blend, look.Form, visible, d.IndexCount,
                     rr / vCnt, rg / vCnt, rb / vCnt, ra / vCnt,
                     er / lCnt, eg / lCnt, eb / lCnt, ea / lCnt,
                     lum / lCnt, peak, horiz, spanY,
@@ -913,7 +917,8 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass != EffectDrawView.PassMain || d.LineList || d.Vertices < 4 || d.IndexCount < 6 || d.First < 0 || d.IndexFirst < 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass != EffectDrawView.PassMain || d.LineList || visible < 4 || d.IndexCount < 6 || d.First < 0 || d.IndexFirst < 0) continue;
                 string? id = idOf(i);
                 if (id == null || id.IndexOf("-fp", StringComparison.Ordinal) < 0) continue;
                 if (AlwaysAtOne.Effect(id)) continue;
@@ -933,7 +938,7 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
                     if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                    if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                    if ((uint)i0 >= (uint)visible || (uint)i1 >= (uint)visible || (uint)i2 >= (uint)visible) continue;
                     int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
                     if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
                     var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];

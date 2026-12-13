@@ -34,6 +34,8 @@ namespace FFXU.Runtime.Setup
         private readonly LoadingWaitRule _waitRule = new();
         private bool _off;
         private int _nextNote;
+        private bool _lastLoadDucked;
+        private double _loadDuckedSince = -1;
         private Func<int, string>? _weaponOf;
         // the party's weapon names by gear record and language, asked of the game once each
         private readonly System.Collections.Generic.Dictionary<(long Record, byte Language), string> _weaponNames = new();
@@ -108,31 +110,68 @@ namespace FFXU.Runtime.Setup
             _view = new LoadingView(root);
         }
 
+        private void SetLoadDucked(bool on, string level, string shown)
+        {
+            GameAudio.LoadDucked = on;
+            if (on == _lastLoadDucked) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            _lastLoadDucked = on;
+            if (on)
+            {
+                _loadDuckedSince = now;
+                Debug.Log($"ffx: audio-duck: +LoadDucked level={level} shown={shown}");
+            }
+            else
+            {
+                double ms = _loadDuckedSince >= 0 ? Math.Max(0.0, (now - _loadDuckedSince) * 1000.0) : 0.0;
+                _loadDuckedSince = -1;
+                Debug.Log(FormattableString.Invariant($"ffx: audio-duck: -LoadDucked held={ms:F0}ms level={level} shown={shown}"));
+            }
+        }
+
         private void LateUpdate()
         {
-            // lane B148: the game's mix is ducked only while a load's cover holds (never left on by a skipped frame
-            // or a stopped game)
-            if (GameHost.Instance is not { Started: true } host)
+            var world = StateView3D.Instance;
+            Tick(GameHost.Instance, world != null, world?.MapLevel, world?.LoadHeld ?? false, world?.Library,
+                Time.realtimeSinceStartupAsDouble);
+        }
+
+        internal void Clear(GameHost? host)
+        {
+            if (Saves.LoadCover.Rule.Active) Saves.LoadCover.Fail();
+            SetLoadDucked(false, "", "");
+            _waitRule.Reset();
+            _view?.Clear();
+            if (Shown)
             {
-                if (Saves.LoadCover.Rule.Active) Saves.LoadCover.Fail();
-                GameAudio.LoadDucked = false;
+                (host ?? GameHost.Instance)?.Capture(this, false);
+                Shown = false;
+            }
+        }
+
+        internal void Tick(GameHost? host, bool hasWorld, string? mapLevel, bool loadHeld, ClassicLibrary? library, double now, float? deltaTime = null)
+        {
+            // lane B148/B287: clear the loading screen and every hold it owns when the game is not running or has stopped
+            // (quit to title, failed load, crash restart) so it never stays up over recovery UI or keeps input/audio held
+            if (host is not { Started: true, GameStopped: false } || host.Game is { IsRunning: false })
+            {
+                Clear(host);
                 return;
             }
-            if (GameAudio.LoadDucked && !Saves.LoadCover.Rule.Active) GameAudio.LoadDucked = false;
+            if (GameAudio.LoadDucked && !Saves.LoadCover.Rule.Active) SetLoadDucked(false, "", "");
             if (host.View.Current is not { } snapshot) return;
-            var world = StateView3D.Instance;
-            if (world == null) return;
+            if (!hasWorld) return;
             string level = snapshot.World.Level;
             if (_off)
             {
                 var offCover = Saves.LoadCover.Rule;
                 if (offCover.Active)
-                    offCover.Holding(Time.realtimeSinceStartupAsDouble, level, world.MapLevel ?? "",
-                        snapshot.World.MapChange, world.LoadHeld, snapshot.World.EventFrame);
-                GameAudio.LoadDucked = false;
+                    offCover.Holding(now, level, mapLevel ?? "",
+                        snapshot.World.MapChange, loadHeld, snapshot.World.EventFrame);
+                SetLoadDucked(false, level, mapLevel ?? "");
                 return;
             }
-            bool shown = world.MapLevel == level;
+            bool shown = mapLevel == level;
             // what the showcase may turn: the shown room's weapons and objects, looked at now and then
             if (shown && Time.frameCount >= _nextNote)
             {
@@ -142,27 +181,27 @@ namespace FFXU.Runtime.Setup
             bool resultsCovering = snapshot.Menus.BattleEnd.Open
                 || Ui.Instance?.Battle?.End is { Covering: true };
             bool waiting = _waitRule.ShouldWait(
-                world.MapLevel,
+                mapLevel,
                 level,
                 MapPrefetch.IsMapLevel(level),
                 snapshot.World.Battle,
                 resultsCovering,
                 SetupFlow.Instance is { Covering: true },
                 MovieView.Instance is { Showing: true },
-                Time.realtimeSinceStartupAsDouble);
+                now);
             // Lane B148: a load holds the cover from its press until the loaded room is shown (B95's rule), through a
             // battle being left or a scene the load takes over; one that leaves a scene shows it at once.
             var cover = Saves.LoadCover.Rule;
-            bool loadCover = cover.Active && cover.Holding(Time.realtimeSinceStartupAsDouble, level, world.MapLevel ?? "",
-                snapshot.World.MapChange, world.LoadHeld, snapshot.World.EventFrame);
+            bool loadCover = cover.Active && cover.Holding(now, level, mapLevel ?? "",
+                snapshot.World.MapChange, loadHeld, snapshot.World.EventFrame);
             bool immediate = loadCover && cover.Immediate;
-            GameAudio.LoadDucked = immediate;
+            SetLoadDucked(loadCover && cover.DuckAudio, level, mapLevel ?? "");
             waiting |= loadCover;
             // lane B141: a room shown under the screen keeps it until its foliage is revealed (the foliage holds the game)
             if (!waiting && Shown && Looks.Foliage.FoliageRuntime.Instance is { RevealHolding: true }) waiting = true;
             // Build during play too, so the next showcase can be instantiated before a wait begins.
             if (_view == null) { if (!waiting && !shown) return; Build(); }
-            _view!.Tick(waiting, Time.realtimeSinceStartupAsDouble, world.Library, _memory, immediate);
+            _view!.Tick(waiting, now, library, _memory, immediate, deltaTime);
             // While it shows, the screen holds the input: Escape opens no PC menu behind it (the menu draws below,
             // at sort order 10) and held keys are let go, so nothing moves unseen (PcMenuRouting: screenCaptured).
             if (_view.Visible != Shown) host.Capture(this, _view.Visible);
@@ -344,10 +383,14 @@ namespace FFXU.Runtime.Setup
 
         private void OnDestroy()
         {
+            Clear(GameHost.Instance);
             if (Instance == this) Instance = null;
-            if (Shown && GameHost.Instance is { } host) host.Capture(this, false);
             _view?.Dispose();
-            if (_settings != null) Destroy(_settings);
+            if (_settings != null)
+            {
+                if (Application.isPlaying) Destroy(_settings);
+                else DestroyImmediate(_settings);
+            }
         }
     }
 }

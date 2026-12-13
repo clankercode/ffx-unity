@@ -124,6 +124,7 @@ namespace FFXU.Modding
         {
             Instance = this;
             _host = new ModHost(this, _state, Choice, () => Time.realtimeSinceStartupAsDouble) { StoreFolder = StoreOverride ?? Path.Combine(Paths.Data, "mod-stores") };
+            BattleHudView.EnemyOverdriveCoveredByMod = HasVisibleEnemyOverdriveWindow;
             PublishPage();
         }
 
@@ -208,10 +209,11 @@ namespace FFXU.Modding
                     _host.Fire(ModEvent.MapLoaded, _state.Map, _state.MapName);
                     _host.Fire(ModEvent.RoomEnter, _state.Map, _state.Entrance, _state.MapName);
                 }
+                bool battleStarted = false;
                 if (_state.Battle != _wasBattle)
                 {
                     _wasBattle = _state.Battle;
-                    if (_state.Battle) { _battleStarted = _state.GameTime; _host.Fire(ModEvent.BattleStart); }
+                    if (_state.Battle) { battleStarted = true; _battleStarted = _state.GameTime; _host.Fire(ModEvent.BattleStart); }
                     else
                     {
                         string result = _outcome.Take();
@@ -222,6 +224,7 @@ namespace FFXU.Modding
                 Events2(s, deltaUpdates);
                 MotionEvents(s);
                 LightningEvent();
+                RonsoEvents(battleStarted);
                 _host.Fire(ModEvent.Update);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
@@ -247,6 +250,19 @@ namespace FFXU.Modding
             _lightKnown = l.LightningKnown; _lightStrikes = l.LightningStrikes; _lightDodged = l.LightningDodged;
             _lightBest = l.LightningBest; _lightStreak = l.LightningStreak;
             _host.Fire(ModEvent.Lightning);
+        }
+
+        // API 10 (lane B270): `rage_learnt(command_id)` and `enemies_changed` via RonsoTracker (zero GC per update).
+        private readonly ushort[] _ronsoRages = new ushort[FfxGame.MaxRonsoRages];
+        private readonly ushort[] _ronsoEnemyRages = new ushort[FfxGame.MaxRonsoEnemies];
+        private bool _ronsoValid;
+        private readonly RonsoTracker _ronso = new RonsoTracker();
+        private static readonly Action<int> LogRageLearnt = cmd => Debug.Log($"ffx mods: rage_learnt 0x{cmd:x4}");
+
+        private void RonsoEvents(bool battleStarted)
+        {
+            if (!_ronsoValid) { _ronso.Reset(); return; }
+            _ronso.Update(_state, battleStarted, _host, LogRageLearnt);
         }
 
         private void TurnOn()
@@ -282,6 +298,8 @@ namespace FFXU.Modding
             _damage.Reset();
             _pickups.Clear();
             _outcome.Take(); // a battle cut off by mods going off starts the next one clean
+            _ronsoValid = false;
+            _ronso.Reset();
             Debug.Log("ffx mods: off");
         }
 
@@ -299,7 +317,43 @@ namespace FFXU.Modding
             if (_host != null) _host.UnloadAll();
             _panels?.Dispose();
             _windows?.Dispose();
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                BattleHudView.EnemyOverdriveCoveredByMod = null;
+                Instance = null;
+            }
+        }
+
+        private static readonly string[] HpWindowIds = BuildHpWindowIds();
+        private static string[] BuildHpWindowIds()
+        {
+            var ids = new string[BattleView.MaxBattlers + 1];
+            for (int i = 0; i < ids.Length; i++) ids[i] = "hp" + i;
+            return ids;
+        }
+
+        /// <summary>
+        /// True when the bundled <c>encounters</c> mod currently displays a floating Overdrive bar for enemy
+        /// <paramref name="battlerIndex"/>, so <see cref="BattleHudView"/> omits its fallback top-left gauge.
+        /// Zero-allocation on every frame.
+        /// </summary>
+        private bool HasVisibleEnemyOverdriveWindow(int battlerIndex)
+        {
+            if (!_on || _windows == null || _host == null || (uint)battlerIndex >= (uint)HpWindowIds.Length) return false;
+            var mod = _host.Find("encounters");
+            if (mod == null || !mod.Running) return false;
+            string id = HpWindowIds[battlerIndex];
+            var open = mod.OpenWindows;
+            for (int i = 0; i < open.Count; i++)
+            {
+                var w = open[i];
+                if (!string.Equals(w.Id, id, StringComparison.Ordinal)) continue;
+                if (!_windows.IsShown(w)) return false;
+                for (int k = 0; k < w.Count; k++)
+                    if (string.Equals(w.Items[k].Id, "od", StringComparison.Ordinal)) return true;
+                return false;
+            }
+            return false;
         }
 
         // ---- the state --------------------------------------------------------------------------------------------
@@ -345,6 +399,27 @@ namespace FFXU.Modding
                 _state.LightningStrikes = _state.LightningDodged = _state.LightningBest = _state.LightningStreak = 0;
             }
             _state.Classic = Runtime.Looks.LiveLook.Classic;
+            // API 10 (lane B270): Kimahri's party/battle status, learnt Ronso Rages and active enemies' Lancet commands
+            _ronsoValid = game.Ronso(out var ronso, _ronsoRages, _ronsoEnemyRages);
+            if (_ronsoValid)
+            {
+                _state.KimahriJoined = ronso.Joined != 0;
+                _state.KimahriInBattle = ronso.InBattle != 0;
+                int rn = Math.Min((int)ronso.RageCount, _ronsoRages.Length);
+                var rl = _state.KimahriRages;
+                for (int i = 0; i < rn; i++)
+                {
+                    int cmd = _ronsoRages[i];
+                    if (i < rl.Count) rl[i] = cmd; else rl.Add(cmd);
+                }
+                if (rl.Count > rn) rl.RemoveRange(rn, rl.Count - rn);
+            }
+            else
+            {
+                _state.KimahriJoined = false;
+                _state.KimahriInBattle = false;
+                if (_state.KimahriRages.Count > 0) _state.KimahriRages.Clear();
+            }
             Battlers(s);
             Motions(s);
             _state.HasLeader = false;
@@ -464,6 +539,9 @@ namespace FFXU.Modding
                     var mb = n < list.Count ? list[n] : default;
                     Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead);
                     mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
+                    mb.StatusMask = info.StatusMask; mb.HasStatusMask = info.HasStatusMask;
+                    mb.Limit = info.Limit; mb.LimitMax = info.LimitMax;
+                    mb.LimitBar = EnemyLimitRules.ShouldShow(info, v.BattleActive, s.Effects.Magic);
                     mb.Letter = data.Letter(info.Index);
                     mb.Targetable = v.BattleActive && (target.Open
                         ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
@@ -481,6 +559,7 @@ namespace FFXU.Modding
                     var mb = n < list.Count ? list[n] : default;
                     Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead);
                     mb.Ctb = b.Ctb; mb.Haste = mb.Slow = false; mb.Letter = ""; mb.Targetable = false;
+                    mb.StatusMask = 0; mb.HasStatusMask = false; mb.Limit = 0; mb.LimitMax = 0; mb.LimitBar = false;
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
                 }
@@ -506,29 +585,106 @@ namespace FFXU.Modding
             foreach (var b in s.Battlers)
                 if (b.Index == index) { mb.Hp = b.Hp; mb.MaxHp = b.MaxHp; mb.Mp = b.Mp; mb.MaxMp = b.MaxMp; break; }
             mb.Revealed = !enemy || sensor.PartySensor || (uint)index < (uint)_scanned.Length && _scanned[index];
+            int enemySlot = index - BattlerInfo.FirstMonster;
+            mb.RonsoRage = _ronsoValid && enemy && (uint)enemySlot < (uint)_ronsoEnemyRages.Length ? _ronsoEnemyRages[enemySlot] : 0;
+        }
+
+        /// <summary>
+        /// Lane B272: whether a battler's actor is actually drawn by the current camera (excluding actors hidden by
+        /// FFX's battle camera, e.g. <c>Hidden: 0x12</c> or <c>Drawn: false</c>, while still allowing actors un-culled
+        /// solely for FFXU's own camera or wider viewport frustum).
+        /// </summary>
+        public static bool IsBattlerActorVisible(Actor actor, int magic, bool ownCamera)
+        {
+            if (actor == null) return true;
+            return GameStateView.Drawn(actor)
+                || (ownCamera ? GameStateView.CulledByGameCamera(actor, magic)
+                              : !GameStateView.LegacyGameFrustumCull && GameStateView.CulledByGameFrustum(actor, magic));
+        }
+
+        /// <summary>
+        /// Lane B272: pure screen visibility test for a battler. Returns <paramref name="onScreen"/> and
+        /// <paramref name="inFront"/> false whenever <paramref name="actorVisible"/> is false (hidden by the battle
+        /// camera) or the head lies behind the camera. When drawn and in front, <paramref name="onScreen"/> is true iff
+        /// the head, body, or the segment between them intersects the viewport <c>[0, 1] x [0, 1]</c>, so tall monsters
+        /// standing on screen stay visible while off-screen enemies hide.
+        /// </summary>
+        public static void BattlerVisibility(
+            bool actorVisible,
+            bool hasHead, Vector3 headViewport,
+            bool hasBody, Vector3 bodyViewport,
+            out bool onScreen, out bool inFront, out float x, out float y)
+        {
+            onScreen = false;
+            inFront = false;
+            x = 0f;
+            y = 0f;
+            if (!actorVisible || !hasHead) return;
+            if (headViewport.z <= 0f || !float.IsFinite(headViewport.x) || !float.IsFinite(headViewport.y)) return;
+            inFront = true;
+            x = headViewport.x;
+            y = 1f - headViewport.y;
+            if (InUnitBox(headViewport.x, headViewport.y)) { onScreen = true; return; }
+            if (hasBody && bodyViewport.z > 0f && float.IsFinite(bodyViewport.x) && float.IsFinite(bodyViewport.y))
+            {
+                if (InUnitBox(bodyViewport.x, bodyViewport.y)
+                    || SegmentHitsUnitBox(headViewport.x, headViewport.y, bodyViewport.x, bodyViewport.y))
+                    onScreen = true;
+            }
+        }
+
+        private static bool InUnitBox(float x, float y) => x >= 0f && x <= 1f && y >= 0f && y <= 1f;
+
+        private static bool SegmentHitsUnitBox(float x0, float y0, float x1, float y1)
+        {
+            float dx = x1 - x0, dy = y1 - y0;
+            float t0 = 0f, t1 = 1f;
+            return Clip(-dx, x0, ref t0, ref t1)
+                && Clip(dx, 1f - x0, ref t0, ref t1)
+                && Clip(-dy, y0, ref t0, ref t1)
+                && Clip(dy, 1f - y0, ref t0, ref t1);
+
+            static bool Clip(float p, float q, ref float lo, ref float hi)
+            {
+                if (p == 0f) return q >= 0f;
+                float r = q / p;
+                if (p < 0f) { if (r > hi) return false; if (r > lo) lo = r; }
+                else { if (r < lo) return false; if (r < hi) hi = r; }
+                return true;
+            }
         }
 
         /// <summary>Each frame in battle: where each battler's head is drawn on the screen (for windows that follow one;
-        /// lane B146: the drawn point, <see cref="BattlerPoints.Head"/>, not the game's newest update's).</summary>
+        /// lane B146: the drawn point, <see cref="BattlerPoints.Head"/>, not the game's newest update's; lane B272:
+        /// hidden battle-camera actors and off-screen enemies report <see cref="ModBattler.OnScreen"/> false).</summary>
         private void Screen2(Snapshot s)
         {
             var list = _state.Battlers;
             if (list.Count == 0) return;
             var cam = Ui.Camera;
+            bool ownCamera = GameStateView.OwnCamera;
+            int magic = s.Effects.Magic;
             for (int i = 0; i < list.Count; i++)
             {
                 var mb = list[i];
                 bool on = false, front = false;
-                float x = 0, y = 0;
-                if (cam != null && BattlerPoints.Head(s, mb.Index, out var at))
+                float x = 0f, y = 0f;
+                if (cam != null)
                 {
-                    var vp = cam.WorldToViewportPoint(at);
-                    // lane B248: a head in front of the camera has a place even off the screen (its label is pinned to an edge)
-                    if (vp.z > 0f && float.IsFinite(vp.x) && float.IsFinite(vp.y))
+                    var actor = BattleHudView.ActorOf(s, mb.Index);
+                    bool visible = IsBattlerActorVisible(actor, magic, ownCamera);
+                    if (visible && BattlerPoints.Head(s, mb.Index, out var headAt))
                     {
-                        front = true;
-                        x = vp.x; y = 1f - vp.y;
-                        on = vp.x > -0.1f && vp.x < 1.1f && vp.y > -0.1f && vp.y < 1.1f;
+                        var headVp = cam.WorldToViewportPoint(headAt);
+                        bool hasBody = actor != null;
+                        Vector3 bodyVp = default;
+                        if (hasBody)
+                        {
+                            var bodyAt = BattlerPoints.Legacy ? GameStateView.FieldPoint(actor.Position) : StateView3D.BodyPoint(actor);
+                            if (BattlerPoints.Finite(bodyAt)) bodyVp = cam.WorldToViewportPoint(bodyAt);
+                            else hasBody = false;
+                        }
+                        BattlerVisibility(true, true, headVp, hasBody, bodyVp, out on, out front, out x, out y);
                     }
                 }
                 if (mb.OnScreen != on || mb.X != x || mb.Y != y || mb.InFront != front)

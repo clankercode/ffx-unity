@@ -18,18 +18,22 @@ namespace FFXU.Runtime.Saves
         private string? _levelAtQueue;
         private long _lastEventFrame = -1;
         private bool _sawChange;
+        private bool _leaving;
 
         /// <summary>A load was pressed (its file is read, a battle may be left first).</summary>
         internal bool Asked => _state == State.Asked;
         internal bool Active => _state != State.Idle;
         /// <summary>The load leaves a battle or a scene: the cover shows at once (no quick room-change grace).</summary>
         internal bool Immediate { get; private set; }
+        /// <summary>Lane B148/B279: fade the old battle or scene's mix only while abandoning it, never on a normal
+        /// Title/field load and never once the loaded room's map change has begun.</summary>
+        internal bool DuckAudio => _state != State.Idle && _leaving && !_sawChange;
 
-        internal void Begin(double now, bool immediate = false) { _state = State.Asked; _since = now; _sawChange = false; Immediate = immediate; }
+        internal void Begin(double now, bool immediate = false) { _state = State.Asked; _since = now; _sawChange = false; Immediate = immediate; _leaving = immediate; }
         /// <summary>The load turned out to leave a battle or a scene (its route is known once its file is read).</summary>
-        internal void Leaving() { if (_state != State.Idle) Immediate = true; }
+        internal void Leaving() { if (_state != State.Idle) { Immediate = true; _leaving = true; } }
         /// <summary>The load was refused or failed: nothing changes on screen, the cover goes.</summary>
-        internal void Fail() { _state = State.Idle; Immediate = false; }
+        internal void Fail() { _state = State.Idle; Immediate = false; _leaving = false; }
         /// <summary>The game took the load: the cover stays opaque until the room it jumps to is shown.</summary>
         internal void Queued(double now) { _state = State.Queued; _since = now; _levelAtQueue = null; _lastEventFrame = -1; _sawChange = false; Immediate = true; }
 
@@ -45,13 +49,13 @@ namespace FFXU.Runtime.Saves
             {
                 case State.Asked:
                     if (now - _since <= AskLimit) return true;
-                    _state = State.Idle; Immediate = false; return false;
+                    _state = State.Idle; Immediate = false; _leaving = false; return false;
                 case State.Queued:
                     _levelAtQueue ??= level; // the room the load leaves (the first frame after the game took it)
                     if (mapChange || level != _levelAtQueue || _lastEventFrame >= 0 && eventFrame < _lastEventFrame) _sawChange = true;
                     _lastEventFrame = eventFrame;
                     bool done = _sawChange && !mapChange && level == shown && !roomHeld;
-                    if (done || now - _since > RoomLimit) { _state = State.Idle; Immediate = false; return false; }
+                    if (done || now - _since > RoomLimit) { _state = State.Idle; Immediate = false; _leaving = false; return false; }
                     return true;
                 default:
                     return false;

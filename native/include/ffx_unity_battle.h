@@ -12,7 +12,7 @@
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
  *     24 u32 acting targets     28 u16 acting command   30 u8 battlers B
  *     31 u8 turns per list T    32 u16 overkills        34 u16 gear rows G
- *     36 u32 overkill AP bonus  40 u8 battler bytes (72) 41 u8 characters C
+ *     36 u32 overkill AP bonus  40 u8 battler bytes (80) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
  *     48 u8 window rows W     49 u8 (lane B49) 0x80 | the target window's keys, g_BtlPadOrientation
  *        (MsBattleCursorType): 0 Up/Down walk the side (Up back), 1 Down back, 2 Left/Right walk it
@@ -39,9 +39,9 @@
  *     74 u8 target group mode (0x0133d0e0: 0 single/ordered, 1 group, 2 whole side, 3 self)
  *     75 u8 flags: bit 0 target lists valid (active combat & target pick open, kind == 1),
  *        bit 1 battle active (STATUS == 1; 0 while ending or outside battle)
- *   B battlers (72 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
+ *   B battlers (80 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
- *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone
+ *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone, 0x40 enemy limit bar shown
  *      2 u8 CTB icon kind        3 u8 CTB icon number (the game's A, B, C)
  *      4 u16 id                  6 i16 field character slot (snapshot Actor.slot)
  *      8 u8 CTB                  9 u8 name bytes        10 u8 ticks per action rank
@@ -53,6 +53,8 @@
  *     56 f32[3] its model's head: optional position 1 (Ch_OptposGet(chr, 1), as
  *        MsGetChrHeadPos reads it), field space (y down)
  *     68 f32 the height of its feet (y of the bottom position, chr +0x694)
+ *     72 u64 status_mask (lane B272): bits 0..11 +0x606 (bit 11 MsGetStatusThreat),
+ *        bits 12..24 +0x608..=+0x614 nonzero duration counters, bits 25..39 +0x616 extra status bits
  *   T turns as they stand, then T with the menu command applied (4 bytes):
  *      0 u8 actor (0xff none)    2 u16 CTB then (ticks to the turn)
  *   C characters (12 bytes)
@@ -99,6 +101,15 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
  * (0 outside a battle or without a game), -1 when out is null or cap is below 8. Kept out of
  * ffxu_battle_view's bytes so its header and tail stay other lanes'. */
 int32_t ffxu_battle_spoil_models(ffxu_game *g, uint16_t *out, uint32_t cap);
+/* ffxu_battle_reserve_gear (lane B284): the equipped weapon and armour model ids (0x4000 | n,
+ * chr/wep/wNNN; 0 none) of every reserve member eligible for Change, read as the party picker reads
+ * them (ply_save[c] +0x2d/+0x2e -> MsGetSaveWeapon record, model at +0xc). The game loads no gear
+ * actors for a member who starts a battle in reserve, so the switch portraits load these models.
+ * Writes 16 u16s to out (cap must be at least 16): out[2c] the weapon and out[2c + 1] the armour of
+ * character c (0..7), 0 for a character not in reserve. Returns how many reserve members (0 outside
+ * a battle or without a game), -1 when out is null or cap is below 16. Kept out of ffxu_battle_view's
+ * bytes. */
+int32_t ffxu_battle_reserve_gear(ffxu_game *g, uint16_t *out, uint32_t cap);
 /* ffxu_battle_aeons (lane B189): the aeons of the open Summon list (its cells battler indices 8..17
  * or 0x30ff for the Magus Sisters, expanded to 15..17; Summon and Grand Summon) with what FFXU's preview card shows, read from each aeon's battle actor
  * (MsSetRamChrData fills all 18 at the battle's start), its status window's command lists
@@ -168,7 +179,7 @@ int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
  *   header (52 bytes)
  *      0 u32 magic "FXSN"        4 u16 version (1)       6 u16 header bytes (52)
  *      8 u32 update             12 u8 flags:
- *        bit 0: in_battle        bit 1: party_sensor (MsMenuCheckLook == -1)
+ *        bit 0: in_battle        bit 1: party_sensor (MsMenuCheckLook == -1, or always-on Sensor)
  *        bit 2: show_info        bit 3: show_help (MsGetSaveMenu & 0x400)
  *        bit 4: target_scanned   bit 5: target_hidden (+0x5b8 bit 3)
  *        bit 6: scan_open        bit 7: help_enabled
@@ -188,5 +199,10 @@ int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
  *     scan_immunity_count entries of [u8 len, bytes[len]]
  * Returns 1 with bytes, 0 without a game. */
 int32_t ffxu_battle_sensor(ffxu_game *g, ffxu_buf *out);
+/* Enables (1) or disables (0, default) always-on Sensor (lane B281; display-only,
+ * nothing written to game memory). Safe with NULL g. */
+void ffxu_set_always_sensor(ffxu_game *g, int32_t enabled);
+/* Returns 1 when always-on Sensor is enabled, 0 when disabled (default). */
+int32_t ffxu_always_sensor(void);
 
 #endif

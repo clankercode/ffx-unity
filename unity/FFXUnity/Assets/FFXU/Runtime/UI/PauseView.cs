@@ -296,36 +296,148 @@ namespace FFXU.Runtime.UI
             _ => language ?? "",
         };
 
+        /// <summary>
+        /// Lane B269: max new Lato glyphs rasterized per update during boot and language warm-up so no single update
+        /// exceeds ~0.5 ms (whole boot batch was ~5-6 ms in one call, per-language ~0.7-1.1 ms).
+        /// </summary>
+        internal const int WarmGlyphSliceSize = 2;
         internal double WarmGlyphsMs { get; private set; }
+        internal double WarmGlyphsMaxStepMs { get; private set; }
+        internal int WarmGlyphsSteps { get; private set; }
         internal double WarmLanguageGlyphsMs { get; private set; }
+        internal double WarmLanguageGlyphsMaxStepMs { get; private set; }
         internal string WarmedLanguage { get; private set; } = "";
+        internal bool HasPendingGlyphWarm => _warmFont != null && _warmGlyphCursor < _warmGlyphQueue.Length;
+        internal System.Collections.Generic.IReadOnlyList<double> WarmGlyphsStepMs => _warmGlyphStepMs;
+        private FontAsset _warmFont;
+        private string _warmGlyphQueue = "";
+        private int _warmGlyphCursor;
+        private readonly System.Collections.Generic.List<double> _warmGlyphStepMs = new System.Collections.Generic.List<double>(24);
+        private readonly char[] _warmGlyphBuf = new char[WarmGlyphSliceSize];
+        /// <summary>Self-test seam (--glyph-early-open): while set, no slice runs, so a menu can open with glyphs queued.</summary>
+        internal static bool HoldGlyphSlicesForTest;
+        /// <summary>The last synchronous fallback (a menu opened with glyphs still queued): glyphs added and its ms.</summary>
+        internal int GlyphFlushAdded { get; private set; }
+        internal double GlyphFlushMs { get; private set; }
+        internal int GlyphFlushes { get; private set; }
+        internal string GlyphFlushChars { get; private set; } = "";
+
+        /// <summary>
+        /// Review of B269: the slices finish about 20 updates after boot (or a language change), and the game's own menus
+        /// (Triangle, shops, save screens, name entry) are not held back by the Esc menu's warm-up. When one opens with
+        /// glyphs still queued, warm all of them now, in one call before its first layout, as the warm-up did before
+        /// B269, so no menu adds a glyph while it lays out.
+        /// </summary>
+        internal void FlushGlyphWarm()
+        {
+            if (!HasPendingGlyphWarm) return;
+            var sb = new System.Text.StringBuilder(_warmGlyphQueue.Length - _warmGlyphCursor);
+            for (int i = _warmGlyphCursor; i < _warmGlyphQueue.Length; i++)
+            {
+                char c = _warmGlyphQueue[i];
+                if (!_warmFont.HasCharacter(c, searchFallbacks: false, tryAddCharacter: false)) sb.Append(c);
+            }
+            _warmGlyphQueue = "";
+            _warmGlyphCursor = 0;
+            if (sb.Length == 0) return;
+            int before = _warmFont.characterTable.Count;
+            string batch = sb.ToString();
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _warmFont.TryAddCharacters(batch, out _);
+            GlyphFlushChars += batch;
+            GlyphFlushMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            GlyphFlushAdded = _warmFont.characterTable.Count - before;
+            GlyphFlushes++;
+            Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "ffx pc-menu: a menu opened with {0} glyphs still queued; warmed them at once ({1:F2} ms)", GlyphFlushAdded, GlyphFlushMs));
+        }
+
+        private void EnqueueWarmGlyphs(string chars)
+        {
+            if (string.IsNullOrEmpty(chars)) return;
+            if (_warmGlyphCursor >= _warmGlyphQueue.Length)
+            {
+                _warmGlyphQueue = chars;
+                _warmGlyphCursor = 0;
+                return;
+            }
+            System.Text.StringBuilder sb = null;
+            for (int i = 0; i < chars.Length; i++)
+            {
+                char c = chars[i];
+                if (_warmGlyphQueue.IndexOf(c, _warmGlyphCursor) >= 0) continue;
+                if (sb == null) sb = new System.Text.StringBuilder(_warmGlyphQueue, _warmGlyphQueue.Length + chars.Length);
+                sb.Append(c);
+            }
+            if (sb != null) _warmGlyphQueue = sb.ToString();
+        }
+
+        private bool WarmGlyphSlice(bool isBoot)
+        {
+            if (!HasPendingGlyphWarm || HoldGlyphSlicesForTest) return false;
+            int count = 0;
+            while (_warmGlyphCursor < _warmGlyphQueue.Length && count < WarmGlyphSliceSize)
+            {
+                char c = _warmGlyphQueue[_warmGlyphCursor++];
+                if (_warmFont.HasCharacter(c, searchFallbacks: false, tryAddCharacter: false)) continue;
+                _warmGlyphBuf[count++] = c;
+            }
+            if (_warmGlyphCursor >= _warmGlyphQueue.Length)
+            {
+                _warmGlyphQueue = "";
+                _warmGlyphCursor = 0;
+            }
+            if (count == 0) return false;
+            string slice = new string(_warmGlyphBuf, 0, count);
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _warmFont.TryAddCharacters(slice, out _);
+            double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (isBoot)
+            {
+                WarmGlyphsMs += ms;
+                if (ms > WarmGlyphsMaxStepMs) WarmGlyphsMaxStepMs = ms;
+                WarmGlyphsSteps++;
+                _warmGlyphStepMs.Add(ms);
+            }
+            else
+            {
+                WarmLanguageGlyphsMs += ms;
+                if (ms > WarmLanguageGlyphsMaxStepMs) WarmLanguageGlyphsMaxStepMs = ms;
+            }
+            return true;
+        }
 
         internal void WarmLanguageGlyphs(FontAsset font, string language)
         {
             string norm = NormalizeLanguage(language);
             if (font == null || string.IsNullOrEmpty(norm) || WarmedLanguage == norm) return;
             WarmedLanguage = norm;
+            _warmFont = font;
             string extra = LanguageGlyphs(norm);
-            if (extra.Length == 0) { WarmLanguageGlyphsMs = 0; return; }
-            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            font.TryAddCharacters(extra, out _);
-            WarmLanguageGlyphsMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            if (_warm) { WarmLanguageGlyphsMs = 0; WarmLanguageGlyphsMaxStepMs = 0; }
+            if (extra.Length == 0) return;
+            EnqueueWarmGlyphs(extra);
         }
 
         internal void WarmUp(FontAsset font, string language = "")
         {
             if (_warm || _warmStep >= 0) return;
             _warmStep = 0;
+            _warmFont = font;
+            _warmGlyphQueue = "";
+            _warmGlyphCursor = 0;
+            WarmGlyphsMs = 0;
+            WarmGlyphsMaxStepMs = 0;
+            WarmGlyphsSteps = 0;
+            _warmGlyphStepMs.Clear();
+            WarmLanguageGlyphsMs = 0;
+            WarmLanguageGlyphsMaxStepMs = 0;
             if (font != null)
             {
                 string norm = NormalizeLanguage(language);
                 string extra = LanguageGlyphs(norm);
                 if (norm.Length > 0) WarmedLanguage = norm;
-                string batch = extra.Length > 0 ? WarmGlyphs + extra : WarmGlyphs;
-                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                font.TryAddCharacters(batch, out _);
-                WarmGlyphsMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                WarmLanguageGlyphsMs = 0;
+                _warmGlyphQueue = extra.Length > 0 ? WarmGlyphs + extra : WarmGlyphs;
             }
             _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
             // Nearly transparent, not 0: an opacity-0 tree is skipped by the renderer, so its meshes and shaders would
@@ -337,10 +449,20 @@ namespace FFXU.Runtime.UI
             Shown(_dim, true); Shown(_box, true); Shown(_pause, true);
         }
 
-        /// <summary>One warm-up step a frame: Home, the other menu pages, then each Settings category.</summary>
+        /// <summary>Advances one warm-up tick for EditMode tests; returns true while glyph or page warming ran.</summary>
+        internal bool WarmTickForTest()
+        {
+            if (!_warm) { WarmTick(); return true; }
+            return WarmGlyphSlice(isBoot: false);
+        }
+
+        /// <summary>One warm-up step a frame: Home, the other menu pages, each Settings category, and sliced Lato glyphs.</summary>
         private void WarmTick()
         {
             if (_warm || _warmStep < 0) return;
+            // Warm one small slice of not-yet-present Lato glyphs per update alongside the existing warm-up steps
+            // (starting after step 0 so UI Toolkit's first layout initializes the dynamic atlas first).
+            if (_warmStep > 0 && HasPendingGlyphWarm) WarmGlyphSlice(isBoot: true);
             int pages = 1 + 4 + _options.PageCount;
             int step = _warmStep++;
             if (step == 0)
@@ -367,7 +489,7 @@ namespace FFXU.Runtime.UI
             }
             else if (_restStep == 0)
             {
-                if (!_background.Warm && step <= pages + 40) return;
+                if (HasPendingGlyphWarm || (!_background.Warm && step <= pages + 40)) return;
                 // The open menu's resting frame: the still shown, the world camera off, Home presented as it opens.
                 _options.Hide();
                 Shown(_pause, false);
@@ -378,6 +500,7 @@ namespace FFXU.Runtime.UI
             }
             else
             {
+                if (HasPendingGlyphWarm) return;
                 // Layout has now run for the compact Home shell restored in the previous step: place the rail block so
                 // MapView.KeepStill warms the still at the compact Home rail size rather than the wider Settings rail.
                 _info.Place();
@@ -387,7 +510,9 @@ namespace FFXU.Runtime.UI
                 _dim.style.opacity = 1;
                 _box.pickingMode = PickingMode.Position;
                 _warm = true;
-                Debug.Log($"ffx pc-menu: warm after {_warmStep} frames");
+                Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "ffx pc-menu: warm after {0} frames (glyphs: {1} steps, total {2:F2} ms, max {3:F2} ms)",
+                    _warmStep, WarmGlyphsSteps, WarmGlyphsMs, WarmGlyphsMaxStepMs));
             }
         }
 
@@ -682,6 +807,7 @@ namespace FFXU.Runtime.UI
         private void Open(GameHost host, FfxGame game, bool settings, bool pad, Gamepad device, bool dry)
         {
             if (_open || !_warm && !dry) return;
+            if (!dry) FlushGlyphWarm(); // review of B269: a language change's slices may not have finished yet
             long began = Measurements != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
             _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
@@ -758,6 +884,7 @@ namespace FFXU.Runtime.UI
             TickMinigame(game, now);
             if (_speedNoticeUntil > 0 && (now >= _speedNoticeUntil || _open)) { _speedNoticeUntil = 0; Shown(_speedNotice, false); }
             if (!_warm) { WarmTick(); _background.Tick(false, false); return; }
+            if (HasPendingGlyphWarm) WarmGlyphSlice(isBoot: false);
             if (!_open)
             {
                 if (_audioHeld) ReleaseAudio(); // a close that never reached Resume's release
@@ -788,10 +915,24 @@ namespace FFXU.Runtime.UI
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
         }
 
+        /// <summary>Lane B273: the panel scale above which the Esc menu and Settings use the large box (0.85: Interface scale
+        /// above 106%; at 125% = the old 100% size the compact box already cut off its last row at 16:9).</summary>
+        internal const float LargeShellAbove = 0.85f;
+        internal bool LargeShellForTest => _box.ClassListContains("pc-shell-large");
+
+        /// <summary>Lane B273: above the old 100% panel scale the menu's rows outgrow a box sized in screen percent, so the
+        /// box takes almost the whole window (checked each open frame: the slider changes the scale while it is open).</summary>
+        internal void FitShell()
+        {
+            bool large = InterfaceScale.Current > LargeShellAbove;
+            if (_box.ClassListContains("pc-shell-large") != large) _box.EnableInClassList("pc-shell-large", large);
+        }
+
         /// <summary>The open menu's frame: the backdrop, and the page redrawn only when something changed.</summary>
         internal void TickOpen(Snapshot s, bool parametersAvailable)
         {
             bool live = _page == Page.Options && _options.Preview;
+            FitShell();
             if (_wasLive && !live) _background.Recapture();
             _wasLive = live;
             _background.Tick(true, live);

@@ -538,7 +538,7 @@ namespace FFXU.Runtime.SelfTests
         private static bool HasFrameBufferDraw(EffectDrawView.Frame frame)
         {
             for (int i = 0; i < frame.Draws.Count; i++)
-                if (frame.Draws[i].Texture == EffectDrawView.FrameBufferName && frame.Draws[i].Vertices > 0)
+                if (frame.Draws[i].Texture == EffectDrawView.FrameBufferName && frame.Draws[i].VisibleVertices > 0)
                     return true;
             return false;
         }
@@ -554,13 +554,14 @@ namespace FFXU.Runtime.SelfTests
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Texture != EffectDrawView.FrameBufferName || d.Vertices <= 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Texture != EffectDrawView.FrameBufferName || visible <= 0) continue;
                 fbCount++;
                 if (fbCount > 6) continue;
                 float minU = float.MaxValue, maxU = float.MinValue, minV = float.MaxValue, maxV = float.MinValue;
                 float minSu = float.MaxValue, maxSu = float.MinValue, minSv = float.MaxValue, maxSv = float.MinValue;
                 float maxDu = 0, maxDv = 0;
-                int end = Math.Min(d.First + d.Vertices, Math.Min(frame.Positions.Length, frame.Uvs.Length));
+                int end = Math.Min(d.First + visible, Math.Min(frame.Positions.Length, frame.Uvs.Length));
                 for (int k = d.First; k < end; k++)
                 {
                     var uv = frame.Uvs[k];
@@ -580,7 +581,7 @@ namespace FFXU.Runtime.SelfTests
                 }
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx fx-refl: diag[{0}] draw#{1} pass={2} flags=0x{3:x} verts={4} i.uv=({5:F3}..{6:F3}, {7:F3}..{8:F3}) projYDown=({9:F3}..{10:F3}, {11:F3}..{12:F3}) maxDelta=({13:F3},{14:F3})",
-                    tag, fbCount, d.Pass, d.Flags, d.Vertices, minU, maxU, minV, maxV, minSu, maxSu, minSv, maxSv, maxDu, maxDv));
+                    tag, fbCount, d.Pass, d.Flags, visible, minU, maxU, minV, maxV, minSu, maxSu, minSv, maxSv, maxDu, maxDv));
             }
             Debug.Log($"ffx fx-refl: diag[{tag}] total FrameBuffer draws={fbCount} api={SystemInfo.graphicsDeviceType} aspect={Viewport.Current.WindowAspect:F3}");
         }

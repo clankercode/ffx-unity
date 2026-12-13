@@ -105,14 +105,14 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
   grass 800/440, ground cover 600/360, bushes 840/480, underwater 920/560, detail 350, vines 760/480, joint plants
   480/300, High/Low), still shrinking over the last 25-30% in each shader. Underwater motes keep their 220 cap.
   `FoliageRuntime.DistanceScale` changes them live (a shader constant); `--foliage-distance-scale=F` sets it for a run.
-- Lane B141: a room shown under a full cover holds the game and its sound at that update until its foliage is
-  revealed (`FoliageRevealHold`, capped at 2 s, set-up budget 6 ms a frame while held), so the picture the cover lifts
-  to has its plants. The cover is the game's own room fade (`Sg_FadeOut`/`Sg_FadeIn`, the screen filter's fade slot
-  4, modes 2-5), the effects' black, or the full loading screen. While held, `ScreenFilterView.HoldBlack` draws the
-  fade slot opaque black (the update in flight steps the fade-in once). A room the game entered under its black but
-  FFXU has not shown yet (StateView3D waits for its map or characters while the game runs on and starts its fade-in)
-  keeps that black drawn until it shows (at most 3 s), and then holds as above. Uncovered arrivals (warps), Classic,
-  Foliage Off and rooms with nothing to set up never hold. `--no-foliage-hold` (or `--no-hold`) turns it off.
+- Lane B141/B279: a room shown under a full cover holds the game's updates (never its sound) at that update until its
+  foliage is revealed (`FoliageRevealHold`, capped at 2 s, set-up budget 6 ms a frame while held), so the picture the
+  cover lifts to has its plants. The cover is the game's own room fade (`Sg_FadeOut`/`Sg_FadeIn`, the screen filter's
+  fade slot 4, modes 2-5), the effects' black, or the full loading screen. While held, `ScreenFilterView.HoldBlack`
+  draws the fade slot opaque black (the update in flight steps the fade-in once). A room the game entered under its
+  black but FFXU has not shown yet (StateView3D waits for its map or characters while the game runs on and starts its
+  fade-in) keeps that black drawn until it shows (at most 3 s), and then holds as above. Uncovered arrivals (warps),
+  Classic, Foliage Off and rooms with nothing to set up never hold. `--no-foliage-hold` (or `--no-hold`) turns it off.
 - Lane B179 (`field-flora`):
   - **Biome-driven flora kinds (`FloraBiome`, `FloraBiomeRules`):** each room's biome (`Field` vs `Forest`) is derived
     from its own shelter profile (`FoliageWindTable`) and measured census geometry (water, tall canopy leaf materials

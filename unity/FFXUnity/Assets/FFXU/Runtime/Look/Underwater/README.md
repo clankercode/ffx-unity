@@ -199,7 +199,8 @@ a menu over a paused game still finishes it.
 - Dev builds: `--underwater-preset=r8|clear|atmospheric` draws that set of numbers whatever the setting (`r8`: R8's
   look as it landed, for before-and-after pictures). `--underwater-probe` logs the frame's screen layers once a second
   and whenever they change (the fade, the grid and its tint, the filters, every effect draw over a quarter of the
-  view, the water bits). `--underwater-skip=ID,...` leaves effects out by id (to find an overlay).
+  view, the water bits; lane B275: and how many untextured draws hold UVs outside `EffectDrawView.UvSet`, which
+  the game never writes for them). `--underwater-skip=ID,...` leaves effects out by id (to find an overlay).
   `--underwater-debug=1|2|3` shows the rebuilt world point, the normal, or the caustics alone. `--selftest-underwater`
   is the live check (below); with `--battle=F,G,N` it starts that fight (Echuilles: dev save 12, `--battle=9,1,0`).
   With `--underwater-dry=MAP` it warps to that room once the player has control and passes only if the room stays
