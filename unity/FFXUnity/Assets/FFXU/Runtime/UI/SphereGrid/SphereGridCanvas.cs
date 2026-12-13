@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -16,12 +17,17 @@ namespace FFXU.Runtime.UI.SphereGrid
     {
         private const int MaxVertsPerChunk = 44000; // < UI Toolkit's 65,535 ushort limit
         private const int MaxIndicesPerChunk = 96000;
+        private const int InitialLinkPoolCapacity = 16384;
+        private const int MaxLinkPoolCapacity = 65536;
         internal const float MaxChordErrorPx = 0.20f;
-        internal const float MaxSegmentAngleRad = 0.20f;
+        internal const float MaxSegmentAngleRad = 0.45f;
         internal const float MaxMiterRatio = 1.6f;
         internal const int MaxArcSegments = 128;
         internal const int MaxRingSegments = 192;
         private const int MaxStripPoints = MaxRingSegments + 1;
+
+        // Cached unit-circle tables by segment count (built lazily once per distinct segment count).
+        private static readonly Vector2[]?[] s_unitCircles = new Vector2[MaxRingSegments + 1][];
 
         // High-contrast link palette (preserving FFX colour meanings across Remastered and Classic looks).
         internal static readonly Color EdgeBaseColor = new Color(0.56f, 0.84f, 0.90f, 0.90f);
@@ -42,8 +48,23 @@ namespace FFXU.Runtime.UI.SphereGrid
         // Reusable chunk buffers (allocated once, zero per-frame allocations).
         private readonly Vertex[] _verts = new Vertex[MaxVertsPerChunk];
         private readonly ushort[] _indices = new ushort[MaxIndicesPerChunk];
+        private NativeArray<Vertex> _nativeVerts;
+        private NativeArray<ushort> _nativeIndices;
         private int _vertCount;
         private int _indexCount;
+
+        // Per-link lazy tessellation & unit-miter cache keyed by (board, GeometryVersion, scale).
+        // Panning at constant zoom reuses scaled points and unit miters with zero trig or miter math per frame.
+        private SphereGridBoard? _linkCacheBoard;
+        private ulong _linkCacheGeomVer;
+        private float _linkCacheScale = -1f;
+        private int _linkCacheEpoch;
+        private readonly int[] _linkEpoch = new int[SphereGridBoard.MaxLinks];
+        private readonly int[] _linkOffset = new int[SphereGridBoard.MaxLinks];
+        private readonly int[] _linkCount = new int[SphereGridBoard.MaxLinks];
+        private Vector2[] _linkPtsPool = new Vector2[InitialLinkPoolCapacity];
+        private Vector2[] _linkMiterPool = new Vector2[InitialLinkPoolCapacity];
+        private int _linkPoolUsed;
 
         // Reusable scratch arrays for fast O(1) route/sweep lookup and continuous strip generation during Draw.
         private readonly byte[] _sweepNodeMark = new byte[SphereGridBoard.MaxNodes];
@@ -52,7 +73,6 @@ namespace FFXU.Runtime.UI.SphereGrid
         private readonly Vector2[] _clusterPosScratch = new Vector2[SphereGridBoard.MaxClusters];
         private readonly ushort[] _clusterKindScratch = new ushort[SphereGridBoard.MaxClusters];
         private readonly Vector2[] _arcPts = new Vector2[MaxArcSegments + 1];
-        private readonly Vector2[] _ringPts = new Vector2[MaxRingSegments];
         private readonly Vector2[] _stripTangents = new Vector2[MaxStripPoints];
         private readonly Vector2[] _stripOffsets = new Vector2[MaxStripPoints];
         private readonly int[] _sameNodeStack = new int[SphereGridBoard.MaxCharacters];
@@ -66,6 +86,8 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal int LastVertexCount { get; private set; }
         internal int LastIndexCount { get; private set; }
         internal int LastFlushCount { get; private set; }
+        internal int LastLinkCacheHits { get; private set; }
+        internal int LastLinkCacheMisses { get; private set; }
         internal double LastDrawMs { get; private set; }
 
         internal bool PollVanillaReady(bool wantVanilla, int texSet)
@@ -108,6 +130,8 @@ namespace FFXU.Runtime.UI.SphereGrid
             LastVertexCount = 0;
             LastIndexCount = 0;
             LastFlushCount = 0;
+            LastLinkCacheHits = 0;
+            LastLinkCacheMisses = 0;
 
             var atlasTex = _atlas.Texture;
             Rect uvWhite = _atlas.CellUv(SphereGridIconAtlas.CellWhite);
@@ -318,17 +342,73 @@ namespace FFXU.Runtime.UI.SphereGrid
             }
         }
 
-        private void PushPolygonRing(MeshGenerationContext context, Texture2D tex, Vector2 center, float radius,
-            float strokeWidth, Rect uvEdge, Color color)
+        internal static Vector2[] GetUnitCircle(int segments)
         {
-            int segs = ArcSegmentCount(radius, Mathf.PI * 2f, strokeWidth * 0.5f, MaxChordErrorPx, MaxRingSegments);
+            int segs = Mathf.Clamp(segments, 3, MaxRingSegments);
+            var cached = s_unitCircles[segs];
+            if (cached != null) return cached;
+            var pts = new Vector2[segs];
             float step = (Mathf.PI * 2f) / segs;
             for (int k = 0; k < segs; k++)
             {
                 float a = k * step;
-                _ringPts[k] = new Vector2(center.x + Mathf.Cos(a) * radius, center.y + Mathf.Sin(a) * radius);
+                pts[k] = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
             }
-            PushPolyline(context, tex, _ringPts, segs, strokeWidth, uvEdge, color, closed: true);
+            s_unitCircles[segs] = pts;
+            return pts;
+        }
+
+        private void PushPolygonRing(MeshGenerationContext context, Texture2D tex, Vector2 center, float radius,
+            float strokeWidth, Rect uvEdge, Color color)
+        {
+            if (strokeWidth <= 0f) return;
+            int segs = ArcSegmentCount(radius, Mathf.PI * 2f, strokeWidth * 0.5f, MaxChordErrorPx, MaxRingSegments);
+            if (segs < 3) segs = 3;
+            Vector2[] unit = GetUnitCircle(segs);
+            // Regular polygon exact miter half-width = (strokeWidth / 2) / cos(PI / segs): zero trig or miter loop per frame.
+            float halfW = (strokeWidth * 0.5f) / Mathf.Max(Mathf.Cos(Mathf.PI / segs), 0.5f);
+            float rOut = radius + halfW;
+            float rIn = Mathf.Max(0f, radius - halfW);
+
+            EnsureCapacity(context, tex, segs * 2, segs * 6);
+            int baseV = _vertCount;
+            Color32 tint = color;
+            float uMid = uvEdge.x + uvEdge.width * 0.5f;
+            var uv0 = new Vector2(uMid, uvEdge.y);
+            var uv1 = new Vector2(uMid, uvEdge.y + uvEdge.height);
+            float cx = center.x;
+            float cy = center.y;
+
+            for (int k = 0; k < segs; k++)
+            {
+                Vector2 u = unit[k];
+                _verts[_vertCount++] = new Vertex
+                {
+                    position = new Vector3(cx + u.x * rOut, cy + u.y * rOut, Vertex.nearZ),
+                    uv = uv0,
+                    tint = tint,
+                };
+                _verts[_vertCount++] = new Vertex
+                {
+                    position = new Vector3(cx + u.x * rIn, cy + u.y * rIn, Vertex.nearZ),
+                    uv = uv1,
+                    tint = tint,
+                };
+            }
+            for (int k = 0; k < segs; k++)
+            {
+                int next = k + 1 == segs ? 0 : k + 1;
+                ushort a0 = (ushort)(baseV + k * 2);
+                ushort a1 = (ushort)(a0 + 1);
+                ushort b0 = (ushort)(baseV + next * 2);
+                ushort b1 = (ushort)(b0 + 1);
+                _indices[_indexCount++] = a0;
+                _indices[_indexCount++] = b0;
+                _indices[_indexCount++] = b1;
+                _indices[_indexCount++] = a0;
+                _indices[_indexCount++] = b1;
+                _indices[_indexCount++] = a1;
+            }
         }
 
         private static float ClusterRadiusWorld(ushort mahoKind)
@@ -359,7 +439,11 @@ namespace FFXU.Runtime.UI.SphereGrid
             float litCoreWidth = Mathf.Clamp(p.Scale * 3.8f, 2.8f, 8.0f);
             float litGlowWidth = litCoreWidth * 2.35f;
             float otherWidth = Mathf.Clamp(p.Scale * 3.2f, 2.5f, 6.4f);
+            float conservativeHalfW = litGlowWidth * 0.5f;
             float cullPad = 60f;
+            float scale = p.Scale;
+            Vector2 panOffset = p.Origin - p.Center * scale;
+            BeginLinkCacheFrame(board, scale);
             int nc = Math.Min(board.NodeCount, SphereGridBoard.MaxNodes);
             Array.Clear(_nodeJoinKind, 0, nc);
 
@@ -370,8 +454,8 @@ namespace FFXU.Runtime.UI.SphereGrid
 
                 var na = board.Nodes[link.A];
                 var nb = board.Nodes[link.B];
-                Vector2 sa = MapPt(na.X, na.Y, p.Center, p.Scale, p.Origin);
-                Vector2 sb = MapPt(nb.X, nb.Y, p.Center, p.Scale, p.Origin);
+                Vector2 sa = new Vector2(panOffset.x + na.X * scale, panOffset.y + na.Y * scale);
+                Vector2 sb = new Vector2(panOffset.x + nb.X * scale, panOffset.y + nb.Y * scale);
 
                 // Quick bounding-box cull (generous pad for curved arcs).
                 float arcPad = link.HasAnchor ? Mathf.Max(cullPad, Vector2.Distance(sa, sb) * 0.7f) : cullPad;
@@ -383,16 +467,13 @@ namespace FFXU.Runtime.UI.SphereGrid
                 bool pendingMove = (link.Flags & BoardLink.FlagPendingMove) != 0;
                 int otherMask = link.Travelled & ~activeMask & 0x7f;
 
-                float outerHalfW = pendingMove || activeLit
-                    ? litGlowWidth * 0.5f
-                    : otherMask != 0 ? otherWidth * 0.95f : lockWidth * 0.5f;
-                int ptCount = BuildLinkPolyline(board, link, sa, sb, p.Center, p.Scale, p.Origin, outerHalfW);
+                ResolveLinkStrip(board, j, scale, conservativeHalfW, out var ptsBuf, out var miterBuf, out int start, out int ptCount);
 
                 if (pendingMove)
                 {
                     Color glow = new Color(GoldAccent.r, GoldAccent.g, GoldAccent.b, 0.45f + 0.25f * pulse);
-                    PushPolyline(context, tex, _arcPts, ptCount, litGlowWidth, uvEdge, glow);
-                    PushPolyline(context, tex, _arcPts, ptCount, litCoreWidth, uvEdge, GoldAccent);
+                    PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, litGlowWidth, uvEdge, glow);
+                    PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, litCoreWidth, uvEdge, GoldAccent);
                     _nodeJoinKind[link.A] = 2;
                     _nodeJoinKind[link.B] = 2;
                 }
@@ -402,8 +483,8 @@ namespace FFXU.Runtime.UI.SphereGrid
                     Color glow = new Color(activeChrCol.r, activeChrCol.g, activeChrCol.b, 0.44f);
                     Color core = Color.Lerp(activeChrCol, Color.white, 0.36f);
                     core.a = 0.98f;
-                    PushPolyline(context, tex, _arcPts, ptCount, litGlowWidth, uvEdge, glow);
-                    PushPolyline(context, tex, _arcPts, ptCount, litCoreWidth, uvEdge, core);
+                    PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, litGlowWidth, uvEdge, glow);
+                    PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, litCoreWidth, uvEdge, core);
                     if (_nodeJoinKind[link.A] == 0) _nodeJoinKind[link.A] = 1;
                     if (_nodeJoinKind[link.B] == 0) _nodeJoinKind[link.B] = 1;
                 }
@@ -414,29 +495,30 @@ namespace FFXU.Runtime.UI.SphereGrid
                     Color glow = new Color(blended.r, blended.g, blended.b, 0.34f);
                     Color core = Color.Lerp(blended, Color.white, 0.22f);
                     core.a = 0.90f;
-                    PushPolyline(context, tex, _arcPts, ptCount, otherWidth * 1.9f, uvEdge, glow);
-                    PushPolyline(context, tex, _arcPts, ptCount, otherWidth, uvEdge, core);
+                    PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, otherWidth * 1.9f, uvEdge, glow);
+                    PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, otherWidth, uvEdge, core);
                 }
                 else
                 {
                     bool lockBlocked = (link.Flags & BoardLink.FlagLockBlocked) != 0
                         || IsNodeLock(board, link.A) || IsNodeLock(board, link.B);
-                    PushPolyline(context, tex, _arcPts, ptCount, lockBlocked ? lockWidth : baseWidth, uvLink,
-                        lockBlocked ? lockCol : baseCol);
+                    PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset,
+                        lockBlocked ? lockWidth : baseWidth, uvLink, lockBlocked ? lockCol : baseCol);
                 }
             }
 
-            // Round glow join caps at nodes on active/pending paths so sharp bends through empty sockets stay seamless.
+            // Round glow join caps at empty sockets on active/pending paths so sharp bends stay seamless without
+            // adding redundant glow sprites beneath opaque stat/ability orbs.
             float joinR = litGlowWidth * 0.54f;
             Color activeJoinGlow = new Color(activeChrCol.r, activeChrCol.g, activeChrCol.b, 0.36f);
             Color pendingJoinGlow = new Color(GoldAccent.r, GoldAccent.g, GoldAccent.b, 0.38f + 0.18f * pulse);
             for (int i = 0; i < nc; i++)
             {
                 byte jk = _nodeJoinKind[i];
-                if (jk == 0) continue;
+                if (jk == 0 || !IsNodeEmpty(board, i)) continue;
                 var n = board.Nodes[i];
                 if (!n.Valid) continue;
-                Vector2 at = MapPt(n.X, n.Y, p.Center, p.Scale, p.Origin);
+                Vector2 at = new Vector2(panOffset.x + n.X * scale, panOffset.y + n.Y * scale);
                 if (at.x < -joinR || at.x > p.Area.width + joinR || at.y < -joinR || at.y > p.Area.height + joinR)
                     continue;
                 PushSprite(context, tex, at, joinR, uvGlow, jk == 2 ? pendingJoinGlow : activeJoinGlow);
@@ -455,6 +537,9 @@ namespace FFXU.Runtime.UI.SphereGrid
             float glowW = coreW * 2.5f;
             float dashPeriodPx = Mathf.Clamp(p.Scale * 22f, 12f, 28f);
             float uScroll = -p.AnimTime * 1.4f;
+            float scale = p.Scale;
+            Vector2 panOffset = p.Origin - p.Center * scale;
+            BeginLinkCacheFrame(board, scale);
 
             for (int i = 0; i < links.Length; i++)
             {
@@ -463,15 +548,13 @@ namespace FFXU.Runtime.UI.SphereGrid
                 var link = board.Links[li];
                 if (link.A >= board.NodeCount || link.B >= board.NodeCount) continue;
 
-                Vector2 sa = MapPt(board.Nodes[link.A].X, board.Nodes[link.A].Y, p.Center, p.Scale, p.Origin);
-                Vector2 sb = MapPt(board.Nodes[link.B].X, board.Nodes[link.B].Y, p.Center, p.Scale, p.Origin);
-                int ptCount = BuildLinkPolyline(board, link, sa, sb, p.Center, p.Scale, p.Origin, glowW * 0.5f);
+                ResolveLinkStrip(board, li, scale, glowW * 0.5f, out var ptsBuf, out var miterBuf, out int start, out int ptCount);
 
                 Color glow = new Color(routeColor.r, routeColor.g, routeColor.b, 0.34f + 0.16f * pulse);
                 Color core = Color.Lerp(routeColor, Color.white, 0.32f);
                 core.a = 0.98f;
-                PushPolyline(context, tex, _arcPts, ptCount, glowW, uvEdge, glow);
-                PushPolyline(context, tex, _arcPts, ptCount, coreW, uvDash, core, closed: false, uScroll, dashPeriodPx);
+                PushCachedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, glowW, uvEdge, glow);
+                PushCachedDashedStrip(context, tex, ptsBuf, miterBuf, start, ptCount, panOffset, coreW, uvDash, core, uScroll, dashPeriodPx);
             }
         }
 
@@ -713,6 +796,12 @@ namespace FFXU.Runtime.UI.SphereGrid
             return board.TryGetKind(board.Nodes[nodeIdx].Kind, out var k) && k.IsLock;
         }
 
+        private static bool IsNodeEmpty(SphereGridBoard board, int nodeIdx)
+        {
+            if ((uint)nodeIdx >= (uint)board.NodeCount) return false;
+            return !board.TryGetKind(board.Nodes[nodeIdx].Kind, out var k) || k.IsEmpty;
+        }
+
         private static Color BlendCharacterMaskColor(int mask)
         {
             float r = 0f, g = 0f, b = 0f;
@@ -898,86 +987,177 @@ namespace FFXU.Runtime.UI.SphereGrid
             }
         }
 
-        private int BuildLinkPolyline(SphereGridBoard board, BoardLink link, Vector2 sa, Vector2 sb,
-            Vector2 center, float scale, Vector2 origin, float strokeHalfWidthPx)
+        internal void BeginLinkCacheFrame(SphereGridBoard board, float scale)
         {
-            _arcPts[0] = sa;
-            if (!link.HasAnchor || link.Anchor >= board.NodeCount)
+            if (!ReferenceEquals(_linkCacheBoard, board)
+                || _linkCacheGeomVer != board.GeometryVersion
+                || Mathf.Abs(_linkCacheScale - scale) > 1e-4f)
             {
-                _arcPts[1] = sb;
-                return 2;
+                _linkCacheBoard = board;
+                _linkCacheGeomVer = board.GeometryVersion;
+                _linkCacheScale = scale;
+                _linkCacheEpoch++;
+                if (_linkCacheEpoch == int.MaxValue)
+                {
+                    Array.Clear(_linkEpoch, 0, _linkEpoch.Length);
+                    _linkCacheEpoch = 1;
+                }
+                _linkPoolUsed = 0;
             }
-
-            var anc = board.Nodes[link.Anchor];
-            Vector2 sc = MapPt(anc.X, anc.Y, center, scale, origin);
-            return BuildArcPoints(sa, sb, sc, strokeHalfWidthPx, _arcPts, MaxArcSegments);
         }
 
-        private void PushPolyline(MeshGenerationContext context, Texture2D tex, Vector2[] pts, int ptCount, float width,
-            Rect uvCell, Color color, bool closed = false, float uPhase = 0f, float dashPeriodPx = 0f)
+        internal void ResolveLinkStrip(SphereGridBoard board, int linkIdx, float scale, float conservativeHalfW,
+            out Vector2[] ptsBuf, out Vector2[] miterBuf, out int start, out int ptCount)
         {
-            if (ptCount < 2 || width <= 0f) return;
-            if (ptCount > MaxStripPoints) ptCount = MaxStripPoints;
-            float halfW = width * 0.5f;
-            ComputeStripMiterOffsets(pts, ptCount, halfW, closed, _stripOffsets, _stripTangents);
-
-            Color32 tint = color;
-            float v0 = uvCell.y;
-            float v1 = uvCell.y + uvCell.height;
-            bool animatedDash = dashPeriodPx > 0.5f;
-            int segCount = closed ? ptCount : ptCount - 1;
-
-            if (!animatedDash)
+            if ((uint)linkIdx < (uint)_linkEpoch.Length && _linkEpoch[linkIdx] == _linkCacheEpoch)
             {
-                int addV = ptCount * 2;
-                int addI = segCount * 6;
-                EnsureCapacity(context, tex, addV, addI);
-                int baseV = _vertCount;
-                float uMid = uvCell.x + uvCell.width * 0.5f;
-                var uv0 = new Vector2(uMid, v0);
-                var uv1 = new Vector2(uMid, v1);
-
-                for (int k = 0; k < ptCount; k++)
-                {
-                    _verts[_vertCount++] = MakeVert(pts[k] - _stripOffsets[k], uv0, tint);
-                    _verts[_vertCount++] = MakeVert(pts[k] + _stripOffsets[k], uv1, tint);
-                }
-                for (int k = 0; k < segCount; k++)
-                {
-                    int next = closed ? (k + 1 == ptCount ? 0 : k + 1) : k + 1;
-                    ushort a0 = (ushort)(baseV + k * 2);
-                    ushort a1 = (ushort)(a0 + 1);
-                    ushort b0 = (ushort)(baseV + next * 2);
-                    ushort b1 = (ushort)(b0 + 1);
-                    _indices[_indexCount++] = a0;
-                    _indices[_indexCount++] = b0;
-                    _indices[_indexCount++] = b1;
-                    _indices[_indexCount++] = a0;
-                    _indices[_indexCount++] = b1;
-                    _indices[_indexCount++] = a1;
-                }
+                LastLinkCacheHits++;
+                ptsBuf = _linkPtsPool;
+                miterBuf = _linkMiterPool;
+                start = _linkOffset[linkIdx];
+                ptCount = _linkCount[linkIdx];
                 return;
             }
 
-            // Animated dashed ribbon: subdivide each segment into uniform dash-period steps while linearly
-            // interpolating the mitered vertex offsets so adjacent segments meet seamlessly at every join.
+            LastLinkCacheMisses++;
+            var link = board.Links[linkIdx];
+            var na = board.Nodes[link.A];
+            var nb = board.Nodes[link.B];
+            Vector2 saW = new Vector2(na.X * scale, na.Y * scale);
+            Vector2 sbW = new Vector2(nb.X * scale, nb.Y * scale);
+
+            if (!link.HasAnchor || link.Anchor >= board.NodeCount)
+            {
+                _arcPts[0] = saW;
+                _arcPts[1] = sbW;
+                ptCount = 2;
+            }
+            else
+            {
+                var anc = board.Nodes[link.Anchor];
+                Vector2 scW = new Vector2(anc.X * scale, anc.Y * scale);
+                ptCount = BuildArcPoints(saW, sbW, scW, conservativeHalfW, _arcPts, MaxArcSegments);
+            }
+
+            if (ptCount == 2)
+            {
+                Vector2 d = _arcPts[1] - _arcPts[0];
+                float lenSq = d.sqrMagnitude;
+                Vector2 n = lenSq > 1e-10f ? new Vector2(-d.y, d.x) / Mathf.Sqrt(lenSq) : new Vector2(0f, 1f);
+                _stripOffsets[0] = n;
+                _stripOffsets[1] = n;
+            }
+            else
+            {
+                ComputeStripMiterOffsets(_arcPts, ptCount, 1f, false, _stripOffsets, _stripTangents);
+            }
+
+            int needed = _linkPoolUsed + ptCount;
+            if ((uint)linkIdx < (uint)_linkEpoch.Length && needed <= MaxLinkPoolCapacity)
+            {
+                if (needed > _linkPtsPool.Length)
+                {
+                    int nextCap = _linkPtsPool.Length;
+                    while (nextCap < needed && nextCap < MaxLinkPoolCapacity) nextCap *= 2;
+                    if (nextCap > MaxLinkPoolCapacity) nextCap = MaxLinkPoolCapacity;
+                    Array.Resize(ref _linkPtsPool, nextCap);
+                    Array.Resize(ref _linkMiterPool, nextCap);
+                }
+                start = _linkPoolUsed;
+                Array.Copy(_arcPts, 0, _linkPtsPool, start, ptCount);
+                Array.Copy(_stripOffsets, 0, _linkMiterPool, start, ptCount);
+                _linkOffset[linkIdx] = start;
+                _linkCount[linkIdx] = ptCount;
+                _linkEpoch[linkIdx] = _linkCacheEpoch;
+                _linkPoolUsed = needed;
+                ptsBuf = _linkPtsPool;
+                miterBuf = _linkMiterPool;
+                return;
+            }
+
+            ptsBuf = _arcPts;
+            miterBuf = _stripOffsets;
+            start = 0;
+        }
+
+        private void PushCachedStrip(MeshGenerationContext context, Texture2D tex,
+            Vector2[] ptsBuf, Vector2[] miterBuf, int start, int ptCount,
+            Vector2 panOffset, float width, Rect uvCell, Color color)
+        {
+            if (ptCount < 2 || width <= 0f) return;
+            float halfW = width * 0.5f;
+            int segCount = ptCount - 1;
+            EnsureCapacity(context, tex, ptCount * 2, segCount * 6);
+            int baseV = _vertCount;
+            Color32 tint = color;
+            float uMid = uvCell.x + uvCell.width * 0.5f;
+            var uv0 = new Vector2(uMid, uvCell.y);
+            var uv1 = new Vector2(uMid, uvCell.y + uvCell.height);
+            float px = panOffset.x;
+            float py = panOffset.y;
+
+            for (int k = 0; k < ptCount; k++)
+            {
+                Vector2 pt = ptsBuf[start + k];
+                Vector2 m = miterBuf[start + k];
+                float x = pt.x + px;
+                float y = pt.y + py;
+                float ox = m.x * halfW;
+                float oy = m.y * halfW;
+                _verts[_vertCount++] = new Vertex
+                {
+                    position = new Vector3(x - ox, y - oy, Vertex.nearZ),
+                    uv = uv0,
+                    tint = tint,
+                };
+                _verts[_vertCount++] = new Vertex
+                {
+                    position = new Vector3(x + ox, y + oy, Vertex.nearZ),
+                    uv = uv1,
+                    tint = tint,
+                };
+            }
+            for (int k = 0; k < segCount; k++)
+            {
+                ushort a0 = (ushort)(baseV + k * 2);
+                ushort a1 = (ushort)(a0 + 1);
+                ushort b0 = (ushort)(a0 + 2);
+                ushort b1 = (ushort)(a0 + 3);
+                _indices[_indexCount++] = a0;
+                _indices[_indexCount++] = b0;
+                _indices[_indexCount++] = b1;
+                _indices[_indexCount++] = a0;
+                _indices[_indexCount++] = b1;
+                _indices[_indexCount++] = a1;
+            }
+        }
+
+        private void PushCachedDashedStrip(MeshGenerationContext context, Texture2D tex,
+            Vector2[] ptsBuf, Vector2[] miterBuf, int start, int ptCount,
+            Vector2 panOffset, float width, Rect uvCell, Color color, float uPhase, float dashPeriodPx)
+        {
+            if (ptCount < 2 || width <= 0f || dashPeriodPx <= 0.5f) return;
+            float halfW = width * 0.5f;
+            Color32 tint = color;
+            float v0 = uvCell.y;
+            float v1 = uvCell.y + uvCell.height;
             float uSafe0 = uvCell.x + uvCell.width * 0.08f;
             float uSafeSpan = uvCell.width * 0.84f;
             float invPeriod = 1f / dashPeriodPx;
             float accum = 0f;
+            int segCount = ptCount - 1;
 
             for (int k = 0; k < segCount; k++)
             {
-                int next = closed ? (k + 1 == ptCount ? 0 : k + 1) : k + 1;
-                Vector2 p0 = pts[k];
-                Vector2 p1 = pts[next];
+                Vector2 p0 = ptsBuf[start + k] + panOffset;
+                Vector2 p1 = ptsBuf[start + k + 1] + panOffset;
                 Vector2 dir = p1 - p0;
                 float len = dir.magnitude;
                 if (len < 1e-3f) continue;
                 float invLen = 1f / len;
                 Vector2 dirUnit = new Vector2(dir.x * invLen, dir.y * invLen);
-                Vector2 offStart = _stripOffsets[k];
-                Vector2 offEnd = _stripOffsets[next];
+                Vector2 offStart = miterBuf[start + k] * halfW;
+                Vector2 offEnd = miterBuf[start + k + 1] * halfW;
 
                 float segStart = 0f;
                 int guard = 0;
@@ -1089,11 +1269,15 @@ namespace FFXU.Runtime.UI.SphereGrid
             LastVertexCount += _vertCount;
             LastIndexCount += _indexCount;
             LastFlushCount++;
+            if (!_nativeVerts.IsCreated)
+                _nativeVerts = new NativeArray<Vertex>(MaxVertsPerChunk, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            if (!_nativeIndices.IsCreated)
+                _nativeIndices = new NativeArray<ushort>(MaxIndicesPerChunk, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+            NativeArray<Vertex>.Copy(_verts, 0, _nativeVerts, 0, _vertCount);
+            NativeArray<ushort>.Copy(_indices, 0, _nativeIndices, 0, _indexCount);
             MeshWriteData mesh = context.Allocate(_vertCount, _indexCount, tex);
-            for (int i = 0; i < _vertCount; i++)
-                mesh.SetNextVertex(_verts[i]);
-            for (int i = 0; i < _indexCount; i++)
-                mesh.SetNextIndex(_indices[i]);
+            mesh.SetAllVertices(new NativeSlice<Vertex>(_nativeVerts, 0, _vertCount));
+            mesh.SetAllIndices(new NativeSlice<ushort>(_nativeIndices, 0, _indexCount));
             _vertCount = 0;
             _indexCount = 0;
         }
@@ -1105,6 +1289,8 @@ namespace FFXU.Runtime.UI.SphereGrid
 
         public void Dispose()
         {
+            if (_nativeVerts.IsCreated) _nativeVerts.Dispose();
+            if (_nativeIndices.IsCreated) _nativeIndices.Dispose();
             _vanilla.Dispose();
             _atlas.Dispose();
         }
