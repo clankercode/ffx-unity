@@ -160,14 +160,10 @@ case ${1:-} in
         lane_name=$(basename -- "$remote")
         xboss_priority=${FFXU_XBOSS_PRIORITY:-normal}
         xboss_note=${FFXU_XBOSS_NOTE:-$lane_name}
-        # the GPU-use logger the GPU runs use (below)
+        # the GPU-use logger the GPU runs use and x-boss's ffx-multiplayer hold queue (tools/xboss-hold.sh, sourced there
+        # below); a failed copy never stops a run here (x-boss refuses to start without the helper)
         [[ $gpu == 1 ]] && rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/gpu-others.sh" \
-            "$host:$remote/tools/" 2>/dev/null || true
-        # the x-boss ffx-multiplayer hold FIFO queue helper (sourced on x-boss below)
-        if [[ $gpu == 1 ]]; then
-            rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/xboss-hold.sh" \
-                "$host:$remote/tools/"
-        fi
+            "$root/tools/xboss-hold.sh" "$host:$remote/tools/" 2>/dev/null || true
         # The remote side: the shared game, a fresh data folder per run (fresh documents and settings) with the lane's
         # import cache (classic/) linked in so it survives between runs, and the log beside them. A GPU run holds the
         # box's GPU lock (shared, or alone with --exclusive) and opens a window on its desktop. A headless run on x-left is a hidden tmc run on the Radeon (the owner can watch
@@ -223,6 +219,7 @@ if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
     # ~/.ffxu-mp-hold.lock (fd 7, until it exits): shared normally, alone while a HOLDS is open (in FIFO order via
     # ~/.ffxu-mp-hold.q/, with FFXU_XBOSS_PRIORITY=release ahead of lane runs).
     if [[ \$(hostname -s) == x-boss ]]; then
+        [[ -r tools/xboss-hold.sh ]] || { echo 'No tools/xboss-hold.sh on x-boss (the copy from tools/xleft.sh failed).' >&2; exit 2; }
         . "\$PWD/tools/xboss-hold.sh"
         xboss_hold_acquire "\$xboss_priority" "\$xboss_note"
     fi
