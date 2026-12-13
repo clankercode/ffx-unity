@@ -1,101 +1,81 @@
 land with follow-ups
-reviewed head cacbec364 (fixes at f364bb53d)
+reviewed head 9cf8d0642 (lane); review fix c34cde063
 
-# B257 small-followups: review (Opus, medium)
-
-Implementer head `cacbec364` (agy Gemini 4 Neon). Merged `ffxu-dev` (`b082a49b9`) first.
+# B285 small-followups: review (Opus, medium)
 
 ## Findings
 
-1. **args_os (native): right.** `rg 'env::args\('` over `native/` finds nothing. Every reader uses `args_os()`.
-   - `trace_arg_present`: same exact-match rule as before.
-   - `parse_albhed_test_override`: same prefixes, same last-wins rule for mask and switch, and still only active with
-     `--selftest-albhed`; non-UTF-8 arguments are skipped.
-   - `ffx-import`: `--game-dir` and `--out` take raw paths; the last one wins, as before. Other arguments must be UTF-8;
-     a bad one prints `argument is not valid UTF-8: …` and exits 1 instead of panicking. Valid input behaves as before.
-   - All three tests use non-UTF-8 `OsString`s, and the old `args()` would panic on them.
-2. **DrawnBound: two faults, fixed.**
-   - *Overlapping HUDs:* `_boundOwner` is right. Disposing an older HUD after a newer one has drawn leaves the newer
-     HUD's bound, and the test covers this.
-   - *Cover:* clearing the bound on `Cover(true)` was right, but it had two holes:
-     - On `Cover(false)` nothing republished the bound until the next decoded game update re-rendered the bar
-       (`Ui.cs`: `_hud.Render` runs only on a new update; `Cover` runs every frame). With the game held, or at
-       ×0.5, mod windows could lie over the visible bar for one or more frames.
-     - A `Render` while covered published the bar's off-screen bound (100000 px left).
-     - Fix: the bar keeps its last on-screen bound, does not publish while covered, and republishes on the uncover.
-       `BattleHudView.Cover` calls `BattleCameraBar.Cover`. The test now covers a render while covered and the uncover.
-3. **ClassicModelBases off the main thread: right, with one fault fixed.**
-   - *Thread safety:* the native read is `classic().model_bases` → `lock(&self.open).clone()` → `Importer::read`.
-     It is the same path as `motion_clip`, which `ReserveIdle` already reads on `FrameWorkers`. The C# wrapper is
-     static; its only shared field is a write-once `_modelBasesMissing` flag.
-   - *Cache:* keyed per model name (ordinal), capped at 256 entries (cleared when full), and in-flight reads are
-     shared.
-   - *Fault 1:* an empty result (archive closed, read failed, or an exception) was cached for the session.
-   - *Fault 2:* a worker from an older generation (after a test reset) removed the newer in-flight entry for the same
-     model.
-   - Fix: empty results are not cached (the next stage asks again), and a stale generation touches nothing. New
-     test: `AFailedModelBasesReadIsNotCached`.
-   - *Main thread:* `Advance` never blocks. It checks `IsCompleted` and staging waits a frame.
-   - *Close or dispose race:* none. The task is static and holds no stage. A finished read only fills the cache.
-     `ReleaseGear` clears `BasesLoad`/`Bases`, and a piece that is released and asked for again starts a new
-     `LoadModelBasesAsync`, which hits the cache.
-   - *After-measure* (lane, devsave 109, x-left `--exclusive`, `cacbec364`):
-     - main-thread gear-bases reads: 14 calls / 2.03 ms / 27,520 B → 0;
-     - first open: mean 13.86 → 13.53 ms, worst 35.34 → 36.17 ms (noise), GC 93,056 → 51,248 B.
-     - Review re-measure at `f364bb53d`: see Checks.
-4. **Hair retry: right.**
-   - *No loop:* the failure count per variant reaches `HairMaxFailures = 2`, then the variant is cached plain, and
-     `AskHair` returns early for a cached variant. A success clears the count, and `DisposeHair` clears all counts.
-   - *Logs once:* only on failure 1. The test checks one warning over both failures.
-   - *No leak:* `DropHairJob` destroys the writer mesh and the job's meshes and cancels the worker. A cancelled job's
-     late exception is ignored (`if (!job.Cancelled)`).
-   - *Thread safety:* `_hairFailures` is used only on the main thread (`FailHairJob` runs after the `await`, on the
-     Unity sync context, beside `_hairPrepared`).
-   - *`HairJob.Token` removed:* the worker now takes `_assetCancel.Token`, which is the same token the job used to
-     copy. No behaviour change.
-   - *Removed names:* `rg` over `Assets/`, `tools/` and `docs/` finds no other users. `ShapesMs`, `MaterialsMs` and
-     `SlowRead*`/`SlowWrite*` remain only as `HairJob` fields, which the job's own log line reads, not
-     `HairPrepared`'s. Kept, as listed in the report: `CaptureMs`, `UploadMs`, `SolveMs`, `BuildMs`,
-     `LastHairPrepared`, `HairJobsAsked`/`HairJobsStarted` (read by `HairColdPrepTests`).
-5. **Docs: right.** `docs/dev-tools.md`, `MsgSkipTest.cs` and `Runtime/UI/README.md` match the hook-census review:
-   devsave 27, `--msg-skip-warp=77,0` (lchb18), worker 12, `--msg-skip-double-ms=50`, and the 606 ms hold. Without
-   the warp the run lands on map 123 and fails.
+1. **Picker HP colours: right.** `PartyPickerView.Card.Bind` calls `PartyBars.ClassifyHp(hp, max, ko)`, which hands
+   off to `BattleHudView.ClassifyHp` (B94's `LowHpThreshold` / `CriticalHpThreshold`). The picker copies no
+   thresholds. Boundaries checked by reading the code and through the test, all on the picker's own `Card.Bind`
+   path:
+   - 0/0 → Normal (PartyBars' empty-slot rule);
+   - 0/100 → KO;
+   - 24% and 25% → Critical;
+   - 26% and 49% → Low;
+   - 50% and full → Normal;
+   - the KO flag wins at full, Low and Critical HP;
+   - 499, 500, 249 and 250 out of 999 land in the right tiers.
 
-## Fixes
+   Both the bar and the HP number get each class. Both looks style all three classes with B94's colours (`#ffb044`,
+   `#ff9052` and `#ff9d8a`, the same as `ffxu-battle.uss` and `ffxu.uss`). The fill now goes through
+   `PartyBars.ApplyFill`, so a 0 fill is hidden instead of leaving a 0% stub. I looked at both pictures myself: at
+   SLv 3, Lulu (154/380, 40%) is orange and Tidus (94/520, 18%) is red-orange, number and bar. Yuna (54%) and Wakka
+   (full) are green/white, in Remastered and in Classic.
+2. **Command-line rows: right.** `Choice(... commandLine: true)` sets `Row.CommandLine` and adds `pc-binding-fixed`.
+   `Refresh` keeps it (`!en || row.CommandLine`). The three removed per-row adds (Pause while minimized, Frame limit
+   when unfocused, Sensor) each pass `commandLine:` with the same condition they used to add the class under, so no
+   row lost its grey. Every other `commandLine:` caller now greys too. That is the fix the brief asked for, and it
+   covers Resolution, Window mode, Monitor, In the background, UI layout, Look, AO, AA, Smooth hands, High-detail,
+   Apply to, Skip FMV, 60 fps movies, AP share, Message skip, 3D spoils, Show room number, Vanilla sphere grid bg,
+   Subtitle background, Autosave indicator and Lua mods. Rows that don't pass `commandLine` only grey through
+   `enabled`/`enabledWhen`, as before (the test checks Save anywhere). Pinned rows still refuse writes: each change
+   lambda returns early. The AP share tests and the new test step a pinned row and check that the saved value doesn't
+   change. The Settings › Game picture shows `AP share (command line) ‹ On ›` greyed above an unpinned Sensor.
+3. **Gap found and fixed (c34cde063).** The lane's tests didn't cover `Refresh`. Dropping `|| row.CommandLine` there
+   still passed 61/61. Under that mutation, a pinned row that also has `enabledWhen` (Smooth hands, AA, AO, 60 fps
+   movies) would lose its grey after a Classic → Remastered switch. New test
+   `ApShareTests.PinnedRowStaysGreyedWhenRefreshReenablesIt`: `--smooth-hands` pinned, Classic → Remastered,
+   `Show()` re-reads the pages. It checks that unpinned Water loses its grey, pinned Smooth hands stays greyed but
+   enabled, and a step leaves the saved value alone. It fails with the mutation (3/4) and passes without it (4/4).
+4. **README: right.** `nm -D --defined-only .../libffx_unity_core.so | awk '$3 ~ /^ffxu_/' | wc -l` gives 253 on this
+   worktree's installed library. It is a "how to count" line in place of a number that goes stale.
 
-- `f364bb53d`: two fixes, each with a test.
-  - Camera bar: keeps its last on-screen bound, publishes nothing while covered, and republishes on the uncover.
-    `BattleHudView.Cover` calls `BattleCameraBar.Cover`.
-  - `LoadModelBasesAsync`: empty or failed reads are not cached, and a stale generation touches nothing.
-  - Tests: `DisposingTheBattleHudResetsTheCameraBarDrawnBound` gains the covered-draw and uncover assertions; new
-    `AFailedModelBasesReadIsNotCached`.
-  - Both new assertions contradict the old code paths. I did not run a separate revert to show the failure.
-- Merged `ffxu-dev` (`b082a49b9`, brief B258 only), with no conflicts.
+## Mutations (run by me)
+
+- `ApplyHpState`: `low = false` → `CardHpBarUsesB94ColoursAcrossAllBoundariesAndBothLooks` fails (60/61).
+- `Refresh`: drop `|| row.CommandLine` → with the lane's tests 61/61 pass (the gap). With the new test,
+  `PinnedRowStaysGreyedWhenRefreshReenablesIt` fails (3/4).
+- Both reverted; the tree is clean.
 
 ## Checks
 
-All on `f364bb53d`, logs in `.scratch/small-followups/review/`.
-- `tools/native.sh clippy`: 0 warnings. `build linux` and `install-unity linux`: OK. `tools/native.sh test`: 639 passed,
-  0 failed, 4 ignored (includes `msg_skip`, `message_text`, and `parse_cli_args` in `ffx-import`).
-- `tools/unity.sh check`: OK.
-- `tools/unity.sh test EditMode 'BattleCamerasTests|PartyPickerTests|HairColdPrepTests|ClothListTests'`:
-  - without `FFXU_HD_CENSUS_DIR`: 78 passed, 0 failed, 9 skipped;
-  - with `FFXU_HD_CENSUS_DIR` (an import-cache `chr` folder, c001-c007 and c101-c107): 87/87 passed, including both
-    hair retry tests.
-- Player build `linux64`: OK. `xleft.sh sync`, then `check`: the box player was synced from `f364bb53d`.
-- `FFXU_XLEFT_DIR=…/small-followups-review tools/xleft.sh sweep 7 15 27`: 3/3 PASS, 3 exact map/update matches; mean
-  RGB 9.227 / 6.921 / 6.683 (lane: 9.434 / 6.918 / 6.683).
-- Party picker first open (devsave 109, x-left `--exclusive`, windowed, `f364bb53d`): PASS. Worst main-thread work
-  25.37 ms, mean 10.73 ms over 18 frames; GC 50,864 B; the picker's own work 2.58 ms at most in a frame.
-  - Lane's before: mean 13.86 ms, GC 93,056 B. Lane's after: mean 13.53 ms, GC 51,248 B.
-  - GC matches the lane's after. Frame-time differences between runs are box noise (GPU others 0.6 % this run).
-  - The lane's "gear bases on main thread" counter was a temporary probe in its before build and is not in the
-    tree. `StageGear` now only reads `g.Bases`, so it does no archive read.
-- Run folders `small-followups-review` and `small-followups` are cleaned on x-left and x-boss.
+- `tools/unity.sh check`: `FFXU compile ok` (lane head).
+- `tools/unity.sh test EditMode "PartyPicker|HpColour|BattleHud|OptionsPanel|ApShare|Sensor"`: 61/61 on the lane
+  head, 62/62 with the review test.
+- No player runs: the fix is test-only, so nothing draws differently. The lane's sweep (3/3 exact) and pictures still
+  hold.
+- `ffxu-dev` is unchanged at 58f4dc245 (already merged at 9cf8d0642).
+- Privacy check clean.
 
-## Follow-ups
+## Follow-ups (nits, none blocking)
 
-- `MaxCachedBases` clears the whole cache when full. That is fine at 256 gear models; an LRU would only matter if the
-  cache ever covered more.
-- `ffx-import` still rejects a non-UTF-8 subcommand or argument (with an error, not a panic). That is enough for a
-  dev CLI.
+- Outside the brief, the lane added `.picker-classic .picker-bar { border-radius: 0; background-color:
+  rgba(4,6,18,.9) }`: square, darker bar tracks in Classic. It looks right in the Classic picture. The owner check
+  below mentions it.
+- The `.picker-classic .picker-hp*.picker-hp-*` rules repeat the base rules with the same colours. Right now they only
+  document "both looks"; they are only needed if Classic ever gets its own palette.
+- `PickerRow.Ko` is derived from HP == 0, and `Card.Bind` derives it again. If the game's KO status bit ever reaches
+  the model, the field is the place to feed it.
+- Controls-page binding rows (`BindingRow`) don't go through `Choice` and have no command-line pin, so the rule doesn't
+  apply to them. Note this if a future pin is added there.
+
+## Owner check
+
+- Triangle › Status (or Items › Use), with one member under 50% HP and one at or under 25%, in Remastered and in
+  Classic (F7): the under-50% member's HP number and bar are orange, the ≤25% member's are a deeper red-orange,
+  members at 50% or more stay green/white, and a KO'd member is salmon. In Classic the bar tracks are now square and
+  darker.
+- Launch with `--ap-share=on` (or `--smooth-hands=on`) and open Esc › Settings: the pinned row reads
+  `(command line)`, is greyed like Sensor under `--always-sensor`, and doesn't change your saved setting. With
+  `--smooth-hands=on`, press F7 to Classic and back: the row stays greyed.

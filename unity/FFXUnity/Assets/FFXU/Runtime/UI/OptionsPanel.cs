@@ -80,7 +80,7 @@ namespace FFXU.Runtime.UI
             internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
             internal string Name, Value, Text, Override;
             internal int Source;
-            internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true;
+            internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true, CommandLine;
             // lane B54: a Controls page binding row: its column (0 Gameplay, 1 FFXU; -1 not a binding) and, for FFXU's,
             // the table's action
             internal int Column = -1;
@@ -156,7 +156,6 @@ namespace FFXU.Runtime.UI
             Choice(DisplayPage, "Pause while minimized", () => OnOff(BackgroundPower.PauseWhileMinimized),
                 _ => { if (BackgroundPower.CommandLinePauseMinimized != null) return; _prefs.PauseWhileMinimized = !_prefs.PauseWhileMinimized; },
                 commandLine: pauseMinimizedPinned);
-            if (pauseMinimizedPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
             SettingNote(DisplayPage, "Pauses the game and its sound while minimized. Unfocused visible windows keep running.");
             bool unfocusedFpsPinned = BackgroundPower.CommandLineUnfocusedFps != null;
             Choice(DisplayPage, "Frame limit when unfocused", () => BackgroundPolicy.UnfocusedLabel(BackgroundPower.UnfocusedFps),
@@ -167,7 +166,6 @@ namespace FFXU.Runtime.UI
                 },
                 commandLine: unfocusedFpsPinned,
                 enabledWhen: unfocusedFpsPinned ? null : () => !BackgroundPower.FullSpeed);
-            if (unfocusedFpsPinned) _rows[DisplayPage][_rows[DisplayPage].Count - 1].Button.AddToClassList("pc-binding-fixed");
             SettingNote(DisplayPage, "Caps the frame rate while behind another window under Save power; never above Frame limit.");
             // lane B11 (viewport): how wide a cutscene is drawn on a wider window; past it the strips are dimmed and soft
             Choice(0, "Cutscene width", () => Viewport.CutsceneWidthNames[Mathf.Clamp(Run().CutsceneWidth, 0, 2)], d =>
@@ -343,7 +341,6 @@ namespace FFXU.Runtime.UI
             Choice(GamePage, "Sensor", () => AlwaysSensor.Label(AlwaysSensorEffective()),
                 _ => { if (AlwaysSensorOverridden) return; _prefs.AlwaysSensor = !_prefs.AlwaysSensor; },
                 commandLine: AlwaysSensorOverridden);
-            if (AlwaysSensorOverridden) _rows[GamePage][_rows[GamePage].Count - 1].Button.AddToClassList("pc-binding-fixed");
             SettingNote(GamePage, "Shows fiend HP, elements, statuses, and Sensor hints while aiming without a Sensor weapon. Fiends hidden from Sensor still need Scan.");
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
             Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
@@ -535,12 +532,12 @@ namespace FFXU.Runtime.UI
         private void Choice(int page, string name, Func<string> read, Action<int> change, string overrideArg = null, bool commandLine = false, Func<bool> visible = null, bool enabled = true, Func<bool> enabledWhen = null)
         {
             bool initialEnabled = enabled && (enabledWhen == null || enabledWhen());
-            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled };
+            var row = new Row { Name = name, Read = read, Change = change, Visible = visible, EnabledWhen = enabledWhen, BaseEnabled = enabled, Enabled = initialEnabled, CommandLine = commandLine };
             if (enabled && (commandLine || overrideArg != null && GameSettings.Arg(overrideArg) != null)) row.Override = FromCommandLine;
             var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
             row.Element = row.Button = button;
             button.AddToClassList("pc-setting");
-            if (!initialEnabled) button.AddToClassList("pc-binding-fixed");
+            if (!initialEnabled || commandLine) button.AddToClassList("pc-binding-fixed");
             // A click on the left third steps back; anywhere else steps forward (‹ and › at the row's ends).
             button.RegisterCallback<ClickEvent>(e =>
             {
@@ -916,6 +913,13 @@ namespace FFXU.Runtime.UI
                 }
             enabled = false; greyed = false; return false;
         }
+        internal IReadOnlyList<(string Name, bool CommandLine, bool Greyed)> PageRowsForTest(int page)
+        {
+            var list = new List<(string, bool, bool)>(_rows[page].Count);
+            foreach (var r in _rows[page])
+                list.Add((r.Name, r.CommandLine, r.Element != null && r.Element.ClassListContains("pc-binding-fixed")));
+            return list;
+        }
         internal bool FocusAndStepRowForTest(int page, string name, int step)
         {
             foreach (var r in _rows[page])
@@ -949,7 +953,7 @@ namespace FFXU.Runtime.UI
                     if (en != row.Enabled)
                     {
                         row.Enabled = en;
-                        row.Element?.EnableInClassList("pc-binding-fixed", !en);
+                        row.Element?.EnableInClassList("pc-binding-fixed", !en || row.CommandLine);
                         row.Text = null;
                     }
                 }
