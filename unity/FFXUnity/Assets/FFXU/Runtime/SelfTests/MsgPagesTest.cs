@@ -11,16 +11,17 @@ namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
     /// <c>--selftest-msg-pages --devsave=N --language=en --assume-focus [--pages-read-ms=MS] [--pages-seconds=S]
-    /// [--pages-talk=W] [--pages-min-ms=MS] [--msg-trace]</c> (lane B294; the owner, 2026-12-13, Calm Lands at ×2: "show
-    /// half then when I confirm to continue it shows the next one briefly and closes it ... only on screen for like
-    /// 200ms"). It plays from the save (with <c>--pages-talk</c> it first talks to worker W), and for each message
-    /// window logs every page it draws, the page FFXU's message view shows (<c>ffxu_message_text</c>), with the real
-    /// seconds and game updates it stayed up and the Confirm presses sent while it was up:
-    /// <c>ffx msg-pages: PAGE w=1 n=2 open=... shown=0.183s upd=11 presses=0 more=False speed=2.00 text="..."</c>.
+    /// [--pages-talk=W1,W2,...|all [--pages-talk-max=64]] [--pages-min-ms=MS] [--msg-trace]</c> (lane B294; the
+    /// owner, 2026-12-13, Calm Lands at ×2: "show half then when I confirm to continue it shows the next one briefly
+    /// and closes it ... only on screen for like 200ms"). It plays from the save and, with <c>--pages-talk</c>, talks
+    /// to each listed worker in turn (<c>all</c>: 0 to <c>--pages-talk-max</c> - 1), the next once the last talk is
+    /// over. For each message window it logs every page FFXU's message view shows (<c>ffxu_message_text</c>), with
+    /// the real seconds and game updates it stayed up and the Confirm presses sent while it was up:
+    /// <c>ffx msg-pages: PAGE w=1 n=2 shown=0.183s upd=11 presses=0 byPress=True more=False speed=2.00 ...</c>.
     /// It presses Confirm once a page has been up <c>--pages-read-ms</c> (1500) real milliseconds, as a reader does.
     /// A page that was opened by our Confirm and went away in under <c>--pages-min-ms</c> (1000) with no press of ours
-    /// is a FAST page: the run fails on any. Ends after <c>--pages-seconds</c> (180) or 8 s of player control after a
-    /// page; every step fails after 30 s without a page change.
+    /// is a FAST page: the run fails on any. Ends after <c>--pages-seconds</c> (180) or 8 s of player control after
+    /// the last talk; fails after 30 s without a page change or a talk.
     /// </summary>
     internal sealed class MsgPagesTest : MonoBehaviour
     {
@@ -41,8 +42,10 @@ namespace FFXU.Runtime.SelfTests
         private readonly Dictionary<uint, int> _pageCount = new();
         private readonly SelfTestProgress _stall = new("MsgPages", 30.0);
         private double _readSeconds = 1.5, _minSeconds = 1.0, _endAt, _lastPress = -1, _controlSince = -1, _bootDeadline;
-        private int _talk = -1, _pages, _fast, _progress;
-        private bool _talked, _done, _ready;
+        private readonly List<int> _talks = new();
+        private int _talkIdx, _pages, _fast, _progress, _talkPages;
+        private double _talkAt = -1, _lastActivity;
+        private bool _done, _ready;
         private string _fastList = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -55,13 +58,17 @@ namespace FFXU.Runtime.SelfTests
         {
             _readSeconds = GameSettings.Int("pages-read-ms", 1500) / 1000.0;
             _minSeconds = GameSettings.Int("pages-min-ms", 1000) / 1000.0;
-            _talk = GameSettings.Int("pages-talk", -1);
+            string talk = GameSettings.Arg("pages-talk") ?? "";
+            if (talk == "all") for (int w = 0; w < GameSettings.Int("pages-talk-max", 64); w++) _talks.Add(w);
+            else
+                foreach (var part in talk.Split(','))
+                    if (int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int w) && w >= 0) _talks.Add(w);
             double now = Time.realtimeSinceStartupAsDouble;
             _bootDeadline = now + 150.0;
             _endAt = double.MaxValue;
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx msg-pages: start readMs={0:F0} minMs={1:F0} talk={2} skip={3}", _readSeconds * 1000, _minSeconds * 1000,
-                _talk, MessageSkip.Label(MessageSkip.Active)));
+                string.Join(",", _talks), MessageSkip.Label(MessageSkip.Active)));
         }
 
         private void LateUpdate()
@@ -99,8 +106,7 @@ namespace FFXU.Runtime.SelfTests
                 if (page != null && page.Text == text)
                 {
                     // a reader's press once the page has been up long enough (and the window is open, not opening)
-                    if (m.State == 2 && now - page.OpenedAt >= _readSeconds * (1 + page.Presses) && now - _lastPress > 0.3
-                        && (m.Flags >> 8) == 0)
+                    if (m.State == 2 && now - page.OpenedAt >= _readSeconds * (1 + page.Presses) && now - _lastPress > 0.3)
                     {
                         host.TapUpdates(ConfirmScan, 2);
                         page.Presses++;
@@ -120,6 +126,8 @@ namespace FFXU.Runtime.SelfTests
                     More = MessageView.HasMorePages(text),
                 };
                 _progress++;
+                _talkPages++;
+                _lastActivity = now;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
                     "ffx msg-pages: OPEN w={0} n={1} upd={2} byPress={3} more={4} state={5} flags=0x{6:x} speed={7:F2} event={8} text=\"{9}\"",
                     m.Window, n, s.Update, _open[m.Window].OpenedByPress, _open[m.Window].More, m.State, m.Flags, game.Speed,
@@ -132,17 +140,26 @@ namespace FFXU.Runtime.SelfTests
                 foreach (var w in gone) { Close(_open[w], w, now, s.Update, game.Speed, "window closed"); _open.Remove(w); }
             }
 
-            if (_talk >= 0 && !_talked && s.World.PlayerControl && !s.World.Fading && _open.Count == 0)
-            {
-                _talked = true;
-                Debug.Log($"ffx msg-pages: talk to worker {_talk}: {game.PickupTestTalk(_talk)}");
-                _progress++;
-            }
-            if (s.World.PlayerControl && _open.Count == 0 && (_talk < 0 || _talked))
+            bool idle = s.World.PlayerControl && !s.World.Fading && _open.Count == 0;
+            if (idle)
             {
                 if (_controlSince < 0) _controlSince = now;
-                if (_pages > 0 && now - _controlSince > 8.0) { Finish(_fast == 0, Summary()); return; }
-                if (_pages == 0 && now - _controlSince > 25.0) { Finish(false, "player control and no message page in 25 s"); return; }
+                // the next worker once the last talk is over (1 s of control) or opened nothing in 4 s
+                bool talkOver = _talkAt < 0 || (now - _talkAt > 4.0 && now - _controlSince > 1.0 && now - _lastActivity > 1.0);
+                if (_talkIdx < _talks.Count && talkOver)
+                {
+                    if (_talkAt >= 0)
+                        Debug.Log($"ffx msg-pages: talk to worker {_talks[_talkIdx - 1]} done: {_talkPages} page(s)");
+                    int w = _talks[_talkIdx++];
+                    _talkAt = now;
+                    _talkPages = 0;
+                    _progress++;
+                    Debug.Log($"ffx msg-pages: talk to worker {w}: {game.PickupTestTalk(w)}");
+                    return;
+                }
+                bool talksDone = _talkIdx >= _talks.Count && (_talkAt < 0 || now - _talkAt > 4.0);
+                if (talksDone && _pages > 0 && now - _controlSince > 8.0) { Finish(_fast == 0, Summary()); return; }
+                if (talksDone && _pages == 0 && now - _controlSince > 25.0) { Finish(false, "player control and no message page in 25 s"); return; }
             }
             else _controlSince = -1;
         }
@@ -151,6 +168,7 @@ namespace FFXU.Runtime.SelfTests
         {
             _pages++;
             _progress++;
+            _lastActivity = now;
             double shown = now - page.OpenedAt;
             bool fast = page.OpenedByPress && page.Presses == 0 && shown < _minSeconds;
             if (fast)
