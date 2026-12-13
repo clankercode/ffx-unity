@@ -226,14 +226,17 @@ namespace FFXU.Runtime
                     if (GameSettings.Arg("stop-game-at") is { Length: > 0 } stopAt)
                         Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", stopAt);
                     // --language=CODE (jp en fr de it es kr ch): the game's language written into the sandbox's
-                    // GameSetting.ini first, as gd-ffx's launcher does; without it a fresh sandbox starts in Japanese.
+                    // GameSetting.ini first, as gd-ffx's launcher does. When TextLanguage is "Game default", keep any
+                    // existing Language= in GameSetting.ini, or fall back to SetupChoice.language / "en" (B256:
+                    // without Language=, a fresh sandbox silently booted FFX in Japanese while FFXU UI ran in English).
                     // Always write Quality=VQ_CUSTOM and TextureQuality=TQ_HIGH on every boot (lane B112) so the game
                     // keeps its full top mip level and old sandbox files are upgraded too.
-                    // One source: the PC menu's Text language (or --language) wins; when it is "Game default", the setup
-                    // flow's choice (prepared, already written) stays.
                     var preferences = UserSettings.Effective();
                     UI.OptionsPanel.ApplyBeforeGame(preferences);
-                    if (GameSettings.PrepareGameSettings(Paths.Documents, preferences.TextLanguage, gameDir) is { } settingsError)
+                    string fallbackLanguage = GameSettings.EffectiveDefaultLanguage(
+                        Setup.SetupChoice.Load(Paths.Data)?.language);
+                    if (GameSettings.PrepareGameSettings(Paths.Documents, preferences.TextLanguage, gameDir,
+                        fallbackLanguage) is { } settingsError)
                         Debug.LogError($"ffx: GameSetting.ini: {settingsError}");
                     Game = new FfxGame();
                     // The game's start-up opening drawn by FFXU's UI (gd-ffx's GameHost): on when the UI asks for it
