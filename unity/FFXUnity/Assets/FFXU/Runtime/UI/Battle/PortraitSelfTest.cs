@@ -76,7 +76,7 @@ namespace FFXU.Runtime.UI.Battle
             if (double.TryParse(GameSettings.Arg("portrait-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out double costS) && costS > 0)
                 _costSeconds = costS;
             if (float.TryParse(GameSettings.Arg("portrait-ui-scale"), NumberStyles.Float, CultureInfo.InvariantCulture, out float uiScale) && uiScale > 0)
-                _uiScale = Mathf.Clamp(uiScale, 0.8f, 1.3f);
+                _uiScale = FFXU.Runtime.UI.InterfaceScale.Clamp(uiScale); // lane B273: 30%-400%
             if (GameSettings.Arg("portrait-clip") is { } clip)
             {
                 _clipDir = Path.IsPathRooted(clip) ? clip : Path.Combine(Paths.Data, clip);
