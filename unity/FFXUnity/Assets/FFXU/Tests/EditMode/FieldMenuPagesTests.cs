@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -390,6 +391,52 @@ namespace FFXU.Tests
             overdrive.Show(true);
             Assert.That(overdrive.Open, Is.False);
             overdrive.Show(false);
+        }
+
+        [Test]
+        public void NoFieldMenuPageKeepsAControlThatCanTakeFocus()
+        {
+            // The pages are built once at start-up (FieldMenuView's constructor) and afterwards only hidden, so a control
+            // that can take focus is a hidden one as soon as its page is closed: the game's keys could land on something
+            // the player never sees, and the live check --selftest-cloister-manual counts it and fails at field-ready
+            // (B306: a ScrollView's scrollers are focusable by default, and the Status page's and the Arena page's each
+            // kept four). Every page is built here as FieldMenuView builds it, so a new page that forgets is caught
+            // without being put on a list. What a page builds later, when it first shows, the live check sees.
+            static string FocusableUnder(VisualElement el)
+            {
+                var leaked = new StringBuilder();
+                void Visit(VisualElement node)
+                {
+                    if (node.focusable) leaked.Append(' ').Append(node.GetType().Name).Append('#').Append(node.name);
+                    for (int i = 0; i < node.hierarchy.childCount; i++) Visit(node.hierarchy[i]);
+                }
+                Visit(el);
+                return leaked.ToString();
+            }
+
+            const System.Reflection.BindingFlags CtorFlags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            var pageTypes = typeof(IFieldMenuPage).Assembly.GetTypes()
+                .Where(t => t.IsClass && !t.IsAbstract && typeof(IFieldMenuPage).IsAssignableFrom(t))
+                .OrderBy(t => t.FullName, StringComparer.Ordinal).ToList();
+            Assert.That(pageTypes, Is.Not.Empty, "the Triangle menu's pages");
+            var leakedPages = new StringBuilder();
+            foreach (var t in pageTypes)
+            {
+                var root = new VisualElement();
+                var page = (IFieldMenuPage)Activator.CreateInstance(t, CtorFlags, null, new object?[] { root, null }, null)!;
+                try
+                {
+                    string leaked = FocusableUnder(root);
+                    if (leaked.Length > 0) leakedPages.Append(' ').Append(t.Name).Append(':').Append(leaked).Append(';');
+                }
+                finally
+                {
+                    (page as IDisposable)?.Dispose();
+                    root.Clear();
+                }
+            }
+            Assert.That(leakedPages.ToString(), Is.EqualTo(""), "focusable control(s) under a field-menu page:");
         }
     }
 }
