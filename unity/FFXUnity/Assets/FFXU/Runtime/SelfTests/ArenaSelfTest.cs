@@ -154,7 +154,7 @@ namespace FFXU.Runtime.SelfTests
                 if (!game.RequestMapJump(ArenaMap, 0))
                 { Finish(false, $"RequestMapJump({ArenaMap}) refused: {game.LastError}"); yield break; }
                 double warpAt = Time.realtimeSinceStartupAsDouble;
-                while (host.View.Current is not { } ws || ws.World.Map != ArenaMap || !FieldReady(ws))
+                while (!WarpWait.IsReady(host, ArenaMap, requireControl: true) || host.View.Current is not { } ws || !ws.Save.Valid || ws.World.Fading)
                 {
                     if (Time.realtimeSinceStartupAsDouble - warpAt > 16.0)
                     { Finish(false, $"warp to map {ArenaMap} timed out"); yield break; }

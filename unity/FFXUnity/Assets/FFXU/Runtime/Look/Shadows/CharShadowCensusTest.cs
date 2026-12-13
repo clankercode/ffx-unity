@@ -101,7 +101,7 @@ namespace FFXU.Runtime.Looks
             }
         }
 
-        private IEnumerator WaitRoomSettled(double maxSeconds, bool requireControl)
+        private IEnumerator WaitRoomSettled(double maxSeconds, bool requireControl, int targetMap = -1)
         {
             double start = Time.realtimeSinceStartupAsDouble;
             double end = start + maxSeconds;
@@ -113,9 +113,9 @@ namespace FFXU.Runtime.Looks
                 var world = StateView3D.Instance;
                 var s = host?.View.Current;
                 bool mapReady = s != null && world != null
-                    && !s.World.MapChange && !s.World.SceneLoading
+                    && (targetMap >= 0 ? WarpWait.IsReady(host, targetMap) : WarpWait.IsReady(host, s.World.Map))
+                    && !s.World.SceneLoading
                     && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
-                    && world.MapLevel == s.World.Level
                     && world.ModelsPending == 0;
                 bool hasParty = mapReady && FindLeader(host!, world!, out _, out _, out _);
                 bool ctrlOk = !requireControl || (s != null && s.World.PlayerControl);
@@ -178,7 +178,8 @@ namespace FFXU.Runtime.Looks
                 if (s != null && (s.World.Map == map || s.World.MapChange || s.World.SceneLoading)) break;
                 yield return null;
             }
-            yield return WaitRoomSettled(waitSeconds, requireControl: true);
+            // B309 review: control as before; the 4.5 s relaxed rule already covers rooms that open in a cutscene
+            yield return WaitRoomSettled(waitSeconds, requireControl: true, targetMap: map);
         }
 
         private IEnumerator LoadSpec(string spec)
