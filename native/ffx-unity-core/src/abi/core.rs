@@ -242,8 +242,15 @@ pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> 
 pub unsafe extern "C" fn ffxu_selfcheck_unlock_wakka_reels(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.unlock_wakka_reels_for_self_check())) }
 }
-/// Developer shortcut (lane B92): ends the active battle as a victory through
-/// the game's own end-of-battle path (`Native_7034_BtlSetEndForced(2)`).
+/// Development only (lane B310): enables `ffxu_request_battle_win` for the next
+/// `ffxu_start`. Refused otherwise so release builds cannot force battle wins.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_enable_dev_battle_win() {
+    crate::game::enable_dev_battle_win();
+}
+/// Developer shortcut (lane B92, gated by lane B310): ends the active battle as
+/// a victory through the game's own end-of-battle path
+/// (`Native_7034_BtlSetEndForced(2)`). Refused unless enabled at start.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_request_battle_win(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.request_battle_win())) }

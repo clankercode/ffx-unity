@@ -1410,6 +1410,101 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.BattleWinShortcut.ParseCount(flag, arg), Is.EqualTo(expected));
         }
 
+        [Test]
+        public void BattleWinGateRefusesReleaseAndPassesDevCalls()
+        {
+            // Release-flavoured call is refused without invoking native code.
+            int calls = 0;
+            bool releaseResult = FFXU.Interop.FfxGame.TryRequestBattleWin(false, () => { calls++; return true; });
+            Assert.That(releaseResult, Is.False, "release build must refuse forced battle win");
+            Assert.That(calls, Is.EqualTo(0), "release refusal must not invoke native");
+
+            // Dev-flavoured call is passed through and forwards native's return value.
+            bool devTrue = FFXU.Interop.FfxGame.TryRequestBattleWin(true, () => { calls++; return true; });
+            Assert.That(devTrue, Is.True, "dev build must forward true from native");
+            Assert.That(calls, Is.EqualTo(1));
+
+            bool devFalse = FFXU.Interop.FfxGame.TryRequestBattleWin(true, () => { calls++; return false; });
+            Assert.That(devFalse, Is.False, "dev build must forward false from native");
+            Assert.That(calls, Is.EqualTo(2));
+
+            // Null callback is safely refused.
+            Assert.That(FFXU.Interop.FfxGame.TryRequestBattleWin(true, null!), Is.False);
+
+            // Interop's compile-time flavour matches Runtime's BuildFlavor.
+            Assert.That(FFXU.Interop.FfxGame.IsDevBuild, Is.EqualTo(FFXU.Runtime.BuildFlavor.IsDev));
+            Assert.That(FFXU.Interop.FfxGame.IsDevBuild, Is.True, "EditMode runs as dev");
+
+            // Instance-level gate: a release-configured FfxGame refuses even in the editor.
+            using var releaseGame = new FFXU.Interop.FfxGame(allowDevBattleWin: false);
+            Assert.That(releaseGame.AllowDevBattleWin, Is.False);
+            Assert.That(releaseGame.RequestBattleWin(), Is.False);
+
+            using var devGame = new FFXU.Interop.FfxGame(allowDevBattleWin: true);
+            Assert.That(devGame.AllowDevBattleWin, Is.EqualTo(FFXU.Interop.FfxGame.IsDevBuild));
+        }
+
+        [Test]
+        public void BattleWinGateHasNoDirectImportOutsideInteropAndNoCallerInModding()
+        {
+            // Only FFXU.Interop.NativeMethods may P/Invoke ffxu_request_battle_win or ffxu_enable_dev_battle_win.
+            var checkedAssemblies = new[]
+            {
+                typeof(FFXU.Interop.FfxGame).Assembly,
+                typeof(FFXU.Runtime.BuildFlavor).Assembly,
+                typeof(FFXU.Modding.ModHost).Assembly,
+            };
+            const System.Reflection.BindingFlags all =
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.DeclaredOnly;
+            foreach (var asm in checkedAssemblies)
+            {
+                foreach (var type in asm.GetTypes())
+                {
+                    foreach (var m in type.GetMethods(all))
+                    {
+                        var attr = (System.Runtime.InteropServices.DllImportAttribute)Attribute.GetCustomAttribute(
+                            m, typeof(System.Runtime.InteropServices.DllImportAttribute));
+                        if (attr == null) continue;
+                        string entry = string.IsNullOrEmpty(attr.EntryPoint) ? m.Name : attr.EntryPoint;
+                        if (entry == "ffxu_request_battle_win" || entry == "ffxu_enable_dev_battle_win")
+                        {
+                            Assert.That(type.FullName, Is.EqualTo("FFXU.Interop.NativeMethods"),
+                                $"unexpected direct P/Invoke of {entry} in {type.FullName}");
+                        }
+                    }
+                }
+            }
+
+            // Lua modding assembly must not reference FfxGame.RequestBattleWin.
+            var target = typeof(FFXU.Interop.FfxGame).GetMethod(nameof(FFXU.Interop.FfxGame.RequestBattleWin));
+            Assert.That(target, Is.Not.Null);
+            foreach (var type in typeof(FFXU.Modding.ModHost).Assembly.GetTypes())
+            {
+                foreach (var m in type.GetMethods(all))
+                {
+                    var body = m.GetMethodBody();
+                    if (body == null) continue;
+                    var il = body.GetILAsByteArray();
+                    if (il == null) continue;
+                    // Check every 4-byte metadata token following call (0x28) or callvirt (0x6f).
+                    for (int i = 0; i + 4 < il.Length; i++)
+                    {
+                        if (il[i] != 0x28 && il[i] != 0x6f) continue;
+                        int token = BitConverter.ToInt32(il, i + 1);
+                        try
+                        {
+                            if (m.Module.ResolveMethod(token) == target)
+                                Assert.Fail($"FFXU.Modding must not call FfxGame.RequestBattleWin (found in {type.FullName}.{m.Name})");
+                        }
+                        catch (ArgumentException) { }
+                        catch (TypeLoadException) { }
+                    }
+                }
+            }
+        }
+
         [TestCase(100, 100, false, "Normal")]
         [TestCase(50, 100, false, "Normal")]
         [TestCase(49, 100, false, "Low")]
