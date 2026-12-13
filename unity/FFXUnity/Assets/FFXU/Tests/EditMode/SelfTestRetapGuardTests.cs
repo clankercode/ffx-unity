@@ -1,5 +1,12 @@
 // FFXU (lane B313, selftest-retaps): unit tests for the shared idle re-tap guard and a source rule
 // that fails when any self-test adds a raw timed re-tap skipping IsScanTapBusy / SelfTestInput.TapIfIdle.
+// The rule reads the text of Runtime/SelfTests/*.cs and of CloisterManualSelfTest.cs. A raw `.TapUpdates(` call
+// is a violation when it sits under a wall-clock timer, in a loop that waits on wall time, or in a loop that waits
+// nothing between two taps, and nothing on its own path paces it by game updates (`WaitUpdates(...)`, an
+// `x.Update - y` comparison, `TapGapUpdates`). A deliberate raw press (a test of pressing twice) is marked with a
+// `// deliberate-retap: <why>` comment on its line or the line above; the scan test fails when a marker is not on a
+// raw tap. The rule reads call sites only: a helper, lambda or local function that wraps TapUpdates keeps the call
+// from it.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -17,9 +24,23 @@ namespace FFXU.Tests
         private const int TriangleScan = 0x2f;
         private const int ConfirmScan = 0x1c;
 
+        /// <summary>
+        /// The comment that marks a deliberate raw press, on its line or the line above it; the scan test checks that
+        /// each one sits on a raw tap.
+        /// </summary>
+        private const string DeliberateRetap = "deliberate-retap:";
+
+        /// <summary>
+        /// At most this many deliberate raw presses among the scanned self-tests: the marker is for a test of pressing
+        /// twice, not a way around the rule.
+        /// </summary>
+        private const int MaxDeliberateRetaps = 4;
+
         private static readonly Regex RawTapUpdatesCall = new(@"\.\s*TapUpdates\s*\(", RegexOptions.Compiled);
+        // A wall-clock comparison (`now >= x`, `now - x > y`, the same with `t` or `elapsed`) or a Unity wall clock.
         private static readonly Regex WallTimerCheck = new(
-            @"(?:\bnow\s*(?:>=|<=|>|<|-)|\bt\s*>=|\bTime\s*\.\s*realtimeSinceStartupAsDouble\b)",
+            @"(?:\b(?:now|t)\s*(?:>=|<=|>|<|-)|\belapsed\s*(?:>=|>)"
+            + @"|\bTime\s*\.\s*(?:realtimeSinceStartup\w*|unscaledTime\w*|timeAsDouble|time)\b)",
             RegexOptions.Compiled);
         private static readonly Regex UpdatePaceGuard = new(
             @"(?:\.Update\s*(?:-|>=|<=|>|<)|\bWaitUpdates\s*\(|\bTapGapUpdates\b|\bIsScanTapBusy\s*\()",
@@ -27,23 +48,32 @@ namespace FFXU.Tests
         private static readonly Regex TimeoutGuardLine = new(
             @"\bFinish\s*\(\s*false\b|\b(?:deadline|StallSeconds|timeout|DialogueMaxSeconds)\b",
             RegexOptions.Compiled);
+        // A wait on wall time: WaitSeconds, WaitForSeconds (the realtime one too), a test's own `Seconds(...)` or
+        // `Wait(...)`.
         private static readonly Regex WallSleepCall = new(
-            @"\b(?:WaitSeconds|WaitForSeconds|Seconds|Wait)\s*\(",
-            RegexOptions.Compiled);
-        private static readonly Regex LoopHeader = new(@"^\s*(?:for|while)\s*\(", RegexOptions.Compiled);
+            @"\b(?:WaitSeconds|WaitForSeconds\w*|Seconds|Wait)\s*\(", RegexOptions.Compiled);
+        // Any wait but a single frame (`yield return null` is one frame, shorter than a press held for two game
+        // updates).
+        private static readonly Regex AnyWaitCall = new(
+            @"\byield\s+return\s+(?!null\b)|\b(?:Wait\w*|Seconds)\s*\(", RegexOptions.Compiled);
+        private static readonly Regex LoopHeader = new(
+            @"^\s*(?:(?:for|foreach|while)\s*\(|do\b)", RegexOptions.Compiled);
         private static readonly Regex TapUntilHeader = new(@"\bIEnumerator\s+TapUntil\s*\(", RegexOptions.Compiled);
         private static readonly Regex CaseHeader = new(@"^\s*case\b[^:]*:", RegexOptions.Compiled);
         private static readonly Regex ReturnGuard = new(@"(?<!\byield\s+)\breturn\b", RegexOptions.Compiled);
         private static readonly Regex BracedHeader = new(
             @"^\s*(?:if|else\s+if|for|while|foreach|do|switch|try|catch|finally|public|private|internal|protected)\b",
             RegexOptions.Compiled);
-
-        // Deliberate raw TapUpdates calls that intentionally queue a second press without waiting for idle.
-        private static readonly Dictionary<string, (int MaxFlagged, string Reason)> RawTimedAllowList =
-            new(StringComparer.Ordinal)
-            {
-                ["SelfTests/MsgSkipTest.cs"] = (0, "DoublePressState (lines 287/296) paces via GameInput.PressesSent, not wall time"),
-            };
+        // `continue` starts the next pass of the loop: the body after it never runs before the next tap.
+        private static readonly Regex SkipRest = new(@"\bcontinue\b", RegexOptions.Compiled);
+        // The next `case` of the switch the tap is in: another path.
+        private static readonly Regex NewLabel = new(@"^\s*(?:case\b[^:]*:|default\s*:)", RegexOptions.Compiled);
+        // A statement after the tap that leaves the loop for good (a `continue` does not: the next pass follows).
+        private static readonly Regex LeavesLoop = new(
+            @"^\s*(?:return|break|throw|goto|yield\s+break)\b", RegexOptions.Compiled);
+        private static readonly Regex SwitchHeader = new(@"^\s*switch\b", RegexOptions.Compiled);
+        private static readonly Regex MemberHeader = new(
+            @"^\s*(?:public|private|internal|protected)\b", RegexOptions.Compiled);
 
         [Test]
         public void TapIfIdleQueuesWhenIdleAndSkipsWhileQueuedHeldOrReleasing()
@@ -172,6 +202,16 @@ namespace FFXU.Tests
                 }";
             Assert.That(FindUnguardedTimedRetaps(badNextTap), Has.Count.EqualTo(1), "multi-line wall-timer re-tap");
 
+            // Other clocks are the same wall timer.
+            const string badOtherClocks = @"
+                void Tick(GameHost host) {
+                    if (Time.timeAsDouble - _at > 0.5) host.TapUpdates(ConfirmScan);
+                    if (elapsed > 0.4) host.TapUpdates(CancelScan);
+                    if (t - last > 0.3) host.TapUpdates(TriangleScan);
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badOtherClocks), Has.Count.EqualTo(3),
+                "Time.timeAsDouble, elapsed and t all time a re-tap");
+
             const string badSleepLoop = @"
                 IEnumerator Open(GameHost host) {
                     for (int i = 0; i < 4; i++)
@@ -181,6 +221,152 @@ namespace FFXU.Tests
                     }
                 }";
             Assert.That(FindUnguardedTimedRetaps(badSleepLoop), Has.Count.EqualTo(1), "wall-sleep retry loop");
+
+            const string badForeachSleepLoop = @"
+                IEnumerator Close(GameHost host) {
+                    foreach (var k in steps)
+                    {
+                        host.TapUpdates(CancelScan);
+                        yield return WaitSeconds(0.35);
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badForeachSleepLoop), Has.Count.EqualTo(1),
+                "foreach wall-sleep retry loop");
+
+            const string badDoWhileSleepLoop = @"
+                IEnumerator Close(GameHost host) {
+                    do
+                    {
+                        host.TapUpdates(TriangleScan, 2);
+                        yield return new WaitForSeconds(0.6);
+                    } while (!open);
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badDoWhileSleepLoop), Has.Count.EqualTo(1),
+                "do-while wall-sleep retry loop");
+
+            const string badRealtimeSleepLoop = @"
+                IEnumerator Open(GameHost host) {
+                    while (!open)
+                    {
+                        host.TapUpdates(Confirm, 2);
+                        yield return new WaitForSecondsRealtime(0.5);
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badRealtimeSleepLoop), Has.Count.EqualTo(1),
+                "WaitForSecondsRealtime is wall time too");
+
+            const string badOneLineSleep = @"
+                IEnumerator Open(GameHost host) {
+                    while (!_done)
+                    {
+                        if (ready()) { host.TapUpdates(Confirm, 2); yield return WaitSeconds(0.4); }
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badOneLineSleep), Has.Count.EqualTo(1),
+                "a sleep after the tap on its own line");
+
+            // The sleep and the `continue` sit in a nested block: the loop's own WaitUpdates, further down, is skipped
+            // by that continue and does not pace this tap.
+            const string badNestedSleepLoop = @"
+                IEnumerator Reopen(GameHost host) {
+                    while (!_done)
+                    {
+                        var s = host.View.Current;
+                        if (s == null || (s.Menus.MainMask & 2) == 0)
+                        {
+                            host.TapUpdates(TriangleScan);
+                            yield return WaitSeconds(0.4);
+                            continue;
+                        }
+                        if (s.Menus.MainCursor == row) break;
+                        host.TapUpdates(DownScan);
+                        yield return WaitUpdates(host, 6);
+                    }
+                }";
+            var nested = FindUnguardedTimedRetaps(badNestedSleepLoop);
+            Assert.That(nested, Has.Count.EqualTo(1), "a sleep and a continue in a nested block");
+            Assert.That(nested[0].Line, Is.EqualTo(8),
+                "the Triangle tap inside the nested block, not the update-paced Down");
+
+            const string badContinueSkipsTheWait = @"
+                IEnumerator Open(GameHost host) {
+                    while (!_done)
+                    {
+                        if (ready()) { host.TapUpdates(Confirm, 2); }
+                        if (skipped()) continue;
+                        yield return WaitUpdates(host, 8);
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badContinueSkipsTheWait), Has.Count.EqualTo(1),
+                "a continue can skip the wait after the tap, so that wait does not pace the tap");
+
+            const string badSiblingWait = @"
+                IEnumerator Open(GameHost host) {
+                    while (!_done)
+                    {
+                        host.TapUpdates(Confirm, 2);
+                        if (later()) { yield return WaitUpdates(host, 8); }
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badSiblingWait), Has.Count.EqualTo(1),
+                "a wait in a sibling block paces nothing");
+
+            const string badElseBranch = @"
+                IEnumerator Open(GameHost host) {
+                    while (!_done)
+                    {
+                        if (ready())
+                        {
+                            host.TapUpdates(Confirm, 2);
+                        }
+                        else
+                        {
+                            yield return WaitUpdates(host, 10);
+                        }
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badElseBranch), Has.Count.EqualTo(1),
+                "the else branch is another path");
+
+            const string badEveryFrame = @"
+                IEnumerator Open(GameHost host) {
+                    while (!open)
+                    {
+                        host.TapUpdates(Confirm, 2);
+                        yield return null;
+                    }
+                }";
+            var everyFrame = FindUnguardedTimedRetaps(badEveryFrame);
+            Assert.That(everyFrame, Has.Count.EqualTo(1), "a loop that taps every frame queues presses without end");
+            Assert.That(everyFrame[0].Reason, Does.Contain("no wait"));
+
+            const string goodOneShotInSearchLoop = @"
+                void Drive(GameHost host, Ui ui, double now) {
+                    foreach (var m in ui.Messages)
+                    {
+                        if (m.State != 2) continue;
+                        if (m.Window == 7 && _stage == 0)
+                        {
+                            host.TapUpdates(Left, 2);
+                            _stage = 1;
+                            return;
+                        }
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(goodOneShotInSearchLoop), Is.Empty,
+                "a search loop whose tap leaves the loop sends one press");
+
+            const string badConditionalBreak = @"
+                IEnumerator Open(GameHost host) {
+                    while (!_done)
+                    {
+                        host.TapUpdates(Confirm, 2);
+                        yield return null;
+                        if (x) break;
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badConditionalBreak), Has.Count.EqualTo(1),
+                "a break under a condition does not keep the loop from tapping again without a wait");
 
             const string badTapUntil = @"
                 private IEnumerator TapUntil(GameHost host, int scan) {
@@ -200,23 +386,75 @@ namespace FFXU.Tests
 
             const string goodExplicitBusy = @"
                 void Tick(GameHost host, double now) {
-                    if (now - lastTriangle > 1.5 && !host.IsScanTapBusy(TriangleScan)) { host.TapUpdates(TriangleScan); lastTriangle = now; }
+                    if (now - lastTriangle > 1.5 && !host.Input.IsScanTapBusy(TriangleScan)) { host.TapUpdates(TriangleScan); }
                 }";
-            Assert.That(FindUnguardedTimedRetaps(goodExplicitBusy), Is.Empty, "explicit IsScanTapBusy is guarded");
+            Assert.That(FindUnguardedTimedRetaps(goodExplicitBusy), Is.Empty, "an explicit IsScanTapBusy is a guard");
 
             const string goodUpdatePaced = @"
                 void Tick(GameHost host, Snapshot s, double now) {
                     if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return;
                     host.TapUpdates(Confirm, 1);
                 }";
-            Assert.That(FindUnguardedTimedRetaps(goodUpdatePaced), Is.Empty, "update-paced tap is safe");
+            Assert.That(FindUnguardedTimedRetaps(goodUpdatePaced), Is.Empty, "an update-paced tap is safe");
 
             const string goodOneShot = @"
                 IEnumerator Open(GameHost host) {
                     host.TapUpdates(TriangleScan);
                     yield return WaitUntil(() => open, ""open"");
                 }";
-            Assert.That(FindUnguardedTimedRetaps(goodOneShot), Is.Empty, "one-shot tap before WaitUntil is safe");
+            Assert.That(FindUnguardedTimedRetaps(goodOneShot), Is.Empty, "a one-shot tap before a wait is safe");
+
+            const string goodPacedLoops = @"
+                IEnumerator Walk(GameHost host) {
+                    while (!done())
+                    {
+                        yield return WaitUpdates(host, 6);
+                        if (ready()) { host.TapUpdates(scan); }
+                        yield return WaitUpdates(host, 6);
+                    }
+                    while (!done())
+                    {
+                        yield return WaitUntil(() => ready(), ""ready"");
+                        host.TapUpdates(scan);
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(goodPacedLoops), Is.Empty,
+                "a wait before the tap in the loop, or after it on its own path, paces the tap");
+
+            const string goodOneLineWaits = @"
+                IEnumerator Open(GameHost host) {
+                    while (!_done)
+                    {
+                        if (ready()) { yield return WaitUpdates(host, 10); host.TapUpdates(Confirm, 2); }
+                        else { yield return WaitUntil(() => open, ""open""); host.TapUpdates(Cancel); }
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(goodOneLineWaits), Is.Empty,
+                "a wait before the tap inside its one-line block paces it");
+
+            const string goodDeliberate = @"
+                void Tick(GameHost host, double now) {
+                    if (now >= _nextPressAt) host.TapUpdates(ConfirmScan, 2); // deliberate-retap: a test of the double press
+                }";
+            Assert.That(FindUnguardedTimedRetaps(goodDeliberate), Is.Empty, "a marked deliberate press is left alone");
+
+            const string badUnmarked = @"
+                void Tick(GameHost host, double now) {
+                    if (now >= _nextPressAt) host.TapUpdates(ConfirmScan, 2); // just a comment
+                }";
+            Assert.That(FindUnguardedTimedRetaps(badUnmarked), Has.Count.EqualTo(1),
+                "without the marker the same line is a violation");
+
+            const string goodDeliberateAbove = @"
+                void Tick(GameHost host, double now) {
+                    if (now >= _nextPressAt)
+                    {
+                        // deliberate-retap: the double press under test
+                        host.TapUpdates(ConfirmScan, 2);
+                    }
+                }";
+            Assert.That(FindUnguardedTimedRetaps(goodDeliberateAbove), Is.Empty,
+                "a marker on the line above the press marks it too");
         }
 
         [Test]
@@ -231,6 +469,8 @@ namespace FFXU.Tests
             if (File.Exists(cloisterManual)) filesToScan.Add(cloisterManual);
 
             var violations = new List<string>();
+            var marked = new List<string>();
+            var staleMarkers = new List<string>();
             int scanned = 0;
 
             foreach (string file in filesToScan)
@@ -239,19 +479,33 @@ namespace FFXU.Tests
                 if (rel == "SelfTests/SelfTestInput.cs") continue;
                 scanned++;
 
-                var hits = FindUnguardedTimedRetaps(File.ReadAllText(file));
-                int allowed = RawTimedAllowList.TryGetValue(rel, out var rule) ? rule.MaxFlagged : 0;
-                if (hits.Count > allowed)
+                string text = File.ReadAllText(file);
+                foreach (var hit in FindUnguardedTimedRetaps(text))
+                    violations.Add($"{rel}:{hit.Line} ({hit.Reason}): {hit.Code}");
+                string[] rawLines = text.Split('\n');
+                for (int i = 0; i < rawLines.Length; i++)
                 {
-                    foreach (var hit in hits)
-                        violations.Add($"{rel}:{hit.Line} ({hit.Reason}): {hit.Code}");
+                    if (!rawLines[i].Contains(DeliberateRetap)) continue;
+                    string where = $"{rel}:{i + 1}";
+                    bool onTap = RawTapUpdatesCall.IsMatch(rawLines[i]);
+                    bool aboveTap = i + 1 < rawLines.Length && RawTapUpdatesCall.IsMatch(rawLines[i + 1]);
+                    if (onTap || aboveTap) marked.Add(where);
+                    else staleMarkers.Add(where);
                 }
             }
 
             Assert.That(scanned, Is.GreaterThanOrEqualTo(40), "expected all SelfTests/*.cs files to be scanned");
+            Assert.That(staleMarkers, Is.Empty,
+                "a deliberate-retap marker sits on a raw TapUpdates call, or right above one "
+                + "(delete it when the call is gone):\n  "
+                + string.Join("\n  ", staleMarkers));
+            Assert.That(marked, Has.Count.LessThanOrEqualTo(MaxDeliberateRetaps),
+                "a deliberate raw press is rare (MsgSkipTest's double press); raise MaxDeliberateRetaps, with the "
+                + "reason, for one more:\n  " + string.Join("\n  ", marked));
             Assert.That(violations, Is.Empty,
-                "Raw timed/looped TapUpdates re-tap(s) without IsScanTapBusy — use SelfTestInput.TapIfIdle(host, scan) "
-                + "or SelfTestInput.ScanTapRetry.TryTap instead:\n  " + string.Join("\n  ", violations));
+                "Raw timed/looped TapUpdates re-tap(s) without IsScanTapBusy: use SelfTestInput.TapIfIdle(host, scan) "
+                + "or SelfTestInput.ScanTapRetry.TryTap instead, or mark a deliberate press with "
+                + "`// deliberate-retap: why`:\n  " + string.Join("\n  ", violations));
         }
 
         private readonly struct RetapHit
@@ -322,12 +576,31 @@ namespace FFXU.Tests
         {
             string stripped = StripCommentsAndStringsPreservingLines(source);
             string[] lines = stripped.Split('\n');
+            string[] rawLines = source.Split('\n');
             var blocks = ParseBlocks(lines);
+
+            // The innermost block open at the start of each line (a block that opens and closes on one line owns none).
+            var owner = new Block?[lines.Length];
+            for (int b = 0; b < blocks.Count; b++)
+            {
+                var blk = blocks[b];
+                for (int k = blk.OpenLine + 1; k <= blk.CloseLine && k < lines.Length; k++)
+                {
+                    int span = blk.CloseLine - blk.OpenLine;
+                    if (!owner[k].HasValue || span < owner[k].Value.CloseLine - owner[k].Value.OpenLine)
+                        owner[k] = blk;
+                }
+            }
+
             var hits = new List<RetapHit>();
 
             for (int i = 0; i < lines.Length; i++)
             {
-                if (!RawTapUpdatesCall.IsMatch(lines[i])) continue;
+                var call = RawTapUpdatesCall.Match(lines[i]);
+                if (!call.Success) continue;
+                // A deliberate raw press says so in a comment on its line or the one above.
+                if (i < rawLines.Length && (rawLines[i].Contains(DeliberateRetap)
+                    || (i > 0 && rawLines[i - 1].Contains(DeliberateRetap)))) continue;
                 // Expression-bodied helper method (e.g. `private static void Tap(...) => host.TapUpdates(...)`).
                 if (lines[i].Contains("=>") && BracedHeader.IsMatch(lines[i])) continue;
 
@@ -341,11 +614,27 @@ namespace FFXU.Tests
                 }
                 enclosing.Sort((a, b) => (a.CloseLine - a.OpenLine).CompareTo(b.CloseLine - b.OpenLine));
 
-                bool hasWallTimer = WallTimerCheck.IsMatch(lines[i]) && !TimeoutGuardLine.IsMatch(lines[i]);
-                bool hasUpdatePace = UpdatePaceGuard.IsMatch(lines[i])
-                    || (i + 1 < lines.Length && UpdatePaceGuard.IsMatch(lines[i + 1]));
+                // The call's own line before it, and the next line at the call's level, pace it or time it
+                // (`if (now >= nextTap) { host.TapUpdates(scan); }`,
+                // `host.TapUpdates(scan); yield return WaitUpdates(host, 8);`).
+                bool hasWallTimer = false;
+                bool hasUpdatePace = false;
+                foreach (string run in RunsBeforeCall(lines[i], call.Index))
+                {
+                    if (UpdatePaceGuard.IsMatch(run)) hasUpdatePace = true;
+                    if (WallTimerCheck.IsMatch(run) && !TimeoutGuardLine.IsMatch(run)) hasWallTimer = true;
+                }
+                if (i + 1 < lines.Length)
+                {
+                    int next = DepthAt(lines[i], lines[i].Length);
+                    foreach (string run in RunsOnPath(lines[i + 1], 0, lines[i + 1].Length, next))
+                        if (UpdatePaceGuard.IsMatch(run)) hasUpdatePace = true;
+                }
                 bool inTapUntil = false;
                 bool inSleepLoop = false;
+                bool inLoop = false;
+                bool hasAnyWait = false;
+                bool leavesLoop = false;
 
                 // Immediate single-line prefix (`if (now >= nextTap)\n    host.TapUpdates(...)`).
                 if (i > 0 && !lines[i - 1].TrimEnd().EndsWith(";", StringComparison.Ordinal)
@@ -374,7 +663,7 @@ namespace FFXU.Tests
                     // switch `case ... when ...:` headers inside this block before line i. Inside a `switch` block,
                     // start at the most recent top-level `case` label so earlier cases do not bleed into later ones.
                     int scanStart = blk.OpenLine + 1;
-                    if (Regex.IsMatch(blk.Header, @"^\s*switch\b"))
+                    if (SwitchHeader.IsMatch(blk.Header))
                     {
                         int sdepth = 0;
                         for (int k = blk.OpenLine + 1; k < i; k++)
@@ -408,29 +697,17 @@ namespace FFXU.Tests
                         }
                     }
 
-                    // If this enclosing block is a loop, check if its body sleeps on wall time.
+                    // A loop: what paces the tap along the loop's own body, before the tap and after it on its path.
                     if (LoopHeader.IsMatch(blk.Header))
                     {
-                        int ldepth = 0;
-                        for (int k = blk.OpenLine + 1; k < blk.CloseLine; k++)
-                        {
-                            string fl = lines[k];
-                            if (ldepth == 0)
-                            {
-                                if (UpdatePaceGuard.IsMatch(fl)) hasUpdatePace = true;
-                                if (WallSleepCall.IsMatch(fl)) inSleepLoop = true;
-                            }
-                            for (int c = 0; c < fl.Length; c++)
-                            {
-                                if (fl[c] == '{') ldepth++;
-                                else if (fl[c] == '}') ldepth--;
-                            }
-                        }
+                        inLoop = true;
+                        leavesLoop |= PaceOfLoop(
+                            lines, owner, i, call.Index, blk, ref hasUpdatePace, ref inSleepLoop, ref hasAnyWait);
                     }
 
-                    // Stop once we reach the enclosing method (a member header with `(` that isn't a control statement).
-                    if (Regex.IsMatch(blk.Header, @"^\s*(?:public|private|internal|protected)\b")
-                        && blk.Header.Contains("("))
+                    // Stop once we reach the enclosing method (a member header with `(` that isn't a control
+                    // statement).
+                    if (MemberHeader.IsMatch(blk.Header) && blk.Header.Contains("("))
                         break;
                 }
 
@@ -442,6 +719,11 @@ namespace FFXU.Tests
                 {
                     hits.Add(new RetapHit(i + 1, "raw TapUpdates in wall-sleep retry loop", lines[i].Trim()));
                 }
+                else if (inLoop && !hasUpdatePace && !hasAnyWait && !leavesLoop)
+                {
+                    hits.Add(new RetapHit(i + 1, "raw TapUpdates in a loop with no wait between presses",
+                        lines[i].Trim()));
+                }
                 else if (hasWallTimer && !hasUpdatePace)
                 {
                     hits.Add(new RetapHit(i + 1, "raw TapUpdates under wall-clock timer", lines[i].Trim()));
@@ -449,6 +731,121 @@ namespace FFXU.Tests
             }
 
             return hits;
+        }
+
+        /// <summary>
+        /// What paces a raw tap (the call at column <paramref name="tapCol"/> of line <paramref name="tap"/>) inside
+        /// <paramref name="loop"/>, and returns whether what follows the tap on its path leaves the loop for good.
+        /// Before the tap: the loop's body and the bodies of the blocks around the tap. After it: only what stays on
+        /// the tap's own path, the rest of the blocks around it, since a block opened after the tap (an <c>else</c>,
+        /// a sibling <c>if</c>) is another path. A <c>continue</c> or the next <c>case</c> on the path ends it there,
+        /// so the body after that does not pace the next tap. <paramref name="owner"/> is the innermost block open at
+        /// the start of each line; a block that holds the tap holds its path.
+        /// </summary>
+        private static bool PaceOfLoop(string[] lines, Block?[] owner, int tap, int tapCol, Block loop,
+            ref bool hasUpdatePace, ref bool inSleepLoop, ref bool hasAnyWait)
+        {
+            for (int k = loop.OpenLine + 1; k < tap; k++)
+            {
+                if (!HoldsTap(owner[k], tap)) continue;
+                Note(RunsOnPath(lines[k], 0, lines[k].Length, 0),
+                    ref hasUpdatePace, ref inSleepLoop, ref hasAnyWait);
+            }
+
+            string own = lines[tap];
+            Note(RunsBeforeCall(own, tapCol), ref hasUpdatePace, ref inSleepLoop, ref hasAnyWait);
+            if (SkipRest.IsMatch(own.Substring(tapCol))) return false;
+            int ownDepth = DepthAt(own, tapCol);
+            foreach (string run in RunsOnPath(own, tapCol, own.Length, ownDepth))
+            {
+                if (LeavesLoop.IsMatch(run)) return true;
+                Note(new[] { run }, ref hasUpdatePace, ref inSleepLoop, ref hasAnyWait);
+            }
+
+            for (int k = tap + 1; k < loop.CloseLine; k++)
+            {
+                if (!HoldsTap(owner[k], tap)) continue;
+                string l = lines[k];
+                if (SkipRest.IsMatch(l) || NewLabel.IsMatch(l)) return false;
+                foreach (string run in RunsOnPath(l, 0, l.Length, 0))
+                {
+                    if (LeavesLoop.IsMatch(run)) return true;
+                    Note(new[] { run }, ref hasUpdatePace, ref inSleepLoop, ref hasAnyWait);
+                }
+            }
+            return false;
+        }
+
+        private static bool HoldsTap(Block? block, int tap) =>
+            !block.HasValue || (block.Value.OpenLine <= tap && tap <= block.Value.CloseLine);
+
+        private static int DepthAt(string line, int to)
+        {
+            int depth = 0;
+            for (int c = 0; c < to; c++)
+            {
+                if (line[c] == '{') depth++;
+                else if (line[c] == '}') depth--;
+            }
+            return depth;
+        }
+
+        private static void Note(IEnumerable<string> runs, ref bool hasUpdatePace, ref bool inSleepLoop,
+            ref bool hasAnyWait)
+        {
+            foreach (string run in runs)
+            {
+                if (UpdatePaceGuard.IsMatch(run)) hasUpdatePace = true;
+                if (WallSleepCall.IsMatch(run)) inSleepLoop = true;
+                if (AnyWaitCall.IsMatch(run)) hasAnyWait = true;
+            }
+        }
+
+        /// <summary>
+        /// The runs of text between the braces of <paramref name="text"/>[<paramref name="from"/>,
+        /// <paramref name="to"/>) that a statement at brace depth <paramref name="level"/> reaches: those at that
+        /// level and, once a brace closes below it, at that lower level. Never one inside a brace opened in the range:
+        /// that block is another path.
+        /// </summary>
+        private static IEnumerable<string> RunsOnPath(string text, int from, int to, int level)
+        {
+            int path = level, run = from;
+            for (int c = from; c <= to; c++)
+            {
+                if (c < to && text[c] != '{' && text[c] != '}') continue;
+                if (c > run && level <= path) yield return text.Substring(run, c - run);
+                if (c >= to) break;
+                if (text[c] == '}') { level--; if (level < path) path = level; }
+                else level++;
+                run = c + 1;
+            }
+        }
+
+        /// <summary>
+        /// The runs of text before column <paramref name="to"/> that run before a call there: those outside every block
+        /// opened in the range, and those inside a block that is still open at the call (the call's own block).
+        /// </summary>
+        private static IEnumerable<string> RunsBeforeCall(string text, int to)
+        {
+            var over = new HashSet<int>();   // the braces of the range that close again before the call
+            var open = new Stack<int>();
+            for (int c = 0; c < to; c++)
+            {
+                if (text[c] == '{') open.Push(c);
+                else if (text[c] == '}' && open.Count > 0) over.Add(open.Pop());
+            }
+            open.Clear();
+            int run = 0;
+            for (int c = 0; c <= to; c++)
+            {
+                if (c < to && text[c] != '{' && text[c] != '}') continue;
+                if (c > run && (open.Count == 0 || !over.Contains(open.Peek())))
+                    yield return text.Substring(run, c - run);
+                if (c >= to) break;
+                if (text[c] == '{') open.Push(c);
+                else if (open.Count > 0) open.Pop();
+                run = c + 1;
+            }
         }
 
         /// <summary>Strips comments and string/char literals while preserving newline count so reported line numbers are exact.</summary>
