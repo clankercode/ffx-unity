@@ -1117,6 +1117,12 @@ The cover is the game's room fade (screen filter slot 4); a room the game entere
 shows the room and its foliage is ready. `--foliage-distance-ab=S` compares the 1x and 2x fade distances in each room:
 `dist-1x`/`dist-2x` pictures (also per `--foliage-cam` view) and S s of each, two rounds, with main-thread work,
 render thread and GPU (mean, p95, p99). `--foliage-distance-scale=F` runs at another scale.
+Lane B295: each room line also gives `moss Nm (K sand refused)`, `desert yes/no (sand F)` (the share of level floor
+that is sand) and `sea allowed/refused` (the seabed flora gate). `--flora-legacy-b295` (dev builds) turns the sand,
+desert, sea-flora and camera-view-fade rules off, so one player gives the before and after pictures.
+`--foliage-any-state` lets the self-test settle without player control, for rooms the game enters in a cutscene
+(Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
+The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks
 
