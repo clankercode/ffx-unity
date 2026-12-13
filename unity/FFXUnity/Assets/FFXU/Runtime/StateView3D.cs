@@ -442,7 +442,13 @@ namespace FFXU.Runtime
             BenchProbe.End("pose/actors_total", actorsProbe);
             AfterActors?.Invoke(this, view);
             if (_directSocketProps.Count > 0) PlaceOnSockets(_directSocketProps);
-            if (_replacementClothCount > 0) TickReplacementCloth(view);
+            if (_replacementClothCount > 0)
+            {
+                // review (B302): its own probe; it ran after pose/actors_total ended, so swap cost had no name
+                long clothProbe = BenchProbe.Begin();
+                TickReplacementCloth(view);
+                BenchProbe.End("pose/cloth", clothProbe);
+            }
             NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
