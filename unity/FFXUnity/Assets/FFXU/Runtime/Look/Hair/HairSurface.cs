@@ -14,7 +14,9 @@ namespace FFXU.Runtime.Looks.Hair
         {
             internal readonly SkinnedMeshRenderer Skin;
             internal readonly int[] Slots;
-            internal Draw(SkinnedMeshRenderer skin, int[] slots) { Skin = skin; Slots = slots; }
+            /// <summary>Lane B305: the hanging strands of the sheets this draw rebuilt (null: none).</summary>
+            internal readonly HairStrandSet? Strands;
+            internal Draw(SkinnedMeshRenderer skin, int[] slots, HairStrandSet? strands = null) { Skin = skin; Slots = slots; Strands = strands; }
         }
 
         // A UV cut, a reverse-wound back and a separate cloth draw can all describe one physical edge.
@@ -135,6 +137,11 @@ namespace FFXU.Runtime.Looks.Hair
             part.Data.ClothSubmeshes is { } mask && sub < mask.Length && mask[sub]
                 ? colors![i].r <= 76 : transfer == null || transfer[i].y <= .001f;
 
+        // A cloth sheet without colours has no pin rows to read: none of it is pinned (no strand, B185's offsets stay).
+        private static bool IsPinOrUnknown(Part part, int sub, Color32[]? colors, Vector4[]? transfer, int i) =>
+            part.Data.ClothSubmeshes is { } mask && sub < mask.Length && mask[sub] && colors == null
+                ? false : IsPin(part, sub, colors, transfer, i);
+
         internal static LoopSubdivider.SubdividedMeshData[] Build(Part[] parts, PartyHairMeshInfo info)
         {
             long costKnots = HairPrepCost.Mark();
@@ -221,6 +228,24 @@ namespace FFXU.Runtime.Looks.Hair
                             if (attachments.Contains(data.Vertices[i])) data.Uvs[4]![i] = data.Uvs[5]![i] = Vector4.zero;
                 }
             HairPrepCost.Add(HairPrepCost.Refine, costRefine);
+            return result;
+        }
+
+        /// <summary>
+        /// Lane B305: the hanging strands of each rebuilt part's acquired sheets (run after the roots are pinned). Writes
+        /// UV4.zw on the strand vertices; null where a part has none.
+        /// </summary>
+        internal static HairStrandSet?[] Strands(Part[] parts, LoopSubdivider.SubdividedMeshData[] built, PartyHairMeshInfo info)
+        {
+            var result = new HairStrandSet?[built.Length];
+            for (int k = 0; k < built.Length && k < parts.Length; k++)
+            {
+                var part = parts[k];
+                var data = built[k];
+                if (part.Acquired.Count == 0) continue;
+                result[k] = HairStrands.Solve(data, part.Acquired,
+                    (sub, i) => IsPinOrUnknown(part, sub, data.Colors, data.Uvs[2], i), info.Profile.HeadColliderRadius);
+            }
             return result;
         }
 

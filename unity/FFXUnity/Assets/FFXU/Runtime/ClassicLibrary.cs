@@ -431,7 +431,7 @@ namespace FFXU.Runtime
             // lane B185: cached per-target-mesh remastered party hair UV4/UV5 clones (owned by Asset).
             private readonly Dictionary<Mesh, (Mesh Mesh, Looks.Hair.PartyHairMeshInfo? Info)> _hairMeshes = new();
             private readonly Dictionary<(Mesh Primary, bool Swapped, bool Smooth),
-                (int Part, Mesh Mesh, int[] Slots, HashSet<int> Acquired)[]> _hairSurfaces = new();
+                (int Part, Mesh Mesh, int[] Slots, HashSet<int> Acquired, Looks.Hair.HairStrandSet? Strands)[]> _hairSurfaces = new();
             private readonly CancellationTokenSource _assetCancel = new();
             private bool _disposed;
             // lane B231: bind-pose extent in actor-root space (after FlipXY Euler(0,0,180), unit root scale), computed once per chr asset
@@ -783,8 +783,8 @@ namespace FFXU.Runtime
                 if (!_hairSurfaces.TryGetValue(key, out var surfaces))
                 {
                     var request = PlanHairSurfaces(model, head, primary);
-                    var built = SolveHairSurfaces(request, head);
-                    surfaces = UploadHairSurfaces(request, built);
+                    var built = SolveHairSurfaces(request, head, out var strands);
+                    surfaces = UploadHairSurfaces(request, built, strands);
                     _hairSurfaces.Add(key, surfaces);
                     if (BuildFlavor.IsDev)
                         Debug.Log($"ffx hair surface prep: {_name} draped={model.DrapeCloth} smooth={smooth} ({HairPrepCost.Since(started)})");
@@ -796,7 +796,7 @@ namespace FFXU.Runtime
                     if (model.Parts[surface.Part].Renderer is not SkinnedMeshRenderer skin || !SwapSkinnedMesh(skin, surface.Mesh)) continue;
                     foreach (var item in model.Cloth)
                         if (item.Renderer == skin && surface.Acquired.Contains(item.Submesh)) item.HairSurface = true;
-                    draws.Add(new HairSurface.Draw(skin, surface.Slots));
+                    draws.Add(new HairSurface.Draw(skin, surface.Slots, surface.Strands));
                 }
                 HairPrepCost.Add(HairPrepCost.Apply, attach);
                 if (draws.Count != 0) model.HairDraws = draws.ToArray();
@@ -893,7 +893,8 @@ namespace FFXU.Runtime
             }
 
             /// <summary>Pure work on arrays (runs on a worker): rebuilds the sheets, then pins the strands' roots.</summary>
-            private static LoopSubdivider.SubdividedMeshData[] SolveHairSurfaces(HairSurfaceRequest request, PartyHairMeshInfo head)
+            private static LoopSubdivider.SubdividedMeshData[] SolveHairSurfaces(HairSurfaceRequest request, PartyHairMeshInfo head,
+                out Looks.Hair.HairStrandSet?[] strands)
             {
                 var built = HairSurface.Build(request.Parts, head);
                 if (request.Primary >= 0)
@@ -909,21 +910,27 @@ namespace FFXU.Runtime
                     }
                     HairPrepCost.Add(HairPrepCost.Pins, pins);
                 }
+                // Lane B305: the hanging strands, after the pins (as HairSource.Build does).
+                long strandsAt = HairPrepCost.Mark();
+                strands = HairSurface.Strands(request.Parts, built, head);
+                HairPrepCost.Add(HairPrepCost.Strands, strandsAt);
                 return built;
             }
 
             /// <summary>Main thread: uploads the rebuilt sheets as Unity meshes.</summary>
-            private (int, Mesh, int[], HashSet<int>)[] UploadHairSurfaces(HairSurfaceRequest request, LoopSubdivider.SubdividedMeshData[] built)
+            private (int, Mesh, int[], HashSet<int>, Looks.Hair.HairStrandSet?)[] UploadHairSurfaces(HairSurfaceRequest request,
+                LoopSubdivider.SubdividedMeshData[] built, Looks.Hair.HairStrandSet?[] strands)
             {
-                var surfaces = new (int, Mesh, int[], HashSet<int>)[built.Length];
+                var surfaces = new (int, Mesh, int[], HashSet<int>, Looks.Hair.HairStrandSet?)[built.Length];
                 for (int i = 0; i < built.Length; i++)
                 {
                     var plan = request.Parts[i];
                     long mesh = HairPrepCost.Mark();
                     var uploaded = built[i].BuildMesh();
                     HairPrepCost.Add(HairPrepCost.Mesh, mesh);
-                    surfaces[i] = (request.Indices[i], uploaded, plan.Slots, plan.Acquired);
-                    Debug.Log($"ffx hair surface: {_name} part {request.Indices[i]} slots [{string.Join(",", plan.Slots)}] acquired [{string.Join(",", plan.Acquired)}] verts {plan.Data.Vertices.Length}->{built[i].Vertices.Length}");
+                    surfaces[i] = (request.Indices[i], uploaded, plan.Slots, plan.Acquired, strands[i]);
+                    Debug.Log($"ffx hair surface: {_name} part {request.Indices[i]} slots [{string.Join(",", plan.Slots)}] acquired [{string.Join(",", plan.Acquired)}] verts {plan.Data.Vertices.Length}->{built[i].Vertices.Length}"
+                        + (strands[i] is { } set ? " " + set.Describe() : ""));
                 }
                 return surfaces;
             }

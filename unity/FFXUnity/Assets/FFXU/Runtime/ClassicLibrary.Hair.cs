@@ -75,12 +75,15 @@ namespace FFXU.Runtime
                 internal readonly int Part;
                 internal readonly int[] Slots;
                 internal readonly HashSet<int> Acquired;
+                /// <summary>Lane B305: the part's hanging strands (null: none).</summary>
+                internal readonly HairStrandSet? Strands;
 
-                internal PreparedSurface(int part, int[] slots, HashSet<int> acquired)
+                internal PreparedSurface(int part, int[] slots, HashSet<int> acquired, HairStrandSet? strands = null)
                 {
                     Part = part;
                     Slots = slots;
                     Acquired = acquired;
+                    Strands = strands;
                 }
             }
 
@@ -390,7 +393,7 @@ namespace FFXU.Runtime
                         || instance.Parts[surface.Part].Renderer is not SkinnedMeshRenderer skin || !SwapSkinnedMesh(skin, mesh)) continue;
                     foreach (var item in instance.Cloth)
                         if (item.Renderer == skin && surface.Acquired.Contains(item.Submesh)) item.HairSurface = true;
-                    draws.Add(new HairSurface.Draw(skin, surface.Slots));
+                    draws.Add(new HairSurface.Draw(skin, surface.Slots, surface.Strands));
                 }
                 if (draws.Count != 0) instance.HairDraws = draws.ToArray();
             }
@@ -966,7 +969,7 @@ namespace FFXU.Runtime
                     ? Array.Empty<PreparedSurface>()
                     : new PreparedSurface[job.Surfaces.Length];
                 for (int i = 0; i < job.Surfaces.Length; i++)
-                    surfaces[i] = new PreparedSurface(job.Surfaces[i].Part, job.Surfaces[i].Slots, job.Surfaces[i].Acquired);
+                    surfaces[i] = new PreparedSurface(job.Surfaces[i].Part, job.Surfaces[i].Slots, job.Surfaces[i].Acquired, job.Surfaces[i].Strands);
                 var prepared = new HairPrepared(job.Variant, bases, job.Meshes, hairSubmeshes, primaryInfo, surfaces, job.Primary, ++_hairSerial);
                 foreach (var mesh in job.Meshes) if (mesh != null) prepared.Owned.Add(mesh);
                 prepared.CaptureMs = job.CaptureMs;
