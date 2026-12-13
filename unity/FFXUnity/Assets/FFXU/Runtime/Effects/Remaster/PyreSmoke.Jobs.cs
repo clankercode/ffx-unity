@@ -408,8 +408,10 @@ namespace FFXU.Runtime.Effects.Remaster
                         {
                             float worldRadius = 0.5f * it.Scale * it.HeroBoost;
                             float vanillaPx = worldRadius / px;
-                            PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * it.Size, it.Size, FarFade != 0, out float quadPx, out float extent);
-                            Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, KindPlaced), new float4(it.Hue, it.Seed, it.Light, extent));
+                            float rawQuadPx = vanillaPx * 4.4f * it.Size;
+                            PyreSmokeMath.PlacedGlow(rawQuadPx, it.Size, FarFade != 0, out float quadPx, out float extent);
+                            float farWarm = PyreSmokeMath.FarWarmth(rawQuadPx / PyreSmokeMath.FarWarmthFloorPx, FarFade != 0);
+                            Quad(vb + ItemQuadAt, pos, quadPx * px, new float4(0, 0, it.PlacedAge, KindPlaced), new float4(it.Hue, it.Seed, it.Light, extent), farWarm);
                             c.y = 1; c.z = 1;
                         }
                     }
@@ -417,13 +419,14 @@ namespace FFXU.Runtime.Effects.Remaster
                 Counts[i] = c;
             }
 
-            private void Quad(int v, float3 at, float half, float4 a, float4 b)
+            private void Quad(int v, float3 at, float half, float4 a, float4 b, float farWarm = 0f)
             {
                 float ys = LightQuadYScale(a.w, b.w);
+                var cc = new Vector2(0f, farWarm);
                 for (int k = 0; k < 4; k++)
                 {
                     float x = k == 0 || k == 3 ? -1 : 1, y = (k < 2 ? -1 : 1) * ys;
-                    Scratch[v + k] = new Vertex { Position = at + half * (x * Right + y * Up), A = new Vector4(x, y, a.z, a.w), B = b };
+                    Scratch[v + k] = new Vertex { Position = at + half * (x * Right + y * Up), A = new Vector4(x, y, a.z, a.w), B = b, C = cc };
                 }
             }
 
@@ -669,7 +672,8 @@ namespace FFXU.Runtime.Effects.Remaster
                         ? math.length(delta - view * (math.dot(delta, view) / viewSqr))
                         : math.length(delta);
                     float ageSpan = math.abs(Ages[sb + i0] - Ages[sb + i1]);
-                    var cc = new Vector2(ageSpan / MaxF(span, 1e-4f * (1f + ageSpan)), 0f);
+                    float farWarm = attenuate && floorPx > 1e-6f ? PyreSmokeMath.FarWarmth(Half[sb + i] / floorPx, FarFade != 0) : 0f;
+                    var cc = new Vector2(ageSpan / MaxF(span, 1e-4f * (1f + ageSpan)), farWarm);
                     Scratch[vb + 2 * i] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
                     a.x = half;
                     Scratch[vb + 2 * i + 1] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
@@ -804,6 +808,22 @@ namespace FFXU.Runtime.Effects.Remaster
             }
             halfPx = Mathf.Clamp(quadPx, 1.5f, 34f);
             extent = Mathf.Clamp(Mathf.Clamp(quadPx, 13f, 34f) / Mathf.Max(0.6f, size), 20f, 32f);
+        }
+
+        /// <summary>
+        /// Lane B262: how strongly a distant placed field pyrefly warms toward the game's golden-green hue (0 for near
+        /// flies where <paramref name="sizeShare"/> &gt;= 1, death bursts, and when <paramref name="farFlyFade"/> is
+        /// off). <paramref name="sizeShare"/> is the fly's un-floored screen size over its near floor
+        /// (<c>quadPx / 13</c> for light quads; <c>half / floorPx</c> for trails).
+        /// </summary>
+        internal const float FarWarmthFloorPx = 13f;
+        internal const float MaxFarWarmth = 0.78f;
+
+        internal static float FarWarmth(float sizeShare, bool farFlyFade)
+        {
+            if (!farFlyFade || !(sizeShare < 1f)) return 0f;
+            float t = Clamp01(1f - sizeShare);
+            return MaxFarWarmth * t * t * (3f - 2f * t);
         }
 
         internal static float LightQuadYScale(float kind, float extent)

@@ -454,22 +454,25 @@ differs by more than 0.02 or a vertex moves more than half a pixel. The same A/B
 opening (`--intro-pyrefly-bench=FILE --intro-jobs-ab`: pauses one second after the start frame, keeps
 `opening-ab-managed.png` and `-jobs.png` next to FILE).
 
-**Farplane probe (lane B249).** `--farplane-probe=DIR` (dev builds) waits for the room of a `--loadpack` save with
-the player's control, or with `--farplane-event=ik/ikai0101:1000` holds a cutscene at that frame of that event (the
-game's camera), traces `--farplane-trace=S` (12) and pauses. `--farplane-cam=fx,fy,fz,ax,ay,az[,fov]` holds a free
-camera there; `--farplane-walk=x,z` first walks the leader to that place with the game's stick, in the camera's frame
-(an Anywhere save loaded with `--loadpack` starts at the room's entrance). `DIR/flies.tsv` has one row per tracked
-fly per game update (place, speed, width, light, the nearest drawn actor and its distance, screen position),
-`DIR/groups.tsv` the capture's pyrefly draws per key (head quads, trail quads, how far apart the heads are),
-`DIR/actors.txt` the actors, the camera and each drawn actor's renderers (on, visible, viewport box, materials with
-their blend, `_ActorAlpha` and `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on
-`DIR/cards.png` the same frame with the game's own cards.
+**Farplane probe (lanes B249, B262).** `--farplane-probe=DIR` (dev builds) waits for the room of a `--loadpack` or
+`--devsave` save with the player's control (optionally warping first with `--farplane-warp=MAP[:ENT]`, dwelling with
+`--farplane-dwell=S`, or proceeding without control via `--farplane-no-control`), or with
+`--farplane-event=ik/ikai0101:1000` holds a cutscene at that frame of that event (the game's camera), traces
+`--farplane-trace=S` (12) and pauses. `--farplane-cam=fx,fy,fz,ax,ay,az[,fov]` holds a free camera there;
+`--farplane-walk=x,z` first walks the leader to that place with the game's stick, in the camera's frame (an Anywhere
+save loaded with `--loadpack` starts at the room's entrance). `DIR/flies.tsv` has one row per tracked fly per game
+update (place, speed, width, light, the nearest drawn actor and its distance, screen position), `DIR/groups.tsv` the
+capture's pyrefly draws per key (head quads, trail quads, how far apart the heads are), `DIR/actors.txt` the actors,
+the camera and each drawn actor's renderers (on, visible, viewport box, materials with their blend, `_ActorAlpha` and
+`_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on `DIR/cards.png` the same frame
+with the game's own cards.
 
-**Faded characters (lane B249).** A character the game fades (ActorFader) blends its front surface only: before the
-transparent pass its opaque parts draw their depth into a private texture (ActorFadeDepth; four faded characters at
-once, the others fade as before the lane) and its fade clones drop the fragments behind it. `--no-fade-depth` draws
-them as before the lane. `--no-far-fly-fade` draws a far field pyrefly as before the lane (its glow held at
-13 px with all its light).
+**Faded characters (lanes B249, B262).** A character the game fades (ActorFader) blends its front surface only: before
+the transparent pass its opaque parts draw their depth into a private full-resolution texture (ActorFadeDepth; four
+faded characters at once, matching the colour target 1:1 so silhouette edges do not double-blend; the others fade as
+before the lane) and its fade clones drop the fragments behind it. `--no-fade-depth` draws them as before the lane.
+`--no-far-fly-fade` draws a far field pyrefly as before B249 (its glow held at 13 px with all its light and its cool
+near-fly palette instead of warming toward the game's golden-green hue at distance).
 
 **PyreSmoke's build (lane B202).** Every PyreSmoke user (deaths, the opening, field pyreflies) builds its mesh with
 Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws with the managed reference build
