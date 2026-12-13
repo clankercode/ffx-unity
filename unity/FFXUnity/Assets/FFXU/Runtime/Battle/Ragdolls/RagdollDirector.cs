@@ -545,9 +545,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 Debug.Log($"ffx ragdolls: the party's models face {forward:F2} in their root's space");
             }
             // lane B278: the fighter's own pusher (kinematic capsules on the same bones) leaves the physics scene before
-            // the limp rig is made where it is: the two never share a step or a broad phase. Pushers() makes a new one
+            // the limp rig is made where it is: the two never share a step or a broad phase. Pushers() brings it back
             // once the fighter stands again.
-            if (_pushers.TryGetValue(a.Slot, out var own)) { own.Rig.Destroy(); _pushers.Remove(a.Slot); }
+            if (_pushers.TryGetValue(a.Slot, out var own)) own.Rig.Park();
             var rig = new RagdollRig(plan, body.Bones, _world!.transform, false, BodyMass, _material);
             if (rig.Broken != null) { Refuse(a.Slot, a.Id, a.Model, rig.Broken); rig.Destroy(); return false; }
             body.Rig = rig;
