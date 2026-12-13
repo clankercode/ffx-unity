@@ -27,6 +27,25 @@ float4 _FoliageLight;
 
 float FoliageHash(float n) { return frac(sin(n * 12.9898) * 43758.5453); }
 
+// Lane B295: generated flora never fills a camera's view (the game's cutscene cameras included). An item whose height
+// `size` (world units) would cover more than FLORA_VIEW_FULL of the view's height shrinks away, gone by
+// FLORA_VIEW_GONE. Scales with the drawing camera's field of view, so a narrow cutscene lens fades sooner.
+#define FLORA_VIEW_FULL .40
+#define FLORA_VIEW_GONE .70
+float FloraViewShare(float3 position, float size)
+{
+    float far = length(position - GetCameraPositionWS());
+    // view height at distance `far` is 2 * far * tan(fov / 2) and UNITY_MATRIX_P[1][1] = 1 / tan(fov / 2)
+    return size * abs(UNITY_MATRIX_P[1][1]) / max(2.0 * far, 1e-3);
+}
+// 1 turns the view fade off (dev --flora-legacy-b295, before/after checks)
+float _FloraViewFadeOff;
+float FloraViewFade(float3 position, float size)
+{
+    float fade = 1.0 - smoothstep(FLORA_VIEW_FULL, FLORA_VIEW_GONE, FloraViewShare(position, size));
+    return max(fade, saturate(_FloraViewFadeOff));
+}
+
 // Travelling gust wave (0 calm trough .. 1 gust crest) rolling visibly across a field along _FoliageWind.xy.
 float FoliageGustValue(float3 world)
 {
