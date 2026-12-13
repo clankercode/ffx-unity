@@ -524,7 +524,9 @@ namespace FFXU.Runtime.SelfTests
                 {
                     if (cur.Menus.MainCursor < helpIdx) { host.TapUpdates(DownScan, 2); nextTap = now + 0.2; }
                     else if (cur.Menus.MainCursor > helpIdx) { host.TapUpdates(UpScan, 2); nextTap = now + 0.2; }
-                    else { host.TapUpdates(ConfirmScan, 2); nextTap = now + 0.4; }
+                    // One Confirm, then a long wait: a repeat while Help is still opening lands on its
+                    // focused first row (Basic Terms, page 3, a two-column grid) instead of page 0.
+                    else { host.TapUpdates(ConfirmScan, 2); nextTap = now + 2.5; }
                 }
                 yield return null;
             }

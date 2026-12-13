@@ -109,7 +109,38 @@ namespace FFXU.Runtime.UI
             Instance = this;
         }
 
-        private static bool AutoSetting() => ForcedAuto ?? UserSettings.Effective().AutoSkipTutorials;
+        internal const double SphereMonitorGraceSeconds = 3.0;
+
+        /// <summary>
+        /// Lane B304: returns true when a tutorial was launched right out of a Sphere Monitor console, so
+        /// auto-skip lets the player watch the tutorial they explicitly picked (manual Skip still works).
+        /// </summary>
+        internal static bool SuppressAutoSkipAfterMonitor(double now, double lastMonitorAt) =>
+            now - lastMonitorAt < SphereMonitorGraceSeconds;
+
+        /// <summary>
+        /// The auto-skip decision for a tutorial that opens now: a forced value (tests, self-tests) wins; a tutorial
+        /// opened within <see cref="SphereMonitorGraceSeconds"/> of a Sphere Monitor frame plays (the player picked
+        /// it); otherwise the setting decides.
+        /// </summary>
+        internal static bool AutoSkipWanted(bool? forced, double now, double lastMonitorAt, bool setting)
+        {
+            if (forced.HasValue) return forced.Value;
+            if (SuppressAutoSkipAfterMonitor(now, lastMonitorAt)) return false;
+            return setting;
+        }
+
+        /// <summary>
+        /// Review of lane B304: the Sphere Monitor stamp does not outlive the room. A room change, map load, battle,
+        /// title screen or save load clears it, so a story tutorial that opens after one of those is skipped as the
+        /// setting says even within the grace window.
+        /// </summary>
+        internal static bool MonitorStampResets(Snapshot? s) =>
+            s == null || !s.Save.Valid || s.World.Battle || s.World.MapChange || s.World.MapLoading || s.World.SceneLoading;
+
+        private static bool AutoSetting() =>
+            AutoSkipWanted(ForcedAuto, Time.realtimeSinceStartupAsDouble, Arena.ArenaPage.LastSphereMonitorAt,
+                UserSettings.Effective().AutoSkipTutorials);
 
         private void LateUpdate()
         {
@@ -118,6 +149,7 @@ namespace FFXU.Runtime.UI
             var pause = Ui.Instance != null ? Ui.Instance.Pause : null;
             bool active = s != null && host!.Game != null && pause != null
                 && (CutsceneSkip.TutorialActive(s) || CutsceneSkip.TutorialGridOpen(s));
+            if (MonitorStampResets(s)) Arena.ArenaPage.LastSphereMonitorAt = Arena.ArenaPage.NoSphereMonitor;
             bool skipping = pause != null && pause.Skipping;
             bool blocked = active && UiBlocked();
             bool auto = _controller.Tick(active, skipping, blocked, AutoSettingGetter, Time.realtimeSinceStartupAsDouble);
