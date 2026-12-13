@@ -16,15 +16,20 @@ namespace FFXU.Runtime.DebugTools
     {
         internal readonly string Name;
         internal readonly ushort Room, DoneStory, SkipStory, ExitRoom;
+        /// <summary>The lowest story value at which the trial is really unsolved (native TRIALS unsolved_from).</summary>
+        internal readonly ushort UnsolvedFrom;
         internal readonly byte Bit;
         internal readonly int DevSave, DevSaveMap;
         internal readonly string Walk;
 
-        private CloisterSite(string name, ushort room, ushort doneStory, ushort skipStory, ushort exitRoom, byte bit, int devSave, int devSaveMap, string walk)
+        private CloisterSite(string name, ushort room, ushort doneStory, ushort skipStory, ushort exitRoom, byte bit, int devSave, int devSaveMap, string walk, ushort unsolvedFrom = 0)
         {
+            UnsolvedFrom = unsolvedFrom;
             Name = name; Room = room; DoneStory = doneStory; SkipStory = skipStory; ExitRoom = exitRoom; Bit = bit; DevSave = devSave; DevSaveMap = devSaveMap; Walk = walk;
         }
 
+        // Macalania (lane B268): the way in (story 1530, before Seymour) passes the room already solved; the trial is
+        // unsolved only from 1542 (mcyt0500 w35 e4's guard), and the way out leaves forward to the Great Hall (106).
         // SkipStory matches native TRIALS[].steps[].done_story: Kilika (w37 e4 -> room 45) and Bevelle (w56 e4 -> room 226)
         // jump straight to the next room (done_story: None) where the post-trial scene advances the story past DoneStory.
         internal static readonly CloisterSite[] All =
@@ -32,7 +37,7 @@ namespace FFXU.Runtime.DebugTools
             new CloisterSite("Besaid", 122, 164, 164, 103, 0x01, 0, 0, ""),
             new CloisterSite("Kilika", 108, 344, 0, 45, 0x02, 18, 96, "talk:5,pt:0;28;171,44,pt:-1;153;297,108"),
             new CloisterSite("Djose", 214, 998, 998, 90, 0x04, 46, 82, "81,214"),
-            new CloisterSite("Macalania", 239, 1550, 1550, 80, 0x08, 58, 80, "239"),
+            new CloisterSite("Macalania", 239, 1550, 1550, 106, 0x08, 58, 80, "239", unsolvedFrom: 1542),
             new CloisterSite("Bevelle", 306, 2145, 0, 226, 0x10, 71, 182, "306"),
             new CloisterSite("Zanarkand", 320, 2775, 2775, 318, 0x20, 98, 316, "320"),
         };
@@ -51,14 +56,16 @@ namespace FFXU.Runtime.DebugTools
             return null;
         }
 
-        /// <summary>The trial is done by the save's story value (the native skip's rule for "unfinished").</summary>
+        /// <summary>The trial is done by the save's story value.</summary>
         internal bool Finished(int story) => story >= DoneStory;
+        /// <summary>The trial is unsolved now (the native skip's one rule for "unfinished": UnsolvedFrom ≤ story &lt; DoneStory).</summary>
+        internal bool Unsolved(int story) => story >= UnsolvedFrom && story < DoneStory;
         /// <summary>The Destruction Sphere's Anima bit is set in the save.</summary>
         internal bool SphereTaken(byte chestBits) => (chestBits & Bit) != 0;
 
         /// <summary>The state column: the save's trial and sphere.</summary>
         internal string State(int story, byte chestBits) =>
-            (Finished(story) ? "done" : "not done") + " · " + (SphereTaken(chestBits) ? "sphere taken" : "sphere left");
+            (Finished(story) ? "done" : Unsolved(story) ? "not done" : "not yet open") + " · " + (SphereTaken(chestBits) ? "sphere taken" : "sphere left");
 
         /// <summary>Where a pack made in this cloister is kept (FFXU's data folder; made by the player's own game, never shipped).</summary>
         internal string KeptPack => Path.Combine(Paths.Data, "debug", "cloister-warps", Name.ToLowerInvariant() + ".pack");

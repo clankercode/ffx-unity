@@ -75,6 +75,32 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AChoiceOnTheWayInDoesNotHideTheOfferOnTheWayOut()
+        {
+            // B268, Macalania: the way in (1530) is solved, so native reports it not unfinished and nothing is offered;
+            // the way out (1545) is a later visit and offers again even after a choice on an earlier visit.
+            var offer = new CloisterOfferState();
+            var wayIn = TrialState(trialId: CloisterState.TrialMacalania, room: 239, story: 1530, unfinished: false, visit: 1);
+            Assert.That(offer.Update(wayIn, true, false, 1.0), Is.False);
+            Assert.That(offer.Update(wayIn, true, false, 2.0), Is.False, "no offer on the solved pass");
+            offer.Dismiss(1);
+            var wayOut = TrialState(trialId: CloisterState.TrialMacalania, room: 239, story: 1545, visit: 3);
+            Assert.That(offer.Update(wayOut, true, false, 10.0), Is.False);
+            Assert.That(offer.Update(wayOut, true, false, 10.5), Is.True, "offered on the way out");
+
+            // A game restart starts the native visit count again: a visit dismissed before must not stay hidden.
+            offer.Dismiss(3);
+            Assert.That(offer.Update(wayOut, true, false, 11.0), Is.False);
+            var lobby = TrialState(room: 80, story: 1545, unfinished: false, visit: 1);
+            Assert.That(offer.Update(lobby, true, false, 20.0), Is.False, "restarted, outside the trial");
+            var lobby2 = TrialState(room: 80, story: 1545, unfinished: false, visit: 2);
+            Assert.That(offer.Update(lobby2, true, false, 21.0), Is.False);
+            var again = TrialState(trialId: CloisterState.TrialMacalania, room: 239, story: 1545, visit: 3);
+            Assert.That(offer.Update(again, true, false, 30.0), Is.False);
+            Assert.That(offer.Update(again, true, false, 30.5), Is.True, "visit 3 of the new count is a new visit");
+        }
+
+        [Test]
         public void PanelNeverShowsWhenOffFinishedOutsideTrialOrWithoutControl()
         {
             var offer = new CloisterOfferState();
