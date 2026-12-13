@@ -63,6 +63,7 @@ Shader "Hidden/FFXU/Look/FoliageGrass"
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.25 * _MaxDistance));
         fade *= fade * (3 - 2 * fade);
+        fade *= FloraViewFade(b.position, 6.0); // lane B295: never fills the camera's view (clumps <= 7.3 tall)
 
         // the blade: 1.5-4.5 units tall (15-45 cm), taller along path edges and rocks (edge boost), 3-6 cm wide
         float edgeScale = 1 + saturate(b.edge) * .62;

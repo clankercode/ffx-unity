@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.UI.Arena;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
 using FFXU.Runtime.UI.PartyPicker;
@@ -32,6 +33,7 @@ namespace FFXU.Runtime.UI
         private readonly EquipmentPage _equipment;
         private readonly AeonsPage _aeons;
         private readonly CustomizePage _customize;
+        private readonly ArenaPage _arena;
         private readonly PartyPickerView _picker;
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
@@ -48,6 +50,8 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B211: the styled Aeons and Customize pages.</summary>
         internal AeonsPage Aeons => _aeons;
         internal CustomizePage Customize => _customize;
+        /// <summary>Lane B289: the Monster Arena &amp; sa_menu page (MainMask bit 11, slot 0xb).</summary>
+        internal ArenaPage Arena => _arena;
         /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
         internal PartyPickerView Picker => _picker;
         internal bool PickerOpen => _picker.CardsOpen;
@@ -64,11 +68,22 @@ namespace FFXU.Runtime.UI
                 || s.World.MapChange || s.World.SceneLoading || SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 || s.Menus.EscMenu || _formation.Open)
             {
+                _picker.ResetGridNav();
+                OverdrivePage.ResetLayoutNav();
                 GameInput.HorizontalListNav = false;
+                GameInput.SuppressDirectionalInput = false;
                 GameInput.SuppressGameMouse = false;
                 return;
             }
-            GameInput.HorizontalListNav = _picker.IsHorizontalNavActive(s, game);
+            double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
+            _picker.SyncNav(s, game, blocked, now, out bool pickerHorizontal, out bool pickerSuppress);
+            bool overdriveSuppress = false;
+            if (!pickerSuppress && !pickerHorizontal)
+                overdriveSuppress = OverdrivePage.SyncLayoutNav(s, game, blocked, now);
+            else
+                OverdrivePage.ResetLayoutNav();
+            GameInput.HorizontalListNav = pickerHorizontal;
+            GameInput.SuppressDirectionalInput = pickerSuppress || overdriveSuppress;
             GameInput.SuppressGameMouse = s.SphereGrid.Open && (s.Menus.MainMask & (1u << SphereGridBit)) != 0;
             _grid.ReadPrePollShortcuts(s, blocked);
         }
@@ -82,6 +97,7 @@ namespace FFXU.Runtime.UI
         }
         internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
         internal StatusPage StatusPage => (StatusPage)_pages[3];
+        internal OverdrivePage OverdrivePage => (OverdrivePage)_pages[6];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         /// <summary>Lane B211: the native extra-menus record (Aeons, Customize, the story tutorial) as the open page read
@@ -114,10 +130,11 @@ namespace FFXU.Runtime.UI
             _equipment = new EquipmentPage(safe, ui);
             _aeons = new AeonsPage(safe, ui);
             _customize = new CustomizePage(safe, ui);
+            _arena = new ArenaPage(safe, ui);
             _pages = new IFieldMenuPage[]
             {
                 new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
-                new ConfigPage(safe, ui), new HelpPage(safe, ui), new OverdrivePage(safe, ui),
+                new ConfigPage(safe, ui), _arena, new OverdrivePage(safe, ui),
                 // lane B196: the Aeons and Customize sections (styled by lane B211) and the story tutorial's own frame
                 // (slot 0x16, under them)
                 _aeons, _customize, new TutorialPage(safe, ui),

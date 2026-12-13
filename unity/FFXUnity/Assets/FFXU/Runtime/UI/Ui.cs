@@ -182,6 +182,7 @@ namespace FFXU.Runtime.UI
         internal PickupFeed Pickups => _pickups;
         private bool? _pickupToasts;
         private bool? _messageSkipFast;
+        private bool? _cutsceneSkipActive;
         private bool? _apShare;
         private bool? _alwaysSensor;
         private bool? _autoTechCopy;
@@ -548,6 +549,9 @@ namespace FFXU.Runtime.UI
             // lane B98 (msg-skip): push the Fast/Classic setting into the native core on startup and live changes.
             bool msgSkipFast = MessageSkip.Active;
             if (_messageSkipFast != msgSkipFast) { _messageSkipFast = msgSkipFast; game.SetMessageSkip(msgSkipFast); }
+            // Review B294: no voice hold while the cutscene skip runs (native msg_skip::voice_hold_allowed).
+            bool cutsceneSkip = Pause != null && Pause.Skipping;
+            if (_cutsceneSkipActive != cutsceneSkip) { _cutsceneSkipActive = cutsceneSkip; game.SetCutsceneSkipActive(cutsceneSkip); }
             // Optional full-party AP share: push Off/On into the native core on startup and live changes.
             bool apShare = ApShare.Active;
             if (_apShare != apShare) { _apShare = apShare; game.SetApShare(apShare); }

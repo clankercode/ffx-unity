@@ -256,7 +256,10 @@ ffxu.store.battles = (ffxu.store.battles or 0) + 1   -- counts on across every r
 
 Every mod (API 1 and 2) has it. In a battle, each battler taking part: the active party (an aeon during a summon, the
 swapped-in member after a swap) and every enemy, minions that the game keeps out of its own "exists" flag (Sinscales)
-included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
+included. Never an actor the game won't let anyone aim at (its cursor flag is 0: props and parts such as the
+airship's Cid and Magic Urn, Fire Rifles that die with their holder) or a monster slot left from an earlier battle;
+the game's own target rule, so a label drawn from this list only ever sits over a real target. Out of battle the list
+is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 
 | Field | What |
 | --- | --- |
@@ -272,6 +275,7 @@ included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists th
 | `statuses` | (API 11) read-only array of active lasting status IDs read from the game's battle actor status fields (e.g. `{"protect", "shell", "haste", "nul_blaze"}`), empty when none |
 | `limit_bar` | (API 11) true when the game's enemy Overdrive gauge flag is active for this foe (boss aeons and rival aeons, for instance); false for ordinary enemies and party members |
 | `limit`, `limit_max` | (API 11) Overdrive gauge value and maximum; always present for party members, present for an enemy only while `limit_bar` is true (else nil) |
+| `arena_id`, `captures` | (API 13) an enemy's monster arena list row (0-based) and that fiend's capture count (0..10); nil for enemies the arena doesn't list and for party members |
 
 ### Events (API 2)
 
@@ -618,6 +622,50 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 13
+
+`api = 13` in `mod.toml` (lane B291, capture-helper). Everything in API 1 to 11 stays; API 12 is lane B290's. API 1 to
+12 mods see none of this. Lane B289 (the arena's own screens) reads the same state.
+
+- `ffxu.state.arena`: the monster arena as the game counts it, read-only.
+  - `known`: `true` once the game's arena list was read (the arrays are empty before).
+  - `captures[1..139]`: how many of each arena fiend the arena holds (0 to 10), by the arena list's row (`row + 1`).
+  - `areas[1..139]`: the row's Area Conquest area (2 to 14 for the 104 fiends caught in the world; 100 to 102 for the
+    arena's own creations).
+  - `species[1..139]`: the row's Species Conquest group (1001 and up; 1000 for none).
+  - `max`: 10, the most captures the arena keeps of one fiend.
+- `ffxu.state.capture`: the first three party members (the battle party in battle, the front line outside it).
+  - `ready`: `true` while one of them has a weapon with Capture equipped.
+  - `members[1..3]`: each one's character index, or `false` for an empty slot.
+  - `weapons[1..3]`: whether that member's weapon has Capture.
+- `done, total = ffxu.area_progress(area)`: the game's Area Conquest count for one area: the area's fiends captured
+  at least once, and how many the area has. This is the arena keeper's own test (one capture of each).
+- On each enemy in `ffxu.state.battlers` and `ffxu.state.enemies`: `arena_id`, the enemy's arena list row (0-based),
+  and `captures`, that fiend's count; both `nil` for enemies the arena doesn't list and for party members.
+- Event `captures_changed()`: a capture count, the first three or their Capture weapons changed. `enemies_changed`
+  (API 10) also fires when an enemy's `captures` changes in battle.
+
+The reads cost nothing while no running mod asks for API 13.
+
+```lua
+-- count the areas whose fiends are all in the arena
+ffxu.on("captures_changed", function()
+  local full = 0
+  for area = 2, 14 do
+    local done, total = ffxu.area_progress(area)
+    if total > 0 and done == total then full = full + 1 end
+  end
+  ffxu.ui.toast(full .. " of 13 areas conquered")
+end)
+```
+
+### The bundled mod: Capture helper
+
+`StreamingAssets/mods/capture-helper` floats "Captured x/10" (`follow = enemy.index`, `area = "full"`) over each
+living enemy in battle that the arena lists with fewer than 10 captures, while one of the first three party members
+has a Capture weapon. Fiends at 10 and enemies the arena doesn't list show nothing. It redraws on `battle_start`,
+`enemies_changed` and `captures_changed` and does no per-update work. It is off by default; Settings › Mods turns it on.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -661,7 +709,11 @@ end)
 - EditMode `BattleInfoTests`: API 11's `statuses`, `limit_bar`, `limit` and `limit_max` (read-only, absent from API 10
   mods, no more allocations a frame than an API 10 mod while the heads move), the encounters mod's Overdrive-only
   window and its HP bars hidden off screen.
-- EditMode `ModdingTests`: API 10's `ffxu.state.kimahri` (`joined`, `in_battle`, `rages`, read-only), `ronso_rage` on
+- EditMode `ModdingTests`: API 13's `ffxu.state.arena` and `ffxu.state.capture` (read-only, absent from API 12
+  mods), `ffxu.area_progress` (the at-least-once rule), `arena_id`/`captures` on enemies, `captures_changed`,
+  `CaptureTracker`, and the bundled `capture-helper` mod's rules (off by default, no label without a Capture weapon,
+  none at 10 or on non-arena enemies); native `capture` tests read the arena list, captures, the battle/field party's
+  weapons and each enemy's arena fiend from a fake memory. API 10's `ffxu.state.kimahri` (`joined`, `in_battle`, `rages`, read-only), `ronso_rage` on
   `battlers`/`enemies` (nil on non-teachers, party and API 9 mods), `rage_learnt` and `enemies_changed` events, `bare`
   windows, `RonsoTracker`, and the bundled `ronso-hint` mod's rules; API 9's `ffxu.state.lightning`, `lightning` event,
   `under_minimap` anchor and `lightning-dodges`; API 8's `ffxu.menus.extra()` (the Aeons and Customize fields, read-only, nil while
@@ -681,3 +733,6 @@ end)
 - `--selftest-ronso-hint=teach|no-teach|unjoined|cost` (docs/dev-tools.md): the bundled Ronso Rage hint mod on live
   developer-save battles (icon over teaching enemy, Lancet learning removes it, non-teaching enemy and pre-Kimahri
   save show no icon, and battle A/B/A/B cost).
+- `--selftest-capture-helper=capture|no-capture` (docs/dev-tools.md): the bundled capture helper on live developer-save
+  battles (labels exactly over the arena fiends under 10 with a Capture weapon given for the check, none without one,
+  and battle A/B/A/B cost).

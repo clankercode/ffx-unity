@@ -23,6 +23,7 @@
 /* ---- header ---- */
 .abilities-header {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     flex-shrink: 0;
     padding-bottom: 8px;
@@ -149,13 +150,14 @@ Button.abilities-member-step:hover {
 /* ---- tabs ---- */
 .abilities-tabs {
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow: hidden;
     flex-shrink: 0;
     margin-bottom: 6px;
 }
 
 Button.abilities-tab {
-    margin: 0 6px 4px 0;
+    margin: 0 6px 0 0;
     padding: 4px 14px;
     font-size: 14px;
     color: #b1dccc;
@@ -164,6 +166,10 @@ Button.abilities-tab {
     border-color: #345960;
     border-radius: 3px;
     white-space: nowrap;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 Button.abilities-tab:hover {

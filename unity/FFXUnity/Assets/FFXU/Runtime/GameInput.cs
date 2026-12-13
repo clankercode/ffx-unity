@@ -21,6 +21,7 @@ namespace FFXU.Runtime
         private bool _syntheticPadActive;
         private PadState _syntheticPadSent;
         private bool _lastHorizontalListNav;
+        private bool _lastSuppressDirectionalInput;
         private bool _lastSuppressGameMouse;
         private bool _mouseInside;
         private Vector2Int _mousePosition;
@@ -77,6 +78,14 @@ namespace FFXU.Runtime
         /// </summary>
         internal static bool HorizontalListNav;
         /// <summary>
+        /// Lane B293: while a page redraws a game grid in another shape (Overdrive Set Mode's 17-mode grid, or a
+        /// multi-row PartyPicker card grid), withholds raw directional controls (arrow keys, rebound directions, WASD
+        /// in own-mode, D-pad, and left stick) from reaching the game directly while still allowing the page's driver
+        /// to send synthetic taps (<see cref="TapUpdates"/>) and still forwarding Confirm/Cancel/L1/R1. Turning this
+        /// off installs a directional release barrier so a held arrow cannot leak into the next menu.
+        /// </summary>
+        internal static bool SuppressDirectionalInput;
+        /// <summary>
         /// While an interactive FFXU canvas owns mouse drag/scroll/click (e.g. Sphere Grid), suppresses raw mouse
         /// forwarding to FFX.exe so dragging/zooming/clicking UI never leaks native mouse events into the game.
         /// </summary>
@@ -85,7 +94,138 @@ namespace FFXU.Runtime
         private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
         private const int StickNavDeadzone = 6000;
 
-        /// <summary>Projects horizontal list navigation (Left -> Up, Right -> Down) while preserving Up/Down.</summary>
+        /// <summary>The pad action the game takes as Confirm (the South button's bit).</summary>
+        internal const int PadConfirmAction = 0x1000;
+
+        /// <summary>Whether a keyboard action is one the game's menus take as Confirm (its Confirm key, C, or Enter, the
+        /// scan the menu drivers tap).</summary>
+        internal static bool IsConfirmKeyAction(int action) => action is ConfirmAction or 0x1c;
+
+        /// <summary>
+        /// Lane B293 review: whether the player pressed, this frame, a key or pad button the game would take as
+        /// Confirm (after the player's bindings and own-mode keys). Zero allocation.
+        /// </summary>
+        internal static bool ConfirmPressedThisFrame() => ScanConfirm(withhold: false);
+
+        /// <summary>
+        /// Keeps every Confirm control pressed this frame from the game until it is let go (a page that answers the
+        /// press itself, e.g. by walking the game's cursor to the drawn highlight first). Call before <see cref="Poll"/>.
+        /// </summary>
+        internal static void WithholdConfirmPress() => ScanConfirm(withhold: true);
+
+        private static bool ScanConfirm(bool withhold)
+        {
+            bool any = false;
+            var prefs = UserSettings.Current;
+            var kb = Keyboard.current;
+            if (kb != null && !SpeedChord(kb))
+            {
+                foreach (var key in kb.allKeys)
+                {
+                    if (!key.wasPressedThisFrame || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                    int action = own >= 0 ? own : ActionOf(prefs, source, false);
+                    if (!IsConfirmKeyAction(action)) continue;
+                    any = true;
+                    if (withhold) WithholdUntilReleased(source);
+                }
+            }
+            var pad = Gamepad.current;
+            if (pad != null)
+            {
+                for (int bit = 0; bit < PadCount; bit++)
+                {
+                    int source = 1 << bit;
+                    if (ActionOf(prefs, source, true) != PadConfirmAction) continue;
+                    if (PadButton(pad, source) is not { wasPressedThisFrame: true }) continue;
+                    any = true;
+                    if (withhold) WithholdPadButtonUntilReleased((ushort)source);
+                }
+            }
+            return any;
+        }
+
+        /// <summary>The pad control behind a raw pad bit (the mapping <see cref="ReadPad"/> uses), or null.</summary>
+        private static ButtonControl? PadButton(Gamepad p, int bit) => bit switch
+        {
+            0x1 => p.dpad.up, 0x2 => p.dpad.down, 0x4 => p.dpad.left, 0x8 => p.dpad.right,
+            0x10 => p.startButton, 0x20 => p.selectButton, 0x40 => p.leftStickButton, 0x80 => p.rightStickButton,
+            0x100 => p.leftShoulder, 0x200 => p.rightShoulder,
+            0x1000 => p.buttonSouth, 0x2000 => p.buttonEast, 0x4000 => p.buttonWest, 0x8000 => p.buttonNorth,
+            _ => null,
+        };
+
+        /// <summary>Clears directional bits (D-pad 0..3) and left stick from a pad packet (lane B293).</summary>
+        internal static void SuppressPadDirections(ref PadState state)
+        {
+            state.Buttons &= unchecked((ushort)~0x0f);
+            state.ThumbLX = 0;
+            state.ThumbLY = 0;
+        }
+
+        /// <summary>
+        /// Reads the player's currently-held cardinal direction from keyboard (arrow actions, rebound arrow controls,
+        /// WASD in own-mode, ignoring Ctrl+Shift speed chords) and gamepad (D-pad and left stick), zero allocation.
+        /// </summary>
+        internal static UI.FieldMenu.MenuNavDirection ReadHeldDirection()
+        {
+            bool up = false, dn = false, lt = false, rt = false;
+            var kb = Keyboard.current;
+            var prefs = UserSettings.Current;
+            if (kb != null && !SpeedChord(kb))
+            {
+                foreach (var key in kb.allKeys)
+                {
+                    if (!key.isPressed || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                    int scan = own >= 0 ? own : ActionOf(prefs, source, false);
+                    if (scan == ArrowUp) up = true;
+                    else if (scan == ArrowDown) dn = true;
+                    else if (scan == ArrowLeft) lt = true;
+                    else if (scan == ArrowRight) rt = true;
+                }
+                if (OwnModeDrawn)
+                {
+                    if (FfxuKeys.Held(kb, FfxuAction.MoveForward)) up = true;
+                    if (FfxuKeys.Held(kb, FfxuAction.MoveBack)) dn = true;
+                    if (FfxuKeys.Held(kb, FfxuAction.MoveLeft)) lt = true;
+                    if (FfxuKeys.Held(kb, FfxuAction.MoveRight)) rt = true;
+                }
+            }
+            var pad = Gamepad.current;
+            if (pad != null)
+            {
+                var raw = ReadPad(pad);
+                for (int bit = 0; bit < PadCount; bit++)
+                {
+                    int source = 1 << bit;
+                    if ((raw.Buttons & source) == 0) continue;
+                    int target = ActionOf(prefs, source, true);
+                    if (target == 1) up = true;
+                    else if (target == 2) dn = true;
+                    else if (target == 4) lt = true;
+                    else if (target == 8) rt = true;
+                }
+                int ax = Math.Abs((int)raw.ThumbLX);
+                int ay = Math.Abs((int)raw.ThumbLY);
+                if (ax > StickNavDeadzone || ay > StickNavDeadzone)
+                {
+                    if (ay >= ax)
+                    {
+                        if (raw.ThumbLY > 0) up = true; else dn = true;
+                    }
+                    else
+                    {
+                        if (raw.ThumbLX < 0) lt = true; else rt = true;
+                    }
+                }
+            }
+            if (up && !dn) return UI.FieldMenu.MenuNavDirection.Up;
+            if (dn && !up) return UI.FieldMenu.MenuNavDirection.Down;
+            if (lt && !rt) return UI.FieldMenu.MenuNavDirection.Left;
+            if (rt && !lt) return UI.FieldMenu.MenuNavDirection.Right;
+            return UI.FieldMenu.MenuNavDirection.None;
+        }
         internal static void ProjectHorizontalDirections(ref bool up, ref bool down, ref bool left, ref bool right)
         {
             if (left) up = true;
@@ -417,6 +557,13 @@ namespace FFXU.Runtime
                 _lastHorizontalListNav = horizontalNav;
                 if (exiting) BlockDirectionalHeld();
             }
+            bool suppressDir = SuppressDirectionalInput;
+            if (suppressDir != _lastSuppressDirectionalInput)
+            {
+                bool exiting = _lastSuppressDirectionalInput && !suppressDir;
+                _lastSuppressDirectionalInput = suppressDir;
+                if (exiting) BlockDirectionalHeld();
+            }
             bool canSend = focused && !captured && !_pcCaptured && !HoldAll;
             double now = Time.realtimeSinceStartupAsDouble;
             // Track the union of real and synthetic downs, and release on device removal.
@@ -466,7 +613,11 @@ namespace FFXU.Runtime
                     down[ArrowLeft] = (bits & 4) != 0; down[ArrowRight] = (bits & 8) != 0;
                 }
             }
-            if (horizontalNav && canSend)
+            if (suppressDir && canSend)
+            {
+                down[ArrowUp] = down[ArrowDown] = down[ArrowLeft] = down[ArrowRight] = false;
+            }
+            else if (horizontalNav && canSend)
             {
                 bool up = down[ArrowUp], dn = down[ArrowDown], lt = down[ArrowLeft], rt = down[ArrowRight];
                 ProjectHorizontalDirections(ref up, ref dn, ref lt, ref rt);
@@ -556,6 +707,8 @@ namespace FFXU.Runtime
             _withholdLeftMousePending = false;
             _withholdPadButtonsPending = 0;
             _lastHorizontalListNav = false;
+            SuppressDirectionalInput = false;
+            _lastSuppressDirectionalInput = false;
             SuppressGameMouse = false;
             _lastSuppressGameMouse = false;
             Array.Clear(_taps, 0, _taps.Length);
@@ -735,7 +888,11 @@ namespace FFXU.Runtime
                     if (dpad != 0) next.Buttons = (ushort)(next.Buttons & ~0xf | Cameras.CameraMath.TurnDirections(dpad, Turn));
                     Cameras.CameraMath.TurnStick(ref next.ThumbLX, ref next.ThumbLY, Turn);
                 }
-                if (active && HorizontalListNav)
+                if (active && SuppressDirectionalInput)
+                {
+                    SuppressPadDirections(ref next);
+                }
+                else if (active && HorizontalListNav)
                 {
                     next.Buttons = ProjectHorizontalDpad(next.Buttons);
                     ProjectHorizontalStick(ref next.ThumbLX, ref next.ThumbLY);

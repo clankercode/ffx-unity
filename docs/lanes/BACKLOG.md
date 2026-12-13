@@ -2320,15 +2320,27 @@ and room). Grouped by cause; started lanes first.
 
 ## Owner requests 2026-12-14
 
-- **Monster Arena screens work and are visible:** lane B289 `arena-ui` (Opus, `docs/lanes/briefs/B289-arena-ui.md`).
-- **Capture helper mod** (x/10 per fiend in battle with a capture weapon on the first three; species x/y beside the
-  airship's destinations): lane B291 `capture-helper` (Opus, Mod API 13).
+- **Monster Arena screens:** B289 `arena-ui` landed ca13c078a (agy Neon review: land with follow-ups, fix 0fd6b8d75:
+  self-check seeder dev-build only, pager shown on non-arena `sa_menu` screens (Help, Sphere Monitor), driver blocked
+  on focus loss and all owned taps cleared on player input, capture counts capped at 10). Owner check 268.
+  Follow-ups: (a) switch B291's `capture.rs` onto `arena_captures::read_table_and_captures` and gate
+  `ffxu_capture_record` on a valid save (it can report valid on the title screen); (b) live-check the Sphere Monitor
+  (`sa_menu` 11) on a Luca save with bought spheres.
+- **Capture helper mod:** B291 `capture-helper` landed e0fe98e15 (Opus-high review: land with follow-ups, fix
+  d2ab9310c: 12 px gap before bar numbers in every padded mod window, NativeExportsTests checks every DllImport is
+  exported). Owner check 267. Follow-ups: (a) merge B290 (API 12) with B291 (API 13) keeping CurrentApi, both doc
+  sections and both FirstApi gates; (b) one arena reader: B289's, B291 switches to it; (c) damage numbers overlap
+  the "Captured n/10" labels; (d) no airship species counter (that screen is the game's Flash); (e) self-check
+  grants are gated by their command-line flag, not the build type (all of them: one change for all).
+- **Mod-loader garbage:** total frame GC rises ~0.9 -> 2.0 KB/frame whenever any extra Lua mod runs, even when the
+  mod itself allocates 0 B (B291 and B270 cost runs). Find and remove the per-mod per-frame allocation.
 - **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
   Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
 - **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
   lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
-- **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): not started. First a
-  survey of which screens they open and which FFXU doesn't draw yet; queued after B289, which surveys Flash screens.
+- **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): lane B304
+  `tutorial-machines` (agy Neon, started 2026-12-14 after B289 landed): survey first, then build the screens FFXU
+  doesn't draw, the B289 way.
 - **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
   7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
   drop the unused `RagdollGuard.Append`. Owner check 261.
@@ -2338,7 +2350,27 @@ and room). Grouped by cause; started lanes first.
   runs every frame (0.033 ms); up to 24 unused models kept hidden per battle.
 - **B287 load-followups:** landed a065dc3c8 (agy Neon lane, self-checked, no independent review): LoadingScreen
   clears on GameStopped (fde2dea29); ResultsLoadFlashTest waits for the foliage reveal's done signal, capped at
-  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Follow-up: an independent review when a slot is free.
+  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Independent review (Opus medium, after the fact): land,
+  1 fix 11fb2ddc6 (a reveal wait that hits its 6 s cap now fails the self-test instead of passing); GameStopped clear
+  confirmed correct; 114/114, x-boss PASS. Landed 3f0aac1f8.
+
+## Build tooling
+
+- **B303 build-waits:** landed 0187eff68 (Kiro lane, agy Neon review: land, 8 fixes 506cbea5d/f6dc71beb/30151b11e/
+  88fffb600). `tools/native.sh test` compiles with `--no-run` under the shared target lock, copies the test binaries
+  to a private folder, releases the lock, then runs the copies (`native/test_runner.py`): another checkout's clippy
+  or build no longer waits for a 5-6 min test run. Same 679 tests in the same order, same output lines and exit codes.
+  Follow-ups: one combined failure summary when unit and doc tests both fail under `--no-fail-fast`; a future
+  `CARGO_BIN_EXE_*` or dylib test dependency would need copying too (none today).
+
+## Multiplayer rules to copy (from ffx-multiplayer)
+
+- Batch 35 (mod main d466ceb, 2026-12-14): an unexpected exception on a network thread becomes a logged link
+  failure and a normal redial, never a process exit. Copy when FFXU's battle-sync lane starts. No wire change.
+- Batch 36 (mod main 2714c5a, 2026-12-14; no wire change; adopt only when FFXU runs Rally or the fiend host):
+  (1) in a fiend-touch battle the touched player counts as near for Rally (arrival 0), the host decides, the plan
+  rides in the Start; (2) a fiend host losing host on a legacy (non-handover) HostChanged sends one empty sticky
+  FiendSet; (3) a network write-thread exception becomes a plain-text link fault, not a crash.
 
 ## Owner bug reports 2026-12-13 17:28 - 2026-12-14 00:45 (30, builds 151-159)
 
@@ -2346,17 +2378,31 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
 
 - **HP labels over non-targets** (bika00_a 1739 "??? 1/1", hiku15 1952 Magic Urn and Cid, stbv00 2100 Magic Urn,
   bvyt00_a 1958 Fire Rifles) → **lane B292 `battle-bars`** (Opus high).
+  Reviewed (Opus high): land with follow-ups at 16bd2c343; landed 1c0d4ee28. Follow-ups: (a) make the `ModRuntime.Battlers`
+  filter an internal static so a test covers the call site; (b) modding docs: a party member a script takes out of
+  the fight also leaves `ffxu.state.battlers`. Owner check 270.
 - **Triangle menu headers wrap on wide windows** (bika01 1750/1751, stbv01 2124) **and Overdrive page arrow keys**
   (bika01 1745) → **lane B293 `menu-lines`** (agy Neon).
+  Reviewed (Opus high): land with follow-ups at d824631ee; landed 1f688ccca. Follow-ups: (a) the Overdrive cost sample's `gc_bytes`
+  counts the whole frame (upper bound); (b) the header census covers 30-200%, only one test goes to 27%;
+  (c) held-arrow repeat on the Overdrive grid not tried on a physical pad. Owner check 271.
 - **Second message page closes after ~200 ms** (nagi00 2214, at 2×) → **lane B294 `dialogue-pages`** (Opus high).
+  Landed 15bab781f. Reviewed (Opus high): land with follow-ups, 1 fix 39a95668a (the voice hold no longer slows the
+  cutscene skip); per-page lock 9/9 pages at ×1/×2; native 696/0, EditMode 145/145, sweep 3/3. Follow-ups: (a) the
+  voice hold isn't limited to eligible dialogue (menus/tutorials too, bounded); (b) MsgPagesTest flags the game's own
+  short voiced lines as FAST; (c) ×2 voiced scenes run ~2 s longer (by design; owner call). Owner check 273.
 - Queued (briefs to write when a slot frees, in this order):
   - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
     Two Fates view (bvyt10 2017/2018); Remastered only. Fix the class (natural-room/sand/stone rules, census).
+    Landed 4a9323e6d (Opus lane; Opus-high review: land with follow-ups, README fix 275050a00; 22 census rooms
+    change, all right; 228/228, sweep 3/3, bika00 GPU −0.22/−0.49 ms). Follow-ups: (a) census sea column uses
+    offline indoor factors; (b) R12 indoor factor wobbles on mcyt02; (c) sand test also passes pale planks/paving;
+    (d) no shader-math test for the near-camera fade's .40/.70. Owner check 272.
   - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
     waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
     small primer room (azit03 1915).
-  - **B298 `model-looks`**: Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
+  - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
     pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
@@ -2364,7 +2410,11 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
   - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
     fire too big and off the hand in Remastered (mtgz01_a 2358; B276 did Auron's).
   - **B301 `cloister-shiva`**: Macalania cloister skip not offered after the Seymour fight from a save before it
-    (mcyt05 0045; B268 landed in 159, so this is on the fixed code).
+    (mcyt05 0045; B268 landed in 159, so this is on the fixed code). Landed 1a4a3cd98 (agy, review agy: land with
+    follow-ups). Follow-ups: (a) quick win: `FfxuKeys.DisableFocusRecursive(colRightScroll)` at
+    `UI/FieldMenu/StatusPage.cs:170` (focus leak from 64f83d56c, breaks `--selftest-cloister-manual --devsave=7`);
+    (b) gate `CloisterSelfTest.Install()` and `CloisterManualSelfTest.Install()` on `BuildFlavor.IsDev`;
+    (c) harden the self-test settle loop (`CloisterSelfTest.cs:807-813`).
   - **Rin's shop blank** (hiku05 1934): worked after a restart on build 155 (hiku05 1939). Not reproduced; recheck.
 
 ## Waiting for the owner to recheck
