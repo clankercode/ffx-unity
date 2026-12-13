@@ -149,7 +149,8 @@ namespace FFXU.Runtime.RoomMap
         private RenderTexture? _icons;
         private Rect _pictureRect, _chromeRect, _captionRect;
         private float _compassShown = -1, _dimShown = -1, _chromeShown = -1, _pinsShown = -1, _captionShown = -1, _pictureShown = -1, _cornerSize = -1;
-        private readonly int[] _counts = new int[(int)MarkerKind.Primer + 1];
+        private readonly int[] _counts = new int[MarkerKinds];
+        private static readonly int MarkerKinds = Enum.GetValues(typeof(MarkerKind)).Length;
         internal int DestinationCount => _counts[(int)MarkerKind.Destination];
 
         internal MapOpenState State => _state;

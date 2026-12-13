@@ -193,7 +193,22 @@ namespace FFXU.Runtime.RoomMap
             Steer(host, Vector3.zero, side);
             host.Capture(this, false);
             if (_walkError != null) yield break;
-            while (!late() && (host.View.Current is not { } s || s.World.Level == from || !s.World.PlayerControl || s.World.MapChange)) yield return null;
+            // the room may start a battle on the way in (Home's rooms do while it is attacked): supercharge (F2) and
+            // auto-battle (F4) win it, then confirm through its end until the field is back with the player's control
+            double nudged = 0;
+            while (!late() && (host.View.Current is not { } s || s.World.Level == from || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
+                || !s.World.PlayerControl || s.World.MapChange))
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (host.View.Current is { } b && now - nudged > .6 && (b.World.Battle || !b.World.PlayerControl))
+                {
+                    nudged = now;
+                    if (b.World.Battle && !b.Boosters.Powerup) host.TapUpdates(0x3c, 3);
+                    else if (b.World.Battle && !b.Boosters.AutoBattle) host.TapUpdates(0x3e, 3);
+                    else host.TapUpdates(0x1c, 2);
+                }
+                yield return null;
+            }
             if (late()) _walkError = $"the walk from {from} to map {target} did not arrive (level {host.View.Current?.World.Level}, control {host.View.Current?.World.PlayerControl})";
             else Debug.Log($"ffx map: walked from {from} to {host.View.Current!.World.Level} (map 0x{host.View.Current.World.Map:x})");
         }

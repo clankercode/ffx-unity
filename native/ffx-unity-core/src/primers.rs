@@ -7,9 +7,12 @@
 //! the primer was taken: the same `e0` hides the model (`Native_ChrHide 1`, the event hide bit) and
 //! switches its trigger off; its talk entry hides it again as it is picked up. So the map needs
 //! nothing beyond the actor itself: a present `f011` in the stand motion is an untaken primer, a
-//! taken one is hidden by the game. Two `f011` in Mi'ihen's agency (`kami0100`) are props with a
-//! message and no flag; they never get the stand motion, which is why the map asks for it. The
-//! census holds both halves of the rule over every event script of the game.
+//! taken one is hidden by the game. Two `f011` in the Thunder Plains agency (`kami0100`) are props with
+//! a message and no flag; they never get the stand motion, which is why the map asks for it. The game
+//! has 26 primers (bits 0..=25); 25 are placed in rooms. Primer VIII (bit 7) is never placed: Rin
+//! hands it over in Mi'ihen's agency (`mihn0300`, a worker with no model that reads the bit and gives
+//! primer 7 with `0x010d`), so there is nothing to mark. The census holds both halves of the rule over
+//! every event script of the game and pins the placed set to exactly those 25 bits.
 
 #[cfg(test)]
 mod tests {
@@ -140,6 +143,9 @@ mod tests {
         bits.sort_unstable();
         bits.dedup();
         assert!(bits.iter().all(|b| b.count_ones() == 1), "one bit each: {bits:x?}");
+        // every primer bit 0..=25 but Primer VIII (bit 7), which Rin gives in dialogue
+        let placed: Vec<i32> = (0..26).filter(|&n| n != 7).map(|n| 1 << n).collect();
+        assert_eq!(bits, placed, "placed primer bits");
         eprintln!(
             "primers: {} worker(s), {} other f011 worker(s) in {events} event script(s), {} distinct bit(s)",
             primers.len(),

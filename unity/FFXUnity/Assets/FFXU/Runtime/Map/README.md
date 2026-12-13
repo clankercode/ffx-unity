@@ -188,7 +188,8 @@ Markers come only from the game's live state and the room's own script. Nothing 
   model with the event hide bit (`Native_ChrHide 1`) once it was taken, and again as it is picked up; so a present
   primer is an untaken one and a taken one is left out like any actor hidden by an event. The census
   (`native/ffx-unity-core/src/primers.rs`, run with the game) holds the rule over every event script: 30 primer workers
-  in 27 rooms on 25 flag bits; the only other `f011` actors, two props in Mi'ihen's agency (`kami0100`), never get the
+  in 27 rooms on 25 flag bits, exactly bits 0-25 but 7; Primer VIII (bit 7) is never placed, Rin gives it in Mi'ihen's
+  agency (`mihn0300`). The only other `f011` actors, two props in the Thunder Plains agency (`kami0100`), never get the
   stand motion and are not marked.
 - **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
   Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit

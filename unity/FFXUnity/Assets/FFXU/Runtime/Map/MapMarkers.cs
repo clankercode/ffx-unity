@@ -96,8 +96,9 @@ namespace FFXU.Runtime.RoomMap
         /// motion <see cref="PrimerMotion"/>, reads its own bit of the game's primer flags on room load and hides the model
         /// (<c>Native_ChrHide 1</c>, the event hide bit) once it was taken, and again as it is picked up (census over every
         /// event script: <c>native/ffx-unity-core/src/primers.rs</c>). A present <c>f011</c> in that motion is an untaken
-        /// primer; <see cref="Present"/> leaves a taken one out. The two <c>f011</c> props in Mi'ihen's agency
-        /// (<c>kami0100</c>, a message, no flag) never get the motion, so they are not marked.
+        /// primer; <see cref="Present"/> leaves a taken one out. The two <c>f011</c> props in the Thunder Plains
+        /// agency (<c>kami0100</c>, a message, no flag) never get the motion, so they are not marked. Primer VIII is never
+        /// placed: Rin gives it in Mi'ihen's agency (<c>mihn0300</c>), so the 25 placed primers are all there is to mark.
         /// </summary>
         public const string PrimerModel = "f011";
 

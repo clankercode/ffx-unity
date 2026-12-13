@@ -62,20 +62,20 @@ namespace FFXU.Tests.EditMode
         {
             var sequence = new[]
             {
-                (Field(0x1a), false, false), // the compilation sphere's screen in the small room
-                (Field(0x14), false, true),  // its merge done, the player walks out
-                (Corridor(0x14), false, true), // the corridor after it
-                (Corridor(0), true, false),  // the Esc menu over the corridor
-                (Corridor(0), false, true),  // menu shut
+                (In("/map/azit/azit07/", 0x1a), false, false), // the compilation sphere's screen in the small room
+                (In("/map/azit/azit07/", 0x14), false, true),  // its merge done, the player walks out
+                (In("/map/azit/azit03/", 0x14), false, true), // the corridor after it
+                (In("/map/azit/azit03/", 0), true, false),  // the Esc menu over the corridor
+                (In("/map/azit/azit03/", 0), false, true),  // menu shut
             };
             foreach (var (s, menu, want) in sequence)
                 Assert.That(MapView.FieldAllows(s, menu), Is.EqualTo(want), $"{s.World.Level} save {s.Menus.SaveState:x} menu {menu}");
         }
 
-        private static Snapshot Corridor(uint saveState)
+        private static Snapshot In(string level, uint saveState)
         {
             var s = Field(saveState);
-            s.World.Level = "/map/azit/azit03/";
+            s.World.Level = level;
             return s;
         }
     }

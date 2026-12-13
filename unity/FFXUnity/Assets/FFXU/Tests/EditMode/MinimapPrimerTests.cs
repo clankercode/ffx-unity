@@ -8,7 +8,8 @@ namespace FFXU.Tests.EditMode
     /// <summary>
     /// Lane B297: untaken Al Bhed primers are marked like chests. Every primer's script gives <c>f011</c> the stand
     /// motion and hides it with the event hide bit once its bit of the game's primer flags is set (census:
-    /// <c>native/ffx-unity-core/src/primers.rs</c>); the two <c>f011</c> props in <c>kami0100</c> never get the motion.
+    /// <c>native/ffx-unity-core/src/primers.rs</c>); the two <c>f011</c> props in the Thunder Plains agency
+    /// (<c>kami0100</c>) never get the motion.
     /// </summary>
     public sealed class MinimapPrimerTests
     {
