@@ -412,6 +412,14 @@ line adds `sheet half=` (world units from its middle to each end) and `lean=` (t
 `--torch-bob-weapon-cost=S` then measures S seconds each of weapon fire off, on, off, on in the running battle
 (VSync off; attacks go on with `--torch-bob-attack`): main-thread work less present waits, render thread and GPU
 (mean/p50/p95/p99), as `cost weapon-fire=` lines in the census and the log.
+Lane B276: a weapon flame sits on the weapon's own mesh as drawn (a blade's sheet along the mesh's long axis, gear's plume
+on its centre; the game's sprites give only how far along the blade the fire runs) and its trail runs on game time, the
+same at every speed and frame rate. `--weapon-flame-legacy` keeps B253's sprite-measured place and frame-clock trail
+(for before clips). `--torch-bob-weapon-track=N` films it: N frames at each of `--torch-bob-speeds` (default 1,1.5,2;
+attacking with `--torch-bob-attack`, 60 fps JPEGs with `--torch-bob-clip` under `DIR/clip-weapon-xS/`), writing
+`DIR/weapon-track.jsonl` (per frame and weapon: the drawn grip and tip, the flame's ends, lean and height, each end's
+distance from the blade in units and pixels, the blade's and flame's speeds) and a per-speed summary
+`DIR/weapon-track.txt`.
 
 **Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
 room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs
