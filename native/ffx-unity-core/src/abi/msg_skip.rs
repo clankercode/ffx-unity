@@ -18,3 +18,11 @@ pub extern "C" fn ffxu_set_message_skip(_: *mut Game, fast: i32) {
 pub extern "C" fn ffxu_set_cutscene_skip_active(_: *mut Game, active: i32) {
     crate::msg_skip::set_cutscene_skip_active(active != 0);
 }
+
+/// Lane B307: voiced line's ×1 duration in ms (capped at 4000) for window `window` (`0..7`), or `-1`
+/// if unvoiced and `0` if its voice has not ended yet. When `closed != 0`, reads the outgoing
+/// closed/turned slot for `window`. Safe with NULL `g`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_message_voice_x1_ms(_: *mut Game, window: u32, closed: i32) -> i32 {
+    crate::msg_skip::voice_x1_ms(window, closed != 0)
+}

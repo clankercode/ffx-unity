@@ -47,6 +47,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use ffx_bridge::Mem;
+use ffx_host::arena::Arena;
 use ffx_host::exec::{Exec, Next};
 use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
@@ -143,13 +144,41 @@ pub fn set_cutscene_skip_active(active: bool) {
     CUTSCENE_SKIP_ACTIVE.store(active, Ordering::Release);
 }
 
-/// Review B294: whether a voiced line's end may be held at all (see `Slot::hold_voice_end`): not in battle, and not
-/// while FFXU's cutscene skip runs: the skip asks to get through the scene fast, and the scene's script waits on the
-/// same voice state (`Native_SoundWait_Poll`), so a hold there made every voiced line of a skipped scene take its ×1
-/// time (devsave 6: three holds, 9.84 s → 10.38 s).
+/// Review B294 + lane B307: whether a voiced line's end may be held (see `Slot::hold_voice_end`):
+/// only on an eligible field dialogue window (`is_dialogue_window`, sharing the per-page lock's
+/// battle, `MENU_MAIN_MASK`, tutorial/dummy-controller, movie-subtitle, choice/number and bank
+/// checks), and never while FFXU's cutscene skip runs (the skip asks to get through the scene fast,
+/// and the scene's script waits on the same voice state `Native_SoundWait_Poll`). A speed picked
+/// by hand keeps the hold.
 #[must_use]
-pub const fn voice_hold_allowed(in_battle: bool, cutscene_skip: bool) -> bool {
-    !in_battle && !cutscene_skip
+pub const fn voice_hold_allowed(e: Eligibility, cutscene_skip: bool) -> bool {
+    !cutscene_skip && is_dialogue_window(e)
+}
+
+/// Lane B307: voiced line's ×1 duration in ms (capped at [`VOICE_HOLD_CAP_MS`]) for window `win`.
+/// - `closed == false`: active slot if active, otherwise `last_closed[win]`.
+/// - `closed == true`: `last_closed[win]` (outgoing page/line once another replaced `slots[win]`).
+///
+/// Returns `-1` if unvoiced (or invalid window), `0` if voiced and still playing, `> 0` once the
+/// voice has ended.
+#[must_use]
+pub fn voice_x1_ms(win: u32, closed: bool) -> i32 {
+    if win >= 8 {
+        return -1;
+    }
+    let t = lock();
+    let slot = if closed || !t.slots[win as usize].active {
+        &t.last_closed[win as usize]
+    } else {
+        &t.slots[win as usize]
+    };
+    if !slot.voice_heard {
+        return -1;
+    }
+    match slot.voice_x1_ms() {
+        Some(ms) => i32::try_from(ms).unwrap_or(i32::MAX),
+        None => 0,
+    }
 }
 
 /// Clears per-session window tracking on game stop/restart (keeps setting).
@@ -392,6 +421,29 @@ pub struct Eligibility {
     pub classic_ticks: u32,
 }
 
+/// Shared scope predicate for eligible field dialogue windows (lane B307), used by the unvoiced
+/// per-page lock (`is_eligible`, `on_control_message_window`) and the voiced-line end hold
+/// (`voice_hold_allowed`). Excludes battle (`BTL_STATUS`), menus and tutorials (`MENU_MAIN_MASK` /
+/// `TkMenuCtrlTuto`, `MENU_DUMMY_CONTROLER_FLAG`, non-zero `ATEL_BANK`), movie subtitles
+/// (`MESSAGE_WINDOW_MODE`), choice/number windows (`atel_flags`, `atel_mode`, `msg_sel_1c`/`1e`,
+/// non-normal pad handler), and closed/closing windows.
+#[must_use]
+pub const fn is_dialogue_window(e: Eligibility) -> bool {
+    !e.in_battle
+        && !e.menu_active
+        && !e.movie_subtitle
+        && !e.dummy_controller
+        && e.bank == 0
+        && (e.atel_state == 1 || e.atel_state == 2)
+        && (e.atel_flags >> 8) == 0
+        && (e.atel_flags & 0x0f) == 0
+        && (e.atel_mode & ATEL_MODE_CHOICE_OR_NUMBER) == 0
+        && e.msg_in_use == 1
+        && e.msg_sel_1e == 0
+        && e.msg_sel_1c == 0
+        && e.pad_fn_is_normal
+}
+
 /// Returns `true` only for unvoiced field dialogue lines whose crawl lock may
 /// be shortened. Excludes Classic mode, battle messages (`0x7043`/`0x70a9` and
 /// `TODrawAMES*`), menus/tutorials (`TkMenuCtrlTuto`), movie subtitles, dummy
@@ -400,24 +452,12 @@ pub struct Eligibility {
 /// instant `{09:30}` popups (`classic_ticks == 0`).
 #[must_use]
 pub const fn is_eligible(e: Eligibility) -> bool {
-    e.fast_mode
-        && !e.in_battle
-        && !e.menu_active
+    is_dialogue_window(e)
+        && e.fast_mode
         && !e.voice_active
-        && !e.movie_subtitle
-        && !e.dummy_controller
-        && e.bank == 0
-        && (e.atel_state == 1 || e.atel_state == 2)
         && (e.atel_type & ATEL_TYPE_UNVOICED_DIALOGUE) != 0
         && (e.atel_type & ATEL_TYPE_AUTO_ADVANCE) == 0
-        && (e.atel_flags >> 8) == 0
-        && (e.atel_flags & 0x0f) == 0
-        && (e.atel_mode & ATEL_MODE_CHOICE_OR_NUMBER) == 0
-        && e.msg_in_use == 1
         && e.msg_auto_12 == 0
-        && e.msg_sel_1e == 0
-        && e.msg_sel_1c == 0
-        && e.pad_fn_is_normal
         && e.classic_ticks > 0
 }
 
@@ -459,6 +499,8 @@ pub struct Slot {
     pub page_ptr: u32,
     /// Lane B294: `SndGetStreamState` said the line's voice plays (its end can be held).
     pub voice_heard: bool,
+    /// Lane B307: `ticks_open` when `SndGetStreamState` first returned 0 after `voice_heard` (0 while playing).
+    pub voice_end_ticks: u32,
     /// Lane B294: when (wall ms) a held voice end is let through; 0 until the voice first ends.
     pub voice_hold_until_ms: u64,
     /// Lane B294: Confirm was pressed on the voiced line (voice playing or end held): never hold its end.
@@ -515,8 +557,28 @@ impl Slot {
         self.classic_ticks = classic_ticks;
         self.fast_ticks = compute_fast_lock_ticks(classic_ticks);
         self.voice_heard = false;
+        self.voice_end_ticks = 0;
         self.voice_hold_until_ms = 0;
         self.voice_released = false;
+    }
+
+    /// Lane B307: records the first update the line's voice reads as ended (at any speed).
+    pub const fn note_voice_end(&mut self) {
+        if self.active && self.voice_heard && self.voice_end_ticks == 0 {
+            self.voice_end_ticks = if self.ticks_open == 0 { 1 } else { self.ticks_open };
+        }
+    }
+
+    /// Lane B307: the line's ×1 voice duration in milliseconds (capped at [`VOICE_HOLD_CAP_MS`]),
+    /// or `None` if no voice end has been observed for this slot.
+    #[must_use]
+    pub fn voice_x1_ms(&self) -> Option<u32> {
+        if !self.voice_heard || self.voice_end_ticks == 0 {
+            return None;
+        }
+        let x1_ms =
+            (u64::from(self.voice_end_ticks) * 1000 / X1_UPDATES_PER_SECOND).clamp(1, VOICE_HOLD_CAP_MS);
+        Some(u32::try_from(x1_ms).unwrap_or(u32::MAX))
     }
 
     /// Lane B294: Confirm while this voiced line is up (its voice playing or its end held): its end is never held
@@ -537,7 +599,12 @@ impl Slot {
             return false;
         }
         if self.voice_hold_until_ms == 0 {
-            let x1_ms = u64::from(self.ticks_open) * 1000 / X1_UPDATES_PER_SECOND;
+            let ticks = if self.voice_end_ticks != 0 {
+                self.voice_end_ticks
+            } else {
+                self.ticks_open
+            };
+            let x1_ms = u64::from(ticks) * 1000 / X1_UPDATES_PER_SECOND;
             self.voice_hold_until_ms = self.opened_ms.saturating_add(x1_ms.min(VOICE_HOLD_CAP_MS)).max(1);
         }
         now_ms < self.voice_hold_until_ms
@@ -554,6 +621,9 @@ struct ForceBusy {
 #[derive(Debug)]
 struct Tracker {
     slots: [Slot; 8],
+    /// Lane B307: snapshot of the last closed or page-turned slot per window so `voice_x1_ms`
+    /// remains readable after the window closes or turns a page.
+    last_closed: [Slot; 8],
     /// Monotonic counter incremented per `Atel_RunCtrlWorkers` input pass so
     /// per-pass flags never collide across pauses or multi-step frames.
     pass_id: u32,
@@ -569,23 +639,29 @@ struct Tracker {
 }
 
 impl Tracker {
+    const fn empty_slot() -> Slot {
+        Slot {
+            active: false,
+            eligible: false,
+            saw_voice: false,
+            crawl_finished: false,
+            ticks_open: 0,
+            opened_ms: 0,
+            text_ptr: 0,
+            classic_ticks: 0,
+            fast_ticks: 0,
+            page_ptr: 0,
+            voice_heard: false,
+            voice_end_ticks: 0,
+            voice_hold_until_ms: 0,
+            voice_released: false,
+        }
+    }
+
     const fn new() -> Self {
         Self {
-            slots: [Slot {
-                active: false,
-                eligible: false,
-                saw_voice: false,
-                crawl_finished: false,
-                ticks_open: 0,
-                opened_ms: 0,
-                text_ptr: 0,
-                classic_ticks: 0,
-                fast_ticks: 0,
-                page_ptr: 0,
-                voice_heard: false,
-                voice_hold_until_ms: 0,
-                voice_released: false,
-            }; 8],
+            slots: [Self::empty_slot(); 8],
+            last_closed: [Self::empty_slot(); 8],
             pass_id: 0,
             force_busy: None,
             block_busy_pass: None,
@@ -660,9 +736,14 @@ fn is_voice_active(mem: &impl Mem) -> bool {
     false
 }
 
-fn read_eligibility(e: &Exec, win: u32, classic_ticks: u32, fast_mode: bool) -> Eligibility {
-    let mem = e.mem();
-    let arena = e.shared().arena();
+fn read_eligibility_from(
+    mem: &impl Mem,
+    arena: &Arena,
+    win: u32,
+    classic_ticks: u32,
+    fast_mode: bool,
+    voice_active: bool,
+) -> Eligibility {
     let bank = mem.read::<i8>(ATEL_BANK).clamp(0, 1).cast_unsigned();
     let aw = ATEL_MSG_WINDOWS + (u32::from(bank) * 8 + win.min(7)) * ATEL_MSG_STRIDE;
     let atel_state = mem.read::<u16>(aw + 0x14);
@@ -686,7 +767,7 @@ fn read_eligibility(e: &Exec, win: u32, classic_ticks: u32, fast_mode: bool) -> 
         fast_mode,
         in_battle: mem.read::<u8>(BTL_STATUS) != 0,
         menu_active: mem.read::<u32>(MENU_MAIN_MASK) != 0,
-        voice_active: is_voice_active(&mem),
+        voice_active,
         movie_subtitle: mem.read::<u32>(MESSAGE_WINDOW_MODE) == 1,
         dummy_controller: mem.read::<u8>(MENU_DUMMY_CONTROLER_FLAG) != 0,
         bank,
@@ -701,6 +782,12 @@ fn read_eligibility(e: &Exec, win: u32, classic_ticks: u32, fast_mode: bool) -> 
         pad_fn_is_normal: pad_fn == mem.rebase(TO_FUNC_PAD_MESSAGE_NORMAL),
         classic_ticks,
     }
+}
+
+fn read_eligibility(e: &Exec, win: u32, classic_ticks: u32, fast_mode: bool) -> Eligibility {
+    let mem = e.mem();
+    let voice_active = is_voice_active(&mem);
+    read_eligibility_from(&mem, e.shared().arena(), win, classic_ticks, fast_mode, voice_active)
 }
 
 fn any_window_open(e: &Exec) -> bool {
@@ -735,16 +822,46 @@ fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
         }
         return ret;
     }
-    // Lane B294: above ×1 a voiced field line stays up as long as at ×1 (see `Slot::hold_voice_end`).
-    if !voice_hold_allowed(e.mem().read::<u8>(BTL_STATUS) != 0, CUTSCENE_SKIP_ACTIVE.load(Ordering::Acquire)) {
+    // Lane B294 + B307: record when a voiced window's voice ends (at any speed) and, above ×1,
+    // hold the voice end on eligible field dialogue windows (`voice_hold_allowed`) until the line
+    // has been up as long as at ×1.
+    let candidates = {
+        let mut t = lock();
+        let mut mask = 0u8;
+        for (i, s) in t.slots.iter_mut().enumerate() {
+            if s.active && s.voice_heard {
+                s.note_voice_end();
+                if !s.voice_released {
+                    mask |= 1u8 << i;
+                }
+            }
+        }
+        mask
+    };
+    let cutscene_skip = CUTSCENE_SKIP_ACTIVE.load(Ordering::Acquire);
+    let speed = crate::media::requested_speed();
+    if cutscene_skip || speed <= 1.01 || candidates == 0 {
         return ret;
     }
-    let speed = crate::media::requested_speed();
+    let mut allowed = 0u8;
+    for i in 0..8u32 {
+        if candidates & (1u8 << i) != 0
+            && voice_hold_allowed(read_eligibility(e, i, 0, false), cutscene_skip)
+        {
+            allowed |= 1u8 << i;
+        }
+    }
+    if allowed == 0 {
+        return ret;
+    }
     let now_ms = wall_ms();
     let mut held = None;
     {
         let mut t = lock();
         for (i, s) in t.slots.iter_mut().enumerate() {
+            if allowed & (1u8 << i) == 0 {
+                continue;
+            }
             let first = s.voice_hold_until_ms == 0;
             if s.hold_voice_end(now_ms, speed) {
                 held = Some((i, first, s.ticks_open, s.voice_hold_until_ms.saturating_sub(s.opened_ms)));
@@ -839,7 +956,13 @@ fn on_open_window_and_message(e: &mut Exec, args: &Args, next: Next) -> Ret {
         page_ptr,
         ..Slot::default()
     };
-    lock().slots[win as usize] = slot;
+    {
+        let mut t = lock();
+        if t.slots[win as usize].active {
+            t.last_closed[win as usize] = t.slots[win as usize];
+        }
+        t.slots[win as usize] = slot;
+    }
 
     if trace_enabled() {
         let map = mem.read::<u32>(CURRENT_MAP_NO);
@@ -1192,6 +1315,7 @@ fn restart_page_locks(e: &Exec, mask: u8, tick: u32, upd: u32) {
         let page = e.mem().read::<u32>(mw + 0x94);
         let classic_ticks = page_lock_ticks(e, mw);
         let mut t = lock();
+        t.last_closed[i as usize] = t.slots[i as usize];
         let slot = &mut t.slots[i as usize];
         slot.start_page(page, now_ms, classic_ticks);
         let fast_ticks = slot.fast_ticks;
@@ -1216,10 +1340,6 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
         let mem = e.mem();
         let arena = e.shared().arena();
         let voice = is_voice_active(&mem);
-        let in_battle = mem.read::<u8>(BTL_STATUS) != 0;
-        let menu_active = mem.read::<u32>(MENU_MAIN_MASK) != 0;
-        let movie_sub = mem.read::<u32>(MESSAGE_WINDOW_MODE) == 1;
-        let dummy_ctrl = mem.read::<u8>(MENU_DUMMY_CONTROLER_FLAG) != 0;
         let bank = mem.read::<i8>(ATEL_BANK).clamp(0, 1).cast_unsigned();
         let mut t = lock();
         t.block_pad_mask = 0;
@@ -1233,8 +1353,8 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
                 s.on_confirm();
             }
         }
-        for (i, slot) in t.slots.iter_mut().enumerate() {
-            if !slot.active {
+        for i in 0..8usize {
+            if !t.slots[i].active {
                 continue;
             }
             let win = u32::try_from(i).unwrap_or(0);
@@ -1247,27 +1367,26 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
                 0
             };
             if (atel_st == 0 || atel_st == 4) && msg_use == 0 {
-                *slot = Slot::default();
+                t.last_closed[i] = t.slots[i];
+                t.slots[i] = Slot::default();
                 continue;
             }
-            slot.ticks_open = slot.ticks_open.saturating_add(1);
-            if in_battle || menu_active || movie_sub || dummy_ctrl || bank != 0 {
-                slot.eligible = false;
-                continue;
-            }
-            let atel_flags = mem.read::<u16>(aw + 0x16);
-            let atel_mode = mem.read::<u8>(aw + 0x1d);
-            if (atel_flags >> 8) != 0
-                || (atel_flags & 0x0f) != 0
-                || (atel_mode & ATEL_MODE_CHOICE_OR_NUMBER) != 0
-            {
-                slot.eligible = false;
-                continue;
+            t.slots[i].ticks_open = t.slots[i].ticks_open.saturating_add(1);
+            if t.slots[i].eligible {
+                let elig = read_eligibility_from(&mem, arena, win, t.slots[i].classic_ticks, true, voice);
+                if !is_dialogue_window(elig) {
+                    t.slots[i].eligible = false;
+                    continue;
+                }
             }
             // Lane B294: a new `{01}` page (the game moved `+0x94`) gets its own lock.
-            if slot.eligible && !slot.saw_voice && mw != 0 && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN) {
+            if t.slots[i].eligible
+                && !t.slots[i].saw_voice
+                && mw != 0
+                && arena.is_mapped(mw, MSG_WINDOW_RECORD_LEN)
+            {
                 let page = mem.read::<u32>(mw + 0x94);
-                if page != 0 && page != slot.page_ptr {
+                if page != 0 && page != t.slots[i].page_ptr {
                     new_pages |= 1u8 << i;
                 }
             }
@@ -1768,14 +1887,87 @@ mod tests {
         register(&mut table);
     }
 
+    static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct HookTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    impl HookTestGuard {
+        fn acquire() -> Self {
+            let g = HOOK_TEST_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reset();
+            set_cutscene_skip_active(false);
+            crate::media::set_requested_speed(1.0);
+            Self(g)
+        }
+    }
+
+    impl Drop for HookTestGuard {
+        fn drop(&mut self) {
+            reset();
+            set_cutscene_skip_active(false);
+            crate::media::set_requested_speed(1.0);
+        }
+    }
+
+    fn base_voiced_dialogue() -> Eligibility {
+        Eligibility {
+            fast_mode: false,
+            voice_active: true,
+            atel_type: 0x2002,
+            classic_ticks: 0,
+            ..base_eligible()
+        }
+    }
+
+    /// Sets up a `test_exec` with window 0 as a live voiced field dialogue window whose voice just
+    /// ended (`SndGetStreamState` raw returns 0) at `speed`, with 60 ticks open (2 s ×1 hold).
+    fn setup_voiced_dialogue_exec(speed: f64) -> Exec {
+        let mut table = ffx_host::ports::table();
+        register(&mut table);
+        let exec = crate::test_support::test_exec(table);
+        let mw: u32 = 0x0200_0000;
+        {
+            let mut m = exec.mem();
+            let normal_pad = m.rebase(TO_FUNC_PAD_MESSAGE_NORMAL);
+            m.write(BTL_STATUS, 0u8);
+            m.write(MENU_MAIN_MASK, 0u32);
+            m.write(MESSAGE_WINDOW_MODE, 0u32);
+            m.write(MENU_DUMMY_CONTROLER_FLAG, 0u8);
+            m.write(ATEL_BANK, 0i8);
+            m.write(ATEL_MSG_WINDOWS + 0x14, 2u16);
+            m.write(ATEL_MSG_WINDOWS + 0x16, 0x80u16);
+            m.write(ATEL_MSG_WINDOWS + 0x18, 0x2002u32);
+            m.write(ATEL_MSG_WINDOWS + 0x1d, 0u8);
+            m.write(TO_MSG_WINDOWS, mw);
+            m.write(mw, 1u16);
+            m.write(mw + 0x1c, 0u16);
+            m.write(mw + 0x1e, 0u16);
+            m.write(mw + 0xfc, normal_pad);
+            m.write(SND_VOICE_FLAGS, 0u32);
+            m.write(SND_VOICE_FLAGS + 4, 0u32);
+        }
+        crate::media::set_requested_speed(speed);
+        let now = wall_ms();
+        lock().slots[0] = Slot {
+            active: true,
+            voice_heard: true,
+            ticks_open: 60,
+            opened_ms: now,
+            ..Slot::default()
+        };
+        exec
+    }
+
     #[test]
     fn status3_pressed_respects_held_window_lock() {
+        let _guard = HookTestGuard::acquire();
         const TO_IS_MESSAGE_STATUS3_PRESSED_ADDR: u32 = 0x008b_8530;
         let mut table = ffx_host::ports::table();
         register(&mut table);
         let mut exec = crate::test_support::test_exec(table);
 
-        reset();
         set_fast_enabled(true);
         let mw: u32 = 0x0200_0000;
         {
@@ -1817,7 +2009,6 @@ mod tests {
                 .unwrap(),
             1
         );
-        reset();
     }
 
     #[test]
@@ -1873,12 +2064,170 @@ mod tests {
     }
 
     #[test]
-    fn no_voice_hold_in_battle_or_while_the_cutscene_skip_runs() {
+    fn voice_hold_holds_eligible_dialogue_window() {
+        let _guard = HookTestGuard::acquire();
+        // Voiced field dialogue (0x2002, Classic or Fast, outside menus/tutorials/battle/skip) is held.
+        assert!(voice_hold_allowed(base_voiced_dialogue(), false));
+        // End-to-end hook at ×2 and at a hand-picked ×8 speed keeps the hold.
+        for speed in [2.0, 8.0] {
+            let mut exec = setup_voiced_dialogue_exec(speed);
+            assert_eq!(
+                exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+                1,
+                "eligible voiced dialogue must be held at speed={speed}"
+            );
+        }
+    }
+
+    #[test]
+    fn voice_hold_does_not_hold_menu_window() {
+        let _guard = HookTestGuard::acquire();
+        assert!(!voice_hold_allowed(
+            Eligibility {
+                menu_active: true,
+                ..base_voiced_dialogue()
+            },
+            false
+        ));
+        let mut exec = setup_voiced_dialogue_exec(2.0);
+        exec.mem().write(MENU_MAIN_MASK, 0x2u32);
+        assert_eq!(
+            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            0,
+            "menu window (MENU_MAIN_MASK != 0) must not be held"
+        );
+    }
+
+    #[test]
+    fn voice_hold_does_not_hold_tutorial_window() {
+        let _guard = HookTestGuard::acquire();
+        // Dummy-controller tutorial alone, menu bank 1 alone, and full TkMenuCtrlTuto (slot 0x16 + dummy + bank 1).
+        assert!(!voice_hold_allowed(
+            Eligibility {
+                dummy_controller: true,
+                ..base_voiced_dialogue()
+            },
+            false
+        ));
+        assert!(!voice_hold_allowed(
+            Eligibility {
+                bank: 1,
+                ..base_voiced_dialogue()
+            },
+            false
+        ));
+        assert!(!voice_hold_allowed(
+            Eligibility {
+                menu_active: true,
+                dummy_controller: true,
+                bank: 1,
+                ..base_voiced_dialogue()
+            },
+            false
+        ));
+        // End-to-end: dummy-controller tutorial outside MENU_MAIN_MASK is not held.
+        let mut exec = setup_voiced_dialogue_exec(2.0);
+        exec.mem().write(MENU_DUMMY_CONTROLER_FLAG, 1u8);
+        assert_eq!(
+            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            0,
+            "tutorial window (dummy controller) must not be held"
+        );
+        // End-to-end: TkMenuCtrlTuto (slot 0x16 + dummy controller + bank 1) is not held.
+        let mut exec_tuto = setup_voiced_dialogue_exec(2.0);
+        {
+            let mut m = exec_tuto.mem();
+            m.write(MENU_MAIN_MASK, 1u32 << 0x16);
+            m.write(MENU_DUMMY_CONTROLER_FLAG, 1u8);
+            m.write(ATEL_BANK, 1i8);
+        }
+        assert_eq!(
+            exec_tuto.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            0,
+            "TkMenuCtrlTuto window must not be held"
+        );
+    }
+
+    #[test]
+    fn voice_hold_does_not_hold_in_battle() {
+        let _guard = HookTestGuard::acquire();
+        assert!(!voice_hold_allowed(
+            Eligibility {
+                in_battle: true,
+                ..base_voiced_dialogue()
+            },
+            false
+        ));
+        let mut exec = setup_voiced_dialogue_exec(2.0);
+        exec.mem().write(BTL_STATUS, 1u8);
+        assert_eq!(
+            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            0,
+            "battle window (BTL_STATUS != 0) must not be held"
+        );
+    }
+
+    #[test]
+    fn voice_hold_does_not_hold_while_cutscene_skip_runs() {
+        let _guard = HookTestGuard::acquire();
         // Review B294: the skip at ×8 held three voiced lines of devsave 6's scene for their ×1 time.
-        assert!(voice_hold_allowed(false, false));
-        assert!(!voice_hold_allowed(false, true));
-        assert!(!voice_hold_allowed(true, false));
-        assert!(!voice_hold_allowed(true, true));
+        assert!(!voice_hold_allowed(base_voiced_dialogue(), true));
+        assert!(!voice_hold_allowed(
+            Eligibility {
+                in_battle: true,
+                ..base_voiced_dialogue()
+            },
+            true
+        ));
+        let mut exec = setup_voiced_dialogue_exec(8.0);
+        set_cutscene_skip_active(true);
+        assert_eq!(
+            exec.call_cdecl(SND_GET_STREAM_STATE, &[]).unwrap(),
+            0,
+            "cutscene skip at ×8 must not hold voice end"
+        );
+    }
+
+    #[test]
+    fn voice_x1_ms_tracks_active_and_last_closed_voiced_slots() {
+        let _guard = HookTestGuard::acquire();
+        assert_eq!(voice_x1_ms(0, false), -1);
+        assert_eq!(voice_x1_ms(8, false), -1);
+        // Active voiced slot still playing -> 0.
+        lock().slots[0] = Slot {
+            active: true,
+            voice_heard: true,
+            ticks_open: 18,
+            ..Slot::default()
+        };
+        assert_eq!(voice_x1_ms(0, false), 0);
+        // Once voice end is noted -> 18 * 1000 / 30 = 600 ms.
+        lock().slots[0].note_voice_end();
+        assert_eq!(voice_x1_ms(0, false), 600);
+        // After close (moved to last_closed, active slot reset) -> still 600 ms.
+        {
+            let mut t = lock();
+            t.last_closed[0] = t.slots[0];
+            t.slots[0] = Slot::default();
+        }
+        assert_eq!(voice_x1_ms(0, false), 600);
+        assert_eq!(voice_x1_ms(0, true), 600);
+        // Replaced by a new unvoiced line: closed=false reads active (-1), closed=true reads outgoing (600).
+        lock().slots[0] = Slot {
+            active: true,
+            ..Slot::default()
+        };
+        assert_eq!(voice_x1_ms(0, false), -1);
+        assert_eq!(voice_x1_ms(0, true), 600);
+        // Long voice line is capped at VOICE_HOLD_CAP_MS (4000 ms).
+        let mut long = Slot {
+            active: true,
+            voice_heard: true,
+            ticks_open: 600,
+            ..Slot::default()
+        };
+        long.note_voice_end();
+        assert_eq!(long.voice_x1_ms(), Some(4000));
     }
 
     #[test]
@@ -1889,7 +2238,12 @@ mod tests {
         assert!(!s.hold_voice_end(1_000, 2.0));
         // A new page starts with no voice state.
         s.start_page(0x10, 2_000, 30);
-        assert!(!s.voice_heard && !s.voice_released && s.voice_hold_until_ms == 0);
+        assert!(
+            !s.voice_heard
+                && s.voice_end_ticks == 0
+                && !s.voice_released
+                && s.voice_hold_until_ms == 0
+        );
         // No voice heard yet: Confirm does not release a later voice.
         s.on_confirm();
         assert!(!s.voice_released);
