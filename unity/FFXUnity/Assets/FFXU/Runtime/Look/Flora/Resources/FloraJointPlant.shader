@@ -34,6 +34,7 @@ Shader "Hidden/FFXU/Look/FloraJointPlant"
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.28 * _MaxDistance));
         fade *= fade * (3.0 - 2.0 * fade);
+        fade *= FloraViewFade(b.position, 1.2 * b.scale); // lane B295: never fills the camera's view
         float alive = step(FoliageUnderwater(b.position), .5);
         float sc = b.scale * fade * alive;
 
