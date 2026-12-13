@@ -2425,6 +2425,11 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     characters close together).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
     subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
+    **Landed 35e97b718** (95b854a1c; Opus-medium review: land with follow-ups, no fixes; filtered EditMode 190/190,
+    sweep 3/3). Follow-ups: (a) a small left pad for Positions/Set Mark names at 50-70% Interface scale (owner's
+    call); (b) at 4:3 a card taller than ~270 px stays bottom-right over the right of the bottom panel; (c) a
+    `--blitz-menus` step for the bracket page; (d) the >6-player colour case needs a bigger-team save; (e) no test
+    pins the pitched→unpitched translate reset in MessageView; (f) no live run of a coloured choice outside Blitzball.
   - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
     fire too big and off the hand in Remastered (mtgz01_a 2358; B276 did Auron's).
   - **B301 `cloister-shiva`**: Macalania cloister skip not offered after the Seymour fight from a save before it

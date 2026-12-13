@@ -2042,6 +2042,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Anima summon, both looks: the effects look as before, with no stray or stretched triangles.
      Result:
 
+278. **Blitzball set-up colours, alignment, mark table** (B299 blitz-setup-2, 35e97b718). (1) On a set-up screen
+     with more players than places, only players already placed are blue; unplaced ones (Jumal, Jassu) are white.
+     (2) At 70% and 100% Interface scale, the names in Positions and Set Mark sit on the LF..GL rows and the bracket
+     page text sits in its bars. (3) Set Mark → Mark:: the comparison table is in the bottom-right panel, clear of the
+     lists and help text, at 4:3 and 21:9. (4) Dialogue and tutorial windows outside Blitzball look as in 165.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
