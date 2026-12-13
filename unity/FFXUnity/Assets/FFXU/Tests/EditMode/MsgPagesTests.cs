@@ -69,5 +69,42 @@ namespace FFXU.Tests
                 openedByPress: false, presses: 0, shownSeconds: 0.500, minSeconds: 1.0, voiceX1Seconds: 0.0),
                 Is.False, "unvoiced page not opened by Confirm keeps B294 rule");
         }
+
+        [Test]
+        public void ResolveClosedVoiceX1HandlesInactiveMinusOneWithoutReadingStaleVoice()
+        {
+            // Voiced window that already deactivated before LateUpdate (closed=false returns -1, closed=true returns 600).
+            Assert.That(MsgPagesTest.ResolveClosedVoiceX1Seconds(
+                knownSeconds: 0.0, sawVoice: true, nextPage: false, closed => closed ? 600 : -1),
+                Is.EqualTo(0.6).Within(1e-6),
+                "voiced window whose native slot already deactivated must fall back to closed=true");
+
+            // Unvoiced window closing on a slot whose last_closed still holds an earlier voiced line:
+            // must NOT read last_closed when closed=false returns -1 and sawVoice is false.
+            bool queriedClosed = false;
+            double unvoiced = MsgPagesTest.ResolveClosedVoiceX1Seconds(
+                knownSeconds: 0.0, sawVoice: false, nextPage: false,
+                closed => { if (closed) queriedClosed = true; return closed ? 600 : -1; });
+            Assert.That(unvoiced, Is.EqualTo(0.0));
+            Assert.That(queriedClosed, Is.False, "unvoiced window must not fall back to last_closed");
+
+            // Voiced window still in state-4 close animation (active slot returns 600).
+            Assert.That(MsgPagesTest.ResolveClosedVoiceX1Seconds(
+                knownSeconds: 0.0, sawVoice: true, nextPage: false, closed => closed ? 999 : 600),
+                Is.EqualTo(0.6).Within(1e-6));
+
+            // Voiced window still playing on active slot (returns 0): must not fall back to last_closed.
+            Assert.That(MsgPagesTest.ResolveClosedVoiceX1Seconds(
+                knownSeconds: 0.0, sawVoice: true, nextPage: false, closed => closed ? 999 : 0),
+                Is.EqualTo(0.0));
+
+            // Next-page transition reads closed=true directly (and treats -1 as 0.0).
+            Assert.That(MsgPagesTest.ResolveClosedVoiceX1Seconds(
+                knownSeconds: 0.0, sawVoice: false, nextPage: true, closed => closed ? 850 : -1),
+                Is.EqualTo(0.85).Within(1e-6));
+            Assert.That(MsgPagesTest.ResolveClosedVoiceX1Seconds(
+                knownSeconds: 0.0, sawVoice: false, nextPage: true, _ => -1),
+                Is.EqualTo(0.0));
+        }
     }
 }
