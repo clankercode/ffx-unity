@@ -498,6 +498,7 @@ namespace FFXU.Runtime.UI
         {
             TickCursor();
             FFXU.Runtime.UI.SafeArea.SyncReference(_settings);
+            ApplyScale(); // review of lane B273: a resized window may fit more or less
             double uiNow = Time.realtimeSinceStartupAsDouble;
             _lookToast?.Tick(uiNow);
             // the Saves page shows the toast of its own Quick save; any other notice (one from before the menu opened)
@@ -1406,8 +1407,18 @@ namespace FFXU.Runtime.UI
         /// scale comes from <see cref="InterfaceScale.Panel"/> (the 0.8× base and the fit cap).</summary>
         internal void SetScale(float setting)
         {
+            _scaleSetting = setting;
+            ApplyScale();
+        }
+
+        /// <summary>Review of lane B273: the setting last given to <see cref="SetScale"/> (self-tests set one without saving
+        /// it); re-applied each frame because what fits changes with the window's shape.</summary>
+        private float _scaleSetting = float.NaN;
+
+        private void ApplyScale()
+        {
             if (_settings == null || _settings.scaleMode != PanelScaleMode.ScaleWithScreenSize) return;
-            float panel = InterfaceScale.Panel(setting);
+            float panel = InterfaceScale.Panel(float.IsNaN(_scaleSetting) ? UserSettings.Current.UiScale : _scaleSetting);
             if (Mathf.Abs(_settings.scale - panel) > 1e-4f) _settings.scale = panel;
         }
 

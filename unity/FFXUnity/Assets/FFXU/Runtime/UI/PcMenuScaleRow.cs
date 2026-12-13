@@ -19,6 +19,7 @@ namespace FFXU.Runtime.UI
         private readonly Func<float> _read;
         private readonly Action<float, bool> _write;
         private float _pending = -1;
+        private float _fit = -1;
         private bool _pressed;
         internal string Name { get; }
         internal string ValueText => _value.text;
@@ -85,6 +86,9 @@ namespace FFXU.Runtime.UI
         internal void Tick(bool buttonHeld)
         {
             if (_pending > 0 && !buttonHeld) Release();
+            // review of lane B273: a resize changes what fits; the label says so without reopening the menu
+            float fit = InterfaceScale.FitPanel();
+            if (Mathf.Abs(fit - _fit) > 1e-4f) { _fit = fit; Refresh(); }
         }
 
         internal void Refresh()
@@ -94,11 +98,14 @@ namespace FFXU.Runtime.UI
             Ui.Text(_value, Label(_pending > 0 ? _pending : setting));
         }
 
-        /// <summary>"80%", or "400% (fits at 162%)" when the panel can't be drawn that large.</summary>
-        internal static string Label(float setting) =>
-            InterfaceScale.Capped(setting) ? InterfaceScale.Percent(setting) + CappedSuffix : InterfaceScale.Percent(setting);
+        /// <summary>"80%", or "400% (fits at 162%)" when the window can't hold the panel that large (review of lane B273:
+        /// the limit depends on the window's shape, <see cref="InterfaceScale.FitPanel(int, int)"/>).</summary>
+        internal static string Label(float setting, int width, int height) =>
+            InterfaceScale.Capped(setting, width, height)
+                ? InterfaceScale.Percent(setting) + " (fits at " + InterfaceScale.LargestShownPercent(width, height) + "%)"
+                : InterfaceScale.Percent(setting);
 
-        private static readonly string CappedSuffix = " (fits at " + Mathf.FloorToInt(InterfaceScale.LargestShown * 100) + "%)";
+        internal static string Label(float setting) => Label(setting, Screen.width, Screen.height);
 
         internal void Select(bool selected) => Root.EnableInClassList("ui-row-selected", selected);
     }

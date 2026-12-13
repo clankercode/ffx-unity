@@ -28,9 +28,9 @@ namespace FFXU.Tests
         [Test]
         public void HundredPercentDrawsAtEightTenthsOfTheOldSize()
         {
-            Assert.That(InterfaceScale.Panel(1f), Is.EqualTo(0.8f).Within(1e-6f));
-            Assert.That(InterfaceScale.Panel(0.5f), Is.EqualTo(0.4f).Within(1e-6f));
-            Assert.That(InterfaceScale.Panel(0.3f), Is.EqualTo(0.24f).Within(1e-6f));
+            Assert.That(InterfaceScale.Panel(1f, 1920, 1080), Is.EqualTo(0.8f).Within(1e-6f));
+            Assert.That(InterfaceScale.Panel(0.5f, 1920, 1080), Is.EqualTo(0.4f).Within(1e-6f));
+            Assert.That(InterfaceScale.Panel(0.3f, 1920, 1080), Is.EqualTo(0.24f).Within(1e-6f));
         }
 
         [Test]
@@ -40,7 +40,7 @@ namespace FFXU.Tests
             var settings = UserSettings.Load(_dir);
             Assert.That(settings.UiScale, Is.EqualTo(1f));
             Assert.That(InterfaceScale.Percent(settings.UiScale), Is.EqualTo("100%"));
-            Assert.That(InterfaceScale.Panel(settings.UiScale), Is.EqualTo(0.8f).Within(1e-6f));
+            Assert.That(InterfaceScale.Panel(settings.UiScale, 3440, 1440), Is.EqualTo(0.8f).Within(1e-6f));
         }
 
         [TestCase(0.25f, 0.3f)]
@@ -124,15 +124,42 @@ namespace FFXU.Tests
             Assert.That(InterfaceScale.Step(1.15f, -1), Is.EqualTo(1.1f).Within(1e-6f));
         }
 
-        [Test]
-        public void LargeSettingsAreDrawnAtMostTheLargestCheckedSize()
+        // Review of lane B273: the limit is what fits the window. Every panel scales with the screen (Expand), so windows of
+        // one shape share a layout area: 720p, 1080p, 1440p and 4K at 16:9 alike, 21:9 as tall and wider, 4:3 as wide and
+        // taller. Each keeps the checked 1280×720-at-1.3 area; a portrait window is narrower and fits less.
+        [TestCase(1280, 720)]
+        [TestCase(1920, 1080)]
+        [TestCase(3440, 1440)]
+        [TestCase(3840, 2160)]
+        [TestCase(1024, 768)]
+        public void LandscapeWindowsFitThePanelAtTheCheckedSize(int width, int height)
         {
-            Assert.That(InterfaceScale.Panel(4f), Is.EqualTo(InterfaceScale.MaxPanelScale).Within(1e-6f));
-            Assert.That(InterfaceScale.Capped(4f), Is.True);
-            Assert.That(InterfaceScale.Capped(1.5f), Is.False);
-            Assert.That(PcMenuScaleRow.Label(4f), Does.StartWith("400% (fits at"));
-            Assert.That(PcMenuScaleRow.Label(1f), Is.EqualTo("100%"));
+            Assert.That(InterfaceScale.FitPanel(width, height), Is.EqualTo(InterfaceScale.MaxPanelScale).Within(1e-4f));
+            Assert.That(InterfaceScale.Panel(4f, width, height), Is.EqualTo(InterfaceScale.MaxPanelScale).Within(1e-4f));
+            Assert.That(InterfaceScale.Panel(1.5f, width, height), Is.EqualTo(1.2f).Within(1e-4f), "150% is drawn as asked");
+            Assert.That(InterfaceScale.Capped(4f, width, height), Is.True);
+            Assert.That(InterfaceScale.Capped(1.6f, width, height), Is.False);
+            Assert.That(PcMenuScaleRow.Label(4f, width, height), Is.EqualTo("400% (fits at 162%)"));
+            Assert.That(PcMenuScaleRow.Label(1f, width, height), Is.EqualTo("100%"));
         }
+
+        [Test]
+        public void APortraitWindowFitsLessAndTheLabelSaysSo()
+        {
+            float fit = InterfaceScale.FitPanel(1080, 1920);
+            Assert.That(fit, Is.LessThan(InterfaceScale.MaxPanelScale - 0.1f), "a 9:16 window is narrower than 16:9");
+            // its layout area still holds the checked width at the fitted scale
+            Assert.That(960f / fit, Is.GreaterThanOrEqualTo(InterfaceScale.MinLayoutWidth - 0.01f));
+            Assert.That(InterfaceScale.Panel(4f, 1080, 1920), Is.EqualTo(fit).Within(1e-5f));
+            int shown = InterfaceScale.LargestShownPercent(1080, 1920);
+            Assert.That(shown, Is.LessThan(162));
+            Assert.That(PcMenuScaleRow.Label(1.5f, 1080, 1920), Is.EqualTo("150% (fits at " + shown + "%)"));
+            Assert.That(PcMenuScaleRow.Label(1f, 1080, 1920), Is.EqualTo("100%"), "100% fits a portrait window");
+        }
+
+        [Test]
+        public void AnEmptyWindowDoesNotShrinkThePanel() =>
+            Assert.That(InterfaceScale.FitPanel(0, 0), Is.EqualTo(InterfaceScale.MaxPanelScale));
 
         [TestCase("150", 1.5f)]
         [TestCase("150%", 1.5f)]
