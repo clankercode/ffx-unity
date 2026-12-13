@@ -165,7 +165,7 @@ namespace FFXU.Runtime.UI
         private bool _pointerDown;
         private bool _dragging;
         private Vector2 _downPos;
-        private Vector2 _panStartCenter;
+        private Vector2 _lastDragPos;
         private int _activePointerId = -1;
 
         // Cached preview & regions (recomputed only on state change, never per frame)
@@ -215,6 +215,7 @@ namespace FFXU.Runtime.UI
         private (int Node, ushort Kind, int Character, byte Activation, string? Language, bool FromCursor)? _hoverKey;
         private bool _lastVanillaBg;
         private float _lastMaxHeightArea = -1f;
+        private float _lastFooterMaxAreaW = -1f;
         private float _lastDockTop = -1f;
         private int _topBarDensity = -1;
         internal const float CompactTopBarWidth = 1140f;
@@ -878,6 +879,7 @@ namespace FFXU.Runtime.UI
                 _hasVisualHash = false;
             }
             bool dockMoved = SyncDockLayout(area);
+            SyncFooterMaxWidth(area.width);
             RenderToolbar();
             if (_lastText != null)
             {
@@ -975,6 +977,7 @@ namespace FFXU.Runtime.UI
                     _lastGameMember = -1;
                     _lastZoomPct = -1;
                     _lastMaxHeightArea = -1f;
+                    _lastFooterMaxAreaW = -1f;
                     _lastDockTop = -1f;
                     _lastCanvasSize = Vector2.zero;
                     _hasVisualHash = false;
@@ -1082,7 +1085,9 @@ namespace FFXU.Runtime.UI
                 SphereGridRegions.GetOrCompute(_board, ref _regions);
 
             // Bound panel & inspector position + height dynamically below _topBar (handles 2-row wrap at 1024x768 / UiScale 1.3).
-            SyncDockLayout(_canvasEl.contentRect);
+            Rect contentArea = _canvasEl.contentRect;
+            SyncDockLayout(contentArea);
+            SyncFooterMaxWidth(contentArea.width);
 
             // Update route & sweep preview (for clicked node OR active ChooseMoveTarget cursor).
             UpdateRoutePreview(activeChr, cursorNode, text);
@@ -1115,6 +1120,16 @@ namespace FFXU.Runtime.UI
         }
 
         private bool SyncDockLayout(Rect area) => SyncDockLayout(area, _dockArea.worldBound.y);
+
+        private void SyncFooterMaxWidth(float areaWidth)
+        {
+            if (areaWidth <= 100f || Mathf.Abs(areaWidth - _lastFooterMaxAreaW) <= 1f) return;
+            _lastFooterMaxAreaW = areaWidth;
+            // Reserve room for the bottom-right zoom toolbar (~340px + 18px margin) so footer chips never collide
+            // at 4:3 or high Interface scale (e.g. 150%).
+            float maxW = Mathf.Clamp(Mathf.Min(areaWidth * 0.60f, areaWidth - 380f), 220f, Mathf.Max(220f, areaWidth - 36f));
+            _footerLeft.style.maxWidth = maxW;
+        }
 
         private bool SyncDockLayout(Rect area, float dockWorldY)
         {
@@ -1967,8 +1982,8 @@ namespace FFXU.Runtime.UI
             _pointerDown = true;
             _dragging = false;
             _downPos = evt.localPosition;
+            _lastDragPos = evt.localPosition;
             _lastPointerPos = evt.localPosition;
-            _panStartCenter = _center;
             _activePointerId = evt.pointerId;
             _canvasEl.CapturePointer(evt.pointerId);
             evt.StopPropagation();
@@ -1988,11 +2003,14 @@ namespace FFXU.Runtime.UI
                     _dragging = true;
                     _freePan = true;
                     _hoveredNode = -1;
+                    _lastDragPos = _downPos;
                     HideHoverBox();
                 }
                 if (_dragging)
                 {
-                    Vector2 next = _panStartCenter - delta / Mathf.Max(0.05f, _scale);
+                    Vector2 step = (Vector2)evt.localPosition - _lastDragPos;
+                    _lastDragPos = evt.localPosition;
+                    Vector2 next = _center - step / Mathf.Max(0.05f, _scale);
                     _center = _targetCenter = ClampCenter(next);
                     if (_lastText != null)
                         UpdateWorldLabels(_lastText, _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0);
@@ -2085,15 +2103,29 @@ namespace FFXU.Runtime.UI
         {
             Rect area = _canvasEl.contentRect;
             if (area.width <= 1f || area.height <= 1f) return;
+            ZoomAroundPoint(localPos, factor, area);
+        }
+
+        private void ZoomAroundPoint(Vector2 localPos, float factor, Rect area)
+        {
             Vector2 origin = CanvasOrigin(area);
-            float oldScale = Mathf.Max(0.05f, _targetScale);
+            float oldScale = Mathf.Max(0.05f, _dragging ? _scale : _targetScale);
             float newScale = Mathf.Clamp(oldScale * factor, MinScale, MaxScale);
             if (Mathf.Approximately(newScale, oldScale)) return;
 
             // Anchor the world coordinate directly under the cursor while zooming!
-            Vector2 worldAtCursor = _targetCenter + (localPos - origin) / oldScale;
+            Vector2 baseCenter = _dragging ? _center : _targetCenter;
+            Vector2 worldAtCursor = baseCenter + (localPos - origin) / oldScale;
             _targetScale = newScale;
-            _targetCenter = ClampCenter(worldAtCursor - (localPos - origin) / newScale);
+            Vector2 anchoredCenter = ClampCenter(worldAtCursor - (localPos - origin) / newScale);
+            _targetCenter = anchoredCenter;
+            if (_dragging)
+            {
+                // Apply immediately during drag so subsequent pointer moves pan smoothly from the new zoom anchor.
+                _scale = newScale;
+                _center = anchoredCenter;
+                _lastDragPos = _lastPointerPos;
+            }
             _freePan = true;
             _canvasEl.MarkDirtyRepaint();
         }

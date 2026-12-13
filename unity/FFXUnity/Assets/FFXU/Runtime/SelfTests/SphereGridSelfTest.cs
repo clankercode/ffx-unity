@@ -899,12 +899,13 @@ namespace FFXU.Runtime
                 using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
                 using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
                 using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+                using var recGc = ProfilerRecorder.StartNew(ProfilerCategory.Memory, "GC Allocated In Frame");
 
                 grid.SetCameraForTest(defaultCenter, 1.25f);
-                yield return MeasureGridPhase("open_idle", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, null);
+                yield return MeasureGridPhase("open_idle", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, recGc, null);
 
                 double panT0 = Time.realtimeSinceStartupAsDouble;
-                yield return MeasureGridPhase("panning_default", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, () =>
+                yield return MeasureGridPhase("panning_default", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, recGc, () =>
                 {
                     float t = (float)(Time.realtimeSinceStartupAsDouble - panT0);
                     Vector2 off = new Vector2(Mathf.Cos(t * 1.4f) * 260f, Mathf.Sin(t * 1.1f) * 200f);
@@ -912,12 +913,72 @@ namespace FFXU.Runtime
                 });
 
                 double panT1 = Time.realtimeSinceStartupAsDouble;
-                yield return MeasureGridPhase("panning_zoomout", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, () =>
+                yield return MeasureGridPhase("panning_zoomout", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, recGc, () =>
                 {
                     float t = (float)(Time.realtimeSinceStartupAsDouble - panT1);
                     Vector2 off = new Vector2(Mathf.Cos(t * 1.4f) * 180f, Mathf.Sin(t * 1.1f) * 140f);
                     grid.SetCameraForTest(defaultCenter + off, 0.35f);
                 });
+            }
+
+            if (GameSettings.Flag("grid-lines-edges") && GameHost.Instance is { } edgeHost)
+            {
+                // Edge case 1: live F7 look toggle while the grid is open.
+                FFXU.Runtime.Looks.LiveLook.Toggle("selftest-f7");
+                yield return WaitFrames(8);
+                bool toggledClassic = FFXU.Runtime.Looks.LiveLook.Classic;
+                yield return CaptureShot("08-edge-f7-classic");
+                FFXU.Runtime.Looks.LiveLook.Toggle("selftest-f7");
+                yield return WaitFrames(8);
+                if (!toggledClassic || FFXU.Runtime.Looks.LiveLook.Classic)
+                {
+                    Finish(false, "grid-lines edge: F7 live look toggle did not round-trip");
+                    yield break;
+                }
+
+                // Edge case 2: window resize with the grid open (4:3 -> 21:9).
+                Screen.SetResolution(1024, 768, false);
+                yield return WaitFrames(12);
+                grid.SetCameraForTest(defaultCenter, 1.25f);
+                yield return WaitFrames(6);
+                yield return CaptureShot("09-edge-resize-4x3");
+
+                Screen.SetResolution(1920, 820, false);
+                yield return WaitFrames(12);
+                grid.SetCameraForTest(defaultCenter, 1.25f);
+                yield return WaitFrames(6);
+                yield return CaptureShot("10-edge-resize-21x9");
+
+                // Edge case 3: close and reopen the Sphere Grid cleanly.
+                edgeHost.TapUpdates(X, 2); // open Quit confirmation
+                yield return WaitFrames(24);
+                edgeHost.TapUpdates(C, 2); // confirm Yes (default cursor 0)
+                double closeWait = Time.realtimeSinceStartupAsDouble;
+                while (edgeHost.View.Current is { } cs && cs.SphereGrid.Open)
+                {
+                    if (Time.realtimeSinceStartupAsDouble - closeWait > 10.0)
+                    {
+                        Finish(false, "grid-lines edge: sphere grid did not close");
+                        yield break;
+                    }
+                    yield return null;
+                }
+                yield return WaitFrames(12);
+                // Reopen Sphere Grid from field menu (cursor is still on Sphere Grid).
+                edgeHost.TapUpdates(Enter, 3);
+                double reopenWait = Time.realtimeSinceStartupAsDouble;
+                while (edgeHost.View.Current is not { } rs || !rs.SphereGrid.Open || !grid.Board.Open || grid.Board.NodeCount == 0 || grid.Board.Fading)
+                {
+                    if (Time.realtimeSinceStartupAsDouble - reopenWait > 15.0)
+                    {
+                        Finish(false, "grid-lines edge: sphere grid did not reopen cleanly");
+                        yield break;
+                    }
+                    yield return null;
+                }
+                yield return WaitFrames(10);
+                yield return CaptureShot("11-edge-reopened");
+                Debug.Log($"ffx selftest sphere-grid: edge checks PASS (f7 round-trip, resize 4:3+21:9, close+reopen nodes={grid.Board.NodeCount})");
             }
 
             Finish(true, $"grid-lines pass: nodes={board.NodeCount} links={board.LinkCount} shots={_shotsTaken}");
@@ -937,7 +998,7 @@ namespace FFXU.Runtime
 
         private IEnumerator MeasureGridPhase(string phase, double seconds, SphereGridView grid,
             ProfilerRecorder recMain, ProfilerRecorder recWaitPresent, ProfilerRecorder recPresentWait,
-            ProfilerRecorder recWaitFps, ProfilerRecorder recRender, ProfilerRecorder recGpu, Action? perFrame)
+            ProfilerRecorder recWaitFps, ProfilerRecorder recRender, ProfilerRecorder recGpu, ProfilerRecorder recGc, Action? perFrame)
         {
             for (double w0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - w0 < 0.8;)
             {
@@ -949,8 +1010,8 @@ namespace FFXU.Runtime
             var gpuMs = new List<double>(1024);
             var frameGap = new List<double>(1024);
             var drawMs = new List<double>(1024);
-            long vertsSum = 0, indicesSum = 0, flushesSum = 0;
-            int samples = 0;
+            long vertsSum = 0, indicesSum = 0, flushesSum = 0, gcSum = 0, gcMax = 0;
+            int samples = 0, gcSamples = 0;
             double start = Time.realtimeSinceStartupAsDouble;
             while (Time.realtimeSinceStartupAsDouble - start < seconds)
             {
@@ -967,6 +1028,13 @@ namespace FFXU.Runtime
                 }
                 if (recRender.Valid && recRender.LastValue > 0) renderMs.Add(recRender.LastValue * 1e-6);
                 if (recGpu.Valid && recGpu.LastValue > 0) gpuMs.Add(recGpu.LastValue * 1e-6);
+                if (recGc.Valid)
+                {
+                    long gcb = recGc.LastValue;
+                    gcSum += gcb;
+                    if (gcb > gcMax) gcMax = gcb;
+                    gcSamples++;
+                }
                 drawMs.Add(grid.Canvas.LastDrawMs);
                 vertsSum += grid.Canvas.LastVertexCount;
                 indicesSum += grid.Canvas.LastIndexCount;
@@ -978,17 +1046,19 @@ namespace FFXU.Runtime
             double avgVerts = samples > 0 ? (double)vertsSum / samples : 0.0;
             double avgIndices = samples > 0 ? (double)indicesSum / samples : 0.0;
             double avgFlushes = samples > 0 ? (double)flushesSum / samples : 0.0;
+            double avgGc = gcSamples > 0 ? (double)gcSum / gcSamples : -1.0;
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx selftest sphere-grid: cost phase={0} frames={1} {2}x{3} main_work mean={4:F3}ms p95={5:F3}ms | " +
                 "render mean={6:F3}ms p95={7:F3}ms | gpu mean={8:F3}ms p95={9:F3}ms | " +
                 "canvas_draw mean={10:F3}ms p95={11:F3}ms verts={12:F0} tris={13:F0} flushes={14:F1} | " +
-                "frame_gap mean={15:F3}ms ({16:F1} fps)",
+                "gc_alloc mean={15:F0}B max={16}B | frame_gap mean={17:F3}ms ({18:F1} fps)",
                 phase, frameGap.Count, Screen.width, Screen.height,
                 StatMean(mainWork), StatPct(mainWork, 0.95),
                 StatMean(renderMs), StatPct(renderMs, 0.95),
                 StatMean(gpuMs), StatPct(gpuMs, 0.95),
                 StatMean(drawMs), StatPct(drawMs, 0.95),
                 avgVerts, avgIndices / 3.0, avgFlushes,
+                avgGc, gcMax,
                 gapMean, fps));
         }
 
