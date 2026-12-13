@@ -262,8 +262,14 @@ namespace FFXU.Tests
                 hud1.Cover(true);
                 Assert.AreEqual(default(UnityEngine.Rect), BattleCameraBar.DrawnBound, "covering clears the bound");
 
-                // Re-drawn, then disposed: the bound is reset so post-battle mod windows don't keep out of a stale rect.
+                // Review B257: a draw while covered (the bar is 100000 px off screen) is not published, and the uncover
+                // publishes the last on-screen bound at once, before the next game update re-renders the bar.
+                hud1.CameraBar.SetDrawnBound(new UnityEngine.Rect(-99200f, 12f, 220f, 36f));
+                Assert.AreEqual(default(UnityEngine.Rect), BattleCameraBar.DrawnBound, "nothing kept clear while covered");
                 hud1.Cover(false);
+                Assert.AreEqual(rect1, BattleCameraBar.DrawnBound, "uncover restores the bound without a re-render");
+
+                // Re-drawn, then disposed: the bound is reset so post-battle mod windows don't keep out of a stale rect.
                 hud1.CameraBar.SetDrawnBound(rect1);
                 Assert.AreEqual(rect1, BattleCameraBar.DrawnBound);
                 hud1.Dispose();
