@@ -26,7 +26,7 @@ _xboss_pid_info() {
     _xboss_proc_state=""
     _xboss_proc_start=""
     [[ $pid =~ ^[1-9][0-9]*$ && -r /proc/$pid/stat ]] || return 1
-    IFS= read -r stat_line < "/proc/$pid/stat" 2>/dev/null || return 1
+    { IFS= read -r stat_line < "/proc/$pid/stat"; } 2>/dev/null || return 1
     rest=${stat_line##*) }
     read -r -a fields <<< "$rest"
     _xboss_proc_state=${fields[0]:-}
