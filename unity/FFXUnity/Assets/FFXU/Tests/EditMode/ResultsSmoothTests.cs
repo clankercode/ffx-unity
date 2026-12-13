@@ -174,5 +174,19 @@ namespace FFXU.Tests.EditMode
                 anim.Step(1f / 60f);
             }), Is.EqualTo(0), "ResultsSizeAnimator allocates 0 bytes");
         }
+
+        [Test]
+        public void StylesheetUsesFixedNumericWidthsAndNoHardExchangeDisplaySnap()
+        {
+            string uss = System.IO.File.ReadAllText("Assets/FFXU/Runtime/UI/Resources/ffxu-battle-results.uss");
+            Assert.That(uss, Does.Contain(".br-level { width: 78px;"), "sphere level keeps a fixed width");
+            Assert.That(uss, Does.Contain(".br-next { width: 138px;"), "to-next count keeps a fixed width");
+            Assert.That(uss, Does.Contain(".br-ap-cell { width: 152px;"), "AP cell keeps a fixed width");
+            Assert.That(uss, Does.Contain(".br-party-value { min-width: 112px;"), "party gil keeps a right-aligned min width");
+            Assert.That(uss, Does.Contain(".br-col-gear > * { flex-shrink: 0; }"), "gear column keeps its rows above the tray");
+            Assert.That(uss, Does.Not.Contain(".br-exchange .br-col-gil, .br-exchange .br-col-items { display: none; }"),
+                "exchange column swap is animated smoothly in BattleEndView, never snapped by display:none");
+            Assert.That(uss, Does.Contain("min-height: 44px;"), "hint bar keeps a steady height when Done/Back appear");
+        }
     }
 }
