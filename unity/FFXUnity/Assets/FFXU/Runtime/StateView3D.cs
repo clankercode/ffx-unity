@@ -3164,6 +3164,9 @@ namespace FFXU.Runtime
             private ushort[]? _clipBases;
             private readonly List<(Transform Node, int Element)> _clipNodes = new List<(Transform, int)>();
             private readonly Dictionary<int, Transform> _clipNodeByElement = new Dictionary<int, Transform>();
+            // review (B298): each rigid part's base node, resolved once in AttachClipBases (null: none), so Play looks
+            // nothing up per frame
+            private Transform?[] _clipRigidNode = Array.Empty<Transform?>();
 
             /// <summary>Lane B298: whether <see cref="AttachClipBases"/> gave this driver its model's base elements.</summary>
             internal bool HasClipBases => _clipBases != null;
@@ -3180,6 +3183,7 @@ namespace FFXU.Runtime
                 _clipBases = bases is { Length: > 0 } && _rigid.Length > 0 ? bases : null;
                 _clipNodes.Clear();
                 _clipNodeByElement.Clear();
+                _clipRigidNode = Array.Empty<Transform?>();
                 if (_clipBases == null) return;
                 const string prefix = "SkeletonNode_";
                 foreach (var t in InstanceRoot.GetComponentsInChildren<Transform>(true))
@@ -3190,11 +3194,17 @@ namespace FFXU.Runtime
                     _clipNodeByElement.Add(e, t);
                     if (!_boneElements.ContainsKey(t)) _clipNodes.Add((t, e));
                 }
+                _clipRigidNode = new Transform?[_rigid.Length];
+                for (int i = 0; i < _rigid.Length; i++)
+                {
+                    int id = _rigid[i].Model;
+                    if (id >= 0 && id < _clipBases.Length && _clipNodeByElement.TryGetValue(_clipBases[id], out var node))
+                        _clipRigidNode[i] = node;
+                }
             }
 
             private int PlaceClipRigid(ReserveIdle.Clip clip, float seconds)
             {
-                var bases = _clipBases!;
                 for (int i = 0; i < _clipNodes.Count; i++)
                 {
                     var (node, e) = _clipNodes[i];
@@ -3204,10 +3214,11 @@ namespace FFXU.Runtime
                     node.localScale = s;
                 }
                 int placed = 0;
-                foreach (var (t, id, _) in _rigid)
+                for (int i = 0; i < _clipRigidNode.Length; i++)
                 {
-                    if (t == null || id < 0 || id >= bases.Length) continue;
-                    if (!_clipNodeByElement.TryGetValue(bases[id], out var node) || node == null) continue;
+                    var t = _rigid[i].Target;
+                    var node = _clipRigidNode[i];
+                    if (t == null || node == null) continue;
                     var local = (t.parent != null ? t.parent.worldToLocalMatrix : Matrix4x4.identity) * node.localToWorldMatrix;
                     var m = Pose.FromBoneMatrix(local);
                     if (m.Solid) SetLocal(t, m);
