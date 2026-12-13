@@ -4,7 +4,7 @@
     border-top-width: 3px; border-top-color: #87cec0;
 }
 .pc-shell-compact { left: 15%; right: 15%; top: 20%; bottom: 20%; }
-/* Lane B273: Interface scale above 125% (panel scale above 1): rows sized by the scale need nearly the whole window. */
+/* Lane B273: Interface scale above 106% (panel scale above 0.85): rows sized by the scale need nearly the whole window. */
 .pc-shell.pc-shell-large { left: 2%; right: 2%; top: 3%; bottom: 3%; }
 .pc-body { flex-grow: 1; flex-direction: row; min-height: 0; }
 .pc-rail { width: 29%; min-width: 175px; background-color: #143944; padding: 24px 16px; border-right-width: 1px; border-right-color: #4c777a; }

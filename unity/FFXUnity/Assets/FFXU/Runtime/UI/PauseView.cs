@@ -788,8 +788,9 @@ namespace FFXU.Runtime.UI
             if (tickBegan != 0) _firstTickTicks = System.Diagnostics.Stopwatch.GetTimestamp() - tickBegan;
         }
 
-        /// <summary>Lane B273: the panel scale above which the Esc menu and Settings use the large box.</summary>
-        internal const float LargeShellAbove = 1.0001f;
+        /// <summary>Lane B273: the panel scale above which the Esc menu and Settings use the large box (0.85: Interface scale
+        /// above 106%; at 125% = the old 100% size the compact box already cut off its last row at 16:9).</summary>
+        internal const float LargeShellAbove = 0.85f;
         internal bool LargeShellForTest => _box.ClassListContains("pc-shell-large");
 
         /// <summary>Lane B273: above the old 100% panel scale the menu's rows outgrow a box sized in screen percent, so the
