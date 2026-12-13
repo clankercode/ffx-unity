@@ -218,7 +218,13 @@ namespace FFXU.Runtime
                             // Review B246: it draws this variant already. Applying it again would make new sheet draws
                             // (PartyHairRuntime snaps the hair back to rest) and spend the frame's share, every frame
                             // another actor's job keeps the detail sync pending.
-                            if (instance.HairApplied == variant && instance.HairPending == null) return true;
+                            // Review B258: still stamp it, or a look or settings revision leaves StageDetailSync.NeedsSync
+                            // true for good and every stage calls this again each frame.
+                            if (instance.HairApplied == variant && instance.HairPending == null)
+                            {
+                                instance.StampDetailState();
+                                return true;
+                            }
                             // One actor a frame, as many as stay under the share: a look switch moves the whole party at once.
                             if (!HairPrepBudget.ApplyStep())
                             {
@@ -718,8 +724,10 @@ namespace FFXU.Runtime
                     {
                         var p = parts[i];
                         // Lane B258: skip garment capture and solve for meshes already proven to have nothing to change.
+                        // Review B258: the drape turns strips before the hang reads them, so it is part of the key.
+                        bool draped = variant.Drape && p.ClothSubmeshes != null;
                         if (i < job.Source.Garments.Length && job.Source.Garments[i] != null
-                            && _garmentNoChange.Contains((p.Base, displaced)))
+                            && _garmentNoChange.Contains((p.Base, draped, displaced)))
                             job.Source.Garments[i] = null;
                         job.Data[i] = new HairPartData(p.Base, wantGuides: p.Skinned,
                             wantUv2: displaced && p.MeshIndex >= 0 && p.PrimitiveIndices != null,
@@ -939,11 +947,18 @@ namespace FFXU.Runtime
                     bases[i] = baseMesh;
                     hairSubmeshes[i] = i < job.Plan.Length ? job.Plan[i].HairSubmeshes : null;
                     // Lane B258: cache "nothing to change" per source mesh so later variants skip garment capture & pass.
+                    // Review B258: keyed by what the hang read (drape and swapped UV2). Only when it read the base mesh
+                    // itself (no strip turned, no UV2 swapped) does the base mesh stand for its own garment.
                     if (i < job.Source.Garments.Length && job.Source.Garments[i] != null
                         && i < job.Plan.Length && !job.Plan[i].Garment && baseMesh != null)
                     {
-                        _garmentNoChange.Add((baseMesh, displaced));
-                        if (!displaced && job.Plan[i].Uv2 == null) _garmentMeshes[baseMesh] = baseMesh;
+                        bool draped = job.Variant.Drape && job.Source.Parts[i].ClothSubmeshes != null;
+                        _garmentNoChange.Add((baseMesh, draped, displaced));
+                        if (job.Plan[i].Strips == 0 && job.Plan[i].Uv2 == null)
+                        {
+                            _garmentNoChange.Add((baseMesh, false, false));
+                            _garmentMeshes[baseMesh] = baseMesh;
+                        }
                     }
                 }
                 var primaryInfo = job.Primary >= 0 && job.Primary < job.Plan.Length ? job.Plan[job.Primary].Weights?.Info : null;

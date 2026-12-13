@@ -658,6 +658,83 @@ namespace FFXU.Tests.EditMode
         }
 
         [UnityTest]
+        public IEnumerator ASettingsChangeThatKeepsTheVariantIsSyncedOnce()
+        {
+            // Review B258: an instance that already draws its variant must still take the new look and settings
+            // stamps, or StageDetailSync.NeedsSync stays true and every stage syncs it every frame from then on.
+            var root = new GameObject("HairColdPrep");
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                var made = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(made);
+                var instance = made.Result!;
+                try
+                {
+                    Assert.IsNotNull(instance.HairApplied, "the hair was applied");
+                    Assert.IsFalse(StageDetailSync.NeedsSync(instance), "current after the first apply");
+                    var draws = instance.HairDraws;
+                    ModelDetailSettings.NotifyChanged();
+                    Assert.IsTrue(StageDetailSync.NeedsSync(instance), "a settings revision asks for a sync");
+                    Assert.IsTrue(StageDetailSync.Sync(instance, out bool swapped), "the same variant is ready at once");
+                    Assert.IsFalse(swapped, "nothing swapped: the variant is the same");
+                    Assert.AreSame(draws, instance.HairDraws, "the sheets are kept");
+                    Assert.IsFalse(StageDetailSync.NeedsSync(instance), "one sync makes it current again");
+                }
+                finally { Release(instance); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [UnityTest]
+        public IEnumerator ADrapedVariantHangsItsGarmentsAfterAnUndrapedOne()
+        {
+            // Review B258: the drape turns cloth strips before the garment hang reads them, so an undraped variant's
+            // "nothing to change" must not skip the hang of a draped one. Undraped first, then draped, on the worker
+            // path; the draped one must draw what the synchronous path draws.
+            var root = new GameObject("HairColdPrep");
+            int compared = 0;
+            try
+            {
+                foreach (string model in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007" })
+                {
+                    var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), model + ".glb"), "chr", model, CancellationToken.None);
+                    yield return Until(load);
+                    using var asset = load.Result!;
+                    Instance? plain = null, draped = null, synchronous = null;
+                    try
+                    {
+                        var made = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: false);
+                        yield return Until(made);
+                        plain = made.Result!;
+                        made = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: true);
+                        yield return Until(made);
+                        draped = made.Result!;
+                        if (draped.HairApplied == null) continue;
+                        HairAsset.ForceSyncHairForTest = true;
+                        made = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: true);
+                        yield return Until(made);
+                        HairAsset.ForceSyncHairForTest = false;
+                        synchronous = made.Result!;
+                        SameLook(draped, synchronous, model + " draped after undraped");
+                        compared++;
+                    }
+                    finally
+                    {
+                        HairAsset.ForceSyncHairForTest = false;
+                        if (plain != null) Release(plain);
+                        if (draped != null) Release(draped);
+                        if (synchronous != null) Release(synchronous);
+                    }
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+            Assert.GreaterOrEqual(compared, 3, "most party models compared");
+        }
+
+        [UnityTest]
         public IEnumerator StagesSwapInDetailMeshesWhenHairJobFinishesAfterOpen()
         {
             // Lane B258 (B246 follow-up c): PartyPickerStage, LoadingView, SpoilsModelStage and EnemyModelPreview
