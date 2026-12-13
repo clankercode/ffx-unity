@@ -100,7 +100,8 @@ namespace FFXU.Tests
             var rooms = new ushort[] { 122, 108, 214, 239, 306, 320 };
             var done = new ushort[] { 164, 344, 998, 1550, 2145, 2775 };
             var skipStory = new ushort[] { 164, 0, 998, 1550, 0, 2775 };
-            var exits = new ushort[] { 103, 45, 90, 80, 226, 318 };
+            var exits = new ushort[] { 103, 45, 90, 106, 226, 318 };
+            var from = new ushort[] { 0, 0, 0, 1542, 0, 0 };
             Assert.That(CloisterSite.All.Length, Is.EqualTo(6));
             for (int i = 0; i < 6; i++)
             {
@@ -110,6 +111,7 @@ namespace FFXU.Tests
                 Assert.That(site.DoneStory, Is.EqualTo(done[i]), site.Name + " (native TRIALS done_story)");
                 Assert.That(site.SkipStory, Is.EqualTo(skipStory[i]), site.Name + " (native step done_story)");
                 Assert.That(site.ExitRoom, Is.EqualTo(exits[i]), site.Name + " (post-trial room)");
+                Assert.That(site.UnsolvedFrom, Is.EqualTo(from[i]), site.Name + " (native TRIALS unsolved_from)");
                 Assert.That(site.Bit, Is.EqualTo((byte)(1 << i)), site.Name + " (Baaj's Anima bit order)");
                 Assert.That(CloisterSite.ForRoom(site.Room), Is.SameAs(site));
                 Assert.That(CloisterSite.Find(site.Name.ToUpperInvariant()), Is.SameAs(site));
@@ -128,6 +130,22 @@ namespace FFXU.Tests
             Assert.That(djose.SphereTaken(0x04), Is.True);
             Assert.That(djose.SphereTaken(0x3b), Is.False);
             Assert.That(djose.Finished(997), Is.False);
+        }
+
+        [Test]
+        public void MacalaniaIsUnsolvedOnlyOnTheWayOut()
+        {
+            // B268: the way in (1530, before Seymour) passes the cloister solved; the trial is open from 1542 to 1550
+            var mac = CloisterSite.Find("Macalania");
+            Assert.That(mac.Unsolved(1530), Is.False, "way in");
+            Assert.That(mac.Unsolved(1541), Is.False);
+            Assert.That(mac.Unsolved(1542), Is.True);
+            Assert.That(mac.Unsolved(1545), Is.True, "way out");
+            Assert.That(mac.Unsolved(1550), Is.False, "done");
+            Assert.That(mac.State(1530, 0x07), Is.EqualTo("not yet open · sphere left"));
+            Assert.That(mac.State(1545, 0x07), Is.EqualTo("not done · sphere left"));
+            foreach (var site in CloisterSite.All)
+                Assert.That(site.Unsolved(site.DoneStory - 1), Is.True, site.Name);
         }
 
         [Test]

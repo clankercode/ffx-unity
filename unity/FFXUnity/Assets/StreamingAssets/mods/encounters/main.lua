@@ -1,4 +1,4 @@
--- Encounter counter (FFXU's own Lua mod, API 2): battles, wins, escapes and gil since the counter was reset, in a
+-- Encounter counter (FFXU's own Lua mod, API 11): battles, wins, escapes and gil since the counter was reset, in a
 -- window built from Lua; HP labels over the enemies Sensor or Scan has shown. ffxu.store keeps the totals across a
 -- live reload (and across restarts: keep_store in mod.toml).
 

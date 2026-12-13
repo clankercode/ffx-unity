@@ -1036,6 +1036,236 @@ end)", Toml("lt", 9));
             Assert.That(_services.Logs("l9"), Does.Contain("bolt 3"));
         }
 
+        [Test]
+        public void Api10ExposesKimahriAndEnemyRonsoRageReadOnly()
+        {
+            _state.Battle = true;
+            _state.KimahriJoined = true;
+            _state.KimahriInBattle = false;
+            _state.KimahriRages.Add(0x3068); // the Rage he starts with
+            _state.Battlers.Add(new ModBattler { Index = 0, Name = "P0", Enemy = false, Revealed = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "E21", Enemy = true, RonsoRage = 0 });
+            Write("r10", @"
+                ffxu.on('update', function()
+                  local k = ffxu.state.kimahri
+                  local e1 = ffxu.state.enemies[1]
+                  local e2 = ffxu.state.enemies[2]
+                  local p1 = ffxu.state.battlers[1]
+                  ffxu.log(string.format('%s %s %d %x %s %s %s',
+                    tostring(k.joined), tostring(k.in_battle), #k.rages, k.rages[1],
+                    tostring(e1.ronso_rage), tostring(e2.ronso_rage), tostring(p1.ronso_rage)))
+                  local ok1 = pcall(function() k.joined = false end)
+                  local ok2 = pcall(function() k.rages[1] = 0 end)
+                  ffxu.log('ro ' .. tostring(ok1) .. ' ' .. tostring(ok2))
+                end)
+                ffxu.on('rage_learnt', function(cmd)
+                  ffxu.log(string.format('learnt %x count %d', cmd, #ffxu.state.kimahri.rages))
+                end)
+                ffxu.on('enemies_changed', function()
+                  ffxu.log('enemies ' .. #ffxu.state.enemies)
+                end)", Toml("r10", 10));
+            Write("r9", @"
+                ffxu.on('update', function()
+                  local e1 = ffxu.state.enemies[1]
+                  ffxu.log(tostring(ffxu.state.kimahri) .. ' ' .. tostring(e1.ronso_rage))
+                end)", Toml("r9", 9));
+            Write("r9ev", "ffxu.on('rage_learnt', function() end)", Toml("r9ev", 9));
+            Write("r9ec", "ffxu.on('enemies_changed', function() end)", Toml("r9ec", 9));
+
+            var host = Load();
+            Assert.That(host.Find("r10").Running, Is.True, host.Find("r10").Error);
+            Assert.That(host.Find("r9").Running, Is.True, host.Find("r9").Error);
+            Assert.That(host.Find("r9ev").Running, Is.False, "API 9 cannot handle rage_learnt");
+            Assert.That(host.Find("r9ev").Error, Does.Contain("mod API 10"));
+            Assert.That(host.Find("r9ec").Running, Is.False, "API 9 cannot handle enemies_changed");
+            Assert.That(host.Find("r9ec").Error, Does.Contain("mod API 10"));
+
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            Assert.That(_services.Logs("r10"), Does.Contain("true false 1 3068 12393 nil nil"), "enemy 20 teaches 0x3069 (12393), non-teacher and party are nil");
+            Assert.That(_services.Logs("r10"), Does.Contain("ro false false"), "kimahri and rages are read-only");
+            Assert.That(_services.Logs("r9"), Does.Contain("nil nil"), "API 9 does not see kimahri or ronso_rage");
+
+            _state.KimahriInBattle = true;
+            _state.KimahriRages.Add(0x3069);
+            host.Fire(ModEvent.RageLearnt, 0x3069);
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(_services.Logs("r10"), Does.Contain("learnt 3069 count 2"));
+            Assert.That(_services.Logs("r10"), Does.Contain("enemies 2"));
+        }
+
+        [Test]
+        public void Api10BareWindowOptionIsApi10Only()
+        {
+            Write("b10", "ffxu.ui.window('w', { bare = true, items = { {'text', 'x'} } })", Toml("b10", 10));
+            Write("b9", "ffxu.ui.window('w', { bare = true, items = { {'text', 'x'} } })", Toml("b9", 9));
+            var host = Load();
+            Assert.That(Window(host, "b10", "w").Bare, Is.True);
+            Assert.That(Window(host, "b9", "w").Bare, Is.False, "bare is API 10 only");
+        }
+
+        [Test]
+        public void Api10BareWindowTakesNoClicksOrKeys()
+        {
+            // review B270: a bare window draws no box, so a button, list or on_key in it would catch the pointer or keys
+            // over the game with nothing on screen to say so
+            Write("bb", @"
+                ffxu.log('button ' .. tostring(pcall(ffxu.ui.window, 'a', { bare = true, items = { {'button', 'x', on_click = function() end} } })))
+                ffxu.log('list ' .. tostring(pcall(ffxu.ui.window, 'b', { bare = true, items = { {'list', {'x'}, on_select = function() end} } })))
+                ffxu.log('key ' .. tostring(pcall(ffxu.ui.window, 'c', { bare = true, on_key = function() end, items = { {'text', 'x'} } })))
+                ffxu.log('image ' .. tostring(pcall(ffxu.ui.window, 'd', { bare = true, items = { {'text', 'x'} } })))", Toml("bb", 10));
+            var host = Load();
+            Assert.That(host.Find("bb").Running, Is.True, host.Find("bb").Error);
+            var logs = _services.Logs("bb");
+            Assert.That(logs, Does.Contain("button false"));
+            Assert.That(logs, Does.Contain("list false"));
+            Assert.That(logs, Does.Contain("key false"));
+            Assert.That(logs, Does.Contain("image true"));
+            Assert.That(Window(host, "bb", "d").Interactive, Is.False);
+            foreach (var id in new[] { "a", "b", "c" })
+                if (Window(host, "bb", id) is { } w) Assert.That(w.Interactive || w.WantsKeys, Is.False, id + " must take nothing");
+        }
+
+        [Test]
+        public void BundledRonsoHintMarksOnlyLivingUnlearntTeachingEnemiesWhenKimahriJoined()
+        {
+            string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, "ronso-hint"))) Assert.Ignore("StreamingAssets/mods/ronso-hint not present");
+            var host = new ModHost(_services, _state, id => id == "ronso-hint" ? true : (bool?)false, () => 0);
+            host.LoadAll(_dir, bundledRoot);
+            var mod = host.Find("ronso-hint");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(mod.Bundled, Is.True);
+            Assert.That(mod.Manifest.Enabled, Is.True, "on by default");
+
+            // First update syncs and drops its update handler (event-driven: no per-update work).
+            _state.Battle = true;
+            _state.KimahriJoined = false;
+            _state.KimahriRages.Add(0x3068); // the Rage he starts with
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "E21", Enemy = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 22, Name = "E22", Enemy = true, RonsoRage = 0x306a });
+            _state.Battlers.Add(new ModBattler { Index = 23, Name = "E21", Enemy = true, RonsoRage = 0 });
+            _state.Battlers.Add(new ModBattler { Index = 24, Name = "E24", Enemy = true, RonsoRage = 0x3068 });
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+
+            // Before Kimahri joins: no icons at all, and update handler removed.
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "no icons before Kimahri joins");
+            Assert.That(host.Handles(ModEvent.Update), Is.False, "update handler removed after first draw");
+            Assert.That(host.Handles(ModEvent.Frame), Is.False, "no frame handler");
+
+            // Kimahri joins: only enemies 20, 21 (both 0x3069) and 22 (0x306a) get icons;
+            // 23 (teaches none) and 24 (0x3068, already learnt) get none.
+            _state.KimahriJoined = true;
+            host.Fire(ModEvent.BattleStart);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(3));
+            var w20 = Window(host, "ronso-hint", "ronso20");
+            var w21 = Window(host, "ronso-hint", "ronso21");
+            var w22 = Window(host, "ronso-hint", "ronso22");
+            Assert.That(w20, Is.Not.Null);
+            Assert.That(w21, Is.Not.Null);
+            Assert.That(w22, Is.Not.Null);
+            Assert.That(Window(host, "ronso-hint", "ronso23"), Is.Null, "non-teaching enemy gets no icon");
+            Assert.That(Window(host, "ronso-hint", "ronso24"), Is.Null, "already-learnt rage gets no icon");
+            Assert.That(w20.Follow, Is.EqualTo(20));
+            Assert.That(w20.Full, Is.True);
+            Assert.That(w20.Bare, Is.True);
+            Assert.That(w20.Title, Is.EqualTo(""));
+            Assert.That(w20.Show, Is.EqualTo(ModShow.Battle));
+            Assert.That(w20.Count, Is.EqualTo(1));
+            Assert.That(w20.Items[0].Kind, Is.EqualTo(ModItemKind.Image));
+            Assert.That(w20.Items[0].ImagePath, Does.EndWith("icon.png"));
+
+            // room_enter firing mid-battle (e.g. a --battle= jump finishing map load) must keep active icons.
+            host.Fire(ModEvent.RoomEnter, 30, 0, "Arena");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(3), "mid-battle room_enter preserves active icons");
+
+            // Kimahri learns 0x3069 by Lancet: both enemies that teach it lose their icons; 22 keeps its own.
+            _state.KimahriRages.Add(0x3069);
+            host.Fire(ModEvent.RageLearnt, 0x3069);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(Window(host, "ronso-hint", "ronso20"), Is.Null);
+            Assert.That(Window(host, "ronso-hint", "ronso21"), Is.Null);
+            Assert.That(Window(host, "ronso-hint", "ronso22"), Is.Not.Null);
+
+            // Enemy 22 dies -> enemies_changed removes her icon.
+            var dead22 = _state.Battlers[2];
+            dead22.Dead = true;
+            _state.Battlers[2] = dead22;
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "dead enemy loses its icon");
+
+            // A reinforcement spawns teaching 0x306d -> icon appears.
+            _state.Battlers.Add(new ModBattler { Index = 25, Name = "E25", Enemy = true, RonsoRage = 0x306d });
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            Assert.That(Window(host, "ronso-hint", "ronso25"), Is.Not.Null);
+
+            // Reinforcement leaves the battle -> icon closes.
+            _state.Battlers.RemoveAt(_state.Battlers.Count - 1);
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "departed enemy loses its icon");
+
+            // Battle ends with an icon still up -> battle_end clears all icons.
+            _state.Battlers.Add(new ModBattler { Index = 26, Name = "E26", Enemy = true, RonsoRage = 0x306b });
+            host.Fire(ModEvent.EnemiesChanged);
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
+            _state.Battle = false;
+            host.Fire(ModEvent.BattleEnd, 12.0, "won");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "battle_end clears all icons");
+        }
+
+        [Test]
+        public void Api10RonsoTrackerFiresRageLearntOnlyInBattleAndEnemiesChangedOnlyOnChanges()
+        {
+            Write("tr", @"
+                ffxu.on('rage_learnt', function(cmd) ffxu.log(string.format('rage %x', cmd)) end)
+                ffxu.on('enemies_changed', function() ffxu.log('ec ' .. #ffxu.state.enemies) end)", Toml("tr", 10));
+            var host = Load();
+            _services.Calls.Clear();
+            var tracker = new RonsoTracker();
+
+            // Loading a save outside battle with existing rages must NOT fire rage_learnt or enemies_changed.
+            _state.Battle = false;
+            _state.KimahriJoined = true;
+            _state.KimahriRages.Add(0x3068);
+            tracker.Update(_state, false, host);
+            _state.KimahriRages.Add(0x3069); // e.g., loading a later save
+            tracker.Update(_state, false, host);
+            Assert.That(_services.Logs("tr").Count, Is.EqualTo(0), "loading rages outside battle never fires rage_learnt");
+
+            // Battle starts with enemy 20: enemies_changed fires once, not rage_learnt.
+            _state.Battle = true;
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, RonsoRage = 0x306a });
+            tracker.Update(_state, true, host);
+            Assert.That(_services.Logs("tr").Count, Is.EqualTo(1));
+            Assert.That(_services.Logs("tr")[0], Is.EqualTo("ec 1"));
+
+            // Unchanged battle update: zero events fired.
+            tracker.Update(_state, false, host);
+            Assert.That(_services.Logs("tr").Count, Is.EqualTo(1));
+
+            // Lancet teaches 0x306a mid-battle: rage_learnt fires once.
+            _state.KimahriRages.Add(0x306a);
+            tracker.Update(_state, false, host);
+            Assert.That(_services.Logs("tr").Count, Is.EqualTo(2));
+            Assert.That(_services.Logs("tr")[1], Is.EqualTo("rage 306a"));
+
+            // Next unchanged update: does not refire rage_learnt.
+            tracker.Update(_state, false, host);
+            Assert.That(_services.Logs("tr").Count, Is.EqualTo(2));
+
+            // Enemy dies -> enemies_changed fires.
+            var dead = _state.Battlers[0];
+            dead.Dead = true;
+            _state.Battlers[0] = dead;
+            tracker.Update(_state, false, host);
+            Assert.That(_services.Logs("tr").Count, Is.EqualTo(3));
+        }
+
         private static string Toml2(string id, string extra = "") => Toml(id, 2, extra);
 
         private ModWindow Window(ModHost host, string mod, string id)
@@ -1060,7 +1290,7 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(10));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(11));
         }
 
         [Test]

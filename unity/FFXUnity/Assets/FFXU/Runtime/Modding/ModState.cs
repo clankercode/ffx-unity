@@ -59,6 +59,8 @@ namespace FFXU.Modding
         /// <summary>Lane B272: Overdrive gauge fill and max, and whether FFX's enemy gauge flag shows it.</summary>
         public int Limit, LimitMax;
         public bool LimitBar;
+        /// <summary>Lane B270 (API 10): the Ronso Rage command id this enemy teaches via Lancet (0 when none or party).</summary>
+        public int RonsoRage;
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
@@ -66,7 +68,8 @@ namespace FFXU.Modding
             && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
             && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y && InFront == o.InFront
             && StatusMask == o.StatusMask && HasStatusMask == o.HasStatusMask
-            && Limit == o.Limit && LimitMax == o.LimitMax && LimitBar == o.LimitBar;
+            && Limit == o.Limit && LimitMax == o.LimitMax && LimitBar == o.LimitBar
+            && RonsoRage == o.RonsoRage;
     }
 
     /// <summary>
@@ -115,6 +118,14 @@ namespace FFXU.Modding
         /// </summary>
         public bool LightningKnown;
         public int LightningStrikes, LightningDodged, LightningBest, LightningStreak;
+
+        // ---- API 10 (lane B270) ----
+        /// <summary>
+        /// Kimahri's party membership (active or reserve), active battle presence, and learnt Ronso Rage command ids
+        /// (<see cref="FFXU.Interop.FfxGame.Ronso"/>).
+        /// </summary>
+        public bool KimahriJoined, KimahriInBattle;
+        public readonly List<int> KimahriRages = new List<int>();
     }
 }
 
@@ -247,6 +258,92 @@ namespace FFXU.Modding
             _prev.Clear();
             _prev.AddRange(_next);
             _seeded = true;
+        }
+    }
+
+    /// <summary>
+    /// Lane B270 (API 10): detects newly learnt Ronso Rages during an active battle (<c>rage_learnt</c>) and changes
+    /// to the enemy roster or Kimahri's joined flag (<c>enemies_changed</c>), with zero GC allocations per update.
+    /// </summary>
+    public sealed class RonsoTracker
+    {
+        private struct EnemySig
+        {
+            public int Index, RonsoRage;
+            public bool Dead;
+        }
+
+        private readonly int[] _prevRages = new int[32];
+        private readonly int[] _newRages = new int[32];
+        private int _prevRageCount;
+        private bool _seeded;
+        private readonly EnemySig[] _prevEnemies = new EnemySig[11];
+        private int _prevEnemyCount;
+        private bool _prevJoined;
+
+        public void Reset()
+        {
+            _seeded = false;
+            _prevRageCount = 0;
+            _prevEnemyCount = 0;
+            _prevJoined = false;
+        }
+
+        /// <summary>
+        /// Steps the tracker against <paramref name="state"/> and fires <see cref="ModEvent.RageLearnt"/> /
+        /// <see cref="ModEvent.EnemiesChanged"/> on <paramref name="host"/> as needed.
+        /// Returns the number of newly learnt rages fired.
+        /// </summary>
+        public int Update(ModState state, bool battleStarted, ModHost host, System.Action<int> onRageLearnt = null)
+        {
+            var rages = state.KimahriRages;
+            int count = System.Math.Min(rages.Count, _prevRages.Length);
+            int learnedCount = 0;
+            if (_seeded && state.Battle && !battleStarted)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int cmd = rages[i];
+                    bool had = false;
+                    for (int j = 0; j < _prevRageCount; j++)
+                        if (_prevRages[j] == cmd) { had = true; break; }
+                    if (!had && learnedCount < _newRages.Length) _newRages[learnedCount++] = cmd;
+                }
+            }
+            for (int i = 0; i < count; i++) _prevRages[i] = rages[i];
+            _prevRageCount = count;
+            _seeded = true;
+            for (int i = 0; i < learnedCount; i++)
+            {
+                onRageLearnt?.Invoke(_newRages[i]);
+                host.Fire(ModEvent.RageLearnt, _newRages[i]);
+            }
+
+            if (!state.Battle)
+            {
+                _prevEnemyCount = 0;
+                _prevJoined = state.KimahriJoined;
+                return learnedCount;
+            }
+            int enemyCount = 0;
+            bool changed = _prevJoined != state.KimahriJoined;
+            var battlers = state.Battlers;
+            for (int i = 0; i < battlers.Count; i++)
+            {
+                var b = battlers[i];
+                if (!b.Enemy || enemyCount >= _prevEnemies.Length) continue;
+                if (!changed && (enemyCount >= _prevEnemyCount
+                    || _prevEnemies[enemyCount].Index != b.Index
+                    || _prevEnemies[enemyCount].Dead != b.Dead
+                    || _prevEnemies[enemyCount].RonsoRage != b.RonsoRage))
+                    changed = true;
+                _prevEnemies[enemyCount++] = new EnemySig { Index = b.Index, Dead = b.Dead, RonsoRage = b.RonsoRage };
+            }
+            if (enemyCount != _prevEnemyCount) changed = true;
+            _prevEnemyCount = enemyCount;
+            _prevJoined = state.KimahriJoined;
+            if (changed) host.Fire(ModEvent.EnemiesChanged);
+            return learnedCount;
         }
     }
 }
