@@ -127,6 +127,15 @@ pub fn chr_path(name: &str) -> Option<String> {
     ))
 }
 
+/// The PS2 `.chr` path of an FFX-2 model (`ffx_ps2/ffx2/master/jppc/chr/pc/c001/mdl/c001.chr`).
+#[must_use]
+pub fn x2_chr_path(name: &str) -> Option<String> {
+    let (dir, _) = kind_of(name)?;
+    Some(format!(
+        "ffx_ps2/ffx2/master/jppc/chr/{dir}/{name}/mdl/{name}.chr"
+    ))
+}
+
 /// A model's own motion groups (`resident0..3.mgrp`).
 fn resident(dir: &str, name: &str) -> Vec<String> {
     (0..4)
@@ -526,12 +535,51 @@ impl Importer {
 
     /// Lane B208: the per-strand cloth parameters of model `name`'s PS2 model
     /// ([`cloth_params_in`]); empty without its `.chr` or when it has no cloth.
+    /// Names prefixed with `x2_` read from `FFX2_Data.vbf`.
     #[must_use]
     pub fn character_cloth_params(&self, name: &str) -> Vec<ClothStrandParams> {
+        let lower = name.trim().to_ascii_lowercase();
+        if let Some(x2_name) = lower.strip_prefix("x2_") {
+            return x2_chr_path(x2_name)
+                .and_then(|p| self.read_x2(&p).ok())
+                .map(|b| cloth_params_in(&b))
+                .unwrap_or_default();
+        }
         chr_path(name)
             .and_then(|p| self.read(&p).ok())
             .map(|b| cloth_params_in(&b))
             .unwrap_or_default()
+    }
+
+    pub(crate) fn x2_character_points(&self, x2_name: &str) -> Vec<Point> {
+        x2_chr_path(x2_name)
+            .and_then(|p| self.read_x2(&p).ok())
+            .map(|b| points_in(&b))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn x2_character_skeleton(&self, x2_name: &str) -> Option<Vec<Bone>> {
+        let chr = self.read_x2(&x2_chr_path(x2_name)?).ok()?;
+        let skel = ffx_motion::Skeleton::from_chr(&chr).ok()?;
+        Some(
+            skel.bones
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let deg = |v: i16| (f32::from(v) / 100.0).to_radians();
+                    Bone {
+                        parent: (usize::from(b.parent) != i).then_some(b.parent),
+                        translation: b.translation.map(|v| f32::from(v) / 1000.0),
+                        rotation: ffx_motion::euler_xyz(
+                            deg(b.rotation[0]),
+                            deg(b.rotation[1]),
+                            deg(b.rotation[2]),
+                        ),
+                        scale: b.scale.map(|v| (f32::from(v) / 4096.0).trunc().max(1.0)),
+                    }
+                })
+                .collect(),
+        )
     }
 
     /// Model `name`'s PS2 skeleton (its `.chr` bind pose, which the game's

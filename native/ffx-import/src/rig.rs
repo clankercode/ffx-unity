@@ -2673,6 +2673,22 @@ impl Importer {
         }
     }
 
+    /// Writes `<full_name>.rig.json` beside `glb` for an FFX-2 character model
+    /// (`x2_name`, e.g. `c001`, `c026`, `c201`, `c202`).
+    pub(crate) fn write_x2_rig_map(&self, full_name: &str, x2_name: &str, glb: &Path) {
+        let out = side_path(glb);
+        if is_current_rig_file(&out) {
+            return;
+        }
+        let Some(bones) = self.x2_character_skeleton(x2_name) else {
+            return;
+        };
+        let points = self.x2_character_points(x2_name);
+        if let Ok(rig) = label_person(full_name, &bones, &points) {
+            let _ = write_rig_file(&out, &rig);
+        }
+    }
+
     /// Writes `<cache>/chr/<model>.rig.json` for every model in the archive
     /// that has a skeleton, without re-importing any `.glb` files, and returns
     /// the [`RigReport`].

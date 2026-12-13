@@ -66,6 +66,7 @@ namespace FFXU.Runtime
         private string[] _actorFilter = Array.Empty<string>();
         private string[] _views = { "full", "body", "face", "hand-l", "hand-r" };
         private bool _verifyLive;
+        private bool _walkBeforeCapture;
         private int _roomLeakCount;
         private int _jumpMap = -1, _jumpEnt;
         private string _jumpFromLevel = "";
@@ -93,6 +94,7 @@ namespace FFXU.Runtime
             _battle = GameSettings.Arg("battle");
             _party = GameSettings.Arg("party");
             _verifyLive = GameSettings.Flag("md-verify-live");
+            _walkBeforeCapture = GameSettings.Flag("md-walk");
             _roomLeakCount = Math.Max(0, GameSettings.Int("md-room-leak", 0));
             if (GameSettings.Arg("md-jump") is { Length: > 0 } jmp)
             {
@@ -394,16 +396,27 @@ namespace FFXU.Runtime
                 for (int i = 0; i < 30; i++) yield return null;
             }
 
-            string syncModel = _actorFilter.Length > 0 ? _actorFilter[0] : "c001";
-            double syncDeadline = Time.realtimeSinceStartupAsDouble + 4.5;
-            while (Time.realtimeSinceStartupAsDouble < syncDeadline && host.View.Current is { } ss)
+            if (_walkBeforeCapture && !inBattle)
             {
-                var a = FindActor(ss, syncModel);
-                if (a != null && a.MotionFrame >= 0f && a.MotionFrame <= 2.5f) break;
-                yield return null;
+                // Hold synthetic stick so the leader is captured mid-stride (B302 feasibility walk check).
+                GameInput.SyntheticStick = new Vector2(0.35f, 1.0f);
+                double walkUntil = Time.realtimeSinceStartupAsDouble + 0.55;
+                while (Time.realtimeSinceStartupAsDouble < walkUntil) yield return null;
+            }
+            else
+            {
+                string syncModel = _actorFilter.Length > 0 ? _actorFilter[0] : "c001";
+                double syncDeadline = Time.realtimeSinceStartupAsDouble + 4.5;
+                while (Time.realtimeSinceStartupAsDouble < syncDeadline && host.View.Current is { } ss)
+                {
+                    var a = FindActor(ss, syncModel);
+                    if (a != null && a.MotionFrame >= 0f && a.MotionFrame <= 2.5f) break;
+                    yield return null;
+                }
             }
 
             bool paused = host.Game != null && host.Game.SetPaused(true);
+            if (_walkBeforeCapture) GameInput.SyntheticStick = Vector2.zero;
             for (int i = 0; i < 4; i++) yield return null;
 
             var snap = host.View.Current;
