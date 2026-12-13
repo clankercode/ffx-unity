@@ -47,19 +47,19 @@ namespace FFXU.Runtime.RoomMap
         {
             MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.Creature,
             MarkerKind.Destination, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.OpenedChest,
-            MarkerKind.Exit, MarkerKind.Ping
+            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer
         };
         internal static readonly string[] LegendNames =
         {
             "You", "Party", "People", "Creatures",
             "Objective", "Save sphere", "Treasure", "Opened",
-            "Exit", "Ping"
+            "Exit", "Ping", "Primer"
         };
         internal static readonly bool[] LegendAlways =
         {
             true, true, true, true,
             true, true, true, true,
-            true, false
+            true, false, false
         };
 
         private readonly MapOpenState _state = new();
@@ -149,7 +149,7 @@ namespace FFXU.Runtime.RoomMap
         private RenderTexture? _icons;
         private Rect _pictureRect, _chromeRect, _captionRect;
         private float _compassShown = -1, _dimShown = -1, _chromeShown = -1, _pinsShown = -1, _captionShown = -1, _pictureShown = -1, _cornerSize = -1;
-        private readonly int[] _counts = new int[(int)MarkerKind.Destination + 1];
+        private readonly int[] _counts = new int[(int)MarkerKind.Primer + 1];
         internal int DestinationCount => _counts[(int)MarkerKind.Destination];
 
         internal MapOpenState State => _state;
@@ -176,7 +176,7 @@ namespace FFXU.Runtime.RoomMap
         internal string Summary => _renderer == null ? "" :
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
-            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Destination]} destination(s)";
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
@@ -197,7 +197,8 @@ namespace FFXU.Runtime.RoomMap
         {
             Instance = this;
             var args = Environment.GetCommandLineArgs();
-            bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null;
+            bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
+                || GameSettings.Arg("map-primer-check") != null;
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";

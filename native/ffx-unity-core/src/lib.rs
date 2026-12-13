@@ -59,6 +59,7 @@ mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet lea
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
+mod primers; // lane B297 (minimap-fixes): the Al Bhed primers placed in the rooms
 mod sphere_grid; // lane B32 (sphere-grid)
 mod platform;
 mod scene_thunks; // lane B220 (farplane-stop): g_PhyreScene map-object thunks + call-target census
