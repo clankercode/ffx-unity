@@ -61,9 +61,15 @@ namespace FFXU.Runtime.RoomMap
             }
             if (GameSettings.Arg("map-walk") is { } walk && !Late())
             {
-                if (!Number(walk, out int target)) { Finish(false, "--map-walk takes a map number"); yield break; }
-                yield return Walk(map, host, target, Late);
-                if (_walkError != null) { Finish(false, _walkError); yield break; }
+                // MAP or MAP/MAP/...: each leg walks through this room's exit to the next map (lane B297: into a room and
+                // back out, to see the map come back in the room left to)
+                foreach (string leg in walk.Split('/'))
+                {
+                    if (!Number(leg, out int target)) { Finish(false, "--map-walk takes map numbers (MAP or MAP/MAP/...)"); yield break; }
+                    yield return Walk(map, host, target, Late);
+                    if (_walkError != null) { Finish(false, _walkError); yield break; }
+                    Debug.Log($"ffx map: walked to map {target}: shown {map.Showing}, level {host.View.Current?.World.Level}");
+                }
             }
             map.NameForChecks = GameSettings.Arg("map-name");
             while (!Late() && !map.Showing) yield return null;
@@ -538,6 +544,15 @@ namespace FFXU.Runtime.RoomMap
                 return null;
             }
 
+            // a random battle would end the walk and unload the room (bika02 has them): tap F3, the encounter booster,
+            // until it reads none, as the sphere-load check does
+            for (int tries = 0; tries < 6 && host.View.Current is { } b && b.Boosters.Encounters != 0; tries++)
+            {
+                host.TapUpdates(0x3d, 3);
+                double until = Time.realtimeSinceStartupAsDouble + .6;
+                while (Time.realtimeSinceStartupAsDouble < until) yield return null;
+            }
+            if (host.View.Current is { } e && e.Boosters.Encounters != 0) { Finish(false, $"the encounter booster stayed at {e.Boosters.Encounters}"); yield break; }
             if (FirstPrimer() is { } at) yield return WalkNear(map, host, late, at, 40f);
             int before = CountPrimers("before");
             if (before < 1) { Finish(false, "no untaken primer marked before taking it"); yield break; }
