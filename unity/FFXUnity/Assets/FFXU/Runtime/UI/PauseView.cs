@@ -15,11 +15,11 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class PauseView : IDisposable
     {
-        private enum Page { Home, Options, Features, Parameters, Confirm, Quit, Saves, Rename }
+        private enum Page { Home, Options, Features, Parameters, Confirm, Quit, Saves, Rename, Mods }
         /// <summary>The Home page's rows, in order. Add a row here and to <see cref="HomeLabels"/>; nothing else is
         /// indexed by number.</summary>
-        internal enum HomeRow { Resume, Saves, Settings, Features, Parameters, Rename, Quit }
-        private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Rename characters", "Quit to desktop" };
+        internal enum HomeRow { Resume, Saves, Settings, Features, Parameters, Rename, Mods, Quit }
+        private static readonly string[] HomeLabels = { "Resume", "Saves", "Settings", "Special features", "Change parameters", "Rename characters", "Mods", "Quit to desktop" };
         // ---- Character & aeon rename page (shown over this menu's backdrop while the game stays paused) ----
         /// <summary>Shows (true) or hides the Rename characters page; false when unavailable.</summary>
         internal Func<bool, bool> RenamePage;
@@ -70,6 +70,8 @@ namespace FFXU.Runtime.UI
         private static readonly string[] PowerRows = { "Supercharge    Off", "Supercharge    On" };
         private static readonly string[] EncounterRows = { "Encounters    None", "Encounters    Normal", "Encounters    Frequent" };
         private static readonly string[] AutoRows = { "Auto battle    Off", "Auto battle    On" };
+        /// <summary>Lane B290: the Mods page's keys (the filter box shows with many actions).</summary>
+        private static readonly string[] ModsHelp = { "[Esc] Back    [↑↓] Select    [Enter] Run    [Tab] Filter", "[B] Back    [D-pad] Select    [A] Run    [Y] Filter", "[○] Back    [D-pad] Select    [×] Run    [△] Filter" };
         private static readonly string[] KeyboardHelp = { "[Esc] Close    [↑↓] Select    [Enter] Confirm", "[Esc] Back    [↑↓] Select    [←→] Change    [Enter] Confirm" };
         private static readonly string[] PadHelp = { "[View] Close    [D-pad] Select    [A] Confirm", "[B] Back    [D-pad] Select or change    [A] Confirm" };
         private static readonly string[] PlayStationHelp = { "[Share] Close    [D-pad] Select    [×] Confirm", "[○] Back    [D-pad] Select or change    [×] Confirm" };
@@ -98,8 +100,13 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B111: the pixel size of the rail's map frame as laid out now ((0, 0) before the first layout).</summary>
         internal (int Width, int Height) StillSize => _info.StillSize();
         private readonly OptionsPanel _options;
+        /// <summary>Lane B290: the Mods page (Esc › Mods, Settings › Mods › Mod actions).</summary>
+        private readonly ModActionsView _mods;
+        private bool _modsFromOptions;
+        internal ModActionsView ModsViewForTest => _mods;
+        internal void OpenModsForTest(bool fromOptions) => OpenMods(fromOptions);
         private readonly PcMenuBackdrop _background;
-        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>(), Array.Empty<string>() };
+        private readonly string[][] _rows = { HomeLabels, null, new string[4], new string[3], new string[2], QuitRows, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>() };
         private readonly bool[] _homeEnabled = new bool[HomeLabels.Length];
         private readonly Action<int, bool> _select, _category;
         private readonly Action _resume;
@@ -173,6 +180,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _homeEnabled.Length; i++) _homeEnabled[i] = true;
             _homeEnabled[(int)HomeRow.Parameters] = false;
             _homeEnabled[(int)HomeRow.Rename] = false;
+            _homeEnabled[(int)HomeRow.Mods] = false; // lane B290: on while a mod has an action
             _select = Select;
             _category = SetCategory;
             _resume = Resume;
@@ -209,6 +217,8 @@ namespace FFXU.Runtime.UI
             _categories.Root.usageHints = UsageHints.DynamicTransform;
             _menu.Present(HomeLabels, 0, local: _select);
             _options = new OptionsPanel(pages, ui);
+            _mods = new ModActionsView(pages, ui); // lane B290
+            _options.OpenModActions = () => OpenMods(true);
             // The selection recolours rows (background, border, label): with DynamicColor that is a colour update, not a
             // new mesh, so moving the cursor does not allocate in the repaint.
             foreach (var list in new[] { _menu.Root, _categories.Root })
@@ -570,6 +580,8 @@ namespace FFXU.Runtime.UI
         internal struct MenuKeys
         {
             internal bool Escape, View, Settings, Back, Up, Down, Left, Right, Confirm, Toggle, AnyKey;
+            /// <summary>Lane B290: Enter alone (Confirm also takes Space and C, which a text box types).</summary>
+            internal bool Enter;
             internal int Pad;
         }
 
@@ -652,6 +664,7 @@ namespace FFXU.Runtime.UI
             Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
             Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
             AnyKey = k?.anyKey.wasPressedThisFrame == true,
+            Enter = k?.enterKey.wasPressedThisFrame == true || k?.numpadEnterKey.wasPressedThisFrame == true,
         };
 
         /// <summary>
@@ -761,6 +774,7 @@ namespace FFXU.Runtime.UI
             { if (i.View) Resume(); else if (!i.Settings) RenameInput?.Invoke(i); return; }
             if (_page == Page.Quit && (i.Back || i.Settings)) LeftQuit?.Invoke(); // lane B14 (closing: Resume says it)
             if (i.View || i.Settings && _page == Page.Options) { Resume(); return; }
+            if (_page == Page.Mods) { ModsInput(i); return; } // lane B290
             if (i.Settings) { ShowOptions(); return; }
             if (i.Back) { Back(); return; }
             if (_page == Page.Options)
@@ -952,6 +966,10 @@ namespace FFXU.Runtime.UI
             int rename = (int)HomeRow.Rename;
             bool renameAvailable = running && s != null && s.Save.Valid && s.World.Story != 0 && s.World.Map != PcMenuRouting.TitleMap;
             if (_homeEnabled[rename] != renameAvailable) { _homeEnabled[rename] = renameAvailable; _dirty = true; }
+            int mods = (int)HomeRow.Mods; // lane B290
+            bool modsAvailable = ModActions.Count > 0;
+            if (_homeEnabled[mods] != modsAvailable) { _homeEnabled[mods] = modsAvailable; _dirty = true; }
+            if (_page == Page.Mods) { _mods.Tick(); if (_title.text != _mods.Title) _dirty = true; }
             if (_page == Page.Quit)
             {
                 // lane B14: "Quick save and quit" only where a quick save can be made
@@ -976,9 +994,9 @@ namespace FFXU.Runtime.UI
             _dirty = false;
             if (_page == Page.Saves || _page == Page.Rename) return; // Ui draws it
             bool options = _page == Page.Options;
-            _box.EnableInClassList("pc-shell-compact", !options);
+            _box.EnableInClassList("pc-shell-compact", !options && _page != Page.Mods); // lane B290: the Mods page gets the big box
             FitShell(); // lane B280: the page's box at this Interface scale, the same frame
-            OptionsPanel.Move(_menu.Root, !options);
+            OptionsPanel.Move(_menu.Root, !options && _page != Page.Mods);
             OptionsPanel.Move(_categories.Root, options);
             _info.OnPage(options); // lane B111: the rail's map and place stand aside for the categories
             var help = _pad ? _playStation ? PlayStationHelp : PadHelp : KeyboardHelp;
@@ -988,6 +1006,12 @@ namespace FFXU.Runtime.UI
             {
                 Ui.Text(_title, OptionsPanel.Categories[_options.Category]);
                 _categories.Present(OptionsPanel.Categories, _options.Category, local: _category);
+                return;
+            }
+            if (_page == Page.Mods) // lane B290: the view draws its own rows
+            {
+                Ui.Text(_title, _mods.Title);
+                Ui.Text(_help, ModsHelp[_pad ? _playStation ? 2 : 1 : 0]);
                 return;
             }
             var rows = _rows[(int)_page];
@@ -1032,6 +1056,7 @@ namespace FFXU.Runtime.UI
                 case Page.Confirm: _page = Page.Parameters; _cursor = _param; break;
                 case Page.Saves: CloseSaves(); break;
                 case Page.Rename: CloseRename(); break;
+                case Page.Mods: LeaveMods(); break;
                 default: _page = Page.Home; _cursor = 0; break;
             }
         }
@@ -1055,6 +1080,7 @@ namespace FFXU.Runtime.UI
                         case HomeRow.Rename:
                             if (!_homeEnabled[row] || RenamePage == null || !RenamePage(true)) break;
                             _page = Page.Rename; Shown(_box, false); break;
+                        case HomeRow.Mods: if (_homeEnabled[row]) OpenMods(false); break;
                         case HomeRow.Quit: _page = Page.Quit; _cursor = 0; break;
                     }
                     break;
@@ -1079,6 +1105,42 @@ namespace FFXU.Runtime.UI
                     break;
             }
         }
+        // ---- lane B290 (mod-actions): the Mods page ----
+
+        /// <summary>Opens the Mods page, from Home or from Settings › Mods › Mod actions (Back returns there).</summary>
+        private void OpenMods(bool fromOptions)
+        {
+            if (!_open) return;
+            _modsFromOptions = fromOptions;
+            if (fromOptions) _options.Hide();
+            _page = Page.Mods; _note = ""; _dirty = true;
+            _mods.Open();
+        }
+
+        private void LeaveMods()
+        {
+            _mods.Hide();
+            if (_modsFromOptions) { ShowOptions(); _options.FocusModActionsRow(); }
+            else { _page = Page.Home; _cursor = (int)HomeRow.Mods; }
+            _dirty = true;
+        }
+
+        /// <summary>One frame's presses on the Mods page. While its filter box has the keys, only Esc (or the pad's B),
+        /// Enter and Down act: the other keys are typed.</summary>
+        private void ModsInput(in MenuKeys i)
+        {
+            _dirty = true;
+            if (_mods.FilterHasKeys)
+            {
+                if (i.Escape || i.Pad == 8192) _mods.Back();
+                else if (i.Enter || i.Down || i.Pad == 4096) _mods.Navigate(false, true, false, false);
+                return;
+            }
+            if (i.Settings) { _mods.Hide(); _modsFromOptions = false; ShowOptions(); return; }
+            if (i.Back) { if (!_mods.Back()) Back(); return; }
+            _mods.Navigate(i.Up, i.Down, i.Confirm, i.Toggle);
+        }
+
         /// <summary>This menu's shared sound-hold owner (lane B81).</summary>
         private readonly PauseHolds.Owner _audioOwner = new PauseHolds.Owner("the Esc menu");
         /// <summary>The menu holds the game's sound (it took a hold and has not let it go).</summary>
@@ -1099,7 +1161,7 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Rename) { RenamePage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
-            _open = false; _options.Hide(); _dim.pickingMode = PickingMode.Ignore;
+            _open = false; _options.Hide(); _mods.Hide(); _dim.pickingMode = PickingMode.Ignore;
             if (!dry) _background.Stop();
             _wasLive = false;
             _presentHome = true; _closedAt = Time.frameCount;
