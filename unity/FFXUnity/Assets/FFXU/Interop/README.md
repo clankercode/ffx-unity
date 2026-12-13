@@ -116,7 +116,13 @@ request returns the authoritative gil plus one. N1 currently grants one update
 to run a job, publishes the result in the next snapshot, and parks again. `CloseUnexpectedPcMenu` is a
 recovery request, not a way to operate the original menu. `ShopState` (`ffxu_shop_state`,
 `FfxGame.Shop.cs`, `native/include/ffx_unity_shop.h`) copies the active item or weapon/armour shop's
-`"FXSH"` v1 snapshot into a caller-reused buffer (zero work while no shop is open). `FormationState`
+`"FXSH"` v1 snapshot into a caller-reused buffer (zero work while no shop is open). `ArenaCaptures`
+(`ffxu_arena_captures`, `FfxGame.Arena.cs`, `native/include/ffx_unity_arena.h`, shared with lane B291
+`capture-helper`) copies the save's 139-entry Monster Arena list (`0x00c86708`, monster/species/area IDs),
+live capture counts (`MsGetMonsterCapture`), and unlock flags into a 1684-byte `"FXAC"` v1 buffer.
+`ArenaState` (`ffxu_arena_state`, `FfxGame.Arena.cs`, `native/include/ffx_unity_arena.h`) copies the active
+`sa_menu` / Monster Arena screen (`MainMask` bit 11, slot `0xb`, `mon_boku`) as `"FXAR"` v1 into a caller-reused
+buffer (zero work while slot `0xb` is shut). `FormationState`
 (`ffxu_formation_state`, `FfxGame.Formation.cs`, `native/include/ffx_unity_formation.h`) copies the
 Triangle-menu Formation page's 192-byte `"FXFM"` v1 snapshot into a caller-reused buffer (lock-free,
 zero work while Formation is closed). `EquipmentState` (`ffxu_equipment_state`, `FfxGame.Equipment.cs`,
