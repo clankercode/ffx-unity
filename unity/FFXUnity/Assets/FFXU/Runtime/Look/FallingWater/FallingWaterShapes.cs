@@ -35,10 +35,10 @@ namespace FFXU.Runtime.Looks.FallingWater
             /// <summary>The game's texture address modes for this draw (ClassicEffect's _AddressU/_AddressV: 1 wrap,
             /// 2 mirror, more clamp).</summary>
             public int AddressU = 1, AddressV = 1;
-            public readonly List<Vector3> Positions = new();
-            public readonly List<Vector2> Uvs = new();
-            public readonly List<Color> Colours = new();
-            public readonly List<int> Triangles = new();
+            public readonly List<Vector3> Positions;
+            public readonly List<Vector2> Uvs;
+            public readonly List<Color> Colours;
+            public readonly List<int> Triangles;
             /// <summary>UV change an update (the look's scroll), and how many measures went into it.</summary>
             public Vector2 Velocity;
             public int Measures;
@@ -57,9 +57,17 @@ namespace FFXU.Runtime.Looks.FallingWater
             /// that drew nothing keeps an empty frame) and draws each at <c>1/LoopFrames</c>: for the game's added
             /// light, its mean picture over the loop, which holds still instead of stepping.
             /// </summary>
-            public readonly List<Shape> Loop = new();
+            public readonly List<Shape> Loop;
             public int LoopFilled;
             public long LastLoopUpdate = -1;
+            public Shape(int vertCap = 0, int triCap = 0, int loopCap = 0)
+            {
+                Positions = new List<Vector3>(vertCap);
+                Uvs = new List<Vector2>(vertCap);
+                Colours = new List<Color>(vertCap);
+                Triangles = new List<int>(triCap);
+                Loop = new List<Shape>(loopCap);
+            }
             internal void Clear()
             {
                 Positions.Clear(); Uvs.Clear(); Colours.Clear(); Triangles.Clear(); Texture = ""; TextureObject = null;
@@ -167,7 +175,8 @@ namespace FFXU.Runtime.Looks.FallingWater
         // the raw UVs of each id over the last captures (update, uvs), for the scroll measure
         private readonly Dictionary<string, List<(long Update, Vector2[] Uvs, int Count)>> _history = new(16, StringComparer.Ordinal);
         private readonly Stack<List<(long Update, Vector2[] Uvs, int Count)>> _historyPool = new(16);
-        private readonly Stack<Vector2[]> _uvPool = new(48);
+        private readonly List<Vector2[]> _uvPool = new(48);
+        private readonly Stack<List<Vector2>> _rawUvPool = new(16);
         private readonly List<float> _dx = new(256), _dy = new(256);
         private readonly Dictionary<string, List<Vector2>> _rawUvs = new(16, StringComparer.Ordinal);
         private readonly Dictionary<string, int> _nth = new(16, StringComparer.Ordinal);
@@ -176,6 +185,15 @@ namespace FFXU.Runtime.Looks.FallingWater
         private readonly List<string> _gone = new(16);
         private string? _level;
         private long _update = -1;
+
+        internal FallingWaterShapes()
+        {
+            for (int i = 0; i < 16; i++) _pool.Push(new Shape(256, 384, LoopFrames));
+            for (int i = 0; i < 64; i++) _loopPool.Push(new Shape(256, 384, 0));
+            for (int i = 0; i < 8; i++) _historyPool.Push(new List<(long, Vector2[], int)>(3));
+            for (int i = 0; i < 8; i++) _rawUvPool.Push(new List<Vector2>(256));
+            for (int i = 0; i < 24; i++) _uvPool.Add(new Vector2[256]);
+        }
 
         /// <summary>Bumps when a shape is added, chosen again or dropped (the look rebuilds its meshes).</summary>
         internal int Revision { get; private set; }
@@ -190,10 +208,11 @@ namespace FFXU.Runtime.Looks.FallingWater
             foreach (var s in _staging.Values) Recycle(s);
             foreach (var h in _history.Values)
             {
-                for (int i = 0; i < h.Count; i++) _uvPool.Push(h[i].Uvs);
+                for (int i = 0; i < h.Count; i++) _uvPool.Add(h[i].Uvs);
                 h.Clear();
                 _historyPool.Push(h);
             }
+            foreach (var raw in _rawUvs.Values) { raw.Clear(); _rawUvPool.Push(raw); }
             _shapes.Clear(); _staging.Clear(); _history.Clear(); _rawUvs.Clear();
             _level = null;
             _update = -1;
@@ -209,13 +228,29 @@ namespace FFXU.Runtime.Looks.FallingWater
         {
             f.Clear(); f.Seen = 0; f.Measures = 0; f.Velocity = default; _loopPool.Push(f);
         }
-        private Shape Take() => _pool.Count > 0 ? _pool.Pop() : new Shape();
-        private Shape TakeLoop() => _loopPool.Count > 0 ? _loopPool.Pop() : new Shape();
+        private Shape Take() => _pool.Count > 0 ? _pool.Pop() : new Shape(256, 384, LoopFrames);
+        private Shape TakeLoop() => _loopPool.Count > 0 ? _loopPool.Pop() : new Shape(256, 384, 0);
+
+        private Vector2[] TakeUv(int needed)
+        {
+            for (int i = _uvPool.Count - 1; i >= 0; i--)
+            {
+                var arr = _uvPool[i];
+                if (arr.Length >= needed)
+                {
+                    int last = _uvPool.Count - 1;
+                    _uvPool[i] = _uvPool[last];
+                    _uvPool.RemoveAt(last);
+                    return arr;
+                }
+            }
+            return new Vector2[EffectDrawView.NextCapacity(0, needed)];
+        }
 
         private void RecycleHistory(string id)
         {
             if (!_history.TryGetValue(id, out var h)) return;
-            for (int i = 0; i < h.Count; i++) _uvPool.Push(h[i].Uvs);
+            for (int i = 0; i < h.Count; i++) _uvPool.Add(h[i].Uvs);
             h.Clear();
             _historyPool.Push(h);
             _history.Remove(id);
@@ -250,7 +285,8 @@ namespace FFXU.Runtime.Looks.FallingWater
             int end = Math.Min(d.First + visible, capture.VertexCount);
             if (part == FallingWaterRules.Part.Sheet && (!_shapes.TryGetValue(id, out var existing) || existing.Measures < MeasuresKept))
             {
-                if (!_rawUvs.TryGetValue(id, out var raw)) _rawUvs[id] = raw = new List<Vector2>(256);
+                if (!_rawUvs.TryGetValue(id, out var raw))
+                    _rawUvs[id] = raw = _rawUvPool.Count > 0 ? _rawUvPool.Pop() : new List<Vector2>(256);
                 for (int k = d.First; k < end; k++) raw.Add(capture.Uvs[k]);
             }
             if (d.LineList) return;
@@ -391,8 +427,8 @@ namespace FFXU.Runtime.Looks.FallingWater
             // keep the last three captures' UVs, reusing the oldest array (or a pooled one)
             Vector2[] keep;
             if (h.Count >= 3) { keep = h[0].Uvs; h.RemoveAt(0); }
-            else keep = _uvPool.Count > 0 ? _uvPool.Pop() : new Vector2[EffectDrawView.NextCapacity(0, raw.Count)];
-            if (keep.Length < raw.Count) keep = new Vector2[EffectDrawView.NextCapacity(keep.Length, raw.Count)];
+            else keep = TakeUv(raw.Count);
+            if (keep.Length < raw.Count) { _uvPool.Add(keep); keep = TakeUv(raw.Count); }
             raw.CopyTo(keep);
             h.Add((_update, keep, raw.Count));
         }
