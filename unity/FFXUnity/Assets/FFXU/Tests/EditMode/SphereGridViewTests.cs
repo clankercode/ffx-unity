@@ -268,5 +268,47 @@ namespace FFXU.Tests
             Assert.That(src, Does.Contain("_dockArea.worldBound.y"),
                 "SyncDockLayout should read _dockArea.worldBound.y directly");
         }
+
+        [Test]
+        public void ExploreSelfTestIgnoresParkedPartyActorsAndUsesFieldMenuOffTutorialMap()
+        {
+            const System.Reflection.BindingFlags StaticFlags = System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            var testType = typeof(FFXU.Runtime.SphereGridSelfTest);
+            var targetAt = testType.GetMethod("TargetAt", StaticFlags);
+            Assert.That(targetAt, Is.Not.Null);
+
+            // Reproduces devsave 109 (map 203 sins02): player at (223,29,964), party slots 2..7 parked at (0,0,0).
+            var devsave109 = new FFXU.Api.Snapshot();
+            devsave109.World.Map = 203;
+            devsave109.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 1, Position = new UnityEngine.Vector3(223, 29, 964) });
+            for (ushort id = 2; id <= 7; id++)
+                devsave109.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = id, Position = UnityEngine.Vector3.zero });
+
+            object[] args = new object[] { devsave109, UnityEngine.Vector3.zero };
+            bool foundOn109 = (bool)targetAt.Invoke(null, args);
+            Assert.That(foundOn109, Is.False,
+                "devsave 109 parked party slots at (0,0,0) must not be chosen as an NPC walk target");
+
+            var shouldMenu = testType.GetMethod("ShouldUseMenuExplore", StaticFlags);
+            Assert.That(shouldMenu, Is.Not.Null, "ShouldUseMenuExplore helper should exist");
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "explore", devsave109 }), Is.True,
+                "explore on a non-tutorial save should open the sphere grid from the field menu");
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "tutorial-trace", devsave109 }), Is.False);
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "skip", devsave109 }), Is.False);
+
+            // Al Bhed ship tutorial (map 71) with Rikku (actor 41) keeps the tutorial walk.
+            var tutorial = new FFXU.Api.Snapshot();
+            tutorial.World.Map = 71;
+            tutorial.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 1, Position = new UnityEngine.Vector3(10, 0, 20) });
+            tutorial.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 2, Position = UnityEngine.Vector3.zero });
+            tutorial.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 41, Position = new UnityEngine.Vector3(50, 0, 80) });
+
+            object[] tutArgs = new object[] { tutorial, UnityEngine.Vector3.zero };
+            Assert.That((bool)targetAt.Invoke(null, tutArgs), Is.True, "Rikku (actor 41) is found on map 71");
+            Assert.That((UnityEngine.Vector3)tutArgs[1], Is.EqualTo(FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(50, 0, 80))));
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "explore", tutorial }), Is.False,
+                "explore on the Al Bhed ship tutorial save keeps walking to Rikku");
+        }
     }
 }
