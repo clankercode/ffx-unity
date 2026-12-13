@@ -219,7 +219,8 @@ namespace FFXU.Modding
             _shotDelay = delay;
         }
 
-        private void Go(int phase, double now) { _phase = phase; _phaseAt = now; }
+        private double _aimOpenedAt = -1;
+        private void Go(int phase, double now) { _phase = phase; _phaseAt = now; _aimOpenedAt = -1; }
 
         // ---- Mode 1: all-dev (reserve weapons + statuses while aiming + ordinary enemy has no OD) ------------------
 
@@ -425,11 +426,14 @@ namespace FFXU.Modding
                         }
                         return;
                     }
+                    // review B272: the waits below count from when the target list opened, not from the phase's
+                    // start (walking the menus used them up, so the check ran on the aim's first frame)
+                    if (_aimOpenedAt < 0) _aimOpenedAt = now;
                     var targetInfo = v.Find(m.BattleTarget.Character);
                     if (targetInfo == null) return;
                     bool aimedWant = m.BattleTarget.Character == _buffActor
                         && (targetInfo.StatusMask & BattleStatuses.DisplayMask) != 0;
-                    if (!aimedWant && now - _phaseAt < 4.0)
+                    if (!aimedWant && now - _aimOpenedAt < 4.0)
                     {
                         Tap(host, s, Down, now, 0.3);
                         return;
@@ -453,7 +457,7 @@ namespace FFXU.Modding
                     Debug.Log($"ffx battle-info: aimed target={m.BattleTarget.Character} mask=0x{targetInfo!.StatusMask:x} sensorMask=0x{shownMask:x} rowMask=0x{rowMask:x} mod={luaStatuses}");
                     if (shownMask == 0 || rowMask == 0)
                     {
-                        if (now - _phaseAt < 4.0) return;
+                        if (now - _aimOpenedAt < 4.0) return;
                         Finish(false, $"status UI not shown while aiming: sensor=0x{shownMask:x} row=0x{rowMask:x}");
                         return;
                     }
