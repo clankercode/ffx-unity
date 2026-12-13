@@ -2321,8 +2321,14 @@ and room). Grouped by cause; started lanes first.
 ## Owner requests 2026-12-14
 
 - **Monster Arena screens work and are visible:** lane B289 `arena-ui` (Opus, `docs/lanes/briefs/B289-arena-ui.md`).
-- **Capture helper mod** (x/10 per fiend in battle with a capture weapon on the first three; species x/y beside the
-  airship's destinations): lane B291 `capture-helper` (Opus, Mod API 13).
+- **Capture helper mod:** B291 `capture-helper` landed e0fe98e15 (Opus-high review: land with follow-ups, fix
+  d2ab9310c: 12 px gap before bar numbers in every padded mod window, NativeExportsTests checks every DllImport is
+  exported). Owner check 267. Follow-ups: (a) merge B290 (API 12) with B291 (API 13) keeping CurrentApi, both doc
+  sections and both FirstApi gates; (b) one arena reader: B289's, B291 switches to it; (c) damage numbers overlap
+  the "Captured n/10" labels; (d) no airship species counter (that screen is the game's Flash); (e) self-check
+  grants are gated by their command-line flag, not the build type (all of them: one change for all).
+- **Mod-loader garbage:** total frame GC rises ~0.9 -> 2.0 KB/frame whenever any extra Lua mod runs, even when the
+  mod itself allocates 0 B (B291 and B270 cost runs). Find and remove the per-mod per-frame allocation.
 - **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
   Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
 - **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
@@ -2340,6 +2346,24 @@ and room). Grouped by cause; started lanes first.
   clears on GameStopped (fde2dea29); ResultsLoadFlashTest waits for the foliage reveal's done signal, capped at
   6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Follow-up: an independent review when a slot is free.
 
+## Build tooling
+
+- **B303 build-waits:** landed 0187eff68 (Kiro lane, agy Neon review: land, 8 fixes 506cbea5d/f6dc71beb/30151b11e/
+  88fffb600). `tools/native.sh test` compiles with `--no-run` under the shared target lock, copies the test binaries
+  to a private folder, releases the lock, then runs the copies (`native/test_runner.py`): another checkout's clippy
+  or build no longer waits for a 5-6 min test run. Same 679 tests in the same order, same output lines and exit codes.
+  Follow-ups: one combined failure summary when unit and doc tests both fail under `--no-fail-fast`; a future
+  `CARGO_BIN_EXE_*` or dylib test dependency would need copying too (none today).
+
+## Multiplayer rules to copy (from ffx-multiplayer)
+
+- Batch 35 (mod main d466ceb, 2026-12-14): an unexpected exception on a network thread becomes a logged link
+  failure and a normal redial, never a process exit. Copy when FFXU's battle-sync lane starts. No wire change.
+- Batch 36 (mod main 2714c5a, 2026-12-14; no wire change; adopt only when FFXU runs Rally or the fiend host):
+  (1) in a fiend-touch battle the touched player counts as near for Rally (arrival 0), the host decides, the plan
+  rides in the Start; (2) a fiend host losing host on a legacy (non-handover) HostChanged sends one empty sticky
+  FiendSet; (3) a network write-thread exception becomes a plain-text link fault, not a crash.
+
 ## Owner bug reports 2026-12-13 17:28 - 2026-12-14 00:45 (30, builds 151-159)
 
 Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/` folders are never loaded by lanes).
@@ -2356,7 +2380,7 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
     small primer room (azit03 1915).
-  - **B298 `model-looks`**: Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
+  - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
     pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219

@@ -56,6 +56,7 @@ mod movie_eof;
 mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
+mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
