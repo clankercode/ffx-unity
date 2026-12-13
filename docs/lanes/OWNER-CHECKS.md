@@ -1917,6 +1917,20 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      at every speed, with no jumps on small movements. Lulu's doll fire stays on the doll. F7 twice: the fire is back
      on the weapons at once.
      Result:
+256. **Statuses while aiming** (B272 battle-info, 4f5896f9c). Any battle: put Protect, Shell, Haste or a NulBlaze-type
+     ward on the party (or a break or poison on an enemy), open a spell or item target list and move over party
+     members and enemies: coloured tags beside each target row and full pills in the box above the menu, both looks,
+     with or without Sensor.
+     Result:
+257. **Enemy Overdrive gauge** (B272 battle-info). Seymour's battle (Anima) or an aeon duel: the enemy's Overdrive
+     gauge shows top left (or in the encounters mod's window when that mod is on, never both) and in the aim box.
+     Ordinary fights show no enemy gauge.
+     Result:
+258. **Encounters mod HP bars stay on screen** (B272 battle-info). Turn on the bundled encounters mod (Settings ›
+     Mods), fight with Sensor or Scan: bars over enemies on screen only; they vanish at once when the camera turns
+     to the party or an enemy goes off screen or hides. Known: weapons on the reserve switch portraits not fixed
+     yet (B284).
+     Result:
 
 ## Done
 
