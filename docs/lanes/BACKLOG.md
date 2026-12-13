@@ -794,7 +794,8 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
   - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
-    sphere fix and make it hold for every recorded sphere. → B275 `sphere-playback`.
+    sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,
+    2026-12-13 18:2x; brief `docs/lanes/briefs/B275-sphere-playback.md`; no earlier Jecht fix found in git).
   - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
