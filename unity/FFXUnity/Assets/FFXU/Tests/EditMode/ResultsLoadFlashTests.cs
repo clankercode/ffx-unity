@@ -68,6 +68,20 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void CappedWaitIsAFailureLineNotAPass()
+        {
+            // Review of B287: the self-test must fail when the wait ends on the cap, never read the frame and pass.
+            var capped = new RevealSettleWait(capSeconds: 6.0, settleSeconds: 1.0);
+            capped.Step(0.0, revealHolding: true, foliageReady: false);
+            Assert.That(capped.Step(6.0, revealHolding: true, foliageReady: false), Is.True);
+            Assert.That(capped.CapFailure("room a->b"), Does.StartWith("room a->b: foliage reveal").And.Contain("6.0 s cap"));
+
+            var revealed = new RevealSettleWait(capSeconds: 6.0, settleSeconds: 0);
+            Assert.That(revealed.Step(0.0, revealHolding: false, foliageReady: true), Is.True);
+            Assert.That(revealed.CapFailure("room a->b"), Is.Null);
+        }
+
+        [Test]
         public void ImmediateRevealStillRunsPostRevealSettleWindow()
         {
             var wait = new RevealSettleWait(capSeconds: 6.0, settleSeconds: 1.0);
