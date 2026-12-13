@@ -199,22 +199,20 @@ const DJOSE_STEPS: [Step; 2] = [
         done_story: None,
     },
 ];
-// After Seymour the party comes back in from the antechamber (80, entrance 1) and leaves forward through the
-// Great Hall door: w44 e4 -> MapChange(106, 1), where the escape goes on (mcyt0200 w35 e11 writes 1557 -> road
-// 153). w45 e4 is the antechamber door the party came in by (-> 80, entrance 0): B38 used it, which finished the
-// trial but put the party back where it started (the owner's save 290: room 80, story 1550).
-const MACALANIA_STEPS: [Step; 2] = [
-    Step {
-        worker: 35,
-        entry: 4,
-        done_story: Some(1550),
-    },
-    Step {
-        worker: 44,
-        entry: 4,
-        done_story: None,
-    },
-];
+// After Seymour and Shiva (story 1545) the party comes back in from the antechamber (80, entrance 1).
+// Crossing the intact ice bridge (z = 52) runs mcyt0500 w35 e4 (1542 <= story < 1550), which shatters
+// the bridge and writes story = 1550 — that is the START of the trial, not its completion. Solving
+// the puzzle rebuilds the bridge and writes save+0x486 = 1 while leaving story = 1550; the story only
+// advances past the trial on leaving forward through the Great Hall door: w44 e4 -> MapChange(106, 1),
+// where mcyt0200 w35 e1 (1545 <= story <= 1552) runs the escape and w35 e11 writes 1557 -> road 153.
+// w45 e4 is the antechamber door the party came in by (-> 80, entrance 0). So Macalania is unsolved
+// for 1542 <= story < 1557 (both 1545 before the collapse and 1550 after), and skipping only needs
+// w44 e4 (like Kilika's w37 e4 and Bevelle's w56 e4).
+const MACALANIA_STEPS: [Step; 1] = [Step {
+    worker: 44,
+    entry: 4,
+    done_story: None,
+}];
 const BEVELLE_STEPS: [Step; 1] = [Step {
     worker: 56,
     entry: 4,
@@ -307,10 +305,11 @@ pub const TRIALS: [Trial; 6] = [
         id: TRIAL_MACALANIA,
         room: 239,
         name: "Macalania",
-        // mcyt0500 w32 e1 lays out the unsolved pieces and w35 e4 (the completion) runs only while
-        // 1542 <= story < 1550; the way in (Great Hall -> here at 1530) shows the room solved.
+        // mcyt0500: the way in (Great Hall -> here at 1530, before Seymour) shows the room solved.
+        // After Shiva (1545), w35 e4 shatters the bridge and sets story = 1550 (trial still unsolved);
+        // the trial finishes only on leaving via w44 e4 -> Great Hall (106, mcyt0200 w35 e11 writes 1557).
         unsolved_from: 1542,
-        done_story: 1550,
+        done_story: 1557,
         steps: &MACALANIA_STEPS,
         // mcyt0500 w19 e2: takara #485 (Luck Sphere); starts with a y < 75 lower-floor guard
         // (0xd13b..0xd158) before the chest body at 0xd159, then writes save+0xc5c |= 0x08 BEFORE
@@ -1757,8 +1756,8 @@ mod tests {
         assert!(djose.stall.is_none());
 
         let mac = trial_for_room(239).expect("Macalania");
-        assert_eq!(mac.done_story, 1550);
-        assert_eq!(mac.steps, &[Step { worker: 35, entry: 4, done_story: Some(1550) }, Step { worker: 44, entry: 4, done_story: None }]);
+        assert_eq!(mac.done_story, 1557);
+        assert_eq!(mac.steps, &[Step { worker: 44, entry: 4, done_story: None }]);
         assert_eq!(mac.unsolved_from, 1542);
         assert_eq!(
             mac.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag, c.entry_pc_override)),
@@ -1810,7 +1809,7 @@ mod tests {
         let cases = [
             Case { room: 108, story: 340, ev: b"kl/klyt1000\0", anima_bit: 0x02, room_off: 0x2b8, room_mask: 0x20, step_w: 37, step_e: 4 },
             Case { room: 214, story: 995, ev: b"dj/djyt0600\0", anima_bit: 0x04, room_off: 0x47f, room_mask: 0x01, step_w: 6, step_e: 6 },
-            Case { room: 239, story: 1545, ev: b"mc/mcyt0500\0", anima_bit: 0x08, room_off: 0x480, room_mask: 0x01, step_w: 35, step_e: 4 },
+            Case { room: 239, story: 1545, ev: b"mc/mcyt0500\0", anima_bit: 0x08, room_off: 0x480, room_mask: 0x01, step_w: 44, step_e: 4 },
         ];
 
         for c in cases {
@@ -2082,19 +2081,94 @@ mod tests {
 
     #[test]
     fn macalania_way_in_is_not_unfinished_and_way_out_is() {
-        // The way in (Great Hall -> 239 at 1530, before Seymour): the room is shown solved and
-        // its completion entry would not run, so there is nothing to skip.
+        // The way in (Great Hall -> 239 at 1530, before Seymour): the room is shown solved,
+        // so there is nothing to skip.
         let f = safe_room(239, 1530, b"mc/mcyt0500\0");
         assert!(read_live(&f, 1, false).unfinished_trial().is_none(), "way in, 1530");
+        f.u16(SAVE_DATA + STORY_OFF, 1540);
+        assert!(read_live(&f, 2, false).unfinished_trial().is_none(), "after Seymour, before Shiva");
         f.u16(SAVE_DATA + STORY_OFF, 1541);
-        assert!(read_live(&f, 2, false).unfinished_trial().is_none(), "just below 1542");
-        // The way out (antechamber -> 239 after Seymour, 1545): unsolved until 1550.
+        assert!(read_live(&f, 3, false).unfinished_trial().is_none(), "just below 1542");
+        // The way out (antechamber -> 239 after Shiva): unsolved both at 1545 (before w35 e4
+        // shatters the bridge) and at 1550 (after the bridge shatters, inside the active trial),
+        // until Great Hall's escape cutscene writes 1557.
         f.u16(SAVE_DATA + STORY_OFF, 1542);
-        assert!(read_live(&f, 3, false).unfinished_trial().is_some(), "1542");
+        assert!(read_live(&f, 4, false).unfinished_trial().is_some(), "1542");
         f.u16(SAVE_DATA + STORY_OFF, 1545);
-        assert!(read_live(&f, 4, false).unfinished_trial().is_some(), "1545");
+        assert!(read_live(&f, 5, false).unfinished_trial().is_some(), "1545 after Shiva");
         f.u16(SAVE_DATA + STORY_OFF, 1550);
-        assert!(read_live(&f, 5, false).unfinished_trial().is_none(), "done");
+        assert!(read_live(&f, 6, false).unfinished_trial().is_some(), "1550 after bridge collapse");
+        f.u16(SAVE_DATA + STORY_OFF, 1556);
+        assert!(read_live(&f, 7, false).unfinished_trial().is_some(), "1556 below done");
+        f.u16(SAVE_DATA + STORY_OFF, 1557);
+        assert!(read_live(&f, 8, false).unfinished_trial().is_none(), "1557 done");
+        f.u16(SAVE_DATA + STORY_OFF, 2970);
+        assert!(read_live(&f, 9, false).unfinished_trial().is_none(), "2970 revisit done");
+    }
+
+    #[test]
+    fn macalania_skips_from_both_1545_and_1550_via_great_hall_exit() {
+        for story in [1545u16, 1550u16] {
+            let f = safe_room(239, story, b"mc/mcyt0500\0");
+            let mut m = Machine::new();
+            let live0 = read_live(&f, 1, false);
+            assert!(live0.unfinished_trial().is_some(), "story {story} must be unfinished");
+            assert_eq!(m.start(&live0, false, 1000), Ok(()), "story {story} must allow skip");
+            let act = m.tick(&live0, 1016).expect("step 0 (w44 e4)");
+            assert!(
+                matches!(act, Action::Step { step_index: 0, room: 239, worker: 44, entry: 4, .. }),
+                "story {story}: expected w44 e4, got {act:?}"
+            );
+            m.on_action_ran(&act, 1016, 0);
+            f.u16(SAVE_DATA, 106);
+            f.u16(CURRENT_MAP, 106);
+            assert!(m.tick(&read_live(&f, 2, false), 1500).is_none());
+            assert_eq!(m.record().skip_state, STATE_DONE, "story {story}: leaving to 106 finishes skip");
+        }
+    }
+
+    #[test]
+    fn all_six_cloisters_entry_state_table() {
+        // Script-verified entry states across all six cloisters: (room, story, expected_unfinished, label).
+        let table: &[(u16, u16, bool, &str)] = &[
+            // Besaid (bsyt0100): first visit 162, w30 e5 sets 164 -> room 103.
+            (122, 162, true, "Besaid first visit"),
+            (122, 164, false, "Besaid done"),
+            (122, 2970, false, "Besaid airship revisit"),
+            // Kilika (klyt1000): first visit 333..342, exit room 45 (klyt1100) sets 344.
+            (108, 333, true, "Kilika devsave 18 route"),
+            (108, 342, true, "Kilika pre-exit"),
+            (108, 344, false, "Kilika done"),
+            (108, 2970, false, "Kilika airship revisit"),
+            // Djose (djyt0600): entry bumps <995 -> 995 (still unsolved), w6 e6 sets 998 -> room 90 (1000).
+            (214, 971, true, "Djose pre-entry"),
+            (214, 995, true, "Djose after entry bump"),
+            (214, 998, false, "Djose solved"),
+            (214, 1000, false, "Djose post-exit"),
+            (214, 2970, false, "Djose airship revisit"),
+            // Macalania (mcyt0500): way in 1530 (solved pass), after Shiva 1545, after w35 e4 bridge shatter 1550
+            // (still unsolved), exit room 106 (mcyt0200 w35 e11) sets 1557 -> room 153.
+            (239, 1504, false, "Macalania pre-way-in"),
+            (239, 1530, false, "Macalania way-in solved pass"),
+            (239, 1540, false, "Macalania after Seymour before Shiva"),
+            (239, 1545, true, "Macalania way-out after Shiva (before bridge shatter)"),
+            (239, 1550, true, "Macalania after bridge shatter (active trial)"),
+            (239, 1557, false, "Macalania done after Great Hall escape"),
+            (239, 2970, false, "Macalania airship revisit"),
+            // Bevelle (bvyt1100): first visit 2135, exit room 226 (bvyt1200) sets 2145.
+            (306, 2135, true, "Bevelle first visit"),
+            (306, 2145, false, "Bevelle done"),
+            // Zanarkand (dome0700): first visit 2767, w39 e46 sets 2775, w33 e2 sets 2785 -> room 318.
+            (320, 2767, true, "Zanarkand first visit"),
+            (320, 2775, false, "Zanarkand tile puzzle done"),
+            (320, 2785, false, "Zanarkand post-exit"),
+            (320, 2970, false, "Zanarkand revisit"),
+        ];
+        for &(room, story, want, label) in table {
+            let f = safe_room(room, story, b"xx/xxxx0000\0");
+            let got = read_live(&f, 1, false).unfinished_trial().is_some();
+            assert_eq!(got, want, "{label} (room {room}, story {story})");
+        }
     }
 
     #[test]

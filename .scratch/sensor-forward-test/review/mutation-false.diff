@@ -1,0 +1,13 @@
+diff --git a/native/ffx-unity-core/src/sensor.rs b/native/ffx-unity-core/src/sensor.rs
+index ca2cd17c2..581400d67 100644
+--- a/native/ffx-unity-core/src/sensor.rs
++++ b/native/ffx-unity-core/src/sensor.rs
+@@ -295,7 +295,7 @@ pub fn always_sensor() -> bool {
+ /// current `always_sensor()` setting (nothing written to the game).
+ #[must_use]
+ pub fn read<S: Source>(source: &S, update: u32) -> State {
+-    read_with_always_sensor(source, update, always_sensor())
++    read_with_always_sensor(source, update, false)
+ }
+ 
+ /// Reads the Sensor and Scan state of `update` from game memory (nothing

@@ -1686,30 +1686,62 @@ const FIRESTRIKE: u16 = 0x801e;
 /// equipped or an unused record. A weapon that has Firestrike already is left
 /// alone. The line to log names the character, the record and the word.
 pub fn give_firestrike_for_self_check(mem: &mut impl Mem, self_check: bool, chr: u32) -> Result<String, String> {
+    give_ability_for_self_check(mem, self_check, chr, FIRESTRIKE, "Firestrike", "weapon-fire")
+}
+
+/// Lane B291 (self-checks only): Capture (`crate::capture::CAPTURE_ABILITY`)
+/// on character `chr`'s equipped weapon, the same way as
+/// [`give_firestrike_for_self_check`]: no developer save has a Capture
+/// weapon, and the capture-helper check needs a battle with one.
+pub fn give_capture_for_self_check(mem: &mut impl Mem, self_check: bool, chr: u32) -> Result<String, String> {
+    give_ability_for_self_check(mem, self_check, chr, crate::capture::CAPTURE_ABILITY, "Capture", "capture-helper")
+}
+
+fn give_ability_for_self_check(
+    mem: &mut impl Mem,
+    self_check: bool,
+    chr: u32,
+    ability: u16,
+    name: &str,
+    check: &str,
+) -> Result<String, String> {
     if !self_check {
-        return Err("Firestrike refused: no weapon-fire self-check is running".into());
+        return Err(format!("{name} refused: no {check} self-check is running"));
     }
     if chr >= 0x12 {
-        return Err(format!("Firestrike refused: character {chr} has no save record"));
+        return Err(format!("{name} refused: character {chr} has no save record"));
     }
     let save = PLY_SAVE + chr * PLY_SAVE_SIZE;
     let slot = u32::from(mem.read::<u8>(save + 0x2d));
     if slot >= EQUIPMENT_RECORDS {
-        return Err(format!("Firestrike refused: character {chr} has no weapon equipped (slot {slot:#x})"));
+        return Err(format!("{name} refused: character {chr} has no weapon equipped (slot {slot:#x})"));
     }
     let record = EQUIPMENT + slot * EQUIPMENT_RECORD;
     if mem.read::<u8>(record + 2) == 0 {
-        return Err(format!("Firestrike refused: character {chr}'s weapon record {slot} is not in use"));
+        return Err(format!("{name} refused: character {chr}'s weapon record {slot} is not in use"));
     }
     let words: [u16; 4] = std::array::from_fn(|k| mem.read::<u16>(record + 0xe + 2 * k as u32));
-    if let Some(k) = words.iter().position(|&w| w == FIRESTRIKE) {
-        return Ok(format!("Firestrike for the self-check: character {chr} weapon {slot} has it already (word {k})"));
+    if let Some(k) = words.iter().position(|&w| w == ability) {
+        return Ok(format!("{name} for the self-check: character {chr} weapon {slot} has it already (word {k})"));
     }
     let k = words.iter().position(|&w| w == 0 || w == 0xff).unwrap_or(3);
     #[allow(clippy::cast_possible_truncation)] // k < 4
     let at = record + 0xe + 2 * k as u32;
-    mem.write(at, FIRESTRIKE);
-    Ok(format!("Firestrike for the self-check: character {chr} weapon {slot} word {k} {:#06x} -> {FIRESTRIKE:#06x}", words[k]))
+    mem.write(at, ability);
+    Ok(format!("{name} for the self-check: character {chr} weapon {slot} word {k} {:#06x} -> {ability:#06x}", words[k]))
+}
+
+/// Whether lane B291's capture-helper self-check runs: one of the process's
+/// arguments is `--selftest-capture-helper` (whole, or with `=`). Only it may
+/// give a weapon Capture.
+#[must_use]
+pub fn capture_check_running<A: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = A>) -> bool {
+    args.into_iter().any(|a| {
+        a.as_ref().to_str().is_some_and(|a| {
+            let f = "--selftest-capture-helper";
+            a == f || a.strip_prefix(f).is_some_and(|r| r.starts_with('='))
+        })
+    })
 }
 
 /// `FFXU_BATTLE_PROFILE=1`: the game-thread cost of [`read`] per update, as a whole and its two
@@ -2216,6 +2248,32 @@ mod tests {
         m.put(lulu + 0x2d, &[9]);
         assert!(give_firestrike_for_self_check(&mut mem, true, 5).is_err(), "record 9 not in use");
         assert!(give_firestrike_for_self_check(&mut mem, true, 0x12).is_err());
+    }
+
+    #[test]
+    fn capture_goes_on_the_weapon_only_in_the_capture_check() {
+        assert!(capture_check_running(["ffxu", "--selftest-capture-helper=capture"]));
+        assert!(capture_check_running(["ffxu", "--selftest-capture-helper"]));
+        assert!(!capture_check_running(["ffxu", "--selftest-capture-helperx"]));
+        assert!(!capture_check_running(["ffxu", "--selftest-torch-bob"]));
+        let m = Fake::default();
+        let tidus = PLY_SAVE;
+        m.put(tidus + 0x2d, &[2]);
+        let rec = EQUIPMENT + 2 * EQUIPMENT_RECORD;
+        m.put(rec + 2, &[1]);
+        for (k, w) in [0x8064u16, 0x8065, 0xff, 0xff].iter().enumerate() {
+            m.put(rec + 0xe + 2 * k as u32, &w.to_le_bytes());
+        }
+        let mut mem = Overlay::new(&m);
+        assert!(give_capture_for_self_check(&mut mem, false, 0).is_err(), "no self-check");
+        assert_eq!(mem.read::<u16>(rec + 0xe + 4), 0xff, "nothing written outside a self-check");
+        let line = give_capture_for_self_check(&mut mem, true, 0).expect("in the check");
+        assert!(line.starts_with("Capture") && line.contains("word 2"), "{line}");
+        assert_eq!(mem.read::<u16>(rec + 0xe + 4), crate::capture::CAPTURE_ABILITY);
+        assert_eq!(mem.read::<u16>(rec + 0xe + 2), 0x8065, "the abilities it had are kept");
+        let again = give_capture_for_self_check(&mut mem, true, 0).expect("twice");
+        assert!(again.contains("already"), "{again}");
+        assert_eq!(mem.read::<u16>(rec + 0xe + 6), 0xff, "a second call adds nothing");
     }
 
     #[test]
