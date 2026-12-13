@@ -38,6 +38,8 @@ namespace FFXU.Runtime.Effects
             public Event(uint kind, uint word0, uint word1) { Kind = kind; Word0 = word0; Word1 = word1; }
         }
 
+        internal const int InitialVertices = 16384, InitialIndices = 32768;
+
         public sealed class Frame
         {
             public readonly List<Draw> Draws = new List<Draw>(256);
@@ -55,31 +57,35 @@ namespace FFXU.Runtime.Effects
             public int[] DistortionTriangles = new int[384];
             public uint DistortionFlags;
             public float Blur;
-            private readonly Dictionary<uint, List<string>> _names = new();
+            private readonly Dictionary<uint, List<string>> _names;
 
             // Lane B76: what each vertex is, worked out once as the capture is decoded instead of in every pass over
             // it (the build's primitives, Sanitise, the blend's starts): PointValid (EffectDrawView.ValidPoint) and
             // ColourSet (not Unset). Known only for a decoded capture (Clear forgets them); any other frame works
             // them out when asked (VertexFlags).
             internal const byte PointValid = 1, ColourSet = 2;
-            // (empty until a decode needs them: the always-1x list keeps up to 160 frames that are never decoded)
-            private byte[] _flags = Array.Empty<byte>();
+            // (empty for small AtOne pool frames that are never decoded; pre-sized for the main capture frame)
+            private byte[] _flags;
             private bool _flagsKnown;
             // decoded vertices whose point is out of range: Sanitise's work (0: nothing to do)
             private int _invalidPoints;
             // the decode's scratch for a draw's 16-bit indices
-            private ushort[] _wireIndices = Array.Empty<ushort>();
+            private ushort[] _wireIndices;
 
-            public Frame() : this(8192, 16384) { }
+            public Frame() : this(InitialVertices, InitialIndices) { }
 
             /// <summary>Lane B43: a frame sized for <paramref name="vertices"/> and <paramref name="indices"/> (it grows as needed).</summary>
             internal Frame(int vertices, int indices)
             {
+                bool main = vertices >= 8192;
                 Positions = new Vector3[Math.Max(vertices, 16)];
                 Colours = new Color[Positions.Length];
                 Uvs = new Vector2[Positions.Length];
                 Indices = new int[Math.Max(indices, 16)];
-                Blends = new byte[vertices >= 8192 ? 2048 : 64];
+                Blends = new byte[main ? 2048 : 64];
+                _flags = main ? new byte[Positions.Length] : Array.Empty<byte>();
+                _wireIndices = main ? new ushort[Math.Max(indices, 16)] : Array.Empty<ushort>();
+                _names = new Dictionary<uint, List<string>>(main ? 128 : 0);
             }
 
             private string Name(ReadOnlySpan<byte> bytes)
@@ -247,7 +253,7 @@ namespace FFXU.Runtime.Effects
                     if (BitConverter.IsLittleEndian)
                     {
                         // the wire's 16-bit indices, one block copy into a scratch array (Unity's Mono indexes spans slowly)
-                        if (n > _wireIndices.Length) _wireIndices = new ushort[Math.Max((int)n, _wireIndices.Length * 2)];
+                        Grow(ref _wireIndices, (int)n);
                         MemoryMarshal.Cast<byte, ushort>(b.Slice(at, 2 * (int)n)).CopyTo(_wireIndices); at += 2 * (int)n;
                         var wire = _wireIndices; var indices = Indices;
                         for (int k = 0, to = d.IndexFirst; k < n; ++k, ++to) indices[to] = wire[k];
@@ -285,9 +291,20 @@ namespace FFXU.Runtime.Effects
             return (byte)f;
         }
 
+        internal static int NextCapacity(int current, int needed)
+        {
+            int size = current > 16 ? current : 16;
+            while (size < needed)
+            {
+                if (size >= 0x40000000) return needed;
+                size <<= 1;
+            }
+            return size;
+        }
+
         internal static void Grow<T>(ref T[] array, int count)
         {
-            if (count > array.Length) Array.Resize(ref array, Math.Max(count, array.Length * 2));
+            if (count > array.Length) Array.Resize(ref array, NextCapacity(array.Length, count));
         }
         internal static int U16(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(at));
         internal static uint U32(ReadOnlySpan<byte> b, int at) => BinaryPrimitives.ReadUInt32LittleEndian(b.Slice(at));
@@ -312,7 +329,7 @@ namespace FFXU.Runtime.Effects
                 Write == o.Write && Textured == o.Textured && Src == o.Src && Dst == o.Dst && SrcAlpha == o.SrcAlpha &&
                 DstAlpha == o.DstAlpha && Op == o.Op && AlphaOp == o.AlphaOp;
             public override bool Equals(object o) => o is Look other && Equals(other);
-            public override int GetHashCode() => HashCode.Combine(Form, Mask, U, V, Test, Write, (int)Src, (int)Dst);
+            public override int GetHashCode() => HashCode.Combine(Form, Mask, U, V, (int)Test, Write ? 1 : 0, (int)Src, (int)Dst);
         }
 
         public static int Blend(uint flags) => (flags & 16) != 0 ? 2 : (flags & 2) != 0 ? 1 : 0;

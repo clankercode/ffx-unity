@@ -29,27 +29,27 @@ namespace FFXU.Runtime.Effects
         internal const uint MostApart = 4;
 
         // the last capture shown, copied (the view decodes the next one into the same arrays)
-        private Vector3[] _keptPositions = new Vector3[1024];
-        private Color[] _keptColours = new Color[1024];
+        private Vector3[] _keptPositions = new Vector3[EffectDrawView.InitialVertices];
+        private Color[] _keptColours = new Color[EffectDrawView.InitialVertices];
         private readonly List<KeptDraw> _keptDraws = new(256);
         private uint _keptUpdate;
         private bool _hasKept;
         // the capture this one is blended from (the kept one, set aside when a new capture is shown)
-        private Vector3[] _fromPositions = new Vector3[1024];
-        private Color[] _fromColours = new Color[1024];
+        private Vector3[] _fromPositions = new Vector3[EffectDrawView.InitialVertices];
+        private Color[] _fromColours = new Color[EffectDrawView.InitialVertices];
         // lane B76: the kept and the blended-from capture's vertex flags (EffectDrawView.Frame.VertexFlags), taken
         // with their positions: whether a vertex may be blended from is known without testing it again
-        private byte[] _keptFlags = new byte[1024], _fromFlags = new byte[1024];
+        private byte[] _keptFlags = new byte[EffectDrawView.InitialVertices], _fromFlags = new byte[EffectDrawView.InitialVertices];
 
-        /// <summary>The blended vertices this frame (valid while <see cref="Blending"/>).</summary>
-        internal Vector3[] Positions = new Vector3[1024];
-        internal Color[] Colours = new Color[1024];
+        /// <summary>The blended vertices this frame (valid while <see cref="Blending"/>; lazily grown by CPU <see cref="Blend"/> only).</summary>
+        internal Vector3[] Positions = Array.Empty<Vector3>();
+        internal Color[] Colours = Array.Empty<Color>();
 
         /// <summary>For each draw of the shown capture, the first vertex of its match in the one before (-1: none).</summary>
         private int[] _match = new int[256];
         private int _draws, _vertices;
-        private readonly Dictionary<(ulong, int), int> _at = new();
-        private readonly Dictionary<ulong, int> _nth = new();
+        private readonly Dictionary<(ulong, int), int> _at = new(256);
+        private readonly Dictionary<ulong, int> _nth = new(256);
 
         /// <summary>Draws of the shown capture with a match in the one before.</summary>
         internal int Matched { get; private set; }
@@ -99,7 +99,6 @@ namespace FFXU.Runtime.Effects
                 (_fromPositions, _keptPositions) = (_keptPositions, _fromPositions);
                 (_fromColours, _keptColours) = (_keptColours, _fromColours);
                 (_fromFlags, _keptFlags) = (_keptFlags, _fromFlags);
-                EffectDrawView.Grow(ref Positions, _vertices); EffectDrawView.Grow(ref Colours, _vertices);
             }
             EffectDrawView.Grow(ref _keptPositions, _vertices); EffectDrawView.Grow(ref _keptColours, _vertices);
             EffectDrawView.Grow(ref _keptFlags, _vertices);
@@ -189,8 +188,8 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>The blend's start per vertex for the GPU (<see cref="Starts"/>): positions and colours.</summary>
-        internal Vector3[] StartPositions = new Vector3[1024];
-        internal Vector4[] StartColours = new Vector4[1024];
+        internal Vector3[] StartPositions = new Vector3[EffectDrawView.InitialVertices];
+        internal Vector4[] StartColours = new Vector4[EffectDrawView.InitialVertices];
 
         /// <summary>
         /// Each vertex's blend start, for the shader to lerp from once a drawn frame (no upload between captures): a
@@ -291,6 +290,7 @@ namespace FFXU.Runtime.Effects
         internal void Blend(EffectDrawView.Frame now, float t)
         {
             if (!Blending) return;
+            EffectDrawView.Grow(ref Positions, _vertices); EffectDrawView.Grow(ref Colours, _vertices);
             t = Mathf.Clamp01(t);
             Array.Copy(now.Positions, Positions, _vertices);
             Array.Copy(now.Colours, Colours, _vertices);
