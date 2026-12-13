@@ -248,7 +248,8 @@ impl Turn {
 pub struct Battler {
     pub index: u8,
     /// Bit 0 in the turn order, 1 KO'd, 2 hasted, 3 slowed, 4 shown,
-    /// 5 petrified.
+    /// 5 petrified, 6 enemy overdrive bar shown (lane B272: `MsGetChrLimitBarFlag`
+    /// gates `+0x718`, `+0x719`, `+0x15`, `+0x40 != 0.0`, `!dead`, `limit_max > 0`).
     pub flags: u8,
     /// The CTB icon's kind and number (`+0x5c2`, `+0x5c3`,
     /// `TODrawBtlCtbParts`): kinds 0x14 and 0x16 are numbered per kind in
@@ -282,6 +283,12 @@ pub struct Battler {
     /// field space as the game computed them this update. `None` without a
     /// model or when the model has no point 1.
     pub head: Option<Head>,
+    /// Lane B272: active lasting statuses packed from the battle actor's own
+    /// fields (`docs/formats/battle.md`, `TOBtlMakeStatusBuff`):
+    /// - bits 0..12: `+0x606` (KO/Zombie/Petrify/Poison/Breaks/Confuse/Berserk/Provoke/Threaten)
+    /// - bits 12..25: `+0x608..=+0x614` nonzero duration counters (Sleep..Slow)
+    /// - bits 25..40: `+0x616` extra status bits (Scan..Doom)
+    pub status_mask: u64,
 }
 
 /// A battler's head and feet as its model's points give them (field space,
@@ -633,6 +640,38 @@ fn action(mem: &impl Mem, entry: u32) -> Action {
     }
 }
 
+/// Packs actor `i`'s active lasting statuses into a 40-bit mask from the
+/// battle actor's own fields (`docs/formats/battle.md`, `TOBtlMakeStatusBuff`):
+/// - bits `0..=10`: `+0x606` bits 0..=10 (KO, Zombie, Petrify, Poison, Breaks,
+///   Confuse, Berserk, Provoke), with KO/Petrify OR'd from `+0xdcc`/`+0xdce`
+/// - bit `11`: Threaten (`MsGetStatusThreat`: `+0x606 & 0x800 != 0 && +0x5c6 == 0xff`)
+/// - bits `12..=24`: `+0x608..=+0x614` nonzero duration counters (Sleep, Silence,
+///   Darkness, Shell, Protect, Reflect, NulTide, NulBlaze, NulShock, NulFrost,
+///   Regen, Haste, Slow)
+/// - bits `25..=39`: `+0x616` bits 0..=14 (Scan, Distills, Shield, Boost, Eject,
+///   Auto-Life, Curse, Defend, Guard, Sentinel, Doom)
+fn read_status_mask(mem: &impl Mem, i: u32, a: u32, dead: bool, stone: bool) -> u64 {
+    let perm: u16 = mem.read(a.wrapping_add(0x606));
+    let mut mask = u64::from(perm & 0x07ff);
+    if dead {
+        mask |= 1u64 << 0;
+    }
+    if stone {
+        mask |= 1u64 << 2;
+    }
+    if ffx_battle::minor::bridge::ms_get_status_threat(mem, i) == 1 {
+        mask |= 1u64 << 11;
+    }
+    for k in 0..13u32 {
+        if mem.read::<u8>(a.wrapping_add(0x608 + k)) != 0 {
+            mask |= 1u64 << (12 + k);
+        }
+    }
+    let extra: u16 = mem.read(a.wrapping_add(0x616));
+    mask |= u64::from(extra & 0x7fff) << 25;
+    mask
+}
+
 fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
     let chars: u32 = mem.read(CHR_ARRAY);
     let count = mem.read::<i32>(CHR_COUNT).clamp(0, 256).cast_unsigned();
@@ -645,12 +684,21 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
             }
             let dead = b(0xdcc) != 0;
             let stone = b(0x606) & 4 != 0;
+            let (limit, limit_max) = (b(0x5bc), b(0x5bd));
+            let limit_bar = !dead
+                && limit_max > 0
+                && b(0x718) != 0
+                && b(0x719) != 0
+                && b(0x15) != 0
+                && f32::from_bits(mem.read::<u32>(a.wrapping_add(0x40))) != 0.0;
             let mut flags = u8::from(b(0xdd7) != 0 && !dead && !stone);
             flags |= u8::from(dead) << 1;
             flags |= u8::from(b(0x613) != 0) << 2;
             flags |= u8::from(b(0x614) != 0) << 3;
             flags |= u8::from(b(0xdd2) != 0) << 4;
             flags |= u8::from(stone) << 5;
+            flags |= u8::from(limit_bar) << 6;
+            let status_mask = read_status_mask(mem, i, a, dead, stone);
             let chara: u32 = mem.read(a);
             let slot = if chars != 0 && chara >= chars && (chara - chars).is_multiple_of(CHR_SIZE) {
                 let n = (chara - chars) / CHR_SIZE;
@@ -668,7 +716,6 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 .collect();
             let (icon_type, icon_number, ctb) = (b(0x5c2), b(0x5c3), b(0x65c));
             let id: u16 = mem.read(a.wrapping_add(0xe));
-            let (limit, limit_max) = (b(0x5bc), b(0x5bd));
             let tick = ffx_battle::damage::bridge::ms_get_next_ctb(mem, a, 1, 0, 0);
             Some(Battler {
                 index: i.to_le_bytes()[0],
@@ -684,6 +731,7 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 limit_max,
                 left: 0,
                 head: head(mem, chara),
+                status_mask,
             })
         })
         .collect()
@@ -1206,7 +1254,7 @@ fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
 pub const VERSION: u16 = 6;
 const HEADER: usize = 76;
-const BATTLER: usize = 72;
+const BATTLER: usize = 80;
 const GEAR: usize = 8;
 const CELL: usize = 12;
 /// Lane B80: a piece of the gear comparison, and the block (4 bytes, then
@@ -1310,6 +1358,7 @@ pub fn encode(v: &View) -> Vec<u8> {
         for v in [h.head[0], h.head[1], h.head[2], h.feet] {
             b.extend(v.to_le_bytes());
         }
+        b.extend(x.status_mask.to_le_bytes());
         debug_assert_eq!(b.len(), start + BATTLER);
     }
     for t in v.turns.iter().chain(&v.preview_turns) {
@@ -1883,7 +1932,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, HEADER);
         assert_eq!((b[12], b[13], b[14], b[15]), (1, 1, 0, 3));
         assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()), 1 << 20);
-        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 72, 18));
+        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 80, 18));
         assert_eq!(
             b.len(),
             HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS
@@ -2579,5 +2628,71 @@ mod tests {
         assert!(ending.list.is_none() && ending.targets.is_none());
         let eb = encode(&ending);
         assert_eq!((eb[71], eb[72], eb[73], eb[74], eb[75]), (0, 0, 0, 0, 0));
+    }
+
+    #[test]
+    fn battler_status_mask_and_limit_bar_flag_roundtrip() {
+        let m = battle();
+        // Party member 0: Protect (+0x60c), Shell (+0x60b), NulBlaze (+0x60f), Auto-Life (+0x616 bit 9), Poison (+0x606 bit 3)
+        let p0 = TOP;
+        m.put(p0 + 0x606, &((1u16 << 3) | (1u16 << 11)).to_le_bytes()); // poison + threaten bit (without +0x5c6 == 0xff)
+        m.put(p0 + 0x60b, &[0xff]); // Shell
+        m.put(p0 + 0x60c, &[0xff]); // Protect
+        m.put(p0 + 0x60f, &[1]); // NulBlaze
+        m.put(p0 + 0x616, &(1u16 << 9).to_le_bytes()); // Auto-Life
+
+        // Monster 20 (Anima-style boss): overdrive bar active (+0x718, +0x719, +0x15, +0x40=1.0, limit_max=100) + Doom + Threaten
+        let mon = TOP + 20 * SIZE;
+        m.put(mon + 0x5bc, &[60, 100]);
+        m.put(mon + 0x718, &[1, 1]);
+        m.put(mon + 0x15, &[1]);
+        m.u32(mon + 0x40, 1.0f32.to_bits());
+        m.put(mon + 0x606, &(1u16 << 11).to_le_bytes());
+        m.put(mon + 0x5c6, &[0xff]); // active threaten
+        m.put(mon + 0x616, &(1u16 << 14).to_le_bytes()); // Doom
+
+        // Monster 21 (ordinary enemy): limit_max > 0 but +0x718 == 0 -> limit_bar must stay clear
+        let mon2 = TOP + 21 * SIZE;
+        m.put(mon2 + 0x5bc, &[50, 100]);
+        m.put(mon2 + 0x718, &[0, 1]);
+        m.put(mon2 + 0x15, &[1]);
+        m.u32(mon2 + 0x40, 1.0f32.to_bits());
+
+        let v = read(&m, 99, &mut Overkills::default());
+        let bp0 = v.battlers.iter().find(|x| x.index == 0).unwrap();
+        let want_p0 = (1u64 << 3) | (1u64 << 15) | (1u64 << 16) | (1u64 << 19) | (1u64 << 34);
+        assert_eq!(bp0.status_mask, want_p0, "threaten without +0x5c6==0xff must stay clear");
+        assert_eq!(bp0.flags & 0x40, 0);
+
+        let b20 = v.battlers.iter().find(|x| x.index == 20).unwrap();
+        assert_eq!(b20.flags & 0x40, 0x40, "monster with STAT_LIMIT_BAR_FLAG sets bit 6");
+        assert_eq!((b20.limit, b20.limit_max), (60, 100));
+        assert_eq!(b20.status_mask, (1u64 << 11) | (1u64 << 39));
+
+        let b21 = v.battlers.iter().find(|x| x.index == 21).unwrap();
+        assert_eq!(b21.flags & 0x40, 0, "monster without +0x718 never sets limit_bar");
+
+        // Encoded FXBV carries BATTLER=80 and status_mask at +72..+80
+        let wire = encode(&v);
+        assert_eq!(wire[40] as usize, BATTLER);
+        let at0 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 0).unwrap();
+        assert_eq!(u64::from_le_bytes(wire[at0 + 72..at0 + 80].try_into().unwrap()), want_p0);
+        let at20 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 20).unwrap();
+        assert_eq!(wire[at20 + 1] & 0x40, 0x40);
+        assert_eq!(u64::from_le_bytes(wire[at20 + 72..at20 + 80].try_into().unwrap()), (1u64 << 11) | (1u64 << 39));
+
+        // Clearing +0x719 (camera hide), +0x15, +0x40, or killing actor clears bit 6
+        for (off, val) in [(0x719u32, vec![0u8]), (0x15, vec![0]), (0x40, 0.0f32.to_le_bytes().to_vec()), (0xdcc, vec![1])] {
+            let m2 = battle();
+            let a2 = TOP + 20 * SIZE;
+            m2.put(a2 + 0x5bc, &[60, 100]);
+            m2.put(a2 + 0x718, &[1, 1]);
+            m2.put(a2 + 0x15, &[1]);
+            m2.u32(a2 + 0x40, 1.0f32.to_bits());
+            m2.put(a2 + off, &val);
+            let v2 = read(&m2, 100, &mut Overkills::default());
+            let x2 = v2.battlers.iter().find(|x| x.index == 20).unwrap();
+            assert_eq!(x2.flags & 0x40, 0, "clearing +{off:#x} must hide enemy limit bar");
+        }
     }
 }
