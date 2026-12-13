@@ -242,6 +242,10 @@ namespace FFXU.Runtime.UI
             _settings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
             _settings.referenceResolution = FFXU.Runtime.UI.SafeArea.Reference(Screen.width, Screen.height);
             _settings.screenMatchMode = PanelScreenMatchMode.Expand;
+            // lane B273: --ui-scale=P sets the Interface scale for this run (checks and pictures); the panel starts at the
+            // setting's size, never a frame at another before the menu applies it
+            if (InterfaceScale.Parse(GameSettings.Arg("ui-scale")) is float runScale) UserSettings.Current.UiScale = runScale;
+            _settings.scale = InterfaceScale.Current;
             if (GameSettings.Flag("selftest-save-input") && float.TryParse(GameSettings.Arg("selftest-save-scale"),
                 System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float scale)
                 && scale is >= 0.75f and <= 1.5f)
@@ -1394,9 +1398,13 @@ namespace FFXU.Runtime.UI
             if (label.text != text) label.text = text;
         }
 
-        internal void SetScale(float scale)
+        /// <summary>Lane B273: draws the game UI at the Interface scale <paramref name="setting"/> (1 = "100%"); the panel
+        /// scale comes from <see cref="InterfaceScale.Panel"/> (the 0.8× base and the fit cap).</summary>
+        internal void SetScale(float setting)
         {
-            if (_settings != null) _settings.scale = scale;
+            if (_settings == null || _settings.scaleMode != PanelScaleMode.ScaleWithScreenSize) return;
+            float panel = InterfaceScale.Panel(setting);
+            if (Mathf.Abs(_settings.scale - panel) > 1e-4f) _settings.scale = panel;
         }
 
         // ---- lane B111 (pause-info): the Esc menu's left rail, and what a bug report uses ----

@@ -150,6 +150,32 @@ state. It is the same key the self-test's stall check uses (lane B213).
   allocations minus reclaimed) from cumulative bytes allocated. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
+### Interface scale (lane B273)
+
+- **Settings › Interface › Interface scale** is a slider from 30% to 400%,
+  logarithmic so 100% sits near the middle. It snaps to round stops: 5% steps
+  below 100%, 10% to 200%, 25% above. Left/Right, the pad and the mouse wheel
+  step one stop and apply at once; a mouse drag shows the value as it moves
+  and applies it when the button is let go.
+- **The new 100% is 0.8× the size before** (owner, 2026-12-13). The setting
+  (`UserSettings.UiScale`, 1 = 100%) is unchanged: an old settings file reads
+  100% and gets the smaller size, with no migration.
+- **One function gives the panel scale**: `InterfaceScale.Panel(setting)` =
+  0.8 × setting, at most `InterfaceScale.MaxPanelScale` (1.3, the old 130%:
+  the largest size the shop, Esc menu and stop screen were checked at). Larger
+  settings are kept and shown as "400% (fits at 162%)", so menus never run off
+  the screen. `Ui.SetScale(setting)`, `Ui.Awake`, `SkipFmvButton` and
+  `SkipTutorialButton` read it; the bug report writes both the setting and the
+  panel scale. Self-test flags that take a UI scale (`--gear-ui-scale`,
+  `--blitz-ui-scale`, `--tutorial-ui-scale`, `--portrait-ui-scale`) take the
+  setting, 30 to 400. `--ui-scale=P` (`150`, `150%` or `1.5`) sets it for a
+  run, for checks and pictures (with `--selftest-ux --ux-shots=DIR`: the Esc
+  menu, every Settings page and a dialogue choice; `--selftest-battle`: a
+  battle). Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
+- Not scaled by it: the developer overlays (F9, F12: `DevPanelScale`), the
+  loading screen, the setup flow and the mods' panels, which keep their own
+  sizes as before.
+
 ### The left rail's map and place (lane B111)
 
 Under the wordmark the rail shows where the player is (`PauseInfoView`, filled

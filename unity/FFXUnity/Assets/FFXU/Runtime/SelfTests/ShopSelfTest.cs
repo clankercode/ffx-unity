@@ -272,18 +272,19 @@ namespace FFXU.Runtime.SelfTests
             // Optional 130% UI scale check: verify panel bounds stay inside screen.
             if (_scaleShot || _shotsDir != null)
             {
-                ui.SetScale(1.3f);
+                // lane B273: the largest Interface scale (400%; drawn at InterfaceScale.MaxPanelScale, the old 130%)
+                ui.SetScale(InterfaceScale.Max);
                 yield return WaitSeconds(0.25);
                 var bounds = shop.PanelBounds;
                 var panelBox = shop.TabElement(0).panel?.visualTree.worldBound ?? default;
-                Debug.Log($"ffx selftest shop: scale=1.3 panelBounds={bounds} treeBounds={panelBox}");
+                Debug.Log($"ffx selftest shop: scale={InterfaceScale.Panel(InterfaceScale.Max):0.##} panelBounds={bounds} treeBounds={panelBox}");
                 if (bounds.width <= 0 || bounds.height <= 0 || bounds.xMin < -2 || bounds.yMin < -2
                     || (panelBox.width > 0 && bounds.xMax > panelBox.xMax + 2)
                     || (panelBox.height > 0 && bounds.yMax > panelBox.yMax + 2))
                 { Finish(false, $"shop panel overflowed at 130% scale: panel={bounds}, tree={panelBox}"); yield break; }
                 if (_shotsDir != null)
                     yield return CaptureShot(Path.Combine(_shotsDir, "item-buy-scale130.png"));
-                ui.SetScale(1.0f);
+                ui.SetScale(UserSettings.Current.UiScale);
                 yield return WaitSeconds(0.2);
             }
 
