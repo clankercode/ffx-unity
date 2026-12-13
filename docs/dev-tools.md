@@ -836,6 +836,29 @@ texture whose surface was re-made, reads each new 2D colour render texture back 
 with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
 saved). All in `DIR/census.csv`; costly, for diagnosis only.
 
+### Summon bench and effect diagnostics (lane B271)
+
+`--bench=summon` drives Yuna's Summon row; it starts from `--devsave=N` or, like `--bench=field`, from
+`--loadpack=SAVE` (that save's own party and aeons). `--bench-aeon=NAME` picks the aeon by name; `--bench-aeon=N` by
+row, 0 = the first (N presses down from the list's first row, so it reaches rows past the visible ones). Each press is
+logged as `summon press` with the list's rows, so check that line: a lost cursor press summons another aeon.
+`--bench-summon-after=MODEL` lets Yuna summon only once that model is drawn (Seymour's Anima, `m125`); until then every
+fighter attacks. `--bench-fast-speed=S` plays the fight before the summon at speed S and gives the run's own speed back
+once the Summon row is offered. `--bench-summon-wait=SECONDS` (default 200) is how long the summon scene may take to
+become ready. With `--bench-auto-battle` the summon run fights only once its window has opened.
+
+`--bench-clip=DIR` saves the window's frames (60 fps) with `frames.csv` (`frame,update,real_time_s`); the clip starts
+when the aeon is chosen, or with `--bench-clip-model=MODEL` once that model is drawn, and `--bench-clip-frames=N` sets
+its length. While it records, the log has a `clip frame … speed asked …, running …` line whenever either speed
+changes. `--bench-fx-census=FROM-TO` writes `fx-census.txt` for those clip frames: every shown effect draw (key,
+texture, look, colour ranges, held vertices), the screen distortion grid, the screen clips in force and the drawing
+camera; `--bench-fx-census-verts` lists every vertex and each draw's index list.
+
+Two switches change effect draws for one run, to find which draw makes a fault. `--fx-skip=TEXT` leaves out of the
+effect build every draw whose texture name contains TEXT (e.g. `--fx-skip=14112_19`); always-1x draws (`AtOne`) and the
+falling-water shapes still draw. `--fx-hold-last-only` turns off the B271 cross-fade exception of `GrowthHold` (every
+growth held for one update, as before), the "before" of a flicker or cost check.
+
 ## Master and Background volume
 
 Settings > Audio's Master, and Background (the share kept while the window doesn't have the focus), act in two places

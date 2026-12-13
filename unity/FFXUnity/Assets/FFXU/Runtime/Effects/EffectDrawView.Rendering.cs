@@ -122,6 +122,7 @@ namespace FFXU.Runtime.Effects
         // Per pass: whether a draw of it samples the frame copy (FrameBuffer; the DTT pass).
         internal readonly bool[] NeedsCopy = new bool[PassAfterPost + 1];
         private static readonly bool KeepUnset = GameSettings.Flag("keep-unset-colours");
+        private static readonly string? FxSkip = GameSettings.Arg("fx-skip") is { Length: > 0 } s ? s : null;
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
 
@@ -433,6 +434,8 @@ namespace FFXU.Runtime.Effects
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
+                // lane B271 (developer flag): --fx-skip=TEXT leaves out every draw whose texture name contains TEXT
+                if (FxSkip != null && d.Texture != null && d.Texture.Contains(FxSkip)) continue;
                 int first = used;
                 long probe = BenchProbe.Begin();
                 used = AppendPrimitives(Capture, d, _indices, used, flags, state.Textured);
@@ -966,11 +969,27 @@ namespace FFXU.Runtime.Effects
         /// blend start's while blending); every vertex (point, colour, UV, drawn or not) of a draw covering over 3% of the
         /// view or with colours out of range. A frame with stray colours can be tied to the draw that made it.
         /// </summary>
-        internal void CensusDraws(Action<string> line)
+        internal void CensusDraws(Action<string> line, bool everyVertex = false)
         {
             var c = Capture;
             line($"capture update={c.Update} draws={c.Draws.Count} verts={c.VertexCount} parts={_parts.Count} "
                 + $"atParts={_atParts.Count} blending={_blend.Blending} matched={_blend.Matched} weight={BlendWeight:F3} level={_level} growthHeld={_growth.Held}");
+            // lane B271: the screen distortion grid (its cells, where they sample, their tint)
+            line($"distortion flags={c.DistortionFlags:X} verts={c.DistortionVertices} indices={c.DistortionIndices}");
+            line($"clips scenery={Shader.GetGlobalVector("_FfxuSceneryBounds")} see={Shader.GetGlobalVector("_ffxu_see_from")} mirror={Shader.GetGlobalFloat("_FfxuWaterMirror")}");
+            if (StateView3D.ClassicCamera is { } cam)
+                line($"camera pos={cam.transform.position} fwd={cam.transform.forward} near={cam.nearClipPlane} far={cam.farClipPlane} fov={cam.fieldOfView}");
+            if (everyVertex && (c.DistortionFlags & 1) != 0)
+            {
+                for (int k = 0; k < c.DistortionVertices; k++)
+                {
+                    var p = c.DistortionPositions[k]; var uv = c.DistortionUvs[k]; var col = c.DistortionColours[k];
+                    line($"  d{k} p=({p.x:F3},{p.y:F3}) uv=({uv.x:F3},{uv.y:F3}) c=({col.r:F3},{col.g:F3},{col.b:F3},{col.a:F3})");
+                }
+                var tri = new System.Text.StringBuilder("  tris");
+                for (int k = 0; k < c.DistortionIndices; k++) tri.Append(' ').Append(c.DistortionTriangles[k]);
+                line(tri.ToString());
+            }
             for (int i = 0; i < c.Draws.Count; i++)
             {
                 var d = c.Draws[i];
@@ -990,13 +1009,21 @@ namespace FFXU.Runtime.Effects
                 line($"draw {i} key={d.Key:X} share={share:F3} tex={d.Texture} pass={d.Pass} verts={d.Vertices} held={d.HeldVertices} "
                     + $"flags={d.Flags:X} tech={d.Technique} form={l.Form} tx={l.Textured} src={l.Src} dst={l.Dst} op={l.Op} "
                     + $"mask={l.Mask} col={Range(lo, hi)}" + (starts ? $" start={Range(slo, shi)}" : ""));
-                if (share <= 0.03f && hi.x <= 1.5f && hi.y <= 1.5f && hi.z <= 1.5f && lo.x >= -0.001f && lo.y >= -0.001f)
+                if (!everyVertex && share <= 0.03f && hi.x <= 1.5f && hi.y <= 1.5f && hi.z <= 1.5f && lo.x >= -0.001f && lo.y >= -0.001f)
                     continue;
                 for (int k = d.First; k < end; k++)
                 {
                     var p = c.Positions[k]; var col = c.Colours[k]; var uv = c.Uvs[k];
                     line($"  v{k - d.First} ok={ValidVertex(c, k, l.Textured)} p=({p.x:F1},{p.y:F1},{p.z:F1}) "
                         + $"c=({col.r:F3},{col.g:F3},{col.b:F3},{col.a:F3}) uv=({uv.x:F3},{uv.y:F3})");
+                }
+                if (everyVertex)
+                {
+                    // lane B271: the draw's own index list (relative to its first vertex)
+                    var ix = new System.Text.StringBuilder($"  idx n={d.IndexCount}");
+                    for (int k = 0; k < d.IndexCount && d.IndexFirst + k < c.Indices.Length; k++)
+                        ix.Append(' ').Append(c.Indices[d.IndexFirst + k]);
+                    line(ix.ToString());
                 }
             }
         }
