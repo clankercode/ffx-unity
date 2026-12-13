@@ -816,6 +816,33 @@ public sealed class FxCaptureCostTests
     }
 
     [Test]
+    public void ThePairRuleSaysWhichDrawsItDrewWhole()
+    {
+        // lane B296 census: the falling-water probe counts, per effect, the growths the pair rule drew whole; only those
+        bool was = GrowthHold.LastOnly;
+        try
+        {
+            GrowthHold.LastOnly = false;
+            var g = new GrowthHold();
+            g.Begin(400); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); Assert.IsFalse(g.LastPaired, "first sight"); g.End();
+            g.Begin(401);
+            var p = Splash(60, new[] { 1, 2, 3, 4, 5, 6, 7 });
+            Assert.AreEqual(60, g.Visible(11, "splash", 60, p, 0, Tint(p)));
+            Assert.IsTrue(g.LastPaired, "the cross-fade growth: drawn whole by the pair rule");
+            Assert.AreEqual(5, g.Visible(12, "other", 5), "a draw seen for the first time");
+            Assert.IsFalse(g.LastPaired, "reset for each draw");
+            g.End();
+            GrowthHold.LastOnly = true;
+            g.Begin(402); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); g.End();
+            g.Begin(403);
+            Assert.AreEqual(32, g.Visible(11, "splash", 60, p, 0, Tint(p)), "--fx-hold-last-only: held");
+            Assert.IsFalse(g.LastPaired);
+            g.End();
+        }
+        finally { GrowthHold.LastOnly = was; }
+    }
+
+    [Test]
     public void PairedQuadsNeedFourPointsOnANeighbour()
     {
         var p = Splash(64);

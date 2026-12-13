@@ -145,6 +145,9 @@ namespace FFXU.Runtime.Looks.FallingWater
         /// How the listed draws move: for <paramref name="updates"/> captures in a row, each listed id's draws, vertices,
         /// mean and range of UV, the centre of its positions and its mean colour (one line each).
         /// </summary>
+        // lane B296 census: per traced id, updates seen, draws held, draws the quad-by-quad exception drew whole
+        private readonly SortedDictionary<string, (int Seen, int Held, int Paired, long Last)> _census = new(StringComparer.Ordinal);
+
         private IEnumerator Trace(GameHost host, int updates)
         {
             var draw = EffectsRuntime.Instance?.Draw;
@@ -175,6 +178,19 @@ namespace FFXU.Runtime.Looks.FallingWater
                     a.Draws++; a.V += visible;
                     acc[id!] = a;
                 }
+                // lane B296 census: per id, the updates seen, those with a held growth, and those the quad-by-quad
+                // exception drew whole (written once at the end of the trace)
+                for (int i = 0; i < c.Draws.Count; i++)
+                {
+                    string? id = draw.IdOf(i);
+                    if (!Traced(id)) continue;
+                    _census.TryGetValue(id!, out var t);
+                    if (t.Last != c.Update) { t.Seen++; t.Last = c.Update; }
+                    if (c.Draws[i].HeldVertices > 0) t.Held++;
+                    _census[id!] = t;
+                }
+                foreach (int i in draw.GrowthPaired)
+                    if (i < c.Draws.Count && draw.IdOf(i) is { } pid && Traced(pid) && _census.TryGetValue(pid, out var t)) { t.Paired++; _census[pid] = t; }
                 // lane B296: --falling-water-probe-dump=ID writes that id's every vertex (colour, UV, point, whether a
                 // drawn primitive uses it) for each traced update to DIR/dump.txt
                 if (GameSettings.Arg("falling-water-probe-dump") is { Length: > 0 } dumpId) Dump(draw, c, dumpId);
@@ -186,6 +202,14 @@ namespace FFXU.Runtime.Looks.FallingWater
                         $"    {kv.Key}: {a.Draws}d {a.V}v uv {a.Uv.x / v:F3},{a.Uv.y / v:F3} [{a.Lo.x:F2}..{a.Hi.x:F2}, {a.Lo.y:F2}..{a.Hi.y:F2}] p {(a.P / v).x:F1},{(a.P / v).y:F1},{(a.P / v).z:F1} col {a.Col.r / v:F2},{a.Col.g / v:F2},{a.Col.b / v:F2},{a.Col.a / v:F2} {a.Tex}"));
                 }
             }
+            int paired = 0;
+            foreach (var kv in _census)
+            {
+                var t = kv.Value; paired += t.Paired;
+                _report.AppendLine(FormattableString.Invariant(
+                    $"  census {kv.Key}: seen {t.Seen} updates, held {t.Held} draws, drawn whole by the pair rule {t.Paired}"));
+            }
+            _report.AppendLine(FormattableString.Invariant($"  census total: {_census.Count} ids, {paired} draws drawn whole by the pair rule"));
         }
 
         private void Dump(EffectDrawView draw, EffectDrawView.Frame c, string id)
