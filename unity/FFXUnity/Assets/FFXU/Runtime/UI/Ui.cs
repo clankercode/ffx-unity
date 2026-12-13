@@ -575,6 +575,10 @@ namespace FFXU.Runtime.UI
                 string langCode = MessageView.LanguageCode(s.World.Language);
                 LoadCjkFonts(langCode);
                 if (!NoWarmGameGlyphs) Pause.WarmLanguageGlyphs(_textFont, langCode);
+                // Review of B269: a menu up before the sliced warm-up has finished takes the rest at once, before its layout.
+                if (Pause.HasPendingGlyphWarm && (s.Menus.MainMask != 0 || s.Menus.EscMenu || Pause.Blocking
+                    || game.SaveScreen != 0 || _saveScreen != 0 || NameEntry is { Open: true } || Shop.Open))
+                    Pause.FlushGlyphWarm();
                 _text.Bind(game, s.World.Language);
                 long messageCost = 0;
                 if (_decoded != host.View.Decoded)
