@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests
@@ -271,6 +275,224 @@ namespace FFXU.Tests
             var classic = new SensorView(safe, helpBoxClassic, helpLabelClassic, true);
             Assert.IsTrue(helpBoxClassic.ClassListContains("sensor-classic"));
             Assert.IsTrue(classic.ScanPanel.ClassListContains("scan-classic"));
+        }
+
+        [Test]
+        public void AlwaysSensorDefaultsOffPersistsAndRespectsCommandLineOverride()
+        {
+            var defaults = new UserSettings();
+            Assert.That(defaults.AlwaysSensor, Is.False, "Always-on Sensor defaults to Off");
+            Assert.That(AlwaysSensor.IsEnabled(defaults.AlwaysSensor, null), Is.False);
+            Assert.That(AlwaysSensor.Label(false), Is.EqualTo("Off"));
+            Assert.That(AlwaysSensor.Label(true), Is.EqualTo("Always on"));
+
+            var cliOn = defaults.WithOverrides(name => name == "always-sensor" ? "on" : null, _ => false);
+            Assert.That(cliOn.AlwaysSensor, Is.True, "--always-sensor=on overrides default Off");
+
+            var cliFlag = defaults.WithOverrides(_ => null, name => name == "always-sensor");
+            Assert.That(cliFlag.AlwaysSensor, Is.True, "bare --always-sensor flag enables Always on");
+
+            var savedOn = new UserSettings { AlwaysSensor = true };
+            var cliOff = savedOn.WithOverrides(name => name == "always-sensor" ? "off" : null, _ => false);
+            Assert.That(cliOff.AlwaysSensor, Is.False, "--always-sensor=off overrides saved Always on");
+
+            var cliArgWinsOverFlag = savedOn.WithOverrides(
+                name => name == "always-sensor" ? "off" : null,
+                name => name == "always-sensor");
+            Assert.That(cliArgWinsOverFlag.AlwaysSensor, Is.False,
+                "explicit --always-sensor=off takes precedence over bare flag");
+
+            var cliInvalid = savedOn.WithOverrides(name => name == "always-sensor" ? "bogus" : null, _ => false);
+            Assert.That(cliInvalid.AlwaysSensor, Is.True, "unknown --always-sensor value keeps saved setting");
+
+            Assert.That(AlwaysSensor.Parse(" ON "), Is.True);
+            Assert.That(AlwaysSensor.Parse("true"), Is.True);
+            Assert.That(AlwaysSensor.Parse("1"), Is.True);
+            Assert.That(AlwaysSensor.Parse("OFF"), Is.False);
+            Assert.That(AlwaysSensor.Parse("false"), Is.False);
+            Assert.That(AlwaysSensor.Parse("0"), Is.False);
+            Assert.That(AlwaysSensor.Parse(null), Is.Null);
+            Assert.That(AlwaysSensor.Parse("invalid"), Is.Null);
+
+            string dir = Path.Combine(Path.GetTempPath(), "ffxu-always-sensor-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                savedOn.Save(dir);
+                var loaded = UserSettings.Load(dir);
+                Assert.That(loaded.AlwaysSensor, Is.True, "AlwaysSensor=true persists through Save/Load");
+
+                var savedOff = new UserSettings { AlwaysSensor = false };
+                savedOff.Save(dir);
+                var loadedOff = UserSettings.Load(dir);
+                Assert.That(loadedOff.AlwaysSensor, Is.False, "AlwaysSensor=false persists through Save/Load");
+            }
+            finally
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void GamePageHasSensorRowThatTogglesAndRespectsCommandLine()
+        {
+            bool savedBefore = UserSettings.Current.AlwaysSensor;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                UserSettings.Current.AlwaysSensor = false;
+                OptionsPanel.AlwaysSensorArgForTest = null;
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                host = new GameObject("Always sensor options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GamePage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string initial), Is.True,
+                    "Settings › Game has the Sensor row");
+                Assert.That(initial, Does.Contain("Off"));
+                Assert.That(initial, Does.Not.Contain("(command line)"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
+                Assert.That(UserSettings.Current.AlwaysSensor, Is.True, "stepping switches saved setting to Always on");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string afterOn), Is.True);
+                Assert.That(afterOn, Does.Contain("Always on"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
+                Assert.That(UserSettings.Current.AlwaysSensor, Is.False, "stepping again switches back to Off");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string afterOff), Is.True);
+                Assert.That(afterOff, Does.Contain("Off"));
+            }
+            finally
+            {
+                OptionsPanel.AlwaysSensorArgForTest = null;
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                UserSettings.Current.AlwaysSensor = savedBefore;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+
+            // Command-line override locks the row and shows "(command line)".
+            host = null;
+            view = null;
+            try
+            {
+                UserSettings.Current.AlwaysSensor = false;
+                OptionsPanel.AlwaysSensorArgForTest = "on";
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                host = new GameObject("Always sensor cli options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GamePage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string initial), Is.True);
+                Assert.That(initial, Does.Contain("(command line)"));
+                Assert.That(initial, Does.Contain("Always on"));
+
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
+                Assert.That(UserSettings.Current.AlwaysSensor, Is.False,
+                    "CLI override prevents overwriting saved setting");
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string afterClick), Is.True);
+                Assert.That(afterClick, Does.Contain("Always on"));
+            }
+            finally
+            {
+                OptionsPanel.AlwaysSensorArgForTest = null;
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                UserSettings.Current.AlwaysSensor = savedBefore;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+
+            // Bare --always-sensor flag pins the row Always on without mutating saved preference.
+            host = null;
+            view = null;
+            try
+            {
+                UserSettings.Current.AlwaysSensor = false;
+                OptionsPanel.AlwaysSensorArgForTest = null;
+                OptionsPanel.AlwaysSensorFlagForTest = true;
+                host = new GameObject("Always sensor bare flag options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GamePage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string flagText), Is.True);
+                Assert.That(flagText, Does.Contain("(command line)"));
+                Assert.That(flagText, Does.Contain("Always on"));
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
+                Assert.That(UserSettings.Current.AlwaysSensor, Is.False,
+                    "bare --always-sensor flag keeps saved Off unchanged");
+            }
+            finally
+            {
+                OptionsPanel.AlwaysSensorArgForTest = null;
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                UserSettings.Current.AlwaysSensor = savedBefore;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+
+            // Explicit --always-sensor=off overrides a saved Always on preference.
+            host = null;
+            view = null;
+            try
+            {
+                UserSettings.Current.AlwaysSensor = true;
+                OptionsPanel.AlwaysSensorArgForTest = "off";
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                host = new GameObject("Always sensor cli off options test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GamePage);
+
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string offText), Is.True);
+                Assert.That(offText, Does.Contain("(command line)"));
+                Assert.That(offText, Does.Contain("Off"));
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
+                Assert.That(UserSettings.Current.AlwaysSensor, Is.True,
+                    "--always-sensor=off keeps saved Always on unchanged");
+            }
+            finally
+            {
+                OptionsPanel.AlwaysSensorArgForTest = null;
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                UserSettings.Current.AlwaysSensor = savedBefore;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void AlwaysSensorSteadyFrameAllocatesNothing()
+        {
+            var raw = BuildRecord(
+                targetHelp: new byte[] { 0x61, 0x62, 0x63 },
+                targetStatuses: new[] { new byte[] { 0x50, 0x51 } });
+            var st = new SensorState();
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            bool active = false;
+            string hp = "";
+            Allocations.None("AlwaysSensor.Active + SensorState.Parse + SensorModel.TargetHpText steady frame", () =>
+            {
+                active = AlwaysSensor.Active;
+                st.Parse(raw, raw.Length);
+                hp = SensorModel.TargetHpText(st, 20);
+            });
+            Assert.AreEqual("HP 1400 / 1800", hp);
+            Assert.That(active, Is.EqualTo(AlwaysSensor.Active));
         }
     }
 }
