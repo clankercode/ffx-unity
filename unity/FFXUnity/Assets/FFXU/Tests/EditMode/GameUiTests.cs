@@ -26,8 +26,81 @@ namespace FFXU.Tests
             var split = typeof(MessageView).GetMethod("SubtitleParts",
                 System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
             Assert.That(split, Is.Not.Null, "The subtitle renderer should separate an existing name");
-            Assert.That(split!.Invoke(null, new object[] { body, subtitle, style, snap, text }), Is.EqualTo((name, line)));
+            Assert.That(split!.Invoke(null, new object[] { body, subtitle, style, snap, text, false }),
+                Is.EqualTo((name, line)));
         }
+
+        // Lane B274: who speaks a subtitle is the core's mark on the first line (the game named a speaker there by a
+        // name macro or a name of its dictionaries), whoever it is: not only a saved party member. Synthetic names.
+        private static (string, string) Split(string decoded, int style = 0, bool validSave = true)
+        {
+            var snap = new FFXU.Api.Snapshot();
+            snap.Save.Valid = validSave;
+            if (validSave) snap.Save.Members.Add(new FFXU.Api.PartyMember { Name = new byte[] { 1 } });
+            var text = new UiText { DecodeOverrideForTest = (_, _) => "Ari" };
+            // what Render does: the mark is seen on the decoded text, then Layout strips its code
+            bool marked = MessageView.HasSpeakerMark(decoded);
+            string body = MessageView.Layout(decoded, 0, -1).Body;
+            return MessageView.SubtitleParts(body, true, style, snap, text, marked);
+        }
+
+        [TestCase(0)]
+        [TestCase(1)]
+        [TestCase(2)]
+        public void AMarkedSpeakerWhoIsNotInThePartyIsSplit(int style) =>
+            Assert.That(Split("Zorvo{08:53}\nWe should go.", style), Is.EqualTo(("Zorvo", "We should go.")));
+
+        [Test]
+        public void AMarkedSpeakerIsSplitWithoutASave() =>
+            Assert.That(Split("Zorvo{08:53}\nWe should go.", 0, validSave: false), Is.EqualTo(("Zorvo", "We should go.")));
+
+        [Test]
+        public void AMarkedSpeakerInItsGameColourIsSplitWithoutTheColour() =>
+            Assert.That(Split("{0a:43}Zorvo{0a:41}{08:53}\nWe should go.").Item1, Is.EqualTo("Zorvo"));
+
+        [Test]
+        public void TwoMarkedSpeakersAreOneName() =>
+            Assert.That(Split("Ari & Zorvo{08:53}\nNow!"), Is.EqualTo(("Ari & Zorvo", "Now!")));
+
+        [Test]
+        public void APartyNameIsStillSplitWithAndWithoutTheMark()
+        {
+            Assert.That(Split("Ari{08:53}\nWe should go."), Is.EqualTo(("Ari", "We should go.")));
+            Assert.That(Split("Ari\nWe should go."), Is.EqualTo(("Ari", "We should go.")));
+        }
+
+        [TestCase("Wait!\nWe should go.")]
+        [TestCase("Zorvo\nWe should go.")]
+        [TestCase("Scout Level: 1\nWe should go.")]
+        public void AnUnmarkedFirstLineThatIsNoPartyNameIsNeverSplit(string decoded) =>
+            Assert.That(Split(decoded), Is.EqualTo(("", decoded)));
+
+        [Test]
+        public void AMarkOnALaterLineSplitsNothing()
+        {
+            Assert.That(MessageView.HasSpeakerMark("Wait!\nZorvo{08:53}\nGo."), Is.False);
+            Assert.That(Split("Wait!\nZorvo{08:53}\nGo.").Item1, Is.EqualTo(""));
+        }
+
+        [Test]
+        public void AMarkedNameWithNothingSaidIsNotSplit() =>
+            Assert.That(Split("Zorvo{08:53}").Item1, Is.EqualTo(""));
+
+        [Test]
+        public void AChoiceKeepsItsPromptAndRows()
+        {
+            var view = MessageView.Layout("Zorvo{08:53}\nWhich?{10:30}Yes{10:31}No", 2, 0);
+            Assert.That(view.Options, Is.EqualTo(new[] { "Yes", "No" }));
+            Assert.That(Split("Zorvo{08:53}\nWhich?"), Is.EqualTo(("Zorvo", "Which?")));
+            Assert.That(Split("{10:30}Yes\n{10:31}No").Item1, Is.EqualTo(""));
+        }
+
+        [TestCase("\u30be\u30eb\u30f4\u30a9", "\u884c\u3053\u3046\u3002")] // Japanese (katakana, kanji)
+        [TestCase("\uc870\ub974\ubcf4", "\uac00\uc790.")] // Korean
+        [TestCase("\u4f50\u5c14\u6c83", "\u8d70\u5427\u3002")] // Chinese
+        [TestCase("Z\u00f6rv\u00f8", "\u00a1Vamos!")] // Latin with marks
+        public void AMarkedSpeakerSplitsInEveryScript(string name, string said) =>
+            Assert.That(Split(name + "{08:53}\n" + said), Is.EqualTo((name, said)));
 
         [TestCase(null, -1)]
         [TestCase("", -1)]
