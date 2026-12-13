@@ -177,6 +177,7 @@ namespace FFXU.Runtime.UI
             _equipment.Dispose();
             _aeons.Dispose();
             _customize.Dispose();
+            _arena.Dispose();
         }
 
         /// <summary>

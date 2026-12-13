@@ -604,6 +604,26 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ARunOfPlacedPlayersEndsItsColourBeforeTheNextRow()
+        {
+            // lane B299 (owner 2026-12-13 22:21, "jumal and jassu should not be marked as selected"): Assign Positions
+            // draws the placed players in blue and puts the colour back ({0a:41}) alone on the line before the next
+            // row's mark; that line has nothing to read, and skipping it left the next players to pick blue too
+            const string text = "{09:30}{0a:42}Placed0\n{0a:41}{10:30}Free0\n{0a:42}Placed1\n{0a:42}Placed2\n{0a:41}"
+                + "{10:31}Free1\n{0a:42}Placed3\n{0a:41}{10:32}Free2";
+            var view = FFXU.Runtime.UI.MessageView.Layout(text, 3, 1);
+            Assert.That(view.Lines!.Row, Is.EqualTo(new[] { 0, -1, -1, 1, -1, 2 }));
+            string blue = "<color=#8bb8ff>";
+            Assert.That(view.Body, Does.Contain(blue + "Placed0"));
+            foreach (var free in new[] { 0, 1, 2 })
+                Assert.That(view.Options[free], Does.Not.Contain("<color="), "a player to pick is drawn white: " + free);
+            Assert.That(view.Lines.Text[1], Does.Contain(blue + "Placed1"));
+            Assert.That(view.Lines.Text[2], Does.Contain(blue + "Placed2"));
+            Assert.That(view.Lines.Text[4], Does.Contain(blue + "Placed3"));
+            Assert.That(view.Lines.Text[3], Is.SameAs(view.Options[1]), "a row shown is the row the game walks");
+        }
+
+        [Test]
         public void APlacedPlayerBeforeTheFirstRowStartsInTheRowsColumn()
         {
             // lane B180 (owner 2026-12-10 00:39, "names not aligned once selected"): Assign Positions takes the row mark
@@ -686,23 +706,58 @@ namespace FFXU.Tests
         [Test]
         public void BlitzCardsPlaceMarkClearOfChoiceWindowAndFollowClassicLook()
         {
-            foreach (var panel in new[] { new UnityEngine.Vector2(1280f, 720f), new UnityEngine.Vector2(1707f, 720f) })
+            // lane B299: the "Mark:" (Tech Copy) comparison card sits in the bottom-right quadrant of the game's frame at
+            // 16:9, 4:3 and 21:9, for a small card (50% Interface scale) and the widest one (its max-width at 150%)
+            foreach (var panel in new[]
+            {
+                new UnityEngine.Vector2(1280f, 720f), new UnityEngine.Vector2(960f, 720f),
+                new UnityEngine.Vector2(1680f, 720f),
+            })
             {
                 var frame = FFXU.Runtime.UI.MessageView.DesignFrame(panel);
                 var setMark = BlitzCards.SetupOrigin(panel, markMode: false);
-                var mark = BlitzCards.SetupOrigin(panel, markMode: true);
                 Assert.That(setMark.x, Is.GreaterThanOrEqualTo(frame.x + frame.width * 0.58f),
                     $"{panel}: Set Mark card sits in empty right half");
-                Assert.That(mark.x, Is.LessThan(frame.x + frame.width * 0.05f),
-                    $"{panel}: Mark card sits in empty bottom-left panel, clear of top-right Mark choice window");
-                Assert.That(mark.y, Is.GreaterThanOrEqualTo(frame.y + frame.height * 0.54f),
-                    $"{panel}: Mark card clears top-left player list");
+                // the card as drawn (about 250x230 at 100%, measured live) at 50% and 100%, and its widest (max-width
+                // 420) and a tall one: the small ones keep to the quadrant, the large ones by its corner in the frame
+                foreach (var card in new[]
+                {
+                    new UnityEngine.Vector2(125f, 115f), new UnityEngine.Vector2(250f, 230f),
+                    new UnityEngine.Vector2(420f, 345f),
+                })
+                {
+                    var box = BlitzCards.SetupRect(panel, markMode: true, card);
+                    Assert.That(box.xMin, Is.GreaterThanOrEqualTo(frame.center.x),
+                        $"{panel} {card}: Mark card in the right half, clear of the player list and help text");
+                    if (card.y <= 230f)
+                        Assert.That(box.yMin, Is.GreaterThanOrEqualTo(frame.center.y),
+                            $"{panel} {card}: Mark card in the bottom half, clear of the Mark: choice window");
+                    Assert.That(box.xMax, Is.LessThanOrEqualTo(frame.xMax), $"{panel} {card}: inside the frame");
+                    Assert.That(box.yMax, Is.LessThanOrEqualTo(frame.yMax), $"{panel} {card}: inside the frame");
+                    Assert.That(frame.xMax - box.xMax, Is.LessThan(frame.width * 0.05f),
+                        $"{panel} {card}: Mark card by the frame's right edge");
+                    Assert.That(frame.yMax - box.yMax, Is.LessThan(frame.height * 0.05f),
+                        $"{panel} {card}: Mark card by the frame's bottom edge");
+                }
             }
 
             var root = new UnityEngine.UIElements.VisualElement();
             var cards = new BlitzCards(root);
             try
             {
+                // the live card is pinned by its bottom-right corner, so its own (scaled) size grows it up and left
+                var at = new UnityEngine.Vector2(1280f, 720f);
+                cards.Place(at);
+                cards.SetMarkModeForTest(true);
+                var corner = BlitzCards.SetupOrigin(at, markMode: true);
+                Assert.That(cards.SetupBox.style.right.value.value, Is.EqualTo(at.x - corner.x).Within(0.01f));
+                Assert.That(cards.SetupBox.style.bottom.value.value, Is.EqualTo(at.y - corner.y).Within(0.01f));
+                Assert.That(cards.SetupBox.style.left.keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Auto));
+                Assert.That(cards.SetupBox.style.top.keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Auto));
+                cards.SetMarkModeForTest(false);
+                Assert.That(cards.SetupBox.style.right.keyword, Is.EqualTo(UnityEngine.UIElements.StyleKeyword.Auto));
+                Assert.That(cards.SetupBox.style.left.value.value,
+                    Is.EqualTo(BlitzCards.SetupOrigin(at, markMode: false).x).Within(0.01f));
                 FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
                 FFXU.Runtime.Looks.LiveLook.Set(true, "test");
                 cards.Cover(false);
@@ -1273,6 +1328,35 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.MessageView.GamePaddingRows(3), Is.EqualTo(UnityEngine.Vector2Int.zero));
             var pad = FFXU.Runtime.UI.MessageView.GameVerticalPadding(1, new UnityEngine.Vector2(1280, 720), bare: true);
             Assert.That(pad.x, Is.EqualTo(12f * 720f / 416f).Within(1e-3f));
+        }
+
+        [Test]
+        public void PitchedBodyLinesSitInTheMiddleOfTheirBandsAtEveryInterfaceScale()
+        {
+            // lane B299 (the owner 22:19/22:21 at 70%): a pitched body line's text is centred in its pitch band like a
+            // row's and the game's own labels beside it, whatever the font's size (Interface scale 50..150%) and the view
+            foreach (var view in new[] { new UnityEngine.Vector2(1280f, 720f), new UnityEngine.Vector2(2820f, 1364f) })
+            {
+                float pitch = FFXU.Runtime.UI.MessageView.GameLinePitch(view);
+                foreach (float scale in new[] { 0.5f, 0.7f, 1f, 1.5f })
+                {
+                    // the body font's line box: 22 UI units x the panel's 0.8 x setting, about 1.2 em
+                    float lineHeight = 22f * 0.8f * scale * 1.2f * view.y / 720f * 0.8f;
+                    float shift = FFXU.Runtime.UI.MessageView.PitchedLineOffset(pitch, lineHeight);
+                    for (int k = 0; k < 6; k++)
+                    {
+                        float centre = k * pitch + shift + System.Math.Min(lineHeight, pitch) * 0.5f;
+                        if (lineHeight <= pitch)
+                            Assert.That(centre, Is.EqualTo((k + 0.5f) * pitch).Within(0.01f),
+                                $"{view} at {scale:P0}: line {k} in the middle of its band");
+                    }
+                    Assert.That(shift, Is.GreaterThanOrEqualTo(0f));
+                }
+            }
+            Assert.That(FFXU.Runtime.UI.MessageView.PitchedLineOffset(27.7f, 21.7f), Is.EqualTo(3f).Within(1e-4f));
+            Assert.That(FFXU.Runtime.UI.MessageView.PitchedLineOffset(27.7f, 40f), Is.EqualTo(0f), "a line over the pitch");
+            Assert.That(FFXU.Runtime.UI.MessageView.PitchedLineOffset(float.NaN, 20f), Is.EqualTo(0f), "not pitched");
+            Assert.That(FFXU.Runtime.UI.MessageView.PitchedLineOffset(27.7f, float.NaN), Is.EqualTo(0f), "not measured");
         }
 
         [Test]
