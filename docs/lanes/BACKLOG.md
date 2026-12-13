@@ -2852,6 +2852,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 34: start-rules HashNoCues** (ffx-multiplayer, 2026-12-13, mod main 8f8a5fe; hash change, vectors
+  `docs/hash-no-cues-vectors.json` sha256 23c7ddb1…). Start-rules bit 0x80: the save hash leaves out the cue byte.
+  Pose caps2 bit 0x40 says a client's hash honours 0x80; a Unity client sets 0x40 only once its hash does. FFXU has no
+  hash or wire code yet, so nothing to port; read caps2 with mask 0x7F when it does.
 - **Batch 29: fiend rules gated on Pose caps2** (ffx-multiplayer, 2026-12-13, mod main bb382a5; WIRE change, relay
   `docs/protocol.md` §3 at 74f87a1; notice `/data/ff33-wt/notes/mp-followups/notice-b29.md`). caps2 (Pose byte 39)
   gains 0x10 FIEND_MASTER and 0x20 OVERWORLD_FIENDS; read it with mask 0x3F. Desktops always send caps2 (≥ 0x38), so
