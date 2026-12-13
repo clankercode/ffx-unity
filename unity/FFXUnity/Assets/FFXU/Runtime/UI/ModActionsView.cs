@@ -46,6 +46,13 @@ namespace FFXU.Runtime.UI
         internal string NoteText => _note.text;
         /// <summary>The filter box can take the keys (only between Tab or a click and leaving it).</summary>
         internal bool FilterFocusable => _filter.focusable;
+        /// <summary>The live check's view of the box's keys: what has the focus, and whether the box can take it.</summary>
+        internal string FocusReport()
+        {
+            var f = _filter.panel?.focusController?.focusedElement as VisualElement;
+            return $"focused {(f == null ? "nothing" : f.GetType().Name + " '" + f.name + "'")}, box focusable {_filter.focusable}, "
+                + $"shown {_filterOn}, on a panel {_filter.panel != null}, on screen {FfxuKeys.IsElementVisibleOnScreen(_filter)}";
+        }
         internal bool FilterFocused => _filterOn && _filter.panel?.focusController?.focusedElement is VisualElement f && (f == _filter || _filter.Contains(f));
 
         internal ModActionsView(VisualElement parent, Ui ui)
