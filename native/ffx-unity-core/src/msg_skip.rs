@@ -133,10 +133,18 @@ fn wall_ms() -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
+fn trace_arg_present<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    args.into_iter().any(|a| a.as_ref() == "--msg-trace")
+}
+
 fn trace_enabled() -> bool {
     *TRACE.get_or_init(|| {
         std::env::var_os("FFXU_MSG_TRACE").is_some_and(|v| v == "1")
-            || std::env::args().any(|a| a == "--msg-trace")
+            || trace_arg_present(std::env::args_os())
     })
 }
 
@@ -1523,5 +1531,20 @@ mod tests {
             1
         );
         reset();
+    }
+
+    #[test]
+    fn trace_arg_present_handles_non_utf8_os_args() {
+        use std::ffi::OsString;
+        #[cfg(unix)]
+        let bad = <OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![b'-', 0xff, b'x']);
+        #[cfg(windows)]
+        let bad = <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
+        assert!(!trace_arg_present([OsString::from("ffxu"), bad.clone()]));
+        assert!(trace_arg_present([
+            OsString::from("ffxu"),
+            bad,
+            OsString::from("--msg-trace"),
+        ]));
     }
 }

@@ -27,22 +27,57 @@
 //! `--game-dir` defaults to `FFX_GAME_DIR`. Only reads the game; writes only
 //! under `--out`.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[allow(clippy::too_many_lines)]
-fn main() -> ExitCode {
-    let mut args = std::env::args().skip(1);
-    let mut game = std::env::var_os("FFX_GAME_DIR").map(PathBuf::from);
+#[derive(Debug)]
+struct CliArgs {
+    game: Option<PathBuf>,
+    out: Option<PathBuf>,
+    rest: Vec<String>,
+}
+
+fn parse_cli_args<I>(args: I, default_game: Option<PathBuf>) -> Result<CliArgs, String>
+where
+    I: IntoIterator<Item = OsString>,
+{
+    let mut args = args.into_iter();
+    let mut game = default_game;
     let mut out: Option<PathBuf> = None;
     let mut rest = Vec::new();
     while let Some(a) = args.next() {
-        match a.as_str() {
-            "--game-dir" => game = args.next().map(PathBuf::from),
-            "--out" => out = args.next().map(PathBuf::from),
-            _ => rest.push(a),
+        if a == "--game-dir" {
+            game = args.next().map(PathBuf::from);
+        } else if a == "--out" {
+            out = args.next().map(PathBuf::from);
+        } else {
+            match a.into_string() {
+                Ok(s) => rest.push(s),
+                Err(bad) => {
+                    return Err(format!(
+                        "argument is not valid UTF-8: {}",
+                        bad.to_string_lossy()
+                    ));
+                }
+            }
         }
     }
+    Ok(CliArgs { game, out, rest })
+}
+
+#[allow(clippy::too_many_lines)]
+fn main() -> ExitCode {
+    let CliArgs { game, out, rest } = match parse_cli_args(
+        std::env::args_os().skip(1),
+        std::env::var_os("FFX_GAME_DIR").map(PathBuf::from),
+    ) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let Some(game) = game else {
         eprintln!("no game folder (--game-dir or FFX_GAME_DIR)");
         return ExitCode::FAILURE;
@@ -1076,4 +1111,35 @@ fn destinations(imp: &ffx_import::Importer) -> ExitCode {
         rooms_with_dest.len()
     );
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+
+    #[test]
+    fn parse_cli_args_handles_non_utf8_paths_and_reports_bad_utf8_arg() {
+        #[cfg(unix)]
+        let bad = <OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![b'd', 0xff, b'r']);
+        #[cfg(windows)]
+        let bad = <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
+
+        let parsed = parse_cli_args(
+            [
+                OsString::from("--game-dir"),
+                bad.clone(),
+                OsString::from("--out"),
+                bad.clone(),
+                OsString::from("devsaves"),
+            ],
+            None,
+        )
+        .expect("non-UTF-8 --game-dir and --out paths must succeed");
+        assert_eq!(parsed.game, Some(PathBuf::from(&bad)));
+        assert_eq!(parsed.out, Some(PathBuf::from(&bad)));
+        assert_eq!(parsed.rest, vec!["devsaves"]);
+
+        let err = parse_cli_args([bad], None).expect_err("non-UTF-8 subcommand must error");
+        assert!(err.contains("not valid UTF-8"), "unexpected error: {err}");
+    }
 }

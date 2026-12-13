@@ -75,6 +75,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             public string Key = "";
             public string Model = "";
             public Task<ClassicLibrary.Asset?>? Load;
+            public Task<ushort[]>? BasesLoad;
+            public ushort[]? Bases;
             public Task<ClassicLibrary.Instance?>? Make;
             public ClassicLibrary.Instance? Instance;
             public bool Failed, SkinRecalcActive;
@@ -952,6 +954,66 @@ namespace FFXU.Runtime.UI.PartyPicker
             }
         }
 
+        private const int MaxCachedBases = 256;
+        private static readonly object BasesSync = new();
+        private static readonly Dictionary<string, ushort[]> ModelBasesCache = new(StringComparer.Ordinal);
+        private static readonly Dictionary<string, Task<ushort[]>> ModelBasesInFlight = new(StringComparer.Ordinal);
+        private static int _basesGeneration;
+        internal static Func<string, ushort[]>? ModelBasesReaderForTest;
+
+        /// <summary>
+        /// Lane B257: reads <see cref="FFXU.Interop.FfxGame.ClassicModelBases"/> off the main thread on
+        /// <see cref="FrameWorkers"/> and caches the result per model name so staging gear never touches the archive
+        /// or allocates on the main thread.
+        /// </summary>
+        internal static Task<ushort[]> LoadModelBasesAsync(string model)
+        {
+            if (string.IsNullOrEmpty(model)) return Task.FromResult(Array.Empty<ushort>());
+            lock (BasesSync)
+            {
+                if (ModelBasesCache.TryGetValue(model, out var cached)) return Task.FromResult(cached);
+                if (ModelBasesInFlight.TryGetValue(model, out var inflight)) return inflight;
+                int gen = _basesGeneration;
+                var reader = ModelBasesReaderForTest;
+                var task = FrameWorkers.Run(() => ReadModelBases(model, reader, gen));
+                ModelBasesInFlight[model] = task;
+                return task;
+            }
+        }
+
+        private static ushort[] ReadModelBases(string model, Func<string, ushort[]>? reader, int gen)
+        {
+            ushort[] bases;
+            try { bases = (reader != null ? reader(model) : FFXU.Interop.FfxGame.ClassicModelBases(model)) ?? Array.Empty<ushort>(); }
+            catch (Exception) { bases = Array.Empty<ushort>(); }
+            lock (BasesSync)
+            {
+                // Review B257: only this generation's read is the in-flight one (a reset may have started a newer read of
+                // the same model), and an empty result (archive closed, read failed, a model without the table) is not
+                // cached: the next stage asks again rather than placing rigid parts without bases for the session.
+                if (gen != _basesGeneration) return bases;
+                ModelBasesInFlight.Remove(model);
+                if (bases.Length > 0)
+                {
+                    if (ModelBasesCache.Count >= MaxCachedBases && !ModelBasesCache.ContainsKey(model))
+                        ModelBasesCache.Clear();
+                    ModelBasesCache[model] = bases;
+                }
+            }
+            return bases;
+        }
+
+        internal static void ResetModelBasesCacheForTest()
+        {
+            lock (BasesSync)
+            {
+                _basesGeneration++;
+                ModelBasesCache.Clear();
+                ModelBasesInFlight.Clear();
+            }
+            ModelBasesReaderForTest = null;
+        }
+
         private void Advance(ClassicLibrary library)
         {
             if (!library.Open) return;
@@ -993,13 +1055,15 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 if (g.Failed || g.Instance != null) continue;
                 pending = true;
+                g.BasesLoad ??= LoadModelBasesAsync(g.Model);
                 if (g.Make != null)
                 {
-                    if (!g.Make.IsCompleted) continue;
+                    if (!g.Make.IsCompleted || !g.BasesLoad.IsCompleted) continue;
                     var done = g.Make;
                     g.Make = null;
                     if (done.IsCompletedSuccessfully && done.Result is { } inst)
                     {
+                        g.Bases = g.BasesLoad.IsCompletedSuccessfully ? g.BasesLoad.Result : Array.Empty<ushort>();
                         StageGear(g, inst);
                         MarkGearDirty(g);
                     }
@@ -1075,21 +1139,26 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         private void StageGear(GearPiece g, ClassicLibrary.Instance model)
         {
-            EnsureStage();
-            g.Instance = model;
-            var root = model.Root.transform;
-            foreach (var t in model.Root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = ShowcaseLayer;
-            root.SetParent(_stage!.transform, false);
-            root.localPosition = Vector3.zero;
-            root.localRotation = Quaternion.identity;
-            root.localScale = Vector3.one;
-            IndexNodes(root, g.Nodes);
-            PlaceRigidParts(root, model.Parts, FFXU.Interop.FfxGame.ClassicModelBases(g.Model), g.Nodes);
-            CollectDraws(model, g.Draws, g.Skins);
-            g.SkinRecalcActive = false;
-            if (g.Draws.Count == 0) g.Failed = true;
-            model.Root.SetActive(_open && GearInUse(g));
-            HideFromWorld();
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                EnsureStage();
+                g.Instance = model;
+                var root = model.Root.transform;
+                foreach (var t in model.Root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = ShowcaseLayer;
+                root.SetParent(_stage!.transform, false);
+                root.localPosition = Vector3.zero;
+                root.localRotation = Quaternion.identity;
+                root.localScale = Vector3.one;
+                IndexNodes(root, g.Nodes);
+                PlaceRigidParts(root, model.Parts, g.Bases ?? Array.Empty<ushort>(), g.Nodes);
+                CollectDraws(model, g.Draws, g.Skins);
+                g.SkinRecalcActive = false;
+                if (g.Draws.Count == 0) g.Failed = true;
+                model.Root.SetActive(_open && GearInUse(g));
+                HideFromWorld();
+            }
+            finally { StageTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
         }
 
         private void CollectDraws(ClassicLibrary.Instance model, List<DrawCall> draws, List<SkinnedMeshRenderer> skins)
@@ -2087,6 +2156,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
             g.Make = null;
+            g.BasesLoad = null;
+            g.Bases = null;
             if (g.Instance != null) { g.Instance.DisposeCloth(); DestroyObject(g.Instance.Root); g.Instance = null; }
             g.Draws.Clear();
             g.Skins.Clear();
