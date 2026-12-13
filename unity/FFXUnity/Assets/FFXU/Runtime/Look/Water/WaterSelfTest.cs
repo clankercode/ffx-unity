@@ -598,8 +598,7 @@ namespace FFXU.Runtime.Looks.Water
             while (check == FFXU.Interop.FfxGame.MapJumpChecking && !late()) { Progress("warp-check"); yield return null; check = game.MapJumpRefusal(map, 0); }
             if (!string.IsNullOrEmpty(check)) { fail(check!); yield break; }
             if (!game.RequestMapJump(map, 0)) { fail(game.LastError); yield break; }
-            while (!late() && host.View.Current?.World.Map != map) { Progress("warp"); yield return null; }
-            while (!late() && !_place.Settled(host)) { Progress("warp-settle"); yield return null; }
+            while (!late() && !WarpWait.IsReady(host, map)) { Progress("warp-settle"); yield return null; }
             double settle = Time.realtimeSinceStartupAsDouble + 3;
             while (Time.realtimeSinceStartupAsDouble < settle) { Progress("warp-settle"); yield return null; }
             if (late()) fail("timed out");

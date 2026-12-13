@@ -153,7 +153,7 @@ namespace FFXU.Runtime.Rooms3D
                     var s = Host.View.Current;
                     var w = StateView3D.Instance;
                     if (s == null || w == null) continue;
-                    bool here = s.World.Map == map && !s.World.MapChange && !s.World.SceneLoading && w.MapLevel == s.World.Level && w.ModelsPending == 0;
+                    bool here = WarpWait.IsReady(Host, map) && !s.World.SceneLoading && w.ModelsPending == 0;
                     if (!here) { drawnSince = -1; continue; }
                     arrived = true;
                     var r = w.RebuiltRoom;

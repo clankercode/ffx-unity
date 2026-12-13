@@ -179,9 +179,8 @@ namespace FFXU.Runtime
                     }
                     var cur = GameHost.Instance?.View.Current;
                     var w = StateView3D.Instance;
-                    if (cur != null && w != null && cur.World.Map == _warpMap && !cur.World.MapChange
-                        && !cur.World.SceneLoading && !cur.World.MapLoading && !cur.World.AssetsLoading
-                        && w.MapLevel == cur.World.Level && w.ModelsPending == 0 && !w.LoadHolding)
+                    if (WarpWait.IsReady(GameHost.Instance, _warpMap) && cur != null && w != null
+                        && !cur.World.SceneLoading && !cur.World.AssetsLoading && w.ModelsPending == 0)
                         break;
                     yield return null;
                 }

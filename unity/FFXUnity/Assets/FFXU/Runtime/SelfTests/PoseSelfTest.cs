@@ -476,7 +476,7 @@ namespace FFXU.Runtime
                         Debug.Log($"ffx pose: warped to {seen} (map {s.World.Map}) after {Time.realtimeSinceStartupAsDouble - start:F1} s");
                     }
                     if (arrived && s.World.Level != seen) seen = s.World.Level;
-                    if (arrived && s.World.Level == seen && (s.World.PlayerControl || _warpScene) && Ready(world!, s))
+                    if (arrived && s.World.Level == seen && WarpWait.IsReady(host, map) && Ready(world!, s))
                     {
                         // lane B227 review: the jump is done. The flag was never cleared, so the update went on returning
                         // at "warping" and the run neither watched nor failed (it ended at the run limit)

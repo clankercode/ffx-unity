@@ -376,7 +376,9 @@ namespace FFXU.Runtime
                         state.World.MapLoading, state.World.SceneLoading, world.LoadHolding,
                         world.MapLevel, state.World.Level, world.ModelsPending, world.Posed.Models)
                     : world.MapLevel == state.World.Level && world.ModelsPending == 0 && world.Posed.Models > 0
-                        && fieldReady && (_scene is "luca" or "field" || state.World.PlayerControl);
+                        && fieldReady && (_warpMap >= 0
+                            ? WarpWait.IsReady(host, _warpMap, requireControl: _scene is not ("luca" or "field"))
+                            : (_scene is "luca" or "field" || state.World.PlayerControl));
                 if (ready && _scene == "summon") ready = Summon(host, state, now);
                 if (ready && WaitPetrify) ready = WaitForPetrify(host, state, world, now);
                 if (!ready || state.World.Level != _level)

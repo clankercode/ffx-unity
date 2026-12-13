@@ -453,10 +453,7 @@ namespace FFXU.Runtime
             double loadDeadline = Time.realtimeSinceStartupAsDouble + 14.0;
             while (!Late() && Time.realtimeSinceStartupAsDouble < loadDeadline)
             {
-                var s = host.View.Current;
-                var w = StateView3D.Instance;
-                if (s != null && s.World.Map == targetMap && !s.World.MapChange && w != null && !w.LoadHolding
-                    && w.MapLevel == s.World.Level && w.ModelsPending == 0)
+                if (WarpWait.IsReady(host, targetMap) && StateView3D.Instance is { ModelsPending: 0 })
                 {
                     onError(null);
                     yield break;
