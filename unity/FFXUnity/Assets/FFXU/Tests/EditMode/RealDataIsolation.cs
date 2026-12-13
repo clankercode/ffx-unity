@@ -202,6 +202,7 @@ public sealed class RealDataIsolation
         AutosaveChocobo.ResetForTest();
         SubtitleScale.ResetForTest();
         GameInput.SuppressGameMouse = false;
+        GameInput.SuppressDirectionalInput = false;
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
         BattleCameraBar.ResetForTest();
         PartyPickerStage.ResetModelBasesCacheForTest();
