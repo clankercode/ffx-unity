@@ -3189,6 +3189,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   only, no wire change). A battle's end is read from `g_BtlEndForced` (0x0112c9f1), else `g_BtlEndKind` (0x0112a8e3):
   1 Defeat, 2/4 Victory, 3/5 Escape. Nothing for FFXU unless it runs the fiend sim.
 
+- **Batch 38: no fiend spawns next to a player** (ffx-multiplayer, 2026-12-14, mod main d41d004; host-side only, no
+  wire change). A fiend never spawns within 90 u (horizontal) of any player in the room who isn't a spectator and
+  isn't in Battle, Loading or NoPlayer (Menu and Dialog count). If every candidate point is too close, nothing spawns
+  that step; solo is unchanged. Their docs/design.md spawn paragraph. Nothing for FFXU unless it runs the fiend sim.
+
 ## Build tools (2026-12-14)
 
 - **Cargo lock held through tests:** `tools/native.sh` holds the shared Cargo target lock through the whole test run
