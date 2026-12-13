@@ -4,6 +4,8 @@ using System.Collections;
 using System.Collections.Generic;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
 {
@@ -225,6 +227,87 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < args.Length; i++)
                 if (args[i].StartsWith(prefix, StringComparison.Ordinal)) n++;
             return n;
+        }
+
+        // lane B266: the owner's crash at 16:9 (2026-12-13), shortened here; the headline drew the whole chain
+        private const string OwnerReason =
+            "native game stopped: unported address 0x030003fc (MSVCR110.dll!_CIcos, an import) called from " +
+            "op_rot_point_007ea9d0 (0x007ea9d0) <- op_circle_cross_007e6e50 (0x007e6e50) <- opus_camera_limit " +
+            "(0x00817590) <- opu_camera (0x008157a0) <- Game_Main (0x0062ee50) <- WinMainCRTStartup (0x009493c1) " +
+            "(eip 0x030003fc)";
+
+        [Test]
+        public void ShortHeadline_DropsTheCallerChainAndKeepsItInTheReport()
+        {
+            Assert.AreEqual("The game stopped: unported address 0x030003fc (MSVCR110.dll!_CIcos)",
+                GameStoppedRules.ShortHeadline(OwnerReason));
+            // a chain written only with arrows, and a reason with none
+            Assert.AreEqual("a (1)", GameStoppedRules.ShortReason("a (1) <- b (2) <- c (3)"));
+            Assert.AreEqual("stopped on purpose (--stop-game-at=3)",
+                GameStoppedRules.ShortReason("native game stopped: stopped on purpose (--stop-game-at=3)"));
+            // a long reason without a chain is cut to the limit, with an ellipsis
+            string longReason = GameStoppedRules.ShortReason(new string('x', 300));
+            Assert.AreEqual(GameStoppedRules.HeadlineReasonMax, longReason.Length);
+            StringAssert.EndsWith("…", longReason);
+            // the report still has every caller
+            string report = GameStoppedRules.BuildReport(GameStoppedRules.CleanReason(OwnerReason), "details", null, "b");
+            StringAssert.Contains("WinMainCRTStartup (0x009493c1)", report);
+            StringAssert.Contains("op_rot_point_007ea9d0", report);
+        }
+
+        [Test]
+        public void LayoutRule_FindsTheOwnersOverlapAndPassesAFittingLayout()
+        {
+            var screen = new Rect(0, 0, 1280, 720);
+            var panel = new Rect(300, 40, 680, 640);
+            // the owner's 16:9 picture: the actions ran past the panel and "Return to title" sat under the key hints
+            Rect[] spilled =
+            {
+                new Rect(328, 560, 624, 44), new Rect(328, 610, 624, 44), new Rect(328, 660, 624, 44),
+                new Rect(328, 710, 624, 44),
+            };
+            var bad = GameStoppedRules.LayoutProblems(screen, panel, new Rect(328, 64, 624, 470),
+                new Rect(328, 540, 624, 8), spilled, new Rect(328, 0, 0, 0), new Rect(328, 618, 624, 30));
+            Assert.That(bad, Has.Some.Contains("report box"), string.Join("\n", bad));
+            Assert.That(bad, Has.Some.Contains("not wholly inside the panel"), string.Join("\n", bad));
+            Assert.That(bad, Has.Some.Contains("overlaps key hints"), string.Join("\n", bad));
+
+            Rect[] fitting =
+            {
+                new Rect(328, 400, 624, 44), new Rect(328, 450, 624, 44), new Rect(328, 500, 624, 44),
+                new Rect(328, 550, 624, 44),
+            };
+            var good = GameStoppedRules.LayoutProblems(screen, panel, new Rect(328, 64, 624, 60),
+                new Rect(328, 134, 624, 250), fitting, new Rect(328, 600, 624, 22), new Rect(328, 630, 624, 30));
+            Assert.That(good, Is.Empty, string.Join("\n", good));
+
+            // a panel taller than the screen is reported, and an empty status line is allowed
+            var off = GameStoppedRules.LayoutProblems(screen, new Rect(300, -20, 680, 760), new Rect(328, 64, 624, 60),
+                null, fitting, new Rect(0, 0, 0, 0), new Rect(328, 630, 624, 30));
+            Assert.That(off, Has.Some.Contains("runs off the screen"), string.Join("\n", off));
+            Assert.That(off, Has.None.Contains("status"), string.Join("\n", off));
+        }
+
+        [Test]
+        public void StoppedView_ShowsTheShortHeadlineTheWholeReportAndCompactActions()
+        {
+            var view = new GameStoppedView();
+            string report = GameStoppedRules.BuildReport(GameStoppedRules.CleanReason(OwnerReason), "outcome: x", null, "b");
+            view.ShowStopped(OwnerReason, report, classic: false);
+            Assert.AreEqual("The game stopped: unported address 0x030003fc (MSVCR110.dll!_CIcos)", view.HeadlineText);
+            StringAssert.Contains("WinMainCRTStartup", view.DetailText);
+            Assert.IsNotNull(view.Q<ScrollView>("game-stopped-detail-box"), "the report box scrolls");
+
+            Assert.IsFalse(view.Compact);
+            view.SetCompact(true);
+            Assert.IsTrue(view.Compact);
+            // keyboard Left/Right walk the two-by-two grid as Up/Down do
+            view.HandleInput(new PauseView.MenuKeys { Right = true, AnyKey = true });
+            Assert.AreEqual(1, view.Cursor);
+            view.HandleInput(new PauseView.MenuKeys { Left = true, AnyKey = true });
+            Assert.AreEqual(0, view.Cursor);
+            view.SetCompact(false);
+            Assert.IsFalse(view.Compact);
         }
 
         [Test]

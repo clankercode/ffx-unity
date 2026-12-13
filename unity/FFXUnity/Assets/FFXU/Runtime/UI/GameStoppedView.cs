@@ -318,11 +318,16 @@ namespace FFXU.Runtime.UI
         private const string XboxHelp = "[D-pad] Select    [A] Confirm    [View] Menu";
         private const string PlayStationHelp = "[D-pad] Select    [×] Confirm    [Share] Menu";
 
-        private readonly VisualElement _panel, _detailBox, _actionsBox;
+        /// <summary>Below this layer height (panel units) the four actions sit two by two (lane B266).</summary>
+        internal const float CompactHeight = 600f;
+        private const float HeadlineFontSize = 22f;
+
+        private readonly VisualElement _panel, _actionsBox;
+        private readonly ScrollView _detailBox;
         private readonly Label _headline, _detail, _status, _help;
         private readonly Button[] _buttons;
         private int _cursor;
-        private bool _open, _classic, _pad, _playStation;
+        private bool _open, _classic, _pad, _playStation, _compact;
 
         internal event Action? LoadSaveRequested;
         internal event Action? ReturnToTitleRequested;
@@ -338,6 +343,8 @@ namespace FFXU.Runtime.UI
         internal string HelpText => _help.text;
         internal int ButtonCount => _buttons.Length;
         internal string ButtonText(int index) => index >= 0 && index < _buttons.Length ? _buttons[index].text : "";
+        /// <summary>The actions sit two by two (a short layer: a short window or a large UI scale).</summary>
+        internal bool Compact => _compact;
 
         internal GameStoppedView()
         {
@@ -359,9 +366,12 @@ namespace FFXU.Runtime.UI
 
             _panel = new VisualElement { name = "game-stopped-panel", pickingMode = PickingMode.Position };
             _panel.AddToClassList("ui-panel");
-            _panel.style.width = 680;
+            // lane B266: the panel never runs off the screen; only the report box gives up height when it is short
+            _panel.style.width = 760;
             _panel.style.maxWidth = Length.Percent(92);
-            _panel.style.maxHeight = Length.Percent(88);
+            _panel.style.maxHeight = Length.Percent(92);
+            _panel.style.flexDirection = FlexDirection.Column;
+            _panel.style.flexShrink = 1;
             _panel.style.paddingLeft = 28; _panel.style.paddingRight = 28;
             _panel.style.paddingTop = 24; _panel.style.paddingBottom = 20;
             _panel.style.borderTopWidth = 3;
@@ -373,32 +383,41 @@ namespace FFXU.Runtime.UI
             area.Add(_panel);
 
             _headline = new Label { name = "game-stopped-headline", enableRichText = false, pickingMode = PickingMode.Ignore };
-            _headline.style.fontSize = 26;
+            // one short line (two at most): the caller chain is in the report box, not here (lane B266)
+            _headline.style.fontSize = HeadlineFontSize;
             _headline.style.unityFontStyleAndWeight = FontStyle.Bold;
             _headline.style.whiteSpace = WhiteSpace.Normal;
-            _headline.style.marginBottom = 12;
+            _headline.style.marginBottom = 10;
+            _headline.style.flexShrink = 0;
             _panel.Add(_headline);
 
-            _detailBox = new VisualElement { name = "game-stopped-detail-box", pickingMode = PickingMode.Ignore };
+            // the whole report, scrolled with the mouse wheel; it takes the height the rest leaves (lane B266)
+            _detailBox = new ScrollView(ScrollViewMode.Vertical) { name = "game-stopped-detail-box" };
+            _detailBox.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            _detailBox.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            _detailBox.focusable = false;
             _detailBox.style.paddingLeft = 12; _detailBox.style.paddingRight = 12;
             _detailBox.style.paddingTop = 8; _detailBox.style.paddingBottom = 8;
-            _detailBox.style.marginBottom = 16;
+            _detailBox.style.marginBottom = 12;
             _detailBox.style.borderTopWidth = 1; _detailBox.style.borderBottomWidth = 1;
             _detailBox.style.borderLeftWidth = 1; _detailBox.style.borderRightWidth = 1;
             _detailBox.style.borderTopLeftRadius = 3; _detailBox.style.borderTopRightRadius = 3;
             _detailBox.style.borderBottomLeftRadius = 3; _detailBox.style.borderBottomRightRadius = 3;
-            _detailBox.style.maxHeight = 150;
-            _detailBox.style.overflow = Overflow.Hidden;
+            _detailBox.style.flexGrow = 1;
+            _detailBox.style.flexShrink = 1;
+            _detailBox.style.minHeight = GameStoppedRules.MinDetailHeight;
             _panel.Add(_detailBox);
 
             _detail = new Label { name = "game-stopped-detail", enableRichText = false, pickingMode = PickingMode.Ignore };
             _detail.style.fontSize = 14;
             _detail.style.whiteSpace = WhiteSpace.Normal;
             _detailBox.Add(_detail);
+            FfxuKeys.DisableFocusRecursive(_detailBox);
 
             _actionsBox = new VisualElement { name = "game-stopped-actions", pickingMode = PickingMode.Ignore };
             _actionsBox.style.flexDirection = FlexDirection.Column;
-            _actionsBox.style.marginBottom = 12;
+            _actionsBox.style.flexShrink = 0;
+            _actionsBox.style.marginBottom = 8;
             _panel.Add(_actionsBox);
 
             _buttons = new Button[GameStoppedRules.ActionLabels.Length];
@@ -413,7 +432,10 @@ namespace FFXU.Runtime.UI
                 };
                 button.AddToClassList("ui-row");
                 button.style.height = 44;
+                button.style.flexShrink = 0;
                 button.style.marginBottom = 6;
+                button.style.marginLeft = 0;
+                button.style.marginRight = 0;
                 button.style.paddingLeft = 16;
                 button.style.paddingRight = 16;
                 button.style.fontSize = 18;
@@ -431,15 +453,19 @@ namespace FFXU.Runtime.UI
             _status.style.fontSize = 15;
             _status.style.minHeight = 22;
             _status.style.whiteSpace = WhiteSpace.Normal;
-            _status.style.marginBottom = 10;
+            _status.style.marginBottom = 6;
+            _status.style.flexShrink = 0;
             _panel.Add(_status);
 
             _help = new Label(KeyboardHelp) { name = "game-stopped-help", enableRichText = false, pickingMode = PickingMode.Ignore };
             _help.style.fontSize = 14;
             _help.style.paddingTop = 8;
             _help.style.borderTopWidth = 1;
+            _help.style.whiteSpace = WhiteSpace.Normal;
+            _help.style.flexShrink = 0;
             _panel.Add(_help);
 
+            RegisterCallback<GeometryChangedEvent>(e => SetCompact(e.newRect.height > 0 && e.newRect.height < CompactHeight));
             SyncLook(false);
         }
 
@@ -447,9 +473,10 @@ namespace FFXU.Runtime.UI
         {
             _open = true;
             _cursor = 0;
-            _headline.text = GameStoppedRules.FormatHeadline(reason);
+            _headline.text = GameStoppedRules.ShortHeadline(reason);
             string detailText = string.IsNullOrWhiteSpace(details) ? "" : details.Trim();
             _detail.text = detailText;
+            _detailBox.scrollOffset = Vector2.zero;
             _detailBox.style.display = detailText.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             _status.text = "";
             SyncLook(classic);
@@ -519,8 +546,8 @@ namespace FFXU.Runtime.UI
             if (keys.View || keys.Pad != 0) SetDevice(true, playStation);
             else if (keys.AnyKey) SetDevice(false, false);
 
-            if (keys.Up) SetCursor((_cursor + _buttons.Length - 1) % _buttons.Length);
-            else if (keys.Down || keys.Toggle) SetCursor((_cursor + 1) % _buttons.Length);
+            if (keys.Up || keys.Left) SetCursor((_cursor + _buttons.Length - 1) % _buttons.Length);
+            else if (keys.Down || keys.Right || keys.Toggle) SetCursor((_cursor + 1) % _buttons.Length);
 
             if (keys.Confirm) Activate(_cursor);
         }
@@ -543,6 +570,18 @@ namespace FFXU.Runtime.UI
                 case GameStoppedRules.RecoveryAction.CopyReport: CopyReportRequested?.Invoke(); break;
                 case GameStoppedRules.RecoveryAction.Quit: QuitRequested?.Invoke(); break;
             }
+        }
+
+        /// <summary>Two by two on a short layer, one under another otherwise (lane B266).</summary>
+        internal void SetCompact(bool compact)
+        {
+            if (_compact == compact) return;
+            _compact = compact;
+            _actionsBox.style.flexDirection = compact ? FlexDirection.Row : FlexDirection.Column;
+            _actionsBox.style.flexWrap = compact ? Wrap.Wrap : Wrap.NoWrap;
+            _actionsBox.style.justifyContent = compact ? Justify.SpaceBetween : Justify.FlexStart;
+            for (int i = 0; i < _buttons.Length; i++)
+                _buttons[i].style.width = compact ? Length.Percent(49) : StyleKeyword.Auto;
         }
 
         private void UpdateHelp()

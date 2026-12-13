@@ -665,14 +665,18 @@ namespace FFXU.Runtime.Setup
             _loading = false;
             Ui.Show(_card, true);
             _card.style.opacity = 1;
-            Screen("Welcome back.", allowRetry ? error : "The game did not start. " + error + " Choose a folder and restart FFX Unity to try again.");
+            // lane B266: the copy line is short (a native error can carry a whole caller chain); the full error scrolls in
+            // the body, and the buttons sit in the footer, which never shrinks, so they stay whole at any window shape
+            string shortError = GameStoppedRules.ShortReason(error);
+            Screen("Welcome back.", allowRetry ? shortError : "The game did not start. " + shortError + " Choose a folder and restart FFX Unity to try again.");
+            if (shortError != error.Trim()) Label(_body, "setup-detail", error.Trim());
             Button("Choose game folder", () => {
                 if (!allowRetry) _changing = true; // The pinned core installs process-global state once.
                 Picker(allowRetry ? "Choose a Steam copy of the game." : "Choose a copy to use the next time FFX Unity starts.", _candidate?.Path);
-            }, true);
-            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); });
+            }, true, footer: true);
+            if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); }, footer: true);
             Debug.Log("FFXU setup: returned to welcome: " + error);
-            if (_bootErrorTest) FinishTest(!allowRetry && _body.Q<Button>() is { text: "Choose game folder" });
+            if (_bootErrorTest) FinishTest(!allowRetry && _footer.Q<Button>() is { text: "Choose game folder" });
         }
 
         private void LateUpdate()
