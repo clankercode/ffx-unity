@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
@@ -30,6 +31,10 @@ namespace FFXU.Modding
         private int _shotDelay;
         private int _buffActor = -1;
         private bool _castTried;
+        private int _buffStage, _encStage;
+        // Belgemine duel approach state (--battle-info-belgemine --devsave=47)
+        private bool _belgemine;
+        private double _belgReadyAt, _nextJump, _nextTalk;
 
         // Cost benchmark recorders (Main Thread minus waits/sleeps, plus GC.Alloc)
         private double _costDuration;
@@ -37,7 +42,7 @@ namespace FFXU.Modding
         private bool _costActive;
         private ProfilerRecorder _mainRec, _presentRec, _targetFpsRec, _gcRec;
         private readonly List<double> _mainMs = new(1024);
-        private long _gcTotal;
+        private long _gcTotal, _allocStart;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -49,6 +54,7 @@ namespace FFXU.Modding
         private void Awake()
         {
             _mode = (GameSettings.Arg("selftest-battle-info") ?? "all-dev").ToLowerInvariant();
+            _belgemine = GameSettings.Flag("battle-info-belgemine");
             string dir = GameSettings.Arg("battle-info-shots") ?? "battle-info-shots";
             _shotDir = Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
             Directory.CreateDirectory(_shotDir);
@@ -135,6 +141,34 @@ namespace FFXU.Modding
                 if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); return false; }
                 return true;
             }
+            if (_belgemine)
+            {
+                if (s.World.Map != 0x4b)
+                {
+                    foreach (string r in host.Game!.RequestResults())
+                        Debug.Log("ffx battle-info: jump result: " + r);
+                    if (!FieldReady(s, now)) { _belgReadyAt = 0; return false; }
+                    if (_belgReadyAt == 0) _belgReadyAt = now;
+                    if (now - _belgReadyAt >= 2.5 && now >= _nextJump)
+                    {
+                        _nextJump = now + 4.0;
+                        bool ok = host.Game!.RequestMapJump(0x4b, 0);
+                        Debug.Log($"ffx battle-info: RequestMapJump(0x4b, 0) -> {ok} ({host.Game.LastError})");
+                    }
+                    return false;
+                }
+                if (!_spedUp) { _spedUp = true; host.Game!.SetSpeed(4.0); }
+                if (s.Messages.Count > 0) { Tap(host, s, Confirm, now, 0.35); _belgReadyAt = 0; return false; }
+                if (!FieldReady(s, now)) { _belgReadyAt = 0; return false; }
+                if (_belgReadyAt == 0) _belgReadyAt = now;
+                if (now - _belgReadyAt >= 3.0 && now >= _nextTalk)
+                {
+                    _nextTalk = now + 6.0;
+                    bool ok = host.Game!.PickupTestTalk(11);
+                    Debug.Log($"ffx battle-info: PickupTestTalk(11) -> {ok} ({host.Game.LastError})");
+                }
+                return false;
+            }
             if (GameSettings.Arg("loadpack") != null)
             {
                 if (!_spedUp && s.World.Map != 0 && s.World.Map != 23) { _spedUp = true; host.Game!.SetSpeed(4.0); }
@@ -210,7 +244,7 @@ namespace FFXU.Modding
                     break;
 
                 case 1: // open Change (0xa) via SwapMain (L1)
-                    if (m.BattleWindow == 0xa) { Go(2, now); return; }
+                    if (menu != null && menu.ReserveOpen) { Go(2, now); return; }
                     Tap(host, s, SwapMain, now, 0.35);
                     break;
 
@@ -249,61 +283,158 @@ namespace FFXU.Modding
 
                 case 4: // restore Remastered & close Change
                     LiveLook.Set(false, "selftest");
-                    if (m.BattleWindow == 0xa) { Tap(host, s, Cancel, now, 0.35); return; }
+                    if (menu != null && menu.ReserveOpen) { Tap(host, s, Cancel, now, 0.35); return; }
                     if (m.BattleWindow != 0 && m.BattleDepth == 0) { _tookClassic = false; Go(5, now); }
                     break;
 
-                case 5: // apply a lasting status (Defend gives BitDefend immediately!) on acting party member
-                    if (!_castTried)
+                case 5: // cast a party buff (Nul*/Protect/Shell) via Yuna's Wht Magic, else Defend (BitDefend)
+                    if (m.BattleWindow == 0 || v.ActingActor != BattleView.NoActor) return;
+                    if (_buffStage == 0)
                     {
-                        if (m.BattleWindow != 0 && m.BattleDepth == 0 && v.ActingActor == BattleView.NoActor)
+                        if (m.BattleCharacter == 1 && m.BattleDepth == 0)
+                        {
+                            // Walk Down to Wht Magic (row 4 on Yuna: Attack, Summon, Skill, Special, Wht Magic)
+                            if (m.BattleCursor != 4) { Tap(host, s, Down, now, 0.28); return; }
+                            if (Tap(host, s, Confirm, now, 0.35)) _buffStage = 1;
+                            return;
+                        }
+                        if (!_castTried && m.BattleDepth == 0)
                         {
                             _buffActor = m.BattleCharacter;
-                            Debug.Log($"ffx battle-info: pressing Defend on battler {_buffActor}");
-                            Tap(host, s, Defend, now, 0.4);
+                            if (Tap(host, s, Defend, now, 0.4))
+                            {
+                                Debug.Log($"ffx battle-info: applied Defend on battler {_buffActor}");
+                                _castTried = true;
+                                Go(6, now);
+                            }
+                        }
+                        return;
+                    }
+                    if (_buffStage == 1)
+                    {
+                        if (m.BattleDepth == 0 || !v.List.Open) return;
+                        int wantCell = -1;
+                        var text = data.Text ?? ui.GameText;
+                        if (text != null)
+                        {
+                            for (int i = 0; i < v.List.Count; i++)
+                            {
+                                var cell = v.List.Cells[i];
+                                if (cell.Usable <= 0) continue;
+                                string nm = text.Kernel(cell.Id) ?? "";
+                                if (nm.IndexOf("Protect", StringComparison.OrdinalIgnoreCase) >= 0
+                                    || nm.IndexOf("Shell", StringComparison.OrdinalIgnoreCase) >= 0
+                                    || nm.IndexOf("Nul", StringComparison.OrdinalIgnoreCase) >= 0)
+                                { wantCell = i; Debug.Log($"ffx battle-info: casting White Magic '{nm}' (cell {i})"); break; }
+                            }
+                        }
+                        if (wantCell < 0)
+                        {
+                            if (Tap(host, s, Cancel, now, 0.3)) _buffStage = 2;
+                            return;
+                        }
+                        if (v.List.Cursor != wantCell)
+                        {
+                            int cols = Math.Max(1, v.List.Columns);
+                            int curR = v.List.Cursor / cols, curC = v.List.Cursor % cols;
+                            int wR = wantCell / cols, wC = wantCell % cols;
+                            int key = wC > curC ? Right : wC < curC ? Left : wR > curR ? Down : Up;
+                            Tap(host, s, key, now, 0.25);
+                            return;
+                        }
+                        if (Tap(host, s, Confirm, now, 0.35)) _buffStage = 3;
+                        return;
+                    }
+                    if (_buffStage == 2)
+                    {
+                        if (m.BattleDepth > 0) { Tap(host, s, Cancel, now, 0.3); return; }
+                        _buffActor = m.BattleCharacter;
+                        if (Tap(host, s, Defend, now, 0.4)) { _castTried = true; Go(6, now); }
+                        return;
+                    }
+                    if (_buffStage == 3)
+                    {
+                        if (m.BattleTarget.Open)
+                        {
+                            _buffActor = m.BattleTarget.Character;
+                            if (Tap(host, s, Confirm, now, 0.35)) { _castTried = true; Go(6, now); }
+                        }
+                        else if (m.BattleDepth == 0)
+                        {
+                            _buffActor = 0;
                             _castTried = true;
                             Go(6, now);
                         }
-                        return;
                     }
                     break;
 
-                case 6: // wait for next party member's turn while _buffActor has a non-zero StatusMask
-                    if (m.BattleWindow != 0 && m.BattleDepth == 0 && v.ActingActor == BattleView.NoActor && m.BattleCharacter != _buffActor)
+                case 6: // have Tidus/Auron Defend so Tidus has both NulBlaze + Defend, then wait for Yuna's next turn
+                    if (m.BattleWindow != 0 && m.BattleDepth == 0 && v.ActingActor == BattleView.NoActor)
                     {
-                        // Verify _buffActor actually has StatusMask != 0
-                        var bi = v.Find(_buffActor);
-                        Debug.Log($"ffx battle-info: next turn char={m.BattleCharacter}, buffedActor={_buffActor} mask=0x{(bi?.StatusMask ?? 0):x}");
-                        if (bi != null && (bi.StatusMask & BattleStatuses.DisplayMask) != 0)
+                        if (m.BattleCharacter != 1)
                         {
-                            Go(7, now);
+                            if (Tap(host, s, Defend, now, 0.4))
+                            {
+                                _buffActor = m.BattleCharacter;
+                                Debug.Log($"ffx battle-info: Defend on char={m.BattleCharacter}");
+                            }
                             return;
                         }
-                        // If Defend cleared or another actor went first, defend again on this actor too
-                        _buffActor = m.BattleCharacter;
-                        Tap(host, s, Defend, now, 0.4);
+                        int buffed = -1;
+                        for (int i = 0; i < v.BattlerCount; i++)
+                        {
+                            var bi = v.Battlers[i];
+                            if (!bi.Monster && (bi.StatusMask & BattleStatuses.DisplayMask) != 0)
+                            {
+                                // Prefer a member with 2+ statuses (e.g. NulBlaze + Defend)
+                                if (buffed < 0 || bi.Index == _buffActor) buffed = bi.Index;
+                            }
+                        }
+                        if (buffed >= 0)
+                        {
+                            _buffActor = buffed;
+                            Debug.Log($"ffx battle-info: Yuna turn, opening Cure on buffedActor={_buffActor} mask=0x{v.Find(_buffActor)!.StatusMask:x}");
+                            Go(7, now);
+                        }
                     }
                     break;
 
-                case 7: // open Attack target list and aim at the buffed party member
+                case 7: // open Yuna's Wht Magic (row 4) -> Cure (row 0) so target list opens straight on party!
                     if (!m.BattleTarget.Open)
                     {
-                        if (m.BattleWindow != 0 && m.BattleDepth == 0) Tap(host, s, Confirm, now, 0.35);
+                        if (m.BattleWindow != 0 && m.BattleDepth == 0)
+                        {
+                            if (m.BattleCursor != 4) { Tap(host, s, Down, now, 0.28); return; }
+                            Tap(host, s, Confirm, now, 0.35);
+                            return;
+                        }
+                        if (m.BattleDepth > 0 && v.List.Open)
+                        {
+                            // Walk back to cell 0 (Cure, single-target) since memory cursor stays on NulBlaze (cell 2)
+                            if (v.List.Cursor != 0)
+                            {
+                                int cols = Math.Max(1, v.List.Columns);
+                                int key = (v.List.Cursor % cols) > 0 ? Left : Up;
+                                Tap(host, s, key, now, 0.25);
+                                return;
+                            }
+                            Tap(host, s, Confirm, now, 0.35);
+                            return;
+                        }
                         return;
                     }
                     var targetInfo = v.Find(m.BattleTarget.Character);
-                    bool aimedHasStatus = targetInfo != null && (targetInfo.StatusMask & BattleStatuses.DisplayMask) != 0;
-                    if (!aimedHasStatus)
+                    if (targetInfo == null) return;
+                    bool aimedWant = m.BattleTarget.Character == _buffActor
+                        && (targetInfo.StatusMask & BattleStatuses.DisplayMask) != 0;
+                    if (!aimedWant && now - _phaseAt < 4.0)
                     {
-                        if (!_aimedParty && m.BattleTarget.Character >= BattlerInfo.FirstMonster)
-                        {
-                            _aimedParty = true;
-                            Tap(host, s, Right, now, 0.35);
-                        }
-                        else
-                        {
-                            Tap(host, s, Down, now, 0.3);
-                        }
+                        Tap(host, s, Down, now, 0.3);
+                        return;
+                    }
+                    if ((targetInfo.StatusMask & BattleStatuses.DisplayMask) == 0)
+                    {
+                        Tap(host, s, Down, now, 0.3);
                         return;
                     }
                     // Verify SensorView & BattleMenuView & Lua state all see the status!
@@ -363,20 +494,61 @@ namespace FFXU.Modding
 
             switch (_phase)
             {
-                case 0: // fight / advance until an enemy with LimitBar appears
+                case 0: // fight / advance at x4 until an enemy with LimitBar appears (e.g. Seymour summons Anima in --battle=41,0,0)
                     if (odEnemy != null)
                     {
+                        if (_spedUp) { _spedUp = false; host.Game!.SetSpeed(1.0); }
                         Debug.Log($"ffx battle-info: found enemy OD index={odEnemy.Index} limit={odEnemy.Limit}/{odEnemy.LimitMax}");
                         Go(1, now);
                         return;
                     }
-                    if (m.BattleWindow != 0 && v.ActingActor == BattleView.NoActor)
-                        Tap(host, s, Confirm, now, 0.35);
+                    if (!_spedUp) { _spedUp = true; host.Game!.SetSpeed(4.0); }
+                    if (v.ActingActor != BattleView.NoActor) return;
+                    if (m.BattleTarget.Open)
+                    {
+                        var text = data.Text ?? ui.GameText;
+                        bool hasSeymour = false;
+                        int seymourIdx = -1;
+                        if (text != null)
+                        {
+                            for (int i = 0; i < v.BattlerCount; i++)
+                            {
+                                var bi = v.Battlers[i];
+                                if (!bi.Monster || bi.Dead) continue;
+                                if (data.Name(s, text, bi.Index).IndexOf("Seymour", StringComparison.OrdinalIgnoreCase) >= 0)
+                                { hasSeymour = true; seymourIdx = bi.Index; break; }
+                            }
+                        }
+                        if (hasSeymour && m.BattleTarget.Character != seymourIdx)
+                            Tap(host, s, Down, now, 0.25);
+                        else
+                            Tap(host, s, Confirm, now, 0.3);
+                    }
+                    else if (m.BattleWindow != 0)
+                    {
+                        Tap(host, s, Confirm, now, 0.3);
+                    }
                     break;
 
-                case 1: // wait for HUD enemy OD panel or encounters OD bar, capture
+                case 1: // in Belgemine's duel, Yuna must Summon (row 1) first, then hit Ixion once so its OD gauge fills > 0
                     if (odEnemy == null) return;
-                    if (now - _phaseAt < 0.8) return;
+                    if (_belgemine && odEnemy.Limit == 0 && now - _phaseAt < 45.0)
+                    {
+                        // Summon Valefor on Yuna (char 1, row 1), then Attack Ixion once with Valefor so Ixion's OD gauge fills!
+                        if (v.ActingActor == BattleView.NoActor)
+                        {
+                            if (m.BattleTarget.Open) { Tap(host, s, Confirm, now, 0.3); return; }
+                            if (m.BattleDepth > 0 && v.List.Open) { Tap(host, s, Confirm, now, 0.3); return; }
+                            if (m.BattleDepth == 0 && m.BattleWindow != 0)
+                            {
+                                if (m.BattleCharacter == 1 && m.BattleCursor != 1) { Tap(host, s, Down, now, 0.25); return; }
+                                Tap(host, s, Confirm, now, 0.3);
+                            }
+                        }
+                        return;
+                    }
+                    if (m.BattleWindow == 0 || v.ActingActor != BattleView.NoActor) return;
+                    if (now - _phaseAt < 1.0) return;
                     int hudCount = hud?.EnemyOverdriveCount ?? 0;
                     int modShown = ModRuntime.Instance?.WindowsShown ?? 0;
                     Debug.Log($"ffx battle-info: enemy-od active limit={odEnemy.Limit}/{odEnemy.LimitMax} hudCount={hudCount} modShown={modShown}");
@@ -413,6 +585,13 @@ namespace FFXU.Modding
                     break;
 
                 case 3:
+                    LiveLook.Set(true, "selftest");
+                    Shot("enemy-od-classic", 8);
+                    Go(4, now);
+                    break;
+
+                case 4:
+                    LiveLook.Set(false, "selftest");
                     Finish(true, $"enemy-od PASS (index={odEnemy?.Index} limit={odEnemy?.Limit}/{odEnemy?.LimitMax})");
                     break;
             }
@@ -453,9 +632,8 @@ namespace FFXU.Modding
                     }
                     break;
 
-                case 1: // open Change (0xa) or aim at party so camera focuses on party and enemies are off-screen/hidden
-                    if (m.BattleWindow != 0xa) { Tap(host, s, SwapMain, now, 0.35); return; }
-                    if (now - _phaseAt < 1.0) return;
+                case 1: // cast Wht Magic -> Cure so FFX's battle camera cuts to a party close-up (enemies hidden/off-screen!)
+                    // Check every frame for a camera cut where >=1 enemy is off-screen or hidden by battle camera!
                     int hiddenOrOff = 0, badShown = 0;
                     foreach (var b in mr.State.Battlers)
                     {
@@ -467,18 +645,25 @@ namespace FFXU.Modding
                             if (drawn != null) badShown++;
                         }
                     }
-                    Debug.Log($"ffx battle-info: party-focused camera hiddenOrOffEnemies={hiddenOrOff} leakedHpBars={badShown} totalModWindows={mr.WindowsShown}");
                     if (badShown > 0)
                     { Finish(false, $"leaked {badShown} encounters HP bar(s) for off-screen/hidden enemy"); return; }
                     if (hiddenOrOff > 0)
                     {
-                        Shot("encounters-hidden", 6);
+                        Debug.Log($"ffx battle-info: party-focused camera cut! hiddenOrOffEnemies={hiddenOrOff} leakedHpBars=0 totalModWindows={mr.WindowsShown}");
+                        Shot("encounters-hidden", 1);
                         Go(2, now);
+                        return;
                     }
-                    else if (now - _phaseAt > 5.0)
+                    // Drive Yuna to cast Cure (row 4 -> row 0 -> Confirm) to trigger a party-focused battle camera cut
+                    if (v.ActingActor == BattleView.NoActor)
                     {
-                        Shot("encounters-hidden", 6);
-                        Go(2, now);
+                        if (m.BattleTarget.Open) { Tap(host, s, Confirm, now, 0.35); return; }
+                        if (m.BattleDepth > 0 && v.List.Open) { Tap(host, s, Confirm, now, 0.35); return; }
+                        if (m.BattleDepth == 0 && m.BattleWindow != 0)
+                        {
+                            if (m.BattleCharacter == 1 && m.BattleCursor != 4) { Tap(host, s, Down, now, 0.25); return; }
+                            Tap(host, s, Confirm, now, 0.35);
+                        }
                     }
                     break;
 
@@ -510,6 +695,7 @@ namespace FFXU.Modding
                     _costStart = now;
                     _mainMs.Clear();
                     _gcTotal = 0;
+                    _allocStart = AllocCounter.TotalBytes();
                     Debug.Log("ffx battle-info cost: measuring...");
                 }
                 return;
@@ -533,7 +719,8 @@ namespace FFXU.Modding
                 double meanMs = sum / _mainMs.Count;
                 _mainMs.Sort();
                 double p95Ms = _mainMs[(int)Math.Min(_mainMs.Count - 1, _mainMs.Count * 0.95)];
-                double meanGc = (double)_gcTotal / _mainMs.Count;
+                long allocDelta = AllocCounter.Since(_allocStart);
+                double meanGc = allocDelta >= 0 ? (double)allocDelta / _mainMs.Count : (double)_gcTotal / _mainMs.Count;
                 DisposeRecorders();
                 Finish(true, string.Format(CultureInfo.InvariantCulture,
                     "cost frames={0} mean_main_ms={1:F3} p95_main_ms={2:F3} mean_gc_b={3:F1}",
