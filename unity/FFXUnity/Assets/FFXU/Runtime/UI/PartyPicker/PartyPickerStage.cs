@@ -34,6 +34,12 @@ namespace FFXU.Runtime.UI.PartyPicker
         private const float Fov = 18f;
         /// <summary>A cell's width over its height: wide enough for standing poses plus equipped swords, staves and lances.</summary>
         internal const float CellAspect = 0.78f;
+        /// <summary>Lane B260: offscreen atlas cell width over height, wide enough to capture held gear without shrinking bodies.</summary>
+        internal const float StageAspect = 1.24f;
+        private const float CellEdgeMargin = 0.03f;
+        private const float BodySideMargin = 0.04f;
+        private const float GearSideMargin = 0.02f;
+        private const float MaxAbsYawTarget = 56f;
         /// <summary>The most character models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
         internal const int MaxKept = 12;
         /// <summary>The most equipped weapon/armour instances kept across party members.</summary>
@@ -84,6 +90,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             public readonly List<SkinnedMeshRenderer> Skins = new();
             /// <summary>Lane B252: the model's <c>SkeletonNode_N</c> transforms by element (a skinned weapon's joints).</summary>
             public readonly Dictionary<int, Transform> Nodes = new();
+            /// <summary>Lane B260: extreme vertices (26-DOP) of all gear parts in root-local space, computed once at stage time.</summary>
+            public Vector3[] Hull = Array.Empty<Vector3>();
             public int LastUsed;
         }
 
@@ -186,6 +194,29 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly Member?[] _atlasCellMember = new Member?[MaxCells];
         private readonly Mark[] _atlasCellMark = new Mark[MaxCells];
         private readonly bool[] _atlasCellGreyed = new bool[MaxCells];
+        // Lane B260: per-cell cached horizontal body+gear extent and off-axis frustum shift (updated once per open/gear change).
+        private readonly float[] _cellPMin = new float[MaxCells];
+        private readonly float[] _cellPMax = new float[MaxCells];
+        private readonly float[] _cellCamShift = new float[MaxCells];
+        private readonly float[] _cellGearScale = new float[MaxCells];
+        private readonly float[] _cellYawTarget = new float[MaxCells];
+        private readonly bool[] _cellHasYawOverride = new bool[MaxCells];
+        private readonly float[] _cellSafePMin = new float[MaxCells];
+        private readonly float[] _cellSafePMax = new float[MaxCells];
+        private readonly float[] _cellMaxShiftP = new float[MaxCells];
+        private readonly int[] _cellFramingVersion = new int[MaxCells];
+        private readonly Member?[] _cellFramedMember = new Member?[MaxCells];
+        private readonly GearPiece?[] _cellFramedWeapon = new GearPiece?[MaxCells];
+        private readonly GearPiece?[] _cellFramedArmour = new GearPiece?[MaxCells];
+        private readonly bool[] _cellFramedWeaponReady = new bool[MaxCells];
+        private readonly bool[] _cellFramedArmourReady = new bool[MaxCells];
+        private readonly int[] _cellFramedCount = new int[MaxCells];
+        private readonly bool[] _cellFramedStrip = new bool[MaxCells];
+        private readonly float[] _cellFramedSafePMin = new float[MaxCells];
+        private readonly float[] _cellFramedSafePMax = new float[MaxCells];
+        private readonly float[] _cellFramedMaxShiftP = new float[MaxCells];
+        private static readonly List<Vector3> ScratchHullVerts = new();
+        private static readonly Vector3[] Dop26Dirs = BuildDop26Dirs();
         private readonly string[] _prefetchModels = new string[MaxCells];
         private readonly string[] _prefetchWeapons = new string[MaxCells];
         private readonly string[] _prefetchArmours = new string[MaxCells];
@@ -249,9 +280,45 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         internal PartyPickerStage()
         {
+            for (int i = 0; i < MaxCells; i++)
+            {
+                _cellGearScale[i] = 1f;
+                _cellSafePMin[i] = float.NegativeInfinity;
+                _cellSafePMax[i] = float.PositiveInfinity;
+            }
             RenderPipelineManager.beginContextRendering += BeforeRendering;
             Application.quitting += Dispose;
         }
+
+        /// <summary>
+        /// Lane B260: records cell <paramref name="cell"/>'s horizontal safe screen budget (in half-height units from
+        /// card centre) and maximum clean plinth shift so <see cref="EnsureCellExtent"/> can foreshorten overflowing
+        /// gear via 3/4 yaw before shifting or pulling back. Called once on layout/resize, never per frame.
+        /// </summary>
+        internal void SetCellScreenBudget(int cell, float safePMin, float safePMax, float maxShiftP)
+        {
+            if ((uint)cell >= MaxCells) return;
+            _cellSafePMin[cell] = safePMin;
+            _cellSafePMax[cell] = safePMax;
+            _cellMaxShiftP[cell] = Mathf.Max(0f, maxShiftP);
+        }
+
+        /// <summary>Lane B260: cached horizontal body+gear extent (in half-height units) and off-axis frustum shift for <paramref name="cell"/>.</summary>
+        internal void CellExtent(int cell, out float pMin, out float pMax, out float camShift, out int framingVersion)
+        {
+            if ((uint)cell >= MaxCells) { pMin = pMax = camShift = 0f; framingVersion = 0; return; }
+            pMin = _cellPMin[cell];
+            pMax = _cellPMax[cell];
+            camShift = _cellCamShift[cell];
+            framingVersion = _cellFramingVersion[cell];
+        }
+
+        /// <summary>Lane B260: framing version for <paramref name="cell"/> (bumped when gear extent or frustum shift changes).</summary>
+        internal int CellFramingVersion(int cell) => (uint)cell < MaxCells ? _cellFramingVersion[cell] : 0;
+
+        /// <summary>Lane B260: normalized U coordinate of the body's optical centre inside <paramref name="cell"/>.</summary>
+        internal float CellBodyU(int cell) =>
+            (uint)cell < MaxCells ? 0.5f - 0.5f * _cellCamShift[cell] / StageAspect : 0.5f;
 
         /// <summary>Whether cell <paramref name="cell"/> has a picture to show.</summary>
         internal bool Ready(int cell) =>
@@ -308,9 +375,9 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _props.SetVector(PoTexel, new Vector4(0.25f, 0.25f, 1.5f, 0.5f));
                 _props.SetVector(PoBack, _backdrop.linear);
                 _props.SetVector(PoColour, CursorGold.linear);
-                _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, 0f));
+                _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, 0.5f));
                 _props.SetVector(PoState, new Vector4(1f, 1f, 0f, 0.45f));
-                _props.SetVector(PoFloor, new Vector4(0.08f, 0.30f, 0.045f, 0.22f));
+                _props.SetVector(PoFloor, new Vector4(0.08f, 0.30f * (CellAspect / StageAspect), 0.045f, 0.22f));
                 cmd.SetViewport(new Rect(0, 0, 4, 4));
                 cmd.DrawProcedural(Matrix4x4.identity, _composite, 0, MeshTopology.Triangles, 3, 1, _props);
                 var prev = RenderTexture.active;
@@ -412,11 +479,13 @@ namespace FFXU.Runtime.UI.PartyPicker
                 if (string.IsNullOrEmpty(name) || !_kept.TryGetValue(name, out var m)) continue;
                 if (!m.Framed || m.Draws.Count == 0 || m.Instance == null) continue;
                 Mark warmMark = i == 0 ? Mark.Cursor : Mark.None;
-                if (!_atlasNeedsClear && _atlasBackdrop == _backdrop && ReferenceEquals(_atlasCellMember[i], m) && _atlasCellMark[i] == warmMark)
+                if (!_atlasNeedsClear && _atlasBackdrop == _backdrop && ReferenceEquals(_atlasCellMember[i], m)
+                    && _atlasCellMark[i] == warmMark && CellExtentCurrent(i, m, _prefetchCount, strip: false))
                     continue;
                 if (!m.Instance.Root.activeSelf) m.Instance.Root.SetActive(true);
                 SetGearActive(m, true);
                 PoseGear(m);
+                EnsureCellExtent(i, m, _prefetchCount, strip: false);
                 WarmDrawCell(i, m, warmMark);
                 return;
             }
@@ -546,6 +615,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                     _cellAtlasDirty[i] = false;
                     _cellDrawn[i] = false;
                     _cellPoseQuant[i] = long.MinValue;
+                    ResetCellExtent(i);
                     continue;
                 }
                 bool grey = rows[i].Greyed;
@@ -556,7 +626,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _phase[i] = rows.Count > i ? rows[i].Character * 0.37f : 0f;
                 bool matchesAtlas = !gearChanged && !greyChanged && _atlas != null && !_atlasNeedsClear && _atlasBackdrop == _backdrop
                     && want != null && want.Framed && ReferenceEquals(_atlasCellMember[i], want)
-                    && _atlasCellMark[i] == _marks[i] && _atlasCellGreyed[i] == grey;
+                    && _atlasCellMark[i] == _marks[i] && _atlasCellGreyed[i] == grey
+                    && CellExtentCurrent(i, want, n, _animateOnlyMarked);
                 if (matchesAtlas)
                 {
                     _cellDrawn[i] = true;
@@ -724,9 +795,14 @@ namespace FFXU.Runtime.UI.PartyPicker
                     _cellCanvasDirty[i] = true;
                     _cellAtlasDirty[i] = true;
                 }
-                else if (_cellCanvasDirty[i])
+                else if (_cellCanvasDirty[i] || !CellExtentCurrent(i, m, _cellCount, _animateOnlyMarked))
                 {
                     PoseGear(m);
+                }
+                if (EnsureCellExtent(i, m, _cellCount, _animateOnlyMarked))
+                {
+                    _cellCanvasDirty[i] = true;
+                    _cellAtlasDirty[i] = true;
                 }
 
                 bool cellDirty = needFullAtlas || _cellCanvasDirty[i] || _cellAtlasDirty[i] || !_cellDrawn[i];
@@ -785,6 +861,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _cellAtlasDirty[i] = false;
                 _cellDrawn[i] = false;
                 _cellPoseQuant[i] = long.MinValue;
+                if (releaseTargets) ResetCellExtent(i);
             }
             foreach (var m in _kept.Values)
             {
@@ -1152,6 +1229,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 root.localScale = Vector3.one;
                 IndexNodes(root, g.Nodes);
                 PlaceRigidParts(root, model.Parts, g.Bases ?? Array.Empty<ushort>(), g.Nodes);
+                g.Hull = BuildGearHull(root, model);
                 CollectDraws(model, g.Draws, g.Skins);
                 g.SkinRecalcActive = false;
                 if (g.Draws.Count == 0) g.Failed = true;
@@ -1790,10 +1868,305 @@ namespace FFXU.Runtime.UI.PartyPicker
             Version++;
         }
 
+        private void ResetCellExtent(int cell)
+        {
+            _cellPMin[cell] = 0f;
+            _cellPMax[cell] = 0f;
+            _cellCamShift[cell] = 0f;
+            _cellGearScale[cell] = 1f;
+            _cellYawTarget[cell] = 0f;
+            _cellHasYawOverride[cell] = false;
+            _cellFramedMember[cell] = null;
+            _cellFramedWeapon[cell] = null;
+            _cellFramedArmour[cell] = null;
+            _cellFramedWeaponReady[cell] = false;
+            _cellFramedArmourReady[cell] = false;
+            _cellFramedCount[cell] = 0;
+            _cellFramedStrip[cell] = false;
+            _cellFramedSafePMin[cell] = float.NegativeInfinity;
+            _cellFramedSafePMax[cell] = float.PositiveInfinity;
+            _cellFramedMaxShiftP[cell] = 0f;
+        }
+
+        private static bool GearReady(GearPiece? g) => g != null && g.Instance != null && g.Draws.Count > 0;
+
+        private static bool SameBudget(float a, float b) =>
+            (float.IsInfinity(a) && float.IsInfinity(b) && Math.Sign(a) == Math.Sign(b))
+            || Mathf.Abs(a - b) < 1e-3f;
+
+        private bool CellExtentCurrent(int cell, Member m, int count, bool strip)
+        {
+            float safeMin = strip ? float.NegativeInfinity : _cellSafePMin[cell];
+            float safeMax = strip ? float.PositiveInfinity : _cellSafePMax[cell];
+            float maxShift = strip ? 0f : _cellMaxShiftP[cell];
+            return ReferenceEquals(_cellFramedMember[cell], m)
+                && ReferenceEquals(_cellFramedWeapon[cell], m.Weapon)
+                && ReferenceEquals(_cellFramedArmour[cell], m.Armour)
+                && _cellFramedWeaponReady[cell] == GearReady(m.Weapon)
+                && _cellFramedArmourReady[cell] == GearReady(m.Armour)
+                && _cellFramedCount[cell] == count
+                && _cellFramedStrip[cell] == strip
+                && SameBudget(_cellFramedSafePMin[cell], safeMin)
+                && SameBudget(_cellFramedSafePMax[cell], safeMax)
+                && Mathf.Abs(_cellFramedMaxShiftP[cell] - maxShift) < 1e-3f;
+        }
+
+        /// <summary>
+        /// Lane B260: projects <paramref name="m"/>'s body bones and equipped gear hull points once per open/gear/layout
+        /// change across unfocused and focused cell views. When held gear would cross a safe screen edge by more than
+        /// the card's clean plinth shift, searches small 3/4 camera yaw turns first to foreshorten the protruding gear
+        /// without shrinking the body or pushing the character onto a neighbour's plinth.
+        /// </summary>
+        private bool EnsureCellExtent(int cell, Member m, int count, bool strip)
+        {
+            if (CellExtentCurrent(cell, m, count, strip)) return false;
+            bool weaponReady = GearReady(m.Weapon);
+            bool armourReady = GearReady(m.Armour);
+            float safeMin = strip ? float.NegativeInfinity : _cellSafePMin[cell];
+            float safeMax = strip ? float.PositiveInfinity : _cellSafePMax[cell];
+            float maxShift = strip ? 0f : _cellMaxShiftP[cell];
+            _cellFramedMember[cell] = m;
+            _cellFramedWeapon[cell] = m.Weapon;
+            _cellFramedArmour[cell] = m.Armour;
+            _cellFramedWeaponReady[cell] = weaponReady;
+            _cellFramedArmourReady[cell] = armourReady;
+            _cellFramedCount[cell] = count;
+            _cellFramedStrip[cell] = strip;
+            _cellFramedSafePMin[cell] = safeMin;
+            _cellFramedSafePMax[cell] = safeMax;
+            _cellFramedMaxShiftP[cell] = maxShift;
+
+            MeasureCellExtent(cell, m, count, strip, hasYawOverride: false, yawTarget: 0f, out float bestMin, out float bestMax);
+            bool bestOverride = false;
+            float bestYaw = 0f;
+            float bestOverflow = strip ? 0f : PickerFraming.ScreenOverflow(bestMin, bestMax, safeMin, safeMax, maxShift);
+
+            if (!strip && bestOverflow > 1e-4f)
+            {
+                // Prefer turning inward toward the centre of the party (left-edge overflow -> +yaw, right-edge -> -yaw)
+                // so the companion faces heroically toward the lineup rather than away toward the screen border.
+                float overLeft = float.IsFinite(safeMin) ? Math.Max(0f, (safeMin - maxShift) - bestMin) : 0f;
+                float overRight = float.IsFinite(safeMax) ? Math.Max(0f, bestMax - (safeMax + maxShift)) : 0f;
+                int preferDir = overLeft >= overRight ? 1 : -1;
+                for (int step = 6; step <= (int)MaxAbsYawTarget; step += 6)
+                {
+                    for (int pass = 0; pass < 2; pass++)
+                    {
+                        float target = (pass == 0 ? preferDir : -preferDir) * step;
+                        MeasureCellExtent(cell, m, count, strip: false, hasYawOverride: true, yawTarget: target, out float cMin, out float cMax);
+                        float ov = PickerFraming.ScreenOverflow(cMin, cMax, safeMin, safeMax, maxShift);
+                        if (ov + 1e-4f < bestOverflow)
+                        {
+                            bestOverflow = ov;
+                            bestOverride = true;
+                            bestYaw = target;
+                            bestMin = cMin;
+                            bestMax = cMax;
+                            if (bestOverflow <= 1e-4f) break;
+                        }
+                    }
+                    if (bestOverflow <= 1e-4f) break;
+                }
+            }
+
+            float screenScale = strip ? 1f : PickerFraming.FitScreenExtent(bestMin, bestMax, safeMin, safeMax, maxShift);
+            var (camShift, cellScale) = PickerFraming.FitCellHorizontal(bestMin / screenScale, bestMax / screenScale, StageAspect, CellEdgeMargin);
+            float totalScale = screenScale * cellScale;
+            float scaledMin = bestMin / totalScale;
+            float scaledMax = bestMax / totalScale;
+            bool cameraChanged = Mathf.Abs(camShift - _cellCamShift[cell]) > 1e-4f
+                || Mathf.Abs(totalScale - _cellGearScale[cell]) > 1e-4f
+                || bestOverride != _cellHasYawOverride[cell]
+                || Mathf.Abs(bestYaw - _cellYawTarget[cell]) > 1e-3f;
+            bool extentChanged = cameraChanged
+                || Mathf.Abs(scaledMin - _cellPMin[cell]) > 1e-4f
+                || Mathf.Abs(scaledMax - _cellPMax[cell]) > 1e-4f;
+            _cellPMin[cell] = scaledMin;
+            _cellPMax[cell] = scaledMax;
+            _cellCamShift[cell] = camShift;
+            _cellGearScale[cell] = totalScale;
+            _cellHasYawOverride[cell] = bestOverride;
+            _cellYawTarget[cell] = bestYaw;
+            if (extentChanged)
+            {
+                _cellFramingVersion[cell]++;
+                Version++;
+            }
+            return cameraChanged;
+        }
+
+        private void MeasureCellExtent(int cell, Member m, int count, bool strip, bool hasYawOverride, float yawTarget,
+            out float pMin, out float pMax)
+        {
+            pMin = float.MaxValue;
+            pMax = float.MinValue;
+            if (strip)
+            {
+                AccumulateCellExtent(cell, m, count, focus: 0f, strip: true, hasYawOverride: false, yawTarget: 0f, ref pMin, ref pMax);
+            }
+            else
+            {
+                AccumulateCellExtent(cell, m, count, focus: 0f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
+                AccumulateCellExtent(cell, m, count, focus: 1f, strip: false, hasYawOverride, yawTarget, ref pMin, ref pMax);
+            }
+            if (!(pMax >= pMin))
+            {
+                pMin = -CellAspect;
+                pMax = CellAspect;
+            }
+        }
+
+        private void AccumulateCellExtent(int cell, Member m, int count, float focus, bool strip, bool hasYawOverride,
+            float yawTarget, ref float pMin, ref float pMax)
+        {
+            var viewDir = CellViewDir(cell, count, focus, strip, hasYawOverride, yawTarget);
+            float dolly = strip ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
+            float tanHalf = Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
+            float distance = m.HalfHeight * dolly / tanHalf;
+            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (strip ? 0f : 0.02f * focus), 0f);
+            var eye = centre + viewDir * distance;
+            var forward = (centre - eye).normalized;
+            var camRight = Vector3.Cross(Vector3.up, forward).normalized;
+
+            float bodyMin = float.MaxValue, bodyMax = float.MinValue;
+            if (m.Bones != null)
+            {
+                for (int i = 0; i < m.Bones.BoneCount; i++)
+                {
+                    var t = m.Bones.BoneTransform(i);
+                    if (t == null) continue;
+                    ProjectHorizontal(t.position, eye, forward, camRight, tanHalf, ref bodyMin, ref bodyMax);
+                }
+            }
+            if (bodyMax >= bodyMin)
+            {
+                pMin = Mathf.Min(pMin, bodyMin - BodySideMargin);
+                pMax = Mathf.Max(pMax, bodyMax + BodySideMargin);
+            }
+
+            float gearMin = float.MaxValue, gearMax = float.MinValue;
+            ProjectGear(m, m.Weapon, isWeapon: true, eye, forward, camRight, tanHalf, ref gearMin, ref gearMax);
+            ProjectGear(m, m.Armour, isWeapon: false, eye, forward, camRight, tanHalf, ref gearMin, ref gearMax);
+            if (gearMax >= gearMin)
+            {
+                pMin = Mathf.Min(pMin, gearMin - GearSideMargin);
+                pMax = Mathf.Max(pMax, gearMax + GearSideMargin);
+            }
+        }
+
+        private static void ProjectGear(Member m, GearPiece? g, bool isWeapon, Vector3 eye, Vector3 forward,
+            Vector3 camRight, float tanHalf, ref float pMin, ref float pMax)
+        {
+            if (g == null || g.Instance == null || g.Draws.Count == 0) return;
+            if (isWeapon && ReferenceEquals(m.FollowOf, g) && m.Follow.Count > 0)
+            {
+                for (int i = 0; i < m.Follow.Count; i++)
+                {
+                    var joint = m.Follow[i].Gear;
+                    if (joint != null) ProjectHorizontal(joint.position, eye, forward, camRight, tanHalf, ref pMin, ref pMax);
+                }
+                return;
+            }
+            var hull = g.Hull;
+            if (hull.Length == 0) return;
+            var xform = g.Instance.Root.transform.localToWorldMatrix;
+            for (int i = 0; i < hull.Length; i++)
+                ProjectHorizontal(xform.MultiplyPoint3x4(hull[i]), eye, forward, camRight, tanHalf, ref pMin, ref pMax);
+        }
+
+        private static void ProjectHorizontal(Vector3 world, Vector3 eye, Vector3 forward, Vector3 camRight,
+            float tanHalf, ref float pMin, ref float pMax)
+        {
+            if (!float.IsFinite(world.x + world.y + world.z)) return;
+            var rel = world - eye;
+            float depth = Vector3.Dot(rel, forward);
+            if (depth <= 1e-3f) return;
+            float p = Vector3.Dot(rel, camRight) / (depth * tanHalf);
+            if (p < pMin) pMin = p;
+            if (p > pMax) pMax = p;
+        }
+
+        private static Vector3[] BuildDop26Dirs()
+        {
+            var dirs = new Vector3[26];
+            int k = 0;
+            for (int x = -1; x <= 1; x++)
+                for (int y = -1; y <= 1; y++)
+                    for (int z = -1; z <= 1; z++)
+                        if (x != 0 || y != 0 || z != 0)
+                            dirs[k++] = new Vector3(x, y, z).normalized;
+            return dirs;
+        }
+
+        private static Vector3[] BuildGearHull(Transform root, ClassicLibrary.Instance model)
+        {
+            var bestDot = new float[26];
+            var bestPt = new Vector3[26];
+            for (int d = 0; d < 26; d++) bestDot[d] = float.MinValue;
+            bool any = false;
+            var worldToRoot = root.worldToLocalMatrix;
+            var parts = model.Parts;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                var mesh = part.Mesh;
+                if (part.Renderer == null || mesh == null || mesh.vertexCount == 0) continue;
+                var toRoot = part.Renderer is SkinnedMeshRenderer
+                    ? Matrix4x4.identity
+                    : worldToRoot * part.Renderer.transform.localToWorldMatrix;
+                if (mesh.isReadable)
+                {
+                    ScratchHullVerts.Clear();
+                    mesh.GetVertices(ScratchHullVerts);
+                    for (int v = 0; v < ScratchHullVerts.Count; v++)
+                        AccumulateDop26(toRoot.MultiplyPoint3x4(ScratchHullVerts[v]), bestDot, bestPt, ref any);
+                }
+                else
+                {
+                    var b = mesh.bounds;
+                    var min = b.min;
+                    var max = b.max;
+                    for (int c = 0; c < 8; c++)
+                    {
+                        var corner = new Vector3(
+                            (c & 1) != 0 ? max.x : min.x,
+                            (c & 2) != 0 ? max.y : min.y,
+                            (c & 4) != 0 ? max.z : min.z);
+                        AccumulateDop26(toRoot.MultiplyPoint3x4(corner), bestDot, bestPt, ref any);
+                    }
+                }
+            }
+            ScratchHullVerts.Clear();
+            if (!any) return Array.Empty<Vector3>();
+            int unique = 0;
+            for (int d = 0; d < 26; d++)
+            {
+                var pt = bestPt[d];
+                bool dup = false;
+                for (int u = 0; u < unique; u++)
+                    if ((bestPt[u] - pt).sqrMagnitude < 1e-6f) { dup = true; break; }
+                if (!dup) bestPt[unique++] = pt;
+            }
+            var result = new Vector3[unique];
+            Array.Copy(bestPt, result, unique);
+            return result;
+        }
+
+        private static void AccumulateDop26(Vector3 pt, float[] bestDot, Vector3[] bestPt, ref bool any)
+        {
+            if (!float.IsFinite(pt.x + pt.y + pt.z)) return;
+            any = true;
+            for (int d = 0; d < 26; d++)
+            {
+                float dot = Vector3.Dot(pt, Dop26Dirs[d]);
+                if (dot > bestDot[d]) { bestDot[d] = dot; bestPt[d] = pt; }
+            }
+        }
+
         private void EnsureTargets()
         {
             int h = Mathf.Clamp(Mathf.RoundToInt(Screen.height * 0.48f), 220, 520);
-            int w = Mathf.RoundToInt(h * CellAspect);
+            int w = Mathf.RoundToInt(h * StageAspect);
             int cw = Columns * (w + Gutter), ch = RowsOfCells * (h + Gutter);
             if (_canvas != null && _atlas != null && _canvas.width == cw && _canvas.height == ch) return;
             ReleaseTargets();
@@ -1962,21 +2335,30 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         /// <summary>Ensemble arc yaw &amp; heroic pitch for cell <paramref name="cell"/> of <paramref name="count"/>.</summary>
-        private Vector3 CellViewDir(int cell, int count, float focus)
+        private Vector3 CellViewDir(int cell, int count, float focus, bool hasYawOverride = false, float yawTarget = 0f) =>
+            CellViewDir(cell, count, focus, _animateOnlyMarked, hasYawOverride, yawTarget);
+
+        private static Vector3 CellViewDir(int cell, int count, float focus, bool strip, bool hasYawOverride = false, float yawTarget = 0f)
         {
-            float baseYaw;
-            if (_animateOnlyMarked || count <= 1)
+            float yaw;
+            if (strip || count <= 1)
             {
-                baseYaw = 14f;
+                yaw = Mathf.Lerp(14f, 6f, focus);
+            }
+            else if (hasYawOverride)
+            {
+                // Keep overridden edge cards near their foreshortened 3/4 angle with a subtle 4 deg turn-in on focus.
+                float restYaw = yawTarget + (yawTarget >= 0f ? 4f : -4f);
+                yaw = Mathf.Lerp(restYaw, yawTarget, focus);
             }
             else
             {
                 // Left-of-center companions angle slightly right; right-of-center angle slightly left (E33 semicircle).
                 float u = 2f * cell / (count - 1) - 1f;
-                baseYaw = 12f - u * 13f;
+                float baseYaw = 12f - u * 13f;
+                yaw = Mathf.Lerp(baseYaw, 6f, focus);
             }
-            float yaw = Mathf.Lerp(baseYaw, 6f, focus);
-            float pitch = _animateOnlyMarked ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus);
+            float pitch = strip ? 0.06f : Mathf.Lerp(0.08f, 0.025f, focus);
             return (Quaternion.AngleAxis(yaw, Vector3.up) * new Vector3(0f, pitch, -1f)).normalized;
         }
 
@@ -2005,22 +2387,26 @@ namespace FFXU.Runtime.UI.PartyPicker
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
 
-            var viewDir = CellViewDir(cell, count, focus);
+            bool close = CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
+            var viewDir = CellViewDir(cell, count, focus, !close && _cellHasYawOverride[cell], _cellYawTarget[cell]);
             ApplyCellLighting(cmd, viewDir, focus);
 
             float dolly = _animateOnlyMarked ? 1f : Mathf.Lerp(1.04f, 0.92f, focus);
             // lane B247, for the checks: one member's cell drawn close on the hips (a garment and the legs it hangs over)
-            bool close = CloseUpForTest != null && string.Equals(CloseUpForTest, m.Model, StringComparison.OrdinalIgnoreCase);
             if (close) dolly *= 0.42f;
-            float distance = m.HalfHeight * dolly / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
-            // Slight upward focus shift on hero dolly so head room stays generous while stepping forward.
-            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (close ? -0.5f : 0.02f * focus), 0f);
+            float gearScale = close ? 1f : (_cellGearScale[cell] > 0f ? _cellGearScale[cell] : 1f);
+            float distance = m.HalfHeight * dolly * gearScale / Mathf.Tan(Fov * 0.5f * Mathf.Deg2Rad);
+            // Slight upward focus shift on hero dolly so head room stays generous while stepping forward;
+            // if a last-resort gearScale pull-back applies, keep the feet anchored on the cell floor.
+            float floorAnchor = gearScale > 1f ? m.HalfHeight * dolly * (gearScale - 1f) : 0f;
+            var centre = m.Centre + new Vector3(0f, m.HalfHeight * (close ? -0.5f : 0.02f * focus) + floorAnchor, 0f);
             var eye = centre + viewDir * distance;
             var view = Matrix4x4.TRS(eye, Quaternion.LookRotation(centre - eye, Vector3.up), Vector3.one).inverse;
             view.SetRow(2, -view.GetRow(2)); // camera looks along -z
             float near = distance * 0.25f;
             float far = distance * 3.0f;
-            var projection = Matrix4x4.Perspective(Fov, CellAspect, near, far);
+            float camShift = close ? 0f : _cellCamShift[cell];
+            var projection = PickerFraming.OffAxisPerspective(Fov, StageAspect, camShift, near, far);
             var globals = OffscreenCameraGlobals.Perspective(view, projection, eye, near, far,
                 _canvas!.width, _canvas.height, _canvas.antiAliasing);
             OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
@@ -2046,7 +2432,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             if (_canvas == null || _composite == null || _props == null) return;
             float cw = _canvas.width, ch = _canvas.height;
-            float width = Mathf.Max(1.1f, OutlineWidth * _cellW / 200f);
+            float width = Mathf.Max(1.1f, OutlineWidth * (_cellH * CellAspect) / 200f);
             float x = cell % Columns * (_cellW + Gutter), y = cell / Columns * (_cellH + Gutter);
             Color rimColor = mark switch
             {
@@ -2087,15 +2473,18 @@ namespace FFXU.Runtime.UI.PartyPicker
                 auraStr = 0f;
             }
 
+            float aspectScale = CellAspect / StageAspect;
+            float bodyU = CellBodyU(cell);
+            float gearScale = _cellGearScale[cell] > 1f ? _cellGearScale[cell] : 1f;
             _props.Clear();
             _props.SetTexture(PoSource, _canvas);
             _props.SetVector(PoRect, new Vector4(x / cw, y / ch, _cellW / cw, _cellH / ch));
             _props.SetVector(PoTexel, new Vector4(1f / _cellW, 1f / _cellH, width, PortraitOutlineMask.ClampPad(Mathf.Min(_cellW, _cellH))));
             _props.SetVector(PoBack, back);
             _props.SetVector(PoColour, linear);
-            _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, 0f));
+            _props.SetVector(PoParams, new Vector4(PortraitOutlineMask.CoverageBoost, PortraitOutlineMask.InsideDivisor, 0f, bodyU));
             _props.SetVector(PoState, new Vector4(focus, dim, desat, shadowStr));
-            _props.SetVector(PoFloor, new Vector4(m.FloorV, 0.30f, 0.045f, auraStr));
+            _props.SetVector(PoFloor, new Vector4(m.FloorV / gearScale, 0.30f * aspectScale, 0.045f, auraStr));
             var rect = new Rect(x, y, _cellW, _cellH);
             cmd.SetViewport(rect);
             cmd.EnableScissorRect(rect);
@@ -2120,6 +2509,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             _atlasNeedsClear = true;
             Array.Clear(_atlasCellMember, 0, _atlasCellMember.Length);
             Array.Clear(_cellDrawn, 0, _cellDrawn.Length);
+            for (int i = 0; i < MaxCells; i++) ResetCellExtent(i);
             Version++;
         }
 
@@ -2245,6 +2635,122 @@ namespace FFXU.Runtime.UI.PartyPicker
             // a taller view than the figure keeps the feet on the floor of the cell
             float centreY = bottom + half;
             return (centreY, 0.5f * (left + right), half);
+        }
+
+        /// <summary>
+        /// Lane B260: how far a member's span [<paramref name="pMin"/>, <paramref name="pMax"/>] overflows its safe
+        /// screen edges [<paramref name="safePMin"/>, <paramref name="safePMax"/>] beyond a clean plinth shift of
+        /// <paramref name="maxShiftP"/> (0 when the member fits without leaving its plinth).
+        /// </summary>
+        public static float ScreenOverflow(float pMin, float pMax, float safePMin, float safePMax, float maxShiftP)
+        {
+            if (!(pMax > pMin) || !(safePMax > safePMin)) return 0f;
+            float shift = Math.Max(0f, maxShiftP);
+            float overLeft = float.IsFinite(safePMin) ? Math.Max(0f, (safePMin - shift) - pMin) : 0f;
+            float overRight = float.IsFinite(safePMax) ? Math.Max(0f, pMax - (safePMax + shift)) : 0f;
+            float overSpan = float.IsFinite(safePMin) && float.IsFinite(safePMax)
+                ? Math.Max(0f, (pMax - pMin) - (safePMax - safePMin)) : 0f;
+            return Math.Max(overSpan, Math.Max(overLeft, overRight));
+        }
+
+        /// <summary>
+        /// Lane B260: minimum scale (&gt;= 1) needed only when gear still exceeds [<paramref name="safePMin"/> -
+        /// <paramref name="maxShiftP"/>, <paramref name="safePMax"/> + <paramref name="maxShiftP"/>] after yaw turn.
+        /// Returns 1 whenever the member fits cleanly.
+        /// </summary>
+        public static float FitScreenExtent(float pMin, float pMax, float safePMin, float safePMax, float maxShiftP)
+        {
+            if (!(pMax > pMin) || !(safePMax > safePMin)) return 1f;
+            float shift = Math.Max(0f, maxShiftP);
+            float scale = 1f;
+            if (float.IsFinite(safePMin))
+            {
+                float allowLeft = safePMin - shift;
+                if (pMin < allowLeft && allowLeft < -1e-3f) scale = Math.Max(scale, pMin / allowLeft);
+            }
+            if (float.IsFinite(safePMax))
+            {
+                float allowRight = safePMax + shift;
+                if (pMax > allowRight && allowRight > 1e-3f) scale = Math.Max(scale, pMax / allowRight);
+            }
+            if (float.IsFinite(safePMin) && float.IsFinite(safePMax))
+            {
+                float safeSpan = safePMax - safePMin;
+                if (pMax - pMin > safeSpan && safeSpan > 1e-3f) scale = Math.Max(scale, (pMax - pMin) / safeSpan);
+            }
+            return scale;
+        }
+
+        /// <summary>
+        /// Lane B260: off-axis frustum shift (and scale fallback only if wider than the entire stage cell) so a
+        /// member's body+gear horizontal span [<paramref name="pMin"/>, <paramref name="pMax"/>] (in half-height units
+        /// from body centre) stays inside [-<paramref name="stageAspect"/>, +<paramref name="stageAspect"/>] with
+        /// <paramref name="margin"/> headroom. Keeps shift = 0 and scale = 1 whenever the span already fits.
+        /// </summary>
+        public static (float CamShift, float Scale) FitCellHorizontal(float pMin, float pMax, float stageAspect,
+            float margin = 0.04f)
+        {
+            if (!(stageAspect > 0f) || !(pMax >= pMin)) return (0f, 1f);
+            float limit = Math.Max(0.1f, stageAspect - Math.Max(0f, margin));
+            if (pMin >= -limit && pMax <= limit) return (0f, 1f);
+            float span = pMax - pMin;
+            if (span <= 2f * limit)
+            {
+                float shift = pMin < -limit ? pMin + limit : pMax - limit;
+                return (shift, 1f);
+            }
+            float scale = span / (2f * limit);
+            float centre = 0.5f * (pMin + pMax) / scale;
+            return (centre, scale);
+        }
+
+        /// <summary>
+        /// Lane B260: builds a perspective projection with horizontal off-axis shift <paramref name="camShift"/> (in
+        /// half-height units). Reduces identically to <see cref="Matrix4x4.Perspective"/> when <c>camShift == 0</c>.
+        /// </summary>
+        public static Matrix4x4 OffAxisPerspective(float fovDeg, float aspect, float camShift, float near, float far)
+        {
+            if (Mathf.Abs(camShift) < 1e-6f) return Matrix4x4.Perspective(fovDeg, aspect, near, far);
+            float top = near * Mathf.Tan(fovDeg * 0.5f * Mathf.Deg2Rad);
+            return Matrix4x4.Frustum(top * (camShift - aspect), top * (camShift + aspect), -top, top, near, far);
+        }
+
+        /// <summary>
+        /// Lane B260: places an overflow model quad so the member's body stays centred on its card whenever its
+        /// body+gear span [<paramref name="pMin"/>, <paramref name="pMax"/>] fits inside
+        /// [<paramref name="safeLeft"/>, <paramref name="safeRight"/>], and shifts only cards whose gear would cross a
+        /// safe screen edge by the exact distance needed to bring them inside. Compensates for off-axis
+        /// <paramref name="camShift"/> so unclamped bodies keep their exact pixel position.
+        /// </summary>
+        public static Rect PlaceOverflowQuad(Rect elemRect, float stageAspect, float pMin, float pMax, float camShift,
+            float safeLeft, float safeRight)
+        {
+            float h = elemRect.height;
+            float halfH = 0.5f * h;
+            float cardCenterX = elemRect.x + 0.5f * elemRect.width;
+            float shiftX = 0f;
+            if (pMax > pMin && safeRight > safeLeft)
+            {
+                float contentLeft = cardCenterX + pMin * halfH;
+                float contentRight = cardCenterX + pMax * halfH;
+                float contentSpan = contentRight - contentLeft;
+                float safeSpan = safeRight - safeLeft;
+                if (contentLeft < safeLeft || contentRight > safeRight)
+                {
+                    if (contentSpan <= safeSpan)
+                    {
+                        if (contentLeft < safeLeft) shiftX = safeLeft - contentLeft;
+                        else if (contentRight > safeRight) shiftX = safeRight - contentRight;
+                    }
+                    else
+                    {
+                        shiftX = 0.5f * (safeLeft + safeRight) - 0.5f * (contentLeft + contentRight);
+                    }
+                }
+            }
+            float quadW = h * stageAspect;
+            float quadCenterX = cardCenterX + shiftX + camShift * halfH;
+            return new Rect(quadCenterX - 0.5f * quadW, elemRect.yMax - h, quadW, h);
         }
     }
 }
