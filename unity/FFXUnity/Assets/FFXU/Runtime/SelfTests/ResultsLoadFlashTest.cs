@@ -25,8 +25,9 @@ namespace FFXU.Runtime.SelfTests
     /// <item><c>--rlf-clip=DIR</c>: 60 fps <see cref="FrameClip"/> of battle #1's end through results and back to field.</item>
     /// <item><c>--rlf-log=FILE</c>: per-frame CSV around every battle end (default <c>results-load-flash.csv</c> in data dir).</item>
     /// <item><c>--rlf-allow-flash</c>: report flash counts without failing (for before-fix evidence).</item>
-    /// <item><c>--rlf-music-gaps</c> (lane B190): also fail when a battle's start (its request until 2 s after it drew)
-    /// paused the game's mix or the output ran dry; each battle line reports both either way.</item>
+    /// <item><c>--rlf-music-gaps</c> (lanes B190, B279): also fail when a battle start, battle end/results/field return
+    /// (<c>startPauses</c>, <c>endPauses</c>), or cold room change (<c>--rlf-mode=room</c>) paused the game's mix or the
+    /// output ran dry; each battle/room line reports both either way.</item>
     /// <item><c>--rlf-room-jump=MAP</c> or <c>--rlf-room-devsave=N</c>: target for <c>--rlf-mode=room</c>.</item>
     /// <item><c>--rlf-census=DIR</c> (lane B248 review): a texture census of each battle's end and the 3 s after it
     /// (<see cref="TextureCensus"/>): <c>census.csv</c>, new render textures' contents and saturated frames as JPEGs.</item>
@@ -44,10 +45,11 @@ namespace FFXU.Runtime.SelfTests
         private double[] _speeds = { 1.0, 4.0 };
         private string _always1xMode = "on";
         private bool _allowFlash;
-        /// <summary>Lane B190 (<c>--rlf-music-gaps</c>): fail when a battle's start paused the game's mix (a gap in
-        /// its intro music) or the output ran dry.</summary>
+        /// <summary>Lane B190/B279 (<c>--rlf-music-gaps</c>): fail when a battle's start, end or room return paused the
+        /// game's mix (a gap in the music) or the output ran dry.</summary>
         private bool _musicGaps;
         private int _totalStartPauses;
+        private int _totalEndPauses;
         private long _totalStartUnderruns;
         private string? _clipDir;
         /// <summary>Lane B248 review (<c>--rlf-census=DIR</c>): every texture new or re-made from the results until 3 s
@@ -138,6 +140,14 @@ namespace FFXU.Runtime.SelfTests
             if (screen == null) { Finish(false, "LoadingScreen.Instance is null"); yield break; }
             for (double until = Time.realtimeSinceStartupAsDouble + 3.0; Time.realtimeSinceStartupAsDouble < until && screen.SpareReady.Length == 0;)
                 yield return null;
+            var initReveal = new RevealSettleWait(RevealSettleWait.DefaultCapSeconds, 0);
+            while (!Late())
+            {
+                var (revealHolding, foliageReady) = FoliageState();
+                if (initReveal.Step(Time.realtimeSinceStartupAsDouble, revealHolding, foliageReady, screen.Shown)) break;
+                yield return null;
+            }
+            if (Late()) { Finish(false, "initial field foliage reveal never finished"); yield break; }
             Debug.Log($"ffx rlf: ready on {host.View.Current?.World.Level} (map {host.View.Current?.World.Map}), spare='{screen.SpareReady}', mode={_mode}");
 
             if (_mode == "room")
@@ -171,7 +181,7 @@ namespace FFXU.Runtime.SelfTests
                 double cleanBattleAt = -1;
                 double nextTap = 0;
                 bool inEndWindow = false;
-                double returnedCleanAt = -1;
+                var returnWait = new RevealSettleWait(RevealSettleWait.DefaultCapSeconds, 1.2);
                 int shownFrames = 0, flashEvents = 0, waitingFrames = 0;
                 bool prevShown = false;
                 float maxAlpha = 0f;
@@ -221,8 +231,8 @@ namespace FFXU.Runtime.SelfTests
                     if (!inEndWindow && sawCleanBattle && (now - cleanBattleAt > 0.3)
                         && (end.Open || viewOpen || !battle || s.World.Level != battleLevel || fadeOut))
                     {
-                        // the start's window ends with the battle (a short won battle can end within 2 s; the field
-                        // room after it is another music start, with its own long hold that may pause the sound)
+                        // the start's window ends with the battle (a short won battle can end within 2 s; the end
+                        // window below separately counts pauses through results and the field return)
                         if (startPauses < 0)
                         {
                             startPauses = AudioPause.NativePauses - pauses0;
@@ -365,15 +375,15 @@ namespace FFXU.Runtime.SelfTests
                         }
                     }
 
-                    // Check completion: returned to clean field after battle ended.
+                    // Check completion: returned to clean field after battle ended (wait for any foliage reveal hold first).
                     if (inEndWindow && !battle && !end.Open && !viewOpen && CleanField(host) && s.World.Level == fieldLevel)
                     {
-                        if (returnedCleanAt < 0) returnedCleanAt = now;
-                        if (now - returnedCleanAt >= 1.2) break;
+                        var (revealHolding, foliageReady) = FoliageState();
+                        if (returnWait.Step(now, revealHolding, foliageReady)) break;
                     }
                     else
                     {
-                        returnedCleanAt = -1;
+                        returnWait.Reset();
                     }
                 }
 
@@ -391,13 +401,16 @@ namespace FFXU.Runtime.SelfTests
                 }
 
                 if (startPauses < 0) { startPauses = AudioPause.NativePauses - pauses0; startUnderruns = host.Game.State.AudioUnderruns - underruns0; }
+                int totalPauses = AudioPause.NativePauses - pauses0;
+                int endPauses = Math.Max(0, totalPauses - startPauses);
                 _totalStartPauses += startPauses;
+                _totalEndPauses += endPauses;
                 _totalStartUnderruns += startUnderruns;
                 battlesDone++;
                 _totalShownFrames += shownFrames;
                 _totalFlashEvents += flashEvents;
                 if (maxAlpha > _overallMaxAlpha) _overallMaxAlpha = maxAlpha;
-                string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3},startPauses={startPauses},startUnderruns={startUnderruns}";
+                string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3},startPauses={startPauses},endPauses={endPauses},startUnderruns={startUnderruns}";
                 perBattle.Add(line);
                 Debug.Log("ffx rlf: battle " + line);
 
@@ -417,13 +430,15 @@ namespace FFXU.Runtime.SelfTests
             AlwaysAtOne.Forced = null;
             host.Game?.SetSpeed(1.0);
             bool ok = battlesDone == _battleCount && (_allowFlash || _totalShownFrames == 0)
-                && (!_musicGaps || _totalStartPauses == 0 && _totalStartUnderruns == 0);
-            Finish(ok, $"{_mode}: {battlesDone}/{_battleCount} battles, totalShownFrames={_totalShownFrames}, flashEvents={_totalFlashEvents}, maxAlpha={_overallMaxAlpha:F3}, startPauses={_totalStartPauses}, startUnderruns={_totalStartUnderruns}; {string.Join("; ", perBattle)}");
+                && (!_musicGaps || _totalStartPauses == 0 && _totalEndPauses == 0 && _totalStartUnderruns == 0);
+            Finish(ok, $"{_mode}: {battlesDone}/{_battleCount} battles, totalShownFrames={_totalShownFrames}, flashEvents={_totalFlashEvents}, maxAlpha={_overallMaxAlpha:F3}, startPauses={_totalStartPauses}, endPauses={_totalEndPauses}, startUnderruns={_totalStartUnderruns}; {string.Join("; ", perBattle)}");
         }
 
         private IEnumerator RunRoomChange(GameHost host, LoadingScreen screen, Func<bool> late)
         {
             string fromLevel = host.View.Current!.World.Level;
+            int pauses0 = AudioPause.NativePauses;
+            long underruns0 = host.Game!.State.AudioUnderruns;
             int jumpMap = GameSettings.Int("rlf-room-jump", 0);
             int devSave = GameSettings.Int("rlf-room-devsave", 0);
             if (jumpMap > 0)
@@ -469,9 +484,29 @@ namespace FFXU.Runtime.SelfTests
             }
 
             if (!arrived) { Finish(false, $"room change from {fromLevel} never completed"); yield break; }
-            bool ok = shownFrames > 0;
-            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}");
-            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}");
+            var revealWait = new RevealSettleWait();
+            while (!late())
+            {
+                yield return new WaitForEndOfFrame();
+                if (screen.Waiting) waitingFrames++;
+                if (screen.Shown) { shownFrames++; if (screen.Alpha > maxAlpha) maxAlpha = screen.Alpha; }
+                var (revealHolding, foliageReady) = FoliageState();
+                if (revealWait.Step(Time.realtimeSinceStartupAsDouble, revealHolding, foliageReady, screen.Shown))
+                    break;
+            }
+            if (late()) { Finish(false, $"room {fromLevel}->{toLevel} timed out waiting for foliage reveal"); yield break; }
+            int pauses = AudioPause.NativePauses - pauses0;
+            long underruns = host.Game!.State.AudioUnderruns - underruns0;
+            bool ok = shownFrames > 0 && (!_musicGaps || pauses == 0 && underruns == 0);
+            string capNote = revealWait.TimedOut ? " (cap)" : "";
+            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms{capNote}, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms{capNote}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+        }
+
+        private static (bool RevealHolding, bool FoliageReady) FoliageState()
+        {
+            var foliage = Looks.Foliage.FoliageRuntime.Instance;
+            return (foliage is { RevealHolding: true }, foliage is not { Ready: false });
         }
 
         private static bool CleanField(GameHost host) =>
@@ -506,6 +541,76 @@ namespace FFXU.Runtime.SelfTests
             yield return new WaitForEndOfFrame();
             yield return null;
             SelfTestExit.Quit(pass ? 0 : 1);
+        }
+    }
+
+    /// <summary>
+    /// Lane B287: waits for a room's foliage reveal hold to finish (<see cref="Looks.Foliage.FoliageRuntime.RevealHolding"/>
+    /// and <see cref="Looks.Foliage.FoliageRuntime.Ready"/>, plus any covering loading screen when requested), capped at
+    /// <see cref="CapSeconds"/>, before running a post-reveal settle window. Pure (no Unity calls) for EditMode tests.
+    /// </summary>
+    internal sealed class RevealSettleWait
+    {
+        /// <summary>Upper bound on waiting for a room's foliage reveal to finish, seconds (above <see cref="Looks.Foliage.FoliageRevealHold.DefaultLimitSeconds"/>).</summary>
+        internal const double DefaultCapSeconds = 6.0;
+        /// <summary>Post-reveal settle window after foliage reveal and loading screen clear, seconds.</summary>
+        internal const double DefaultSettleSeconds = 1.0;
+
+        public readonly double CapSeconds;
+        public readonly double SettleSeconds;
+        private double _startedAt = -1;
+        private double _revealedAt = -1;
+
+        public bool RevealFinished { get; private set; }
+        public bool TimedOut { get; private set; }
+        public double RevealWaitMs { get; private set; }
+
+        public RevealSettleWait(double capSeconds = DefaultCapSeconds, double settleSeconds = DefaultSettleSeconds)
+        {
+            CapSeconds = capSeconds > 0 ? capSeconds : DefaultCapSeconds;
+            SettleSeconds = settleSeconds >= 0 ? settleSeconds : DefaultSettleSeconds;
+        }
+
+        public void Reset()
+        {
+            _startedAt = -1;
+            _revealedAt = -1;
+            RevealFinished = false;
+            TimedOut = false;
+            RevealWaitMs = 0;
+        }
+
+        /// <summary>
+        /// Advances one frame at <paramref name="now"/>. Returns <c>true</c> once the foliage reveal has finished and
+        /// <see cref="SettleSeconds"/> of post-reveal time has elapsed, or immediately once <see cref="CapSeconds"/>
+        /// elapses without the reveal finishing (<see cref="TimedOut"/>).
+        /// </summary>
+        public bool Step(double now, bool revealHolding, bool foliageReady, bool screenCovering = false)
+        {
+            if (_startedAt < 0) _startedAt = now;
+            if (!RevealFinished)
+            {
+                bool pending = revealHolding || !foliageReady || screenCovering;
+                if (!pending)
+                {
+                    RevealFinished = true;
+                    _revealedAt = now;
+                    RevealWaitMs = Math.Max(0, (now - _startedAt) * 1000.0);
+                }
+                else if (now - _startedAt >= CapSeconds)
+                {
+                    RevealFinished = true;
+                    TimedOut = true;
+                    _revealedAt = now;
+                    RevealWaitMs = Math.Max(0, (now - _startedAt) * 1000.0);
+                    return true;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return now - _revealedAt >= SettleSeconds;
         }
     }
 }

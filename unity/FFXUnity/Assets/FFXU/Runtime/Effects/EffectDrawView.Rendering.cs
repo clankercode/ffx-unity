@@ -69,9 +69,10 @@ namespace FFXU.Runtime.Effects
         // One line per run: the UVs a FrameBuffer draw actually carries, so a shifted sample can be told from a flip.
         private static void NoteFrameBuffer(Frame frame, Draw d)
         {
-            if (_frameBufferLogged >= 3 || d.Vertices <= 0) return;
+            int visible = d.VisibleVertices;
+            if (_frameBufferLogged >= 3 || visible <= 0) return;
             float minU = float.MaxValue, minV = float.MaxValue, maxU = float.MinValue, maxV = float.MinValue;
-            int n = Math.Min(d.First + d.Vertices, frame.Uvs.Length);
+            int n = Math.Min(d.First + visible, frame.Uvs.Length);
             for (int i = d.First; i < n; i++)
             {
                 var uv = frame.Uvs[i];
@@ -81,7 +82,7 @@ namespace FFXU.Runtime.Effects
                 if (uv.y > maxV) maxV = uv.y;
             }
             _frameBufferLogged++;
-            Debug.Log($"ffx framebuffer uv: pass {d.Pass} verts {d.Vertices} u {minU:F3}..{maxU:F3} v {minV:F3}..{maxV:F3}");
+            Debug.Log($"ffx framebuffer uv: pass {d.Pass} verts {visible} u {minU:F3}..{maxU:F3} v {minV:F3}..{maxV:F3}");
         }
         /// <summary>
         /// Lane R1: called once the capture to show is chosen, before its draws are gone through. The game's events
@@ -489,10 +490,11 @@ namespace FFXU.Runtime.Effects
             // its overlay back, and a found overlay never keeps the look on by itself
             if (sense == null || id == null || _level == null || !sense.WetByFlags || sense.WetLevel != _level) return false;
             if (sense.Found(_level, id)) return true;
-            if (d.Pass != PassMain || d.Vertices > 4096 || !Looks.Underwater.UnderwaterSense.IsMapEffect(id)) return false;
+            int visible = d.VisibleVertices;
+            if (d.Pass != PassMain || visible == 0 || visible > 4096 || !Looks.Underwater.UnderwaterSense.IsMapEffect(id)) return false;
             float area = ViewShare(Capture, d);
             if (!Looks.Underwater.UnderwaterSense.ByKind(id, d.Pass, area, true)) return false;
-            sense.Note(_level, id, area, d.Vertices, d.Texture);
+            sense.Note(_level, id, area, visible, d.Texture);
             return true;
         }
 

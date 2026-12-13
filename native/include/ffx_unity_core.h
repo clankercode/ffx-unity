@@ -175,6 +175,19 @@ typedef struct ffxu_lightning {
     int32_t streak;  /* the run in progress */
 } ffxu_lightning;
 uint32_t ffxu_lightning_record(ffxu_game *g, ffxu_lightning *out);
+/* ffxu_ronso_record (lane B270): Kimahri's party/battle status, learnt Ronso Rages (from
+ * STATUS_ROM + MsGetSaveCommand(3, id), the same source Triangle > Overdrive reads) and each active
+ * enemy's Lancet command (actor[20 + k] + 0xf88 -> +6, u16; 0 when absent or teaches none).
+ * Read-only. Returns 1 and fills out/rages/enemy_rages when kernel/save tables are loaded, else 0. */
+typedef struct ffxu_ronso {
+    uint32_t valid;      /* 1 */
+    uint32_t joined;     /* 1 when Kimahri is a party member (active or reserve) */
+    uint32_t in_battle;  /* 1 when Kimahri is active on the battlefield now */
+    uint32_t rage_count; /* number of learnt command IDs written into rages */
+} ffxu_ronso;
+uint32_t ffxu_ronso_record(ffxu_game *g, ffxu_ronso *out,
+                           uint16_t *rages, uint32_t rages_cap,
+                           uint16_t *enemy_rages, uint32_t enemies_cap);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */

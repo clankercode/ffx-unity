@@ -757,6 +757,14 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
 - **Crash during Anima's overdrive** (mcyt06, Seymour; urgent): unported `MSVCR110.dll!_CIcos` stub 0x030003fc from
   `op_rot_point` <- `opus_camera_limit` <- `magic_0154.dll`. → **lane B265 `anima-crash`** (Opus high; brief
   `docs/lanes/briefs/B265-anima-crash.md`).
+  **Landed 62d05ebad** (lane f641146cf; Opus-high review: land with follow-ups, fixes 3d7b32c3c crt_math fallback
+  logged once + all 11 `_libm_sse2` tested, ef03a4bc8 `--frames-supercharge`). Cause: `rcAngle2D` is a 4-word call,
+  call_float capped at 3 words → NaN → `_CIcos(NaN)`; carried patch `docs/upstream/ffx-rust-float-calls.patch`.
+  Native 643/0, sweep 3/3. Overdrive (magic 154) not reached live: party KO'd first. Follow-ups:
+  (a) **hard crash in `Physics.Simulate` from `RagdollDirector.After`** when a 3rd party member falls to Anima's Pain
+  (Remastered ×4) → **lane B278 `ragdoll-crash`** (urgent; brief `docs/lanes/briefs/B278-ragdoll-crash.md`);
+  (b) a dev hook to make the overdrive live-checkable; (c) the segment test should assert its outputs;
+  (d) compare the `_CI*` fallbacks with the real DLL once a Unicorn build exists.
 - **Stop screen unreadable at 16:9** (headline is the whole chain, buttons under the hints and off the panel).
   → **lane B266 `stop-screen`** (Opus medium; brief `docs/lanes/briefs/B266-stop-screen.md`).
   **B266 landed 856c6e67e** (head 48705f8f4; Opus-medium review: land with follow-ups, 2 fixes: the load-failure
@@ -770,11 +778,25 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
 - **Macalania cloister skip** (owner, 16:5x): offered on the way in, when the cloister is in its solved state
   before Seymour; a choice then leaves the skip not working on the way out. Owner save 290 (after Seymour) for the
   way out: `.scratch/owner-2026-12-13d/`. → **lane B268 `macalania-cloister`** (Opus high; brief
-  `docs/lanes/briefs/B268-macalania-cloister.md`).
+  `docs/lanes/briefs/B268-macalania-cloister.md`). **LANDED 855628a6b** (31b26f8e3; Opus medium review REVIEW2:
+  land with follow-ups, fix cb41b5dfd `--cloister-linger=S`; the offer only in each trial's unsolved window
+  (Macalania 1542-1549, others 0), the way out goes forward to the Great Hall (106, entrance 1, story 1550 as the
+  game writes); native 22/22, mutation caught, Cloister 10/10, live x-boss PASS, sweep 3/3). Owner check 249.
+  Follow-ups:
+  - (a) `AChoiceOnTheWayInDoesNotHideTheOfferOnTheWayOut` also passes on the old code;
+  - (b) Macalania below 1542 says "not yet open" where the others say "not done";
+  - (c) no native test runs the exit step (live runs only).
 - **Owner idea 2026-12-13 17:2x:** in battle, an icon over each enemy that can still teach Kimahri a Ronso Rage
   (Lancet), as a Lua mod. Needs Lua API 10 (each enemy's Rage, Kimahri's learnt Rages, a learnt event) and a
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
   `docs/lanes/briefs/B270-ronso-hint.md`).
+  **LANDED 0affc37b1** (e16a111c9; Opus high review: land with follow-ups, 4 fixes: no game names in git, bare
+  windows refuse buttons/lists/keys, cost A/B turns off only this mod, followed windows move by translate +
+  DynamicTransform: repaint +0.38 → +0.04 ms; native 645/0/4, ModdingTests 115/115, sweep 3/3, live x-boss
+  teach 2→0 / no-teach 0 / unjoined 0). Owner check 250. Follow-ups:
+  - (a) B272 battle-info moves to Lua API 11 on B270's API 10 pieces, keeping the translate move;
+  - (b) about +1.1 KB/frame GC outside the mods while followed windows show: trace with the alloc counter;
+  - (c) owner's call: marks show while Kimahri is KO'd or in reserve (rule keys on "joined"); only in battle?
 
 ## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
 
@@ -785,19 +807,92 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
 - **Battle info** (mcyt06 1602 Protect/Shell/Nul* visible while aiming, 1607 Anima's overdrive gauge shown when the
   game shows one, kami00_a 1401 weapons on the party-switch portraits, maca02 1703 Encounters mod HP bars drawn for
   enemies out of view) → **lane B272 `battle-info`** (agy Neon; brief `docs/lanes/briefs/B272-battle-info.md`).
+  **Landed 4f5896f9c** (Opus high review: land with follow-ups, 4 fixes: limit fields pushed on change only (0 B/frame),
+  self-test aim race, an honest reserve check, fields moved to Lua API 11). Statuses while aiming, enemy Overdrive
+  gauges and the encounters mod's on-screen HP bars work; native 669/0/4, 294/294, sweep 3/3. Owner checks 256-258.
+  Not fixed: weapons on the switch portraits for members who start in reserve (the game never loads their weapon
+  actors) → **lane B284 `reserve-weapons`** (brief `docs/lanes/briefs/B284-reserve-weapons.md`; Opus medium, started 23:0x).
+  Post-land: native clippy/build/tests clean; EditMode 184/185 on the first run, then 185/185. The one failure was
+  `ModdingTests.NativeCapsStopPatternDos` tripping the shared "a test changed the machine's real settings files"
+  guard (settings.json hash changed mid-run), not its own assertion. Follow-up: find what writes the real
+  settings.json during EditMode runs (another Unity job or player on this machine?) and make the guard name it.
+  → **lane B286 `settings-guard`** (agy Neon). **Landed 9c90a547a** (bb94e5e97; Opus medium review: land with
+  follow-ups, 1 fix dcc18c402: no /proc scan without the user's own UID, the scan can't throw; dead helpers cut).
+  Cause: the owner's own FFXU player on the real data folder saves `settings.json` and `mod-stores/` without a
+  `Player.log` line. The guard now names each changed file (size, time), finds a live player of this user on the
+  real folder through `/proc`, and turns that into Inconclusive with its PID; a test write still fails hard.
+  Owner tip: play with `--data-dir=...` while EditMode runs are going.
 - Queued, to brief when a slot frees:
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
-    30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → B273 `ui-scale`.
+    30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
+    medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
+    **Landed dd79bbcb6** (Opus medium review: land with follow-ups; fix 179e6d25e makes the cap a window fit,
+    `InterfaceScale.FitPanel`: 162% on landscape windows, 121% portrait; owner check 247). Follow-ups: (a) owner
+    decided 2026-12-13: no bigger than the fit; a much better scaler that goes way smaller; (b) live size while
+    dragging; (c) Esc-box threshold in portrait. All three → **lane B280 `ui-scale-2`** (Opus high; brief
+    `docs/lanes/briefs/B280-ui-scale-2.md`).
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
-    names as they do for other named characters. Fix the class: the name detection, all speakers. → B274
-    `speaker-names`.
+    names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
+    `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
+    **Landed e68017f18** (a178c8f6c; Opus review: land with follow-ups, 4 fixes: the plain-name lookup read the
+    dictionary section table at the wrong offset (the lane's fixture shared the mistake), now codes 0x19/0x1a from
+    base −0x4c with untracked reads and a regression test; shadow checkpoint no longer flags marked lines; a long
+    line wrapped; a game name removed). Native 661/0, GameUi|MessageView|MessagePages|Shadow 133/133, sweep 3/3,
+    live devsave 28: a non-party speaker splits in EN Tinted
+    (DE Tinted: only party lines seen), Legacy inline. Owner check 252. Follow-ups: (a) a word before or after the
+    name macro is not split (DE 7 lines, CH 6, KR 12); (b) the plain-text path is proven by tests only (mcfr01,
+    stbv01 not reached live).
   - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
-    sphere fix and make it hold for every recorded sphere. → B275 `sphere-playback`.
+    sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,
+    2026-12-13 18:2x; brief `docs/lanes/briefs/B275-sphere-playback.md`; no earlier Jecht fix found in git).
+    **Landed 0ea467332** (own Opus medium review: land with follow-ups, no must-fix). The flicker's cause was
+    already fixed by B261 effect-hold (in 153); this lane pins it with a test of sphere sheets' unused UVs, adds
+    `--pose-warp-scene` and fixes the probe and warp self-tests. Owner check 248.
   - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
     not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+    **Landed 8757ac933** (Opus review: land with follow-ups). Thin HP/MP/S.Lv bars under the numbers in every row,
+    B94 colours on HP, S.Lv progress from native AP and AP-to-next; Formation rows get them too. Owner check 253.
+    Follow-up: `PartyPickerView` HP bar flags only <=25% and KO, not B94's <50% orange; S.Lv bar there if room.
+  - **Flame stick** B276 **landed 35e3d714e** (Opus high review: land with follow-ups, fix b0f2204c4: the flame
+    re-reads the weapon's drawn line every frame, which also fixed Lulu's doll). Owner check 255. Follow-ups:
+    (a) an enemy burning weapon not seen live; (b) `WeaponLine` takes the largest part's longest bounds axis: census
+    all weapon models; (c) one image-based check (fire pixels against blade pixels).
+  - **Always-on Sensor** (owner request 2026-12-13, beside AP share) → **lane B281 `always-sensor`** (agy Neon; brief
+    `docs/lanes/briefs/B281-always-sensor.md`). **Landed 6c7029141** (agy Neon review: land with follow-ups).
+    Settings › Game "Sensor: Off / Always on" and `--always-sensor`; native reads it without writing game memory;
+    hidden-from-Sensor fiends stay hidden. Owner check 254. Follow-ups: (a) AP share row should grey under its
+    command line like Sensor's; (b) a Rust test of the `read()` forwarder; (c) `Interop/README.md` says 230 symbols
+    (252 now).
+  - **Subtitle size** (owner request 2026-12-13 22:xx: "scaling for just subtitles (on top of UI scaling)") → **lane
+    B282 `subtitle-scale`** (agy Neon; brief `docs/lanes/briefs/B282-subtitle-scale.md`).
+    **Landed 759ffd121** (b8ba093d9; Opus medium review: land with follow-ups, no fixes). Settings › Interface
+    "Subtitle size" 50%-200% on top of Interface scale, `--subtitle-scale=N`; one helper
+    (`SubtitleScale.MultiplierForPanel`) sizes bare lines (cutscene, field, battle, movie subtitles, speaker
+    names, band); framed boxes, choices, blitzball labels and menus keep their size; 100% draws as before.
+    Grows upward, clears the battle party panel and Skip FMV; 20/20 tests. Owner check 259. Follow-ups: (a) merging
+    B280 `ui-scale-2` gives 2 small text conflicts (OptionsPanel Scale-row callback + Confirm dispatch,
+    `UserSettings.Clamp`): keep both, and B280's Confirm(row) must still reset Subtitle size; (b) plateless field
+    prompts (examine lines) also scale, by the same bare-line rule.
+  - **Small follow-ups** (B277 review, B281 review follow-ups a and c) → **lane B285 `small-followups`** (agy
+    Neon). **Landed 785835d10** (7596283d7; Opus medium review: land with follow-ups, 1 fix c34cde063: a pinned row
+    lost its grey after Refresh, e.g. after F7). The party picker's HP bar uses B94's rule (orange under 50%,
+    red-orange at 25% or less, KO wins); every command-line Settings row greys in `OptionsPanel.Choice`;
+    `Interop/README.md` says how to count `ffxu_*` symbols (253). Owner check 260. Nits: Classic bar-track style
+    nobody asked for, duplicate Classic USS rules, KO derived twice.
+  - **Blitzball auto Tech Copy** (owner request 2026-12-13 22:3x: press Tech Copy for the player so fast play
+    doesn't miss chances; the copy can still fail; a small Blitzball section beside AP share) → **lane B283
+    `blitz-techcopy`** (Opus high; brief `docs/lanes/briefs/B283-blitz-techcopy.md`).
+  - **Audio pauses during loads** (owner message 19:4x): the base game never stops sound for a load. → B279
+    `load-audio` (agy Neon). **Landed 798bd7982** (8fb096038; agy Neon review: land, no fixes). The room-load and
+    foliage-reveal holds paused the whole mix after 0.25 s; they now hold only the game's updates. Only the Esc menu
+    and "Pause while minimized" pause sound (an IL-scanning test enforces it). Load-anywhere out of a battle, scene
+    or movie ducks only until the loaded room's map change starts. Pauses from loads 0 in every live run (battle
+    ×1/×2 both looks, room change, title reloads, 7 load-anywhere places), 151/151, 2 mutations caught, sweep 3/3.
+    Owner check 251. Follow-ups: (a) `LoadingScreen` could clear on `host.GameStopped`; (b) `ResultsLoadFlashTest`
+    should wait for foliage reveals over 1 s.
 
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
@@ -862,6 +957,13 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `docs/lanes/briefs/B257-small-followups.md`).
   (a) with B254 (b) → **lane B264 `shadow-entrance`** (agy Neon, 2026-12-13 16:1x; brief
   `docs/lanes/briefs/B264-shadow-entrance.md`).
+  **LANDED 938479bb9** (lane ec99b8ec1; Opus high review: land with follow-ups, 1 fix 443af63a9: a byte-for-byte
+  test of the copied `atel_init_basic_work`/`atel_exec_return` against the ports they replace; native 642/0/4,
+  lockstep 1,335,911 checks / 0 mismatches, sweep 3/3). Follow-ups: (a) the copies can drift from upstream; the new
+  test guards the paths it covers; (b) a live luca0100 entrance-0 run, after `--map-jump` from devsave 7 is fixed
+  (refused "game is paused"; with `--no-load-hold` the room never moved); (c) the 11 worker diffs on
+  `ctrl[2].worker[72]` from the lane's rlf run are still open (not this lane's); (d) nit: census table rows over 120
+  chars. No owner check (shadow harness only).
   **B257 landed 11f34dc6e** (agy Neon lane, Opus medium review: land with follow-ups, 2 fixes f364bb53d). No
   `env::args()` left in native (pure `OsStr` parsers, tests); the camera bar's bound resets on HUD dispose and is
   republished on uncover; the picker reads model bases on a worker with a per-model cache (14 reads / 2.0 ms on the
@@ -883,6 +985,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `--selftest-glyph-warmup` now fail on what they check. Follow-up (a): the per-language boot glyphs cost
   0.67-1.0 ms (de/sp at the 1 ms limit; whole boot warm-up ~4.9 ms): spread them over `_warmStep`.
   (a) + B262 (a), (b), (d) → **lane B269 `small-followups`** (agy Neon, 2026-12-13 17:0x).
+  B269 `small-followups` **landed** da84725b2 (lane 555153074; agy Neon lane, Opus-medium review: land with
+  follow-ups, fix e35512a1c: a menu opened before the slices finish flushes the rest at once, self-test
+  `--glyph-early-open`; docs 2165fb7dd). Boot glyphs in 17 slices of 0.27-0.70 ms; an early open flushes 34 glyphs
+  in 4.94 ms, then +0 chars. ActorFadeDepth test drives the shipped path (mutation caught). Far flies 57.2° vs the
+  cards' 55.5° (B262's measure). EditMode 130/0/2, sweep 3/3. Follow-ups: (a) Spanish not rerun live after the
+  fix; (b) Mono step 1 still ~3 ms of JIT (IL2CPP not measured).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
   **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
@@ -929,6 +1037,10 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (e) RoomAnimTest should say "taken by falling-water" when Remastered falls own the always-1x draws.
   (a), (c), (e) → **lane B267 `effect-readers`** (agy Neon, 2026-12-13 16:5x; brief
   `docs/lanes/briefs/B267-effect-readers.md`).
+  **LANDED a46a51c70** (lane f00474d9b; agy Neon lane, Opus medium review: land with follow-ups). Follow-ups:
+  (a) the report doesn't cite the bench delta for the shared readers; (b) `IsUnderwaterOverlay` has an unreachable
+  `visible == 0` check; (c) optional held-tail tests for `WeaponFireTracker` and the probes. No owner check (no
+  visible change).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).
@@ -2198,6 +2310,46 @@ and room). Grouped by cause; started lanes first.
   Left: `OpsCamerasQuickTest` waits `Seconds(1)` after leaving Free instead of polling the update, as
   `OpsCamerasTest` does.
 
+## Owner requests 2026-12-14
+
+- **Monster Arena screens work and are visible:** lane B289 `arena-ui` (Opus, `docs/lanes/briefs/B289-arena-ui.md`).
+- **Capture helper mod** (x/10 per fiend in battle with a capture weapon on the first three; species x/y beside the
+  airship's destinations): lane B291 `capture-helper` (Opus, Mod API 13).
+- **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
+  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
+- **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): not started. First a
+  survey of which screens they open and which FFXU doesn't draw yet; queued after B289, which surveys Flash screens.
+- **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
+  7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
+  drop the unused `RagdollGuard.Append`.
+
+## Owner bug reports 2026-12-13 17:28 - 2026-12-14 00:45 (30, builds 151-159)
+
+Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/` folders are never loaded by lanes).
+
+- **HP labels over non-targets** (bika00_a 1739 "??? 1/1", hiku15 1952 Magic Urn and Cid, stbv00 2100 Magic Urn,
+  bvyt00_a 1958 Fire Rifles) → **lane B292 `battle-bars`** (Opus high).
+- **Triangle menu headers wrap on wide windows** (bika01 1750/1751, stbv01 2124) **and Overdrive page arrow keys**
+  (bika01 1745) → **lane B293 `menu-lines`** (agy Neon).
+- **Second message page closes after ~200 ms** (nagi00 2214, at 2×) → **lane B294 `dialogue-pages`** (Opus high).
+- Queued (briefs to write when a slot frees, in this order):
+  - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
+    Two Fates view (bvyt10 2017/2018); Remastered only. Fix the class (natural-room/sand/stone rules, census).
+  - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
+    waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
+  - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
+    small primer room (azit03 1915).
+  - **B298 `model-looks`**: Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
+    gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
+    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
+  - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
+    subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
+  - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
+    fire too big and off the hand in Remastered (mtgz01_a 2358; B276 did Auron's).
+  - **B301 `cloister-shiva`**: Macalania cloister skip not offered after the Seymour fight from a save before it
+    (mcyt05 0045; B268 landed in 159, so this is on the fixed code).
+  - **Rin's shop blank** (hiku05 1934): worked after a restart on build 155 (hiku05 1939). Not reproduced; recheck.
+
 ## Waiting for the owner to recheck
 
 Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.md`, the list they work through.
@@ -2833,6 +2985,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 33: late per-turn hash compare follows the host's battle** (ffx-multiplayer, 2026-12-13, mod main e2f0857;
+  no wire change). A guest's late compare waits ≤180 s with no host End, closes 60 s after End, caps at 240 s, and
+  stops on host change; the overworld fiend flee/overkill toast waits for results to close. Only once FFXU hashes.
+- **Batch 34: start-rules HashNoCues** (ffx-multiplayer, 2026-12-13, mod main 8f8a5fe; hash change, vectors
+  `docs/hash-no-cues-vectors.json` sha256 23c7ddb1…). Start-rules bit 0x80: the save hash leaves out the cue byte.
+  Pose caps2 bit 0x40 says a client's hash honours 0x80; a Unity client sets 0x40 only once its hash does. FFXU has no
+  hash or wire code yet, so nothing to port; read caps2 with mask 0x7F when it does.
 - **Batch 29: fiend rules gated on Pose caps2** (ffx-multiplayer, 2026-12-13, mod main bb382a5; WIRE change, relay
   `docs/protocol.md` §3 at 74f87a1; notice `/data/ff33-wt/notes/mp-followups/notice-b29.md`). caps2 (Pose byte 39)
   gains 0x10 FIEND_MASTER and 0x20 OVERWORLD_FIENDS; read it with mask 0x3F. Desktops always send caps2 (≥ 0x38), so

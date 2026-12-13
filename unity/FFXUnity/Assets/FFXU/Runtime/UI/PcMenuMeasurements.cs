@@ -217,6 +217,13 @@ namespace FFXU.Runtime.UI
             // what the bracketed systems add up to, to compare with the frame: the rest was between them or not the thread's own
             return line.Append(" (sum ").Append(systems.ToString("F2", CultureInfo.InvariantCulture)).Append(")").ToString();
         }
+        /// <summary>Review of B270: with the trace on, the loop systems bracketed (for an A/B that names which system grew).</summary>
+        internal int TraceCount => _trace ? _traceNames.Count : 0;
+        internal string TraceName(int i) => _traceNames[i];
+        /// <summary>The previous whole frame's time in loop system <paramref name="i"/>, in ticks (0 before the first frame).</summary>
+        internal long TraceLastFrameTicks(int i) => i < _traceLastFrame.Length ? _traceLastFrame[i] : 0;
+        /// <summary>The previous whole frame's render-pipeline time (URP's Render for every camera), in ticks.</summary>
+        internal long RenderLastFrameTicks => _renderLastFrame;
         // The previous whole frame's per-system and per-phase times, copied at each frame start.
         private long[] _traceLastFrame = Array.Empty<long>();
         private readonly long[] _phaseLastFrame = new long[PhaseNames.Length];

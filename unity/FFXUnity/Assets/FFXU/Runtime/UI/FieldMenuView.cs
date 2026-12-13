@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
 using FFXU.Runtime.UI.PartyPicker;
@@ -35,6 +36,11 @@ namespace FFXU.Runtime.UI
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
         private bool _main;
+        private bool _classic;
+        /// <summary>Lane B277: optional main-thread cost hook (stopwatch ticks and managed bytes per party-table Render).</summary>
+        internal static Action<long, long> PartyTableRenderCost;
+        internal VisualElement PartyPanel => _party;
+        internal bool MainOpen => _main;
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
         internal bool FormationOpen => _formation.Open;
@@ -120,12 +126,16 @@ namespace FFXU.Runtime.UI
             _formation = new FormationView(root);
             _picker = new PartyPickerView(root);
             Ui.Show(_menu, false); Ui.Show(_party, false);
+            _classic = Looks.LiveLook.Classic;
+            _party.EnableInClassList("field-party-classic", _classic);
             // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
             _choices.GameMenuOpen = () => _main;
         }
 
         internal void SyncLook()
         {
+            _classic = Looks.LiveLook.Classic;
+            _party.EnableInClassList("field-party-classic", _classic);
             _grid.SyncLook();
             _formation.SyncLook();
             _picker.SyncLook();
@@ -197,7 +207,24 @@ namespace FFXU.Runtime.UI
             if (formationOpen) return;
             if (open != null) { if (!cards) open.Render(s, game, text); return; }
             if (!_main) return;
-            _partyTable.Render(s, text);
+            bool classic = Looks.LiveLook.Classic;
+            if (classic != _classic)
+            {
+                _classic = classic;
+                _party.EnableInClassList("field-party-classic", classic);
+            }
+            if (PartyTableRenderCost == null)
+            {
+                _partyTable.Render(s, game, text);
+            }
+            else
+            {
+                long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                long mem0 = AllocCounter.TotalBytes();
+                _partyTable.Render(s, game, text);
+                long alloc = AllocCounter.Since(mem0);
+                PartyTableRenderCost(System.Diagnostics.Stopwatch.GetTimestamp() - began, alloc);
+            }
             _names.Clear(); _enabled.Clear();
             foreach (var o in s.Menus.MainOptionList)
             {
@@ -235,16 +262,17 @@ namespace FFXU.Runtime.UI
         private sealed class PartyTable
         {
             private readonly Row[] _rows = new Row[18]; // Save.Members has one slot per character index.
+            private readonly PartyApEntry[] _apEntries = new PartyApEntry[FfxGame.PartyApCount];
             private readonly Label _gil, _time;
             private uint? _shownGil, _shownMinutes;
 
             public PartyTable(VisualElement root)
             {
-                var header = new Row(root, "field-party-head");
+                var header = new Row(root, "field-party-head", metered: false);
                 header.Element.AddToClassList("field-party-head");
                 string[] columns = { "Name", "S.Lv", "HP", "MP", "Status" };
                 for (int i = 0; i < columns.Length; i++) Ui.Text(header.Cells[i], columns[i]);
-                for (int i = 0; i < _rows.Length; i++) _rows[i] = new Row(root, $"field-party-row-{i}");
+                for (int i = 0; i < _rows.Length; i++) _rows[i] = new Row(root, $"field-party-row-{i}", metered: true);
                 var footer = new VisualElement { name = "field-party-footer" };
                 footer.AddToClassList("field-party-footer");
                 root.Add(footer);
@@ -252,13 +280,25 @@ namespace FFXU.Runtime.UI
                 _time = Ui.Label(footer, "field-party-total");
             }
 
-            internal void Render(Snapshot s, UiText text)
+            internal void Render(Snapshot s, UiText text) => Render(s, null, text, null);
+
+            internal void Render(Snapshot s, FfxGame game, UiText text)
             {
+                PartyApEntry[] ap = game != null && game.PartyApProgress(_apEntries) >= FfxGame.PartyApCount
+                    ? _apEntries : null;
+                Render(s, game, text, ap);
+            }
+
+            internal void Render(Snapshot s, UiText text, PartyApEntry[] apEntries) => Render(s, null, text, apEntries);
+
+            private void Render(Snapshot s, FfxGame game, UiText text, PartyApEntry[] apEntries)
+            {
+                _ = game;
                 Span<bool> seen = stackalloc bool[256];
                 seen.Clear();
                 int count = 0;
-                AddMembers(s, text, s.Save.Frontline, seen, ref count);
-                AddMembers(s, text, s.Save.Backline, seen, ref count);
+                AddMembers(s, text, s.Save.Frontline, apEntries, seen, ref count);
+                AddMembers(s, text, s.Save.Backline, apEntries, seen, ref count);
                 for (int i = count; i < _rows.Length; i++) Ui.Show(_rows[i].Element, false);
                 if (_shownGil != s.Save.Gil)
                 {
@@ -273,14 +313,15 @@ namespace FFXU.Runtime.UI
                 }
             }
 
-            private void AddMembers(Snapshot s, UiText text, byte[] ids, Span<bool> seen, ref int count)
+            private void AddMembers(Snapshot s, UiText text, byte[] ids, PartyApEntry[] apEntries, Span<bool> seen, ref int count)
             {
                 foreach (byte id in ids)
                 {
                     if (count == _rows.Length) return;
                     if (id == 255 || id >= s.Save.Members.Count || seen[id]) continue;
                     seen[id] = true;
-                    _rows[count++].Render(s.Save.Members[id], id, text);
+                    bool hasAp = apEntries != null && id < apEntries.Length;
+                    _rows[count++].Render(s.Save.Members[id], id, text, hasAp, hasAp ? apEntries[id] : default);
                 }
             }
 
@@ -288,35 +329,86 @@ namespace FFXU.Runtime.UI
             {
                 internal readonly VisualElement Element;
                 internal readonly Label[] Cells = new Label[5];
+                private readonly VisualElement _slvCell, _slvFill, _hpCell, _hpFill, _mpFill;
                 private readonly CachedName _name = new();
                 private byte? _level;
+                private (byte Slv, uint Ap, uint NextAp, bool IsAeon)? _slvProgress;
                 private (uint Current, uint Max)? _hp, _mp;
 
-                internal Row(VisualElement parent, string name)
+                internal Row(VisualElement parent, string name, bool metered)
                 {
                     Element = new VisualElement { name = name };
                     Element.AddToClassList("field-party-row");
                     parent.Add(Element);
-                    for (int i = 0; i < Cells.Length; i++)
+                    if (!metered)
                     {
-                        var cell = Cells[i] = Ui.Label(Element, "field-party-cell");
-                        cell.enableRichText = false;
-                        cell.AddToClassList(i switch
+                        for (int i = 0; i < Cells.Length; i++)
                         {
-                            0 => "field-party-name", 1 => "field-party-level",
-                            4 => "field-party-status", _ => "field-party-vitals",
-                        });
+                            var cell = Cells[i] = Ui.Label(Element, "field-party-cell");
+                            cell.enableRichText = false;
+                            cell.AddToClassList(i switch
+                            {
+                                0 => "field-party-name", 1 => "field-party-level",
+                                4 => "field-party-status", _ => "field-party-vitals",
+                            });
+                        }
+                        return;
                     }
+
+                    var nameCell = Cells[0] = Ui.Label(Element, "field-party-cell");
+                    nameCell.enableRichText = false;
+                    nameCell.AddToClassList("field-party-name");
+
+                    (_slvCell, Cells[1], _slvFill) = PartyBars.MeteredCell(
+                        Element, "field-party-cell", "field-party-val",
+                        "field-party-bar", "field-party-bar-fill", "field-party-bar-slv");
+                    _slvCell.AddToClassList("field-party-level");
+                    _slvCell.AddToClassList("field-party-metered");
+                    _slvFill.name = name + "-slv-fill";
+
+                    (_hpCell, Cells[2], _hpFill) = PartyBars.MeteredCell(
+                        Element, "field-party-cell", "field-party-val",
+                        "field-party-bar", "field-party-bar-fill", "field-party-bar-hp");
+                    _hpCell.AddToClassList("field-party-vitals");
+                    _hpCell.AddToClassList("field-party-metered");
+                    _hpCell.AddToClassList("field-party-hp");
+                    Cells[2].AddToClassList("field-party-val-hp");
+                    _hpFill.name = name + "-hp-fill";
+
+                    VisualElement mpCell;
+                    (mpCell, Cells[3], _mpFill) = PartyBars.MeteredCell(
+                        Element, "field-party-cell", "field-party-val",
+                        "field-party-bar", "field-party-bar-fill", "field-party-bar-mp");
+                    mpCell.AddToClassList("field-party-vitals");
+                    mpCell.AddToClassList("field-party-metered");
+                    mpCell.AddToClassList("field-party-mp");
+                    _mpFill.name = name + "-mp-fill";
+
+                    var statusCell = Cells[4] = Ui.Label(Element, "field-party-cell");
+                    statusCell.enableRichText = false;
+                    statusCell.AddToClassList("field-party-status");
                 }
 
-                internal void Render(PartyMember m, int id, UiText text)
+                internal void Render(PartyMember m, int id, UiText text, bool hasAp, PartyApEntry apEntry)
                 {
                     Ui.Show(Element, true);
                     Ui.Text(Cells[0], _name.Read(text, id, m.Name, member: true));
-                    if (_level != m.SphereLevels)
+                    byte slv = m.SphereLevels;
+                    if (_level != slv)
                     {
-                        _level = m.SphereLevels;
-                        Ui.Text(Cells[1], m.SphereLevels.ToString());
+                        _level = slv;
+                        Ui.Text(Cells[1], slv.ToString());
+                    }
+                    uint apToward = hasAp ? apEntry.ApTowardNext : m.Ap;
+                    uint nextAp = hasAp ? apEntry.NextSlvTotalAp : 0u;
+                    bool isAeon = id >= FfxGame.PartyApCount;
+                    var slvKey = (slv, apToward, nextAp, isAeon);
+                    if (_slvProgress != slvKey)
+                    {
+                        _slvProgress = slvKey;
+                        if (_slvFill.parent != null) Ui.Show(_slvFill.parent, !isAeon);
+                        PartyBars.ApplyFill(_slvFill, PartyBars.SlvProgress(slv, apToward, nextAp, isAeon));
+                        _slvCell.EnableInClassList(PartyBars.SlvMaxClass, !isAeon && slv >= PartyBars.MaxSphereLevels);
                     }
                     if (_hp != (m.Hp, m.MaxHp))
                     {
@@ -325,11 +417,14 @@ namespace FFXU.Runtime.UI
                         bool ko = m.Hp == 0 && m.MaxHp != 0; // No other field ailment is in the save snapshot.
                         Ui.Text(Cells[4], ko ? "KO" : "—");
                         Cells[4].EnableInClassList("field-party-ko", ko);
+                        PartyBars.ApplyFill(_hpFill, PartyBars.VitalFill(m.Hp, m.MaxHp));
+                        PartyBars.ApplyHpClasses(_hpCell, PartyBars.ClassifyHp(m.Hp, m.MaxHp, ko));
                     }
                     if (_mp != (m.Mp, m.MaxMp))
                     {
                         _mp = (m.Mp, m.MaxMp);
                         Ui.Text(Cells[3], $"{m.Mp} / {m.MaxMp}");
+                        PartyBars.ApplyFill(_mpFill, PartyBars.VitalFill(m.Mp, m.MaxMp));
                     }
                 }
             }

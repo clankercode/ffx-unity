@@ -539,6 +539,22 @@ public sealed class FireScreenTests
 
         public void Hide(ushort slot) => Info[slot] = (false, Info[slot].Size, Info[slot].Elongation);
 
+        /// <summary>Review B276: a mesh centre off its part's origin (a skinned gear's bounds move as it is posed).</summary>
+        public readonly System.Collections.Generic.Dictionary<ushort, Vector3> Centres = new System.Collections.Generic.Dictionary<ushort, Vector3>();
+
+        /// <summary>Lane B276: the weapon's own line: its root is the mesh's part, the box's longest side grip (-) to tip (+).</summary>
+        public bool Line(ushort slot, out Transform part, out Vector3 grip, out Vector3 tip, out Vector3 centre)
+        {
+            part = null; grip = tip = centre = Vector3.zero;
+            if (!Info.TryGetValue(slot, out var i) || !i.Shown) return false;
+            part = Roots[slot].transform;
+            centre = Centres.TryGetValue(slot, out var c) ? c : Vector3.zero;
+            Vector3 e = 0.5f * i.Size;
+            Vector3 axis = e.x >= e.y && e.x >= e.z ? new Vector3(e.x, 0f, 0f) : e.y >= e.z ? new Vector3(0f, e.y, 0f) : new Vector3(0f, 0f, e.z);
+            grip = -axis; tip = axis;
+            return true;
+        }
+
         public Transform RootOf(ushort slot) => Roots.TryGetValue(slot, out var go) ? go.transform : null;
 
         public bool Shown(ushort slot, out Bounds b, out float elongation)
@@ -1048,6 +1064,221 @@ public sealed class FireScreenTests
         var tracker = new WeaponFireTracker();
         tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
         return (w, sword, tracker);
+    }
+
+    /// <summary>Lane B276: Auron's sword burning, its sprites <paramref name="lead"/> off the blade (posed an update
+    /// ahead of the drawn sword), observed with the weapon's own line.</summary>
+    private static (FakeWeapons W, Transform Sword, WeaponFireTracker Tracker, FakeCapture Cap) BurningSwordOnLine(Vector3 lead)
+    {
+        var w = new FakeWeapons();
+        w.Character(4, new Vector3(40f, 0f, 0f));
+        var sword = w.Add(5, 4, new Vector3(40f, 5f, 0f), new Vector3(0.3f, 0.5f, 7f), 12f);
+        var cap = SwordSprites(sword, lead);
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        return (w, sword, tracker, cap);
+    }
+
+    private static FakeCapture SwordSprites(Transform sword, Vector3 lead)
+    {
+        var cap = new FakeCapture();
+        uint auron = WeaponOwner(4);
+        for (int i = 0; i < 9; i++)
+        {
+            Vector3 p = sword.TransformPoint(new Vector3(0f, 0.1f, -3f + 0.75f * i)) + lead;
+            cap.Add(auron, (p + new Vector3(-0.3f, -0.3f, 0f), FakeCapture.Fire), (p + new Vector3(0.3f, -0.3f, 0f), FakeCapture.Fire),
+                (p + new Vector3(0.3f, 0.3f, 0f), FakeCapture.Fire), (p + new Vector3(-0.3f, 0.3f, 0f), FakeCapture.Fire));
+        }
+        return cap;
+    }
+
+    private static float OffLine(Vector3 p, Transform sword, float half = 3.5f) =>
+        TorchBobSelfTest.DistToSegment(p, sword.TransformPoint(new Vector3(0f, 0f, -half)), sword.TransformPoint(new Vector3(0f, 0f, half)));
+
+    [Test]
+    public void TheSheetSitsOnTheBladeAsDrawnNotWhereTheSpritesLead()
+    {
+        // owner report 2026-12-13_1358 (x1.5): the fire "doesn't stick to the sword". The game's sprites are posed at the
+        // capture's update while the sword is drawn between updates, so mid-swing they lead it by a unit or more; the
+        // anchor measured from them put the sheet there. On the weapon's own line the sheet's both ends are on the blade.
+        var lead = new Vector3(1.2f, 0.4f, 0f);
+        var (w, sword, tracker, _) = BurningSwordOnLine(lead);
+        using var _w = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        var moment = new GameMoment(0.0, 1.0 / 30.0, 0.5f, false, false);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment), Is.EqualTo(1));
+        var s = sources[0];
+        Assert.That(s.BladeSheet, Is.True);
+        Assert.That(OffLine(s.Base - s.BladeHalf, sword), Is.LessThan(0.02f), "the root on the blade");
+        Assert.That(OffLine(s.Base + s.BladeHalf, sword), Is.LessThan(0.02f), "the tip end on the blade");
+        Assert.That(2f * s.BladeHalf.magnitude, Is.InRange(5.0f, 7.0f), "the fire's run along the blade");
+
+        // the sword turns and moves between captures: the sheet stays on it, frame after frame
+        for (int f = 0; f < 6; f++)
+        {
+            sword.SetPositionAndRotation(sword.position + new Vector3(0.3f, -0.1f, 0.2f), sword.rotation * Quaternion.Euler(0f, 9f, 4f));
+            tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment);
+            Assert.That(OffLine(sources[0].Base - sources[0].BladeHalf, sword), Is.LessThan(0.02f), $"frame {f}: root on the blade");
+            Assert.That(OffLine(sources[0].Base + sources[0].BladeHalf, sword), Is.LessThan(0.02f), $"frame {f}: tip on the blade");
+        }
+
+        // B253's way (no line): the sheet sat where the sprites were, off the blade by their lead
+        var legacy = new WeaponFireTracker();
+        var cap = SwordSprites(sword, lead);
+        legacy.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown);
+        legacy.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f);
+        Assert.That(OffLine(sources[0].Base, sword), Is.GreaterThan(0.5f), "before: the sheet sat off the blade");
+    }
+
+    [Test]
+    public void TheSheetDoesNotMoveOnTheBladeFromCaptureToCapture()
+    {
+        // the sprites lead the drawn sword one capture and trail it the next (the swing turns): the sheet's place on the
+        // blade is the blade's, so it never re-settles from capture to capture
+        var (w, sword, tracker, _) = BurningSwordOnLine(new Vector3(1f, 0f, 0f));
+        using var _w = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        var moment = new GameMoment(0.0, 1.0 / 30.0, 0.5f, false, false);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment);
+        Vector3 root0 = sword.InverseTransformPoint(sources[0].Base - sources[0].BladeHalf);
+        for (int rev = 2; rev < 10; rev++)
+        {
+            var cap = SwordSprites(sword, new Vector3(rev % 2 == 0 ? -1f : 1f, 0.5f * (rev % 3 - 1), 0f));
+            tracker.ObserveCapture(cap.Frame, rev, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+            tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment);
+            Vector3 root = sword.InverseTransformPoint(sources[0].Base - sources[0].BladeHalf);
+            Assert.That(Vector3.Distance(root, root0), Is.LessThan(0.02f), $"capture {rev}: the root stays put on the blade");
+        }
+    }
+
+    /// <summary>
+    /// Lane B276: the sword's middle swung at <paramref name="speedPerGameSecond"/> along x while the game runs at
+    /// <paramref name="gameSpeed"/> (each update folds that many ticks) and frames are drawn at <paramref name="fps"/>, for
+    /// <paramref name="gameSeconds"/> of game time; the lean the sheet ends with.
+    /// </summary>
+    private static Vector3 SwingLean(float gameSpeed, float fps, float speedPerGameSecond, float gameSeconds, bool gameTime = true)
+    {
+        var (w, sword, tracker, _) = BurningSwordOnLine(Vector3.zero);
+        using var _w = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Vector3 start = sword.position;
+        const double update = 1.0 / 30.0;                 // real seconds between game updates
+        double tickGame = gameSpeed / 30.0;               // game seconds an update carries
+        double realEnd = gameSeconds / gameSpeed;
+        int frames = Mathf.RoundToInt((float)(realEnd * fps));
+        Vector3 lean = Vector3.zero;
+        for (int f = 0; f <= frames; f++)
+        {
+            double real = f / (double)fps;
+            int u = (int)Math.Floor(real / update);
+            float alpha = (float)((real - u * update) / update);
+            double prevGt = u * tickGame, curGt = (u + 1) * tickGame;
+            double gt = prevGt + (curGt - prevGt) * alpha;  // the drawn moment (the characters' blend)
+            sword.position = start + new Vector3((float)(gt * speedPerGameSecond), 0f, 0f);
+            // B253's clock counted updates (one per 1/30 s of real time at any speed)
+            float frameDt = 1f / fps;
+            tracker.EmitSources(w.RootOf, sources, w.Shown, null, frameDt,
+                gameTime ? new GameMoment(prevGt, curGt, alpha, false, false) : default);
+            lean = sources[0].Lean;
+        }
+        return lean;
+    }
+
+    [Test]
+    public void TheSwingTrailsTheSameAtEverySpeedAndFrameRate()
+    {
+        // owner report 2026-12-13_1358 (x1.5): the fire "overreacts to small movements". The trail measured the blade per
+        // frame over the update clock, so a swing at x2 trailed twice as far as at x1. On game time a swing trails the same
+        // at x1, x1.5, x2 and x4, at 60 or 144 frames a second.
+        Vector3 reference = SwingLean(1f, 60f, 6f, 0.3f);
+        Assert.That(reference.x, Is.LessThan(-0.15f), "a swing trails");
+        foreach (var (speed, fps) in new[] { (1f, 144f), (1.5f, 60f), (1.5f, 120f), (2f, 60f), (4f, 60f), (4f, 144f) })
+        {
+            Vector3 lean = SwingLean(speed, fps, 6f, 0.3f);
+            Assert.That(Vector3.Distance(lean, reference), Is.LessThan(0.04f * reference.magnitude),
+                $"x{speed} at {fps} fps trails as at x1 ({lean.x:F3} vs {reference.x:F3})");
+        }
+        // B253's frame clock: x2 trailed about twice as far (the before)
+        Vector3 before1 = SwingLean(1f, 60f, 6f, 0.3f, gameTime: false);
+        Vector3 before2 = SwingLean(2f, 60f, 6f, 0.3f, gameTime: false);
+        Assert.That(before2.magnitude, Is.GreaterThan(1.5f * before1.magnitude), "before: x2 overreacted");
+    }
+
+    [Test]
+    public void TheTrailHoldsWhilePausedAndStartsOverAtACut()
+    {
+        var (w, sword, tracker, _) = BurningSwordOnLine(Vector3.zero);
+        using var _w = w;
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        double gt = 0;
+        for (int f = 0; f < 20; f++)
+        {
+            sword.position += new Vector3(0.1f, 0f, 0f);
+            gt += 1.0 / 60.0;
+            tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(gt - 1.0 / 60.0, gt, 1f, false, false));
+        }
+        Vector3 lean = sources[0].Lean;
+        Assert.That(lean.x, Is.LessThan(-0.1f), "swinging: trails");
+        // paused: no game time passes, the lean holds (even if the drawn pose wobbles a little)
+        sword.position += new Vector3(0.05f, 0f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(gt - 1.0 / 60.0, gt, 1f, true, false));
+        Assert.That(Vector3.Distance(sources[0].Lean, lean), Is.LessThan(1e-4f), "paused: unchanged");
+        // a cut: no trail from the old place
+        sword.position += new Vector3(3f, 0f, 0f);
+        gt += 1.0 / 60.0;
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(gt - 1.0 / 60.0, gt, 1f, false, true));
+        Assert.That(sources[0].Lean.magnitude, Is.LessThan(1e-4f), "a cut starts over");
+        // a jump faster than any swing (a new pose): none either
+        sword.position += new Vector3(30f, 0f, 0f);
+        gt += 1.0 / 60.0;
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(gt - 1.0 / 60.0, gt, 1f, false, false));
+        Assert.That(sources[0].Lean.magnitude, Is.LessThan(1e-4f), "a jump never throws the flames sideways");
+    }
+
+    [Test]
+    public void GearBurnsFromItsMeshNotWhereTheSpritesLead()
+    {
+        // compact gear (Lulu's doll): the plume stands on the gear as drawn, not on the sprites' centre
+        using var w = new FakeWeapons();
+        w.Character(2, new Vector3(20f, 0f, 30f));
+        var doll = w.Add(15, 2, new Vector3(20f, 5f, 30f), new Vector3(1f, 1.2f, 0.8f), 1.5f);
+        var cap = new FakeCapture();
+        uint lulu = WeaponOwner(2);
+        var lead = new Vector3(1.5f, 0f, 0.5f);
+        for (int i = 0; i < 6; i++) cap.Card(lulu, doll.position + lead + new Vector3(0.1f * i, 0.3f * i, 0f));
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(0, 1.0 / 30.0, 0.5f, false, false)),
+            Is.EqualTo(1));
+        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "on the doll");
+        doll.position += new Vector3(-2f, 1f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(0, 1.0 / 30.0, 0.5f, false, false));
+        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "follows the doll as drawn");
+    }
+
+    [Test]
+    public void GearFollowsItsMeshEveryDrawnFrameNotOnlyAtCaptures()
+    {
+        // review B276 (Lulu's doll 0.29 units off on the second drawn frame of an update at x1.5): a skinned gear's mesh
+        // moves about its part between captures; the plume follows the line as drawn this frame, not the capture's copy
+        using var w = new FakeWeapons();
+        w.Character(2, new Vector3(20f, 0f, 30f));
+        var doll = w.Add(15, 2, new Vector3(20f, 5f, 30f), new Vector3(1f, 1.2f, 0.8f), 1.5f);
+        var cap = new FakeCapture();
+        uint lulu = WeaponOwner(2);
+        for (int i = 0; i < 6; i++) cap.Card(lulu, doll.position + new Vector3(0.1f * i, 0.3f * i, 0f));
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        var moment = new GameMoment(0, 1.0 / 30.0, 0.5f, false, false);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "on the doll at the capture");
+        // the next drawn frame, same capture: the doll's mesh has moved 0.6 about its part
+        w.Centres[15] = new Vector3(0.6f, 0.1f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(sources[0].Base, doll.TransformPoint(w.Centres[15])), Is.LessThan(0.01f),
+            "on the doll as drawn this frame");
     }
 
     [Test]

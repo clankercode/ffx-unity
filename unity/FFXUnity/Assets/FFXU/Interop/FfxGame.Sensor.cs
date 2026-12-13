@@ -10,7 +10,22 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_sensor(IntPtr g, out NativeMethods.Buffer view);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_set_always_sensor(IntPtr g, int enabled);
+
         private bool _noBattleSensor;
+        private bool _noAlwaysSensor;
+
+        /// <summary>
+        /// Enables or disables always-on Sensor in the native Sensor observer (display-only, nothing written to
+        /// game memory). Safe before <see cref="Start"/> and live mid-battle.
+        /// </summary>
+        public void SetAlwaysSensor(bool enabled)
+        {
+            if (_noAlwaysSensor) return;
+            try { ffxu_set_always_sensor(_game, enabled ? 1 : 0); }
+            catch (EntryPointNotFoundException) { _noAlwaysSensor = true; }
+        }
 
         /// <summary>
         /// Copies the newest update's Sensor and Scan state ("FXSN") into <paramref name="buffer"/>, grown when needed.

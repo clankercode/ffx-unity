@@ -17,8 +17,12 @@ namespace FFXU.Runtime.UI.Battle
         private readonly Label _helpLabel;
         private readonly VisualElement _metaBox;
         private readonly VisualElement _elemRow;
+        private readonly VisualElement _statusPillRow;
         private readonly Label _statusLabel;
+        private readonly VisualElement _enemyOdRow, _enemyOdFill;
         private readonly List<VisualElement> _elemPills = new List<VisualElement>();
+        private readonly List<Label> _statusPills = new List<Label>();
+        private readonly List<BattleStatusDef> _statusScratch = new List<BattleStatusDef>(16);
 
         // Scan (Libra) popup panel
         private readonly VisualElement? _scanLayer;
@@ -37,6 +41,10 @@ namespace FFXU.Runtime.UI.Battle
         private int _metaKey = -1;
         private bool _aiming;
         private string _statusCache = "";
+        private ulong _statusMaskCache = ulong.MaxValue;
+        private bool _useMaskCache;
+        private bool _odShownCache, _odFullCache, _odBrightCache;
+        private int _odLimitCache = -1, _odMaxCache = -1;
         private string _helpCache = "";
         private bool _scanShown;
         private int _scanKey = -1;
@@ -60,6 +68,12 @@ namespace FFXU.Runtime.UI.Battle
         internal string ShownHelp => _helpCache;
         /// <summary>For checks: the aiming Sensor affinity/status summary shown right now ("" none).</summary>
         internal string ShownMeta { get; private set; } = "";
+        /// <summary>For checks (lane B272): the active displayed status mask shown in the aiming strip.</summary>
+        internal ulong ShownStatusMask { get; private set; }
+        /// <summary>For checks (lane B272): whether the enemy Overdrive gauge is currently shown in the aiming strip.</summary>
+        internal bool EnemyOdShown => _odShownCache;
+        /// <summary>For checks (lane B272): current fill ratio (0..1) of the aiming enemy Overdrive gauge.</summary>
+        internal float EnemyOdFill { get; private set; }
         /// <summary>For checks: whether the Scan (Libra) popup is currently shown.</summary>
         internal bool ScanShown => _scanShown;
         internal VisualElement ScanPanel => _scanPanel;
@@ -79,12 +93,22 @@ namespace FFXU.Runtime.UI.Battle
             _helpLabel = helpLabel;
             _helpBox.EnableInClassList("sensor-classic", classic);
 
-            // Sensor meta strip inside the help box, above the help label (hidden unless aiming with Sensor/Scan info).
+            // Sensor meta strip inside the help box, above the help label (hidden unless aiming with Sensor/Scan info,
+            // lasting statuses on party/enemy, or an enemy overdrive gauge).
             _metaBox = new VisualElement { name = "sensor-meta", pickingMode = PickingMode.Ignore };
             _metaBox.AddToClassList("sensor-meta");
+            _enemyOdRow = Box(_metaBox, "sensor-od");
+            Ui.Label(_enemyOdRow, "sensor-od-tag", "OVERDRIVE");
+            var odTrack = Box(_enemyOdRow, "sensor-od-meter");
+            _enemyOdFill = Box(odTrack, "sensor-od-fill");
+            Ui.Show(_enemyOdRow, false);
             _elemRow = new VisualElement { name = "sensor-elems", pickingMode = PickingMode.Ignore };
             _elemRow.AddToClassList("sensor-elems");
             _metaBox.Add(_elemRow);
+            _statusPillRow = new VisualElement { name = "sensor-status-pills", pickingMode = PickingMode.Ignore };
+            _statusPillRow.AddToClassList("status-pills");
+            _metaBox.Add(_statusPillRow);
+            Ui.Show(_statusPillRow, false);
             _statusLabel = Ui.Label(_metaBox, "sensor-statuses");
             Ui.Show(_metaBox, false);
             _helpBox.Insert(0, _metaBox);
@@ -161,19 +185,46 @@ namespace FFXU.Runtime.UI.Battle
             _aiming = false;
             _helpCache = "";
             ShownMeta = "";
+            ShownStatusMask = 0;
             _metaKey = -1;
             _statusCache = "";
+            _statusMaskCache = ulong.MaxValue;
+            _useMaskCache = false;
+            _odShownCache = _odFullCache = _odBrightCache = false;
+            _odLimitCache = _odMaxCache = -1;
+            EnemyOdFill = 0f;
+            Ui.Show(_enemyOdRow, false);
+            Ui.Show(_statusPillRow, false);
             Ui.Show(_metaBox, false);
             Ui.Show(_helpLabel, true);
             _helpBox.EnableInClassList("battle-help-sensor", false);
             _helpLabel.EnableInClassList("battle-help-sensor-text", false);
         }
 
+        /// <summary>Pulses the aiming enemy overdrive gauge when it is full (called alongside party gauge pulse).</summary>
+        internal void PulseEnemyOd(bool bright)
+        {
+            bright &= _odShownCache && _odFullCache;
+            if (bright != _odBrightCache)
+            {
+                _odBrightCache = bright;
+                _enemyOdRow.EnableInClassList("party-od-bright", bright);
+            }
+        }
+
         /// <summary>
         /// Populates the aiming help box from <paramref name="sensor"/>: elemental badges, active statuses, and the
         /// fiend's Sensor help text. Returns true if the box has anything to show.
         /// </summary>
-        internal bool RenderTargetHelp(UiText text, SensorState sensor)
+        internal bool RenderTargetHelp(UiText text, SensorState sensor) =>
+            RenderTargetHelp(text, sensor, null, false, 0);
+
+        /// <summary>
+        /// Lane B272: populates the aiming help box for any single target (party or enemy): active lasting status pills
+        /// from <paramref name="aimed"/>'s battle actor fields (falling back to Sensor status text when unavailable),
+        /// enemy overdrive gauge when <see cref="EnemyLimitRules.ShouldShow"/> holds, plus Sensor affinities and help.
+        /// </summary>
+        internal bool RenderTargetHelp(UiText text, SensorState sensor, BattlerInfo? aimed, bool battleActive, int magicId)
         {
             _aiming = true;
             bool showInfo = sensor.ShowInfo;
@@ -195,47 +246,87 @@ namespace FFXU.Runtime.UI.Battle
             string help = _helpText;
             _helpCache = help;
 
-            var statusBytes = showInfo ? sensor.TargetStatuses : (IReadOnlyList<byte[]>)Array.Empty<byte[]>();
-            if (!_statusSrcValid || !SameArrays(statusBytes, _statusSrc))
+            bool useMask = aimed is { HasStatusMask: true };
+            ulong statusMask = useMask ? (aimed!.StatusMask & BattleStatuses.DisplayMask) : 0UL;
+            ShownStatusMask = statusMask;
+
+            string statuses = "";
+            if (!useMask)
             {
-                _statusSrcValid = true;
-                _statusSrc.Clear();
-                string joined = "";
-                for (int i = 0; i < statusBytes.Count; i++)
+                var statusBytes = showInfo ? sensor.TargetStatuses : (IReadOnlyList<byte[]>)Array.Empty<byte[]>();
+                if (!_statusSrcValid || !SameArrays(statusBytes, _statusSrc))
                 {
-                    _statusSrc.Add(statusBytes[i]);
-                    string s = text.Raw(statusBytes[i]);
-                    if (s.Length == 0) continue;
-                    joined = joined.Length == 0 ? s : joined + "  ·  " + s;
+                    _statusSrcValid = true;
+                    _statusSrc.Clear();
+                    string joined = "";
+                    for (int i = 0; i < statusBytes.Count; i++)
+                    {
+                        _statusSrc.Add(statusBytes[i]);
+                        string s = text.Raw(statusBytes[i]);
+                        if (s.Length == 0) continue;
+                        joined = joined.Length == 0 ? s : joined + "  ·  " + s;
+                    }
+                    _statusText = joined;
                 }
-                _statusText = joined;
+                statuses = _statusText;
             }
-            string statuses = _statusText;
+
+            bool showOd = EnemyLimitRules.ShouldShow(aimed, battleActive, magicId);
+            int odLimit = showOd ? aimed!.Limit : 0;
+            int odMax = showOd ? aimed!.LimitMax : 0;
+            if (showOd != _odShownCache || odLimit != _odLimitCache || odMax != _odMaxCache)
+            {
+                _odShownCache = showOd;
+                _odLimitCache = odLimit;
+                _odMaxCache = odMax;
+                Ui.Show(_enemyOdRow, showOd);
+                float ratio = showOd ? EnemyLimitRules.Fill(aimed) : 0f;
+                EnemyOdFill = ratio;
+                _enemyOdFill.style.width = Length.Percent(ratio * 100f);
+                bool full = showOd && aimed!.LimitFull;
+                if (full != _odFullCache)
+                {
+                    _odFullCache = full;
+                    _enemyOdRow.EnableInClassList("party-od-full", full);
+                    if (!full && _odBrightCache)
+                    {
+                        _odBrightCache = false;
+                        _enemyOdRow.EnableInClassList("party-od-bright", false);
+                    }
+                }
+            }
 
             int elemBits = showInfo
                 ? (sensor.TargetWeak | (sensor.TargetAbsorb << 4) | (sensor.TargetImmune << 8) | (sensor.TargetHalf << 12))
                 : 0;
             bool hasElems = elemBits != 0;
-            bool hasStatuses = statuses.Length > 0;
-            bool hasMeta = hasElems || hasStatuses;
+            bool hasMaskStatuses = useMask && statusMask != 0;
+            bool hasTextStatuses = !useMask && statuses.Length > 0;
+            bool hasMeta = showOd || hasElems || hasMaskStatuses || hasTextStatuses;
             bool visible = hasMeta || help.Length > 0;
 
-            int key = (visible ? 1 : 0) | (elemBits << 1);
-            if (key != _metaKey || statuses != _statusCache)
+            int key = (visible ? 1 : 0) | (showOd ? 2 : 0) | (elemBits << 2);
+            if (key != _metaKey || useMask != _useMaskCache
+                || (useMask ? statusMask != _statusMaskCache : statuses != _statusCache))
             {
                 _metaKey = key;
+                _useMaskCache = useMask;
+                _statusMaskCache = statusMask;
                 _statusCache = statuses;
                 ShownMeta = hasElems
                     ? SensorModel.FormatAffinitySummary(sensor.TargetWeak, sensor.TargetAbsorb, sensor.TargetImmune, sensor.TargetHalf)
                     : "";
-                if (hasStatuses)
-                    ShownMeta = ShownMeta.Length == 0 ? statuses : ShownMeta + " | " + statuses;
+                string metaStatuses = useMask ? BattleStatuses.FormatLabels(statusMask) : statuses;
+                if (metaStatuses.Length > 0)
+                    ShownMeta = ShownMeta.Length == 0 ? metaStatuses : ShownMeta + " | " + metaStatuses;
 
                 RebuildElemPills(showInfo ? sensor.TargetWeak : (byte)0, showInfo ? sensor.TargetAbsorb : (byte)0,
                     showInfo ? sensor.TargetImmune : (byte)0, showInfo ? sensor.TargetHalf : (byte)0);
                 Ui.Show(_elemRow, hasElems);
-                Ui.Show(_statusLabel, hasStatuses);
-                Ui.Text(_statusLabel, statuses);
+                if (hasMaskStatuses) RebuildStatusPills(statusMask);
+                Ui.Show(_statusPillRow, hasMaskStatuses);
+                Ui.Show(_statusLabel, hasTextStatuses);
+                if (hasTextStatuses) Ui.Text(_statusLabel, statuses);
                 Ui.Show(_metaBox, hasMeta);
             }
 
@@ -244,6 +335,31 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Show(_helpLabel, help.Length > 0);
             Ui.Text(_helpLabel, help);
             return visible;
+        }
+
+        private void RebuildStatusPills(ulong mask)
+        {
+            int count = BattleStatuses.Collect(mask, _statusScratch);
+            for (int i = 0; i < count; i++)
+            {
+                Label pill;
+                if (i < _statusPills.Count)
+                {
+                    pill = _statusPills[i];
+                }
+                else
+                {
+                    pill = Ui.Label(_statusPillRow, "status-pill");
+                    _statusPills.Add(pill);
+                }
+                var def = _statusScratch[i];
+                Ui.Show(pill, true);
+                Ui.Text(pill, def.Label);
+                string wantCss = def.CssClass;
+                for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
+                    pill.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
+            }
+            for (int i = count; i < _statusPills.Count; i++) Ui.Show(_statusPills[i], false);
         }
 
         private void RebuildElemPills(byte weak, byte absorb, byte immune, byte half)
