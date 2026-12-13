@@ -34,6 +34,7 @@
 
 .picker-title-group {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
 }
 
@@ -356,6 +357,8 @@
 /* ---- Compact member strip (inside member pages) ---- */
 .picker-strip {
     flex-direction: row;
+    flex-wrap: nowrap;
+    overflow: hidden;
     align-items: flex-end;
     flex-shrink: 0;
     margin-bottom: 10px;
@@ -366,6 +369,8 @@
 
 .picker-strip-item {
     flex-direction: column;
+    flex-shrink: 1;
+    min-width: 0;
     align-items: center;
     margin-right: 6px;
     padding: 3px 5px 4px 5px;

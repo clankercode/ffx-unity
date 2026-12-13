@@ -24,7 +24,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         public const double CommitHoldSeconds = FormationDriver.CommitHoldSeconds;
         public const int MaxStalls = FormationDriver.MaxStalls;
 
-        private enum Goal : byte { None, Pick, Switch, Cancel }
+        private enum Goal : byte { None, Pick, Switch, Cancel, Focus }
 
         private Goal _goal;
         private int _target = -1;
@@ -44,7 +44,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private double _commitAt;
 
         public bool Busy => _goal != Goal.None;
-        public int TargetRow => _goal is Goal.Pick or Goal.Switch ? _target : -1;
+        public int TargetRow => _goal is Goal.Pick or Goal.Switch or Goal.Focus ? _target : -1;
+        public int FocusedTargetRow => _goal == Goal.Focus ? _target : -1;
         public int WrongWays { get; private set; }
         public int StallAborts { get; private set; }
 
@@ -99,6 +100,21 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (_lastWasCommit && now - _commitAt < CommitHoldSeconds) return false;
             if (_goal == Goal.Pick && _target < 0 && _mode == s.Mode) return true;
             Start(Goal.Pick, -1, s, now);
+            return true;
+        }
+
+        /// <summary>
+        /// Walks the picker's cursor to <paramref name="row"/> without confirming, used by multi-row layout-driven
+        /// directional navigation (lane B293) when the picker wraps onto two rows.
+        /// </summary>
+        public bool Focus(int row, PartyPickerState s, double now)
+        {
+            Observe(s);
+            if (s == null || !s.Open || s.Mode == PickerMode.Page || !s.CanChoose(row)) return false;
+            if (s.Mode == PickerMode.Target && (!s.Single || !s.InputReady)) return false;
+            if (_goal == Goal.Focus && _target == row && _mode == s.Mode) return true;
+            if (s.Cursor == row) { Clear(); return true; }
+            Start(Goal.Focus, row, s, now);
             return true;
         }
 
