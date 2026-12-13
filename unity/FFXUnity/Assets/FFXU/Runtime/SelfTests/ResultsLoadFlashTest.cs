@@ -140,6 +140,14 @@ namespace FFXU.Runtime.SelfTests
             if (screen == null) { Finish(false, "LoadingScreen.Instance is null"); yield break; }
             for (double until = Time.realtimeSinceStartupAsDouble + 3.0; Time.realtimeSinceStartupAsDouble < until && screen.SpareReady.Length == 0;)
                 yield return null;
+            var initReveal = new RevealSettleWait(RevealSettleWait.DefaultCapSeconds, 0);
+            while (!Late())
+            {
+                var (revealHolding, foliageReady) = FoliageState();
+                if (initReveal.Step(Time.realtimeSinceStartupAsDouble, revealHolding, foliageReady, screen.Shown)) break;
+                yield return null;
+            }
+            if (Late()) { Finish(false, "initial field foliage reveal never finished"); yield break; }
             Debug.Log($"ffx rlf: ready on {host.View.Current?.World.Level} (map {host.View.Current?.World.Map}), spare='{screen.SpareReady}', mode={_mode}");
 
             if (_mode == "room")
@@ -173,7 +181,7 @@ namespace FFXU.Runtime.SelfTests
                 double cleanBattleAt = -1;
                 double nextTap = 0;
                 bool inEndWindow = false;
-                double returnedCleanAt = -1;
+                var returnWait = new RevealSettleWait(RevealSettleWait.DefaultCapSeconds, 1.2);
                 int shownFrames = 0, flashEvents = 0, waitingFrames = 0;
                 bool prevShown = false;
                 float maxAlpha = 0f;
@@ -367,15 +375,15 @@ namespace FFXU.Runtime.SelfTests
                         }
                     }
 
-                    // Check completion: returned to clean field after battle ended.
+                    // Check completion: returned to clean field after battle ended (wait for any foliage reveal hold first).
                     if (inEndWindow && !battle && !end.Open && !viewOpen && CleanField(host) && s.World.Level == fieldLevel)
                     {
-                        if (returnedCleanAt < 0) returnedCleanAt = now;
-                        if (now - returnedCleanAt >= 1.2) break;
+                        var (revealHolding, foliageReady) = FoliageState();
+                        if (returnWait.Step(now, revealHolding, foliageReady)) break;
                     }
                     else
                     {
-                        returnedCleanAt = -1;
+                        returnWait.Reset();
                     }
                 }
 
@@ -476,13 +484,29 @@ namespace FFXU.Runtime.SelfTests
             }
 
             if (!arrived) { Finish(false, $"room change from {fromLevel} never completed"); yield break; }
-            for (double until = Time.realtimeSinceStartupAsDouble + 1.0; Time.realtimeSinceStartupAsDouble < until && !late();)
+            var revealWait = new RevealSettleWait();
+            while (!late())
+            {
                 yield return new WaitForEndOfFrame();
+                if (screen.Waiting) waitingFrames++;
+                if (screen.Shown) { shownFrames++; if (screen.Alpha > maxAlpha) maxAlpha = screen.Alpha; }
+                var (revealHolding, foliageReady) = FoliageState();
+                if (revealWait.Step(Time.realtimeSinceStartupAsDouble, revealHolding, foliageReady, screen.Shown))
+                    break;
+            }
+            if (late()) { Finish(false, $"room {fromLevel}->{toLevel} timed out waiting for foliage reveal"); yield break; }
             int pauses = AudioPause.NativePauses - pauses0;
             long underruns = host.Game!.State.AudioUnderruns - underruns0;
             bool ok = shownFrames > 0 && (!_musicGaps || pauses == 0 && underruns == 0);
-            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
-            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+            string capNote = revealWait.TimedOut ? " (cap)" : "";
+            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms{capNote}, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms{capNote}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+        }
+
+        private static (bool RevealHolding, bool FoliageReady) FoliageState()
+        {
+            var foliage = Looks.Foliage.FoliageRuntime.Instance;
+            return (foliage is { RevealHolding: true }, foliage is not { Ready: false });
         }
 
         private static bool CleanField(GameHost host) =>
@@ -517,6 +541,76 @@ namespace FFXU.Runtime.SelfTests
             yield return new WaitForEndOfFrame();
             yield return null;
             SelfTestExit.Quit(pass ? 0 : 1);
+        }
+    }
+
+    /// <summary>
+    /// Lane B287: waits for a room's foliage reveal hold to finish (<see cref="Looks.Foliage.FoliageRuntime.RevealHolding"/>
+    /// and <see cref="Looks.Foliage.FoliageRuntime.Ready"/>, plus any covering loading screen when requested), capped at
+    /// <see cref="CapSeconds"/>, before running a post-reveal settle window. Pure (no Unity calls) for EditMode tests.
+    /// </summary>
+    internal sealed class RevealSettleWait
+    {
+        /// <summary>Upper bound on waiting for a room's foliage reveal to finish, seconds (above <see cref="Looks.Foliage.FoliageRevealHold.DefaultLimitSeconds"/>).</summary>
+        internal const double DefaultCapSeconds = 6.0;
+        /// <summary>Post-reveal settle window after foliage reveal and loading screen clear, seconds.</summary>
+        internal const double DefaultSettleSeconds = 1.0;
+
+        public readonly double CapSeconds;
+        public readonly double SettleSeconds;
+        private double _startedAt = -1;
+        private double _revealedAt = -1;
+
+        public bool RevealFinished { get; private set; }
+        public bool TimedOut { get; private set; }
+        public double RevealWaitMs { get; private set; }
+
+        public RevealSettleWait(double capSeconds = DefaultCapSeconds, double settleSeconds = DefaultSettleSeconds)
+        {
+            CapSeconds = capSeconds > 0 ? capSeconds : DefaultCapSeconds;
+            SettleSeconds = settleSeconds >= 0 ? settleSeconds : DefaultSettleSeconds;
+        }
+
+        public void Reset()
+        {
+            _startedAt = -1;
+            _revealedAt = -1;
+            RevealFinished = false;
+            TimedOut = false;
+            RevealWaitMs = 0;
+        }
+
+        /// <summary>
+        /// Advances one frame at <paramref name="now"/>. Returns <c>true</c> once the foliage reveal has finished and
+        /// <see cref="SettleSeconds"/> of post-reveal time has elapsed, or immediately once <see cref="CapSeconds"/>
+        /// elapses without the reveal finishing (<see cref="TimedOut"/>).
+        /// </summary>
+        public bool Step(double now, bool revealHolding, bool foliageReady, bool screenCovering = false)
+        {
+            if (_startedAt < 0) _startedAt = now;
+            if (!RevealFinished)
+            {
+                bool pending = revealHolding || !foliageReady || screenCovering;
+                if (!pending)
+                {
+                    RevealFinished = true;
+                    _revealedAt = now;
+                    RevealWaitMs = Math.Max(0, (now - _startedAt) * 1000.0);
+                }
+                else if (now - _startedAt >= CapSeconds)
+                {
+                    RevealFinished = true;
+                    TimedOut = true;
+                    _revealedAt = now;
+                    RevealWaitMs = Math.Max(0, (now - _startedAt) * 1000.0);
+                    return true;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+            return now - _revealedAt >= SettleSeconds;
         }
     }
 }

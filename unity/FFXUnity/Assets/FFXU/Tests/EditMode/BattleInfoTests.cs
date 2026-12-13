@@ -7,7 +7,9 @@ using FFXU.Api;
 using FFXU.Modding;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
+using FFXU.Interop;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.PartyPicker;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -272,16 +274,120 @@ namespace FFXU.Tests
             ActorGroup.CollectHeldSlots(actors, 4, held, null);
             Assert.That(held, Is.EquivalentTo(new ushort[] { 17 }), "the reserve c004 collects its weapon");
 
-            // Reserve gear staging & HiddenLayer portrait acceptance (fails without Item 3 changes)
-            var reserveSlots = new HashSet<ushort> { 3, 4 };
-            Assert.That(StateView3D.ShouldStageReserveGear(actors[2], false, false, false, reserveSlots), Is.True,
-                "the reserve weapon stages on HiddenLayer");
-            Assert.That(StateView3D.ShouldStageReserveGear(actors[0], true, false, false, reserveSlots), Is.False,
-                "active party member is not reserve gear");
+            // HiddenLayer portrait acceptance (fails without Item 3 changes)
             Assert.That(BattlePortraits.AllowHeldLayer(StateView3D.HiddenLayer, culled: false, isReserve: true), Is.True,
                 "reserve portraits draw HiddenLayer weapons");
             Assert.That(BattlePortraits.AllowHeldLayer(StateView3D.HiddenLayer, culled: false, isReserve: false), Is.False,
                 "active visible holder does not unhide intentionally hidden weapon on HiddenLayer");
+        }
+
+        // ---- Lane B284: reserve members' own gear on the switch portraits -------------------------------------------
+
+        [Test]
+        public void ReserveGearFromTheExportGoesToEachReserveMemberByCharacter()
+        {
+            var view = new BattleView();
+            view.ReserveCount = 2;
+            view.Reserve[0].Index = 4; // Wakka
+            view.Reserve[1].Index = 6; // Rikku
+            var gear = new ushort[FfxGame.ReserveGearLength];
+            gear[8] = 0x401e; gear[9] = 0x40a1; // character 4 weapon / armour
+            gear[12] = 0x4033;                  // character 6 weapon, no armour
+            BattleData.ApplyReserveGear(view, gear);
+            Assert.That(view.Reserve[0].WeaponModel, Is.EqualTo(0x401e));
+            Assert.That(view.Reserve[0].ArmourModel, Is.EqualTo(0x40a1));
+            Assert.That(view.Reserve[1].WeaponModel, Is.EqualTo(0x4033));
+            Assert.That(view.Reserve[1].ArmourModel, Is.EqualTo(0));
+            BattleData.ApplyReserveGear(view, null);
+            Assert.That(view.Reserve[0].WeaponModel, Is.EqualTo(0), "no export: nothing worn, never last battle's gear");
+        }
+
+        [Test]
+        public void ReserveGearStagePlacesWornGearOnTheHolderAndLeaksNothing()
+        {
+            var stage = new ReserveGearStage();
+            var holderRoot = new GameObject("holder");
+            var hand = new GameObject("hand").transform;
+            hand.SetParent(holderRoot.transform, false);
+            hand.position = new Vector3(1f, 2f, 3f);
+            var weaponRoot = new GameObject("w030");
+            long made = ReserveGearStage.Made, destroyed = ReserveGearStage.Destroyed;
+            try
+            {
+                stage.SetWants(new[] { 3 }, new[] { 0x401eu | 0x40a1u << 16 });
+                Assert.That(stage.WantOf(3, out var weapon, out var armour), Is.True);
+                Assert.That(weapon, Is.EqualTo("w030"));
+                Assert.That(armour, Is.EqualTo("w161"));
+                Assert.That(stage.WantOf(4, out _, out _), Is.False, "only shown reserve holders want gear");
+
+                var piece = stage.StageForTest(3, "w030", false, new ClassicLibrary.Instance(weaponRoot), StateView3D.HiddenLayer);
+                Assert.That(weaponRoot.layer, Is.EqualTo(StateView3D.HiddenLayer), "only the portraits draw reserve gear");
+                Assert.That(weaponRoot.activeSelf, Is.False, "staged hidden until placed");
+
+                var points = new PartyPickerStage.MemberPoints(new PartyPickerStage.AttachSpec(0x0e, Vector3.zero),
+                    new PartyPickerStage.AttachSpec(-1, Vector3.zero));
+                var bones = new Dictionary<int, Transform> { [0x0e] = hand };
+                var held = new List<ClassicLibrary.Instance>();
+                Assert.That(stage.Place(3, null, null, bones, points, show: false), Is.False, "unposed holder: hidden");
+                Assert.That(stage.PiecesOf(3, held), Is.EqualTo(0));
+                Assert.That(stage.Place(3, null, null, bones, points, show: true), Is.True, "the weapon binds to point 0x0e");
+                Assert.That(weaponRoot.activeSelf, Is.True);
+                Assert.That(Vector3.Distance(weaponRoot.transform.position, hand.position), Is.LessThan(1e-4f));
+                Assert.That(stage.PiecesOf(3, held), Is.EqualTo(1));
+                Assert.That(held[0].Root, Is.SameAs(weaponRoot));
+                held.Clear();
+                Assert.That(stage.PiecesOf(5, held), Is.EqualTo(0), "another holder draws none of it");
+
+                // a swap that puts the member back on the field: its gear hides, stays loaded for the battle
+                stage.SetWants(new[] { 5 }, new[] { 0u });
+                stage.Tick(null, holderRoot.transform, StateView3D.HiddenLayer, default);
+                Assert.That(weaponRoot.activeSelf, Is.False);
+                Assert.That(stage.PiecesOf(3, held), Is.EqualTo(0));
+                Assert.That(stage.Count, Is.EqualTo(1), "kept, so swapping back loads nothing");
+
+                // a weapon changed in battle: the new model is wanted, the old one is not drawn
+                stage.SetWants(new[] { 3 }, new[] { 0x4031u });
+                stage.Tick(null, holderRoot.transform, StateView3D.HiddenLayer, default);
+                Assert.That(stage.Place(3, null, null, bones, points, show: true), Is.False, "w049 is still loading");
+                Assert.That(weaponRoot.activeSelf, Is.False, "the old weapon is never drawn after a change");
+                Assert.That(piece.Wanted, Is.False);
+
+                stage.HideAll();
+                Assert.That(stage.Holders.Count, Is.EqualTo(0));
+                stage.Clear();
+                Assert.That(stage.Count, Is.EqualTo(0));
+                Assert.That(ReserveGearStage.Made - made, Is.EqualTo(ReserveGearStage.Destroyed - destroyed),
+                    "every piece made is destroyed when the battle ends");
+                Assert.That(weaponRoot == null, Is.True, "the model is destroyed");
+            }
+            finally
+            {
+                if (weaponRoot != null) UnityEngine.Object.DestroyImmediate(weaponRoot);
+                UnityEngine.Object.DestroyImmediate(holderRoot);
+            }
+        }
+
+        [Test]
+        public void ReserveGearStageDropsUnwantedPiecesPastTheCap()
+        {
+            var stage = new ReserveGearStage();
+            var parent = new GameObject("parent");
+            long made = ReserveGearStage.Made, destroyed = ReserveGearStage.Destroyed;
+            try
+            {
+                // many gear changes in one battle: each new weapon is a piece; the unwanted ones go past the cap
+                for (int i = 0; i < ReserveGearStage.MaxPieces + 10; i++)
+                {
+                    stage.SetWants(new[] { 3 }, new[] { (uint)(0x4001 + i) });
+                    stage.Tick(null, parent.transform, StateView3D.HiddenLayer, default);
+                }
+                Assert.That(stage.Count, Is.LessThanOrEqualTo(ReserveGearStage.MaxPieces));
+                Assert.That(stage.WantOf(3, out var w, out _) && w == PartyPickerState.ModelName((ushort)(0x4001 + ReserveGearStage.MaxPieces + 9)),
+                    Is.True, "the current weapon is kept");
+                stage.Clear();
+                Assert.That(ReserveGearStage.Made - made, Is.EqualTo(ReserveGearStage.Destroyed - destroyed));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(parent); }
         }
 
         // ---- Item 4: Battler visibility API & encounters mod -------------------------------------------------------
