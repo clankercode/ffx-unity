@@ -29,6 +29,24 @@ fn active_ffx_rust_dir(manifest_dir: &Path, upstream: &Path) -> PathBuf {
     upstream.to_path_buf()
 }
 
+/// Resolve a Git metadata path from the repository that owns it. A worktree's `.git` is a file, so a
+/// literal `.git/index` (or an upstream clone's path, when the submodule is a link file) need not exist;
+/// watching a missing path makes Cargo rerun this script on every build.
+fn git_path(repo: &Path, name: &str) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--git-path", name])
+        .current_dir(repo)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let path = std::str::from_utf8(&output.stdout).ok()?.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path);
+    Some(if path.is_absolute() { path } else { repo.join(path) })
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let upstream = manifest_dir.join("../../upstream/ffx-rust");
@@ -43,9 +61,17 @@ fn main() {
         .and_then(|o| std::str::from_utf8(&o.stdout).ok())
         .unwrap_or("unknown")
         .trim();
-    println!("cargo::rerun-if-changed=../../upstream/ffx-rust/.git/HEAD");
-    println!("cargo::rerun-if-changed=../../upstream/ffx-rust/.git/refs");
-    println!("cargo::rerun-if-changed=../../.git/index");
+    // Resolve Git's real metadata paths: `.git` is a file in a lane worktree, so a literal
+    // `.git/index` does not exist there and would make Cargo rerun this script on every build.
+    // The copies of upstream/ffx-rust in worktrees are clones, so resolve their paths too.
+    if let Some(index) = git_path(&manifest_dir, "index").filter(|p| p.exists()) {
+        println!("cargo::rerun-if-changed={}", index.display());
+    }
+    for name in ["HEAD", "refs", "packed-refs"] {
+        if let Some(path) = git_path(&upstream, name).filter(|p| p.exists()) {
+            println!("cargo::rerun-if-changed={}", path.display());
+        }
+    }
     // ffx-host's heap can say where its last block ends once it splits and joins its blocks (`Heap::used`,
     // docs/upstream/ffx-host-resource-leak.md). A walk of the blocks no longer finds that place then, so
     // `ffxu_host_memory` asks the heap instead (`abi/diagnostics.rs`).
