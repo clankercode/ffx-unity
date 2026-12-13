@@ -543,6 +543,296 @@ namespace FFXU.Tests.EditMode
         }
 
         [UnityTest]
+        public IEnumerator PreparedVariantDropsArraysAndFirstInstanceBindingsAfterUpload()
+        {
+            // Lane B258 (B246 follow-up b): after upload, HairPrepared must keep only the meshes, hair submeshes,
+            // primary hair metadata and rebuilt surface slot sets — never HairSource, SubdividedMeshData,
+            // BlendShapeData, UV2/4/5 arrays, HairPartData, HairWeights, or the first instance's ClothView.Binding[].
+            var root = new GameObject("HairDropArrays");
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c102.glb"), "chr", "c102", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                var made = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(made);
+                var first = made.Result!;
+                Assert.IsNotNull(first.HairApplied, "variant prepared");
+                Assert.IsNotNull(first.HairDraws, "rebuilt hair sheets attached");
+                Release(first);
+
+                var prepared = asset.LastHairPrepared;
+                Assert.IsNotNull(prepared);
+                var forbidden = FindForbiddenTypes(prepared!);
+                Assert.IsEmpty(forbidden, "HairPrepared still retains post-upload heavy data: " + string.Join(", ", forbidden));
+
+                // A second instance still receives the full look from the trimmed HairPrepared cache without re-running a job.
+                int jobsBefore = asset.HairJobsStarted;
+                var made2 = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(made2);
+                var second = made2.Result!;
+                HairAsset.ForceSyncHairForTest = true;
+                var madeSync = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(madeSync);
+                HairAsset.ForceSyncHairForTest = false;
+                var sync = madeSync.Result!;
+                try
+                {
+                    Assert.AreEqual(jobsBefore, asset.HairJobsStarted, "second instance reused cached HairPrepared");
+                    SameLook(second, sync, "c102 from trimmed HairPrepared");
+                }
+                finally
+                {
+                    HairAsset.ForceSyncHairForTest = false;
+                    Release(second);
+                    Release(sync);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        private static List<string> FindForbiddenTypes(object root)
+        {
+            var hits = new List<string>();
+            var visited = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            var stack = new Stack<(object Obj, string Path)>();
+            stack.Push((root, root.GetType().Name));
+            while (stack.Count > 0)
+            {
+                var (obj, path) = stack.Pop();
+                if (obj == null) continue;
+                var t = obj.GetType();
+                if (t.IsPrimitive || t == typeof(string) || t.IsEnum || typeof(UnityEngine.Object).IsAssignableFrom(t))
+                    continue;
+                if (!t.IsValueType && !visited.Add(obj)) continue;
+
+                if (t == typeof(HairSource)
+                    || t == typeof(HairSource.PartPlan)
+                    || t == typeof(HairSource.Surface)
+                    || t == typeof(HairSource.Garment)
+                    || t == typeof(HairPartData)
+                    || t == typeof(PartyHairMeshPrep.HairWeights)
+                    || t == typeof(LoopSubdivider.SubdividedMeshData)
+                    || t == typeof(LoopSubdivider.BlendShapeData)
+                    || t == typeof(FFXU.Runtime.Effects.ClothView.Binding)
+                    || t == typeof(Vector4[])
+                    || t == typeof(Vector2[]))
+                {
+                    hits.Add($"{path} ({t.Name})");
+                    continue;
+                }
+
+                if (obj is Array arr)
+                {
+                    var elem = t.GetElementType();
+                    if (elem != null && !elem.IsPrimitive && elem != typeof(string) && !typeof(UnityEngine.Object).IsAssignableFrom(elem))
+                    {
+                        for (int i = 0; i < arr.Length; i++)
+                        {
+                            var v = arr.GetValue(i);
+                            if (v != null) stack.Push((v, $"{path}[{i}]"));
+                        }
+                    }
+                    continue;
+                }
+
+                const System.Reflection.BindingFlags Flags =
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                for (var cur = t; cur != null && cur != typeof(object); cur = cur.BaseType)
+                {
+                    foreach (var f in cur.GetFields(Flags))
+                    {
+                        var v = f.GetValue(obj);
+                        if (v != null) stack.Push((v, $"{path}.{f.Name}"));
+                    }
+                }
+            }
+            return hits;
+        }
+
+        private sealed class ReferenceEqualityComparer : IEqualityComparer<object>
+        {
+            internal static readonly ReferenceEqualityComparer Instance = new();
+            public new bool Equals(object? x, object? y) => ReferenceEquals(x, y);
+            public int GetHashCode(object obj) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj);
+        }
+
+        [UnityTest]
+        public IEnumerator ASettingsChangeThatKeepsTheVariantIsSyncedOnce()
+        {
+            // Review B258: an instance that already draws its variant must still take the new look and settings
+            // stamps, or StageDetailSync.NeedsSync stays true and every stage syncs it every frame from then on.
+            var root = new GameObject("HairColdPrep");
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                var made = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(made);
+                var instance = made.Result!;
+                try
+                {
+                    Assert.IsNotNull(instance.HairApplied, "the hair was applied");
+                    Assert.IsFalse(StageDetailSync.NeedsSync(instance), "current after the first apply");
+                    var draws = instance.HairDraws;
+                    ModelDetailSettings.NotifyChanged();
+                    Assert.IsTrue(StageDetailSync.NeedsSync(instance), "a settings revision asks for a sync");
+                    Assert.IsTrue(StageDetailSync.Sync(instance, out bool swapped), "the same variant is ready at once");
+                    Assert.IsFalse(swapped, "nothing swapped: the variant is the same");
+                    Assert.AreSame(draws, instance.HairDraws, "the sheets are kept");
+                    Assert.IsFalse(StageDetailSync.NeedsSync(instance), "one sync makes it current again");
+                }
+                finally { Release(instance); }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [UnityTest]
+        public IEnumerator ADrapedVariantHangsItsGarmentsAfterAnUndrapedOne()
+        {
+            // Review B258: the drape turns cloth strips before the garment hang reads them, so an undraped variant's
+            // "nothing to change" must not skip the hang of a draped one. Undraped first, then draped, on the worker
+            // path; the draped one must draw what the synchronous path draws.
+            var root = new GameObject("HairColdPrep");
+            int compared = 0;
+            try
+            {
+                foreach (string model in new[] { "c001", "c002", "c003", "c004", "c005", "c006", "c007" })
+                {
+                    var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), model + ".glb"), "chr", model, CancellationToken.None);
+                    yield return Until(load);
+                    using var asset = load.Result!;
+                    Instance? plain = null, draped = null, synchronous = null;
+                    try
+                    {
+                        var made = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: false);
+                        yield return Until(made);
+                        plain = made.Result!;
+                        made = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: true);
+                        yield return Until(made);
+                        draped = made.Result!;
+                        if (draped.HairApplied == null) continue;
+                        HairAsset.ForceSyncHairForTest = true;
+                        made = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: true);
+                        yield return Until(made);
+                        HairAsset.ForceSyncHairForTest = false;
+                        synchronous = made.Result!;
+                        SameLook(draped, synchronous, model + " draped after undraped");
+                        compared++;
+                    }
+                    finally
+                    {
+                        HairAsset.ForceSyncHairForTest = false;
+                        if (plain != null) Release(plain);
+                        if (draped != null) Release(draped);
+                        if (synchronous != null) Release(synchronous);
+                    }
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+            Assert.GreaterOrEqual(compared, 3, "most party models compared");
+        }
+
+        [UnityTest]
+        public IEnumerator StagesSwapInDetailMeshesWhenHairJobFinishesAfterOpen()
+        {
+            // Lane B258 (B246 follow-up c): PartyPickerStage, LoadingView, SpoilsModelStage and EnemyModelPreview
+            // must all swap in detail meshes via StageDetailSync when a hair job finishes after the stage opened
+            // (for example after a load wait timed out).
+            string c002 = Path.Combine(CensusDir(), "c002.glb");
+            var root = new GameObject("StageDetailSyncTest");
+            try
+            {
+                // 1. PartyPickerStage
+                {
+                    var load = ClassicLibrary.LoadForTestAsync(c002, "chr", "c002", CancellationToken.None);
+                    yield return Until(load);
+                    using var asset = load.Result!;
+                    var made = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: true, waitHair: false);
+                    yield return Until(made);
+                    var inst = made.Result!;
+                    var stage = new FFXU.Runtime.UI.PartyPicker.PartyPickerStage();
+                    try
+                    {
+                        stage.StageMemberForTest("c002", inst);
+                        Assert.IsNull(inst.HairApplied, "PartyPickerStage: starts plain when hair job not finished");
+                        yield return Poll(asset, () => asset.HairPreparedCount >= 1, "PartyPickerStage hair job finished");
+                        stage.Tick(null, null);
+                        Assert.IsNotNull(inst.HairApplied, "PartyPickerStage: Tick swapped in prepared hair");
+                        Assert.IsNotNull(inst.HairDraws, "PartyPickerStage: hair sheets attached");
+                    }
+                    finally { stage.Dispose(); if (inst.Root != null) Release(inst); }
+                }
+
+                // 2. LoadingView
+                {
+                    var load = ClassicLibrary.LoadForTestAsync(c002, "chr", "c002", CancellationToken.None);
+                    yield return Until(load);
+                    using var asset = load.Result!;
+                    var made = asset.Instantiate(root.transform, CancellationToken.None, waitHair: false);
+                    yield return Until(made);
+                    var inst = made.Result!;
+                    var view = new FFXU.Runtime.Setup.LoadingView(new UnityEngine.UIElements.VisualElement());
+                    var memory = new FFXU.Runtime.Setup.ShowcaseMemory();
+                    try
+                    {
+                        view.StageForTest(inst, 100.0);
+                        Assert.IsNull(inst.HairApplied, "LoadingView: starts plain when hair job not finished");
+                        yield return Poll(asset, () => asset.HairPreparedCount >= 1, "LoadingView hair job finished");
+                        view.Tick(waiting: true, now: 100.0, library: null, memory: memory, immediate: true);
+                        Assert.IsNotNull(inst.HairApplied, "LoadingView: Tick swapped in prepared hair");
+                        Assert.IsNotNull(inst.HairDraws, "LoadingView: hair sheets attached");
+                    }
+                    finally { view.Dispose(); if (inst.Root != null) Release(inst); }
+                }
+
+                // 3. SpoilsModelStage
+                {
+                    var load = ClassicLibrary.LoadForTestAsync(c002, "chr", "c002", CancellationToken.None);
+                    yield return Until(load);
+                    using var asset = load.Result!;
+                    var made = asset.Instantiate(root.transform, CancellationToken.None, waitHair: false);
+                    yield return Until(made);
+                    var inst = made.Result!;
+                    var spoils = new FFXU.Runtime.UI.Battle.SpoilsModelStage();
+                    try
+                    {
+                        spoils.StageSlotForTest(inst, "c002");
+                        Assert.IsNull(inst.HairApplied, "SpoilsModelStage: starts plain when hair job not finished");
+                        yield return Poll(asset, () => asset.HairPreparedCount >= 1, "SpoilsModelStage hair job finished");
+                        spoils.Tick(0.016f, null, open: true);
+                        Assert.IsNotNull(inst.HairApplied, "SpoilsModelStage: Tick swapped in prepared hair");
+                        Assert.IsNotNull(inst.HairDraws, "SpoilsModelStage: hair sheets attached");
+                    }
+                    finally { spoils.Dispose(); if (inst.Root != null) Release(inst); }
+                }
+
+                // 4. EnemyModelPreview
+                {
+                    var load = ClassicLibrary.LoadForTestAsync(c002, "chr", "c002", CancellationToken.None);
+                    yield return Until(load);
+                    using var asset = load.Result!;
+                    var made = asset.Instantiate(root.transform, CancellationToken.None, waitHair: false);
+                    yield return Until(made);
+                    var inst = made.Result!;
+                    var preview = new FFXU.Runtime.DebugTools.EnemyModelPreview();
+                    try
+                    {
+                        preview.StageModelForTest(inst, "c002");
+                        Assert.IsNull(inst.HairApplied, "EnemyModelPreview: starts plain when hair job not finished");
+                        yield return Poll(asset, () => asset.HairPreparedCount >= 1, "EnemyModelPreview hair job finished");
+                        preview.Tick(0.016f, null, open: true);
+                        Assert.IsNotNull(inst.HairApplied, "EnemyModelPreview: Tick swapped in prepared hair");
+                        Assert.IsNotNull(inst.HairDraws, "EnemyModelPreview: hair sheets attached");
+                    }
+                    finally { preview.Dispose(); if (inst.Root != null) Release(inst); }
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [UnityTest]
         public IEnumerator AFailedHairJobRetriesOnceAndRecovers()
         {
             // Lane B257: one worker exception logs once and retries on the next request instead of caching plain for the session.
