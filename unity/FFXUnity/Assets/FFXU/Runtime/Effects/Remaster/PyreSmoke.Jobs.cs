@@ -794,6 +794,9 @@ namespace FFXU.Runtime.Effects.Remaster
         /// </summary>
         internal const float LightQuadReach = 36f;
 
+        /// <summary>Screen glow size floor (px of 540) below which the B249 far-fly fade and B262 far warmth engage.</summary>
+        internal const float FarGlowFloorPx = 13f;
+
         /// <summary>
         /// Lane B249: a placed field fly's light quad and glow scale, in px of 540. Near, as ever (the quad 4.4 times
         /// the card, 13..34 px; the scale 20..32). Farther the quad was held at 13 px with all its light, so a far fly
@@ -804,22 +807,23 @@ namespace FFXU.Runtime.Effects.Remaster
         {
             if (!farFlyFade)
             {
-                halfPx = Mathf.Clamp(quadPx, 13f, 34f);
+                halfPx = Mathf.Clamp(quadPx, FarGlowFloorPx, 34f);
                 extent = Mathf.Clamp(halfPx / Mathf.Max(0.6f, size), 20f, 32f);
                 return;
             }
             halfPx = Mathf.Clamp(quadPx, 1.5f, 34f);
-            extent = Mathf.Clamp(Mathf.Clamp(quadPx, 13f, 34f) / Mathf.Max(0.6f, size), 20f, 32f);
+            extent = Mathf.Clamp(Mathf.Clamp(quadPx, FarGlowFloorPx, 34f) / Mathf.Max(0.6f, size), 20f, 32f);
         }
 
         /// <summary>
-        /// Lane B262: how strongly a distant placed field pyrefly warms toward the game's golden-green hue (0 for near
-        /// flies where <paramref name="sizeShare"/> &gt;= 1, death bursts, and when <paramref name="farFlyFade"/> is
-        /// off). <paramref name="sizeShare"/> is the fly's un-floored screen glow size over
-        /// <see cref="FarWarmthFloorPx"/>, computed once per placed fly and shared by its light quad and trail ribbon
-        /// so near flies (even on tight turns) keep the exact palette.
+        /// Lane B262 / B269: how strongly a distant placed field pyrefly warms toward the game's golden-green hue
+        /// (0 for near and mid flies where <paramref name="sizeShare"/> &gt;= 1, death bursts, and when
+        /// <paramref name="farFlyFade"/> is off). <paramref name="sizeShare"/> is the fly's un-floored screen glow size
+        /// over <see cref="FarWarmthFloorPx"/> (aligned to <see cref="FarGlowFloorPx"/> so warmth engages only where
+        /// the far-fly fade does), computed once per placed fly and shared by its light quad and trail ribbon so
+        /// unfaded flies keep the exact palette.
         /// </summary>
-        internal const float FarWarmthFloorPx = 20f;
+        internal const float FarWarmthFloorPx = FarGlowFloorPx;
         internal const float MaxFarWarmth = 0.85f;
 
         internal static float FarWarmth(float sizeShare, bool farFlyFade)
