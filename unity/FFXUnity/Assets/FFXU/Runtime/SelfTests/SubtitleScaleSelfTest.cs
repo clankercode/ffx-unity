@@ -33,11 +33,14 @@ namespace FFXU.Runtime.SelfTests
         private readonly List<float> _uiScales = new();
         private readonly List<bool> _looks = new();
         private bool _skipMovieFirst;
+        private bool _wantSpeaker;
         private bool _withBand;
         private bool _revealSkipFmv;
+        private double _nextTap;
         private string? _testLine;
         private int _costSeconds = 8;
         private bool _done;
+        private readonly List<string> _layoutFailures = new();
         private readonly SelfTestProgress _stall = new("SubtitleScale");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -55,6 +58,7 @@ namespace FFXU.Runtime.SelfTests
             Directory.CreateDirectory(_shotsDir);
             _tag = GameSettings.Arg("subtitle-tag") ?? _mode;
             _skipMovieFirst = GameSettings.Flag("subtitle-skip-movie");
+            _wantSpeaker = GameSettings.Flag("subtitle-want-speaker");
             _withBand = GameSettings.Flag("subtitle-with-band");
             _revealSkipFmv = GameSettings.Flag("subtitle-reveal-skip");
             _testLine = GameSettings.Arg("subtitle-test-line");
@@ -166,9 +170,20 @@ namespace FFXU.Runtime.SelfTests
                     "movie" => MovieView.Instance is { PictureVisible: true } && ui.Messages.BareShownForTest(),
                     "battle" => s.World.Battle && ui.BattleHudShown && ui.Messages.BareShownForTest(),
                     "cost" => ui.Messages.BareShownForTest(),
-                    _ => (MovieView.Instance == null || !MovieView.Instance.IsActive) && ui.Messages.BareShownForTest(),
+                    _ => (MovieView.Instance == null || !MovieView.Instance.IsActive)
+                        && ui.Messages.BareShownForTest()
+                        && (!_wantSpeaker || HasVisibleSpeaker(ui)),
                 };
-                if (!ready) continue;
+                if (!ready)
+                {
+                    if (_wantSpeaker && _mode == "field" && ui.Messages.BareShownForTest()
+                        && Time.realtimeSinceStartupAsDouble >= _nextTap)
+                    {
+                        _nextTap = Time.realtimeSinceStartupAsDouble + 1.0;
+                        host.TapUpdates(0x1c, 2); // advance past non-speaker line
+                    }
+                    continue;
+                }
 
                 // Reveal Skip FMV if requested during a movie so we verify clearance visually and numerically
                 if (_mode == "movie" && _revealSkipFmv && SkipFmvButton.Instance != null)
@@ -203,7 +218,11 @@ namespace FFXU.Runtime.SelfTests
                 {
                     if (held) host.HoldPause(this, false);
                 }
-                Finish(shotsTaken > 0, $"captured {shotsTaken} picture(s) in {_mode} ({Screen.width}x{Screen.height})");
+                bool ok = shotsTaken > 0 && _layoutFailures.Count == 0;
+                string summary = _layoutFailures.Count > 0
+                    ? $"layout failures ({_layoutFailures.Count}): {string.Join("; ", _layoutFailures)}"
+                    : $"captured {shotsTaken} picture(s) in {_mode} ({Screen.width}x{Screen.height}), all layout checks ok";
+                Finish(ok, summary);
                 yield break;
             }
             Finish(false, $"timed out waiting for {_mode} subtitle");
@@ -260,7 +279,9 @@ namespace FFXU.Runtime.SelfTests
                                 int subPct = Mathf.RoundToInt(subScale * 100);
                                 string boxes = ui.Messages.BareBoxesForTest();
                                 string style = ui.Messages.BareStyleForTest();
-                                Log($"shot {_tag} {Screen.width}x{Screen.height} {lookName} ui={uiPct}% sub={subPct}%{bandTag} boxes=[{boxes}] {style}");
+                                string check = CheckLayout(ui, out bool layoutOk);
+                                if (!layoutOk) _layoutFailures.Add($"{_tag} {Screen.width}x{Screen.height} {lookName} ui={uiPct}% sub={subPct}%: {check}");
+                                Log($"shot {_tag} {Screen.width}x{Screen.height} {lookName} ui={uiPct}% sub={subPct}%{bandTag} boxes=[{boxes}] {check} {style}");
                                 yield return new WaitForEndOfFrame();
                                 string file = $"{_tag}-{Screen.width}x{Screen.height}-{lookName}-ui{uiPct}-sub{subPct}{bandTag}.png";
                                 if (Shoot(Path.Combine(_shotsDir, file))) count++;
@@ -351,6 +372,46 @@ namespace FFXU.Runtime.SelfTests
             double At(double r) => v[Math.Max(0, (int)Math.Ceiling(r * v.Count) - 1)];
             return string.Format(CultureInfo.InvariantCulture, "mean {0:F4} p95 {1:F4} p99 {2:F4} ms (n={3})",
                 sum / v.Count, At(0.95), At(0.99), v.Count);
+        }
+
+        private static bool HasVisibleSpeaker(Ui ui)
+        {
+            if (ui.SafeArea == null) return false;
+            var spk = ui.SafeArea.Q<Label>(className: "subtitle-speaker");
+            return spk != null && spk.style.display.value != DisplayStyle.None && !string.IsNullOrEmpty(spk.text);
+        }
+
+        private string CheckLayout(Ui ui, out bool ok)
+        {
+            ok = true;
+            int id = ui.Messages.BoundsForTest(0, out Rect panel, out Vector2 view) ? 0
+                : ui.Messages.BoundsForTest(15, out panel, out view) ? 15 : -1;
+            if (id < 0 || !(view.x > 0 && view.y > 0)) return "layout=none";
+            bool inSafe = panel.xMin >= -1f && panel.yMin >= -1f
+                && panel.xMax <= view.x + 1f && panel.yMax <= view.y + 1f;
+            if (!inSafe) ok = false;
+            string info = $"win={id} safe={(inSafe ? "ok" : "OUT")} panel=({panel.x:F0},{panel.y:F0},{panel.width:F0}x{panel.height:F0})/{view.x:F0}x{view.y:F0}";
+            if (_mode == "battle" && ui.SafeArea?.Q("battle-party") is { } partyEl
+                && partyEl.style.display.value != DisplayStyle.None)
+            {
+                var pr = partyEl.layout;
+                if (partyEl.parent != null && partyEl.parent != ui.SafeArea)
+                {
+                    var pp = partyEl.parent.layout;
+                    if (float.IsFinite(pp.x + pp.y)) { pr.x += pp.x; pr.y += pp.y; }
+                }
+                bool hit = pr.width > 0 && pr.height > 0 && panel.Overlaps(pr);
+                if (hit) ok = false;
+                info += $" party=({pr.x:F0},{pr.y:F0},{pr.width:F0}x{pr.height:F0}) {(hit ? "OVERLAP" : "clear")}";
+            }
+            if (_mode == "movie" && SkipFmvButton.Instance is { IsVisible: true, ButtonElement: { } skipBtn })
+            {
+                var sr = skipBtn.layout;
+                bool hit = sr.width > 0 && sr.height > 0 && panel.Overlaps(sr);
+                if (hit) ok = false;
+                info += $" skip=({sr.x:F0},{sr.y:F0},{sr.width:F0}x{sr.height:F0}) {(hit ? "OVERLAP" : "clear")}";
+            }
+            return info;
         }
 
         private static bool Shoot(string path)
