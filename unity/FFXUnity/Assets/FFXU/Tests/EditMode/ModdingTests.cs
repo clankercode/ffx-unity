@@ -1042,10 +1042,10 @@ end)", Toml("lt", 9));
             _state.Battle = true;
             _state.KimahriJoined = true;
             _state.KimahriInBattle = false;
-            _state.KimahriRages.Add(0x3068); // Jump
-            _state.Battlers.Add(new ModBattler { Index = 0, Name = "Tidus", Enemy = false, Revealed = true, RonsoRage = 0x3069 });
-            _state.Battlers.Add(new ModBattler { Index = 20, Name = "Dual Horn", Enemy = true, RonsoRage = 0x3069 });
-            _state.Battlers.Add(new ModBattler { Index = 21, Name = "Dingo", Enemy = true, RonsoRage = 0 });
+            _state.KimahriRages.Add(0x3068); // the Rage he starts with
+            _state.Battlers.Add(new ModBattler { Index = 0, Name = "P0", Enemy = false, Revealed = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "E21", Enemy = true, RonsoRage = 0 });
             Write("r10", @"
                 ffxu.on('update', function()
                   local k = ffxu.state.kimahri
@@ -1106,6 +1106,28 @@ end)", Toml("lt", 9));
         }
 
         [Test]
+        public void Api10BareWindowTakesNoClicksOrKeys()
+        {
+            // review B270: a bare window draws no box, so a button, list or on_key in it would catch the pointer or keys
+            // over the game with nothing on screen to say so
+            Write("bb", @"
+                ffxu.log('button ' .. tostring(pcall(ffxu.ui.window, 'a', { bare = true, items = { {'button', 'x', on_click = function() end} } })))
+                ffxu.log('list ' .. tostring(pcall(ffxu.ui.window, 'b', { bare = true, items = { {'list', {'x'}, on_select = function() end} } })))
+                ffxu.log('key ' .. tostring(pcall(ffxu.ui.window, 'c', { bare = true, on_key = function() end, items = { {'text', 'x'} } })))
+                ffxu.log('image ' .. tostring(pcall(ffxu.ui.window, 'd', { bare = true, items = { {'text', 'x'} } })))", Toml("bb", 10));
+            var host = Load();
+            Assert.That(host.Find("bb").Running, Is.True, host.Find("bb").Error);
+            var logs = _services.Logs("bb");
+            Assert.That(logs, Does.Contain("button false"));
+            Assert.That(logs, Does.Contain("list false"));
+            Assert.That(logs, Does.Contain("key false"));
+            Assert.That(logs, Does.Contain("image true"));
+            Assert.That(Window(host, "bb", "d").Interactive, Is.False);
+            foreach (var id in new[] { "a", "b", "c" })
+                if (Window(host, "bb", id) is { } w) Assert.That(w.Interactive || w.WantsKeys, Is.False, id + " must take nothing");
+        }
+
+        [Test]
         public void BundledRonsoHintMarksOnlyLivingUnlearntTeachingEnemiesWhenKimahriJoined()
         {
             string bundledRoot = Path.Combine(UnityEngine.Application.streamingAssetsPath, "mods");
@@ -1121,12 +1143,12 @@ end)", Toml("lt", 9));
             // First update syncs and drops its update handler (event-driven: no per-update work).
             _state.Battle = true;
             _state.KimahriJoined = false;
-            _state.KimahriRages.Add(0x3068); // Jump
-            _state.Battlers.Add(new ModBattler { Index = 20, Name = "Dual Horn A", Enemy = true, RonsoRage = 0x3069 });
-            _state.Battlers.Add(new ModBattler { Index = 21, Name = "Dual Horn B", Enemy = true, RonsoRage = 0x3069 });
-            _state.Battlers.Add(new ModBattler { Index = 22, Name = "Ragora", Enemy = true, RonsoRage = 0x306a });
-            _state.Battlers.Add(new ModBattler { Index = 23, Name = "Dingo", Enemy = true, RonsoRage = 0 });
-            _state.Battlers.Add(new ModBattler { Index = 24, Name = "Known", Enemy = true, RonsoRage = 0x3068 });
+            _state.KimahriRages.Add(0x3068); // the Rage he starts with
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 21, Name = "E21", Enemy = true, RonsoRage = 0x3069 });
+            _state.Battlers.Add(new ModBattler { Index = 22, Name = "E22", Enemy = true, RonsoRage = 0x306a });
+            _state.Battlers.Add(new ModBattler { Index = 23, Name = "E21", Enemy = true, RonsoRage = 0 });
+            _state.Battlers.Add(new ModBattler { Index = 24, Name = "E24", Enemy = true, RonsoRage = 0x3068 });
             _state.Update = 2;
             host.Fire(ModEvent.Update);
 
@@ -1135,8 +1157,8 @@ end)", Toml("lt", 9));
             Assert.That(host.Handles(ModEvent.Update), Is.False, "update handler removed after first draw");
             Assert.That(host.Handles(ModEvent.Frame), Is.False, "no frame handler");
 
-            // Kimahri joins: only Dual Horn A (20), Dual Horn B (21), and Ragora (22) get icons;
-            // Dingo (0) and Known (already learnt 0x3068) get none.
+            // Kimahri joins: only enemies 20, 21 (both 0x3069) and 22 (0x306a) get icons;
+            // 23 (teaches none) and 24 (0x3068, already learnt) get none.
             _state.KimahriJoined = true;
             host.Fire(ModEvent.BattleStart);
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(3));
@@ -1161,7 +1183,7 @@ end)", Toml("lt", 9));
             host.Fire(ModEvent.RoomEnter, 30, 0, "Arena");
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(3), "mid-battle room_enter preserves active icons");
 
-            // Kimahri learns Fire Breath (0x3069) via Lancet: BOTH Dual Horns lose their icons; Ragora keeps hers.
+            // Kimahri learns 0x3069 by Lancet: both enemies that teach it lose their icons; 22 keeps its own.
             _state.KimahriRages.Add(0x3069);
             host.Fire(ModEvent.RageLearnt, 0x3069);
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
@@ -1169,15 +1191,15 @@ end)", Toml("lt", 9));
             Assert.That(Window(host, "ronso-hint", "ronso21"), Is.Null);
             Assert.That(Window(host, "ronso-hint", "ronso22"), Is.Not.Null);
 
-            // Ragora dies -> enemies_changed removes her icon.
-            var deadRagora = _state.Battlers[2];
-            deadRagora.Dead = true;
-            _state.Battlers[2] = deadRagora;
+            // Enemy 22 dies -> enemies_changed removes her icon.
+            var dead22 = _state.Battlers[2];
+            dead22.Dead = true;
+            _state.Battlers[2] = dead22;
             host.Fire(ModEvent.EnemiesChanged);
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "dead enemy loses its icon");
 
-            // A reinforcement spawns teaching Thrust Kick (0x306d) -> icon appears.
-            _state.Battlers.Add(new ModBattler { Index = 25, Name = "YKT-63", Enemy = true, RonsoRage = 0x306d });
+            // A reinforcement spawns teaching 0x306d -> icon appears.
+            _state.Battlers.Add(new ModBattler { Index = 25, Name = "E25", Enemy = true, RonsoRage = 0x306d });
             host.Fire(ModEvent.EnemiesChanged);
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
             Assert.That(Window(host, "ronso-hint", "ronso25"), Is.Not.Null);
@@ -1188,7 +1210,7 @@ end)", Toml("lt", 9));
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "departed enemy loses its icon");
 
             // Battle ends with an icon still up -> battle_end clears all icons.
-            _state.Battlers.Add(new ModBattler { Index = 26, Name = "Bomb", Enemy = true, RonsoRage = 0x306b });
+            _state.Battlers.Add(new ModBattler { Index = 26, Name = "E26", Enemy = true, RonsoRage = 0x306b });
             host.Fire(ModEvent.EnemiesChanged);
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
             _state.Battle = false;
@@ -1215,9 +1237,9 @@ end)", Toml("lt", 9));
             tracker.Update(_state, false, host);
             Assert.That(_services.Logs("tr").Count, Is.EqualTo(0), "loading rages outside battle never fires rage_learnt");
 
-            // Battle starts with Dual Horn (20): enemies_changed fires once, not rage_learnt.
+            // Battle starts with enemy 20: enemies_changed fires once, not rage_learnt.
             _state.Battle = true;
-            _state.Battlers.Add(new ModBattler { Index = 20, Name = "Dual Horn", Enemy = true, RonsoRage = 0x306a });
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, RonsoRage = 0x306a });
             tracker.Update(_state, true, host);
             Assert.That(_services.Logs("tr").Count, Is.EqualTo(1));
             Assert.That(_services.Logs("tr")[0], Is.EqualTo("ec 1"));
@@ -1226,7 +1248,7 @@ end)", Toml("lt", 9));
             tracker.Update(_state, false, host);
             Assert.That(_services.Logs("tr").Count, Is.EqualTo(1));
 
-            // Lancet learns Seed Cannon (0x306a) mid-battle: rage_learnt fires once.
+            // Lancet teaches 0x306a mid-battle: rage_learnt fires once.
             _state.KimahriRages.Add(0x306a);
             tracker.Update(_state, false, host);
             Assert.That(_services.Logs("tr").Count, Is.EqualTo(2));
