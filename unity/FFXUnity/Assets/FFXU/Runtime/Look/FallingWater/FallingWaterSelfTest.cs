@@ -2,11 +2,9 @@
 #nullable enable
 using System;
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
-using System.Threading;
 using FFXU.Runtime.Effects;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -365,89 +363,13 @@ namespace FFXU.Runtime.Looks.FallingWater
             Log($"picture {name}.png");
         }
 
-        private readonly ConcurrentQueue<(string Path, byte[] Data, int W, int H)> _pictures = new();
-        private int _pending;
-        private volatile bool _stopWriter;
+        private readonly FallingWaterClip _clip = new FallingWaterClip();
 
-        /// <summary>Every frame of <paramref name="seconds"/> at a 60 fps cap, half size, written off the main thread.</summary>
+        /// <summary>Every frame of <paramref name="seconds"/> at a 60 fps cap, half size (<see cref="FallingWaterClip"/>).</summary>
         private IEnumerator Record(string name, int seconds)
         {
-            string dir = Path.Combine(_dir!, name);
-            Directory.CreateDirectory(dir);
-            _stopWriter = false;
-            int was = Application.targetFrameRate, vsync = QualitySettings.vSyncCount;
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = 60;
-            var writer = new Thread(() =>
-            {
-                while (true)
-                {
-                    while (_pictures.TryDequeue(out var p))
-                    {
-                        var bytes = ImageConversion.EncodeArrayToJPG(p.Data, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm,
-                            (uint)p.W, (uint)p.H, 0, 90);
-                        File.WriteAllBytes(p.Path, bytes);
-                        Interlocked.Decrement(ref _pending);
-                    }
-                    if (_stopWriter) break;
-                    Thread.Sleep(5);
-                }
-            }) { IsBackground = true };
-            writer.Start();
-            RenderTexture? rt = null, small = null;
-            int kept = 0;
-            var gaps = new List<double>();
-            double start = Time.realtimeSinceStartupAsDouble;
-            while (Time.realtimeSinceStartupAsDouble - start < seconds)
-            {
-                yield return new WaitForEndOfFrame();
-                gaps.Add(Time.unscaledDeltaTime * 1000);
-                int w = Screen.width, h = Screen.height;
-                if (rt == null || rt.width != w || rt.height != h)
-                {
-                    if (rt != null) { rt.Release(); Destroy(rt); }
-                    if (small != null) { small.Release(); Destroy(small); }
-                    rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
-                    small = new RenderTexture(Mathf.Max(w / 2, 1), Mathf.Max(h / 2, 1), 0, RenderTextureFormat.ARGB32);
-                }
-                ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
-                Graphics.Blit(rt, small);
-                string path = Path.Combine(dir, $"{kept:0000}.jpg");
-                int sw = small!.width, sh = small.height;
-                Interlocked.Increment(ref _pending);
-                AsyncGPUReadback.Request(small, 0, TextureFormat.RGBA32, r =>
-                {
-                    if (r.hasError) { Interlocked.Decrement(ref _pending); return; }
-                    // the screen grab comes back upside down where UVs start at the top (Vulkan on the test boxes)
-                    var data = r.GetData<byte>().ToArray();
-                    if (SystemInfo.graphicsUVStartsAtTop) FlipRows(data, sw * 4, sh);
-                    _pictures.Enqueue((path, data, sw, sh));
-                });
-                kept++;
-                Progress("clip-" + name);
-            }
-            double waitUntil = Time.realtimeSinceStartupAsDouble + 20;
-            while (Volatile.Read(ref _pending) > 0 && Time.realtimeSinceStartupAsDouble < waitUntil) { Progress("clip-write"); yield return null; }
-            _stopWriter = true;
-            writer.Join(5000);
-            if (rt != null) { rt.Release(); Destroy(rt); }
-            if (small != null) { small.Release(); Destroy(small); }
-            Application.targetFrameRate = was;
-            QualitySettings.vSyncCount = vsync;
-            gaps.Sort();
-            double median = gaps.Count > 0 ? gaps[gaps.Count / 2] : 0, p95 = gaps.Count > 0 ? gaps[(int)(gaps.Count * .95)] : 0;
-            Log(FormattableString.Invariant($"clip {name}: {kept} frames in {seconds} s, frame gap median {median:F1} ms, p95 {p95:F1} ms"));
-        }
-
-        private static void FlipRows(byte[] data, int stride, int rows)
-        {
-            var row = new byte[stride];
-            for (int top = 0, bottom = rows - 1; top < bottom; top++, bottom--)
-            {
-                Buffer.BlockCopy(data, top * stride, row, 0, stride);
-                Buffer.BlockCopy(data, bottom * stride, data, top * stride, stride);
-                Buffer.BlockCopy(row, 0, data, bottom * stride, stride);
-            }
+            yield return _clip.Record(Path.Combine(_dir!, name), seconds, s => Progress(s + "-" + name));
+            Log(FormattableString.Invariant($"clip {name}: {_clip.Kept} frames in {seconds} s, frame gap median {_clip.Median:F1} ms, p95 {_clip.P95:F1} ms"));
         }
 
         /// <summary>The pictures show the falls, not the windows over them: FFXU's own UI is off for the rest of the run.</summary>
