@@ -58,6 +58,7 @@ namespace FFXU.Runtime.UI.Arena
 
         private byte[] _buffer = Array.Empty<byte>();
         private bool _open;
+        private bool _classic;
         private bool _hasKey;
         private ulong _lastWireHash;
         private int _lastLang = -1;
@@ -297,14 +298,19 @@ namespace FFXU.Runtime.UI.Arena
 
         public void SyncLook()
         {
-            _layer.EnableInClassList("arena-classic", Looks.LiveLook.Classic);
+            bool classic = Looks.LiveLook.Classic;
+            if (classic == _classic && _layer.ClassListContains("arena-classic") == classic) return;
+            _classic = classic;
+            _layer.EnableInClassList("arena-classic", classic);
         }
 
         public void Render(Snapshot s, UiText text) => Render(s, null, text);
 
         public void Render(Snapshot s, FfxGame? game, UiText text)
         {
-            if (!_open || game == null || s == null) return;
+            if (!_open) return;
+            SyncLook();
+            if (game == null || s == null) return;
             int n = game.ArenaState(ref _buffer);
             if (n <= 0)
             {

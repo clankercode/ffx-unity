@@ -45,10 +45,10 @@ namespace FFXU.Runtime.SelfTests
         private string _mode = "unlocked";
         private string? _shotsDir;
         private bool _probeUnlocked;
-        private int _fightChoice = 0;
+        private int _fightChoice = 1;
         private int _captureChoice = 2;
-        private int _weaponShopChoice = 1;
-        private int _itemShopChoice = 2;
+        private int _weaponShopChoice = 2;
+        private int _itemShopChoice = 3;
 
         private bool _done;
         private double _started;
@@ -68,10 +68,10 @@ namespace FFXU.Runtime.SelfTests
             _mode = string.IsNullOrEmpty(m) ? "unlocked" : m!.Trim().ToLowerInvariant();
             _shotsDir = ResolvePath(GameSettings.Arg("arena-shots"));
             _probeUnlocked = GameSettings.Int("arena-unlocked", 1) != 0;
-            _fightChoice = GameSettings.Int("arena-fight-choice", 0);
+            _fightChoice = GameSettings.Int("arena-fight-choice", 1);
             _captureChoice = GameSettings.Int("arena-capture-choice", 2);
-            _weaponShopChoice = GameSettings.Int("arena-weapon-choice", 1);
-            _itemShopChoice = GameSettings.Int("arena-item-choice", 2);
+            _weaponShopChoice = GameSettings.Int("arena-weapon-choice", 2);
+            _itemShopChoice = GameSettings.Int("arena-item-choice", 3);
             _started = Time.realtimeSinceStartupAsDouble;
         }
 
@@ -214,7 +214,8 @@ namespace FFXU.Runtime.SelfTests
             if (!ui.MenuUpForTest)
             { Finish(false, "MenuUpForTest was false on pre-unlock capture list"); yield break; }
 
-            Debug.Log($"ffx selftest arena: pre-unlock page={arena.State.Page} title='{arena.Model.Title}' sub='{arena.Model.Subtitle}' rows={arena.Model.Fiends.Count}");
+            int p1Rows = arena.Model.Fiends.Count;
+            Debug.Log($"ffx selftest arena: pre-unlock page={arena.State.Page} title='{arena.Model.Title}' sub='{arena.Model.Subtitle}' rows={p1Rows}");
             foreach (var f in arena.Model.Fiends)
                 Debug.Log($"ffx selftest arena:   row '{f.Name}' count='{f.CountText}' capIdx={f.CaptureIndex} cap={f.Captured}");
 
@@ -243,7 +244,7 @@ namespace FFXU.Runtime.SelfTests
             yield return CloseArenaCleanly(host, ui);
             if (_done) yield break;
 
-            Finish(true, $"pre-unlock capture list verified (rows={arena.Model.Fiends.Count})");
+            Finish(true, $"pre-unlock capture list verified (rows={p1Rows})");
         }
 
         private IEnumerator RunUnlocked(GameHost host, Ui ui)
@@ -355,11 +356,11 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             yield return WaitSeconds(0.2);
 
-            // Find Area Conquest (right column, row 5 in the 2x8 Area Select grid)
+            // Find Area Conquest (right column, row 6 in the 2x8 Area Select grid; rows 6..7 hold Conquest/Original)
             int creationAreaIdx = -1;
             for (int i = 0; i < arena.Model.Areas.Count; i++)
             {
-                if (arena.Model.Areas[i].Column == 1 && arena.Model.Areas[i].Row == 5)
+                if (!arena.Model.Areas[i].Dimmed && arena.Model.Areas[i].Column == 1 && arena.Model.Areas[i].Row == 6)
                 { creationAreaIdx = i; break; }
             }
             if (creationAreaIdx < 0 && arena.Model.Areas.Count >= 3)

@@ -509,8 +509,12 @@ namespace FFXU.Tests
                 Assert.That(page.Open, Is.True);
 
                 LiveLook.Set(true, "arena test");
-                page.SyncLook();
+                page.Render(null!, null, null!);
                 Assert.That(page.ClassicClassActive, Is.True);
+
+                LiveLook.Set(false, "arena test");
+                page.SyncLook();
+                Assert.That(page.ClassicClassActive, Is.False);
 
                 // FieldMenuView.Section picks ArenaPage when MainMask has bit 11 (0x800)
                 var pages = new IFieldMenuPage[] { page };
