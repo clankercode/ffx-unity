@@ -698,6 +698,13 @@ fn on_is_message_status3_pressed(e: &mut Exec, args: &Args, next: Next) -> Ret {
         // `TOIsMessageStatus3Pressed` (`0x008b8530`, ffx-system/src/window.rs:267) calls
         // `message_status` directly in Rust, bypassing `TOGetMessageStatus` (`0x008b7ca0`).
         // Keep its answer consistent with the held status `2` (lane B255).
+        if trace_enabled() {
+            eprintln!(
+                "ffxu msg-trace: STATUS3_HELD w={win} game={} ms={}",
+                ret.eax,
+                wall_ms()
+            );
+        }
         ret.eax = 0;
     }
     ret
