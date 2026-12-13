@@ -1853,6 +1853,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      language (German or Spanish): open Items and Abilities for the first time; no pause, text drawn at once.
      Esc › Rename characters at 16:9 and 4:3: each subtitle sits on its name's line.
      Result:
+244. **Farplane ghosts and far pyreflies** (B262 farplane-polish, c98c9eabb). Reach the Farplane (ikai06), Remastered:
+     look at a faded ghost close up and far away; its edges have no dark specks. Far pyreflies look as warm as in
+     Classic.
+     Result:
 
 ## Done
 

@@ -911,6 +911,13 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (d) the ffx-rust scene-maps doc says blended layers write no depth: fix it upstream.
   (a)-(c) → **lane B262 `farplane-polish`** (agy Neon, 2026-12-13 16:0x; brief
   `docs/lanes/briefs/B262-farplane-polish.md`).
+  B262 **landed c98c9eabb** (head 7677cd1af; Opus-medium review: land with follow-ups, 1 fix: the census calls
+  the tracker's own quad reader). Full-res fade depth for every faded actor (+0.01 ms GPU); far-fly warmth in
+  `C.y` (Remastered 40° vs the game's 38°). Follow-ups:
+  - (a) test `ActorFadeDepth.Prepare`'s real sizing, not only the helpers;
+  - (b) warmth starts at 20 px, the fade at 13 px: align them or say why;
+  - (c) the hue match rests on 4 flies at one place: measure a second room or camera;
+  - (d) dev-tools.md: `--farplane-cam` takes a from-point and a look-at point, not euler angles.
 - **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
   table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
