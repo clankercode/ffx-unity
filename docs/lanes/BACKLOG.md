@@ -2388,6 +2388,10 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
 - Queued (briefs to write when a slot frees, in this order):
   - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
     Two Fates view (bvyt10 2017/2018); Remastered only. Fix the class (natural-room/sand/stone rules, census).
+    Landed 4a9323e6d (Opus lane; Opus-high review: land with follow-ups, README fix 275050a00; 22 census rooms
+    change, all right; 228/228, sweep 3/3, bika00 GPU −0.22/−0.49 ms). Follow-ups: (a) census sea column uses
+    offline indoor factors; (b) R12 indoor factor wobbles on mcyt02; (c) sand test also passes pale planks/paving;
+    (d) no shader-math test for the near-camera fade's .40/.70. Owner check 272.
   - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
     waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's

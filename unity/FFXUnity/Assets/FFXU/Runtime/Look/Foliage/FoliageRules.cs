@@ -47,6 +47,15 @@ namespace FFXU.Runtime.Looks.Foliage
         /// <see cref="FineGrain"/> is RMS(lum - blur3x3) over kept texels.
         /// </summary>
         public float DarkCreviceShare, DeepDarkShare, DarkTailRatio, FineGrain;
+        /// <summary>
+        /// Lane B295: the share of kept texels with a sand/desert colour (hue 25-56°, saturation 0.12-0.75, value
+        /// &gt; 0.30): dune sand, beach sand, sun-baked sandstone. Read from the texture, so lighting and shade can't move it.
+        /// </summary>
+        public float SandShare;
+        /// <summary>Lane B295: the kept texels' mean luminance (0..1) as stored in the texture.</summary>
+        public float MeanLum;
+        /// <summary>Lane B295: the area of the material's level, floor-like faces (|normal.y| &gt; 0.7), in mesh units.</summary>
+        public float LevelArea;
         /// <summary>True once <see cref="FoliageRules.MeasureTexture"/> populated texture statistics.</summary>
         public bool TextureMeasured;
         /// <summary>The kept texels' mean colour's saturation (0..1) and mean sRGB channels (0..1).</summary>
@@ -91,6 +100,18 @@ namespace FFXU.Runtime.Looks.Foliage
             GroundVegGreen = .45f, GroundMaxCyan = .25f, GroundMaxDarkCrevice = .082f,
             GroundMinDarkTailRatio = .60f, GroundMaxDeepDark = .045f, GroundMinFineGrain = .018f;
 
+        /// <summary>Lane B295: the sand/desert colour window (hue in degrees) counted into <see cref="FoliageMeasures.SandShare"/>.</summary>
+        public const float SandHueMin = 25f, SandHueMax = 56f;
+
+        /// <summary>
+        /// Lane B295: a sand surface is almost all sand-coloured (<see cref="SandMinShare"/>), bright enough to be sun-lit
+        /// sand rather than dark earth or wet mud (<see cref="SandMinLum"/>), warm (<see cref="SandMinSaturation"/>), and
+        /// smooth: no sunk crevices between plates (<see cref="SandMaxCrevice"/>) and no deep dark tail
+        /// (<see cref="SandMinDarkTail"/>), which keeps cracked rock, flagstones and packed dirt roads out.
+        /// </summary>
+        public const float SandMinShare = .85f, SandMinLum = .44f, SandMinSaturation = .22f, SandMaxCrevice = .03f,
+            SandMinDarkTail = .75f;
+
         /// <summary>
         /// Lane B100: a made floor (rug, mat, awning, carpet, marble trim) rather than grass: straight sharp bands along
         /// one axis (<see cref="FoliageMeasures.AxisStructure"/> and <see cref="FoliageMeasures.BandShare"/>), or a drawn
@@ -110,6 +131,16 @@ namespace FFXU.Runtime.Looks.Foliage
             m.DarkCreviceShare >= GroundMaxDarkCrevice
             || (m.TextureMeasured && m.DarkTailRatio < GroundMinDarkTailRatio && m.DeepDarkShare >= GroundMaxDeepDark)
             || (m.TextureMeasured && m.FineGrain < GroundMinFineGrain);
+
+        /// <summary>
+        /// Lane B295: dune sand, beach sand and sand paths (the Oasis dunes, Besaid's beach, the Moonflow's banks), read
+        /// from the texture alone, so a shaded dune slope is still sand. Moss and lichen never grow on it, and a room whose
+        /// level ground is mostly sand is a desert (<see cref="Flora.FloraBiomeRules.IsDesertRoom"/>).
+        /// </summary>
+        public static bool IsSandSurface(in FoliageMeasures m) =>
+            m.TextureMeasured && !m.Cut && !m.Water
+            && m.SandShare >= SandMinShare && m.MeanLum >= SandMinLum && m.Saturation >= SandMinSaturation
+            && m.DarkCreviceShare < SandMaxCrevice && m.DarkTailRatio >= SandMinDarkTail;
 
         public static FoliageKind Classify(in FoliageMeasures m)
         {
@@ -142,7 +173,7 @@ namespace FFXU.Runtime.Looks.Foliage
             int n = size * size;
             if (texels.Length < n || n == 0) return;
             byte cut = (byte)Mathf.Clamp(Mathf.RoundToInt(cutoff * 255), 1, 255);
-            int kept = 0, edge = 0, green = 0, yellow = 0, vegGreen = 0, cyan = 0;
+            int kept = 0, edge = 0, green = 0, yellow = 0, vegGreen = 0, cyan = 0, sand = 0;
             float r = 0, g = 0, b = 0;
             var rowSum = new float[size];
             var colSum = new float[size];
@@ -176,6 +207,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         if (hue >= 56 && hue < 120) vegGreen++;
                         else if (hue >= 120 && hue < 180) cyan++;
                     }
+                    if (hue >= SandHueMin && hue < SandHueMax && s > .12f && s < .75f && v > .30f) sand++;
                     r += c.r; g += c.g; b += c.b;
                 }
             m.CutShare = 1 - kept / (float)n;
@@ -185,11 +217,13 @@ namespace FFXU.Runtime.Looks.Foliage
             m.YellowGreenShare = (green + yellow) / (float)k;
             m.VegGreenShare = vegGreen / (float)k;
             m.CyanShare = cyan / (float)k;
+            m.SandShare = sand / (float)k;
             m.TextureMeasured = true;
             m.MeanR = r / k / 255f; m.MeanG = g / k / 255f; m.MeanB = b / k / 255f;
             Color.RGBToHSV(new Color(m.MeanR, m.MeanG, m.MeanB), out _, out float sat, out _);
             m.Saturation = sat;
             float meanLum = lumSum / k;
+            m.MeanLum = meanLum / 255f;
             // Lane B199: normalized luminance stats (dark crevices, dark tail ratio, fine blade grain) on the probe tile
             if (kept > 0)
             {
@@ -354,6 +388,7 @@ namespace FFXU.Runtime.Looks.Foliage
                 m.Triangles++;
                 area += s;
                 upright += s * (1 - Mathf.Abs(n.y) / s);
+                if (Mathf.Abs(n.y) > .7f * s) m.LevelArea += s * .5f;
                 lo = Mathf.Min(lo, Mathf.Min(a.y, Mathf.Min(b.y, c.y)));
                 hi = Mathf.Max(hi, Mathf.Max(a.y, Mathf.Max(b.y, c.y)));
             }
