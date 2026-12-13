@@ -175,6 +175,9 @@ namespace FFXU.Runtime.Looks.FallingWater
                     a.Draws++; a.V += visible;
                     acc[id!] = a;
                 }
+                // lane B296: --falling-water-probe-dump=ID writes that id's every vertex (colour, UV, point, whether a
+                // drawn primitive uses it) for each traced update to DIR/dump.txt
+                if (GameSettings.Arg("falling-water-probe-dump") is { Length: > 0 } dumpId) Dump(draw, c, dumpId);
                 _report.AppendLine($"  trace update {c.Update}:");
                 foreach (var kv in acc)
                 {
@@ -183,6 +186,28 @@ namespace FFXU.Runtime.Looks.FallingWater
                         $"    {kv.Key}: {a.Draws}d {a.V}v uv {a.Uv.x / v:F3},{a.Uv.y / v:F3} [{a.Lo.x:F2}..{a.Hi.x:F2}, {a.Lo.y:F2}..{a.Hi.y:F2}] p {(a.P / v).x:F1},{(a.P / v).y:F1},{(a.P / v).z:F1} col {a.Col.r / v:F2},{a.Col.g / v:F2},{a.Col.b / v:F2},{a.Col.a / v:F2} {a.Tex}"));
                 }
             }
+        }
+
+        private void Dump(EffectDrawView draw, EffectDrawView.Frame c, string id)
+        {
+            var sb = new StringBuilder();
+            for (int i = 0; i < c.Draws.Count; i++)
+            {
+                if (draw.IdOf(i) != id) continue;
+                var d = c.Draws[i];
+                var used = new HashSet<int>();
+                for (int k = 0; k < d.IndexCount; k++) used.Add(c.Indices[d.IndexFirst + k]);
+                sb.AppendLine(FormattableString.Invariant(
+                    $"update {c.Update} draw {i} key {d.Key:X} vertices {d.Vertices} held {d.HeldVertices} indices {d.IndexCount} pass {d.Pass}"));
+                for (int k = 0; k < d.Vertices; k++)
+                {
+                    int v = d.First + k;
+                    Color col = c.Colours[v]; Vector2 uv = c.Uvs[v]; Vector3 p = c.Positions[v];
+                    sb.AppendLine(FormattableString.Invariant(
+                        $"  {k,3} {(used.Contains(k) ? 'i' : '.')} col {col.r:F3},{col.g:F3},{col.b:F3},{col.a:F3} uv {uv.x:F3},{uv.y:F3} p {p.x:F1},{p.y:F1},{p.z:F1}"));
+                }
+            }
+            File.AppendAllText(Path.Combine(_dir, "dump.txt"), sb.ToString());
         }
 
         /// <summary>
