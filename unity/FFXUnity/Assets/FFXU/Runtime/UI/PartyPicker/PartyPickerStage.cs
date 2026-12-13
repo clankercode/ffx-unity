@@ -1455,6 +1455,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                 {
                     var cap = body[k];
                     if (!(cap.Radius > 0f)) continue;
+                    float near = length + cap.Reach;
+                    if ((cap.Centre - from).sqrMagnitude > near * near) continue;   // the bone can't reach it
                     ClosestOnSegments(from, end, cap.A, cap.B, out float t, out var onBone, out var onAxis);
                     var off = onBone - onAxis;
                     float d = off.magnitude;
@@ -1523,7 +1525,15 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             public Vector3 A, B;
             public float Radius;
-            public PosedCapsule(Vector3 a, Vector3 b, float radius) { A = a; B = b; Radius = radius; }
+            /// <summary>The centre and the radius of a sphere holding the whole capsule, for a cheap first test.</summary>
+            public Vector3 Centre;
+            public float Reach;
+            public PosedCapsule(Vector3 a, Vector3 b, float radius)
+            {
+                A = a; B = b; Radius = radius;
+                Centre = 0.5f * (a + b);
+                Reach = 0.5f * Vector3.Distance(a, b) + radius;
+            }
         }
 
         /// <summary>
