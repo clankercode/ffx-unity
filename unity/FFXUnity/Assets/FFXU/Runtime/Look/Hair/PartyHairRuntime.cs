@@ -18,6 +18,13 @@ namespace FFXU.Runtime.Looks.Hair
         public static bool Active { get; private set; }
         public static int ActiveActors { get; private set; }
         public static float LastMaxDisplacement { get; private set; }
+        /// <summary>Lane B305: hanging strands stepped in the last frame, and their largest node offset from rest (world units).</summary>
+        public static int ActiveStrands { get; private set; }
+        public static float LastMaxStrandOffset { get; private set; }
+        /// <summary>Lane B305: hanging strands off (dev flag <c>--no-hair-strands</c>, or the cost A/B): B185's offsets only.</summary>
+        internal static bool StrandsOff;
+        private static bool? _strandsFlag;
+        internal static bool StrandsEnabled => !StrandsOff && !(_strandsFlag ??= GameSettings.Flag("no-hair-strands"));
 
         private static readonly int LateUpdateSlot = LiveLookProfile.Register("FFXU.LiveLook.PartyHair");
 
@@ -41,6 +48,9 @@ namespace FFXU.Runtime.Looks.Hair
             public Transform? LeftShoulderBone;
             public Transform? RightShoulderBone;
             public readonly HairChainState[] Chains = new HairChainState[PartyHairProfile.ChainCount];
+            /// <summary>Lane B305: per draw in <see cref="Draws"/>, its strands' state and its renderer's bones (null: no strands).</summary>
+            public HairStrandState?[]? Strands;
+            public Transform[]?[]? StrandBones;
             public Vector3 PrevHeadWorld;
             public bool HasPrevHead;
             public bool AppliedActive;
@@ -52,6 +62,8 @@ namespace FFXU.Runtime.Looks.Hair
                 Renderer = null;
                 Info = null;
                 Draws = null;
+                Strands = null;
+                StrandBones = null;
                 HeadBone = ChestBone = LeftShoulderBone = RightShoulderBone = null;
                 for (int i = 0; i < Chains.Length; i++) Chains[i] = default;
                 PrevHeadWorld = Vector3.zero;
@@ -71,7 +83,9 @@ namespace FFXU.Runtime.Looks.Hair
                 HairDisp1Id = Shader.PropertyToID("_FfxuHairDisp1"),
                 HairDisp2Id = Shader.PropertyToID("_FfxuHairDisp2"),
                 HairDisp3Id = Shader.PropertyToID("_FfxuHairDisp3"),
-                HairHeadId = Shader.PropertyToID("_FfxuHairHead");
+                HairHeadId = Shader.PropertyToID("_FfxuHairHead"),
+                StrandRowsId = Shader.PropertyToID("_FfxuStrand"),
+                StrandCountId = Shader.PropertyToID("_FfxuStrandCount");
 
             private readonly Dictionary<ushort, ActorHairState> _actors = new Dictionary<ushort, ActorHairState>(16);
             private readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
@@ -86,6 +100,8 @@ namespace FFXU.Runtime.Looks.Hair
                 Active = false;
                 ActiveActors = 0;
                 LastMaxDisplacement = 0f;
+                ActiveStrands = 0;
+                LastMaxStrandOffset = 0f;
             }
 
             private void LateUpdate()
@@ -102,6 +118,8 @@ namespace FFXU.Runtime.Looks.Hair
                     Active = false;
                     ActiveActors = 0;
                     LastMaxDisplacement = 0f;
+                    ActiveStrands = 0;
+                    LastMaxStrandOffset = 0f;
                     _lastGameTime = -1.0;
                     return;
                 }
@@ -115,6 +133,8 @@ namespace FFXU.Runtime.Looks.Hair
                     Active = false;
                     ActiveActors = 0;
                     LastMaxDisplacement = 0f;
+                    ActiveStrands = 0;
+                    LastMaxStrandOffset = 0f;
                     _lastGameTime = -1.0;
                     return;
                 }
@@ -163,8 +183,9 @@ namespace FFXU.Runtime.Looks.Hair
                 }
 
                 _tickSeq++;
-                int activeCount = 0;
-                float maxDisp = 0f;
+                int activeCount = 0, strandCount = 0;
+                float maxDisp = 0f, maxStrand = 0f;
+                bool strandsOn = StrandsEnabled;
                 var actors = view.Actors();
                 bool ownCamera = GameStateView.OwnCamera;
 
@@ -200,6 +221,7 @@ namespace FFXU.Runtime.Looks.Hair
                         st.Info = info;
                         st.Draws = model.HairDraws;
                         ResolveBones(smr!, info!, st);
+                        BindStrands(st);
                     }
 
                     if (st.HeadBone == null || st.Renderer == null || st.Info == null) continue;
@@ -238,8 +260,28 @@ namespace FFXU.Runtime.Looks.Hair
 
                     if (st.Draws != null)
                     {
-                        foreach (var draw in st.Draws)
-                            if (draw.Skin != null) ApplyBlocks(draw.Skin, draw.Slots, d0, d1, d2, d3, headCenterWS, colliders.HeadRadius);
+                        float floorY = model.Root != null ? model.Root.transform.position.y : float.NegativeInfinity;
+                        Vector3 authoredDown = HairStrandSolver.AuthoredDown(bindToWorld);
+                        for (int di = 0; di < st.Draws.Length; di++)
+                        {
+                            var draw = st.Draws[di];
+                            if (draw.Skin == null) continue;
+                            var strands = strandsOn && st.Strands != null ? st.Strands[di] : null;
+                            if (strands != null && draw.Strands != null && SkinNodes(draw.Strands, st.StrandBones![di]!, strands))
+                            {
+                                HairStrandSolver.Step(strands, authoredDown, colliders, floorY, gameDt, snapActor);
+                                HairStrandSolver.WriteRows(strands);
+                                strandCount += strands.Count;
+                                if (strands.LastMaxOffset > maxStrand) maxStrand = strands.LastMaxOffset;
+                            }
+                            else
+                            {
+                                // Off or unskinned: the next time on starts from rest.
+                                if (st.Strands != null && st.Strands[di] is { } idle) idle.Initialized = false;
+                                strands = null;
+                            }
+                            ApplyBlocks(draw.Skin, draw.Slots, d0, d1, d2, d3, headCenterWS, colliders.HeadRadius, strands);
+                        }
                     }
                     else ApplyBlocks(st.Renderer, st.Info.HairSubmeshes, d0, d1, d2, d3, headCenterWS, colliders.HeadRadius);
                     st.AppliedActive = true;
@@ -267,6 +309,47 @@ namespace FFXU.Runtime.Looks.Hair
                 Active = activeCount > 0;
                 ActiveActors = activeCount;
                 LastMaxDisplacement = maxDisp;
+                ActiveStrands = strandCount;
+                LastMaxStrandOffset = maxStrand;
+            }
+
+            /// <summary>Lane B305: a state and the bones for every draw with strands (once, when the actor's hair changes).</summary>
+            private static void BindStrands(ActorHairState st)
+            {
+                if (st.Draws == null) return;
+                for (int di = 0; di < st.Draws.Length; di++)
+                {
+                    var draw = st.Draws[di];
+                    if (draw.Strands == null || draw.Skin == null) continue;
+                    st.Strands ??= new HairStrandState?[st.Draws.Length];
+                    st.StrandBones ??= new Transform[]?[st.Draws.Length];
+                    st.Strands[di] = new HairStrandState(draw.Strands.Count);
+                    st.StrandBones[di] = draw.Skin.bones;
+                }
+            }
+
+            /// <summary>Lane B305: each node where the skin puts it this frame (its two bones, as the renderer skins the sheet).</summary>
+            private static bool SkinNodes(HairStrandSet set, Transform[] bones, HairStrandState state)
+            {
+                int nodes = set.Count * HairStrandSet.Nodes;
+                for (int n = 0; n < nodes; n++)
+                {
+                    Vector3 p = Vector3.zero;
+                    float total = 0f;
+                    for (int b = 0; b < HairStrandSet.BonesPerNode; b++)
+                    {
+                        int o = n * HairStrandSet.BonesPerNode + b;
+                        float w = set.NodeWeight[o];
+                        if (w <= 0f) continue;
+                        int bone = set.NodeBone[o];
+                        if ((uint)bone >= (uint)bones.Length || bones[bone] == null) return false;
+                        p += bones[bone].localToWorldMatrix.MultiplyPoint3x4(set.NodeLocal[o]) * w;
+                        total += w;
+                    }
+                    if (total <= 1e-6f) return false;
+                    state.Rest[n] = p / total;
+                }
+                return true;
             }
 
             private static Vector3 StepOne(
@@ -301,7 +384,7 @@ namespace FFXU.Runtime.Looks.Hair
                 SkinnedMeshRenderer smr,
                 int[] submeshes,
                 Vector3 d0, Vector3 d1, Vector3 d2, Vector3 d3,
-                Vector3 headCenter, float headRadius)
+                Vector3 headCenter, float headRadius, HairStrandState? strands = null)
             {
                 Vector4 v0 = new Vector4(d0.x, d0.y, d0.z, 0f);
                 Vector4 v1 = new Vector4(d1.x, d1.y, d1.z, 0f);
@@ -318,6 +401,9 @@ namespace FFXU.Runtime.Looks.Hair
                     _block.SetVector(HairDisp2Id, v2);
                     _block.SetVector(HairDisp3Id, v3);
                     _block.SetVector(HairHeadId, vh);
+                    // Lane B305: the strands' segment transforms (none: the sheet keeps B185's offsets).
+                    if (strands != null) _block.SetVectorArray(StrandRowsId, strands.Rows);
+                    _block.SetFloat(StrandCountId, strands != null ? strands.Count : 0f);
                     smr.SetPropertyBlock(_block, sub);
                 }
             }
@@ -345,6 +431,7 @@ namespace FFXU.Runtime.Looks.Hair
                     _block.SetVector(HairDisp1Id, Vector4.zero);
                     _block.SetVector(HairDisp2Id, Vector4.zero);
                     _block.SetVector(HairDisp3Id, Vector4.zero);
+                    _block.SetFloat(StrandCountId, 0f);
                     renderer.SetPropertyBlock(_block, sub);
                 }
             }

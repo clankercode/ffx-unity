@@ -46,6 +46,16 @@ float4 _FfxuHairDisp0, _FfxuHairDisp1, _FfxuHairDisp2, _FfxuHairDisp3, _FfxuHair
 float4 _FfxuHsvScale, _FfxuStoneParams;
 #endif
 CBUFFER_END
+#if FFX_CHARACTER
+// lane B305 (hanging-braids): per draw, the rigid transform of each hanging-strand segment (3 rows each, 8 strands x 5
+// segments; HairStrandSet.Rows). A vertex's strand (1-based, 0 none) and arc fraction are UV4.zw. Outside the
+// per-material buffer: arrays are not material properties, and only the rebuilt hair sheets' blocks set them.
+#define FFXU_STRAND_SEGMENTS 5
+#define FFXU_STRAND_ROWS 120
+float4 _FfxuStrand[FFXU_STRAND_ROWS];
+float _FfxuStrandCount;
+float3 FfxuStrandRow(int r, float3 p) { float4 p4=float4(p,1); return float3(dot(_FfxuStrand[r],p4),dot(_FfxuStrand[r+1],p4),dot(_FfxuStrand[r+2],p4)); }
+#endif
 #if FFX_CLOTH
 TEXTURE2D(_ffx_cloth);
 float _ffx_cloth_alpha, _ffx_cloth_debug;
@@ -63,7 +73,7 @@ float4 _ffx_target_id_scale; // xy: full-res / id-res, zw: full-res - 1
 // (_FfxuWaterMirror is declared in RoomSceneryClip.hlsl, included via SeeThrough.hlsl)
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
 #if FFX_CLOTH || FFX_CHARACTER
-    float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5;
+    float4 uv4:TEXCOORD4; float2 uv5:TEXCOORD5;
 #endif
 #if FFX_CLOTH
     float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
@@ -90,7 +100,7 @@ Varyings Vert(Attributes i) {
 #if FFX_CLOTH
     o.cloth=0;
     if (_ClothBase.y > .5) {
-        float2 clothUv=_ClothUV<2.5 ? i.colourRG : _ClothUV<3.5 ? i.colourBA : _ClothUV<4.5 ? i.uv4 : _ClothUV<5.5 ? i.uv5 : _ClothUV<6.5 ? i.uv6 : i.uv7;
+        float2 clothUv=_ClothUV<2.5 ? i.colourRG : _ClothUV<3.5 ? i.colourBA : _ClothUV<4.5 ? i.uv4.xy : _ClothUV<5.5 ? i.uv5 : _ClothUV<6.5 ? i.uv6 : i.uv7;
         int n=2*(int)(_ClothBase.x + round(clothUv.x));
         float4 a=LOAD_TEXTURE2D(_ffx_cloth,int2(n%512,n/512));
         float4 b=LOAD_TEXTURE2D(_ffx_cloth,int2((n+1)%512,(n+1)/512));
@@ -108,7 +118,19 @@ Varyings Vert(Attributes i) {
 #endif
 #if FFX_CHARACTER
     // lane B185 (hair): Remastered party hair secondary motion (4 smooth per-vertex chain weights in UV4/UV5; Off in Classic)
-    if (_FfxuHairActive > .5) {
+    // lane B305: a hanging-strand vertex moves with its strand's segments instead (HairStrandSolver.Apply).
+    int strand = (int)round(i.uv4.z) - 1;
+    if (_FfxuHairActive > .5 && strand >= 0 && strand < (int)_FfxuStrandCount) {
+        float c = saturate(i.uv4.w) * FFXU_STRAND_SEGMENTS - .5;
+        int k0 = clamp((int)floor(c), 0, FFXU_STRAND_SEGMENTS - 1);
+        int k1 = min(k0 + 1, FFXU_STRAND_SEGMENTS - 1);
+        int r = strand * FFXU_STRAND_SEGMENTS * 3;
+        float3 a = FfxuStrandRow(r + k0 * 3, o.world);
+        // The root (u = 0) stays on the skin: from it to the first segment's centre, ease in from no move.
+        o.world = c < 0 ? lerp(o.world, a, saturate(1 + 2 * c))
+                        : lerp(a, FfxuStrandRow(r + k1 * 3, o.world), saturate(c - k0));
+    }
+    else if (_FfxuHairActive > .5) {
         float4 hw = float4(i.uv4.x, i.uv4.y, i.uv5.x, i.uv5.y);
         float wSum = hw.x + hw.y + hw.z + hw.w;
         if (wSum > 1e-4) {
