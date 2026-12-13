@@ -419,7 +419,8 @@ same at every speed and frame rate. `--weapon-flame-legacy` keeps B253's sprite-
 attacking with `--torch-bob-attack`, 60 fps JPEGs with `--torch-bob-clip` under `DIR/clip-weapon-xS/`), writing
 `DIR/weapon-track.jsonl` (per frame and weapon: the drawn grip and tip, the flame's ends, lean and height, each end's
 distance from the blade in units and pixels, the blade's and flame's speeds) and a per-speed summary
-`DIR/weapon-track.txt`.
+`DIR/weapon-track.txt`. `--torch-bob-weapon-live` then checks it live: F7 to Classic and back (the flame is back on
+the blade within 2 frames) and a won battle re-entered (no lean carried in), writing `DIR/weapon-live.txt`.
 
 **Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
 room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs
