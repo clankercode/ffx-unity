@@ -820,11 +820,12 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices == 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visible == 0) continue;
                 string? id = draw.IdOf(i);
                 if (id == null || !wanted.Contains(id)) continue;
                 string key = aliasToPrimary != null && aliasToPrimary.TryGetValue(id, out var primary) ? primary : id;
-                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                int end = Math.Min(d.First + visible, vertLimit);
                 for (int v = d.First; v < end; v++)
                 {
                     var p = frame.Positions[v];
@@ -846,7 +847,8 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass != EffectDrawView.PassMain || d.Vertices == 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass != EffectDrawView.PassMain || visible == 0) continue;
                 string? id = draw.IdOf(i);
                 if (id == null || !wanted.Contains(id)) continue;
                 int idxEnd = Math.Min(d.IndexFirst + d.IndexCount, frame.Indices.Length);
@@ -854,7 +856,7 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
                     if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                    if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                    if ((uint)i0 >= (uint)visible || (uint)i1 >= (uint)visible || (uint)i2 >= (uint)visible) continue;
                     int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
                     if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
                     var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
