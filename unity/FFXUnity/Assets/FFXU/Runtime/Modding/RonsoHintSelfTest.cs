@@ -471,17 +471,27 @@ namespace FFXU.Modding
             var gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
             var render = Recorder("CPU Render Thread Frame Time");
             var gpu = Recorder("GPU Frame Time");
+            // Review B270: the UI Toolkit panel phase is timed too. The mod's own Lua and window updates are `mods`
+            // (ModRuntime.LateUpdate), but a follow window moves every frame and its layout runs in that phase.
+            var phases = PcMenuMeasurements.Current;
+            bool ownPhases = false;
+            if (phases == null) { phases = new PcMenuMeasurements(); ownPhases = true; }
             bool gcKnown = AllocCounter.Available;
             long gcLast = AllocCounter.TotalBytes();
             try
             {
+                // Review B270: A/B turns only this mod off and on (the other mods and the loader keep running), so the
+                // difference is the mod's own; the lane's first measure turned the whole loader off (ModRuntime.ForceOff).
                 foreach (var (name, on) in new[] { ("off-1", false), ("on-1", true), ("off-2", false), ("on-2", true) })
                 {
-                    ModRuntime.ForceOff = !on;
+                    mods.Host.SetEnabled(ModId, on);
                     double warm = Time.realtimeSinceStartupAsDouble + 1.5;
                     while (Time.realtimeSinceStartupAsDouble < warm) yield return null;
                     if (on && (!mods.On || mods.Host.Find(ModId) is not { Running: true } || mods.WindowsShown == 0))
                     { Finish(false, $"cost {name}: ronso-hint not showing icon ({DescribeState(mods)})"); yield break; }
+                    if (!on && mods.Host.Find(ModId) is { Running: true })
+                    { Finish(false, $"cost {name}: ronso-hint still running ({DescribeState(mods)})"); yield break; }
+                    var panelMs = new List<double>(8192);
                     var gap = new List<double>(8192);
                     var work = new List<double>(8192);
                     var renderMs = new List<double>(8192);
@@ -502,6 +512,7 @@ namespace FFXU.Modding
                         double g = Ms(gpu);
                         if (g > 0) gpuMs.Add(g);
                         modMs.Add(mods.LastFrameTicks * 1000.0 / Stopwatch.Frequency);
+                        if (phases.Installed) panelMs.Add(phases.LastPanelMs);
                         if (mods.LastFrameBytes >= 0) modBytes.Add(mods.LastFrameBytes);
                         if (gcKnown)
                         {
@@ -512,7 +523,7 @@ namespace FFXU.Modding
                     }
                     long gameUpdates = (GameHost.Instance.View.Current is { } c1 ? (long)c1.Update : 0) - firstUpdate;
                     string line = $"{name} (frames {gap.Count}, game updates {gameUpdates}, icons {mods.WindowsShown}): "
-                        + $"mods {Stat(modMs, "ms")}, mods alloc {Stat(modBytes, "B")}, "
+                        + $"mods {Stat(modMs, "ms")}, ui panels {Stat(panelMs, "ms")}, mods alloc {Stat(modBytes, "B")}, "
                         + (gcKnown ? $"frame GC alloc {Stat(gcBytes, "B")}" : AllocCounter.NotMeasurable)
                         + $", mainWork {Stat(work, "ms")}, render {Stat(renderMs, "ms")}, gpu {Stat(gpuMs, "ms")}; "
                         + $"gap {Stat(gap, "ms")} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})";
@@ -522,7 +533,8 @@ namespace FFXU.Modding
             }
             finally
             {
-                ModRuntime.ForceOff = false;
+                mods.Host.SetEnabled(ModId, true);
+                if (ownPhases) phases.Dispose();
                 if (main.Valid) main.Dispose();
                 if (wait.Valid) wait.Dispose();
                 if (gfxWait.Valid) gfxWait.Dispose();
@@ -548,7 +560,6 @@ namespace FFXU.Modding
         {
             if (_finish) return;
             _finish = true;
-            ModRuntime.ForceOff = false;
             string line = $"ffx selftest: {(pass ? "PASS" : "FAIL")} (selftest-ronso-hint: {why})";
             if (pass) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Exit(pass));
