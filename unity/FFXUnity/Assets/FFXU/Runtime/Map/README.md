@@ -241,7 +241,7 @@ Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a priv
 # until the player is under the compass
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
-# or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
+# or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP (or MAP/MAP/..., one room after another: in and back out)
 # the room as the first version drew it (no blended layers, two-sided parts cut everywhere), for a before-and-after pair: --map-layers=off
 # a name shown in place of the place's (a long one, to see that it fits): --map-name=TEXT
 # opened-chest check (lane B58): opens a chest on Besaid beach, saves and reloads, and captures before/after/reload pictures
