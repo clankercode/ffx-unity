@@ -364,7 +364,6 @@ namespace FFXU.Runtime.UI
             Choice(GamePage, Blitz.BlitzAutoTechCopy.RowName, () => Blitz.BlitzAutoTechCopy.Label(BlitzAutoTechCopyEffective()),
                 _ => { if (BlitzAutoTechCopyOverridden) return; _prefs.BlitzAutoTechCopy = !_prefs.BlitzAutoTechCopy; },
                 commandLine: BlitzAutoTechCopyOverridden);
-            if (BlitzAutoTechCopyOverridden) _rows[GamePage][_rows[GamePage].Count - 1].Button.AddToClassList("pc-binding-fixed");
             SettingNote(GamePage, Blitz.BlitzAutoTechCopy.Note);
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
             // lane B14 (save-anywhere)
