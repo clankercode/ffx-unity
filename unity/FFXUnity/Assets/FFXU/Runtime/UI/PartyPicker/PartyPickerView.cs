@@ -178,7 +178,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             horizontal = ShouldRemapHorizontal(_navState);
         }
 
-        private void ResetGridNav()
+        internal void ResetGridNav()
         {
             _gridNavActive = false;
             _gridNavWaitRelease = false;
