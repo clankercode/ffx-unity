@@ -1111,6 +1111,8 @@ render thread and GPU (mean, p95, p99). `--foliage-distance-scale=F` runs at ano
 Lane B295: each room line also gives `moss Nm (K sand refused)`, `desert yes/no (sand F)` (the share of level floor
 that is sand) and `sea allowed/refused` (the seabed flora gate). `--flora-legacy-b295` (dev builds) turns the sand,
 desert, sea-flora and camera-view-fade rules off, so one player gives the before and after pictures.
+`--foliage-any-state` lets the self-test settle without player control, for rooms the game enters in a cutscene
+(Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
 The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks
