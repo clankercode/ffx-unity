@@ -20,11 +20,22 @@ namespace FFXU.Runtime.UI.Cloister
     /// <c>--cloister-savepack=PATH</c> (save a 0x6900-byte pack once in the room),
     /// <c>--cloister-shots=DIR</c> (panel.png, end.png), <c>--cloister-clip=DIR</c> (60 fps frames) and
     /// <c>--cloister-linger=S</c> (after a passing skip, play on S seconds and log room/story changes).
+    /// Installs in dev builds only (<see cref="BuildFlavor.IsDev"/>): the walk can win battles for the player.
     /// Fails promptly if progress stalls (no game updates for 5 s).
     /// </summary>
     internal sealed class CloisterSelfTest : MonoBehaviour
     {
         private const double StallSeconds = 5.0;
+        /// <summary>
+        /// Settling after a walk step (the walk waits for control in the room it entered): the room's scene (dialogue, a
+        /// choice) may take <see cref="SettleSceneSeconds"/> since the last name entry, battle or results, and those three
+        /// may last <see cref="SettleActedSeconds"/> without a break. They end only if the walk acts
+        /// (<c>--cloister-pick-choice</c>, <c>--cloister-win-battle</c>), so a battle it cannot win fails there and says so.
+        /// </summary>
+        private const double SettleSceneSeconds = 60.0, SettleActedSeconds = 90.0;
+        /// <summary>While name entry is open it is submitted at most this often (review of B301): a submit the window
+        /// refuses runs the name rules and re-sets its error line, which need not happen every frame.</summary>
+        private const double NameEntrySubmitSeconds = 0.5;
         private static readonly int[] ArrowScans = { 0xc8, 0xd0, 0xcb, 0xcd }; // Up, Down, Left, Right
         private enum Phase { WaitOffer, CapturePanel, WaitSkip, WaitManual, SettleEnd, Done }
 
@@ -63,11 +74,13 @@ namespace FFXU.Runtime.UI.Cloister
         private bool _finished;
         private CutsceneSkip.PlainMessageConfirmer _introConfirmer;
         private Action<int, int>? _tapConfirm;
+        private double _nameEntrySubmittedAt = double.NegativeInfinity;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (GameSettings.Arg("selftest-cloister") == null) return;
+            // Dev builds only, as the other self-tests are: the walk can ask the game to win a battle (--cloister-win-battle).
+            if (!BuildFlavor.IsDev || GameSettings.Arg("selftest-cloister") == null) return;
             new GameObject("Cloister self-check").AddComponent<CloisterSelfTest>();
         }
 
@@ -469,6 +482,18 @@ namespace FFXU.Runtime.UI.Cloister
             host.Game?.ScanInput(ArrowScans[arrow], down);
         }
 
+        /// <summary>
+        /// Accepts the name the game's name entry offers (an aeon's default name), at most every
+        /// <see cref="NameEntrySubmitSeconds"/> while the window is open. A submit the window refuses (its text not ready
+        /// yet) is tried again after the cooldown; one it takes closes the window. Used wherever the walk waits for control.
+        /// </summary>
+        private void SubmitNameEntry(Ui ui, double now)
+        {
+            if (now - _nameEntrySubmittedAt < NameEntrySubmitSeconds) return;
+            _nameEntrySubmittedAt = now;
+            ui.NameEntry.SubmitForTest();
+        }
+
         private IEnumerator ReachAndSave(GameHost host, Ui ui)
         {
             double deadline = _started + TimeoutSeconds();
@@ -538,7 +563,7 @@ namespace FFXU.Runtime.UI.Cloister
                         if (pickChoice && ui.NameEntry.Open)
                         {
                             if (Math.Abs(g.Speed - 1.0) > 1e-4) g.SetSpeed(1.0);
-                            ui.NameEntry.SubmitForTest();
+                            SubmitNameEntry(ui, now);
                             ctrlWait0 = now;
                             yield return null;
                             continue;
@@ -698,7 +723,7 @@ namespace FFXU.Runtime.UI.Cloister
                         Steer(host, Vector3.zero, side);
                         if (pickChoice && ui.NameEntry.Open)
                         {
-                            ui.NameEntry.SubmitForTest();
+                            SubmitNameEntry(ui, now);
                             progressed = moved = now;
                             yield return null;
                             continue;
@@ -787,8 +812,13 @@ namespace FFXU.Runtime.UI.Cloister
                     continue;
                 }
 
-                // Wait for the transition to settle into the new room.
+                // Wait for the transition to settle into the new room: control, past whatever the room opens with. Its scene
+                // (dialogue, a choice) gets SettleSceneSeconds since the last name entry, battle or results. Name entry, a
+                // battle and its results get SettleActedSeconds without a break. As in the control wait above, a win is then
+                // requested on --cloister-win-battle, results and plain in-battle dialogue are confirmed and name entry is
+                // submitted on --cloister-pick-choice; past a deadline the run fails here and says what it was behind.
                 double settle0 = Time.realtimeSinceStartupAsDouble;
+                double actedSince = -1;
                 double settleLog = settle0;
                 double settleChoiceTap = 0;
                 while (!Late())
@@ -797,20 +827,48 @@ namespace FFXU.Runtime.UI.Cloister
                     if (host.View.Current is { } s && s.World.Map != fromMap && !s.World.MapChange)
                     {
                         if (s.World.PlayerControl) { game.SetSpeed(1.0); break; }
-                        if (pickChoice && ui.NameEntry.Open)
-                        {
-                            ui.NameEntry.SubmitForTest();
-                            settle0 = now;
-                            yield return null;
-                            continue;
-                        }
-                        if (s.World.Battle)
+                        bool nameEntry = pickChoice && ui.NameEntry.Open;
+                        if (nameEntry || s.World.Battle || s.Menus.BattleEnd.Open)
                         {
                             if (Math.Abs(game.Speed - 1.0) > 1e-4) game.SetSpeed(1.0);
+                            if (actedSince < 0) actedSince = now;
                             settle0 = now;
+                            if (nameEntry)
+                            {
+                                SubmitNameEntry(ui, now);
+                            }
+                            else
+                            {
+                                if (winBattleOnMenu && s.World.Battle && s.Menus.BattleWindow != 0 && !s.Menus.BattleEnd.Open && now - lastWinReq > 3.0)
+                                {
+                                    lastWinReq = now;
+                                    if (game.RequestBattleWin())
+                                        Debug.Log($"ffx selftest-cloister reach: requested battle win with btlWin={s.Menus.BattleWindow} in map {s.World.Map} story={s.World.Story}");
+                                }
+                                if (s.Menus.BattleEnd.Open && now - settleChoiceTap > 0.35)
+                                {
+                                    _tapConfirm?.Invoke(0x1c, 2);
+                                    settleChoiceTap = now;
+                                }
+                                else if (s.World.Battle && !CutsceneSkip.HasChoice(s))
+                                {
+                                    uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+                                    _introConfirmer.Tick(s, hidden, _tapConfirm);
+                                }
+                            }
+                            if (now - actedSince > SettleActedSeconds)
+                            {
+                                game.SetSpeed(1.0);
+                                string behind = nameEntry ? "name entry" : s.Menus.BattleEnd.Open ? "the battle results" : "a battle";
+                                Finish(false, $"transition from map {fromMap} to {target} is stuck {now - actedSince:F0} s behind {behind} "
+                                    + $"(map={s.World.Map} story={s.World.Story} btlWin={s.Menus.BattleWindow} btlEnd={s.Menus.BattleEnd.Open} ctrl={s.World.PlayerControl}); "
+                                    + $"the walk gets past it only with --cloister-pick-choice ({pickChoice}) or --cloister-win-battle ({winBattleOnMenu})");
+                                yield break;
+                            }
                             yield return null;
                             continue;
                         }
+                        actedSince = -1;
                         if (Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) game.SetSpeed(CutsceneSkip.SkipSpeed);
                         bool hasChoice = CutsceneSkip.HasChoice(s);
                         if (!hasChoice)
@@ -829,11 +887,15 @@ namespace FFXU.Runtime.UI.Cloister
                             Debug.Log($"ffx selftest-cloister reach: settling map {s.World.Map} story={s.World.Story} hasChoice={hasChoice} msgs={s.Messages.Count}");
                         }
                     }
-                    if (now - settle0 > 60.0)
+                    else
+                    {
+                        actedSince = -1;
+                    }
+                    if (now - settle0 > SettleSceneSeconds)
                     {
                         game.SetSpeed(1.0);
                         var w = host.View.Current?.World;
-                        Finish(false, $"transition from map {fromMap} to {target} did not settle (now map={w?.Map} level={w?.Level} ctrl={w?.PlayerControl})");
+                        Finish(false, $"transition from map {fromMap} to {target} did not settle within {SettleSceneSeconds:F0} s (now map={w?.Map} level={w?.Level} ctrl={w?.PlayerControl})");
                         yield break;
                     }
                     yield return null;

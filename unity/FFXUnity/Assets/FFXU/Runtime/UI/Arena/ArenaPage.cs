@@ -21,6 +21,15 @@ namespace FFXU.Runtime.UI.Arena
         private const int MaxAreaSlots = 16;
         private const int MaxFiendSlots = 8;
         private const int MaxGenericSlots = 64;
+        private const int MaxArticleBlocks = 16;
+        private const int MaxArticleCallouts = 8;
+
+        /// <summary>
+        /// Lane B304: realtime timestamp when a Sphere Monitor (<c>sbin == 11</c>) was last open, so
+        /// <see cref="SkipTutorialButton"/> respects a player explicitly requesting a tutorial from a console.
+        /// </summary>
+        internal const double NoSphereMonitor = -1000.0;
+        internal static double LastSphereMonitorAt = NoSphereMonitor;
 
         public int Bit => ArenaState.MenuBit;
         public string Title => "Monster Arena";
@@ -32,6 +41,9 @@ namespace FFXU.Runtime.UI.Arena
         private readonly VisualElement _areaGrid, _areaColLeft, _areaColRight;
         private readonly VisualElement _fiendPane, _fiendList, _pager;
         private readonly VisualElement _genericList;
+        private readonly ScrollView _articleScroll;
+        private readonly VisualElement _articleLayout, _articleDiagramWrap, _articleTextCol, _articleCalloutGrid;
+        private readonly Image _articleDiagram;
         private readonly VisualElement _modalScrim, _modalCard, _modalCosts, _modalButtons;
         private readonly Label _title, _subtitle, _gil, _hint;
         private readonly Label _colName, _colCount, _colFee;
@@ -51,9 +63,13 @@ namespace FFXU.Runtime.UI.Arena
         private readonly int[] _genericRecs = new int[MaxGenericSlots];
         private readonly bool[] _genericFocusable = new bool[MaxGenericSlots];
 
+        private readonly Label[] _articleBlocks = new Label[MaxArticleBlocks];
+        private readonly Label[] _articleCallouts = new Label[MaxArticleCallouts];
+
         private readonly ArenaState _state = new ArenaState();
         private readonly ArenaModel _model = new ArenaModel();
         private readonly ArenaDriver _driver = new ArenaDriver();
+        private readonly HelpDiagramCache _diagrams = new HelpDiagramCache();
         private readonly UiTextAdapter _textAdapter = new UiTextAdapter();
 
         private byte[] _buffer = Array.Empty<byte>();
@@ -198,6 +214,7 @@ namespace FFXU.Runtime.UI.Arena
             // 3. Generic sa_menu list (scrollable for Triangle > Help / Sphere Monitor)
             _genericList = new ScrollView(ScrollViewMode.Vertical) { name = "arena-generic-list" };
             _genericList.AddToClassList("arena-generic-list");
+            FfxuKeys.DisableFocusRecursive(_genericList);
             _body.Add(_genericList);
             for (int i = 0; i < MaxGenericSlots; i++)
             {
@@ -211,6 +228,47 @@ namespace FFXU.Runtime.UI.Arena
                 Ui.Show(lbl, false);
                 _genericLabels[i] = lbl;
                 _genericRecs[i] = -1;
+            }
+
+            // 4. Illustrated / prose tutorial & help article view (Sphere Monitor & Triangle > Help, lane B304)
+            _articleScroll = new ScrollView(ScrollViewMode.Vertical) { name = "arena-article-scroll" };
+            _articleScroll.AddToClassList("arena-article-scroll");
+            _body.Add(_articleScroll);
+
+            _articleLayout = new VisualElement { name = "arena-article-layout" };
+            _articleLayout.AddToClassList("arena-article-layout");
+            _articleScroll.Add(_articleLayout);
+
+            _articleDiagramWrap = new VisualElement { name = "arena-article-diagram-wrap" };
+            _articleDiagramWrap.AddToClassList("arena-article-diagram-wrap");
+            _articleLayout.Add(_articleDiagramWrap);
+
+            _articleDiagram = new Image { name = "arena-article-diagram", scaleMode = ScaleMode.ScaleToFit };
+            _articleDiagram.AddToClassList("arena-article-diagram");
+            _articleDiagramWrap.Add(_articleDiagram);
+
+            _articleTextCol = new VisualElement { name = "arena-article-text-col" };
+            _articleTextCol.AddToClassList("arena-article-text-col");
+            _articleLayout.Add(_articleTextCol);
+
+            for (int i = 0; i < MaxArticleBlocks; i++)
+            {
+                var blk = Ui.Label(_articleTextCol, "arena-article-block", "");
+                blk.enableRichText = true;
+                Ui.Show(blk, false);
+                _articleBlocks[i] = blk;
+            }
+
+            _articleCalloutGrid = new VisualElement { name = "arena-article-callouts" };
+            _articleCalloutGrid.AddToClassList("arena-article-callouts");
+            _articleScroll.Add(_articleCalloutGrid);
+
+            for (int i = 0; i < MaxArticleCallouts; i++)
+            {
+                var card = Ui.Label(_articleCalloutGrid, "arena-article-callout", "");
+                card.enableRichText = true;
+                Ui.Show(card, false);
+                _articleCallouts[i] = card;
             }
 
             // Shared pager bar (Fiend List and multi-page Generic sa_menu screens such as Help / Sphere Monitor)
@@ -272,10 +330,13 @@ namespace FFXU.Runtime.UI.Arena
             Ui.Show(_areaGrid, false);
             Ui.Show(_fiendPane, false);
             Ui.Show(_genericList, false);
+            Ui.Show(_articleScroll, false);
             Ui.Show(_pager, false);
             Ui.Show(_layer, false);
             SyncLook();
         }
+
+        internal void Dispose() => _diagrams.Dispose();
 
         public void Show(bool show)
         {
@@ -288,6 +349,8 @@ namespace FFXU.Runtime.UI.Arena
                 ClearOwnedTaps(null, TapMaskAll);
                 _state.Clear();
                 _model.Clear();
+                _articleDiagram.image = null;
+                _diagrams.Clear();
                 Ui.Show(_modalScrim, false);
                 Ui.Show(_layer, false);
                 return;
@@ -333,6 +396,10 @@ namespace FFXU.Runtime.UI.Arena
             {
                 if (span.Length >= 12)
                     _state.Update = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(8, 4));
+                if (_state.IsSphereMonitor)
+                    LastSphereMonitorAt = Time.realtimeSinceStartupAsDouble;
+                if (_diagrams.HasPending && _diagrams.PollPending())
+                    RefreshArticleDiagram();
                 return;
             }
 
@@ -343,6 +410,9 @@ namespace FFXU.Runtime.UI.Arena
             _lastWireHash = wireHash;
             _lastLang = language;
             _lastTextVer = textVersion;
+
+            if (_state.IsSphereMonitor)
+                LastSphereMonitorAt = Time.realtimeSinceStartupAsDouble;
 
             _model.Update(_state, resolver);
             ApplyModel();
@@ -423,6 +493,7 @@ namespace FFXU.Runtime.UI.Arena
                 Ui.Show(_areaGrid, false);
                 Ui.Show(_fiendPane, false);
                 Ui.Show(_genericList, false);
+                Ui.Show(_articleScroll, false);
                 Ui.Show(_pager, false);
                 Ui.Show(_modalScrim, false);
                 Ui.Text(_title, _state.IsMonsterArena ? Title : "");
@@ -445,16 +516,19 @@ namespace FFXU.Runtime.UI.Arena
             bool showArea = _model.Kind == ArenaScreenKind.AreaSelect;
             bool showFiends = _model.Kind == ArenaScreenKind.FiendList;
             bool showGeneric = _model.Kind == ArenaScreenKind.Generic;
+            bool showArticle = _model.Kind == ArenaScreenKind.HelpArticle;
 
             Ui.Show(_areaGrid, showArea);
             Ui.Show(_fiendPane, showFiends);
             Ui.Show(_genericList, showGeneric);
+            Ui.Show(_articleScroll, showArticle);
 
             if (showArea) ApplyAreas();
             else if (showFiends) ApplyFiends();
             else if (showGeneric) ApplyGeneric();
+            else if (showArticle) ApplyArticle();
 
-            bool showPager = (showFiends || showGeneric) && (_model.HasPrevPage || _model.HasNextPage);
+            bool showPager = (showFiends || showGeneric || showArticle) && (_model.HasPrevPage || _model.HasNextPage);
             Ui.Show(_pager, showPager);
             if (showPager)
             {
@@ -464,7 +538,9 @@ namespace FFXU.Runtime.UI.Arena
 
             string hint = _model.FooterHint.Length > 0
                 ? _model.FooterHint
-                : "Arrows/D-pad: Select  ·  Enter/Click: Confirm  ·  X/Esc: Back";
+                : (showArticle
+                    ? "X/Esc: Back"
+                    : "Arrows/D-pad: Select  ·  Enter/Click: Confirm  ·  X/Esc: Back");
             Ui.Text(_hint, hint);
 
             ApplyDialog();
@@ -542,6 +618,66 @@ namespace FFXU.Runtime.UI.Arena
                 Ui.Show(lbl, true);
                 _genericRecs[i] = r.RecIndex;
                 _genericFocusable[i] = r.Focusable;
+            }
+        }
+
+        private void ApplyArticle()
+        {
+            var art = _model.Article;
+            _articleLayout.EnableInClassList("arena-article-side-by-side", art.SideBySide);
+            _articleLayout.EnableInClassList("arena-article-diagram-only", art.DiagramOnly);
+            Ui.Show(_articleDiagramWrap, art.HasPicture);
+            RefreshArticleDiagram();
+
+            bool hasBlocks = art.BodyBlocks.Count > 0;
+            Ui.Show(_articleTextCol, hasBlocks);
+            for (int i = 0; i < MaxArticleBlocks; i++)
+            {
+                if (i >= art.BodyBlocks.Count)
+                {
+                    Ui.Show(_articleBlocks[i], false);
+                    continue;
+                }
+                Ui.Text(_articleBlocks[i], art.BodyBlocks[i]);
+                Ui.Show(_articleBlocks[i], true);
+            }
+
+            bool hasCallouts = art.Callouts.Count > 0;
+            Ui.Show(_articleCalloutGrid, hasCallouts);
+            for (int i = 0; i < MaxArticleCallouts; i++)
+            {
+                if (i >= art.Callouts.Count)
+                {
+                    Ui.Show(_articleCallouts[i], false);
+                    continue;
+                }
+                Ui.Text(_articleCallouts[i], art.Callouts[i]);
+                Ui.Show(_articleCallouts[i], true);
+            }
+            _articleScroll.scrollOffset = Vector2.zero;
+        }
+
+        private void RefreshArticleDiagram()
+        {
+            var art = _model.Article;
+            if (!art.HasPicture || art.PictureId <= 0)
+            {
+                _articleDiagram.image = null;
+                return;
+            }
+            if (_diagrams.TryGetOrRequest(_lastLang < 0 ? 1 : _lastLang, art.PictureId, out var tex) && tex != null)
+            {
+                _articleDiagram.image = tex;
+                float maxW = art.DiagramOnly ? 860f : (art.SideBySide ? 360f : 560f);
+                float maxH = art.DiagramOnly ? 500f : (art.SideBySide ? 380f : 270f);
+                float scale = Math.Min(maxW / tex.width, maxH / tex.height);
+                if (!art.DiagramOnly && scale > 1.35f) scale = 1.35f;
+                _articleDiagram.style.width = Mathf.Round(tex.width * scale);
+                _articleDiagram.style.height = Mathf.Round(tex.height * scale);
+            }
+            else
+            {
+                _articleDiagram.image = null;
             }
         }
 
@@ -630,6 +766,7 @@ namespace FFXU.Runtime.UI.Arena
         private void OnWheel(WheelEvent e)
         {
             if (!_open || _model.Dialog.Open) return;
+            if (_model.Kind == ArenaScreenKind.HelpArticle) return;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _lastWheelAt < 0.08) return;
             _lastWheelAt = now;
@@ -671,8 +808,12 @@ namespace FFXU.Runtime.UI.Arena
         internal VisualElement AreaGridForTest => _areaGrid;
         internal VisualElement FiendPaneForTest => _fiendPane;
         internal VisualElement GenericListForTest => _genericList;
+        internal VisualElement ArticleScrollForTest => _articleScroll;
+        internal Image ArticleDiagramForTest => _articleDiagram;
+        internal HelpDiagramCache DiagramsForTest => _diagrams;
         internal VisualElement PagerForTest => _pager;
         internal Label ModalPromptForTest => _modalPrompt;
+        internal Label HintLabelForTest => _hint;
 
         internal void ClickAreaByIndexForTest(int modelIndex)
         {
@@ -686,15 +827,23 @@ namespace FFXU.Runtime.UI.Arena
             _driver.ClickItem(_model.Fiends[modelIndex].RecIndex, allowConfirm, _state, Time.realtimeSinceStartupAsDouble);
         }
 
+        internal void ClickGenericByIndexForTest(int modelIndex)
+        {
+            if ((uint)modelIndex >= (uint)_model.GenericRows.Count) return;
+            if (!_model.GenericRows[modelIndex].Focusable) return;
+            _driver.ClickItem(_model.GenericRows[modelIndex].RecIndex, true, _state, Time.realtimeSinceStartupAsDouble);
+        }
+
         internal void ClickPageForTest(bool next) => OnPageClick(next);
         internal void ClickBackForTest() => OnBackClick();
         internal void ClickDialogForTest(bool yes) => OnDialogClick(yes);
 
-        private sealed class UiTextAdapter : IArenaTextResolver
+        private sealed class UiTextAdapter : IArenaRichTextResolver
         {
             private UiText? _text;
             internal void Bind(UiText text) => _text = text;
             public string Raw(byte[] bytes) => _text != null ? _text.Raw(bytes) : "";
+            public string Rich(byte[] bytes) => _text != null ? MessageView.Rich(_text.Decoded(bytes)) : "";
         }
     }
 }
