@@ -114,7 +114,7 @@ namespace FFXU.Runtime.UI
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
         private static readonly bool NoWarmGameGlyphs = GameSettings.Flag("no-warm-game-glyphs");
-        private bool _menuSaves, _menuRename, _loadAfterSave, _quitAfterSave;
+        private bool _menuSaves, _menuRename, _loadAfterSave, _quitAfterSave, _warmUpStarted;
         private uint _renameCatalogSeq;
         private CharRenameCatalog? _renameCatalog;
         private int _pendingStatusRenameTarget = -1;
@@ -547,8 +547,10 @@ namespace FFXU.Runtime.UI
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
-                if (!Pause.Warm)
+                if (!_warmUpStarted)
                 {
+                    // Pick the boot language once: the warm-up spans many frames, and UserSettings.Effective() allocates.
+                    _warmUpStarted = true;
                     string startLang = NoWarmGameGlyphs ? ""
                         : host.View.Current != null ? MessageView.LanguageCode(host.View.Current.World.Language)
                         : UserSettings.Effective().TextLanguage;

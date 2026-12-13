@@ -648,8 +648,8 @@ triggering story aeon achievement unlocks. Changes persist on the next save.
 Player check: `--selftest-char-rename --devsave=N [--rename-shots=DIR] [--rename-name=NAME]`
 (`Runtime/SelfTests/CharacterRenameSelfTest.cs`): opens Esc › Rename characters,
 verifies the "Show all" toggle (all 18 targets), renames row 0 through the manual
-modal so the `Default: …` subtitle renders beside the name, checks row alignment
-geometry, captures both Remastered and Classic looks when `--rename-shots` is set,
+modal so the `Default: …` subtitle renders beside the name, fails when the
+subtitle's bottom is more than 1 px off the name's, captures both Remastered and Classic looks when `--rename-shots` is set,
 and closes cleanly back to field control.
 
 ### Fast unvoiced message skip (`MessageSkip`, lane B98)
