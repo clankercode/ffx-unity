@@ -28,7 +28,8 @@ namespace FFXU.Runtime.UI.Arena
         /// Lane B304: realtime timestamp when a Sphere Monitor (<c>sbin == 11</c>) was last open, so
         /// <see cref="SkipTutorialButton"/> respects a player explicitly requesting a tutorial from a console.
         /// </summary>
-        internal static double LastSphereMonitorAt = -1000.0;
+        internal const double NoSphereMonitor = -1000.0;
+        internal static double LastSphereMonitorAt = NoSphereMonitor;
 
         public int Bit => ArenaState.MenuBit;
         public string Title => "Monster Arena";
