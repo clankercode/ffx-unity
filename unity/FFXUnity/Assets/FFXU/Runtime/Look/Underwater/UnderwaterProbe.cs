@@ -59,13 +59,14 @@ namespace FFXU.Runtime.Looks.Underwater
             for (int i = 0; i < c.Draws.Count; i++)
             {
                 var d = c.Draws[i];
-                if (d.Vertices == 0 || d.Pass > EffectDrawView.PassAfterPost) continue;
+                int visible = d.VisibleVertices;
+                if (visible == 0 || d.Pass > EffectDrawView.PassAfterPost) continue;
                 float area = EffectDrawView.ViewShare(c, d, vp);
                 if (area < .25f) continue;
                 big++;
                 string tex = d.Texture ?? ""; tex = tex.Substring(tex.LastIndexOf('/') + 1);
                 var look = EffectDrawView.LookOf(d, c.Blends);
-                _text.Append(FormattableString.Invariant($"\n  big draw {i} pass {d.Pass} id {fx.Draw.IdOf(i) ?? "-"} tech {d.Technique} flags {d.Flags:x} {d.Vertices} v covers {area:F2} blend {look.Src}/{look.Dst} texture {tex}"));
+                _text.Append(FormattableString.Invariant($"\n  big draw {i} pass {d.Pass} id {fx.Draw.IdOf(i) ?? "-"} tech {d.Technique} flags {d.Flags:x} {visible} v covers {area:F2} blend {look.Src}/{look.Dst} texture {tex}"));
             }
             string state = _text.ToString();
             if (state == _last && now - _at < 1) return;

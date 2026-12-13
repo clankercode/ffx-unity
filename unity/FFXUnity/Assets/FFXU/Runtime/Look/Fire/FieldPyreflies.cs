@@ -116,7 +116,7 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                if (d.Pass > EffectDrawView.PassDtt || d.VisibleVertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
                 // the texture first: most of a room's draws are not pyrefly art and need no id
                 if (FieldPyreflyArt.Classify(_map, d.Texture) != FieldPyreflyArt.Kind.Wisp) continue;
                 int idx = ProgramOf(idOf(i));
