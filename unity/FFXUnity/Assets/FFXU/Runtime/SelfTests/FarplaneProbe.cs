@@ -238,11 +238,13 @@ namespace FFXU.Runtime
             {
                 double ctrl = Time.realtimeSinceStartupAsDouble + 12;
                 string? refusal = null;
+                bool checkedRefusal = false;
                 while (!Late() && Time.realtimeSinceStartupAsDouble < ctrl)
                 {
                     if (host.View.Current is { } cs && cs.World.PlayerControl)
                     {
                         refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
+                        checkedRefusal = true;
                         if (string.IsNullOrEmpty(refusal)) break;
                         bool transient = refusal == FFXU.Interop.FfxGame.MapJumpChecking
                             || refusal.IndexOf("paused", StringComparison.OrdinalIgnoreCase) >= 0
@@ -251,7 +253,7 @@ namespace FFXU.Runtime
                     }
                     yield return null;
                 }
-                if (refusal == null) refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
+                if (!checkedRefusal) refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
                 if (!string.IsNullOrEmpty(refusal)) { Log($"FAIL: warp {_warpMap}:{_warpEnt} refused: {refusal}"); SelfTestExit.Quit(1); yield break; }
                 string? err = null;
                 yield return FireCensusSelfTest.WarpToMap(host, _warpMap, _warpEnt, Late, e => err = e);
@@ -267,6 +269,7 @@ namespace FFXU.Runtime
                     }
                     yield return null;
                 }
+                if (Late()) { Log($"FAIL: timed out waiting after warp {_warpMap}:{_warpEnt}"); SelfTestExit.Quit(1); yield break; }
             }
             var s = host.View.Current;
             if (s == null || world == null) { Log("FAIL: no field with the player's control"); SelfTestExit.Quit(1); yield break; }

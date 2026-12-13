@@ -219,8 +219,11 @@ namespace FFXU.Runtime
             }
         }
 
-        private static void Clear(RasterCommandBuffer cmd) =>
-            cmd.DrawProcedural(Matrix4x4.identity, _clear!, 0, MeshTopology.Triangles, 3, 1);
+        private static void Clear(RasterCommandBuffer cmd)
+        {
+            if (_clear == null) return;
+            cmd.DrawProcedural(Matrix4x4.identity, _clear, 0, MeshTopology.Triangles, 3, 1);
+        }
 
         private static IEnumerable<RTHandle> Targets()
         {

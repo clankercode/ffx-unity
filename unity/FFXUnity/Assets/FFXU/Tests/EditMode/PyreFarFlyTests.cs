@@ -43,22 +43,25 @@ namespace FFXU.Tests
             Assert.That(far, Is.GreaterThan(mid).And.LessThanOrEqualTo(PyreSmokeMath.MaxFarWarmth));
             Assert.That(PyreSmokeMath.FarWarmth(0f, farFlyFade: true), Is.EqualTo(PyreSmokeMath.MaxFarWarmth).Within(1e-5f));
 
-            // End-to-end mesh vertices (both Burst jobs and managed): a near placed fly writes C.y == 0;
-            // a far placed fly writes C.y > 0.3 on both its ribbon and its light quad.
+            // End-to-end mesh vertices (both Burst jobs and managed): a near placed fly (including at ikai06 near
+            // distance z=86) writes C.y == 0 on both its light quad and every ribbon vertex; a far placed fly writes
+            // C.y > 0.3 on both; with FarFlyFade off every vertex writes C.y == 0.
             if (!PyreSmoke.Available) return;
             var go = new GameObject("PyreFarFlyTests warmth camera");
             var smoke = new PyreSmoke(null);
+            bool prevFade = PyreSmoke.FarFlyFade;
             try
             {
+                PyreSmoke.FarFlyFade = true;
                 var cam = go.AddComponent<Camera>();
                 cam.fieldOfView = 30f;
                 cam.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
-                var nearH = smoke.SpawnPlaced(new Vector3(0f, 0f, 20f), 0.9f, 1.5f, 11u, history: 0.7f, group: 0x197);
-                var farH = smoke.SpawnPlaced(new Vector3(0f, 0f, 600f), 0.9f, 1.5f, 22u, history: 0.7f, group: 0x197);
+                var nearH = smoke.SpawnPlaced(new Vector3(0f, 0f, 86f), 0.9f, 1.025f, 11u, history: 0.7f, group: 0x197);
+                var farH = smoke.SpawnPlaced(new Vector3(0f, 0f, 300f), 0.9f, 1.025f, 22u, history: 0.7f, group: 0x197);
                 for (int step = 1; step <= 6; step++)
                 {
-                    smoke.UpdatePlaced(nearH, new Vector3(step * 0.2f, 0f, 20f), 0.9f, 1.5f, 1f / 60f);
-                    smoke.UpdatePlaced(farH, new Vector3(step * 0.2f, 0f, 600f), 0.9f, 1.5f, 1f / 60f);
+                    smoke.UpdatePlaced(nearH, new Vector3(step * 0.2f, 0f, 86f), 0.9f, 1.025f, 1f / 60f);
+                    smoke.UpdatePlaced(farH, new Vector3(step * 0.2f, 0f, 300f), 0.9f, 1.025f, 1f / 60f);
                 }
                 foreach (bool useJobs in new[] { true, false })
                 {
@@ -73,7 +76,7 @@ namespace FFXU.Tests
                     float nearLightWarm = -1f, farLightWarm = -1f, nearRibbonWarm = -1f, farRibbonWarm = -1f;
                     for (int i = 0; i < pos.Count; i++)
                     {
-                        bool isNear = pos[i].z < 100f;
+                        bool isNear = pos[i].z < 150f;
                         bool isLight = a[i].w > 0.5f;
                         if (isNear && isLight) nearLightWarm = Mathf.Max(nearLightWarm, c[i].y);
                         else if (!isNear && isLight) farLightWarm = Mathf.Max(farLightWarm, c[i].y);
@@ -86,8 +89,17 @@ namespace FFXU.Tests
                     Assert.That(farLightWarm, Is.GreaterThan(0.3f), $"{mode}: far light quad warms toward game hue");
                     Assert.That(farRibbonWarm, Is.GreaterThan(0.3f), $"{mode}: far ribbon warms toward game hue");
                 }
+                PyreSmoke.FarFlyFade = false;
+                smoke.UseJobs = true;
+                smoke.FlushForTest(cam, gamma: true);
+                var cOff = new System.Collections.Generic.List<Vector2>();
+                smoke.SnapshotMeshForTest(new System.Collections.Generic.List<Vector3>(), new System.Collections.Generic.List<Vector4>(),
+                    new System.Collections.Generic.List<Vector4>(), cOff, new System.Collections.Generic.List<ushort>());
+                float maxOff = 0f;
+                for (int i = 0; i < cOff.Count; i++) maxOff = Mathf.Max(maxOff, cOff[i].y);
+                Assert.That(maxOff, Is.EqualTo(0f), "FarFlyFade=false writes zero warmth");
             }
-            finally { smoke.Dispose(); Object.DestroyImmediate(go); }
+            finally { PyreSmoke.FarFlyFade = prevFade; smoke.Dispose(); Object.DestroyImmediate(go); }
         }
     }
 }
