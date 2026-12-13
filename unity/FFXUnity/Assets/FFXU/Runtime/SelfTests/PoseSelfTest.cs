@@ -73,6 +73,7 @@ namespace FFXU.Runtime
         private string? _closeUp, _watchActor;
         private int _clipFrames, _clipPending;
         private bool _watchClipping;
+        private bool _fightClipped;
         private double _closeUpWait = -1;
         private bool _closeUpUnderCover;
         private int _closeUpFrame = -1;
@@ -364,6 +365,13 @@ namespace FFXU.Runtime
                 // lane B160: the spike census, fighting (Attack on the first target) so the monsters move and die
                 case 10:
                     _census.Sample(world, s, host.View.Alpha, _spikesAll);
+                    TraceWatchActor(host, world, s); // lane B300: --pose-watch-actor in the fight too (an ejected member)
+                    // lane B300: --pose-clip=N records the fight too (N frames at 60 fps from the fight's start)
+                    if (_clipFrames > 0 && _shotDir != null && !_watchClipping && !_fightClipped)
+                    {
+                        _watchClipping = _fightClipped = true;
+                        StartCoroutine(WatchClip(host, _clipFrames));
+                    }
                     if (!_idle && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
                     if (_closing) break;
                     if ((now - _spikesFrom >= _spikes || !s.World.Battle && now - _spikesFrom > 3) && _battles.Count > 0)
@@ -1005,18 +1013,25 @@ namespace FFXU.Runtime
             if (_actorTrace == null && _shotDir != null)
             {
                 Directory.CreateDirectory(_shotDir);
-                _actorTrace = new StreamWriter(Path.Combine(Path.GetFullPath(_shotDir), $"trace-{_watchActor}.txt")) { AutoFlush = true };
+                _actorTrace = new StreamWriter(Path.Combine(Path.GetFullPath(_shotDir), $"trace-{_watchActor.Replace(',', '+')}.txt")) { AutoFlush = true };
             }
             var cloth = EffectsRuntime.Instance?.Cloth;
             foreach (var a in s.Actors)
             {
-                if (a.Model != _watchActor) continue;
+                // lane B300: a comma list of models (every party member, to catch the one a monster ejects)
+                if (a.Model != _watchActor && Array.IndexOf(_watchActor.Split(','), a.Model) < 0) continue;
                 var sb = new StringBuilder();
+                if (_watchActor.IndexOf(',') >= 0) sb.Append(a.Model).Append(' ');
                 var rootPos = GameStateView.FieldPoint(new Vector3(a.Position[0], a.Position[1], a.Position[2]));
                 var rootM = GameStateView.FieldTransform(a.World);
                 sb.Append($"u={s.Update} t={Time.realtimeSinceStartupAsDouble - _entered:F3}s cut={(host.View.Cut ? 1 : 0)} alpha={host.View.Alpha:F2} ");
                 sb.Append($"id=0x{a.Id:x} slot={a.Slot} drawn={(a.Drawn ? 1 : 0)} hide=0x{a.Hidden:x} mot=0x{a.Motion:x}@{a.MotionFrame:F1} ");
                 sb.Append($"par={a.Parent}:{a.ParentBone} pos={rootPos:F2} wPos={rootM.Origin:F2} ");
+                // lane B300: what FFXU draws of it (root on/off, its layer, the game's alpha and flags)
+                var drawnRoot = world.ActorRoot(a.Slot);
+                sb.Append($"a={a.Alpha:F2} f2=0x{a.Flags2:x} ffxu={(drawnRoot == null ? "-" : drawnRoot.gameObject.activeInHierarchy ? "on" : "off")}");
+                if (drawnRoot != null) sb.Append($":L{drawnRoot.gameObject.layer}@{drawnRoot.position:F1}");
+                sb.Append(' ').Append(world.VfxTrace(a.Slot)).Append(' ');
                 sb.Append("mdls=[");
                 for (int i = 0; i < a.Models.Count; i++) sb.Append(i == 0 ? "" : ",").Append($"{i}:b{a.Models[i].Base}:{(a.Models[i].Skinned ? "S" : "R")}");
                 sb.Append("] bones=[");

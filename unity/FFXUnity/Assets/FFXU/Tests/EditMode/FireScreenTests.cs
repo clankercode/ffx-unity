@@ -1251,10 +1251,10 @@ public sealed class FireScreenTests
         var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
         Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(0, 1.0 / 30.0, 0.5f, false, false)),
             Is.EqualTo(1));
-        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "on the doll");
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), doll.position), Is.LessThan(0.01f), "on the doll");
         doll.position += new Vector3(-2f, 1f, 0f);
         tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, new GameMoment(0, 1.0 / 30.0, 0.5f, false, false));
-        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "follows the doll as drawn");
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), doll.position), Is.LessThan(0.01f), "follows the doll as drawn");
     }
 
     [Test]
@@ -1273,11 +1273,11 @@ public sealed class FireScreenTests
         var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
         var moment = new GameMoment(0, 1.0 / 30.0, 0.5f, false, false);
         tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
-        Assert.That(Vector3.Distance(sources[0].Base, doll.position), Is.LessThan(0.01f), "on the doll at the capture");
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), doll.position), Is.LessThan(0.01f), "on the doll at the capture");
         // the next drawn frame, same capture: the doll's mesh has moved 0.6 about its part
         w.Centres[15] = new Vector3(0.6f, 0.1f, 0f);
         tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
-        Assert.That(Vector3.Distance(sources[0].Base, doll.TransformPoint(w.Centres[15])), Is.LessThan(0.01f),
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), doll.TransformPoint(w.Centres[15])), Is.LessThan(0.01f),
             "on the doll as drawn this frame");
     }
 
@@ -1495,5 +1495,127 @@ public sealed class FireScreenTests
             fire.Dispose();
             UnityEngine.Object.DestroyImmediate(camGo);
         }
+    }
+
+    /// <summary>Lane B300: where a compact flame's body is centred (its middle, <see cref="WeaponFireTracker.GearMiddle"/> up).</summary>
+    private static Vector3 GearMiddle(in FireSource s) => s.Base + Vector3.up * (WeaponFireTracker.GearMiddle * s.Height);
+
+    [Test]
+    public void ACompactFlameIsSizedByItsGearNotBySpritesSpread()
+    {
+        // owner report 2026-12-13_2358 (mtgz01, Rikku's claw in Remastered: "too big, swallows her"): the claw w062
+        // (about 5 x 6 x 6 drawn) got r 2.20 h 5.20, the old floors' and caps' top, from the sprites' 8-unit spread.
+        // A compact flame is sized from the gear it burns on: a share of its middle side, within the gear bounds.
+        using var w = new FakeWeapons();
+        w.Character(6, new Vector3(40f, 0f, -30f));
+        var claw = w.Add(11, 6, new Vector3(39f, 6.6f, -30.8f), new Vector3(4.6f, 6.1f, 5.8f), 2.4f);
+        var cap = new FakeCapture();
+        uint rikku = WeaponOwner(6);
+        for (int i = 0; i < 16; i++)
+            cap.Card(rikku, claw.position + new Vector3(1.4f * Mathf.Sin(i), -2.6f + 0.35f * i, 1.4f * Mathf.Cos(i)), 1.0f);
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 0f, default, w.Line), Is.EqualTo(1));
+        var s = sources[0];
+        Assert.That(s.BladeSheet, Is.False, "the claw is gear: one plume");
+        Assert.That(s.Height, Is.LessThanOrEqualTo(WeaponFireTracker.GearHeightShare * 5.8f + 1e-3f), "no taller than its share of the claw");
+        Assert.That(s.Radius, Is.LessThanOrEqualTo(WeaponFireTracker.GearRadiusShare * 5.8f + 1e-3f), "no wider than its share of the claw");
+        Assert.That(s.Height, Is.LessThan(3.5f), "not the 5.2 bonfire that covered her");
+
+        // a small doll with the same wide sprites: a small flame (the old floor alone was 2.2 tall, 0.9 wide)
+        using var w2 = new FakeWeapons();
+        w2.Character(5, new Vector3(20f, 0f, 30f));
+        var doll = w2.Add(15, 5, new Vector3(20f, 5f, 30f), new Vector3(1.0f, 1.2f, 0.8f), 1.5f);
+        var cap2 = new FakeCapture();
+        for (int i = 0; i < 16; i++)
+            cap2.Card(WeaponOwner(5), doll.position + new Vector3(0.4f * Mathf.Sin(i), 0.15f * i, 0.4f * Mathf.Cos(i)), 0.6f);
+        var t2 = new WeaponFireTracker();
+        t2.ObserveCapture(cap2.Frame, 1, cap2.OwnerOf, w2.Actors, w2.RootOf, w2.Shown, w2.Line);
+        Assert.That(t2.EmitSources(w2.RootOf, sources, w2.Shown, null, 0f, default, w2.Line), Is.EqualTo(1));
+        Assert.That(sources[0].Height, Is.LessThan(1.2f), "a doll's flame, not a campfire");
+        Assert.That(sources[0].Radius, Is.LessThan(0.5f));
+    }
+
+    [Test]
+    public void ACompactFlameBurnsOnItsGearNotOverTheBodyAboveIt()
+    {
+        // owner report 2026-12-13_2358: the plume stood on the claw's centre and rose its whole height from there, over
+        // Rikku's hip and chest, with the claw itself showing under it. The flame's middle sits where the game's fire burns
+        // on the gear as drawn, so its body spans the gear; its top never reaches far above the gear's own top.
+        using var w = new FakeWeapons();
+        w.Character(6, new Vector3(40f, 0f, -30f));
+        var claw = w.Add(11, 6, new Vector3(39f, 6.6f, -30.8f), new Vector3(4.6f, 6.1f, 5.8f), 2.4f);
+        var cap = new FakeCapture();
+        for (int i = 0; i < 12; i++) cap.Card(WeaponOwner(6), claw.position + new Vector3(0.3f * (i % 3), -1.5f + 0.3f * i, 0f));
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        var moment = new GameMoment(0, 1.0 / 30.0, 0.5f, false, false);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line), Is.EqualTo(1));
+        var s = sources[0];
+        var onClaw = new Vector3(0.3f, 0.15f, 0f); // the sprites' centre on the claw
+        Assert.That(Vector3.Distance(GearMiddle(s), claw.position + onClaw), Is.LessThan(0.01f), "the flame's middle on the claw");
+        Assert.That(s.Base.y, Is.LessThan(claw.position.y), "it starts below the claw's centre, not on it");
+        float clawTop = claw.position.y + 0.5f * 6.1f;
+        Assert.That(s.Base.y + s.Height, Is.LessThanOrEqualTo(clawTop + 0.5f), "its top stays by the claw's top, not over her chest");
+        // the claw swings up: the flame goes with it, its middle still on the claw
+        claw.position += new Vector3(1f, 2.5f, -0.5f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), claw.position + onClaw), Is.LessThan(0.01f), "follows the claw as drawn");
+    }
+
+    [Test]
+    public void AGearBurnsWhereTheGamesFireBurnsOnItNotInsideIt()
+    {
+        // lane B300 (Wakka's ball w045, about 6 across): the plume on the ball's centre was hidden inside the ball in
+        // Remastered, while Classic shows the fire on its surface. The plume's middle goes where the game's fire burns on
+        // the gear, in the gear's own space, so it follows the gear as it turns.
+        using var w = new FakeWeapons();
+        w.Character(3, new Vector3(22f, 0f, -86f));
+        var ball = w.Add(11, 3, new Vector3(22.4f, 9.5f, -86.2f), new Vector3(6.4f, 5.8f, 5.8f), 1.0f);
+        var cap = new FakeCapture();
+        var surface = new Vector3(-0.45f, 0.5f, 2.6f); // on the ball's skin, towards the camera
+        for (int i = 0; i < 12; i++)
+            cap.Card(WeaponOwner(3), ball.position + surface + new Vector3(0.25f * Mathf.Sin(i), 0.2f * Mathf.Cos(i), 0.1f * (i % 2)));
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        var moment = new GameMoment(0, 1.0 / 30.0, 0.5f, false, false);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line), Is.EqualTo(1));
+        Vector3 mid = GearMiddle(sources[0]);
+        Vector3 fire = ball.position + surface + new Vector3(0f, 0f, 0.05f);
+        Assert.That(Vector3.Distance(mid, fire), Is.LessThan(0.3f), "on the ball's surface where the game burns");
+        Assert.That(Vector3.Distance(mid, ball.position), Is.GreaterThan(2f), "not buried at the ball's centre");
+        // the ball turns half round in the hand: the fire stays on the same spot of the ball
+        ball.rotation = Quaternion.Euler(0f, 180f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), ball.TransformPoint(surface + new Vector3(0f, 0f, 0.05f))),
+            Is.LessThan(0.3f), "turns with the ball");
+        // a capture mid-swing whose sprites trail off the ball leaves the settled spot alone
+        var trail = new FakeCapture();
+        for (int i = 0; i < 12; i++) trail.Card(WeaponOwner(3), ball.position + new Vector3(4.5f, 0.1f * i, 0f));
+        tracker.ObserveCapture(trail.Frame, 2, trail.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), ball.TransformPoint(surface + new Vector3(0f, 0f, 0.05f))),
+            Is.LessThan(0.3f), "a trail off the gear does not move it");
+    }
+
+    [Test]
+    public void GearFlameSizeFollowsTheGearsMiddleSideWithinItsBounds()
+    {
+        // lane B300: every compact gear (claws, dolls, a ball, an enemy's burning club) by one rule
+        WeaponFireTracker.GearFlameSize(new Vector3(4.6f, 6.1f, 5.8f), out float r, out float h);
+        Assert.That(h, Is.EqualTo(WeaponFireTracker.GearHeightShare * 5.8f).Within(1e-4f), "the middle side, whatever its axis");
+        Assert.That(r, Is.EqualTo(WeaponFireTracker.GearRadiusShare * 5.8f).Within(1e-4f));
+        WeaponFireTracker.GearFlameSize(new Vector3(5.8f, 4.6f, 6.1f), out float r2, out float h2);
+        Assert.That(h2, Is.EqualTo(h).Within(1e-5f), "turning the gear does not change its flame");
+        Assert.That(r2, Is.EqualTo(r).Within(1e-5f));
+        WeaponFireTracker.GearFlameSize(new Vector3(0.1f, 0.1f, 0.1f), out float rs, out float hs);
+        Assert.That(hs, Is.EqualTo(WeaponFireTracker.GearMinHeight));
+        Assert.That(rs, Is.EqualTo(WeaponFireTracker.GearMinRadius));
+        WeaponFireTracker.GearFlameSize(new Vector3(40f, 40f, 40f), out float rb, out float hb);
+        Assert.That(hb, Is.EqualTo(WeaponFireTracker.GearMaxHeight));
+        Assert.That(rb, Is.EqualTo(WeaponFireTracker.GearMaxRadius));
     }
 }

@@ -52,6 +52,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
             ["c105"] = new BlinkSpec(BothEyes, 34f), // Wakka
             ["c106"] = new BlinkSpec(new[] { Animation.CanonicalRig.EyelidR }, 34f), // Lulu (visible eye; bangs cover the other)
             ["c108"] = new BlinkSpec(BothEyes, 34f), // Seymour
+            // Lane B302: FFX-2 HD cutscene models carry Eyelid.L/Eyelid.R chains (pt 21/22, local rest 0,0,0).
+            ["x2_c201"] = new BlinkSpec(BothEyes, 34f), // Yuna Gunner HD
+            ["x2_c202"] = new BlinkSpec(BothEyes, 34f), // Rikku Thief HD
         };
 
         private readonly Transform[] _lids;

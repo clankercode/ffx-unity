@@ -130,6 +130,8 @@ int32_t ffxu_classic_model_bases(const char *name, uint16_t *out, int32_t cap);
 /* Lane B208: per-strand cloth parameters from a character's PS2 .chr file
  * ([{model,strand,gravity,damping,fixedPts,totalPts,anchors,collisions,maxRods,minRods,fixRods}]). */
 int32_t ffxu_classic_cloth_params(ffxu_game *g, const char *name, char *buf, uint32_t cap);
+/* Lane B302: 1 when sibling data/FFX2_Data.vbf is available beside FFX_Data.vbf, 0 otherwise. */
+int32_t ffxu_classic_has_x2_archive(void);
 int32_t ffxu_loc_text(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 int32_t ffxu_loc_text_utf8(ffxu_game *g, int64_t index, const char *language, char *buf, uint32_t cap);
 

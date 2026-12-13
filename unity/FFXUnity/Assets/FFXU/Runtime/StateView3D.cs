@@ -442,7 +442,13 @@ namespace FFXU.Runtime
             BenchProbe.End("pose/actors_total", actorsProbe);
             AfterActors?.Invoke(this, view);
             if (_directSocketProps.Count > 0) PlaceOnSockets(_directSocketProps);
-            if (_replacementClothCount > 0) TickReplacementCloth(view);
+            if (_replacementClothCount > 0)
+            {
+                // review (B302): its own probe; it ran after pose/actors_total ended, so swap cost had no name
+                long clothProbe = BenchProbe.Begin();
+                TickReplacementCloth(view);
+                BenchProbe.End("pose/cloth", clothProbe);
+            }
             NoteReveal(view, s);
             // what placing and posing the characters costs, for the checks (--selftest-pose): an average over a second or so
             double ms = (System.Diagnostics.Stopwatch.GetTimestamp() - began) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -812,6 +818,11 @@ namespace FFXU.Runtime
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
+            if (swapped && Looks.ModelDetail.ModelDetailSettings.IsX2Model(n.Model))
+            {
+                AttachX2Canonical(n, seed);
+                return;
+            }
             if (swapped)
             {
                 var skelMap = BuildModelRetarget(n.GameModel, n.Model);
@@ -846,6 +857,61 @@ namespace FFXU.Runtime
             n.MappedTried = WantsMappedView();
             n.MappedView = n.MappedTried ? CreateMappedView(n) : null;
             if (n.MappedTried) AttachIdentityRetarget(n);
+        }
+
+        /// <summary>
+        /// Lane B302: drives an FFX-2 character model (<c>x2_*</c>) from FFX's live skeleton via canonical rig
+        /// retargeting (<see cref="Animation.RetargetRig.Build"/>) plus gravity-draped <see cref="Animation.ClothChainDriver"/>
+        /// for bone-skinned scarf, braid, hair, and skirt chains.
+        /// </summary>
+        private void AttachX2Canonical(ActorNode n, int seed)
+        {
+            var driver = new BoneDriver(n.Instance!);
+            var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true)) : null;
+            var shownMap = _library != null ? Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true)) : null;
+            Animation.RetargetRig? rig = null;
+            if (gameMap != null && shownMap != null && gameMap.Kind == Animation.RigKind.Person && shownMap.Kind == Animation.RigKind.Person)
+            {
+                var shownNames = new string?[driver.BoneCount];
+                for (int i = 0; i < driver.BoneCount; i++)
+                {
+                    int elem = driver.Descs[i].Element;
+                    if (elem >= 0)
+                    {
+                        string name = shownMap.BoneOn(elem);
+                        if (name.Length > 0) shownNames[i] = name;
+                    }
+                }
+                rig = Animation.RetargetRig.Build(
+                    gameMap, shownNames, driver.Descs,
+                    n.Instance!.Root.transform.localRotation,
+                    1f, Vector3.zero, Animation.HipsScaling.LegLength);
+                driver.Retarget = new Animation.RetargetState(rig) { GameMap = gameMap };
+                driver.RetargetAlways = true;
+            }
+            else
+            {
+                Debug.LogWarning($"ffx x2-models: missing person RigMap for {n.GameModel} (has={gameMap != null}) or {n.Model} (has={shownMap != null})");
+            }
+            n.Bones = driver;
+            n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed, shownMap);
+            n.RetargetView = null;
+            n.MappedTried = true;
+            n.MappedView = gameMap != null && shownMap != null
+                ? Animation.RigMappedView.Create(n, gameMap, shownMap, n.Instance!.Root.transform)
+                : null;
+            if (rig != null && shownMap != null)
+            {
+                var chainSpecs = Animation.ClothChainDriver.BuildSpecsFromRigMap(driver, shownMap, rig, drapeWithGravity: true, gravity: 98.1f);
+                n.ClothChains = Animation.ClothChainDriver.Create(driver, rig, n.MappedView, chainSpecs);
+                Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
+                    + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, "
+                    + $"cloth={n.Instance.Cloth.Count}, chains={n.ClothChains?.ChainCount ?? 0})");
+            }
+            else
+            {
+                n.ClothChains = null;
+            }
         }
 
         /// <summary>Lane B168: <c>--rig-seam=identity</c> also poses the game's own skeleton through the retarget
@@ -1157,7 +1223,8 @@ namespace FFXU.Runtime
                 if (asset is { IsCompleted: true } && (asset.Result == null || !asset.IsCompletedSuccessfully))
                 { _unreadable.Add(pair.Key); continue; }
                 if (started >= 1 || !lowReady || asset is not { IsCompletedSuccessfully: true, Result: not null }) continue;
-                StartStage(pair.Key, asset.Result, swapped);
+                bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsX2Model(visual);
+                StartStage(pair.Key, asset.Result, drapeCloth);
                 started++;
             }
             // Hold a staged instance aside, not on the live slot. The reveal counts it as ready; if the pool
@@ -1251,7 +1318,9 @@ namespace FFXU.Runtime
 
         private Looks.ModelDetail.ClothRetargetMap? BuildClothRetarget(string gameModel, string visualModel)
         {
-            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) || _library == null)
+            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
+                || Looks.ModelDetail.ModelDetailSettings.IsX2Model(visualModel)
+                || _library == null)
                 return null;
             var lowPath = _library.Path("chr", gameModel);
             var highPath = _library.Path("chr", visualModel);
@@ -1922,10 +1991,11 @@ namespace FFXU.Runtime
                     bool lowReady = !swapped || _library.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
                     if (lowReady && visualLoad?.IsCompletedSuccessfully == true && visualLoad.Result != null)
                     {
-                        var clothRetarget = swapped ? BuildClothRetarget(a.Model, visual) : null;
+                        bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsX2Model(visual);
+                        var clothRetarget = drapeCloth ? BuildClothRetarget(a.Model, visual) : null;
                         // Lane B246: a room not shown yet waits for its characters' hair under the cover; a character that
                         // arrives in play is shown on the plain meshes at once and takes its hair when it is ready.
-                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, swapped, clothRetarget,
+                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, drapeCloth, clothRetarget,
                             waitHair: _revealLevel != MapLevel);
                     }
                 }
@@ -1946,7 +2016,12 @@ namespace FFXU.Runtime
                 bool shown = ((f.Shown || vfxDrawn) && vfxOpacity > VfxActorDraws.ZeroThreshold)
                     || over is { KeepShown: true } || forced > 0f;
                 if (forced == 0f) shown = false;
-                bool portraitOnly = !shown && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
+                // Lane B302: hide forearm-replacing FFX claws held by FFX-2 Rikku (x2_c026/x2_c202) so they never overlap her sleeved forearm.
+                bool hiddenByX2Holder = a.Parent >= 0
+                    && _actors.TryGetValue((ushort)a.Parent, out var propHolder)
+                    && Looks.ModelDetail.ModelDetailSettings.ShouldHideHeldProp(propHolder.Model, a.ParentBone);
+                if (hiddenByX2Holder) shown = false;
+                bool portraitOnly = !shown && !hiddenByX2Holder && forced != 0f && !UI.Battle.BattlePortraits.OffscreenFreeze
                     && n.Instance != null && !HideCharacters
                     && IsPortraitSlot(a.Slot, a.Parent, snapActors, _portraitSlots, battleView)
                     && (GameStateView.CulledByGameCamera(a, magic) || GameStateView.HiddenByBattleCamera(a, magic));
@@ -1967,7 +2042,11 @@ namespace FFXU.Runtime
                     n.Root.transform.localScale = Vector3.one;
                     _reserveHolderNodes.Add(a.Slot);
                     if (!_noHiddenParts)
-                        n.HiddenApplied = _hidden.Apply(n.Instance!, ReserveHiddenMask(a.Slot, n.GameModel), n.HiddenApplied);
+                    {
+                        ulong rMask = Looks.ModelDetail.ModelDetailSettings.RemapHiddenPartsMask(
+                            n.GameModel, n.Model, ReserveHiddenMask(a.Slot, n.GameModel));
+                        n.HiddenApplied = _hidden.Apply(n.Instance!, rMask, n.HiddenApplied);
+                    }
                     // lane B145: the member's own idle loop, every drawn frame, by the game's clock (blended GameTime:
                     // follows game speed, frozen while paused); clips load off the main thread so the first open never
                     // hitches and BattlePortraits skips drawing until the first pose is applied
@@ -1977,7 +2056,8 @@ namespace FFXU.Runtime
                         bool first = false;
                         if (!applied)
                         {
-                            if (!ReserveIdle.TryFor(n.GameModel, a.Motion, out var loaded))
+                            bool x2 = Looks.ModelDetail.ModelDetailSettings.IsX2Model(n.Model);
+                            if (!ReserveIdle.TryFor(x2 ? n.Model : n.GameModel, x2 ? 0u : a.Motion, out var loaded))
                                 continue;
                             _reserveRestApplied.Add(a.Slot);
                             _reserveClips[a.Slot] = loaded;
@@ -2040,7 +2120,7 @@ namespace FFXU.Runtime
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
                 // review (B168): and on the stand-in, in either look (it is retargeted in both)
                 // lane B176: and on swapped high-detail field models (posed through the animation layer)
-                if ((mappedSeam || standIns || highDetail) && a.Parent >= 0 && over == null) _socketProps.Add(n);
+                if ((mappedSeam || standIns || highDetail || Looks.ModelDetail.ModelDetailSettings.AnyX2Active) && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
                 var size = RootScale(a.World);
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
@@ -3492,6 +3572,9 @@ namespace FFXU.Runtime
         /// <summary>Review (B181): whether the game draws <paramref name="slot"/> in its VFX pass this update (its own dissolve).</summary>
         internal bool GameDissolves(ushort slot) => !_noVfxActors && _vfxActors.IsDrawn(slot);
 
+        /// <summary>Lane B300 (pose trace): the game's VFX-pass draw of <paramref name="slot"/> this update and its mesh alpha.</summary>
+        internal string VfxTrace(ushort slot) => _vfxActors.Trace(slot);
+
         internal ClassicLibrary.Instance? ActorModel(ushort slot) => _actors.TryGetValue(slot, out var node) ? node.Instance : null;
 
         /// <summary>Lane B159: per-room geometry audit counts comparing game drawn state vs FFXU drawn state.</summary>
@@ -3705,7 +3788,7 @@ namespace FFXU.Runtime
                     continue;
                 }
                 var cache = EnsureReserveHolderCache(slot, holder);
-                var points = UI.PartyPicker.PartyPickerStage.PointsOf(holder.GameModel);
+                var points = UI.PartyPicker.PartyPickerStage.PointsOf(holder.Model);
                 if (stage.Place(slot, holder.Instance, holder.Bones, cache.AllBones, points, show: true))
                     _reserveWeaponPlaced.Add(slot);
             }
