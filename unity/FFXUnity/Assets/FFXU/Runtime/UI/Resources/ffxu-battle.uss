@@ -495,3 +495,54 @@ Button.cam-on:hover { color: #14272a; background-color: #a3ddd1; border-color: #
 .reserve-classic .reserve-tag { color: #c9cde8; }
 .reserve-classic .reserve-meter { border-radius: 0; background-color: #1d2248; }
 .reserve-classic .reserve-fill { border-radius: 0; }
+
+/* ---- lane B272: lasting status pills while aiming & enemy Overdrive gauge ---- */
+.status-pills { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 2px; }
+.status-pill {
+    margin: 2px 4px 1px 0; padding: 1px 6px; font-size: 12px; border-radius: 3px;
+    -unity-font-style: bold; border-width: 1px; white-space: nowrap;
+}
+.target-statuses {
+    flex-direction: row; flex-wrap: nowrap; align-items: center; flex-shrink: 0;
+    margin-left: 6px;
+}
+.target-status-tag {
+    margin: 0 3px 0 0; padding: 0 4px; font-size: 11px; border-radius: 3px;
+    -unity-font-style: bold; border-width: 1px; white-space: nowrap; flex-shrink: 0;
+}
+.status-pill-buff { color: #0d2429; background-color: #84d8be; border-color: #b4efe0; }
+.status-pill-nul-fire { color: #1c1010; background-color: #f08a6c; border-color: #ffb8a0; }
+.status-pill-nul-water { color: #0e1c2b; background-color: #79aef2; border-color: #b0d2ff; }
+.status-pill-nul-lightning { color: #1c1708; background-color: #f3d26e; border-color: #ffe8a0; }
+.status-pill-nul-ice { color: #0b1f26; background-color: #8cdcf5; border-color: #c2efff; }
+.status-pill-stance { color: #e8f4f8; background-color: #2f5b72; border-color: #6ea8c4; }
+.status-pill-break { color: #1e1308; background-color: #f0a858; border-color: #ffd098; }
+.status-pill-debuff { color: #fff0f4; background-color: #a8425e; border-color: #e4849e; }
+.status-pill-more { color: #cfe6e0; background-color: rgba(24, 58, 66, 0.9); border-color: #5b8c88; }
+.sensor-classic .status-pill, .status-classic .target-status-tag { border-radius: 0; }
+
+/* Enemy Overdrive gauge inside aiming Sensor box */
+.sensor-od { flex-direction: row; align-items: center; margin-bottom: 4px; }
+.sensor-od-tag { margin: 0 8px 0 0; padding: 0; font-size: 11px; color: #ffd27a; -unity-font-style: bold; flex-shrink: 0; }
+.sensor-od-meter {
+    flex-grow: 1; height: 6px; border-radius: 3px; background-color: #2a4a52; overflow: hidden;
+    border-width: 1px; border-color: rgba(243, 199, 135, 0.45);
+}
+.sensor-od-fill { height: 100%; background-color: #e0a64a; border-radius: 2px; }
+.sensor-od.party-od-full .sensor-od-meter { background-color: #6b4a1e; border-color: #ffe1a0; }
+.sensor-od.party-od-full .sensor-od-fill { background-color: #ffd27a; transition-property: background-color; transition-duration: 0.45s; }
+.sensor-od.party-od-bright .sensor-od-fill { background-color: #fff3c8; }
+.sensor-od.party-od-bright .sensor-od-meter { border-color: #fff6d8; }
+.sensor-classic .sensor-od-meter { border-radius: 0; background-color: #1d2248; border-color: #c9cde8; }
+.sensor-classic .sensor-od-fill { border-radius: 0; }
+
+/* Native BattleHudView fallback Enemy Overdrive panel (shown when encounters mod is off/hidden) */
+.battle-enemy-od { padding: 7px 12px 9px 12px; min-width: 210px; }
+.enemy-od-row { margin-bottom: 4px; }
+.enemy-od-head { flex-direction: row; justify-content: space-between; align-items: flex-end; margin-bottom: 2px; }
+.enemy-od-name { margin: 0 12px 0 0; padding: 0; font-size: 16px; color: #f4f5ec; -unity-font-style: bold; }
+.enemy-od-row.party-od-full .enemy-od-name { color: #ffe1aa; }
+.enemy-od-stat { width: 100%; }
+.enemy-od-classic { background-color: rgba(10, 14, 40, 0.92); border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 2px; }
+.enemy-od-classic .party-meter { border-radius: 0; background-color: #1d2248; }
+.enemy-od-classic .party-fill { border-radius: 0; }
