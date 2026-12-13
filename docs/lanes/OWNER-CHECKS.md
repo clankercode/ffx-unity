@@ -1944,6 +1944,36 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      `--smooth-hands=on`) and open Esc › Settings: the pinned row reads `(command line)`, is greyed like Sensor
      under `--always-sensor`, stays greyed after F7 and back, and doesn't change your saved setting.
      Result:
+261. **No crash when party members fall to Anima** (B278 ragdoll-crash, 0c6667299). Your save 284 (Seymour,
+     Remastered, ×4): play the battle to the end. No crash, above all when a second member is KO'd shortly after the
+     first. KO'd fighters fall limp, lie on the floor, get pushed, and stand up when revived. Once more at ×1, and
+     once with F7 to Classic and back while someone lies KO'd. The Ragdolls workaround in 155's notes is no longer
+     needed.
+     Result:
+262. **Weapons on the reserve switch portraits** (B284 reserve-weapons, be462c586). Start a battle with someone in
+     reserve and open the Change list: every reserve portrait holds its weapon, both looks, also after F7. Swap
+     someone out, wait a turn, open the list: they hold theirs too. Change a reserve member's weapon between
+     battles: the new one shows. Win or flee, start another battle: still right, nothing doubled.
+     Result:
+263. **Loading screen clears when the game stops** (B287 load-followups, a065dc3c8). Quit to title (or let a load
+     fail) while a loading screen is up: the loading screen and its lowered sound go away at once, not after the
+     load's time limit.
+     Result:
+
+264. **Summon effects hold steady** (B271 summon-looks, 2349abd0c). Summon Shiva: the cold air at her feet no longer
+     flickers, and the ice shards and her face look right (not reproduced on our head). Summon Anima from the
+     overhead arrival camera: is the dark smudge or junk on the floor tiles still there? (Not checked at that camera.)
+     Result:
+265. **Interface scale slider** (B280 ui-scale-2, 67ee16c87). Settings › Interface › Interface scale: drag the
+     slider (the menu resizes when you pause or let go, never jumps), Esc mid-drag keeps the stop you were on;
+     Left/Right, pad and wheel step once. Top 162% (121% portrait), floor 27% at 1080p, 14% at 4K: is it readable?
+     **Question:** should Enter or the pad's South on Interface scale / Subtitle size reset them to 100%, or do nothing?
+     Result:
+266. **Auto Tech Copy in blitzball** (B283 blitz-techcopy, b25a6206e). At half-time Set Mark an opponent with a
+     technique your swimmer lacks, turn on Settings › Game › Blitzball › Auto Tech Copy (or `--blitz-auto-techcopy`).
+     When the "Techcopy!" banner slides in, FFXU presses Confirm in its second half; you see "learns"/"failed" and a
+     toast. Try ×1 and ×4; with it Off nothing is pressed for you.
+     Result:
 
 ## Done
 
