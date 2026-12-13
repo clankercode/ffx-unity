@@ -30,6 +30,35 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void StatsRowMapsMaxHpMaxMpAndAllEightEffectiveStatsInSaveOrder()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var snapshot = new FFXU.Api.Snapshot();
+            snapshot.Save.Valid = true;
+            // ply_save +0x24/+0x28/+0x2f..+0x36 (MsSetSaveParam equipment-adjusted effective values):
+            // HP, MP, Str, Def, Mag, MDef, Agi, Lck, Eva, Acc.
+            snapshot.Save.Members.Add(new FFXU.Api.PartyMember
+            {
+                MaxHp = 572,
+                MaxMp = 244,
+                Stats = new byte[] { 18, 31, 6, 7, 42, 26, 31, 28 },
+            });
+            var render = typeof(SphereGridView).GetMethod("RenderStats", System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance);
+            render.Invoke(view, new object[] { snapshot, 0 });
+            var stats = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-stats");
+            string[] expected = { "572", "244", "18", "31", "6", "7", "42", "26", "31", "28" };
+            for (int i = 0; i < expected.Length; i++)
+            {
+                var label = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(
+                    stats, $"sphere-stat-{i}");
+                Assert.That(label.text, Is.EqualTo(expected[i]), $"stat cell {i}");
+            }
+        }
+
+        [Test]
         public void HoverSwitchesFromEmptyToUnactivatedStatNode()
         {
             const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
@@ -109,6 +138,59 @@ namespace FFXU.Tests
             // No guessed labels for other panels.
             Assert.That(SphereGridView.RowName(1, 0, 9, "", "", ""), Is.EqualTo("#9"));
             Assert.That(SphereGridView.RowName(1, 0, 0, "", "", ""), Is.EqualTo(""));
+        }
+
+        [Test]
+        public void DockPanelsFlowBelowTopBarInHudColumnAndNeverOverlapStats()
+        {
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+
+            var column = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-hud-column");
+            var topBar = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-topbar");
+            var stats = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-stats");
+            var dockArea = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-dock-area");
+            var panel = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-panel");
+            var inspector = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-inspector");
+
+            Assert.That(column, Is.Not.Null, "HUD needs a flex-column container so docks never overlap the stats row");
+            Assert.That(dockArea, Is.Not.Null, "dock panels need a flex-flow area below the top bar");
+            Assert.That(topBar.parent, Is.SameAs(column), "top bar is a direct child of the HUD column");
+            Assert.That(stats.parent, Is.SameAs(topBar), "stats row sits inside the top bar");
+            Assert.That(dockArea.parent, Is.SameAs(column), "dock area is a sibling of the top bar in the HUD column");
+            Assert.That(column.IndexOf(dockArea), Is.GreaterThan(column.IndexOf(topBar)),
+                "dock area flows below the top bar on Frame 0 and at every aspect ratio");
+            Assert.That(panel.parent, Is.SameAs(dockArea),
+                "the [V] status hint and list panels live inside the dock area, never at a fixed root top offset");
+            Assert.That(inspector.parent, Is.SameAs(dockArea),
+                "the node inspector lives inside the dock area below the top bar");
+
+            string uss = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                UnityEngine.Application.dataPath, "FFXU/Runtime/UI/Resources/ffxu-sphere-grid.uss"));
+            var colRule = System.Text.RegularExpressions.Regex.Match(uss, @"\.sg-hud-column\s*\{([^}]*)\}");
+            Assert.That(colRule.Success, Is.True, ".sg-hud-column rule exists");
+            Assert.That(colRule.Groups[1].Value, Does.Contain("flex-direction: column;"));
+
+            var topRule = System.Text.RegularExpressions.Regex.Match(uss, @"(?<!\S)\.sg-topbar\s*\{([^}]*)\}");
+            Assert.That(topRule.Success, Is.True, ".sg-topbar rule exists");
+            Assert.That(topRule.Groups[1].Value, Does.Not.Contain("position: absolute;"),
+                ".sg-topbar stays in flex flow so its real height pushes docks down");
+            Assert.That(topRule.Groups[1].Value, Does.Contain("flex-shrink: 0;"));
+
+            var dockRule = System.Text.RegularExpressions.Regex.Match(uss, @"\.sg-dock-area\s*\{([^}]*)\}");
+            Assert.That(dockRule.Success, Is.True, ".sg-dock-area rule exists");
+            Assert.That(dockRule.Groups[1].Value, Does.Contain("flex-grow: 1;").And.Contain("margin-top:"));
+
+            var panelRule = System.Text.RegularExpressions.Regex.Match(uss, @"(?<!\S)\.sg-panel\s*\{([^}]*)\}");
+            Assert.That(panelRule.Success, Is.True, ".sg-panel rule exists");
+            Assert.That(panelRule.Groups[1].Value, Does.Contain("top: 0;"),
+                ".sg-panel anchors to the top of .sg-dock-area, not a fixed screen pixel offset");
         }
     }
 }
