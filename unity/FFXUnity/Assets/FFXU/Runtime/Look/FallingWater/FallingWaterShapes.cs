@@ -131,8 +131,8 @@ namespace FFXU.Runtime.Looks.FallingWater
 
         /// <summary>A shape the game stopped drawing this many updates ago is dropped.</summary>
         internal const int DropAfter = 20;
-        /// <summary>UVs beyond this are the game's unset values, not a place on the texture.</summary>
-        internal const float UvLimit = 64;
+        /// <summary>UVs beyond this are the game's unset values, not a place on the texture (shared with <see cref="EffectDrawView.UvLimit"/>).</summary>
+        internal const float UvLimit = EffectDrawView.UvLimit;
         internal const int MeasuresKept = 30;
 
         private static readonly Shape EmptyFrame = new Shape();
@@ -198,7 +198,8 @@ namespace FFXU.Runtime.Looks.FallingWater
             s.Draws++;
             if (s.Texture.Length == 0 && d.Texture is { Length: > 0 } t) s.Texture = t;
             if (s.TextureObject == null && texture != null) s.TextureObject = texture;
-            int end = Math.Min(d.First + d.Vertices, capture.VertexCount);
+            int visible = d.VisibleVertices;
+            int end = Math.Min(d.First + visible, capture.VertexCount);
             if (part == FallingWaterRules.Part.Sheet && (!_shapes.TryGetValue(id, out var existing) || existing.Measures < MeasuresKept))
             {
                 if (!_rawUvs.TryGetValue(id, out var raw)) _rawUvs[id] = raw = new List<Vector2>(256);
@@ -214,7 +215,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             {
                 int a = capture.Indices[d.IndexFirst + k], b = capture.Indices[d.IndexFirst + k + 1], c = capture.Indices[d.IndexFirst + k + 2];
                 s.Offered++;
-                if (a >= d.Vertices || b >= d.Vertices || c >= d.Vertices || a == b || b == c || a == c) { s.OutOfRange++; continue; }
+                if (a >= visible || b >= visible || c >= visible || a == b || b == c || a == c) { s.OutOfRange++; continue; }
                 if (!Sound(capture, d.First + a) || !Sound(capture, d.First + b) || !Sound(capture, d.First + c)) { s.Unsound++; continue; }
                 s.Triangles.Add(baseIndex + a); s.Triangles.Add(baseIndex + b); s.Triangles.Add(baseIndex + c);
             }
@@ -233,8 +234,7 @@ namespace FFXU.Runtime.Looks.FallingWater
         private static bool Sound(EffectDrawView.Frame capture, int i)
         {
             if (i >= capture.VertexCount) return false;
-            var uv = capture.Uvs[i];
-            return EffectDrawView.Blendable(capture.Positions[i], capture.Colours[i]) && Mathf.Abs(uv.x) < UvLimit && Mathf.Abs(uv.y) < UvLimit;
+            return EffectDrawView.Blendable(capture.Positions[i], capture.Colours[i]) && EffectDrawView.UvSet(capture.Uvs[i]);
         }
 
         /// <summary>The capture's draws are done: each id's staging shape is kept when it is the first or a fuller one.</summary>
@@ -349,7 +349,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             for (int i = 0; i < n; i++)
             {
                 Vector2 a = before[i], b = now[i];
-                if (Mathf.Abs(a.x) >= UvLimit || Mathf.Abs(a.y) >= UvLimit || Mathf.Abs(b.x) >= UvLimit || Mathf.Abs(b.y) >= UvLimit) continue;
+                if (!EffectDrawView.UvSet(a) || !EffectDrawView.UvSet(b)) continue;
                 float x = b.x - a.x, y = b.y - a.y;
                 dx.Add(x - Mathf.Round(x)); dy.Add(y - Mathf.Round(y));
             }

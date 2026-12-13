@@ -660,4 +660,233 @@ public sealed class FxCaptureCostTests
         blend.Blend(f, 0);
         for (int k = held; k < held + 4; k++) Assert.AreEqual(f.Colours[k], blend.Colours[k], "the CPU blend agrees");
     }
+
+    private static WireDraw QuadPair(ulong key, string tex, int quads, float x0, Color c0, float x1, Color c1, uint flags = 8, byte pass = 0)
+    {
+        var pos = new Vector3[4 * quads];
+        var col = new Color[4 * quads];
+        var uvs = new Vector2[4 * quads];
+        var idx = new ushort[6 * quads];
+        for (int q = 0; q < quads; q++)
+        {
+            float x = q == 0 ? x0 : x1 + (q - 1) * 5f;
+            var c = q == 0 ? c0 : c1;
+            for (int k = 0; k < 4; k++)
+            {
+                pos[4 * q + k] = new Vector3(x + (k & 1), k >> 1, 0);
+                col[4 * q + k] = c;
+                uvs[4 * q + k] = new Vector2(k & 1, k >> 1);
+            }
+            ushort b = (ushort)(4 * q);
+            idx[6 * q + 0] = b; idx[6 * q + 1] = (ushort)(b + 1); idx[6 * q + 2] = (ushort)(b + 2);
+            idx[6 * q + 3] = (ushort)(b + 1); idx[6 * q + 4] = (ushort)(b + 3); idx[6 * q + 5] = (ushort)(b + 2);
+        }
+        return new WireDraw { Key = key, Flags = flags, Texture = tex, Pass = pass, Positions = pos, Colours = col, Uvs = uvs, Indices = idx };
+    }
+
+    [Test]
+    public void AlwaysAtOneGrowingDrawHoldsNewVerticesOneUpdate()
+    {
+        // lane B261 (follow-up a): always-1x draws go through the same GrowthHold as Build: a draw that grows holds its
+        // new vertices for one update, draws whole on the next update, and does not compare captures > MostApart apart.
+        var view = new EffectDrawView();
+        var tex = new Texture2D(1, 1);
+        uint[] owners = { 0x01000000u }; // bsyt03-fp0: on AlwaysAtOne.Entries
+        try
+        {
+            var u100 = Wire(100, QuadPair(7, "flame", 1, 0f, Color.white, 0f, Color.white));
+            Assert.IsTrue(view.Capture.Decode(u100, u100.Length));
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 100, tex);
+            view.AtOneDrawAtForTest(100);
+            Assert.AreEqual(0, view.GrowthHeld);
+            Assert.AreEqual(6, view.AtOneMeshForTest.GetIndices(0).Length, "initial quad drawn whole");
+
+            // update 101: grows 4 -> 8 vertices with stale colour on the new slots
+            var u101 = Wire(101, QuadPair(7, "flame", 2, 1f, Color.white, 50f, new Color(0, 1, .25f, 1)));
+            Assert.IsTrue(view.Capture.Decode(u101, u101.Length));
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 101, tex);
+            view.AtOneDrawAtForTest(101);
+            Assert.AreEqual(1, view.GrowthHeld, "always-1x grown draw is held");
+            Assert.AreEqual(4, view.Capture.Draws[0].HeldVertices);
+            var idx101 = view.AtOneMeshForTest.GetIndices(0);
+            Assert.AreEqual(6, idx101.Length, "only the 4 old vertices are drawn while held");
+            foreach (int i in idx101) Assert.Less(i, 4, "no held vertex index emitted");
+
+            // update 102: same size (8 vertices) -> now drawn whole
+            var u102 = Wire(102, QuadPair(7, "flame", 2, 2f, Color.white, 10f, Color.white));
+            Assert.IsTrue(view.Capture.Decode(u102, u102.Length));
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 102, tex);
+            view.AtOneDrawAtForTest(102);
+            Assert.AreEqual(0, view.GrowthHeld);
+            Assert.AreEqual(12, view.AtOneMeshForTest.GetIndices(0).Length, "one update later: all 8 vertices drawn");
+
+            // update 110 (> MostApart from 102): grows 8 -> 12 vertices, NOT held
+            var u110 = Wire(110, QuadPair(7, "flame", 3, 3f, Color.white, 12f, Color.white));
+            Assert.IsTrue(view.Capture.Decode(u110, u110.Length));
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 110, tex);
+            view.AtOneDrawAtForTest(110);
+            Assert.AreEqual(0, view.GrowthHeld, "captures more than MostApart apart are not compared");
+            Assert.AreEqual(18, view.AtOneMeshForTest.GetIndices(0).Length);
+        }
+        finally
+        {
+            view.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+    }
+
+    [Test]
+    public void AlwaysAtOneHeldSlotsAreNotBlendedFromOnNextState()
+    {
+        // lane B261 (follow-up a): when an always-1x draw grows on update 101 and holds slots 4..7, state 101 -> 102
+        // matches by whole vertex count (8 == 8) so slots 0..3 blend smoothly while held slots 4..7 start at state
+        // 102's own place and colour (never blended from state 101's stale bar colour/position).
+        var view = new EffectDrawView();
+        var tex = new Texture2D(1, 1);
+        uint[] owners = { 0x01000000u }; // bsyt03-fp0
+        try
+        {
+            var u100 = Wire(100, QuadPair(7, "flame", 1, 0f, new Color(.2f, .2f, .2f, 1), 0f, Color.white));
+            Assert.IsTrue(view.Capture.Decode(u100, u100.Length));
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 100, tex);
+
+            // update 101: grows 4 -> 8; slots 0..3 valid at x=10, slots 4..7 stale green bar at x=30 (within warp limit!)
+            var stale = new Color(0f, 1f, 0.25f, 1f);
+            var u101 = Wire(101, QuadPair(7, "flame", 2, 10f, new Color(.4f, .4f, .4f, 1), 30f, stale));
+            Assert.IsTrue(view.Capture.Decode(u101, u101.Length));
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 101, tex);
+            Assert.AreEqual(1, view.GrowthHeld);
+
+            // update 102: 8 vertices; slots 0..3 at x=20, slots 4..7 real mist/flame at x=32 (delta 2 < warp limit!)
+            var realCol = new Color(0.5f, 0.5f, 0.5f, 0.1f);
+            var u102 = Wire(102, QuadPair(7, "flame", 2, 20f, new Color(.8f, .8f, .8f, 1), 32f, realCol));
+            Assert.IsTrue(view.Capture.Decode(u102, u102.Length));
+            view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 102, tex);
+
+            // halfway between state 101 and state 102 (w = 0.5):
+            // note Decode mirrors X (-x), so wire x=10 -> -10, x=20 -> -20, x=32 -> -32
+            view.AtOneDrawAtForTest(101.5);
+            var mix = view.AtOneMixForTest;
+            Assert.AreEqual(12, view.AtOneMeshForTest.GetIndices(0).Length);
+            Assert.AreEqual(-15f, mix.Positions[0].x, 1e-4f, "old vertex 0 blends midway between -10 and -20");
+            Assert.AreEqual(0.6f, mix.Colours[0].r, 1e-4f, "old vertex 0 colour blends midway between 0.4 and 0.8");
+            for (int k = 4; k < 8; k++)
+            {
+                Assert.AreEqual(view.Capture.Positions[k].x, mix.Positions[k].x, 1e-4f, $"held vertex {k} stays at state 102's position");
+                Assert.AreEqual(realCol.g, mix.Colours[k].g, 1e-4f, $"held vertex {k} is not blended from stale green");
+                Assert.AreEqual(realCol.a, mix.Colours[k].a, 1e-4f, $"held vertex {k} keeps state 102's alpha");
+            }
+        }
+        finally
+        {
+            view.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+    }
+
+    [Test]
+    public void UntexturedDrawsKeepLargeUnusedUvsWhileTexturedDrawsDropStaleUvs()
+    {
+        // lane B261 (follow-up b): census across 21 scenes (20.17M textured vertices) showed 100% of real textured
+        // vertices stay < 4 (max 2.991), while untextured draws (!Look.Textured: save sphere halos, Thunder Plains
+        // rain streaks and lightning bolts like D0FD58) never write UVs and hold leftover buffer floats (128.58,
+        // -431602080). UvSet applies only to textured draws, keeping untextured draws intact and dropping stale textured UVs.
+        var untexturedBolt = new WireDraw
+        {
+            Key = 0xD0FD580000000Cul, Flags = 0x2, Texture = "NoTexture",
+            Positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0) },
+            Colours = new[] { new Color(0.55f, 0.5f, 0.55f, 0.4f), new Color(0.55f, 0.5f, 0.55f, 0.4f), new Color(0.55f, 0.5f, 0.55f, 0.4f) },
+            Uvs = new[] { new Vector2(128.58f, -304.58f), new Vector2(-431602080f, -431602080f), new Vector2(1026.77f, 894f) },
+            Indices = new ushort[] { 0, 1, 2 },
+        };
+        var texturedMist = new WireDraw
+        {
+            Key = 0xD159F800000008ul, Flags = 0x8, Texture = "13824",
+            Positions = new[]
+            {
+                new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(5, 1, 0),
+            },
+            Colours = new[] { Color.white, Color.white, Color.white, Color.white, Color.white, Color.white },
+            Uvs = new[]
+            {
+                new Vector2(32.5f, -12f), new Vector2(33.5f, -12f), new Vector2(32.5f, -11f), // real scrolling UV < 64
+                new Vector2(128.58f, 0f), new Vector2(-584f, 1454f), new Vector2(0f, 64f),     // stale unwritten UV >= 64
+            },
+            Indices = new ushort[] { 0, 1, 2, 3, 4, 5 },
+        };
+        var bytes = Wire(75, untexturedBolt, texturedMist);
+        var f = new EffectDrawView.Frame();
+        Assert.IsTrue(f.Decode(bytes, bytes.Length));
+        var flags = f.VertexFlags();
+        var fast = new int[16]; var old = new int[16];
+
+        int a0 = EffectDrawView.AppendPrimitives(f, f.Draws[0], fast, 0, flags);
+        int b0 = EffectDrawView.AppendPrimitives(f, f.Draws[0], old, 0);
+        Assert.AreEqual(3, a0, "untextured draw with leftover 128.58 / -431602080 UVs is kept");
+        Assert.AreEqual(a0, b0, "fast and reference builders agree on untextured draw");
+
+        int a1 = EffectDrawView.AppendPrimitives(f, f.Draws[1], fast, 0, flags);
+        int b1 = EffectDrawView.AppendPrimitives(f, f.Draws[1], old, 0);
+        Assert.AreEqual(3, a1, "textured draw keeps real scrolling UV (< 64) and drops stale UV (>= 64)");
+        Assert.AreEqual(a1, b1, "fast and reference builders agree on textured draw");
+        for (int i = 0; i < a1; i++) Assert.Less(fast[i], f.Draws[1].First + 3);
+    }
+
+    [Test]
+    public void SharedGrowthHoldAppliesToFallingWaterAndUi2dPaths()
+    {
+        // lane B261: GrowthHold.Apply stamps HeldVertices on Capture once; FallingWaterShapes.Note and Ui2dOverlay
+        // (via AppendPrimitives) both respect d.VisibleVertices without maintaining separate GrowthHold copies.
+        var hold = new GrowthHold();
+        var shapes = new FFXU.Runtime.Looks.FallingWater.FallingWaterShapes();
+        var f = new EffectDrawView.Frame();
+        var ui2dIdx = new int[32];
+
+        // update 200: 1 quad each (fall + ui2d)
+        var b200 = Wire(200,
+            QuadPair(11, "fall", 1, 0f, Color.white, 0f, Color.white, flags: 8, pass: 0),
+            QuadPair(12, "ui2d", 1, 0f, Color.white, 0f, Color.white, flags: 8, pass: 3));
+        Assert.IsTrue(f.Decode(b200, b200.Length));
+        hold.Apply(f);
+        Assert.AreEqual(0, hold.Held);
+
+        // update 201: both grow 4 -> 8 vertices
+        var b201 = Wire(201,
+            QuadPair(11, "fall", 2, 0f, Color.white, 50f, Color.green, flags: 8, pass: 0),
+            QuadPair(12, "ui2d", 2, 0f, Color.white, 50f, Color.green, flags: 8, pass: 3));
+        Assert.IsTrue(f.Decode(b201, b201.Length));
+        hold.Apply(f);
+        Assert.AreEqual(2, hold.Held);
+        Assert.AreEqual(4, f.Draws[0].VisibleVertices);
+        Assert.AreEqual(4, f.Draws[1].VisibleVertices);
+
+        shapes.Begin("/map/bsil/bsil05/", 201);
+        shapes.Note("bsil05-fp4", FFXU.Runtime.Looks.FallingWater.FallingWaterRules.Part.Sheet, f, f.Draws[0], null, 1, 0);
+        shapes.End();
+        int fallTris201 = 0;
+        foreach (var s in shapes.All) fallTris201 += s.Triangles.Count;
+        Assert.AreEqual(6, fallTris201, "FallingWaterShapes drops the held quad's triangles");
+
+        int ui2d201 = EffectDrawView.AppendPrimitives(f, f.Draws[1], ui2dIdx, 0);
+        Assert.AreEqual(6, ui2d201, "Ui2dOverlay path (AppendPrimitives) drops the held quad");
+
+        // update 202: same size (8 vertices) -> both emit all 12 indices
+        var b202 = Wire(202,
+            QuadPair(11, "fall", 2, 0f, Color.white, 10f, Color.white, flags: 8, pass: 0),
+            QuadPair(12, "ui2d", 2, 0f, Color.white, 10f, Color.white, flags: 8, pass: 3));
+        Assert.IsTrue(f.Decode(b202, b202.Length));
+        hold.Apply(f);
+        Assert.AreEqual(0, hold.Held);
+
+        shapes.Begin("/map/bsil/bsil05/", 202);
+        shapes.Note("bsil05-fp4", FFXU.Runtime.Looks.FallingWater.FallingWaterRules.Part.Sheet, f, f.Draws[0], null, 1, 0);
+        shapes.End();
+        int fallTris202 = 0;
+        foreach (var s in shapes.All) fallTris202 += s.Triangles.Count;
+        Assert.AreEqual(12, fallTris202, "FallingWaterShapes draws both quads one update later");
+
+        int ui2d202 = EffectDrawView.AppendPrimitives(f, f.Draws[1], ui2dIdx, 0);
+        Assert.AreEqual(12, ui2d202, "Ui2dOverlay path draws both quads one update later");
+    }
 }
