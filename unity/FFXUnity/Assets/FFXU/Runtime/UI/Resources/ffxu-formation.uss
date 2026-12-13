@@ -311,6 +311,26 @@
     border-color: #849699;
 }
 
+.formation-stat-cell {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    padding-left: 10px;
+    flex-shrink: 0;
+}
+
+.formation-stat-cell-hp {
+    width: 158px;
+}
+
+.formation-stat-cell-mp {
+    width: 118px;
+}
+
+.formation-stat-cell-slv {
+    width: 74px;
+}
+
 .formation-stat-hp,
 .formation-stat-mp,
 .formation-stat-slv {
@@ -319,37 +339,84 @@
     font-size: 18px;
     -unity-text-align: middle-right;
     white-space: nowrap;
-    flex-shrink: 0;
 }
 
 .formation-stat-hp {
-    width: 158px;
     color: #e9f6f0;
 }
 
-.formation-row-weak > .formation-stat-hp {
-    color: #f6d57a;
-}
-
 .formation-stat-mp {
-    width: 118px;
     color: #cbe7ef;
 }
 
 .formation-stat-slv {
-    width: 74px;
     color: #e4d6f5;
 }
 
-.formation-row-selected > .formation-stat-hp,
-.formation-row-selected > .formation-stat-mp,
-.formation-row-selected > .formation-stat-slv {
+.formation-bar {
+    height: 4px;
+    margin-top: 2px;
+    border-radius: 2px;
+    background-color: rgba(4, 14, 20, 0.85);
+    overflow: hidden;
+}
+
+.formation-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    min-width: 1px;
+}
+
+.formation-bar-hp {
+    background-color: #84c8ba;
+}
+
+.formation-bar-mp {
+    background-color: #7fb2e8;
+}
+
+.formation-bar-slv {
+    background-color: #b79ee6;
+}
+
+.formation-stat-cell-slv.party-slv-max .formation-bar-slv {
+    background-color: #d4c4f7;
+}
+
+.formation-row-selected .formation-stat-hp,
+.formation-row-selected .formation-stat-mp,
+.formation-row-selected .formation-stat-slv {
     color: #ffe1aa;
 }
 
-.formation-row-locked > .formation-stat-hp,
-.formation-row-locked > .formation-stat-mp,
-.formation-row-locked > .formation-stat-slv {
+/* lane B277 + B94: HP warning tiers apply to both value and bar */
+.formation-stat-cell-hp.party-hp-low .formation-stat-hp {
+    color: #ffb044;
+}
+
+.formation-stat-cell-hp.party-hp-low .formation-bar-hp {
+    background-color: #ffb044;
+}
+
+.formation-stat-cell-hp.party-hp-critical .formation-stat-hp {
+    color: #ff9052;
+}
+
+.formation-stat-cell-hp.party-hp-critical .formation-bar-hp {
+    background-color: #ff9052;
+}
+
+.formation-stat-cell-hp.party-hp-ko .formation-stat-hp {
+    color: #ff9d8a;
+}
+
+.formation-stat-cell-hp.party-hp-ko .formation-bar-hp {
+    background-color: #ff9d8a;
+}
+
+.formation-row-locked .formation-stat-hp,
+.formation-row-locked .formation-stat-mp,
+.formation-row-locked .formation-stat-slv {
     color: #96a2a4;
 }
 
@@ -508,10 +575,31 @@ Button.formation-back-btn:hover {
 
 .formation-classic .formation-mark,
 .formation-classic .formation-row-selected > .formation-name,
-.formation-classic .formation-row-selected > .formation-stat-hp,
-.formation-classic .formation-row-selected > .formation-stat-mp,
-.formation-classic .formation-row-selected > .formation-stat-slv {
+.formation-classic .formation-row-selected .formation-stat-hp,
+.formation-classic .formation-row-selected .formation-stat-mp,
+.formation-classic .formation-row-selected .formation-stat-slv {
     color: #fff27a;
+}
+
+.formation-classic .formation-stat-cell-hp.party-hp-low .formation-stat-hp {
+    color: #ffb044;
+}
+
+.formation-classic .formation-stat-cell-hp.party-hp-critical .formation-stat-hp {
+    color: #ff9052;
+}
+
+.formation-classic .formation-stat-cell-hp.party-hp-ko .formation-stat-hp {
+    color: #ff9d8a;
+}
+
+.formation-classic .formation-bar,
+.formation-classic .formation-bar-fill {
+    border-radius: 0;
+}
+
+.formation-classic .formation-bar {
+    background-color: rgba(4, 6, 18, 0.9);
 }
 
 .formation-classic .formation-row-picked > .formation-mark,
@@ -521,9 +609,9 @@ Button.formation-back-btn:hover {
 
 .formation-classic .formation-row-locked > .formation-mark,
 .formation-classic .formation-row-locked > .formation-name,
-.formation-classic .formation-row-locked > .formation-stat-hp,
-.formation-classic .formation-row-locked > .formation-stat-mp,
-.formation-classic .formation-row-locked > .formation-stat-slv {
+.formation-classic .formation-row-locked .formation-stat-hp,
+.formation-classic .formation-row-locked .formation-stat-mp,
+.formation-classic .formation-row-locked .formation-stat-slv {
     color: #a4a8c4;
 }
 
