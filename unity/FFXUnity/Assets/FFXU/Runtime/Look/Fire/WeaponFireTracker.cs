@@ -44,8 +44,10 @@
 // sprites' spread with large floors (radius >= 0.9, height >= 2.2, up to 2.2/5.2) and its plume stood on the mesh's
 // centre, rising from there: Rikku's claw hangs below her hand, so a 5.2-tall plume from its centre covered her hip and
 // chest while the claw itself showed under it. Now every compact flame takes its size from the gear's own shown mesh
-// (GearFlameSize: a share of its middle extent, small floors) and its middle sits on the gear's centre as drawn this
-// frame (the base GearMiddle of the height below it), so the gear burns, not the body above it. Blades are unchanged.
+// (GearFlameSize: a share of its middle extent, small floors) and its middle sits where the game's own fire burns on the
+// gear (the captured sprites' centre in the gear's part space, kept only when inside the gear's shown box, else the
+// mesh centre), placed on the gear as drawn this frame with the base GearMiddle of the height below it, so the gear
+// burns, not the body above it (and a ball burns on its surface, not hidden inside it). Blades are unchanged.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -97,7 +99,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>Lane B300: a compact flame's bounds (world units): never a bonfire, never a speck.</summary>
         internal const float GearMinHeight = 0.6f, GearMaxHeight = 3.6f, GearMinRadius = 0.25f, GearMaxRadius = 1.0f;
         /// <summary>Lane B300: where a compact flame's middle is, as a share of its height above its base (the plume's
-        /// bright body spans about 0..0.9 of it); that middle sits on the gear's centre.</summary>
+        /// bright body spans about 0..0.9 of it); that middle sits where the game's fire burns on the gear.</summary>
         internal const float GearMiddle = 0.45f;
         /// <summary>Plumes along a blade: at most this many, about one per <see cref="BladePlumeSpacing"/> units.</summary>
         internal const int MaxBladePlumes = 4;
