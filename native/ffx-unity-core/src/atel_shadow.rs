@@ -1211,6 +1211,150 @@ mod tests {
         ON.store(prev_on, Ordering::Relaxed);
     }
 
+    /// B264 review: `on_init_basic_work` and `on_exec_return2` do not call the port they replace; they
+    /// copy it, so that the decode inside can be recorded. Two executors over the same synthetic world
+    /// run the same calls through the table, one with the chains and one without (the port alone), and
+    /// after every call the worker area and the Atel globals must be byte for byte the same; the chained
+    /// one must log exactly one decode for each of those calls.
+    #[test]
+    #[allow(clippy::too_many_lines)] // one world, one sequence of calls
+    fn chained_copies_leave_the_same_memory_as_the_ports() {
+        use ffx_host::arena::ArenaRef;
+        let _guard = SHADOW_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+
+        const ARENA_BASE: u32 = 0x0200_0000;
+        const BLK: u32 = ARENA_BASE + 0x4000;
+        const HDR1: u32 = BLK + 0x100;
+        const HDR4: u32 = BLK + 0x140;
+        const HDR5: u32 = BLK + 0x180;
+        const ENTRIES: u32 = BLK + 0x200;
+        const VARS: u32 = BLK + 0x300;
+        const C_CODE: u32 = BLK + 0x1000;
+        const SETUP: u32 = ARENA_BASE + 0x6000;
+        // the workers (three of the 0xb58 class) and the Atel globals (ctrl works, context, error,
+        // the basic-work cache)
+        const REGIONS: [(u32, u32); 2] = [(ARENA_BASE, 0x8000), (0x0132_5000, 0x3000)];
+
+        fn world(m: &mut ArenaRef<'_>) {
+            m.write(0x0132_6b28u32, CTRL);
+            m.write(CTRL + 0x0c, 3u16); // actors
+            m.write(CTRL + 0x10, 3u16); // workers
+            m.write(CTRL + 0x1c, ARENA_BASE);
+            m.write(BLK + 0x30, C_CODE - BLK);
+            for (hdr, kind) in [(HDR1, 1u8), (HDR4, 4), (HDR5, 5)] {
+                m.write(hdr, kind);
+                m.write(hdr + 0x10, 16u32); // variable bytes
+                m.write(hdr + 0x20, ENTRIES - BLK);
+                m.write(hdr + 0x2c, VARS - BLK);
+            }
+            m.write(ENTRIES, 0u32);
+            m.write(ENTRIES + 4, 4u32);
+            for k in 0..16u32 {
+                m.write(VARS + k, 0xa5u8);
+            }
+            // workers 0 and 2 run and take signals (bits the reset keeps), and junk the reset must clear
+            m.write(ARENA_BASE + 0x34, 0x0eu16);
+            m.write(ARENA_BASE + 2 * 0xb58 + 0x34, 0x0eu16);
+            for o in (0x48..0x80).step_by(4) {
+                m.write(ARENA_BASE + o, 0xdead_beefu32);
+            }
+        }
+        fn snap(m: ArenaRef<'_>) -> Vec<u8> {
+            let mut out = Vec::new();
+            for (at, len) in REGIONS {
+                let mut b = vec![0u8; len as usize];
+                m.read_bytes(at, &mut b);
+                out.extend_from_slice(&b);
+            }
+            out
+        }
+        fn decodes(log: &[u8]) -> Vec<(u32, i32)> {
+            scan(log)
+                .into_iter()
+                .filter(|(t, _)| *t == b'D')
+                .map(|(_, at)| {
+                    let id = u32::from_le_bytes(log[at + 1..at + 5].try_into().unwrap());
+                    let lvl = i32::from_le_bytes(log[at + 5..at + 9].try_into().unwrap());
+                    (id, lvl)
+                })
+                .collect()
+        }
+
+        let prev_on = ON.swap(true, Ordering::Relaxed);
+        let mut port = crate::test_support::test_exec(ffx_host::ports::table());
+        let mut table = ffx_host::ports::table();
+        register(&mut table);
+        let mut chained = crate::test_support::test_exec(table);
+        world(&mut port.mem());
+        world(&mut chained.mem());
+        assert_eq!(snap(port.mem()), snap(chained.mem()));
+
+        // (address, arguments, the setup record written first if any, the decodes the chained call
+        // logs, what the step covers)
+        let init = |active: u32, index: u32, hdr: u32| [active, index, 1, 2, 3, hdr, BLK, 0x77];
+        type Step = (u32, [u32; 5], Option<[u32; 8]>, Vec<(u32, i32)>, &'static str);
+        let steps: Vec<Step> = vec![
+            (INIT_BASIC_WORK, [SETUP, 1, 0, 0, 0], Some(init(1, 0, HDR1)), vec![(0, 10)], "init kind 1, clear"),
+            (INIT_BASIC_WORK, [SETUP, 0, 0, 0, 0], Some(init(1, 1, HDR4)), vec![(1, 10)], "init kind 4"),
+            (INIT_BASIC_WORK, [SETUP, 1, 0, 0, 0], Some(init(1, 2, HDR5)), vec![(2, 10)], "init kind 5, clear"),
+            (INIT_BASIC_WORK, [SETUP, 1, 0, 0, 0], Some(init(0, 2, HDR5)), vec![], "init inactive"),
+            // REQEW from worker 1 to worker 0 at level 9, entry 1; worker 0 starts it
+            (0x0086_e990, [1, 0, 2, 9, 1], None, vec![], "register REQEW 1 -> 0"),
+            (DECODE_SIGNAL, [0, u32::MAX, 0, 0, 0], None, vec![(0, -1)], "decode 0"),
+            // the end of the REQEW: reply to 1, free, cancel above 7, decode, reset to entry 1
+            (EXEC_RETURN2, [0, 7, 1, 0, 0], None, vec![(0, 10)], "return 0, reply + cancel + reset"),
+            (EXEC_RETURN2, [1, u32::MAX, 0, 0, 0], None, vec![(1, 10)], "return 1, no cancel or reset"),
+            (EXEC_RETURN2, [2, 0, 1, 0, 0], None, vec![(2, 10)], "return 2 (small), cancel + reset"),
+        ];
+        for (addr, args, setup, want, what) in steps {
+            if let Some(rec) = setup {
+                for (k, v) in (0u32..).zip(rec) {
+                    port.mem().write(SETUP + 4 * k, v);
+                    chained.mem().write(SETUP + 4 * k, v);
+                }
+            }
+            let words = if addr == 0x0086_e990 { &args[..] } else { &args[..3] };
+            logs().current.clear();
+            let a = port.call_cdecl(addr, words).expect(what);
+            assert!(logs().current.is_empty(), "{what}: the port alone logged");
+            let b = chained.call_cdecl(addr, words).expect(what);
+            if addr == 0x0086_e990 {
+                assert_eq!(a, b, "{what}: result");
+            }
+            assert_eq!(decodes(&logs().current), want, "{what}: decodes logged");
+            let (pa, pb) = (snap(port.mem()), snap(chained.mem()));
+            if let Some(i) = pa.iter().zip(&pb).position(|(x, y)| x != y) {
+                let (mut at, mut off) = (0, i);
+                for (base, len) in REGIONS {
+                    if off < len as usize {
+                        at = base + u32::try_from(off).unwrap();
+                        break;
+                    }
+                    off -= len as usize;
+                }
+                panic!("{what}: memory differs first at {at:#x}: port {:#x}, chained {:#x}", pa[i], pb[i]);
+            }
+        }
+        // the sequence did what it says: worker 0's REQEW was answered (a reply queued on worker 1)
+        // and its level reset to entry 1
+        let w0_level = port.mem().read::<u8>(ARENA_BASE + 0x32);
+        assert_ne!(w0_level, 0);
+        let w1_queue = port.mem().read::<u32>(ARENA_BASE + 0xb58 + signal::sigwork::QUEUE);
+        assert_ne!(w1_queue, 0);
+
+        // level 0: both a no-op, nothing logged
+        port.mem().write(ARENA_BASE + 0x32, 0u8);
+        chained.mem().write(ARENA_BASE + 0x32, 0u8);
+        logs().current.clear();
+        port.call_cdecl(EXEC_RETURN2, &[0, 0, 1]).expect("level 0");
+        chained.call_cdecl(EXEC_RETURN2, &[0, 0, 1]).expect("level 0");
+        assert!(logs().current.is_empty());
+        assert_eq!(snap(port.mem()), snap(chained.mem()));
+
+        logs().current.clear();
+        ON.store(prev_on, Ordering::Relaxed);
+    }
+
     /// The records of a log: (tag, offset of the tag).
     fn scan(log: &[u8]) -> Vec<(u8, usize)> {
         let mut out = Vec::new();
