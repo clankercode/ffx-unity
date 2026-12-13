@@ -59,6 +59,27 @@ pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, bu
 // 384 bytes stay at its start.
 const _: () = assert!(crate::blitz::BYTES == 800 && crate::blitz::BYTES_V1 == 384);
 
+/// Lane B283: turns auto Tech Copy on (1) or off (0, the default). With it on, FFXU holds the game's Confirm (the C key
+/// in the keyboard state the game reads) while a blitzball Tech Copy window is in its second half, until the game
+/// takes the press; it writes no guest memory. Safe with NULL `g` and at any time.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_blitz_auto_techcopy(_: *mut Game, enabled: i32) {
+    crate::blitz_techcopy::set_enabled(enabled != 0);
+}
+
+/// Returns 1 while auto Tech Copy is on, 0 otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_blitz_auto_techcopy() -> i32 {
+    i32::from(crate::blitz_techcopy::enabled())
+}
+
+/// Lane B283, developer runs (`--blitz-techcopy-watch`): 1 counts the Tech Copy windows and their results with auto
+/// Tech Copy off too (read-only; nothing is pressed unless it is on). 0 (the default) reads nothing while it is off.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_blitz_techcopy_watch(_: *mut Game, watch: i32) {
+    crate::blitz_techcopy::set_watch(watch != 0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::ffxu_blitz_state;

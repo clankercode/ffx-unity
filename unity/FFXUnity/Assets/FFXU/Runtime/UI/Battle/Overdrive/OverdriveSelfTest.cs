@@ -208,10 +208,10 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             _gearList = _name is "Weapon" or "Armor";
             // lane B80: --gear-actor=N runs the gear modes on another party member (3 Kimahri, 4 Wakka...)
             if (_gearList && GameSettings.Int("gear-actor", -1) is int who and >= 0 and < 7) _actor = who;
-            // --gear-ui-scale=P (30..400): the Options Interface scale for this run, not saved (the pane must still
-            // keep clear of the party panel when the screen is narrower in panel units)
-            if (_gearList && GameSettings.Int("gear-ui-scale", 0) is int pct and >= 30 and <= 400)
-            { UserSettings.Current.UiScale = pct / 100f; _uiScaleWanted = true; }
+            // --gear-ui-scale=P (percent, or min/max): the Options Interface scale for this run, not saved (the pane
+            // must still keep clear of the party panel when the screen is narrower in panel units)
+            if (_gearList && FFXU.Runtime.UI.InterfaceScale.Parse(GameSettings.Arg("gear-ui-scale")) is float gearScale)
+            { UserSettings.Current.UiScale = gearScale; _uiScaleWanted = true; }
             _tabsMode = _name == "Tabs";
             _bodyMode = _name is "Target" or "Heal";
             // the check's mouse from the start: events queued on a device added that same frame are lost

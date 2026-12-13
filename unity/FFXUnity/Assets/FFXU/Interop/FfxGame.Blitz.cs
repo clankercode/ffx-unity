@@ -13,7 +13,32 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_blitz_name(IntPtr g, uint dict, uint entry, byte[] buffer, uint cap);
 
-        private bool _noBlitzState, _noBlitzName;
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_set_blitz_auto_techcopy(IntPtr g, int enabled);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern void ffxu_set_blitz_techcopy_watch(IntPtr g, int watch);
+
+        private bool _noBlitzState, _noBlitzName, _noBlitzAutoTechCopy;
+
+        /// <summary>
+        /// Lane B283: turns auto Tech Copy on or off in the native core (it presses the game's Confirm in a Tech Copy
+        /// window's second half; it writes no game memory). Safe before <see cref="Start"/> and at any time.
+        /// </summary>
+        public void SetBlitzAutoTechCopy(bool enabled)
+        {
+            if (_noBlitzAutoTechCopy) return;
+            try { ffxu_set_blitz_auto_techcopy(_game, enabled ? 1 : 0); }
+            catch (EntryPointNotFoundException) { _noBlitzAutoTechCopy = true; }
+        }
+
+        /// <summary>Lane B283, developer runs: count Tech Copy windows and results with auto Tech Copy off too.</summary>
+        public void SetBlitzTechCopyWatch(bool watch)
+        {
+            if (_noBlitzAutoTechCopy) return;
+            try { ffxu_set_blitz_techcopy_watch(_game, watch ? 1 : 0); }
+            catch (EntryPointNotFoundException) { _noBlitzAutoTechCopy = true; }
+        }
 
         /// <summary>The macro dictionaries <see cref="BlitzName"/> reads: the blitzball players and the techniques.</summary>
         public const int BlitzPlayers = 26, BlitzTechs = 27;
