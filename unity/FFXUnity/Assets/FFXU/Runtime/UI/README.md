@@ -869,3 +869,31 @@ Player check: `--selftest-status-page --devsave=N [--status-shots=DIR]
 
 Player check: `--selftest-menu-lines --devsave=N [--menu-lines-shots=DIR]
 [--menu-lines-label=TAG] [--menu-lines-overdrive]`.
+
+### Monster Arena (`Arena/`, lane B289)
+
+All Monster Arena capture-list and training/fight screens run inside FFX's
+`sa_menu` engine under `TkMenuCtrlHelp` (`MainMask` bit 11 / `0x800`, slot
+`0xb`, `SA_MENU_SBIN == 8`, `mon_boku`); no Monster Arena `.swf` exists. The
+Arena Keeper's dialogue and choices use `MessageView`, and his weapon and item
+shops (`0x2e` / `0x2d`) use `ShopView` (lane B102).
+
+- **Native observers**: `arena_captures.rs` (`ffxu_arena_captures`, `"FXAC"` v1,
+  shared with lane B291 `capture-helper`) reads the 139-entry monster list
+  (`0x00c86708`), save capture counts (`MsGetMonsterCapture`), and unlock flags;
+  `arena.rs` (`ffxu_arena_state`, `"FXAR"` v1) evaluates the active `sa_menu`
+  page's visible records, expanded localized strings, capture counts, battle
+  fees, shifted modal dialogs, and 8-way navigation links purely read-only on a
+  private copy-on-write `Overlay` (zero work while slot `0xb` is closed).
+- **UI**: `FieldMenuView` hosts `ArenaPage` on bit 11 (`ArenaState`,
+  `ArenaModel`, `ArenaDriver`, `ffxu-arena.uss`) in both Remastered and Classic
+  looks: 2-column Area Select, 1-column Fiend Lists (pre-unlock capture list,
+  per-area fiends with `x/10` counts and Gil fees, Area/Species Conquest and
+  Original creations), Prev/Next pager, Confirm Yes/No & Notice modal dialogs,
+  and a scrollable generic `sa_menu` fallback (with pager) for non-arena bit-11
+  screens (`sbin == 5` Help, `sbin == 11` Sphere Monitor). Mouse clicks walk the
+  page's live navigation graph via BFS and scan-code taps (B29/B85), never
+  mutating guest memory.
+
+Player check: `--selftest-arena=probe|preunlock|unlocked|shops|help --devsave=82
+[--arena-shots=DIR]`.
