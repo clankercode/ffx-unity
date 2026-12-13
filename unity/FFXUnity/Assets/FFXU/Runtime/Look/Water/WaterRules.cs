@@ -401,6 +401,16 @@ namespace FFXU.Runtime.Looks.Water
             return mirroredTriangles >= seabedTriangles * minShare;
         }
 
+        /// <summary>
+        /// Lane B296: whether the game's baked upside-down reflection (<see cref="IsBakedReflection"/>) is hidden. Before
+        /// B296 the planar mirror hid it, but the game's cameras look steeply down, where the mirror is only Fresnel's
+        /// F0 strong (about 4%), and the mirror cannot see what the artists painted in: at the bika00 oasis the ledge stands
+        /// between the water and the palms, so the palms' reflection was lost. The copy now stays drawn under every look;
+        /// the water fades it by its own reflection share, so at grazing views the planar mirror takes over without a
+        /// double. <paramref name="legacyHide"/> (<c>--water-hide-baked</c>, dev A/B) keeps the old rule.
+        /// </summary>
+        public static bool HidesBakedReflection(bool planarMirror, bool legacyHide) => planarMirror && legacyHide;
+
         // ---- lane B127: is the water seen at all (a deck, a floor or a wall in front of it)? --------------------------
 
         /// <summary>

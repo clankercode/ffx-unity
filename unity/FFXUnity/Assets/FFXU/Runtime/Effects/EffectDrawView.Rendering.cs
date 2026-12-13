@@ -45,6 +45,8 @@ namespace FFXU.Runtime.Effects
         private uint _growthAppliedUpdate;
         /// <summary>Lane B248 review: draws of the shown capture drawn without the vertices they gained this update.</summary>
         internal int GrowthHeld => _growth.Held;
+        /// <summary>Lane B296: draws of the shown capture the quad-by-quad exception drew whole (indices into its draws).</summary>
+        internal IReadOnlyList<int> GrowthPaired => _growth.PairedDraws;
 
         private void ApplyGrowthHold()
         {

@@ -725,6 +725,144 @@ public sealed class FxCaptureCostTests
         Assert.IsFalse(GrowthHold.Overlaps(null, 0, 4, 8));
     }
 
+    // lane B296: a waterfall foot's splash sprites (bvyt10-fp1, bvyt00-fp2): 8 quads, and between flipbook frames each
+    // quad twice in a row at the same place (the second on the next frame of the strip), 1-2 units apart out of 20-70
+    // while the game moves them. The draw's size goes round 32, 60, 36, 64.
+    private static Vector3[] Splash(int vertices, int[]? doubled = null)
+    {
+        var p = new Vector3[vertices];
+        int at = 0;
+        for (int q = 0; at < vertices; q++)
+        {
+            var c = new Vector3(-20 + 3 * q, -8, 35 + q);
+            Vector3[] quad = { c + new Vector3(-7, 6, 0), c + new Vector3(7, 6, 1), c + new Vector3(-7, -8, -2), c + new Vector3(7, -8, -1) };
+            int copies = doubled == null || Array.IndexOf(doubled, q) >= 0 ? 2 : 1;
+            for (int n = 0; n < copies && at < vertices; n++)
+                for (int k = 0; k < 4 && at < vertices; k++)
+                    p[at++] = quad[k] + (n == 1 ? new Vector3(.04f, -.05f, .03f) : Vector3.zero);
+        }
+        return p;
+    }
+
+    // the splash's colours: grey, each sprite's own fade, the same on both of a pair (the game gives both the sprite's)
+    private static Color[] Tint(Vector3[] p)
+    {
+        var c = new Color[p.Length];
+        for (int k = 0; k < p.Length; k++) c[k] = new Color(.5f, .5f, .5f, .05f + .01f * Mathf.Round(p[k].z));
+        return c;
+    }
+
+    [Test]
+    public void ASplashCrossFadingQuadByQuadIsNotHeld()
+    {
+        // lane B296 (owner reports 1957_bvyt00, 2018_bvyt10_2: "flashing water clouds" where the falls meet the pools):
+        // each growth was held, so every other update drew 32 of 60 or 36 of 64 vertices, half the splash's light gone
+        // and back again. A growth whose every new quad lies on the quad before or after it in the draw is the game's
+        // flipbook cross-fade, written: drawn whole.
+        bool was = GrowthHold.LastOnly;
+        try
+        {
+            GrowthHold.LastOnly = false;
+            int[] sizes = { 32, 60, 36, 64, 32, 60, 36, 64 };
+            var g = new GrowthHold();
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                g.Begin((uint)(150 + i));
+                // 60: quad 0 single, then 7 doubled; 64: 8 doubled; 32 and 36: singles
+                int[]? doubled = sizes[i] == 60 ? new[] { 1, 2, 3, 4, 5, 6, 7 } : sizes[i] == 64 ? null : Array.Empty<int>();
+                var p = Splash(sizes[i], doubled);
+                Assert.AreEqual(sizes[i], g.Visible(11, "splash", sizes[i], p, 0, Tint(p)), $"update {150 + i}: {sizes[i]} drawn whole");
+                g.End();
+            }
+
+            // the same growth with its new quads somewhere new (a mist sheet growing, B248): still held
+            g = new GrowthHold();
+            g.Begin(300); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); g.End();
+            g.Begin(301);
+            var moved = Splash(60, new[] { 1, 2, 3, 4, 5, 6, 7 });
+            var movedTint = Tint(moved);
+            for (int k = 32; k < 60; k++) moved[k] += new Vector3(0, 0, 9);
+            Assert.AreEqual(32, g.Visible(11, "splash", 60, moved, 0, movedTint), "new quads at new places: held");
+            g.End();
+
+            // placed on their neighbours but not yet written (B248: what the memory held before): held
+            g = new GrowthHold();
+            g.Begin(350); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); g.End();
+            g.Begin(351);
+            var stale = Splash(60, new[] { 1, 2, 3, 4, 5, 6, 7 });
+            var staleTint = Tint(stale);
+            for (int k = 32; k < 60; k++) staleTint[k] = new Color(0, 1, .25f, 1);
+            Assert.AreEqual(32, g.Visible(11, "splash", 60, stale, 0, staleTint), "on their neighbours, other colours: held");
+            g.End();
+
+            // without the colours (a caller that has none) a growth is held, as before B296
+            g = new GrowthHold();
+            g.Begin(360); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); g.End();
+            g.Begin(361);
+            Assert.AreEqual(32, g.Visible(11, "splash", 64, Splash(64), 0), "no colours: held");
+            g.End();
+
+            // one new quad of the growth on no neighbour: held
+            g = new GrowthHold();
+            g.Begin(400); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); g.End();
+            g.Begin(401);
+            var one = Splash(64);
+            var oneTint = Tint(one);
+            for (int k = 56; k < 60; k++) one[k] += new Vector3(0, 4, 0);
+            Assert.AreEqual(32, g.Visible(11, "splash", 64, one, 0, oneTint), "one new quad alone: held");
+            g.End();
+        }
+        finally { GrowthHold.LastOnly = was; }
+    }
+
+    [Test]
+    public void ThePairRuleSaysWhichDrawsItDrewWhole()
+    {
+        // lane B296 census: the falling-water probe counts, per effect, the growths the pair rule drew whole; only those
+        bool was = GrowthHold.LastOnly;
+        try
+        {
+            GrowthHold.LastOnly = false;
+            var g = new GrowthHold();
+            g.Begin(400); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); Assert.IsFalse(g.LastPaired, "first sight"); g.End();
+            g.Begin(401);
+            var p = Splash(60, new[] { 1, 2, 3, 4, 5, 6, 7 });
+            Assert.AreEqual(60, g.Visible(11, "splash", 60, p, 0, Tint(p)));
+            Assert.IsTrue(g.LastPaired, "the cross-fade growth: drawn whole by the pair rule");
+            Assert.AreEqual(5, g.Visible(12, "other", 5), "a draw seen for the first time");
+            Assert.IsFalse(g.LastPaired, "reset for each draw");
+            g.End();
+            GrowthHold.LastOnly = true;
+            g.Begin(402); g.Visible(11, "splash", 32, Splash(32, Array.Empty<int>()), 0); g.End();
+            g.Begin(403);
+            Assert.AreEqual(32, g.Visible(11, "splash", 60, p, 0, Tint(p)), "--fx-hold-last-only: held");
+            Assert.IsFalse(g.LastPaired);
+            g.End();
+        }
+        finally { GrowthHold.LastOnly = was; }
+    }
+
+    [Test]
+    public void PairedQuadsNeedFourPointsOnANeighbour()
+    {
+        var p = Splash(64);
+        var c = Tint(p);
+        Assert.IsTrue(GrowthHold.PairedQuads(p, c, 0, 32, 64), "every new quad on its neighbour");
+        Assert.IsFalse(GrowthHold.PairedQuads(p, c, 0, 30, 64), "not whole quads kept");
+        Assert.IsFalse(GrowthHold.PairedQuads(p, c, 0, 32, 62), "not whole quads drawn");
+        Assert.IsFalse(GrowthHold.PairedQuads(p, c, 10, 32, 64), "past the array");
+        Assert.IsFalse(GrowthHold.PairedQuads(null, c, 0, 32, 64));
+        Assert.IsFalse(GrowthHold.PairedQuads(p, null, 0, 32, 64));
+        var off = Splash(64); off[47] += new Vector3(.5f, 0, 0);
+        Assert.IsFalse(GrowthHold.PairedQuads(off, c, 0, 32, 64), "one point 0.5 off a 14-wide quad");
+        var tint = Tint(p); tint[45] = new Color(.5f, .5f, .5f, .3f);
+        Assert.IsFalse(GrowthHold.PairedQuads(p, tint, 0, 32, 64), "one colour not its neighbour's");
+        var flat = new Vector3[16];
+        Assert.IsFalse(GrowthHold.PairedQuads(flat, new Color[16], 0, 8, 16), "quads of one point (empty memory) are no sprite");
+        var far = Splash(64); for (int k = 0; k < 64; k++) far[k].x = float.MaxValue;
+        Assert.IsFalse(GrowthHold.PairedQuads(far, c, 0, 32, 64), "points out of range");
+    }
+
     [Test]
     public void LastOnlyFlagHoldsEveryRegrowthAsBefore()
     {
