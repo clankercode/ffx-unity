@@ -852,7 +852,7 @@ mod tests {
         mem.w16(rec_addr(1) + 4, 118);
         mem.w16(rec_addr(1) + 6, 93);
         mem.w16(rec_addr(1) + 0x16, 1);
-        mem.w32(rec_addr(1) + 0x38 + 1 * 0xc, rec_off + RECORD_BYTES); // D -> rec 1
+        mem.w32(rec_addr(1) + 0x38 + 0xc, rec_off + RECORD_BYTES); // D -> rec 1
         // L (dir 2) has a non-zero target but condition getter 12 (capture[27] == 0) fails -> must be NAV_NONE
         mem.w16(rec_addr(1) + 0x30 + 2 * 0xc, 12);
         mem.w16(rec_addr(1) + 0x32 + 2 * 0xc, 27);
