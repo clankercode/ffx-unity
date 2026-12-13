@@ -413,30 +413,31 @@ namespace FFXU.Runtime.SelfTests
 
         private IEnumerator HurtAndEarnApViaBattle(GameHost host, Ui ui)
         {
-            Debug.Log($"ffx selftest party-bars: starting quick battle ({_battleField},{_battleGroup},{_battleFormation}) to hurt allies and earn AP");
-            host.Game!.RequestBattle(_battleField, _battleGroup, _battleFormation);
-            double deadline = Time.realtimeSinceStartupAsDouble + 45.0;
+            Debug.Log($"ffx selftest party-bars: starting quick battle ({_battleField},{_battleGroup},{_battleFormation}) at 4x to hurt allies and earn AP");
+            host.Game!.SetSpeed(4.0);
+            host.Game.RequestBattle(_battleField, _battleGroup, _battleFormation);
+            double deadline = Time.realtimeSinceStartupAsDouble + 55.0;
             double nextTap = 0, aimedAt = 0;
             int victim = -1;
             int hits = 0;
             while (!_done)
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now > deadline) { Finish(false, "timed out hurting allies in battle"); yield break; }
+                if (now > deadline) { host.Game.SetSpeed(1.0); Finish(false, "timed out hurting allies in battle"); yield break; }
                 var cs = host.View.Current;
                 if (cs == null || !cs.World.Battle) { yield return null; continue; }
                 if (AnyBattlerBelowHalf(cs) && cs.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
                     break;
                 if (cs.Messages.Count > 0)
                 {
-                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.35; }
+                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.15; }
                     yield return null;
                     continue;
                 }
                 var data = BattleData.Shared;
                 if (cs.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
                 {
-                    if (victim >= 0 && now - aimedAt > 1.0)
+                    if (victim >= 0 && now - aimedAt > 0.35)
                     {
                         aimedAt = now;
                         hits++;
@@ -454,13 +455,13 @@ namespace FFXU.Runtime.SelfTests
                     if (victim >= 0)
                     {
                         host.TapUpdates(ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan);
-                        nextTap = now + 0.35;
+                        nextTap = now + 0.15;
                     }
                 }
                 yield return null;
             }
-            if (_done) yield break;
-            yield return WaitSeconds(0.5);
+            if (_done) { host.Game.SetSpeed(1.0); yield break; }
+            yield return WaitSeconds(0.25);
 
             host.Game.RequestBattleWin();
             double returnDeadline = Time.realtimeSinceStartupAsDouble + 35.0;
@@ -472,15 +473,16 @@ namespace FFXU.Runtime.SelfTests
                     && !cs.World.MapLoading && !cs.World.Fading && cs.Menus.MainMask == 0)
                     break;
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now > returnDeadline) { Finish(false, "timed out returning to field after battle"); yield break; }
-                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.45)
+                if (now > returnDeadline) { host.Game.SetSpeed(1.0); Finish(false, "timed out returning to field after battle"); yield break; }
+                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.2)
                 {
                     host.TapUpdates(ConfirmScan, 2);
                     lastTap = now;
                 }
                 yield return null;
             }
-            yield return WaitSeconds(0.5);
+            host.Game.SetSpeed(1.0);
+            yield return WaitSeconds(0.4);
         }
 
         private static int PickAllyTarget(Snapshot s, int actor)
@@ -517,8 +519,16 @@ namespace FFXU.Runtime.SelfTests
             var render = new List<double>(4096);
             var gpu = new List<double>(4096);
             var tableMs = new List<double>(4096);
-            long tableTicks = 0;
-            FieldMenuView.PartyTableRenderCost = t => tableTicks += t;
+            long tableTicks = 0, tableBytes = 0;
+            int tableCalls = 0, tableAllocCalls = 0;
+            bool tableAllocKnown = AllocCounter.Available;
+            FieldMenuView.PartyTableRenderCost = (t, b) =>
+            {
+                tableTicks += t;
+                tableCalls++;
+                if (b >= 0) { tableBytes += b; if (b > 0) tableAllocCalls++; }
+                else tableAllocKnown = false;
+            };
             var main = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Internal, "Main Thread", 4);
             var wait = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread", 4);
             var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "CPU Render Thread Frame Time", 4);
@@ -552,8 +562,11 @@ namespace FFXU.Runtime.SelfTests
             Application.targetFrameRate = cap; QualitySettings.vSyncCount = vsync;
             Debug.Log($"ffx selftest party-bars: cost {label} frames={frames} openOk={openOk} "
                 + $"main-work {Dist(work)} render {Dist(render)} gpu {Dist(gpu)} party-table {Dist(tableMs)} "
+                + (tableAllocKnown
+                    ? $"party-table-gc {(tableCalls > 0 ? tableBytes / (double)tableCalls : 0):F1} B/call ({tableAllocCalls}/{tableCalls} calls allocating, {tableBytes} B total) "
+                    : "party-table-gc n/a ")
                 + (gcKnown
-                    ? $"gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcFrames} frames allocating)"
+                    ? $"frame-gc {(frames > 0 ? gcBytes / (double)frames : 0):F0} B/frame ({gcFrames} frames allocating)"
                     : AllocCounter.NotMeasurable));
         }
 

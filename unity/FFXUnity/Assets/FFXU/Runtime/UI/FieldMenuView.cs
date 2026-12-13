@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
 using FFXU.Runtime.UI.PartyPicker;
@@ -36,8 +37,8 @@ namespace FFXU.Runtime.UI
         private readonly IFieldMenuPage[] _pages;
         private bool _main;
         private bool _classic;
-        /// <summary>Lane B277: optional main-thread cost hook (stopwatch ticks per party-table Render).</summary>
-        internal static Action<long> PartyTableRenderCost;
+        /// <summary>Lane B277: optional main-thread cost hook (stopwatch ticks and managed bytes per party-table Render).</summary>
+        internal static Action<long, long> PartyTableRenderCost;
         internal VisualElement PartyPanel => _party;
         internal bool MainOpen => _main;
         internal MenuList Choices => _choices;
@@ -219,8 +220,10 @@ namespace FFXU.Runtime.UI
             else
             {
                 long began = System.Diagnostics.Stopwatch.GetTimestamp();
+                long mem0 = AllocCounter.TotalBytes();
                 _partyTable.Render(s, game, text);
-                PartyTableRenderCost(System.Diagnostics.Stopwatch.GetTimestamp() - began);
+                long alloc = AllocCounter.Since(mem0);
+                PartyTableRenderCost(System.Diagnostics.Stopwatch.GetTimestamp() - began, alloc);
             }
             _names.Clear(); _enabled.Clear();
             foreach (var o in s.Menus.MainOptionList)
