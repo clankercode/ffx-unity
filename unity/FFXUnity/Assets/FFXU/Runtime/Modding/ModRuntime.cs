@@ -282,7 +282,8 @@ namespace FFXU.Modding
 
         private void CaptureRead(FfxGame game)
         {
-            _captureValid = RunningApi(13) && game.Capture(out var record, _capture);
+            FfxGame.CaptureRecord record = default;
+            _captureValid = RunningApi(13) && game.Capture(out record, _capture);
             if (_captureValid) _captures.Read(_state, record, _capture);
             else _captures.Clear(_state);
         }

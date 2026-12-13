@@ -156,7 +156,7 @@ namespace FFXU.Modding
         public (int Done, int Total) AreaProgress(int area)
         {
             int done = 0, total = 0;
-            if (!ArenaKnown) return (0, 0);
+            if (!ArenaKnown || area < 1) return (0, 0); // rows past the list read area 0
             for (int i = 0; i < ArenaAreas.Length; i++)
             {
                 if (ArenaAreas[i] != area) continue;
