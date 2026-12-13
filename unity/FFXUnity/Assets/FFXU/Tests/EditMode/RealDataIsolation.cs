@@ -179,6 +179,8 @@ public sealed class RealDataIsolation
         OptionsPanel.MessageSkipArgForTest = null;
         OptionsPanel.ApShareArgForTest = null;
         OptionsPanel.ApShareFlagForTest = false;
+        OptionsPanel.AlwaysSensorArgForTest = null;
+        OptionsPanel.AlwaysSensorFlagForTest = false;
         OptionsPanel.ResetDisplayForTest();
         BackgroundPower.TestUnityFocus = null;
         BackgroundPower.TestProbe = null;
