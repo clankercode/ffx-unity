@@ -61,12 +61,11 @@ fn main() {
         .and_then(|o| std::str::from_utf8(&o.stdout).ok())
         .unwrap_or("unknown")
         .trim();
-    // Resolve Git's real metadata paths: `.git` is a file in a lane worktree, so a literal
-    // `.git/index` does not exist there and would make Cargo rerun this script on every build.
-    // The copies of upstream/ffx-rust in worktrees are clones, so resolve their paths too.
-    if let Some(index) = git_path(&manifest_dir, "index").filter(|p| p.exists()) {
-        println!("cargo::rerun-if-changed={}", index.display());
-    }
+    // This script reads no state from the checkout's own Git index, so don't watch it. A worktree's
+    // `.git` is a file, which made the old literal `../../.git/index` nonexistent and forced Cargo to
+    // rerun this script on every build. Upstream's metadata is different: it supplies the embedded
+    // commit and the symbol table, so resolve those paths for checkouts and worktrees alike (the
+    // worktree copies are clones, and a submodule's .git can be a link file).
     for name in ["HEAD", "refs", "packed-refs"] {
         if let Some(path) = git_path(&upstream, name).filter(|p| p.exists()) {
             println!("cargo::rerun-if-changed={}", path.display());
