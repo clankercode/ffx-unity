@@ -475,11 +475,28 @@ pub fn observe(shared: &Arc<Shared>) {
     }));
 }
 
+/// Test-only: serialises the tests of this binary that set or read the global
+/// `ALWAYS_SENSOR`: the `sensor::tests` that set it, and
+/// `abi::core::tests::c_header_calls_the_library`, whose C smoke (`smoke.c`)
+/// toggles it, in parallel with the other unit tests. Hold the guard for the
+/// whole test.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn always_sensor_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    ALWAYS_SENSOR_TEST_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+static ALWAYS_SENSOR_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::sync::MutexGuard;
 
     /// Deterministic default-Off reader for unit tests so parallel tests never
     /// race with `smoke.c` toggling the global `ALWAYS_SENSOR` atomic.
@@ -823,11 +840,40 @@ mod tests {
         assert_eq!(&wire[HEADER + 7..HEADER + 10], &[2, 0x50, 0x51]);
     }
 
-    #[test]
-    fn always_sensor_reveals_fiend_without_sensor_holder_and_never_mutates_memory() {
+    /// The always-on Sensor fixture: nobody in the party holds Sensor, and the
+    /// aim is at Garuda (slot 20), Poisoned and Hasted.
+    fn always_sensor_fixture() -> Fake {
         let m = battle_fixture(false);
         m.u16(actor(20) + 0x606, 1 << 3); // Poison -> 0x1009
         m.put(actor(20) + 0x608 + 12, &[1]); // Haste -> 0x101e
+        m
+    }
+
+    /// Holds `always_sensor_test_lock()` with the setting free to change, and
+    /// puts always-on Sensor back to its default (off) when dropped, pass or
+    /// fail. The lock is a field, so it is released only after that: the next
+    /// test to take it always finds the setting off.
+    struct AlwaysSensorSetting {
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    impl AlwaysSensorSetting {
+        fn hold() -> Self {
+            Self {
+                _lock: always_sensor_test_lock(),
+            }
+        }
+    }
+
+    impl Drop for AlwaysSensorSetting {
+        fn drop(&mut self) {
+            set_always_sensor(false);
+        }
+    }
+
+    #[test]
+    fn always_sensor_reveals_fiend_without_sensor_holder_and_never_mutates_memory() {
+        let m = always_sensor_fixture();
         let before = m.0.borrow().clone();
 
         // Off matches today's behaviour: nothing revealed.
@@ -914,5 +960,50 @@ mod tests {
         m.put(BTL_LEVEL_KIND + BTL_LEVEL, &[2]);
         let list = read_with_always_sensor(&m, 77, true);
         assert!(!list.show_info && !list.show_help);
+    }
+
+    /// `read()` forwards the process-wide setting at each call: with it off it
+    /// is the plain read, with it on the always-on read, and for a fiend
+    /// target the two differ. (`super::read` is that one; this module's `read`
+    /// helper is the fixed-off reader.)
+    #[test]
+    fn read_forwards_the_always_sensor_setting() {
+        let m = always_sensor_fixture();
+        let before = m.0.borrow().clone();
+        let _setting = AlwaysSensorSetting::hold();
+
+        set_always_sensor(false);
+        assert!(!always_sensor());
+        let off = read_with_always_sensor(&m, 80, false);
+        assert_eq!(super::read(&m, 80), off, "setting off: the plain read");
+
+        set_always_sensor(true);
+        assert!(always_sensor());
+        let on = read_with_always_sensor(&m, 80, true);
+        assert_eq!(super::read(&m, 80), on, "setting on: the always-on read");
+        assert_ne!(on, off, "the fiend's info differs between the two settings");
+        assert!(on.show_info && on.show_help, "on: info and help shown");
+        assert_eq!((on.target_hp, on.target_max_hp), (1400, 1800));
+        assert!(!off.show_info && !off.show_help, "off: nothing revealed");
+        assert_eq!((off.target_hp, off.target_max_hp), (0, 0));
+
+        // Read at each call, not once: off again right away.
+        set_always_sensor(false);
+        assert_eq!(super::read(&m, 80), off, "setting off again");
+        assert_eq!(*m.0.borrow(), before, "read must not mutate game memory");
+    }
+
+    /// The guard leaves the setting off for the tests that follow, also when
+    /// it had been turned on.
+    #[test]
+    fn always_sensor_setting_guard_puts_the_setting_back() {
+        let setting = AlwaysSensorSetting::hold();
+        set_always_sensor(true);
+        assert!(always_sensor());
+        drop(setting);
+        // Read under the lock: another test may hold it and be setting the
+        // setting again right now.
+        let _next = always_sensor_test_lock();
+        assert!(!always_sensor(), "dropped: always-on Sensor is off again");
     }
 }
