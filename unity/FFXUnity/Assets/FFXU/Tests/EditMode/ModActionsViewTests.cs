@@ -1,0 +1,229 @@
+// FFXU (lane B290, mod-actions): the Esc menu's Mods row and page, and Settings › Mods' "Mod actions" and "Allow cheat
+// mods" rows, on a standalone tree with no game.
+using System.Collections.Generic;
+using FFXU.Runtime;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    public sealed class ModActionsViewTests
+    {
+        private GameObject _host;
+        private PauseView _view;
+        private readonly List<string> _ran = new List<string>();
+
+        private void Build()
+        {
+            _host = new GameObject("Mods page test");
+            var ui = _host.AddComponent<Ui>(); // Awake does not run in EditMode: only the helpers are used
+            _view = new PauseView(new VisualElement(), ui);
+            _view.OpenForTest();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            _view?.Dispose(); _view = null;
+            if (_host != null) Object.DestroyImmediate(_host);
+            ModActions.ResetForTest();
+            _ran.Clear();
+        }
+
+        /// <summary><paramref name="mods"/> mods of <paramref name="each"/> actions, named so they sort as made.</summary>
+        private void Publish(int mods, int each)
+        {
+            var groups = new List<ModActionGroup>();
+            for (int m = 0; m < mods; m++)
+            {
+                var g = new ModActionGroup { ModId = "mod" + m.ToString("00"), Name = "Mod " + m.ToString("00") };
+                for (int a = 0; a < each; a++)
+                {
+                    string tag = g.ModId + "/" + a;
+                    g.Actions.Add(new ModAction
+                    {
+                        Id = a.ToString(), Label = "Action " + a, Description = "Does thing " + a + " of " + g.Name,
+                        Run = () => { _ran.Add(tag); return null; },
+                    });
+                }
+                groups.Add(g);
+            }
+            ModActions.Set(groups);
+        }
+
+        private static PauseView.MenuKeys Keys(bool up = false, bool down = false, bool confirm = false, bool back = false, bool toggle = false) =>
+            new PauseView.MenuKeys { Up = up, Down = down, Confirm = confirm, Back = back, Escape = back, Toggle = toggle, Enter = confirm };
+
+        [Test]
+        public void HomeHasAModsRowBeforeQuitThatIsOffWithoutActions()
+        {
+            Assert.That((int)PauseView.HomeRow.Quit, Is.EqualTo((int)PauseView.HomeRow.Mods + 1), "Quit stays the last row");
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "no mod has an action: the row does nothing");
+            Publish(1, 2);
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(_view.Screen, Is.EqualTo("Mods"));
+        }
+
+        [Test]
+        public void OneModOpensStraightOnItsActionsAndConfirmRunsOne()
+        {
+            Publish(1, 3);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            Assert.That(page.RowCount, Is.EqualTo(3));
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Description, Is.EqualTo("Does thing 1 of Mod 00"), "the selected action's description shows");
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "mod00/1" }));
+            Assert.That(ModActions.Note, Does.Contain("Action 1"));
+        }
+
+        [Test]
+        public void ManyModsAreGroupedAndBackReturnsToTheModsThenHome()
+        {
+            Publish(30, 10);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods));
+            Assert.That(page.RowCount, Is.EqualTo(30), "one row per mod, not 300");
+            Assert.That(page.FilterShown, Is.True, "a long list has a filter box");
+            for (int i = 0; i < 29; i++) _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.RowText(page.Cursor), Is.EqualTo("Mod 29"));
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(0), "down from the last wraps");
+            _view.HandleOpenInput(Keys(up: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            Assert.That(page.Title, Is.EqualTo("Mod 29"));
+            Assert.That(page.RowCount, Is.EqualTo(10));
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods));
+            Assert.That(page.Cursor, Is.EqualTo(29), "back on the mod it came from");
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(_view.Screen, Is.EqualTo("Home"));
+            Assert.That(_view.Cursor, Is.EqualTo((int)PauseView.HomeRow.Mods));
+        }
+
+        [Test]
+        public void TheFilterFindsActionsAcrossModsAndRunsTheChosenOne()
+        {
+            Publish(30, 10);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            page.SetFilter("mod 17 thing 4");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.EqualTo(1));
+            Assert.That(page.RowText(0), Is.EqualTo("Mod 17  ›  Action 4"));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "mod17/4" }));
+            page.SetFilter("mod 05");
+            Assert.That(page.RowCount, Is.EqualTo(10), "every action of the mod the words name");
+            page.SetFilter("nothing-like-this");
+            Assert.That(page.RowCount, Is.EqualTo(0));
+            _view.HandleOpenInput(Keys(back: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "back clears the filter");
+            Assert.That(page.RowCount, Is.EqualTo(30));
+        }
+
+        [Test]
+        public void AnActionsOwnWordStaysUnderTheList()
+        {
+            // a mod's toast while the Esc menu covers the toasts sets the note (ModRuntime.Toast); the page keeps it
+            var g = new ModActionGroup { ModId = "say", Name = "Say" };
+            g.Actions.Add(new ModAction { Id = "a", Label = "Refused one", Run = () => { ModActions.SetNote("Say: refused: in battle"); return null; } });
+            g.Actions.Add(new ModAction { Id = "b", Label = "Quiet one", Run = () => null });
+            ModActions.Set(new List<ModActionGroup> { g });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(ModActions.Note, Is.EqualTo("Say: refused: in battle"));
+            _view.HandleOpenInput(Keys(down: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(ModActions.Note, Is.EqualTo("Say: Quiet one"), "an action with nothing to say: what ran");
+        }
+
+        [Test]
+        public void AShortListHasNoFilterBox()
+        {
+            Publish(2, 3);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(_view.ModsViewForTest.FilterShown, Is.False);
+        }
+
+        [Test]
+        public void ARepublishWhileOpenKeepsThePageAndDropsAGoneMod()
+        {
+            Publish(3, 2);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(down: true));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Title, Is.EqualTo("Mod 01"));
+            Publish(1, 2); // mod 01 stopped
+            _view.TickOpen(null, false);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "its actions went: back to the mods");
+            Assert.That(_view.Screen, Is.EqualTo("Mods"));
+        }
+
+        [Test]
+        public void SettingsModsHasModActionsAndAllowCheatModsRows()
+        {
+            bool saved = UserSettings.Current.AllowCheatMods;
+            try
+            {
+                UserSettings.Current.AllowCheatMods = false;
+                Publish(2, 2);
+                Build();
+                var options = _view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.ModsPageIndex);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.ModsPageIndex, "Allow cheat mods", out string off), Is.True);
+                Assert.That(off, Does.Contain("Off"), "off by default");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.ModsPageIndex, "Allow cheat mods", 1), Is.True);
+                Assert.That(UserSettings.Current.AllowCheatMods, Is.True);
+                Assert.That(options.TryRowTextForTest(OptionsPanel.ModsPageIndex, "Mod actions", out string actions), Is.True);
+                Assert.That(actions, Does.Contain("4 actions"));
+                _view.OpenModsForTest(true);
+                Assert.That(_view.Screen, Is.EqualTo("Mods"), "Settings › Mods › Mod actions opens the same page");
+                _view.HandleOpenInput(Keys(back: true));
+                Assert.That(_view.Screen, Is.EqualTo("Options"), "back returns to Settings");
+                Assert.That(_view.SettingsCategory, Is.EqualTo(OptionsPanel.ModsPageIndex));
+            }
+            finally { UserSettings.Current.AllowCheatMods = saved; }
+        }
+
+        [Test]
+        public void TheClosedMenuSpendsNothingOnTheModsPage()
+        {
+            Publish(30, 10);
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            _view.Resume();
+            var page = _view.ModsViewForTest;
+            int rows = page.RowCount;
+            Publish(5, 1); // a republish while shut is not rebuilt until the page opens
+            page.Tick();
+            Assert.That(page.RowCount, Is.EqualTo(rows), "nothing runs while the page is not shown");
+        }
+    }
+}
