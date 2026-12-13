@@ -519,6 +519,30 @@ namespace FFXU.Tests
             Assert.That(page.StepLayoutDirectionForTest(st, MenuNavDirection.Down, 11.0), Is.EqualTo(1));
             Assert.That(page.StepLayoutDirectionForTest(st, MenuNavDirection.Down, 11.05), Is.EqualTo(2));
             Assert.That(page.Driver.FocusedModeTarget, Is.EqualTo(2));
+
+            // Review fix (B293): Confirm pressed mid-walk (game cursor still on Stoic, FFXU lit on Slayer) is taken by
+            // FFXU: the walk carries on to Slayer and confirms there, never on a mode the player didn't see lit.
+            Assert.That(page.TakeConfirmDuringWalk(st, 11.1), Is.True);
+            Assert.That(page.Driver.FocusedModeTarget, Is.EqualTo(-1), "the focus walk became a click-to-equip goal");
+            Assert.That(page.Driver.Busy, Is.True);
+            Assert.That(page.Driver.NextScan(st, true, false, false, 11.1), Is.EqualTo(OverdriveDriver.ScanDown),
+                "no Confirm while the game cursor is still on Stoic");
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.ListCursor = 2;
+            Assert.That(page.Driver.NextScan(st, true, false, false, 11.3), Is.EqualTo(OverdriveDriver.ScanConfirm),
+                "Confirm lands on Slayer, the drawn highlight");
+
+            // No walk in flight: the player's Confirm is left to the game.
+            Assert.That(page.TakeConfirmDuringWalk(st, 12.0), Is.False);
+        }
+
+        [Test]
+        public void ConfirmKeyActionsAreTheBoundConfirmAndEnter()
+        {
+            Assert.That(FFXU.Runtime.GameInput.IsConfirmKeyAction(FFXU.Runtime.GameInput.ConfirmAction), Is.True);
+            Assert.That(FFXU.Runtime.GameInput.IsConfirmKeyAction(0x1c), Is.True, "Enter is the drivers' confirm tap");
+            Assert.That(FFXU.Runtime.GameInput.IsConfirmKeyAction(0x2d), Is.False, "X is Back, not Confirm");
+            Assert.That(FFXU.Runtime.GameInput.IsConfirmKeyAction(0x01), Is.False);
         }
     }
 }

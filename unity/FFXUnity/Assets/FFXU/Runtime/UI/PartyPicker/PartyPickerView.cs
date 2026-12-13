@@ -152,6 +152,15 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (ShouldUseGridNav(_navState, _laidOutPerRow))
             {
                 suppressDir = true;
+                // Review fix (B293): a grid move walks the game's cursor through the rows between, a few updates per
+                // step; a raw Confirm in that window would pick a member the player never saw lit (or use an item on
+                // them). While a walk is in flight, Confirm is FFXU's: walk on to the drawn card, then confirm there.
+                if (_driver.FocusedTargetRow >= 0 && GameInput.ConfirmPressedThisFrame()
+                    && _driver.Click(_driver.FocusedTargetRow, _navState, now))
+                {
+                    GameInput.WithholdConfirmPress();
+                    _confirmTaken = true;
+                }
                 var held = GameInput.ReadHeldDirection();
                 if (!_gridNavActive)
                 {
@@ -180,6 +189,7 @@ namespace FFXU.Runtime.UI.PartyPicker
 
         internal void ResetGridNav()
         {
+            _confirmTaken = false;
             _gridNavActive = false;
             _gridNavWaitRelease = false;
             _gridNavRepeat.Reset();
@@ -503,6 +513,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         private FieldMenu.MenuNavRepeat _gridNavRepeat;
         private bool _gridNavActive;
         private bool _gridNavWaitRelease;
+        // The Confirm a grid walk took (until it is let go): the driver's own pick goal, not a player override.
+        private bool _confirmTaken;
 
         private void Layout() => LayoutForCount(_model.Rows.Count);
 
@@ -648,8 +660,9 @@ namespace FFXU.Runtime.UI.PartyPicker
                 && !s.World.MapLoading && !s.World.MapChange && !s.World.SceneLoading
                 && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu && s.Menus.MainMask != 0;
             bool held = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+            if (_confirmTaken && !ConfirmHeld()) _confirmTaken = false;
             bool acted = !held && (_driver.Busy || _owned != 0)
-                && (_gridNavActive ? PlayerActedNonDirectional() : PlayerActed());
+                && (_gridNavActive ? PlayerActedNonDirectional(_confirmTaken) : PlayerActed());
             if (!menuOpen || held) ClearOwned(host, TapAll);
             else if (acted) ClearOwned(host, TapNav);
             int scan = _driver.NextScan(_state, menuOpen, held, acted, now);
@@ -685,15 +698,22 @@ namespace FFXU.Runtime.UI.PartyPicker
             if ((clear & TapR1) != 0) h.ClearTap(PartyPickerDriver.ScanR1);
         }
 
-        private static bool PlayerActedNonDirectional()
+        private static bool ConfirmHeld()
+        {
+            var kb = Keyboard.current;
+            if (kb != null && (kb.enterKey.isPressed || kb.numpadEnterKey.isPressed || kb.cKey.isPressed)) return true;
+            var pad = Gamepad.current;
+            return pad != null && pad.buttonSouth.isPressed;
+        }
+
+        private static bool PlayerActedNonDirectional(bool confirmTaken)
         {
             if (PcMenuRouting.MouseBack) return true;
             var kb = Keyboard.current;
-            if (kb != null && (kb.enterKey.isPressed || kb.numpadEnterKey.isPressed
-                || kb.cKey.isPressed || kb.xKey.isPressed || kb.escapeKey.isPressed))
-                return true;
+            if (kb != null && (kb.xKey.isPressed || kb.escapeKey.isPressed)) return true;
+            if (!confirmTaken && ConfirmHeld()) return true;
             var pad = Gamepad.current;
-            return pad != null && (pad.buttonSouth.isPressed || pad.buttonEast.isPressed
+            return pad != null && (pad.buttonEast.isPressed
                 || pad.buttonWest.isPressed || pad.buttonNorth.isPressed
                 || pad.leftShoulder.isPressed || pad.rightShoulder.isPressed);
         }

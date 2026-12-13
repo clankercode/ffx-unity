@@ -583,6 +583,29 @@ namespace FFXU.Tests
                 "Focus stops at target row without sending Confirm");
             Assert.That(driver.Busy, Is.False);
 
+            // Review fix (B293): Confirm pressed mid-walk turns the focus walk into a pick of the drawn card, so the
+            // confirm lands on row 4 and never on a row the cursor passes through.
+            state.Cursor = 0;
+            Assert.That(driver.Focus(4, state, 2.0), Is.True);
+            Assert.That(driver.Click(driver.FocusedTargetRow, state, 2.0), Is.True);
+            Assert.That(driver.FocusedTargetRow, Is.EqualTo(-1));
+            Assert.That(driver.TargetRow, Is.EqualTo(4));
+            int confirms = 0;
+            for (int i = 0; i < 8 && driver.Busy; i++)
+            {
+                int scan = driver.NextScan(state, true, false, false, 2.0 + i * 0.2);
+                if (scan == PartyPickerDriver.ScanConfirm)
+                {
+                    Assert.That(state.Cursor, Is.EqualTo(4), "Confirm only on the drawn card");
+                    confirms++;
+                    break;
+                }
+                if (scan == PartyPickerDriver.ScanUp) state.Cursor = (state.Cursor + 6) % 7;
+                else if (scan == PartyPickerDriver.ScanDown) state.Cursor = (state.Cursor + 1) % 7;
+                state.Update += PartyPickerDriver.SettleUpdates;
+            }
+            Assert.That(confirms, Is.EqualTo(1));
+
             // SuppressPadDirections strips D-pad and left stick while keeping face/shoulder buttons.
             var pad = new FFXU.Interop.PadState { Buttons = 0x100f, ThumbLX = 20000, ThumbLY = -20000 };
             GameInput.SuppressPadDirections(ref pad);
