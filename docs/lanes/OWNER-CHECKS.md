@@ -1825,6 +1825,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Rikku's claw is on her forearm, both arms whole; her blue ribbons fall behind her back and hip.
      - Aeons page: each aeon fills its picture and idles. In a battle, no window label covers the camera bar.
      Result:
+239. **Chest toasts and fast message skip after the hook fix** (B255 hook-census, 3ef4ac5b5). Remastered, Message
+     skip = Fast:
+     - Developer save 6: open the chest on Besaid beach; the pickup toast shows once, the game's own box stays hidden.
+     - Developer save 27, walk to Luca (map 77) and talk to the person with a two-line talk, pressing confirm fast:
+       line 2 must not close on the same burst of presses.
+     Result:
 
 ## Done
 

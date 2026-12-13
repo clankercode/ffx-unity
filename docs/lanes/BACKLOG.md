@@ -791,6 +791,16 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   bvyt1200, bsil0000 w0) make a later quick save load at entrance 0, not checked live; (c) upstream: other table hooks
   on script natives that ffx-script runs in Rust are skipped the same way; census the `table.chain` sites.
   (c) → **lane B255 `hook-census`** (agy Gemini 4 Neon, 2026-12-13 10:1x; brief `docs/lanes/briefs/B255-hook-census.md`).
+  **B255 landed 3ef4ac5b5** (owner check 239; agy Neon lane, Opus high review: land with follow-ups, 3 fixes). Census
+  of 129 hooked addresses: 121 reached through the table, 7 partly, 1 dead. Fixed: pickups now hook
+  `TOOpenWindowAndMessage` (the VM runs Native_MsgOpen in Rust; test dispatches through the VM), msg_skip also chains
+  `TOIsMessageStatus3Pressed`, atel_shadow chains three direct callers, load_stalls counts direct Ch_ReadSync, the dead
+  CDfileSize_CD chain is gone. `--hook-census` counts every hook's fires (0 cost off); live: save, chest, battle end
+  and FMV hooks all fire. Native 636/0/4, sweep 3/3. Follow-ups: (a) atel_shadow misses decodes in AtelInitBasicWork
+  (0x0086cb00) and AtelExecReturn/2 (0x00869350), shadow coverage only; (b) record the msg-skip self-test's working
+  args (devsave 27, `--msg-skip-warp=77,0`, worker 12); (c) `env::args()` boot panic on non-UTF-8 args in
+  msg_skip.rs:139 and message_text.rs:194 (use `args_os`); (d) upstream decision in
+  `docs/upstream/ffx-rust-hook-table-bypass.md` (owner).
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
