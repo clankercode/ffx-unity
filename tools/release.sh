@@ -307,7 +307,8 @@ run_check() {
         while :; do
             rc=0
             # shellcheck disable=SC2086 # the arguments are words
-            FFXU_LOG_SCAN=off tools/xleft.sh --host "$host" run --headless --fresh --timeout "$timeout" -- $pargs > "$out" 2>&1 || rc=$?
+            FFXU_LOG_SCAN=off FFXU_XBOSS_PRIORITY=release FFXU_XBOSS_NOTE="release-$n:$name" \
+                tools/xleft.sh --host "$host" run --headless --fresh --timeout "$timeout" -- $pargs > "$out" 2>&1 || rc=$?
             if [[ $rc != 75 ]] || ! grep -q 'launch is in progress' "$out" || (( ++tries >= 24 )); then break; fi
             plog=$(sed -n 's/^Log: //p' "$out" | tail -1); [[ -n $plog ]] && rm -f -- "$plog"
             sleep 5
