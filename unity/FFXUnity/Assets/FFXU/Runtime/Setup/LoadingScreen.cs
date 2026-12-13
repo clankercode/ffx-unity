@@ -365,6 +365,7 @@ namespace FFXU.Runtime.Setup
 
         private void OnDestroy()
         {
+            SetLoadDucked(false, "", "");
             if (Instance == this) Instance = null;
             if (Shown && GameHost.Instance is { } host) host.Capture(this, false);
             _view?.Dispose();
