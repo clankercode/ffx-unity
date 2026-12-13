@@ -158,6 +158,9 @@ namespace FFXU.Runtime.UI.Cloister
         {
             if (state.Visit != _visit)
             {
+                // The native visit count only rises while a game runs; a lower number means it started again (a game
+                // restart resets it), so a choice made on an old visit must not hide the offer on a new one (B268).
+                if (state.Visit < _visit) _dismissedVisit = 0;
                 _visit = state.Visit;
                 _controlSince = -1;
                 _shown = false;

@@ -333,8 +333,8 @@ namespace FFXU.Tests
         [Test]
         public void LuaApiExposesBattlerStatusesAndEnemyOverdriveAndEncountersHidesOffScreen()
         {
-            // API 10 mod reads statuses + limit fields; API 9 mod does not see them
-            WriteMod("st10", ModManifest.CurrentApi, @"
+            // an API 11 mod reads statuses + limit fields; an API 10 mod (the one before, lane B270) does not see them
+            WriteMod("st11", ModManifest.CurrentApi, @"
 ffxu.on('update', function()
   local b = ffxu.state.battlers[1]
   local e = ffxu.state.enemies[1]
@@ -343,7 +343,7 @@ ffxu.on('update', function()
   ffxu.log(table.concat(b.statuses, ',') .. '|' .. tostring(ro) .. '|' .. tostring(b.limit) .. '/' .. tostring(b.limit_max))
   ffxu.log(tostring(e.limit_bar) .. ':' .. tostring(e.limit) .. '/' .. tostring(e.limit_max) .. '|' .. tostring(o.limit_bar) .. ':' .. tostring(o.limit))
 end)");
-            WriteMod("st9", 9, @"
+            WriteMod("st10", ModManifest.CurrentApi - 1, @"
 ffxu.on('update', function()
   local b = ffxu.state.battlers[1]
   ffxu.log(tostring(b.statuses) .. '|' .. tostring(b.limit_bar) .. '|' .. tostring(b.limit))
@@ -352,8 +352,8 @@ end)");
             string bundledRoot = Path.Combine(Application.streamingAssetsPath, "mods");
             var host = new ModHost(_services, _state, id => id == "encounters" ? true : (bool?)null, () => 0);
             host.LoadAll(_dir, Directory.Exists(bundledRoot) ? bundledRoot : null);
+            Assert.That(host.Find("st11").Running, Is.True, host.Find("st11").Error);
             Assert.That(host.Find("st10").Running, Is.True, host.Find("st10").Error);
-            Assert.That(host.Find("st9").Running, Is.True, host.Find("st9").Error);
 
             _state.Battle = true;
             _state.Update = 1;
@@ -377,11 +377,11 @@ end)");
             });
             host.Fire(ModEvent.Update);
 
+            var logs11 = _services.Logs("st11");
+            Assert.That(logs11, Does.Contain("protect,haste|false|60/100"));
+            Assert.That(logs11, Does.Contain("true:15/20|false:nil"));
             var logs10 = _services.Logs("st10");
-            Assert.That(logs10, Does.Contain("protect,haste|false|60/100"));
-            Assert.That(logs10, Does.Contain("true:15/20|false:nil"));
-            var logs9 = _services.Logs("st9");
-            Assert.That(logs9, Does.Contain("nil|nil|nil"), "API 9 mods do not see new battler fields");
+            Assert.That(logs10, Does.Contain("nil|nil|nil"), "API 1-10 mods do not see the API 11 battler fields");
 
             // the bundled encounters mod: the unscanned boss gets only its Overdrive bar; the scanned beast hides off screen
             var enc = host.Find("encounters");
@@ -418,9 +418,9 @@ end)");
         [Test]
         public void BattleInfoFieldsAddNoAllocationsWhenOnlyTheHeadsMove()
         {
-            // review B272: a battler's table is rewritten each update its head moves on the screen; the API 10 fields
-            // (statuses, limit_bar, limit, limit_max) must be written only when they change, so an API 10 mod costs
-            // no more blocks a frame than an API 9 one (bundled encounters mod: +5 KB a frame before)
+            // review B272: a battler's table is rewritten each update its head moves on the screen; the API 11 fields
+            // (statuses, limit_bar, limit, limit_max) must be written only when they change, so an API 11 mod costs
+            // no more blocks a frame than an API 10 one (bundled encounters mod: +5 KB a frame before)
             int Blocks(int api)
             {
                 string root = Path.Combine(_dir, "api" + api);
@@ -463,9 +463,9 @@ end)");
                 host.UnloadAll();
                 return blocks;
             }
-            int api9 = Blocks(9), api10 = Blocks(ModManifest.CurrentApi);
-            Assert.That(api9, Is.GreaterThan(0), "the API 9 fields (x, y and the rest) still allocate when the heads move");
-            Assert.That(api10, Is.EqualTo(api9), $"API {ModManifest.CurrentApi} allocates {api10} blocks over 20 updates vs API 9's {api9}");
+            int before = Blocks(ModManifest.CurrentApi - 1), now = Blocks(ModManifest.CurrentApi);
+            Assert.That(before, Is.GreaterThan(0), "the older fields (x, y and the rest) still allocate when the heads move");
+            Assert.That(now, Is.EqualTo(before), $"API {ModManifest.CurrentApi} allocates {now} blocks over 20 updates vs API {ModManifest.CurrentApi - 1}'s {before}");
         }
 
         private void WriteMod(string id, int api, string lua)

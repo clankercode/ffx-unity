@@ -1,9 +1,9 @@
-# FFXU's own Lua mod (docs/modding.md, API 2): an encounter counter, and HP labels over the enemies Sensor or Scan
+# FFXU's own Lua mod (docs/modding.md, API 11): an encounter counter, and HP labels over the enemies Sensor or Scan
 # has shown. Off until Settings › Mods turns it on. Edit main.lua while the game runs: it reloads at once.
 id = "encounters"
 name = "Encounter counter"
 version = "1.0.0"
-api = 10
+api = 11
 enabled = false
 keep_store = true          # the totals survive a restart (beside settings.json, in mod-stores/)
 

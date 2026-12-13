@@ -22,7 +22,7 @@ namespace FFXU.Modding
         private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a };
         public const string StoreFileSuffix = ".store.json";
         /// <summary>Lane B272: first API version exposing <c>statuses</c>, <c>limit</c>, <c>limit_max</c> and <c>limit_bar</c> on battlers.</summary>
-        internal const int BattleInfoApi = 10;
+        internal const int BattleInfoApi = 11;
         private static readonly DynValue[] StatusDynValues = BuildStatusDynValues();
 
         private static DynValue[] BuildStatusDynValues()
@@ -182,16 +182,23 @@ namespace FFXU.Modding
             float width = (float)Clamp(Number(spec, "width", 0), 0, 1600), height = (float)Clamp(Number(spec, "height", 0), 0, 1200);
             var show = Show(spec);
             int follow = spec.Get("follow").IsNil() ? -1 : (int)Clamp(Number(spec, "follow", -1), -1, 31);
+            bool bare = m.Manifest.Api >= 10 && spec.Get("bare").CastToBool();
             string title = Clip(Text(spec, "title", ""), TitleLength);
             var onKey = spec.Get("on_key");
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
-                || w.Show != show || w.Follow != follow || w.Title != title)
+                || w.Show != show || w.Follow != follow || w.Bare != bare || w.Title != title)
             {
+                bool bareChanged = w.Bare != bare;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
-                w.Show = show; w.Follow = follow; w.Title = title;
+                w.Show = show; w.Follow = follow; w.Bare = bare; w.Title = title;
                 w.LayoutDirty = true;
+                if (bareChanged)
+                {
+                    for (int i = 0; i < w.Count; i++)
+                        if (w.Items[i].Kind == ModItemKind.Image) { w.Items[i].Dirty = true; w.Dirty = true; }
+                }
             }
             w.OnKey = onKey.IsNil() ? null : onKey;
 
@@ -211,6 +218,13 @@ namespace FFXU.Modding
                 interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List;
             }
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
+            // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
+            if (bare && (interactive || w.OnKey != null))
+            {
+                w.OnKey = null;
+                if (w.Interactive) { w.Interactive = false; w.LayoutDirty = true; }
+                throw new ScriptRuntimeException("ffxu.ui.window: a bare window takes no buttons, lists or on_key");
+            }
             if (interactive || w.OnKey != null) { if (!w.Interactive) { w.Interactive = true; w.LayoutDirty = true; } }
             else if (w.Interactive) { w.Interactive = false; w.LayoutDirty = true; }
         }
@@ -501,6 +515,7 @@ namespace FFXU.Modding
             var s = _state;
             var was = m.PushedBattlers;
             bool battleInfo = m.Manifest.Api >= BattleInfoApi;
+            bool api10 = m.Manifest.Api >= 10;
             bool enemies = false;
             for (int i = 0; i < s.Battlers.Count; i++)
             {
@@ -518,7 +533,7 @@ namespace FFXU.Modding
                     m.BattlerStatusTables.Add(statuses);
                     was.Add(now);
                     m.Battlers.Set(i + 1, ReadOnly(m, data, "ffxu.state.battlers[" + (i + 1) + "]"));
-                    Battler(data, now, default, true, battleInfo);
+                    Battler(data, now, default, true, battleInfo, api10);
                     if (statuses != null) PushBattlerStatuses(statuses, now);
                     enemies = true;
                 }
@@ -527,7 +542,7 @@ namespace FFXU.Modding
                     var prev = was[i];
                     if (now.Index != prev.Index || now.Enemy != prev.Enemy) enemies = true;
                     was[i] = now;
-                    Battler(m.BattlerTables[i], now, prev, all, battleInfo);
+                    Battler(m.BattlerTables[i], now, prev, all, battleInfo, api10);
                     if (battleInfo && m.BattlerStatusTables[i] is { } st
                         && (all || EffectiveStatusMask(now) != EffectiveStatusMask(prev)))
                         PushBattlerStatuses(st, now);
@@ -575,7 +590,7 @@ namespace FFXU.Modding
             for (int k = statuses.Length; k > n; k--) statuses.Remove(k);
         }
 
-        private static void Battler(Table t, in ModBattler b, in ModBattler was, bool all, bool battleInfo)
+        private static void Battler(Table t, in ModBattler b, in ModBattler was, bool all, bool battleInfo, bool api10)
         {
             bool hidden = b.Enemy && !b.Revealed;
             t.Set("index", DynValue.NewNumber(b.Index));
@@ -595,11 +610,13 @@ namespace FFXU.Modding
             t.Set("acting", DynValue.NewBoolean(b.Acting));
             t.Set("x", b.OnScreen ? DynValue.NewNumber(Math.Round(b.X, 4)) : DynValue.Nil);
             t.Set("y", b.OnScreen ? DynValue.NewNumber(Math.Round(b.Y, 4)) : DynValue.Nil);
+            if (api10)
+                t.Set("ronso_rage", b.Enemy && b.RonsoRage > 0 ? DynValue.NewNumber(b.RonsoRage) : DynValue.Nil);
             if (battleInfo) BattlerLimit(t, b, was, all);
         }
 
         /// <summary>
-        /// Review B272: the Overdrive fields (API 10), written only when they change (a <c>Table.Set</c> makes a key and a
+        /// Review B272: the Overdrive fields (API 11), written only when they change (a <c>Table.Set</c> makes a key and a
         /// value, and a battler's table is rewritten every update its head moves on the screen), so they add nothing a
         /// frame. A party member's gauge always shows; an enemy's only while the game draws its bar.
         /// </summary>
