@@ -58,6 +58,70 @@ namespace FFXU.Runtime.UI.Battle
         /// (the owner's "Camera3053ato3600": "Camera · auto" under "Iron Giant 3053 / 3600").
         /// </summary>
         internal static Rect DrawnBound { get; private set; }
+        private static BattleCameraBar? _boundOwner;
+        /// <summary>Review B257: the bar's last on-screen bound, kept while the HUD is covered so an uncover publishes it at once.</summary>
+        private Rect _bound;
+        private bool _covered;
+
+        internal void SetDrawnBound(Rect bound)
+        {
+            // Review B257: while covered the bar sits 100000 px off screen (BattleHudView.Cover); that bound is not where
+            // it will be drawn again, so the last uncovered one is kept.
+            if (_covered) return;
+            if (bound.width > 0f && bound.height > 0f && float.IsFinite(bound.x + bound.y))
+            {
+                _bound = bound;
+                DrawnBound = bound;
+                _boundOwner = this;
+            }
+            else ClearDrawnBound();
+        }
+
+        /// <summary>The bar is no longer drawn: nothing to keep clear of, now or after an uncover.</summary>
+        internal void ClearDrawnBound()
+        {
+            _bound = default;
+            Unpublish();
+        }
+
+        /// <summary>
+        /// Review B257: the HUD is covered (the Esc menu): nothing is kept clear while it is; on the uncover the last bound is
+        /// published at once, not at the next game update (Render runs only on a new update, so mod windows could otherwise lie
+        /// over the visible bar for a frame or more).
+        /// </summary>
+        internal void Cover(bool covered)
+        {
+            if (covered == _covered) return;
+            _covered = covered;
+            if (covered) Unpublish();
+            else if (_bound.width > 0f)
+            {
+                DrawnBound = _bound;
+                _boundOwner = this;
+            }
+        }
+
+        private void Unpublish()
+        {
+            if (ReferenceEquals(_boundOwner, this))
+            {
+                DrawnBound = default;
+                _boundOwner = null;
+            }
+        }
+
+        internal void Dispose()
+        {
+            _drawn = false;
+            _game = null;
+            ClearDrawnBound();
+        }
+
+        internal static void ResetForTest()
+        {
+            DrawnBound = default;
+            _boundOwner = null;
+        }
 
         private readonly BattleCameras _cameras;
         private readonly VisualElement _tool, _bar;
@@ -194,7 +258,7 @@ namespace FFXU.Runtime.UI.Battle
                 _pinned = false;
                 Ui.Show(_tool, false);
                 _shown = long.MinValue;
-                DrawnBound = default;
+                ClearDrawnBound();
                 return;
             }
             double now = Time.realtimeSinceStartupAsDouble;
@@ -225,8 +289,7 @@ namespace FFXU.Runtime.UI.Battle
                 Ui.Show(_padCap, pad != null);
             }
             Ui.Show(_tool, true);
-            var bound = _tool.worldBound;
-            DrawnBound = bound.width > 0f && bound.height > 0f && float.IsFinite(bound.x + bound.y) ? bound : default;
+            SetDrawnBound(_tool.worldBound);
         }
 
         /// <summary>

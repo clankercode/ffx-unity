@@ -22,6 +22,8 @@ using FFXU.Runtime.Looks.ModelDetail;
 using FFXU.Runtime.Looks.Upscale;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.PartyPicker;
 using FFXU.Runtime.UI.SphereGrid;
 using FFXU.Runtime.UI.Text;
 using FFXU.Tests;
@@ -191,6 +193,9 @@ public sealed class RealDataIsolation
         AutosaveChocobo.ResetForTest();
         GameInput.SuppressGameMouse = false;
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+        BattleCameraBar.ResetForTest();
+        PartyPickerStage.ResetModelBasesCacheForTest();
+        ClassicLibrary.Asset.HairWorkerHookForTest = null;
     }
 }
 

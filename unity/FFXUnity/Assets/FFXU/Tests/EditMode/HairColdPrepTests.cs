@@ -754,5 +754,99 @@ namespace FFXU.Tests.EditMode
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
+
+        [UnityTest]
+        public IEnumerator AFailedHairJobRetriesOnceAndRecovers()
+        {
+            // Lane B257: one worker exception logs once and retries on the next request instead of caching plain for the session.
+            var root = new GameObject("HairColdPrep");
+            int calls = 0, warnings = 0;
+            void OnLog(string msg, string _, LogType type)
+            {
+                if (type == LogType.Warning && msg.Contains("ffx hair prep: c002", StringComparison.Ordinal)) warnings++;
+            }
+            Application.logMessageReceived += OnLog;
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                HairAsset.HairWorkerHookForTest = (_, solve) =>
+                {
+                    if (solve && Interlocked.Increment(ref calls) == 1)
+                        throw new InvalidOperationException("injected transient hair failure");
+                };
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("ffx hair prep: c002 .*failed \\(injected transient hair failure\\)"));
+                var made = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(made);
+                var instance = made.Result!;
+                try
+                {
+                    Assert.AreEqual(2, asset.HairJobsStarted, "failed first attempt retried once");
+                    Assert.AreEqual(1, warnings, "exception logged once");
+                    Assert.IsNotNull(instance.HairApplied, "variant applied after retry");
+                    Assert.IsNotNull(instance.HairDraws, "hair sheets recovered instead of staying plain");
+                }
+                finally { Release(instance); }
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLog;
+                HairAsset.HairWorkerHookForTest = null;
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ATwiceFailedHairJobCachesPlainAndLogsOnce()
+        {
+            // Lane B257: a persistent worker exception logs once, retries once, then caches plain for the session.
+            var root = new GameObject("HairColdPrep");
+            int warnings = 0;
+            void OnLog(string msg, string _, LogType type)
+            {
+                if (type == LogType.Warning && msg.Contains("ffx hair prep: c002", StringComparison.Ordinal)) warnings++;
+            }
+            Application.logMessageReceived += OnLog;
+            try
+            {
+                var load = ClassicLibrary.LoadForTestAsync(Path.Combine(CensusDir(), "c002.glb"), "chr", "c002", CancellationToken.None);
+                yield return Until(load);
+                using var asset = load.Result!;
+                HairAsset.HairWorkerHookForTest = (_, solve) =>
+                {
+                    if (solve) throw new InvalidOperationException("injected persistent hair failure");
+                };
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("ffx hair prep: c002 .*failed \\(injected persistent hair failure\\)"));
+                var made = asset.Instantiate(root.transform, CancellationToken.None);
+                yield return Until(made);
+                var instance = made.Result!;
+                try
+                {
+                    Assert.AreEqual(2, asset.HairJobsStarted, "initial attempt plus one bounded retry");
+                    Assert.AreEqual(1, warnings, "exception logged only once across initial failure and retry");
+                    Assert.AreEqual(1, asset.HairPreparedCount, "cached plain after exhausting retries");
+                    Assert.IsNotNull(instance.HairApplied, "plain fallback applied");
+                    Assert.IsNull(instance.HairDraws, "plain fallback draws no rebuilt hair sheets");
+
+                    // Further requests draw the cached plain fallback without retrying again.
+                    var second = asset.Instantiate(root.transform, CancellationToken.None);
+                    yield return Until(second);
+                    try
+                    {
+                        Assert.AreEqual(2, asset.HairJobsStarted, "no third job after plain fallback is cached");
+                        Assert.AreEqual(1, warnings, "still logged only once");
+                    }
+                    finally { if (second.Result != null) Release(second.Result); }
+                }
+                finally { Release(instance); }
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLog;
+                HairAsset.HairWorkerHookForTest = null;
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
     }
 }

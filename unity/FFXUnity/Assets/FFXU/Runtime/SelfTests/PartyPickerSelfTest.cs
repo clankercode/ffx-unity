@@ -233,10 +233,12 @@ namespace FFXU.Runtime.SelfTests
             long own = 0, draw0 = PartyPickerStage.DrawTicks, stage0 = PartyPickerStage.StageTicks;
             long show0 = PartyPickerView.ShowTicks, present0 = PartyPickerView.PresentTicks, tick0 = PartyPickerStage.TickTicks;
             int staged0 = picker.Stage.LiveInstances;
+            bool gcKnown = measureFirst && AllocCounter.Available;
+            long gc0 = gcKnown ? AllocCounter.TotalBytes() : 0;
             if (measureFirst) { PartyPickerView.RenderCost = t => own += t; PartyPickerView.PumpCost = t => own += t; }
             host.TapUpdates(ConfirmScan);
             int serial = ++_waitSerial;
-            double worst = 0, worstOwn = 0, ownMax = 0;
+            double worst = 0, worstOwn = 0, ownMax = 0, sum = 0;
             int framesAfter = -1, frames = 0;
             var spikes = measureFirst ? new List<(int idx, double ms, double own, bool open, int ready, long draws, long fb)>(32) : null;
             while (true)
@@ -250,6 +252,7 @@ namespace FFXU.Runtime.SelfTests
                     // C# work (Render + Pump), so the worst frame and the picker's worst are logged side by side
                     double frame = Math.Max(0, main.LastValue - (wait.Valid ? wait.LastValue : 0)) * 1e-6;
                     double mine = (own + PartyPickerStage.DrawTicks - ownBefore) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    sum += frame;
                     ownMax = Math.Max(ownMax, mine);
                     if (frame > worst) { worst = frame; worstOwn = mine; }
                     spikes!.Add((frames, frame, mine, open, CountReady(picker), picker.Stage.Draws, picker.Stage.FallbackDraws));
@@ -276,8 +279,9 @@ namespace FFXU.Runtime.SelfTests
                     top += string.Format(CultureInfo.InvariantCulture, " [f{0}:{1:F2}ms own={2:F2} open={3} rdy={4} dr={5} fb={6}]",
                         sp.idx, sp.ms, sp.own, sp.open ? 1 : 0, sp.ready, sp.draws, sp.fb);
                 }
+                long gc = gcKnown ? AllocCounter.Since(gc0) : -1;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx selftest picker: first open: worst main-thread work {0:F2} ms over {1} frames (all {2} members posed and drawn); "
+                    "ffx selftest picker: first open: worst main-thread work {0:F2} ms (mean {19:F2} ms) over {1} frames (all {2} members posed and drawn), {20}; "
                     + "the picker's own work {3:F2} ms at most in a frame (that frame's worst {4:F2} ms: picker {5:F2}); "
                     + "staging {6:F2} ms in all for {7} models already staged before the open of {8}; draw recording {9:F2} ms in all; "
                     + "stage draws {10} (fallback {11}){12}; in all: show {13:F2} present {14:F2} tick {15:F2} ms; members readied while shut {16} (warmDraws {17}); top3:{18}",
@@ -288,7 +292,9 @@ namespace FFXU.Runtime.SelfTests
                     picker.Stage.Draws, picker.Stage.FallbackDraws,
                     PartyPickerStage.Suppress ? " [--no-picker-3d]" : "",
                     Ms(PartyPickerView.ShowTicks - show0), Ms(PartyPickerView.PresentTicks - present0), Ms(PartyPickerStage.TickTicks - tick0),
-                    picker.Stage.WarmPoses, picker.Stage.WarmDraws, top));
+                    picker.Stage.WarmPoses, picker.Stage.WarmDraws, top,
+                    frames > 0 ? sum / frames : 0,
+                    gc >= 0 ? $"gc {gc} B in all" : AllocCounter.NotMeasurable));
             }
         }
 

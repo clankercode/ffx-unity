@@ -664,7 +664,8 @@ press are left untouched.
 Player check: `--selftest-msg-skip --msg-skip-worker=W [--msg-skip-warp=MAP,ENT]
 [--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS]
 [--msg-skip-double-ms=50 --msg-skip-double-talk=K] [--msg-skip-clip=DIR]
-[--message-skip=fast|classic] [--msg-trace]`.
+[--message-skip=fast|classic] [--msg-trace]`. Working two-line double-press run:
+`--selftest-msg-skip --devsave=27 --msg-skip-warp=77,0 --msg-skip-worker=12 --msg-skip-double-ms=50 --language=en --assume-focus`.
 
 ### Full-party AP share (`ApShare`)
 
