@@ -84,8 +84,10 @@ namespace FFXU.Runtime.UI.FieldMenu
         private byte _lastAltMode;
         private byte _lastPlayer = 0xff;
         private bool _lastListOpen;
+        private bool _headerCompact;
         private GameHost? _lastHost;
         private byte _ownedTapMask;
+        internal const float CompactHeaderWidth = 960f;
 
         /// <summary>Main-thread cost hooks for self-checks (stopwatch ticks per Render / Pump call).</summary>
         internal static Action<long>? RenderCost;
@@ -121,6 +123,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             _panel.pickingMode = PickingMode.Position;
             _panel.AddToClassList("equip-panel");
             _panel.RegisterCallback<WheelEvent>(e => e.StopPropagation());
+            _panel.RegisterCallback<GeometryChangedEvent>(e => SyncHeaderDensity(e.newRect.width));
 
             // ---- Header ----
             var header = new VisualElement { name = "equip-header" };
@@ -447,6 +450,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("equip-classic", classic);
+            SyncHeaderDensity(_panel.layout.width);
             ulong key = EquipmentModel.ChangeKey(_state, _hoveredGameIndex, _scrollOffset, classic);
             if (_hasChangeKey && key == _lastChangeKey)
                 return;
@@ -638,6 +642,14 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (clamped == _scrollOffset) return;
             _scrollOffset = clamped;
             RefreshFromCurrentState();
+        }
+
+        internal void SyncHeaderDensity(float panelWidth)
+        {
+            bool compact = panelWidth > 1f && panelWidth < CompactHeaderWidth;
+            if (compact == _headerCompact) return;
+            _headerCompact = compact;
+            _panel.EnableInClassList("equip-header-compact", compact);
         }
 
         private void FitList()

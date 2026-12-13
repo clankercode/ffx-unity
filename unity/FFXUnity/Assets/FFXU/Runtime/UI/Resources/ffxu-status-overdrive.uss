@@ -71,12 +71,14 @@
 
 .so-title-row {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
 }
 
 .so-title-group {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     flex-shrink: 1;
     min-width: 0;
@@ -89,6 +91,10 @@
     color: #ffe1aa;
     -unity-font-style: bold;
     white-space: nowrap;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .so-badge {
@@ -101,6 +107,7 @@
     border-color: #3d656c;
     border-radius: 3px;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .so-badge-gold {
@@ -132,6 +139,7 @@
 
 .so-card-head {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 4px;
@@ -618,6 +626,7 @@
 /* ---- Overdrive Page ---- */
 .so-od-gauge-row {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     margin-top: 5px;
 }
@@ -630,6 +639,7 @@
 
 .so-od-tabs {
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     margin-top: 6px;
     padding: 4px 6px;
