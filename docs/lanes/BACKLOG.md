@@ -3245,3 +3245,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (a) `fx.blend-begin`/`fx.tick` allocate every battle frame (not lane code); (b) a quiet swap on/off cost run on a
   box with the archive; (c) hiku08 close-up framing; (d) the battle model-detail self-test needs `--devsave=105`
   with `--battle=34,0,0` (dev-tools.md).
+- **B300 battle-fx-2 landed c29839b37** (2e4d33a82; Opus lane, Opus-medium review: land with follow-ups, no code
+  fixes). Compact gear flames sized from the gear's shown box and centred on the game's own fire centroid (Rikku's
+  claw, Wakka's ball, Lulu's doll). Thrust Kick: the game hides the kicked member (0x12) and never animates them.
+  Owner check 282. Follow-ups: (1) owner decision on an FFXU fly-off for ejected members (Thrust Kick, Banish-type,
+  Bribe, Yojimbo leaving); (2) check the other ejections live; (3) enemy burning gear live; (4) weapon-fire pass p95
+  +0.3-0.6 ms with three plumes (FireReplacement mesh build and lights), if wanted; (5) `--pose-fight` stalls in
+  Classic at YKT-63.

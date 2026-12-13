@@ -2075,6 +2075,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      of the FFX-2 models stays.
      Result:
 
+282. **Gear flames sit on the weapon** (B300 battle-fx-2, c29839b37). (1) Mt. Gagazet battle (or any battle) with
+     Rikku holding a fire weapon, Remastered look: the flame is about claw size and burns on her claw hand, idle and
+     when she attacks, never over her body. (2) Wakka's fire ball burns on the ball, not inside it; Lulu's doll has a
+     small flame on the doll. (3) Press F7 for Classic: the flames sit in about the same places; swords (Tidus, Auron)
+     are unchanged. (4) Thrust Kick (Bevelle, YKT-63 as the last enemy): the camera cuts to YKT-63 and the kicked
+     member is gone when it cuts back, in both looks. That is the game's own behaviour; say whether FFXU should add
+     its own fly-off.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
