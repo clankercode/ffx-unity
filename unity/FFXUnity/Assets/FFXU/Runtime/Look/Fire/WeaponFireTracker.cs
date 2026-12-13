@@ -204,8 +204,9 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     if (!OwnedBy(fxOwnerOf(i), chr)) continue;
                     var d = frame.Draws[i];
-                    if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.First < 0) continue;
-                    int end = Math.Min(d.First + d.Vertices, vertLimit);
+                    int visible = d.VisibleVertices;
+                    if (d.Pass > EffectDrawView.PassDtt || visible <= 0 || d.First < 0) continue;
+                    int end = Math.Min(d.First + visible, vertLimit);
                     for (int v = d.First; v < end; v++)
                     {
                         Vector3 p = frame.Positions[v];
@@ -611,8 +612,9 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 if (!OwnedBy(fxOwnerOf(i), chr)) continue;
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.First < 0) continue;
-                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visible <= 0 || d.First < 0) continue;
+                int end = Math.Min(d.First + visible, vertLimit);
                 for (int v = d.First; v < end; v++)
                     if (Drawn(frame.Positions[v], frame.Colours[v])) { sum += frame.Positions[v]; n++; }
             }
@@ -664,8 +666,9 @@ namespace FFXU.Runtime.Looks.Fire
             {
                 if (!OwnedBy(fxOwnerOf(i), chr)) continue;
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.First < 0) continue;
-                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visible <= 0 || d.First < 0) continue;
+                int end = Math.Min(d.First + visible, vertLimit);
                 for (int v = d.First; v < end; v++)
                     if (Drawn(frame.Positions[v], frame.Colours[v]) && box.Contains(frame.Positions[v])) n++;
             }
