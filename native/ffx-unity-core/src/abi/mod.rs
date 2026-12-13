@@ -1,5 +1,6 @@
 //! C boundary helpers. These never dereference an audio-thread handle.
 mod ap_share; // optional full-party AP share at battle end
+mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
 mod atel; // lane B68 (atel-view)
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
