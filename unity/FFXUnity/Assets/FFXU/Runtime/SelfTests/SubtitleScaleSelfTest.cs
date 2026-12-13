@@ -159,7 +159,10 @@ namespace FFXU.Runtime.SelfTests
                     continue;
                 }
 
-                if (_testLine != null && s.World.PlayerControl && !s.World.Fading)
+                if (_testLine != null && !ui.Messages.BareShownForTest()
+                    && (_mode == "movie"
+                        ? (MovieView.Instance is { PictureVisible: true } mvTest && mvTest.Playback.frame >= 45)
+                        : (s.World.PlayerControl && !s.World.Fading)))
                 {
                     ui.Messages.ShowForTest(_testLine, 256, 448, bare: true);
                     for (int i = 0; i < 4; i++) yield return null;
@@ -167,7 +170,8 @@ namespace FFXU.Runtime.SelfTests
 
                 bool ready = _mode switch
                 {
-                    "movie" => MovieView.Instance is { PictureVisible: true } && ui.Messages.BareShownForTest(),
+                    "movie" => MovieView.Instance is { PictureVisible: true } mvReady
+                        && mvReady.Playback.frame >= 45 && ui.Messages.BareShownForTest(),
                     "battle" => s.World.Battle && ui.BattleHudShown && ui.Messages.BareShownForTest(),
                     "cost" => ui.Messages.BareShownForTest(),
                     _ => (MovieView.Instance == null || !MovieView.Instance.IsActive)
@@ -187,18 +191,7 @@ namespace FFXU.Runtime.SelfTests
 
                 // Reveal Skip FMV if requested during a movie so we verify clearance visually and numerically
                 if (_mode == "movie" && _revealSkipFmv && SkipFmvButton.Instance != null)
-                {
-                    var mouse = InputSystem.AddDevice<Mouse>();
-                    try
-                    {
-                        var start = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
-                        InputSystem.QueueStateEvent(mouse, new MouseState { position = start });
-                        yield return null;
-                        InputSystem.QueueStateEvent(mouse, new MouseState { position = start + new Vector2(36, 12), delta = new Vector2(36, 12) });
-                        for (int i = 0; i < 4; i++) yield return null;
-                    }
-                    finally { InputSystem.RemoveDevice(mouse); }
-                }
+                    yield return NudgeMouseForSkipFmv();
 
                 if (_mode == "cost")
                 {
@@ -228,19 +221,46 @@ namespace FFXU.Runtime.SelfTests
             Finish(false, $"timed out waiting for {_mode} subtitle");
         }
 
+        private static IEnumerator NudgeMouseForSkipFmv()
+        {
+            var mouse = InputSystem.AddDevice<Mouse>();
+            try
+            {
+                var start = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = start });
+                yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = start + new Vector2(36, 12), delta = new Vector2(36, 12) });
+                for (int i = 0; i < 4; i++) yield return null;
+            }
+            finally { InputSystem.RemoveDevice(mouse); }
+        }
+
         private IEnumerator RunSettings(GameHost host, Ui ui)
         {
-            for (int i = 0; i < 15; i++) yield return null;
+            double deadline = Time.realtimeSinceStartupAsDouble + 45;
+            while (Time.realtimeSinceStartupAsDouble < deadline)
+            {
+                if (host.View.Current is { } sc && sc.World.PlayerControl && !sc.World.Fading)
+                    break;
+                yield return null;
+            }
+            if (host.View.Current is not { } ready || !ready.World.PlayerControl)
+            { Finish(false, "field control never arrived before opening Settings"); yield break; }
+            for (int i = 0; i < 30; i++) yield return null;
+
             ui.Pause.OpenSettings();
-            yield return null;
-            ui.Pause.Options.SetCategory(OptionsPanel.InterfacePage);
-            for (int i = 0; i < 6; i++) yield return null;
+            for (int i = 0; i < 30 && (!ui.Pause.Blocking || ui.Pause.Screen != "Options"); i++) yield return null;
+            if (!ui.Pause.Blocking || ui.Pause.Screen != "Options")
+            { Finish(false, $"Settings did not open (blocking={ui.Pause.Blocking}, screen='{ui.Pause.Screen}')"); yield break; }
+
+            ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
+            for (int i = 0; i < 8; i++) yield return null;
             ui.Pause.Options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Subtitle size", 0);
-            for (int i = 0; i < 4; i++) yield return null;
+            for (int i = 0; i < 6; i++) yield return null;
             string path = Path.Combine(_shotsDir, $"{_tag}-settings-{Screen.width}x{Screen.height}.png");
             yield return new WaitForEndOfFrame();
             Shoot(path);
-            Log($"settings picture {path}");
+            Log($"settings picture {path} cliPinned={SubtitleScale.CliPinned} setting={SubtitleScale.EffectiveSetting:F2}");
             Finish(true, "settings captured");
         }
 
@@ -266,6 +286,8 @@ namespace FFXU.Runtime.SelfTests
                         {
                             UserSettings.Current.UiScale = uiScale;
                             ui.SetScale(uiScale);
+                            if (_mode == "movie" && _revealSkipFmv && SkipFmvButton.Instance != null)
+                                yield return NudgeMouseForSkipFmv();
                             foreach (float subScale in _subScales)
                             {
                                 UserSettings.Current.SubtitleScale = subScale;
