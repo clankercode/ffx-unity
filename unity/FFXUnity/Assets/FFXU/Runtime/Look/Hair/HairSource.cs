@@ -108,17 +108,17 @@ namespace FFXU.Runtime.Looks.Hair
         }
 
         /// <summary>
-        /// Lane B247: what the garment hang needs of a part in the Remastered look: the instance's cloth bindings to
-        /// its renderer, the UV channels they name and how deep the model's leg bones are.
+        /// Lane B247 / B258: what the garment hang needs of a part in the Remastered look: the part's cloth surface
+        /// descriptors (no renderer/instance references), the UV channels they name and how deep the model's leg bones are.
         /// </summary>
         internal sealed class Garment
         {
-            internal readonly Effects.ClothView.Binding[] Bindings;
+            internal readonly Effects.GarmentSkin.SurfaceBinding[] Bindings;
             /// <summary>The distinct UV channels of the bound surfaces, smallest first.</summary>
             internal readonly int[] Channels;
             internal readonly byte[] Depth;
 
-            internal Garment(Effects.ClothView.Binding[] bindings, byte[] depth)
+            internal Garment(Effects.GarmentSkin.SurfaceBinding[] bindings, byte[] depth)
             {
                 Bindings = bindings;
                 Depth = depth;

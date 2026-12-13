@@ -1324,8 +1324,7 @@ namespace FFXU.Runtime
         }
 
         internal static bool SyncReattachedDetailMesh(ClassicLibrary.Instance instance, bool wantSmooth) =>
-            (instance.HairPending == null && instance.AppliedSmooth == wantSmooth && instance.AppliedHairSurfaceSetting == (instance.OwnerAsset?.WantsHairSurface ?? false))
-            || instance.SyncDetailMeshes(wantSmooth);
+            StageDetailSync.Sync(instance, wantSmooth, out _);
 
         private void ParkReady(string key, ClassicLibrary.Instance inst)
         {
