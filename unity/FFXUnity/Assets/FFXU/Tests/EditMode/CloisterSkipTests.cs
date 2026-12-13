@@ -79,6 +79,9 @@ namespace FFXU.Tests
         {
             // B268, Macalania: the way in (1530) is solved, so native reports it not unfinished and nothing is offered;
             // the way out (1545) is a later visit and offers again even after a choice on an earlier visit.
+            // The way-in half takes native's answer as given (unfinished: false); the native tests
+            // macalania_way_in_* are the regression tests for that answer. The restart half below fails without
+            // CloisterOfferState's dismissed-visit reset.
             var offer = new CloisterOfferState();
             var wayIn = TrialState(trialId: CloisterState.TrialMacalania, room: 239, story: 1530, unfinished: false, visit: 1);
             Assert.That(offer.Update(wayIn, true, false, 1.0), Is.False);
