@@ -267,7 +267,7 @@ namespace FFXU.Runtime.UI
         /// (review of B250). UiWarmGlyphsTests fails on a UI symbol missing from here and from FallbackGlyphs.
         /// </summary>
         internal const string WarmGlyphs =
-            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×…·↑↓←→○%—±Δ–’•↕−□●";
+            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×…·↑↓←→○—±Δ–‘’“”•↕−□●°";
 
         /// <summary>
         /// The menus' symbols Lato lacks: UI Toolkit draws them from its text settings' fallback font, which FFXU does
@@ -275,11 +275,58 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal const string FallbackGlyphs = "▸␣▲△▶▼◀◂◆★✓✚";
 
-        internal void WarmUp(FontAsset font)
+        /// <summary>
+        /// Lane B263: additional Lato glyphs used by runtime-decoded game text (kernel strings, item/ability/gear
+        /// names) in each Western language. Warmed once at boot for the active language (&lt;1 ms) so first-open of
+        /// Items/Abilities/Equipment does not grow the dynamic SDF atlas. CJK stays with the per-language fallback fonts.
+        /// </summary>
+        internal static string LanguageGlyphs(string language) => NormalizeLanguage(language) switch
+        {
+            "de" => "ÄÖÜßäöü",
+            "fr" => "àâèéêîïñôû",
+            "it" => "ºàèéìñòù",
+            "sp" => "¡¿ÁÉÚáéíñóú",
+            _ => "",
+        };
+
+        private static string NormalizeLanguage(string language) => language switch
+        {
+            "es" => "sp",
+            "en" => "us",
+            _ => language ?? "",
+        };
+
+        internal double WarmGlyphsMs { get; private set; }
+        internal double WarmLanguageGlyphsMs { get; private set; }
+        internal string WarmedLanguage { get; private set; } = "";
+
+        internal void WarmLanguageGlyphs(FontAsset font, string language)
+        {
+            string norm = NormalizeLanguage(language);
+            if (font == null || string.IsNullOrEmpty(norm) || WarmedLanguage == norm) return;
+            WarmedLanguage = norm;
+            string extra = LanguageGlyphs(norm);
+            if (extra.Length == 0) { WarmLanguageGlyphsMs = 0; return; }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            font.TryAddCharacters(extra, out _);
+            WarmLanguageGlyphsMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
+
+        internal void WarmUp(FontAsset font, string language = "")
         {
             if (_warm || _warmStep >= 0) return;
             _warmStep = 0;
-            if (font != null) font.TryAddCharacters(WarmGlyphs, out _);
+            if (font != null)
+            {
+                string norm = NormalizeLanguage(language);
+                string extra = LanguageGlyphs(norm);
+                if (norm.Length > 0) WarmedLanguage = norm;
+                string batch = extra.Length > 0 ? WarmGlyphs + extra : WarmGlyphs;
+                long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                font.TryAddCharacters(batch, out _);
+                WarmGlyphsMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                WarmLanguageGlyphsMs = 0;
+            }
             _background.Prepare(UnityEngine.Screen.width, UnityEngine.Screen.height);
             // Nearly transparent, not 0: an opacity-0 tree is skipped by the renderer, so its meshes and shaders would
             // first be built on the first real open.
