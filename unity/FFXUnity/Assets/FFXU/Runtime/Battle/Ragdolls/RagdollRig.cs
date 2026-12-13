@@ -296,6 +296,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (on == Awake) return;
             if (on && Broken != null) return;
             if (on) for (int b = 0; b < Parts.Length; b++) if (!Check(b, Placed(b, out var r), r, "coming into reach")) return;
+            // a parked pusher comes back into the physics scene (its bodies are placed below, before any step)
+            if (on && !Root.activeSelf) Root.SetActive(true);
             Awake = on;
             for (int b = 0; b < Parts.Length; b++)
             {
@@ -378,6 +380,18 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 most = Mathf.Max(most, Vector3.Distance(mine, other));
             }
             return most;
+        }
+
+        /// <summary>
+        /// Lane B278: takes the rig out of the physics scene at once, kept for later (<see cref="Reach"/> brings it back).
+        /// A pusher whose fighter falls is parked: its kinematic capsules on the same bones never share a step with the
+        /// limp rig (switching collisions off left them in the scene), and it is not made again when the fighter stands.
+        /// </summary>
+        public void Park()
+        {
+            if (Root == null) return;
+            Awake = false;
+            Root.SetActive(false);
         }
 
         /// <summary>

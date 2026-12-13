@@ -1092,6 +1092,36 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AParkedPusherIsOutOfTheSceneUntilItComesBackIntoReach()
+        {
+            using var scene = new Scene();
+            var (pusher, bones, _) = GuardRig(scene, true);
+            pusher.Reach(true);
+            Physics.SyncTransforms();
+            Assert.That(InScene(pusher, bones[0].position), "a pusher in reach is in the scene");
+            // its fighter falls: the pusher is parked before the limp rig is made on the same bones
+            pusher.Park();
+            var limp = new RagdollRig(pusher.Plan, bones, bones[0].parent, false, 70);
+            Fall(limp);
+            Assert.That(pusher.Awake, Is.False);
+            // not only out of collisions (detectCollisions off leaves its kinematic actors in the scene): out of PhysX
+            Assert.That(pusher.Parts.All(p => !p.Body.gameObject.activeInHierarchy), "a parked pusher's bodies leave the physics scene");
+            Assert.That(InScene(pusher, bones[0].position), Is.False, "a parked pusher shares no step with the limp rig");
+            for (int k = 0; k < 4; k++) Physics.Simulate(RagdollClock.Step);
+            Assert.That(limp.Validate(), "the limp rig falls soundly alone");
+            // it stands again: the limp rig goes and the same pusher comes back where the bones are (nothing made anew)
+            limp.Destroy();
+            pusher.Reach(true);
+            Physics.SyncTransforms();
+            Assert.That(pusher.Awake);
+            Assert.That(InScene(pusher, bones[0].position), "the parked pusher is back in the scene");
+            pusher.Follow(true, 1);
+            Physics.Simulate(RagdollClock.Step);
+            AllFinite(pusher, "pusher back from parking");
+            pusher.Destroy();
+        }
+
+        [Test]
         public void ManyFallsAndRefusalsInARowNeverHandPhysXABadBody()
         {
             using var scene = new Scene();
