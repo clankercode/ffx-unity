@@ -31,28 +31,32 @@ some or all callers:
      instead of `Script_Run` (`0x008641e0`).
    - `Atel_CtrlStart` (`0x008683e0`, `helpers.rs:1073`), `Atel_RequestBattleEndEntries`
      (`0x0086e8d0`, `helpers.rs:4011`), `AtelInitBasicWork` (`0x0086cb00`,
-     `helpers.rs:7521`), and `AtelExecReturn` (`0x008691d0`, `signal.rs:613`) call
+     `helpers.rs:7521`), and `AtelExecReturn` (`0x008691d0`, `signal.rs:613`; also reached from
+     `AtelExecReturn2` `0x00869350`, `helpers.rs:2787`, which ffx-battle calls) call
      `signal::atel_decode_signal` directly instead of `AtelDecodeSignal` (`0x008653f0`).
    - `Ch_BlkGetHandle` (`ffx-chara/src/handle.rs:1393,1401`) calls
      `crate::sys::bridge::ch_read_sync` directly instead of `Ch_ReadSync` (`0x0082a5e0`).
    - Previously noted in `atel_stall.rs`: `atel_exec` / `atel_menu_exec` call
      `atel_exec_ctrl_works` directly instead of `0x008688f0`.
 
-## Options for upstream
+## Decision for the owner
 
-No change is carried in FFXU (every affected hook in FFXU is fixed locally on the path the
-port goes through). Upstream options for the owner to decide on:
+**Recommended: ask upstream for option 2; carry no FFXU patch meanwhile.**
 
-1. **Document the rule in `ffx-host` / `docs/hooking.md`** (lowest cost): state clearly
-   that `Table::chain` is not guaranteed to intercept script natives dispatched via
-   `ffx-script::native::find` or intra-crate helper calls, and list which boundaries are
-   stable hook points (or check `Table` before calling `native::find` only when a chain is
-   installed at `f`, i.e., `host.is_chained(f)`).
-2. **Respect chains in `ffx-script`'s `call_int`** (targeted fix for the script-VM class):
-   if `Table` exposes a fast check (or bitset) for addresses that have a `Port::Chain`,
-   `call_int` can fall back to `host.call(f, ...)` when `f` is chained, keeping the fast
-   direct-Rust path when unhooked while preventing silent hook drops on any `Native_*`
-   address.
-3. **Keep `CDfileSize_CD` (`0x0076c320`) unported as documented** (`ffx-host/src/mods.rs:420`):
-   PC always runs with `HDD_MODE == 0` and routes size queries through `CDfileSize_PC`
-   (`0x00a428a0`).
+1. **Respect chains in `ffx-script`'s `call_int`** (fixes the script-VM class at its root):
+   when `f` has a `Port::Chain` (a fast bitset check in `Table`), `call_int` calls
+   `host.call(f, ...)` instead of the `native::find` shortcut. Unhooked natives keep the fast
+   path. This would have prevented B254 and the `Native_MsgOpen` miss.
+2. **Document the rule in `ffx-host` / `docs/hooking.md`**: a chain does not catch script
+   natives dispatched through `native::find` or a ported function's direct Rust call to
+   another ported function. The intra-crate calls (pattern 2) stay that way upstream; they are
+   ordinary Rust and not worth routing through the table.
+
+Until then FFXU hooks the address the port actually reaches (B255's five fixes). The census
+(`--hook-census` / `FFXU_HOOK_CENSUS=1`) shows any hook that stays at 0 in a run that
+should reach it. Still open, and only for the opt-in `--shadow` record: `AtelInitBasicWork`
+and `AtelExecReturn2` decode signals the shadow recorder does not see (BACKLOG).
+
+`CDfileSize_CD` (`0x0076c320`) needs no upstream change. PC runs with `HDD_MODE == 0` and
+asks `CDfileSize_PC` (`0x00a428a0`), as `ffx-host/src/mods.rs:420` says. FFXU dropped its
+dead chain there.
