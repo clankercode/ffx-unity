@@ -2337,7 +2337,12 @@ and room). Grouped by cause; started lanes first.
 - **Mod-loader garbage:** total frame GC rises ~0.9 -> 2.0 KB/frame whenever any extra Lua mod runs, even when the
   mod itself allocates 0 B (B291 and B270 cost runs). Find and remove the per-mod per-frame allocation.
 - **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
-  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
+  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods"). **Landed
+  5db202f89** (cb3b44d67; Opus review: land with follow-ups, fixes 59e7db291 refuse on the save screen/save write,
+  8781c8d97 pending tickets never forgotten, refuse at 32, 8aeb0a3a1 docs API 13); POSTLAND OK (native clippy,
+  build, install, tests, compile, filtered EditMode). Owner check 274. Follow-ups: an explicit cutscene/event-worker
+  refusal for grant_ap (map jump's gate) if wanted stricter; the grant-ap mod refreshes action names after a load;
+  a one-time warning toast when cheat mods are allowed; an Api12 test for a menu action past the event budget.
 - **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
   lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
 - **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): lane B304
@@ -2401,12 +2406,23 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     offline indoor factors; (b) R12 indoor factor wobbles on mcyt02; (c) sand test also passes pale planks/paving;
     (d) no shader-math test for the near-camera fade's .40/.70. Owner check 272.
   - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
-    waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
+    waterfalls meet water (bvyt00 1957, bvyt10 2018_2). **Landed 0e6aab77f** (49b6e17f5; Opus-high review: land
+    with follow-ups, no fixes). Follow-ups: (a) the paired-quad growth rule also reaches Shiva/Anima summon
+    cross-fades (mcyt06) and one azit03 fire, which now draw whole one update earlier (owner check 277 item 3);
+    (b) WaterSelfTest.Warp waits for PlayerControl, so znkd07/bvyt10 (rooms that open in a cutscene) time out, also
+    in 164: settle on "room shown" instead.
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
-    small primer room (azit03 1915).
+    small primer room (azit03 1915). **Landed 12f893c9b** (3af2cc3c5; Opus review: land with follow-ups, fixes
+    89c398da8: census pins the 25 placed primers (Primer VIII is given by Rin in mihn0300, never placed), kami0100
+    named the Thunder Plains agency, marker counts sized from the enum); POSTLAND OK. Owner check 275. Nits left:
+    `hides_when_taken` accepts any later `ChrHide 1` in e0; `--map-shots` taps F3 first (booster toast fade).
   - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
-    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
+    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924). **Landed 4f8cd05c6** (43b17de11; Opus medium
+    review: land with follow-ups, fix 23f10b071 clip rigid parts resolve their base once); POSTLAND OK. Owner check
+    276. Braids/tassels physics → B305. Follow-ups: Jecht in znkd03 has no live picture (no devsave reaches story
+    1630); a faded actor now draws over another character's hair cards in front of it (watch story fades with two
+    characters close together).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
     subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
   - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
@@ -3176,6 +3192,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Batch 37: overkill pacing only after a Victory** (ffx-multiplayer, 2026-12-14, mod main 5b1f440; host-side
   only, no wire change). A battle's end is read from `g_BtlEndForced` (0x0112c9f1), else `g_BtlEndKind` (0x0112a8e3):
   1 Defeat, 2/4 Victory, 3/5 Escape. Nothing for FFXU unless it runs the fiend sim.
+
+- **Batch 38: no fiend spawns next to a player** (ffx-multiplayer, 2026-12-14, mod main d41d004; host-side only, no
+  wire change). A fiend never spawns within 90 u (horizontal) of any player in the room who isn't a spectator and
+  isn't in Battle, Loading or NoPlayer (Menu and Dialog count). If every candidate point is too close, nothing spawns
+  that step; solo is unchanged. Their docs/design.md spawn paragraph. Nothing for FFXU unless it runs the fiend sim.
 
 ## Build tools (2026-12-14)
 

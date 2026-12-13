@@ -2015,6 +2015,33 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      before. Voiced scenes at ×2 now run about 2 s longer than before; say if that's too slow.
      Result:
 
+274. **Mod actions: Grant AP** (B290 mod-actions, 5db202f89). Load a save, open Esc › Mods (or F10 › Settings ›
+     Mods › Mod actions) and pick Grant AP › Tidus: AP for the next S.Lv. With "Allow cheat mods" off it is refused
+     and names the setting. Turn on F10 › Settings › Mods › Allow cheat mods and run it again: the toast shows
+     S.Lv n → n+1 and Status shows the new S.Lv. Type in the filter (Tab or pad Y); Esc leaves the filter first,
+     then the page.
+     Result:
+
+275. **Primers and the minimap** (B297 minimap-fixes, 12f893c9b). In Bikanel (bika02) the Al Bhed primer shows as a
+     pink book on the minimap and the room map; take it and it stays gone after you leave and come back. At Home,
+     use the small room's sphere and walk out: the minimap stays up, also after a battle, Esc, F7 and a load.
+     Result:
+
+276. **Bahamut's wheel, azit04 walls, Jecht** (B298 model-looks, 4f8cd05c6). On the aeon page or a summon card,
+     Bahamut's wheel is on his back, not at his feet; the other aeons look as before. In Remastered, in the Al Bhed
+     home room where Kimahri says "Yuna!" (azit04), the walls above the door and at the upper left are drawn, with
+     no flat navy area; Classic looks as before. In the Zanarkand dream scene before the throne (znkd03), Jecht's
+     whole body shows while he fades (no developer save reaches it). When a faded character passes behind another
+     character, the front character's hair still looks right.
+     Result:
+
+277. **Oasis reflections, Bevelle falls spray, summons** (B296 water-looks, 0e6aab77f). (1) Oasis (bika00),
+     Remastered: the palms' upside-down reflection shows in the pool once, with no second, shifted copy; F7 to
+     Classic looks as before. (2) Bevelle falls (bvyt00 at 1×, bvyt10 at 2×), both looks: the white spray where the
+     falls meet the water stays on screen and moves smoothly, with no flashing every other frame. (3) Any Shiva or
+     Anima summon, both looks: the effects look as before, with no stray or stretched triangles.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

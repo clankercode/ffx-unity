@@ -644,7 +644,7 @@ namespace FFXU.Runtime.Field.ClickToMove
             while (!Late() && Time.realtimeSinceStartupAsDouble < talkDeadline)
             {
                 var cur = host.View.Current;
-                if (cur != null && (!cur.World.PlayerControl || cur.Messages.Count > 0 || cur.Menus.MainMask != 0 || cur.Menus.SaveState != 0))
+                if (cur != null && (!cur.World.PlayerControl || cur.Messages.Count > 0 || cur.Menus.MainMask != 0 || UI.SaveLoadView.MachineShowsScreen(cur.Menus.SaveState)))
                 {
                     talkStarted = true;
                     break;
