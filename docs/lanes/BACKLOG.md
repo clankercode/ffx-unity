@@ -776,6 +776,31 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
   `docs/lanes/briefs/B270-ronso-hint.md`).
 
+## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
+
+Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports/`. (16:10 Anima crash → B265.)
+- **Summon looks** (mcyt06 1604 Shiva's ice shards glitch, 1605 her face upside down in the shards' reflection,
+  1606_2 cold air flickers at her feet, 1606 Anima's summon floor textures) → **lane B271 `summon-looks`** (Opus
+  high; brief `docs/lanes/briefs/B271-summon-looks.md`).
+- **Battle info** (mcyt06 1602 Protect/Shell/Nul* visible while aiming, 1607 Anima's overdrive gauge shown when the
+  game shows one, kami00_a 1401 weapons on the party-switch portraits, maca02 1703 Encounters mod HP bars drawn for
+  enemies out of view) → **lane B272 `battle-info`** (agy Neon; brief `docs/lanes/briefs/B272-battle-info.md`).
+- Queued, to brief when a slot frees:
+  - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
+    30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
+    medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
+  - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
+    names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
+    `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
+  - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
+    camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
+    sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,
+    2026-12-13 18:2x; brief `docs/lanes/briefs/B275-sphere-playback.md`; no earlier Jecht fix found in git).
+  - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
+    overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
+  - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
+    not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
 Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
@@ -839,6 +864,13 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `docs/lanes/briefs/B257-small-followups.md`).
   (a) with B254 (b) → **lane B264 `shadow-entrance`** (agy Neon, 2026-12-13 16:1x; brief
   `docs/lanes/briefs/B264-shadow-entrance.md`).
+  **LANDED 938479bb9** (lane ec99b8ec1; Opus high review: land with follow-ups, 1 fix 443af63a9: a byte-for-byte
+  test of the copied `atel_init_basic_work`/`atel_exec_return` against the ports they replace; native 642/0/4,
+  lockstep 1,335,911 checks / 0 mismatches, sweep 3/3). Follow-ups: (a) the copies can drift from upstream; the new
+  test guards the paths it covers; (b) a live luca0100 entrance-0 run, after `--map-jump` from devsave 7 is fixed
+  (refused "game is paused"; with `--no-load-hold` the room never moved); (c) the 11 worker diffs on
+  `ctrl[2].worker[72]` from the lane's rlf run are still open (not this lane's); (d) nit: census table rows over 120
+  chars. No owner check (shadow harness only).
   **B257 landed 11f34dc6e** (agy Neon lane, Opus medium review: land with follow-ups, 2 fixes f364bb53d). No
   `env::args()` left in native (pure `OsStr` parsers, tests); the camera bar's bound resets on HUD dispose and is
   republished on uncover; the picker reads model bases on a worker with a per-model cache (14 reads / 2.0 ms on the
@@ -860,6 +892,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `--selftest-glyph-warmup` now fail on what they check. Follow-up (a): the per-language boot glyphs cost
   0.67-1.0 ms (de/sp at the 1 ms limit; whole boot warm-up ~4.9 ms): spread them over `_warmStep`.
   (a) + B262 (a), (b), (d) → **lane B269 `small-followups`** (agy Neon, 2026-12-13 17:0x).
+  B269 `small-followups` **landed** da84725b2 (lane 555153074; agy Neon lane, Opus-medium review: land with
+  follow-ups, fix e35512a1c: a menu opened before the slices finish flushes the rest at once, self-test
+  `--glyph-early-open`; docs 2165fb7dd). Boot glyphs in 17 slices of 0.27-0.70 ms; an early open flushes 34 glyphs
+  in 4.94 ms, then +0 chars. ActorFadeDepth test drives the shipped path (mutation caught). Far flies 57.2° vs the
+  cards' 55.5° (B262's measure). EditMode 130/0/2, sweep 3/3. Follow-ups: (a) Spanish not rerun live after the
+  fix; (b) Mono step 1 still ~3 ms of JIT (IL2CPP not measured).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
   **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
@@ -906,6 +944,10 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (e) RoomAnimTest should say "taken by falling-water" when Remastered falls own the always-1x draws.
   (a), (c), (e) → **lane B267 `effect-readers`** (agy Neon, 2026-12-13 16:5x; brief
   `docs/lanes/briefs/B267-effect-readers.md`).
+  **LANDED a46a51c70** (lane f00474d9b; agy Neon lane, Opus medium review: land with follow-ups). Follow-ups:
+  (a) the report doesn't cite the bench delta for the shared readers; (b) `IsUnderwaterOverlay` has an unreachable
+  `visible == 0` check; (c) optional held-tail tests for `WeaponFireTracker` and the probes. No owner check (no
+  visible change).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).

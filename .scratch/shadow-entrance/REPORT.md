@@ -1,0 +1,33 @@
+ready 55c4ba65f
+
+# B264 shadow-entrance report
+
+## 1. atel_shadow missed direct decodes (B255 follow-up a)
+
+- **Finding:** `AtelInitBasicWork` (`0x0086cb00`, `upstream/ffx-rust/crates/ffx-script/src/vm/bridge/helpers.rs:7521`) and `AtelExecReturn2` (`0x00869350`, `helpers.rs:2787` → `signal::atel_exec_return`, `signal.rs:613`) call `signal::atel_decode_signal` directly in Rust, bypassing `Table::chain` on `AtelDecodeSignal` (`0x008653f0`).
+- **Fix (`55c4ba65f`):** Chained `INIT_BASIC_WORK` (`0x0086_cb00`) and `EXEC_RETURN2` (`0x0086_9350`) in `native/ffx-unity-core/src/atel_shadow.rs::register()`, guarded by `enabled()` (zero hooks and zero cost when `--shadow` is off) and `recording(e)` (`e.is_main() && !INSIDE.get()`). Each handler reproduces the upstream helper over `RawMem` inside `routed()` and routes the decode through `Rec::decode_signal(index, 10)` so the C# VM receives the `D..E` record.
+- **Native tests (each verified to fail without its chain):**
+  - `atel_shadow::tests::init_basic_work_decode_is_recorded`: records `D(0, 10)..W..E` on active worker setup (level 7 started) and records nothing when `active == 0`. Without `INIT_BASIC_WORK` chain → FAILED (`AtelInitBasicWork must record D..W..E in shadow log, got []`).
+  - `atel_shadow::tests::exec_return2_decode_is_recorded`: records `D(0, 10)..W..E` when worker level `!= 0` (FLAGS bit `0x10` set, queued signal decoded) and records nothing when level `== 0`. Without `EXEC_RETURN2` chain → FAILED (`AtelExecReturn2 must record D..W..E in shadow log, got []`).
+- **Live `--shadow` verification (`55c4ba65f`, `--shadow --shadow-lockstep --shadow-strict --hook-census`):**
+  - Battle start + script returns (`--shadow-seconds=60 --devsave=7 --battle=8,0,4`, x-left hidden; `.scratch/shadow-entrance/logs/shadow-battle-804.log`, `shadow-report-804.json`): **exit 0**, `1,162,026` checks / `1,162,026` match / **0 mismatch** / 0 missing (`1,205` updates, `0` missed, `459,516/459,516` calls matched, `175,399` worker checks, `0 B` resync). Hook census: `0x0086cb00` (`AtelInitBasicWork`) **162**, `0x00869350` (`AtelExecReturn2`) **12**, `0x008653f0` (`AtelDecodeSignal`) 278,441, `0x008641c0` (`AtelDecodeCommand`) 97,276.
+  - Full battle to victory (`--selftest-results-load-flash --devsave=7 --rlf-battles=1 --rlf-speeds=1`, x-boss hidden; `.scratch/shadow-entrance/logs/shadow-battle.log`, `shadow-report.json`): `ffx rlf: PASS`, `0x0086cb00` **164**, `0x00869350` **215**, `716,288/716,288` `Script_Run` + `AtelDecodeSignal` calls matched (`0` `callsMismatched`, `0 B` resync). Pre-existing note: 11 end-of-update `ATLW` worker checks on battle camera worker `ctrl[2].worker[72]` differed (`entry` 9×, `level`/`pc` 1×) because `native_btl.rs:237` calls `MsAtelRequestCamera` (`0x0079_7bc0`) from inside another worker's `Script_Run` (`INSIDE == true`), surfaced since B255 chained `0x008641c0`.
+- **Docs updated:** `docs/upstream/ffx-rust-hook-table-bypass.md` and `.scratch/hook-census/REPORT.md` census table (`0x008653f0` updated; `0x00869350` and `0x0086cb00` rows added). Upstream and the main tree remain untouched.
+
+## 2. Entrance-0 quick saves (B254 follow-up b)
+
+- **Audit of all 6 non-sphere `0x016f(0)` calls:** Disassembly confirms all six (`bsil0000 w0`, `lchb0201 w26`, `lchb1300 w24`, `lchb0601 w18`, `luca0100 w37`, `bvyt1200 w22`) are one-shot story save prompts (`"Save current game? Yes / No"` → `0x016f(0)` → `SetForcePlaceId` → `MenuOpen(0x40200000)`). Three immediately jump maps afterward (`lchb1300`, `lchb0601`, `bvyt1200`), so no same-map quick save is possible after them. In the remaining three (`bsil0000`, `lchb0201`, `luca0100`), the story transition already enters the room at entrance `0` (`record[0xc] == 0`), and all six entrance-0 positions lie on walk-mesh page 0 (five open kind `0`; `lchb0201` kind `0x32` + page 7 kind `0`).
+- **Live check (`bsil0000`, x-left hidden; `.scratch/shadow-entrance/logs/entrance0-bsil0000.log`):** From `devsave 5` (`cdsp0000`, story 100), talked to worker 1 (Rikku) → Sin attack → `MapJump(70, 0)` into `bsil0000` (story 110) → `"Save current game?"` Yes (`shots/entrance0-0-prompt.png`) → `0x016f(0)` + Save screen (`shots/entrance0-1-savescreen.png`) → closed Save screen → arrival cutscene finished at story 113 with Tidus swimming at `(-184.8, -3.5, -46.7)` (`shots/entrance0-2-before-quicksave.png`) → quick save `Q-1` wrote `map 70, entrance 0` → jumped to entrance 2 (`shots/entrance0-3-other-entrance.png`) → quick loaded `Q-1` from Esc → Saves.
+- **Where the party landed:** `map 70, entrance 0`, `(-249.0, -24.9, 251.5)`, on open walk-mesh page 0 triangle 607 (`hasNav=True`, BFS-connected to all 839 triangles including the beach/save sphere; walk probe moved 45.2 units freely to `(-237.3, -27.1, 207.9)`). Pictures: `.scratch/shadow-entrance/shots/entrance0-4-after-quickload.png` and `entrance0-5-after-walk.png`.
+- **Decision (no code change to `saves.rs`):** Because `w19 e2` (`story < 112`) set swim mode (`ChrSetGroundMode(2)`) and advanced `story` to `113`, reloading `bsil0000` entrance 0 at `story 113` skips `e2` and puts Tidus standing/walking on the seabed underwater (`y = -24.9`) instead of swimming (`y = -3.5`), though he can walk freely back to shore. Crucially, dropping `0x016f(0)` in `return_point()` to keep `record[0xc]` would **not** change this: `cdsp0000` entered `bsil0000` via `MapJump(70, 0)`, so `record[0xc]` is already `0` (the same holds for `lchb0201` and `luca0100`). Left `saves.rs` unchanged; any fix for mid-swim quick saves on `bsil0000` belongs to general Anywhere position/swim restore (or `bsil0000` swim-zone detection), not filtering `0x016f(0)`.
+
+## Checks
+
+- `tools/native.sh clippy`: 0 warnings (exit 0).
+- `tools/native.sh test`: 641 passed, 0 failed, 4 ignored, 0 game-gated skipped.
+- `tools/unity.sh check`: `FFXU compile ok` (re-verified on `55c4ba65f`).
+- `tools/unity.sh test EditMode "Save|AtelVmShadowTests|ShadowTests"`: 171 total, 169 passed, 0 failed, 2 skipped (game-gated), exit 0.
+- `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/shadow-entrance tools/xleft.sh sweep 7 15 27`: 3/3 PASS, 3 exact map/update matches, median / worst RGB diff `6.923 / 9.184`.
+- `python3 -I tools/check-privacy.py`: `privacy: clean`.
+- Lua API: native `atel_shadow` hooks stay in Rust (table chains); no Lua API change needed.
+- Cleanup: `x-boss` (`486M`) and `x-left` (`766M`) cleaned with `clean --all`; temporary players, sweep outputs, and Unity logs removed. Kept in `.scratch/shadow-entrance/`: `PROMPT.md`, `STATE.md`, `REPORT.md`, `logs/` (the cited shadow and entrance-0 logs/reports), and `shots/` (`entrance0-0-prompt.png` through `entrance0-5-after-walk.png`).

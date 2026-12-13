@@ -90,13 +90,30 @@ namespace FFXU.Runtime.Effects
             double sum = 0;
             for (int i = 0; i < f.Draws.Count; i++)
             {
-                if (!_atActive && !AlwaysAtOne.Effect(_owners.IdAt(i, _level ?? ""))) continue;
+                if (!_atActive)
+                {
+                    string id = _owners.IdAt(i, _level ?? "");
+                    if (!AlwaysAtOne.Effect(id) || FallTaken(id, f.Draws[i])) continue;
+                }
                 var d = f.Draws[i];
                 draws++;
                 int visible = d.VisibleVertices;
                 for (int k = d.First; k < d.First + visible; k++) sum += f.Colours[k].a + f.Colours[k].r + f.Positions[k].y * .001;
             }
             return (draws, sum);
+        }
+
+        /// <summary>Lane B267: listed always-1x draws in the current capture taken by the Remastered falling-water look.</summary>
+        internal int AtOneFallTaken()
+        {
+            if (!_fallsHidden) return 0;
+            int count = 0;
+            for (int i = 0; i < Capture.Draws.Count; i++)
+            {
+                string id = _owners.IdAt(i, _level ?? "");
+                if (AlwaysAtOne.Effect(id) && FallTaken(id, Capture.Draws[i])) count++;
+            }
+            return count;
         }
 
         private double TicksOf(uint update, Api.Snapshot state)

@@ -83,7 +83,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                 if (!FallingWaterRules.Effect(id, out var part)) continue;
                 if (ids != null && ids.Count > 0 ? !ids.Contains(id!) : sheetsOnly && part != FallingWaterRules.Part.Sheet) continue;
                 var d = c.Draws[i];
-                for (int k = d.First; k < d.First + d.Vertices && k < c.VertexCount; k++)
+                for (int k = d.First; k < d.First + d.VisibleVertices && k < c.VertexCount; k++)
                 {
                     var p = c.Positions[k];
                     if (!EffectDrawView.Blendable(p, c.Colours[k])) continue;

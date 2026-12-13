@@ -60,11 +60,12 @@ namespace FFXU.Runtime
         /// <summary>Changes whenever a texture was made anew; a fader binds its clones' texture then.</summary>
         internal static int Version { get; private set; }
         internal static bool Hooked => _hooked;
-        /// <summary>The depth texture's format can be drawn here (R32F rendered and blended).</summary>
+        /// <summary>EditMode test override for devices without R32F blend (e.g. -nographics null device); null in players.</summary>
+        internal static bool? SupportedForTest;
         /// <summary>The depth needs the min blend on an R32F target: where the device cannot (the Editor's null device
         /// too), a faded character takes no depth and draws as it did.</summary>
-        internal static bool Supported => SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Render)
-            && SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Blend);
+        internal static bool Supported => SupportedForTest ?? (SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Render)
+            && SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Blend));
         /// <summary>How many faded characters found every slot taken (they fade as before this lane).</summary>
         internal static int Refused { get; private set; }
         /// <summary>The dev probe's A/B: while set, the pass only clears (nothing of the actor is "in front").</summary>
@@ -135,7 +136,9 @@ namespace FFXU.Runtime
         /// Main thread, each frame a character fades: the slots' textures at full frame size (pixel-for-pixel with the
         /// forward pass so silhouette edges never sample a neighbouring texel). A replaced texture is released later.
         /// </summary>
-        internal static void Prepare()
+        internal static void Prepare() => Prepare(StateView3D.ClassicCamera);
+
+        internal static void Prepare(Camera? camera)
         {
             for (int i = _retired.Count - 1; i >= 0; i--)
             {
@@ -146,7 +149,6 @@ namespace FFXU.Runtime
                 CoreUtils.Destroy(r.Texture);
                 _retired.RemoveAt(i);
             }
-            var camera = StateView3D.ClassicCamera;
             if (camera == null) return;
             int width = _noteWidth, height = _noteHeight;
             if (width <= 0 || height <= 0)
@@ -191,6 +193,35 @@ namespace FFXU.Runtime
         private static void NoteSize(int width, int height)
         {
             if (width > 0 && height > 0) { _noteWidth = width; _noteHeight = height; }
+        }
+
+        internal static int RetiredCountForTest => _retired.Count;
+        internal static void NoteSizeForTest(int width, int height) => NoteSize(width, height);
+        internal static void ResetForTest()
+        {
+            for (int i = 0; i < _slots.Length; i++)
+            {
+                if (_slots[i].Taken) Release(i);
+                _slots[i].Handle?.Release();
+                _slots[i].Handle = null;
+                if (_slots[i].Texture != null)
+                {
+                    _slots[i].Texture!.Release();
+                    CoreUtils.Destroy(_slots[i].Texture);
+                    _slots[i].Texture = null;
+                }
+            }
+            for (int i = _retired.Count - 1; i >= 0; i--)
+            {
+                _retired[i].Handle.Release();
+                _retired[i].Texture.Release();
+                CoreUtils.Destroy(_retired[i].Texture);
+            }
+            _retired.Clear();
+            _noteWidth = 0;
+            _noteHeight = 0;
+            SupportedForTest = null;
+            Suspend = false;
         }
 
         // The world camera draws the depths before its transparent pass; any other camera's frame (portraits,
