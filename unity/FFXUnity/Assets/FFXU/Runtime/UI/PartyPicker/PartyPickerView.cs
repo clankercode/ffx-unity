@@ -119,13 +119,21 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (s == null || perRow <= 0 || direction == FieldMenu.MenuNavDirection.None) return -1;
             Span<FieldMenu.MenuNavSlot> slots = stackalloc FieldMenu.MenuNavSlot[PartyPickerState.MaxRows];
             int count = 0;
+            int total = 0;
+            for (int i = 0; i < s.Rows; i++)
+                if (s.Players[i] != 0xff) total++;
             int drawn = 0;
             for (int i = 0; i < s.Rows; i++)
             {
                 if (s.Players[i] == 0xff) continue;
                 int visual = drawn++;
                 if (!s.CanChoose(i)) continue;
-                slots[count++] = new FieldMenu.MenuNavSlot(i, visual % perRow, visual / perRow);
+                // Review fix (B293): rows are centred (.picker-cards justify-content: center, SyncScreenBudgets), so a
+                // short last row sits half a card right per missing slot; navigate over the drawn positions.
+                int row = visual / perRow;
+                int rowItems = Math.Min(perRow, total - row * perRow);
+                float x = visual % perRow + 0.5f * (perRow - rowItems);
+                slots[count++] = new FieldMenu.MenuNavSlot(i, x, row);
             }
             return FieldMenu.MenuLayoutNav.FindTarget(slots.Slice(0, count), currentRow, direction);
         }
