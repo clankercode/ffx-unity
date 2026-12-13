@@ -1931,6 +1931,19 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      to the party or an enemy goes off screen or hides. Known: weapons on the reserve switch portraits not fixed
      yet (B284).
      Result:
+259. **Subtitle size** (B282 subtitle-scale). Open Settings › Interface › Subtitle size during a cutscene, a
+     battle line and a movie with subtitles: step it 50%-200% with Left/Right, the wheel or the pad, and Reset (or
+     Enter) back to 100%. Subtitles, speaker names and the subtitle band should resize at once, grow upward from
+     the bottom, and stay clear of the party panel and the Skip FMV button; menus, boxed dialogue, choices and the
+     HUD stay the same size. At a large Interface scale the row shows "(fits at N%)" when it can't grow further.
+     Start with `--subtitle-scale=150` to see the row greyed.
+     Result:
+260. **Party picker HP colours, greyed command-line rows** (B285 small-followups). Triangle › Status (or Items ›
+     Use) with one member under 50% HP and one at or under 25%, in Remastered and Classic (F7): orange, then a
+     deeper red-orange; 50% or more stays green/white; a KO'd member is salmon. Launch with `--ap-share=on` (or
+     `--smooth-hands=on`) and open Esc › Settings: the pinned row reads `(command line)`, is greyed like Sensor
+     under `--always-sensor`, stays greyed after F7 and back, and doesn't change your saved setting.
+     Result:
 
 ## Done
 

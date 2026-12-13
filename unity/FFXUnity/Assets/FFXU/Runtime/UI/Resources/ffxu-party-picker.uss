@@ -285,12 +285,29 @@
     background-color: #77d8a3;
 }
 
-.picker-hp-low {
-    background-color: #f0a856;
+/* lane B94 + B285: below 50% HP both number and bar turn orange; at 25% or less, red-orange; KO wins */
+.picker-hp.picker-hp-low {
+    color: #ffb044;
 }
 
-.picker-hp-ko {
-    background-color: #d95c5c;
+.picker-hp-bar.picker-hp-low {
+    background-color: #ffb044;
+}
+
+.picker-hp.picker-hp-critical {
+    color: #ff9052;
+}
+
+.picker-hp-bar.picker-hp-critical {
+    background-color: #ff9052;
+}
+
+.picker-hp.picker-hp-ko {
+    color: #ff9d8a;
+}
+
+.picker-hp-bar.picker-hp-ko {
+    background-color: #ff9d8a;
 }
 
 .picker-mp-bar {
@@ -465,6 +482,35 @@
 
 .picker-classic .picker-card-cursor .picker-name {
     color: #fff27a;
+}
+
+.picker-classic .picker-bar {
+    border-radius: 0;
+    background-color: rgba(4, 6, 18, 0.9);
+}
+
+.picker-classic .picker-hp.picker-hp-low {
+    color: #ffb044;
+}
+
+.picker-classic .picker-hp-bar.picker-hp-low {
+    background-color: #ffb044;
+}
+
+.picker-classic .picker-hp.picker-hp-critical {
+    color: #ff9052;
+}
+
+.picker-classic .picker-hp-bar.picker-hp-critical {
+    background-color: #ff9052;
+}
+
+.picker-classic .picker-hp.picker-hp-ko {
+    color: #ff9d8a;
+}
+
+.picker-classic .picker-hp-bar.picker-hp-ko {
+    background-color: #ff9d8a;
 }
 
 .picker-classic .picker-strip,

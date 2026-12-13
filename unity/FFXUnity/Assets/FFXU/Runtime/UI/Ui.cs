@@ -1437,11 +1437,21 @@ namespace FFXU.Runtime.UI
         /// it); re-applied each frame because what fits changes with the window's shape.</summary>
         private float _scaleSetting = float.NaN;
 
+        /// <summary>Lane B282: the active panel scale (for <see cref="SubtitleScale"/>; works even before Awake in EditMode).</summary>
+        internal float CurrentPanelScale =>
+            _settings != null && _settings.scaleMode == PanelScaleMode.ScaleWithScreenSize && _settings.scale > 0f
+                ? _settings.scale
+                : InterfaceScale.Panel(float.IsNaN(_scaleSetting) ? UserSettings.Current.UiScale : _scaleSetting);
+
         private void ApplyScale()
         {
             if (_settings == null || _settings.scaleMode != PanelScaleMode.ScaleWithScreenSize) return;
             float panel = InterfaceScale.Panel(float.IsNaN(_scaleSetting) ? UserSettings.Current.UiScale : _scaleSetting);
-            if (Mathf.Abs(_settings.scale - panel) > 1e-4f) _settings.scale = panel;
+            if (Mathf.Abs(_settings.scale - panel) > 1e-4f)
+            {
+                _settings.scale = panel;
+                Messages?.SyncSubtitleScale();
+            }
         }
 
         // ---- lane B111 (pause-info): the Esc menu's left rail, and what a bug report uses ----
