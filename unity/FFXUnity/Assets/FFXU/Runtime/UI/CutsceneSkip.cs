@@ -186,11 +186,13 @@ namespace FFXU.Runtime.UI
             // controller, or the tutorial controller with a half-open grid, still stops as Menu.
             if ((m.MainMask & GridMenuMask) != 0 && !tutorialGrid) return true;
             uint allowed = TutorialMenuMask | (tutorialGrid ? GridMenuMask : 0u) | (tutorial ? TutorialSectionMask : 0u);
+            // B301: BTL_WINDOW_OPEN (m.BattleWindow) is not cleared when a battle ends and persists on the field
+            // (even across in-process save loads), so it only reflects an open battle menu while s.World.Battle is true.
             return (m.MainMask & ~allowed) != 0
                 || m.EscMenu
                 || SaveLoadView.MachineShowsScreen(m.SaveState)
                 || (s.SphereGrid.Open && !tutorial)
-                || m.BattleWindow != 0;
+                || (s.World.Battle && m.BattleWindow != 0);
         }
 
         internal static bool IsTitleOrBootMap(ushort map) =>

@@ -408,7 +408,7 @@ namespace FFXU.Runtime.UI.Cloister
             bool showOffer = _offer.Update(
                 _state,
                 ask,
-                !sceneReady || uiBlocked || CutsceneSkip.HasBlockingMenu(s) || CutsceneSkip.HasNameEntry(s),
+                CloisterRules.IsOfferUiBlocked(s, sceneReady, uiBlocked),
                 now);
             if (!showOffer)
             {

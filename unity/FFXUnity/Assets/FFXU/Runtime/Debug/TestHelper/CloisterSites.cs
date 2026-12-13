@@ -28,16 +28,18 @@ namespace FFXU.Runtime.DebugTools
             Name = name; Room = room; DoneStory = doneStory; SkipStory = skipStory; ExitRoom = exitRoom; Bit = bit; DevSave = devSave; DevSaveMap = devSaveMap; Walk = walk;
         }
 
-        // Macalania (lane B268): the way in (story 1530, before Seymour) passes the room already solved; the trial is
-        // unsolved only from 1542 (mcyt0500 w35 e4's guard), and the way out leaves forward to the Great Hall (106).
-        // SkipStory matches native TRIALS[].steps[].done_story: Kilika (w37 e4 -> room 45) and Bevelle (w56 e4 -> room 226)
-        // jump straight to the next room (done_story: None) where the post-trial scene advances the story past DoneStory.
+        // Macalania (lanes B268, B301): the way in (story 1530, before Seymour) passes the room already solved; after
+        // Shiva (1545) and after mcyt0500 w35 e4 shatters the bridge (1550) the trial is unsolved until leaving forward
+        // through w44 e4 into the Great Hall (106), where mcyt0200 w35 e11 writes 1557 -> road 153.
+        // SkipStory matches native TRIALS[].steps[].done_story: Kilika (w37 e4 -> room 45), Macalania (w44 e4 -> room
+        // 106) and Bevelle (w56 e4 -> room 226) jump straight to the next room (done_story: None) where the post-trial
+        // scene advances the story past DoneStory.
         internal static readonly CloisterSite[] All =
         {
             new CloisterSite("Besaid", 122, 164, 164, 103, 0x01, 0, 0, ""),
             new CloisterSite("Kilika", 108, 344, 0, 45, 0x02, 18, 96, "talk:5,pt:0;28;171,44,pt:-1;153;297,108"),
             new CloisterSite("Djose", 214, 998, 998, 90, 0x04, 46, 82, "81,214"),
-            new CloisterSite("Macalania", 239, 1550, 1550, 106, 0x08, 58, 80, "239", unsolvedFrom: 1542),
+            new CloisterSite("Macalania", 239, 1557, 0, 106, 0x08, 58, 80, "239", unsolvedFrom: 1542),
             new CloisterSite("Bevelle", 306, 2145, 0, 226, 0x10, 71, 182, "306"),
             new CloisterSite("Zanarkand", 320, 2775, 2775, 318, 0x20, 98, 316, "320"),
         };
