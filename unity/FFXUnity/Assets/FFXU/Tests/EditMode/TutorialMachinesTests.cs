@@ -493,6 +493,39 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.SkipTutorialButton.SuppressAutoSkipAfterMonitor(10.0, -1000.0), Is.False);
         }
 
+        [Test]
+        public void ClosingThePageFreesDiagramTexturesAndTheCacheStaysUsable()
+        {
+            // Review of lane B304: diagrams were kept until FieldMenuView was disposed (game quit); a closed page
+            // must hold no diagram texture.
+            var root = new VisualElement();
+            var page = new ArenaPage(root, null);
+            var tex = new UnityEngine.Texture2D(4, 4);
+            try
+            {
+                page.Show(true);
+                page.DiagramsForTest.PutForTest(1, 6, tex);
+                page.DiagramsForTest.PutForTest(1, 7, null);
+                Assert.That(page.DiagramsForTest.CountForTest, Is.EqualTo(2));
+                page.Show(false);
+                Assert.That(page.DiagramsForTest.CountForTest, Is.EqualTo(0), "close empties the cache");
+                Assert.That(tex == null, Is.True, "close destroys the texture (Unity null)");
+                Assert.That(page.ArticleDiagramForTest.image, Is.Null);
+                Assert.That(page.DiagramsForTest.HasPending, Is.False);
+                // reopening still works: the cache is cleared, not disposed
+                page.Show(true);
+                var again = new UnityEngine.Texture2D(4, 4);
+                page.DiagramsForTest.PutForTest(1, 6, again);
+                Assert.That(page.DiagramsForTest.TryGetOrRequest(1, 6, out var got), Is.True);
+                Assert.That(got, Is.SameAs(again));
+            }
+            finally
+            {
+                page.Dispose();
+                if (tex != null) UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
         private static int CountVisualElements(VisualElement node)
         {
             int count = 1;

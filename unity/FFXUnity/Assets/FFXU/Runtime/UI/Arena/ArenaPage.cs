@@ -347,6 +347,8 @@ namespace FFXU.Runtime.UI.Arena
                 ClearOwnedTaps(null, TapMaskAll);
                 _state.Clear();
                 _model.Clear();
+                _articleDiagram.image = null;
+                _diagrams.Clear();
                 Ui.Show(_modalScrim, false);
                 Ui.Show(_layer, false);
                 return;
@@ -806,6 +808,7 @@ namespace FFXU.Runtime.UI.Arena
         internal VisualElement GenericListForTest => _genericList;
         internal VisualElement ArticleScrollForTest => _articleScroll;
         internal Image ArticleDiagramForTest => _articleDiagram;
+        internal HelpDiagramCache DiagramsForTest => _diagrams;
         internal VisualElement PagerForTest => _pager;
         internal Label ModalPromptForTest => _modalPrompt;
         internal Label HintLabelForTest => _hint;
