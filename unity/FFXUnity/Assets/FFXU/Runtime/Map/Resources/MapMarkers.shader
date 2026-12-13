@@ -76,6 +76,13 @@ Shader "Hidden/FFXU/Map/Markers"
                 detail = saturate(1 - d / .5) * .55;
             }
             else if (shape == 5) sd = Wedge(p, float2(0, 1.05), float2(.9, -.65), float2(-.9, -.65)); // a pointer on the rim
+            else if (shape == 7)
+            {
+                // an Al Bhed primer: an open book, two pages and the spine between them
+                sd = Box(p, float2(1.05, .78), .14);
+                detail = -saturate(1 - abs(p.x) / .08) * step(abs(p.y), .62) * .9;
+                detail += saturate(1 - length(p - float2(-.5, .3)) / .35) * .45;
+            }
             else sd = length(p) - 1;
             float outline = .26 + px;
             float body = saturate(.5 - sd / (2 * aa));
