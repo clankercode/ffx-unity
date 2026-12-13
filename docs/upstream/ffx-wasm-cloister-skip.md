@@ -68,8 +68,18 @@ Two concrete pitfalls affect any port (including `ffx-wasm`) that adds these thr
   - **Correction (FFXU lane B268):** `w45 e4` is the antechamber door the party came in by (`room 80`,
     entrance 0); the way on after Seymour is `w44 e4` → Great Hall (`room 106`, entrance 1), where the
     escape continues (`mcyt0200 w35 e11` writes 1557). FFXU now sends `w44 e4`. The cloister is also
-    walked through already solved on the way in (story 1530); its completion entry runs only for
-    `1542 <= story < 1550`, so FFXU offers the skip only in that window (`unsolved_from`).
+    walked through already solved on the way in (story 1530).
+  - **Correction (FFXU lane B301):** `mcyt0500 w35 e4` (`1542 <= story < 1550`) is **not** the trial's
+    completion — it is the ice-bridge collapse intro cutscene that shatters the bridge and sets `story = 1550`.
+    At `story = 1550` the trial is still unsolved (solving sets `save+0x486 = 1` without changing `story`);
+    the story advances past the trial only when leaving via `w44 e4` into Great Hall (`106`, where
+    `mcyt0200 w35 e1` runs the escape for `1545 <= story <= 1552` and `w35 e11` writes `1557` → road `153`).
+    FFXU now treats `1542 <= story < 1557` as Macalania's unsolved window and sends `[w44 e4]` directly
+    (matching Kilika's `[w37 e4]` and Bevelle's `[w56 e4]`), so both `1545` (before the bridge collapses)
+    and `1550` (after it collapses) offer and skip cleanly.
+    Separately, `CutsceneSkip.HasBlockingMenu` previously checked `Menus.BattleWindow != 0` without gating
+    on `World.Battle`; because FFX leaves `BTL_WINDOW_OPEN` non-zero after a battle (such as Seymour),
+    that suppressed the cloister offer (and cutscene skip) across all six cloisters after any fight.
 
 ## 2. Baaj Temple Anima counting verification
 

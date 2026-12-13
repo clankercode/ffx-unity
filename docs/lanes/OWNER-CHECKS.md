@@ -1980,6 +1980,29 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      never get one. Also: a mod window with a long bar label (Encounters on Gold Element) keeps a gap before the
      numbers.
      Result:
+268. **Monster Arena screens** (B289 arena-ui, ca13c078a). On a save with the Arena open (Calm Lands `nagi07` or the
+     airship), both looks: Triangle › Help first (it shares the arena's screen): text shows, pages, closes. At the
+     Arena Keeper: Weapon Shop and Item Shop still work; "Fight monsters." shows Area Select (areas + Area/Species
+     Conquest + Original), fiend lists with x/10, dimmed 0/10 rows, fees and paging that match your save. Confirm a
+     0/10 fiend (notice closes), then a caught one (fee + gil Yes/No; cancel once, then Yes starts the fight and takes
+     the gil). Mouse: first click focuses, second confirms, hover never moves the cursor. Esc, F7 and alt-tab while
+     in the lists leave no stuck keys.
+     Result:
+269. **Macalania cloister skip after Seymour** (B301 cloister-shiva, 1a4a3cd98). From a save before the Seymour fight
+     in Macalania Temple: win, name Shiva, walk out into the Cloister of Trials. The skip offer shows at the entrance
+     and again after the ice bridge breaks, and never on the way in before Seymour. "Skip it + Destruction Sphere"
+     gives the prize once and lands at the top of the Great Hall stairs with the Guado escape scene ready.
+     Result:
+270. **No HP labels over non-targets** (B292 battle-bars, 16bd2c343). With the Encounters mod on, in Remastered and
+     again after F7: Oasis: nothing labelled over Tidus or the party, the fiend keeps its label once revealed. Airship
+     deck, Evrae: only Evrae has an HP label (not Cid or the Magic Urn). Evrae Altana: it and both Gate Locks have
+     labels, the Magic Urn none. Bevelle: the Warrior Monks have labels; the rifles have none and no Overdrive gauge.
+     Result:
+271. **Triangle headers and Overdrive keys** (B293 menu-lines, d824631ee). Triangle pages on a wide window: header
+     tabs stay on one line. Overdrive › Set Mode with a member who knows only some modes: Down twice quickly then
+     Enter sets the lit mode. Party picker with a short last row: the row sits centred, Down from above goes to the
+     card below or the nearest one. Small Interface scale: tabs stay inside the screen, long names end in "…".
+     Result:
 
 ## Done
 
