@@ -324,20 +324,44 @@ impl Fake {
     }
 }
 
+/// The reward window through the script VM's own dispatch, as in the game: `Script_CallNative`
+/// (`ffx-script` `script_call_native`) finds `Native_MsgOpen` (`0x00858b50`) in its Rust table
+/// (`native::find`) and runs it without entering `0x00858b50` in the hook table; only its callees
+/// go through the table. A hook on `0x00858b50` never sees this call (lane B255, the B254 class),
+/// so the claim must come from `TOOpenWindowAndMessage` (`0x008ade10`), which `native_msg_open`
+/// calls last. Nothing here calls a hooked address directly.
 #[test]
 fn script_native_msg_open_still_reaches_pickup_hook() {
     use ffx_host::table::{Args, Conv, Entry, Port, Ret, Table};
+    use ffx_script::vm::bridge::{atel_push_stack_integer, run};
 
     fn noop(_: &mut Exec, _: &Args) -> Ret {
         Ret::eax(0)
     }
 
+    /// `Native_MsgOpen`'s id (`0x006a`): group 0, entry 0x6a.
+    const MSG_OPEN_ID: u32 = 0x006a;
+    const NATIVE_MSG_OPEN: u32 = 0x0085_8b50;
+    /// Scratch the test owns (inside the arena, zeroed).
+    const GROUP0: u32 = 0x0200_0000;
+    const STACK: u32 = 0x0200_8000;
+
     let mut tbl = Table::new();
+    // the reward native's calls, `Native_MsgOpen` itself (a table entry the script VM skips) and
+    // every callee `native_msg_open` reaches through the table
     for (addr, name, words) in [
         (FIELD_ITEM_GET, "MsFieldItemGet", 1),
         (ADD_EQUIPMENT, "MsAddEquipment_007ab910", 1),
         (BTL_END_TEXT, "TkBtlEndGetText", 1),
-        (0x0085_8b50, "Native_MsgOpen", 3),
+        (NATIVE_MSG_OPEN, "Native_MsgOpen", 3),
+        (0x0087_1210, "Msg_ClampChoices", 2),
+        (0x008a_da30, "TOInitSlot", 1),
+        (0x0090_6d90, "TOSetWindowRGBA", 5),
+        (0x008b_0000, "TOSetKindType", 3),
+        (0x008b_89d0, "TOSetTexts", 3),
+        (0x008a_f850, "TOSetPosition", 4),
+        (0x008a_fb90, "TOSetValue", 2),
+        (0x008a_f7d0, "TOSetActive", 1),
         (TO_OPEN_WINDOW_AND_MESSAGE, "TOOpenWindowAndMessage", 1),
     ] {
         tbl.register(
@@ -355,46 +379,60 @@ fn script_native_msg_open_still_reaches_pickup_hook() {
     let mut exec = crate::test_support::test_exec(tbl);
     let shared = std::sync::Arc::clone(exec.shared());
 
-    // Reset shared pickup state for this test.
     TOASTS.store(true, Ordering::Release);
     *lock() = State::new();
     {
         let mut m = exec.mem();
         m.write(BANK, 0i8);
-        // Window 0 record: state=1 (opening), text pointer = 0x7000
+        // the script natives' group 0 table: entry 0x6a's start handler is Native_MsgOpen
+        m.write(run::NATIVE_TABLES.ptr(&m).addr, GROUP0);
+        m.write(GROUP0 + (MSG_OPEN_ID << 4), NATIVE_MSG_OPEN);
+        // window 0's record: the reward text
         m.write(WINDOWS + 8, 0x7000u32);
-        m.write(WINDOWS + 0x14, 1u16);
-        // Spoils: 250 gil (kind 0, so no external item/treasure table lookup needed)
+        // spoils: 250 gil (kind 0: no item or treasure table needed)
         m.write(SPOILS + GIL, 250u32);
     }
 
-    // 1. Reward native runs MsFieldItemGet + TkBtlEndGetText through the table...
+    // `Script_CallNative(0x006a)` as the interpreter runs it: (window 0, mode 0) on the stack
+    let script_msg_open = |exec: &mut Exec| {
+        let me: &mut dyn ffx_bridge::route::Router = exec;
+        // SAFETY: the executor outlives the guard and is reached only through it while it is set.
+        let guard = unsafe { ffx_bridge::route::enter(std::ptr::NonNull::from(me)) };
+        let mut raw = ffx_bridge::RawMem {
+            image: ffx_bridge::IMAGE_BASE,
+        };
+        atel_push_stack_integer(&mut raw, STACK, 0); // window
+        atel_push_stack_integer(&mut raw, STACK, 0); // mode
+        let r = run::script_call_native(&mut raw, MSG_OPEN_ID, 0, 0, STACK);
+        drop(guard);
+        r
+    };
+
+    // 1. the reward native's own calls go through the table...
     exec.call_cdecl(FIELD_ITEM_GET, &[9]).expect("MsFieldItemGet");
     exec.call_cdecl(BTL_END_TEXT, &[0x401a]).expect("TkBtlEndGetText");
-    // 2. ...then ffx-script runs native_msg_open directly in Rust (skipping table 0x0085_8b50),
-    //    which calls TOOpenWindowAndMessage(0) (0x008a_de10) through the table (native_msg.rs:149).
-    exec.call_cdecl(TO_OPEN_WINDOW_AND_MESSAGE, &[0])
-        .expect("TOOpenWindowAndMessage");
+    // 2. ...then the window opens through the script VM, which runs Native_MsgOpen in Rust
+    assert_eq!(script_msg_open(&mut exec), 0, "Native_MsgOpen returns the window");
 
     let events = std::mem::take(&mut lock().events);
     assert_eq!(
         events.len(),
         1,
-        "pickup must be claimed when native_msg_open runs in Rust and calls TOOpenWindowAndMessage"
+        "the reward window opened by the script VM must be claimed"
     );
     assert_eq!(events[0].window, 0);
     assert_eq!(events[0].given.kind, Kind::Gil);
     assert_eq!(events[0].given.count, 250);
+    let at = shared.clock.frame().wrapping_add(1);
+    assert_eq!(lock().hidden(at), 1, "the claimed window is hidden");
 
-    // 3. A script later reuses window 0 via Native_MsgOpen (0x006a -> native_msg_open -> 0x008a_de10)
-    //    with a new text pointer: hiding must end immediately.
+    // 3. a later script message reuses window 0 (new text): the window shows again at once
     exec.mem().write(WINDOWS + 8, 0x7400u32);
-    exec.call_cdecl(TO_OPEN_WINDOW_AND_MESSAGE, &[0])
-        .expect("reused TOOpenWindowAndMessage");
+    script_msg_open(&mut exec);
     assert_eq!(
-        lock().hidden(shared.clock.frame().wrapping_add(1)),
+        lock().hidden(at),
         0,
-        "reused window opened via Rust native_msg_open must end hiding"
+        "a reused window opened by the script VM must end the hiding"
     );
     *lock() = State::new();
     TOASTS.store(false, Ordering::Release);
