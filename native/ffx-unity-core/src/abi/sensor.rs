@@ -27,3 +27,16 @@ pub unsafe extern "C" fn ffxu_battle_sensor(g: *mut Game, out: *mut Buf) -> i32 
         })
     }
 }
+
+/// Enables (1) or disables (0, default) always-on Sensor (display-only, nothing
+/// written to game memory). Safe with NULL `g`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_always_sensor(_: *mut Game, enabled: i32) {
+    crate::sensor::set_always_sensor(enabled != 0);
+}
+
+/// Returns 1 when always-on Sensor is enabled, 0 when disabled (default).
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_always_sensor() -> i32 {
+    i32::from(crate::sensor::always_sensor())
+}

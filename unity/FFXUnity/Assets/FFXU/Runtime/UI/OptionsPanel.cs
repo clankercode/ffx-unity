@@ -339,6 +339,12 @@ namespace FFXU.Runtime.UI
                 _ => { if (ApShareOverridden) return; _prefs.ApShare = !_prefs.ApShare; },
                 commandLine: ApShareOverridden);
             SettingNote(GamePage, "Gives all party members AP at the end of battle as if they had participated.");
+            // lane B281 (always-sensor): optional always-on Sensor (default Off), display-only.
+            Choice(GamePage, "Sensor", () => AlwaysSensor.Label(AlwaysSensorEffective()),
+                _ => { if (AlwaysSensorOverridden) return; _prefs.AlwaysSensor = !_prefs.AlwaysSensor; },
+                commandLine: AlwaysSensorOverridden);
+            if (AlwaysSensorOverridden) _rows[GamePage][_rows[GamePage].Count - 1].Button.AddToClassList("pc-binding-fixed");
+            SettingNote(GamePage, "Shows fiend HP, elements, statuses, and Sensor hints while aiming without a Sensor weapon. Fiends hidden from Sensor still need Scan.");
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
             Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
                 _ => { if (Looks.LiveLook.Classic && PickupToasts.Forced != true) return; _prefs.ClassicPickups = !_prefs.ClassicPickups; },
@@ -491,6 +497,16 @@ namespace FFXU.Runtime.UI
             _prefs.ApShare,
             ApShareArgForTest ?? GameSettings.Arg("ap-share"),
             ApShareFlagForTest || GameSettings.Flag("ap-share"));
+
+        internal static string AlwaysSensorArgForTest;
+        internal static bool AlwaysSensorFlagForTest;
+        private static bool AlwaysSensorOverridden => AlwaysSensor.ResolveOverride(
+            AlwaysSensorArgForTest ?? GameSettings.Arg("always-sensor"),
+            AlwaysSensorFlagForTest || GameSettings.Flag("always-sensor")).HasValue;
+        private bool AlwaysSensorEffective() => AlwaysSensor.IsEnabled(
+            _prefs.AlwaysSensor,
+            AlwaysSensorArgForTest ?? GameSettings.Arg("always-sensor"),
+            AlwaysSensorFlagForTest || GameSettings.Flag("always-sensor"));
 
         private string RenderScaleText()
         {
@@ -1635,6 +1651,7 @@ namespace FFXU.Runtime.UI
             ApplyAudio(UserSettings.Effective());
             game?.SetMessageSkip(MessageSkip.Active);
             game?.SetApShare(ApShare.Active);
+            game?.SetAlwaysSensor(AlwaysSensor.Active);
         }
     }
 

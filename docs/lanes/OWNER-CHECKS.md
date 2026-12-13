@@ -1901,6 +1901,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      its own line above the words like party members', in German too; Legacy keeps names inline. Known: lines with
      a word before or after the name in DE/CH/KR are not split yet.
      Result:
+253. **Bars in the Triangle party table** (B277 party-bars, 8757ac933). Open the Triangle menu with full, hurt and
+     reserve members, both looks, 16:9/21:9/4:3: thin HP, MP and S.Lv bars sit under the numbers without touching
+     the digits; full reads full, 0 reads empty. Below 50% HP the bar goes orange, at 25% red-orange, KO empty. Use
+     a Potion from the menu: the bar moves at once. Formation rows show the same bars. S.Lv bars match the Status
+     screen's Next AP.
+     Result:
+254. **Always-on Sensor** (B281 always-sensor, 6c7029141). Settings › Game: "Sensor: Off / Always on" below AP
+     share, default Off. In a battle without a Sensor weapon, aim at a fiend (no HP box), then switch it on from
+     the Esc menu and aim again: HP, weaknesses and statuses show at once. Fiends that hide from Sensor stay hidden
+     until Scanned. `--always-sensor` greys the row and doesn't change your saved choice.
+     Result:
+255. **Weapon fire stays on the blade** (B276 flame-stick, 35e3d714e). Any battle with Firestrike or another weapon
+     fire, at ×1, ×1.5 and ×2: on Auron's and Tidus's swords the fire sits grip to tip and trails a little, the same
+     at every speed, with no jumps on small movements. Lulu's doll fire stays on the doll. F7 twice: the fire is back
+     on the weapons at once.
+     Result:
 
 ## Done
 

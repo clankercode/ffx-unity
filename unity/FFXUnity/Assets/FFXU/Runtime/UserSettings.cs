@@ -244,6 +244,12 @@ namespace FFXU.Runtime
         // had participated. Command line: --ap-share=on|off (or --ap-share).
         public bool ApShare;
 
+        // lane B281 (always-sensor): Settings › Game › "Sensor". False (the default): vanilla FFX Sensor rules
+        // (needs a Sensor weapon or Valefor active). True: aiming at a single fiend behaves as if a party member
+        // with Sensor is active (display-only; fiends hidden from Sensor still need Scan). Command line:
+        // --always-sensor=on|off (or --always-sensor).
+        public bool AlwaysSensor;
+
         // lane B101 (dev-panel-scale): Settings › Developer › "Developer panel size" (0.75, 1.0, 1.25, 1.5; default 1.0).
         // Scales the F12 / Shift+F12 developer panel and F9 frame-time panel on top of DevPanelScale.BaseScale.
         // Command line: --dev-panel-scale=75%|100%|125%|150% (or 0.75..1.5).
@@ -403,6 +409,7 @@ namespace FFXU.Runtime
             run.UnfocusedFrameLimit = BackgroundPolicy.ParseUnfocusedFps(arg("unfocused-fps")) ?? UnfocusedFrameLimit;
             run.BattleCameras = Switch(arg("battle-cameras"), BattleCameras);
             run.ApShare = UI.ApShare.ResolveOverride(arg("ap-share"), flag("ap-share")) ?? ApShare;
+            run.AlwaysSensor = UI.AlwaysSensor.ResolveOverride(arg("always-sensor"), flag("always-sensor")) ?? AlwaysSensor;
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
