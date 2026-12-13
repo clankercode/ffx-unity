@@ -433,6 +433,51 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void StripMiterCapsSharpTurnsWithoutSpikes()
+        {
+            const float halfW = 8f;
+            float maxAllowed = halfW * FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxMiterRatio + 1e-3f;
+            var verts = new UnityEngine.Vector2[6];
+            var indices = new ushort[12];
+
+            // 90-degree turn: exact miter length is sqrt(2) * halfW (< MaxMiterRatio * halfW).
+            var rightAngle = new[]
+            {
+                new UnityEngine.Vector2(0f, 0f),
+                new UnityEngine.Vector2(100f, 0f),
+                new UnityEngine.Vector2(100f, 100f),
+            };
+            FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildStripGeometry(
+                rightAngle, 3, halfW, closed: false, verts, indices, out int v90, out _);
+            Assert.That(v90, Is.EqualTo(6));
+            float off90 = UnityEngine.Vector2.Distance(verts[2], rightAngle[1]);
+            Assert.That(off90, Is.EqualTo(halfW * UnityEngine.Mathf.Sqrt(2f)).Within(1e-3f));
+
+            // Sharp turns (20 deg, 5 deg interior angle) and exact 180 deg hairpin reversal must not shoot out.
+            float[] interiorAnglesDeg = new[] { 40f, 20f, 5f, 0f };
+            foreach (float deg in interiorAnglesDeg)
+            {
+                float rad = deg * UnityEngine.Mathf.Deg2Rad;
+                var hairpin = new[]
+                {
+                    new UnityEngine.Vector2(0f, 0f),
+                    new UnityEngine.Vector2(100f, 0f),
+                    new UnityEngine.Vector2(100f - 100f * UnityEngine.Mathf.Cos(rad), 100f * UnityEngine.Mathf.Sin(rad)),
+                };
+                FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildStripGeometry(
+                    hairpin, 3, halfW, closed: false, verts, indices, out int vc, out _);
+                Assert.That(vc, Is.EqualTo(6));
+                for (int i = 2; i <= 3; i++)
+                {
+                    Assert.That(float.IsNaN(verts[i].x) || float.IsNaN(verts[i].y), Is.False);
+                    float dist = UnityEngine.Vector2.Distance(verts[i], hairpin[1]);
+                    Assert.That(dist, Is.LessThanOrEqualTo(maxAllowed),
+                        $"sharp turn {deg} deg miter vertex {i} spiked to {dist:F2}px (limit {maxAllowed:F2}px)");
+                }
+            }
+        }
+
+        [Test]
         public void LinkColorsAndOutlinedAtlasCellMaintainContrastInBothLooks()
         {
             Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.EdgeLockColor.r, Is.GreaterThanOrEqualTo(0.90f));
