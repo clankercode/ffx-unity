@@ -790,8 +790,8 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
     medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
-    names as they do for other named characters. Fix the class: the name detection, all speakers. → B274
-    `speaker-names`.
+    names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
+    `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
   - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
     sphere fix and make it hold for every recorded sphere. → B275 `sphere-playback`.
