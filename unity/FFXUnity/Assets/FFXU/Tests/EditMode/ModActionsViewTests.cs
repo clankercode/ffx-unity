@@ -188,6 +188,18 @@ namespace FFXU.Tests
                 FfxuKeys.StopNavigation(e);
                 Assert.That(e.isPropagationStopped, Is.True, "a move stops at the field");
             }
+            using (var tab = KeyDownEvent.GetPooled('\t', KeyCode.Tab, EventModifiers.None))
+            {
+                tab.target = field;
+                FfxuKeys.StopTab(tab);
+                Assert.That(tab.isImmediatePropagationStopped, Is.True, "the Tab that asked for the keys is not the field's");
+            }
+            using (var letter = KeyDownEvent.GetPooled('a', KeyCode.A, EventModifiers.None))
+            {
+                letter.target = field;
+                FfxuKeys.StopTab(letter);
+                Assert.That(letter.isPropagationStopped, Is.False, "letters are typed");
+            }
         }
 
         [Test]
