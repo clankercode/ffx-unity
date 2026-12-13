@@ -540,6 +540,35 @@ namespace FFXU.Runtime
             StartCoroutine(RecordClip());
         }
 
+        /// <summary>
+        /// Lane B271 diagnostic: <c>--bench-fx-census=FROM-TO</c> writes every effect draw of the capture shown at clip
+        /// frames FROM..TO (<see cref="Effects.EffectDrawView.CensusDraws"/>) to fx-census.txt beside the clip, so a
+        /// draw that changes every update (its size, texture, blend match) can be read off frame by frame.
+        /// </summary>
+        private void CensusFrame(int frame)
+        {
+            if (CensusRange is not { } r || frame < r.From || frame > r.To) return;
+            var view = Effects.EffectsRuntime.Instance?.Draw;
+            if (view == null) return;
+            _census ??= new System.Text.StringBuilder(1 << 20);
+            _censusDir ??= Path.IsPathRooted(ClipDir!) ? ClipDir! : Path.Combine(Paths.Data, ClipDir!);
+            _census.Append("frame ").Append(frame).Append(" game ").Append(GameHost.Instance?.View.Current?.Update ?? 0)
+                .Append(" cursor ").Append(view.Cursor.Drawn).Append('/').Append(view.Cursor.Newest)
+                .Append(" weight ").Append(view.BlendWeight.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+            view.CensusDraws(l => _census.Append(l).Append('\n'));
+        }
+
+        private static readonly (int From, int To)? CensusRange = ParseRange(GameSettings.Arg("bench-fx-census"));
+        private System.Text.StringBuilder? _census;
+        private string? _censusDir;
+
+        private static (int, int)? ParseRange(string? s)
+        {
+            if (s is not { Length: > 0 }) return null;
+            var p = s.Split('-');
+            return p.Length == 2 && int.TryParse(p[0], out int a) && int.TryParse(p[1], out int b) ? (a, b) : null;
+        }
+
         private System.Collections.IEnumerator RecordClip()
         {
             var eof = new WaitForEndOfFrame();
@@ -549,7 +578,9 @@ namespace FFXU.Runtime
                 // the clip's frames are 16.7 ms apart (60 fps), so the window's figures are not uncapped while it runs
                 Application.targetFrameRate = 60;
                 _clip?.Frame(GameHost.Instance?.View.Current?.Update ?? 0);
+                CensusFrame(_clip?.Frames ?? 0);
             }
+            if (_census != null) { File.WriteAllText(Path.Combine(_censusDir!, "fx-census.txt"), _census.ToString()); _census = null; }
             double deadline = Time.realtimeSinceStartupAsDouble + 15;
             while (_clip != null && _clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
             if (_clip != null) Debug.Log($"ffx bench: clip done, {_clip.Frames} frame(s), {_clip.Skipped} skipped");
