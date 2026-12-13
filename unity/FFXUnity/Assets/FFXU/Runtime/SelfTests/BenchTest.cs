@@ -630,7 +630,7 @@ namespace FFXU.Runtime
             else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
         }
 
-        /// <summary>Lane B271: <c>--bench-aeon=NAME</c>, or a row number for a save whose aeons the player renamed.</summary>
+        /// <summary>Lane B271: <c>--bench-aeon=NAME</c>, or a row number (0 = the first) for a save whose aeons the player renamed.</summary>
         private static int AeonRow(Menus m, string aeon) =>
             int.TryParse(aeon, NumberStyles.None, CultureInfo.InvariantCulture, out int row) ? row : Row(m, aeon);
 
