@@ -193,21 +193,112 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void GrowRoundsToPowerOfTwoWithHeadroom()
         {
-            // Mirrors the 1024 -> 2604 -> 2704 cascade: 2604 must round up to 4096 so 2704 allocates 0 B.
-            var warmArr = new int[1024];
-            EffectDrawView.Grow(ref warmArr, 2604);
-            Assert.That(warmArr.Length, Is.EqualTo(4096));
+            // Properties, not one size: Grow never shrinks, keeps a length that is already enough, gives at least
+            // what is asked as a power of two (from 16 up), and a later need up to that length allocates nothing.
+            foreach (int start in new[] { 0, 16, 1000, 1024 })
+            foreach (int need in new[] { 1, 17, 1024, 1025, 2604, 5208, 10416, 16385 })
+            {
+                var arr = new int[start];
+                EffectDrawView.Grow(ref arr, need);
+                if (need <= start) { Assert.That(arr.Length, Is.EqualTo(start), $"{start}->{need}: kept"); continue; }
+                Assert.That(arr.Length, Is.GreaterThanOrEqualTo(need), $"{start}->{need}");
+                Assert.That(arr.Length, Is.LessThan(2 * Math.Max(Math.Max(need, start), 16)), $"{start}->{need}: at most double");
+                if (start <= 16 || (start & (start - 1)) == 0)
+                    Assert.That(arr.Length & (arr.Length - 1), Is.EqualTo(0), $"{start}->{need}: a power of two");
+            }
 
             long allocated = MinAllocatedBytes(() =>
             {
                 var arr = new int[1024];
                 EffectDrawView.Grow(ref arr, 2604);
+                int len = arr.Length;
                 long before = AllocCounter.TotalBytes();
-                EffectDrawView.Grow(ref arr, 2704);
+                EffectDrawView.Grow(ref arr, len); // any need up to the length it rounded to
                 return AllocCounter.Since(before);
             });
 
             Assert.That(allocated, Is.EqualTo(0), "Power-of-two Grow must leave headroom so nearby spikes allocate 0 B");
+        }
+
+        [Test]
+        public void FloatSortMatchesArraySort()
+        {
+            var rng = new System.Random(312);
+            foreach (int n in new[] { 0, 1, 2, 3, 7, 64, 257, 1000 })
+            for (int round = 0; round < 4; round++)
+            {
+                var a = new float[n + 5];
+                for (int i = 0; i < a.Length; i++)
+                    a[i] = round switch
+                    {
+                        0 => (float)(rng.NextDouble() * 2 - 1),
+                        1 => rng.Next(4) * 0.25f,            // many equal values
+                        2 => i % 2 == 0 ? 0f : -0f,          // signed zeros
+                        _ => (float)Math.Round(rng.NextDouble() * 10 - 5, 1),
+                    };
+                var expect = (float[])a.Clone();
+                Array.Sort(expect, 0, n);
+                var got = (float[])a.Clone();
+                FloatSort.Sort(got, n);
+                for (int i = 0; i < a.Length; i++)
+                    Assert.That(got[i], Is.EqualTo(expect[i]), $"n={n} round={round} at {i} (past n: untouched)");
+
+                var list = new System.Collections.Generic.List<float>(a);
+                list.RemoveRange(n, 5);
+                var listExpect = new System.Collections.Generic.List<float>(list);
+                listExpect.Sort();
+                FloatSort.Sort(list);
+                Assert.That(list, Is.EqualTo(listExpect), $"list n={n} round={round}");
+            }
+        }
+
+        [Test]
+        public void FallingWaterScrollOfMatchesTheOldSort()
+        {
+            // the median before lane B312 came from List<float>.Sort(): the same inputs give the same scroll
+            var rng = new System.Random(5);
+            for (int round = 0; round < 20; round++)
+            {
+                int n = 1 + rng.Next(80);
+                var before = new Vector2[n]; var now = new System.Collections.Generic.List<Vector2>(n);
+                for (int k = 0; k < n; k++)
+                {
+                    before[k] = new Vector2((float)rng.NextDouble() * 4, (float)rng.NextDouble() * 4);
+                    var step = new Vector2(0.03f + (float)(rng.NextDouble() - 0.5) * 0.02f, -0.05f + rng.Next(3) * 0.01f);
+                    // now and then an unset UV (skipped) or a whole-tile wrap
+                    now.Add(rng.Next(10) == 0 ? new Vector2(1e9f, 0) : before[k] + step + new Vector2(rng.Next(2), 0));
+                }
+                var dx = new System.Collections.Generic.List<float>(); var dy = new System.Collections.Generic.List<float>();
+                var got = FallingWaterShapes.ScrollOf(before, now, dx, dy);
+
+                var ox = new System.Collections.Generic.List<float>(); var oy = new System.Collections.Generic.List<float>();
+                for (int k = 0; k < n; k++)
+                {
+                    Vector2 a = before[k], b = now[k];
+                    if (!EffectDrawView.UvSet(a) || !EffectDrawView.UvSet(b)) continue;
+                    float x = b.x - a.x, y = b.y - a.y;
+                    ox.Add(x - Mathf.Round(x)); oy.Add(y - Mathf.Round(y));
+                }
+                if (ox.Count == 0) { Assert.That(got.HasValue, Is.False); continue; }
+                ox.Sort(); oy.Sort();
+                Assert.That(got.HasValue, Is.True);
+                Assert.That(got.Value.x, Is.EqualTo(ox[ox.Count / 2]), $"round {round} x");
+                Assert.That(got.Value.y, Is.EqualTo(oy[oy.Count / 2]), $"round {round} y");
+            }
+        }
+
+        [Test]
+        public void CopiedFramesKeepNoDecodeScratch()
+        {
+            // the always-1x states (up to 160) are only copied into: a big one must not carry the decode's scratch
+            var copied = new EffectDrawView.Frame(9000, 18000);
+            var decoding = new EffectDrawView.Frame();
+            Assert.That(copied.DecodeScratchBytesForTest, Is.EqualTo(0));
+            Assert.That(decoding.DecodeScratchBytesForTest, Is.GreaterThanOrEqualTo(EffectDrawView.InitialVertices + 2 * EffectDrawView.InitialIndices));
+            // and it still decodes (growing its scratch) when asked
+            byte[] wire = MakeWireCapture(3, 2, 8);
+            Assert.That(copied.Decode(wire, wire.Length), Is.True);
+            Assert.That(copied.VertexCount, Is.EqualTo(16));
         }
 
         [Test]
