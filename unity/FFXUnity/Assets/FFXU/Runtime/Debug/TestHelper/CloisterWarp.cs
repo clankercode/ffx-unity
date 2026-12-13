@@ -443,7 +443,9 @@ namespace FFXU.Runtime.DebugTools
                 var start = cl.State;
                 if (!start.Unfinished)
                 {
-                    Fail($"{_site.Name}'s trial is already done in this save (story {start.Story} ≥ {_site.DoneStory}): nothing to skip.");
+                    Fail(_site.Finished(start.Story)
+                        ? $"{_site.Name}'s trial is already done in this save (story {start.Story} ≥ {_site.DoneStory}): nothing to skip."
+                        : $"{_site.Name}'s trial isn't open yet in this save (story {start.Story} < {_site.UnsolvedFrom}; the room is passed solved): nothing to skip.");
                     yield break;
                 }
                 if (sphere && CloisterRules.Choice1Greyed(start, out string reason))

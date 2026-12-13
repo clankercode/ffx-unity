@@ -65,6 +65,11 @@ Two concrete pitfalls affect any port (including `ffx-wasm`) that adds these thr
     `w35 e4` → `w45 e4`; `room 239 → 80`, `story 1545 → 1550`, `save+0xc5c 0x07 → 0x0f`,
     `save+0x480 == 1` (`roomFlag=True`), inventory items `39 → 40`, prize `Luck Sphere`,
     speed `1.00`.
+  - **Correction (FFXU lane B268):** `w45 e4` is the antechamber door the party came in by (`room 80`,
+    entrance 0); the way on after Seymour is `w44 e4` → Great Hall (`room 106`, entrance 1), where the
+    escape continues (`mcyt0200 w35 e11` writes 1557). FFXU now sends `w44 e4`. The cloister is also
+    walked through already solved on the way in (story 1530); its completion entry runs only for
+    `1542 <= story < 1550`, so FFXU offers the skip only in that window (`unsolved_from`).
 
 ## 2. Baaj Temple Anima counting verification
 
