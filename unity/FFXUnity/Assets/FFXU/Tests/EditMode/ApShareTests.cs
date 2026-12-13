@@ -86,6 +86,8 @@ namespace FFXU.Tests
                     "Settings › Game has the AP share row");
                 Assert.That(initial, Does.Contain("Off"));
                 Assert.That(initial, Does.Not.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "AP share", out _, out bool initialGreyed), Is.True);
+                Assert.That(initialGreyed, Is.False, "unpinned AP share row is not greyed");
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "AP share", 1), Is.True);
                 Assert.That(UserSettings.Current.ApShare, Is.True, "stepping switches saved setting to On");
@@ -125,6 +127,8 @@ namespace FFXU.Tests
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "AP share", out string initial), Is.True);
                 Assert.That(initial, Does.Contain("(command line)"));
                 Assert.That(initial, Does.Contain("On"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "AP share", out _, out bool cliGreyed), Is.True);
+                Assert.That(cliGreyed, Is.True, "--ap-share=on greys the row");
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "AP share", 1), Is.True);
                 Assert.That(UserSettings.Current.ApShare, Is.False, "CLI override prevents overwriting saved setting");
@@ -160,6 +164,8 @@ namespace FFXU.Tests
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "AP share", out string flagText), Is.True);
                 Assert.That(flagText, Does.Contain("(command line)"));
                 Assert.That(flagText, Does.Contain("On"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "AP share", out _, out bool flagGreyed), Is.True);
+                Assert.That(flagGreyed, Is.True, "bare --ap-share greys the row");
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "AP share", 1), Is.True);
                 Assert.That(UserSettings.Current.ApShare, Is.False, "bare --ap-share flag keeps saved Off unchanged");
             }
@@ -190,6 +196,8 @@ namespace FFXU.Tests
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "AP share", out string offText), Is.True);
                 Assert.That(offText, Does.Contain("(command line)"));
                 Assert.That(offText, Does.Contain("Off"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "AP share", out _, out bool offGreyed), Is.True);
+                Assert.That(offGreyed, Is.True, "--ap-share=off greys the row");
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "AP share", 1), Is.True);
                 Assert.That(UserSettings.Current.ApShare, Is.True, "--ap-share=off keeps saved On unchanged");
             }
@@ -198,6 +206,59 @@ namespace FFXU.Tests
                 OptionsPanel.ApShareArgForTest = null;
                 OptionsPanel.ApShareFlagForTest = false;
                 UserSettings.Current.ApShare = savedBefore;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        /// <summary>
+        /// Lane B285: <see cref="OptionsPanel"/> adds <c>pc-binding-fixed</c> centrally in <c>Choice(..., commandLine: true)</c>
+        /// so every command-line-locked row on Settings › Game (AP share, Sensor, Message skip) carries the greyed class.
+        /// </summary>
+        [Test]
+        public void EveryCommandLineLockedRowOnGamePageCarriesFixedClass()
+        {
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                OptionsPanel.ApShareArgForTest = "on";
+                OptionsPanel.ApShareFlagForTest = false;
+                OptionsPanel.AlwaysSensorArgForTest = "on";
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                OptionsPanel.MessageSkipArgForTest = "classic";
+
+                host = new GameObject("Game page command-line rows test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GamePage);
+
+                var rows = options.PageRowsForTest(OptionsPanel.GamePage);
+                var lockedNames = new System.Collections.Generic.List<string>();
+                foreach (var (name, commandLine, greyed) in rows)
+                {
+                    if (!commandLine) continue;
+                    lockedNames.Add(name);
+                    Assert.That(greyed, Is.True, $"command-line-locked Game page row '{name}' must carry pc-binding-fixed");
+                    Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, name, out string text), Is.True);
+                    Assert.That(text, Does.Contain("(command line)"), $"'{name}' must show (command line)");
+                }
+                Assert.That(lockedNames, Is.EquivalentTo(new[] { "AP share", "Sensor", "Message skip" }),
+                    "expected all command-line-locked Game page rows to be verified");
+
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Save anywhere", out _, out bool saveGreyed), Is.True);
+                Assert.That(saveGreyed, Is.False, "non-overridden Game page row must stay ungreyed");
+            }
+            finally
+            {
+                OptionsPanel.ApShareArgForTest = null;
+                OptionsPanel.ApShareFlagForTest = false;
+                OptionsPanel.AlwaysSensorArgForTest = null;
+                OptionsPanel.AlwaysSensorFlagForTest = false;
+                OptionsPanel.MessageSkipArgForTest = null;
                 view?.Dispose();
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
