@@ -288,11 +288,12 @@ float4 Frag(Varyings i):SV_Target {
     } else uv=i.uv.xy/max(i.uv.z,1e-5);
 #endif
 #if FFX_CHARACTER || FFX_CLOTH
-    // lane B249: behind the actor's own nearest surface (a faded character's inner layers): not drawn
+    // lane B249/B262: behind the actor's own nearest surface (a faded character's inner layers): not drawn.
+    // Full-resolution depth matches the forward pass pixel-for-pixel, so only a tiny depth margin is needed
+    // (no half-res slope slack and no dark double-blended silhouette specks).
     if (_FaderDepthOn > .5) {
         float2 fuv = (floor(i.clip.xy) + .5) / _ScreenParams.xy;
-        // the margin grows with the distance (0.4% of the eye depth): a half-resolution depth is a pixel off on a slope
-        clip(SAMPLE_TEXTURE2D_LOD(_FaderDepth, sampler_FaderDepth, fuv, 0).r + .02 + .004 * depth - depth);
+        clip(SAMPLE_TEXTURE2D_LOD(_FaderDepth, sampler_FaderDepth, fuv, 0).r + .005 + .0002 * depth - depth);
     }
 #endif
     float4 c=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
