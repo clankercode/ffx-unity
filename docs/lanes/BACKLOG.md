@@ -776,6 +776,30 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
   `docs/lanes/briefs/B270-ronso-hint.md`).
 
+## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
+
+Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports/`. (16:10 Anima crash → B265.)
+- **Summon looks** (mcyt06 1604 Shiva's ice shards glitch, 1605 her face upside down in the shards' reflection,
+  1606_2 cold air flickers at her feet, 1606 Anima's summon floor textures) → **lane B271 `summon-looks`** (Opus
+  high; brief `docs/lanes/briefs/B271-summon-looks.md`).
+- **Battle info** (mcyt06 1602 Protect/Shell/Nul* visible while aiming, 1607 Anima's overdrive gauge shown when the
+  game shows one, kami00_a 1401 weapons on the party-switch portraits, maca02 1703 Encounters mod HP bars drawn for
+  enemies out of view) → **lane B272 `battle-info`** (agy Neon; brief `docs/lanes/briefs/B272-battle-info.md`).
+- Queued, to brief when a slot frees:
+  - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
+    30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
+    medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
+  - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
+    names as they do for other named characters. Fix the class: the name detection, all speakers. → B274
+    `speaker-names`.
+  - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
+    camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
+    sphere fix and make it hold for every recorded sphere. → B275 `sphere-playback`.
+  - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
+    overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
+  - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
+    not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
 Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
@@ -906,6 +930,10 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (e) RoomAnimTest should say "taken by falling-water" when Remastered falls own the always-1x draws.
   (a), (c), (e) → **lane B267 `effect-readers`** (agy Neon, 2026-12-13 16:5x; brief
   `docs/lanes/briefs/B267-effect-readers.md`).
+  **LANDED a46a51c70** (lane f00474d9b; agy Neon lane, Opus medium review: land with follow-ups). Follow-ups:
+  (a) the report doesn't cite the bench delta for the shared readers; (b) `IsUnderwaterOverlay` has an unreachable
+  `visible == 0` check; (c) optional held-tail tests for `WeaponFireTracker` and the probes. No owner check (no
+  visible change).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).
