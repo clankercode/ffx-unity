@@ -158,18 +158,22 @@ case ${1:-} in
             tmc_display="--display-size ${dw}x${dh}"
         fi
         lane_name=$(basename -- "$remote")
-        # the GPU-use logger the GPU runs use (below)
+        xboss_priority=${FFXU_XBOSS_PRIORITY:-normal}
+        xboss_note=${FFXU_XBOSS_NOTE:-$lane_name}
+        # the GPU-use logger the GPU runs use and x-boss's ffx-multiplayer hold queue (tools/xboss-hold.sh, sourced there
+        # below); a failed copy never stops a run here (x-boss refuses to start without the helper)
         [[ $gpu == 1 ]] && rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/gpu-others.sh" \
-            "$host:$remote/tools/" 2>/dev/null || true
+            "$root/tools/xboss-hold.sh" "$host:$remote/tools/" 2>/dev/null || true
         # The remote side: the shared game, a fresh data folder per run (fresh documents and settings) with the lane's
         # import cache (classic/) linked in so it survives between runs, and the log beside them. A GPU run holds the
         # box's GPU lock (shared, or alone with --exclusive) and opens a window on its desktop. A headless run on x-left is a hidden tmc run on the Radeon (the owner can watch
         # it in tmc's viewer); on x-alpha (no GPU) it takes one of the box's slots and its own Xvfb. Both run in a scope
         # with a memory and CPU limit. The player's own exit status is the script's.
         status=0
-        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" "$headless" "$size" "$slots" "$gpu" <<EOF || status=$?
+        ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" "$headless" "$size" "$slots" "$gpu" \
+            "$(printf '%q' "$xboss_priority")" "$(printf '%q' "$xboss_note")" <<EOF || status=$?
 set -euo pipefail
-remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5 headless=\$6 size=\$7 slots=\$8 gpu=\$9
+remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5 headless=\$6 size=\$7 slots=\$8 gpu=\$9 xboss_priority=\${10} xboss_note=\${11}
 cd "\$remote"
 [[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
 [[ -f "\$game/FFX.exe" ]] || { echo "No game at \$game" >&2; exit 2; }
@@ -210,22 +214,14 @@ if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
     while (( \$(awk '/^MemAvailable:/ {print \$2}' /proc/meminfo) < 10 * 1024 * 1024 )); do
         echo 'Waiting for 10 GB of free memory on the box...' >&2; sleep 15
     done
-    # ffx-multiplayer's live runs on x-boss (agreed 2026-12-06): while the newest HOLDS/RELEASED line of their queue
-    # file is a HOLDS, at most one FFXU player here. Every player holds ~/.ffxu-mp-hold.lock (fd 7, until it exits):
-    # shared normally, alone while a HOLDS is open (so it also waits for players that started before the hold)
+    # ffx-multiplayer's live runs on x-boss (agreed 2026-12-06; FIFO + release priority in tools/xboss-hold.sh): while
+    # the newest HOLDS/RELEASED line of their queue file is a HOLDS, at most one FFXU player here. Every player holds
+    # ~/.ffxu-mp-hold.lock (fd 7, until it exits): shared normally, alone while a HOLDS is open (in FIFO order via
+    # ~/.ffxu-mp-hold.q/, with FFXU_XBOSS_PRIORITY=release ahead of lane runs).
     if [[ \$(hostname -s) == x-boss ]]; then
-        mpq=/data/ff33-wt/notes/mp-common/queue-when-24-25-free.md
-        mp_holds() { [[ -r \$mpq ]] && grep -E '^- [0-9]{1,2}:[0-9]{2} [A-Za-z0-9_-]+ (HOLDS|RELEASED) ' "\$mpq" | tail -1 | grep -q ' HOLDS '; }
-        exec 7>"\$HOME/.ffxu-mp-hold.lock"
-        alone=0
-        if mp_holds; then
-            while :; do
-                if flock -n -x 7; then alone=1; break; fi
-                mp_holds || break
-                echo 'ffx-multiplayer holds x-boss: one FFXU player at a time; waiting for the other...' >&2; sleep 10
-            done
-        fi
-        (( alone )) || flock -s 7
+        [[ -r tools/xboss-hold.sh ]] || { echo 'No tools/xboss-hold.sh on x-boss (the copy from tools/xleft.sh failed).' >&2; exit 2; }
+        . "\$PWD/tools/xboss-hold.sh"
+        xboss_hold_acquire "\$xboss_priority" "\$xboss_note"
     fi
     tmc_launch_retry "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
         --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \

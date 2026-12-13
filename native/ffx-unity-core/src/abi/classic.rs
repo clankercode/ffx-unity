@@ -303,6 +303,11 @@ pub unsafe extern "C" fn ffxu_classic_model_bases(name: *const c_char, out: *mut
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_classic_has_x2_archive() -> i32 {
+    boundary(0, || i32::from(classic().has_x2_archive()))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_item_icon(_: *mut Game, id: i64) -> i32 {
     boundary(-1, || {
         u16::try_from(id)

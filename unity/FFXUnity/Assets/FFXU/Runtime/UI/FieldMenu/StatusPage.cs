@@ -170,6 +170,10 @@ namespace FFXU.Runtime.UI.FieldMenu
             var colRightScroll = new ScrollView(ScrollViewMode.Vertical) { name = "status-col-right" };
             colRightScroll.AddToClassList("so-col-right");
             colRightScroll.AddToClassList("so-col-scroll");
+            // The game's keys stay the game's: a ScrollView's scrollers are focusable by default, and the page is only ever
+            // hidden (never removed), so they sat in the UI as hidden focusable controls (B306: the cloister manual
+            // self-check failed on them).
+            FfxuKeys.DisableFocusRecursive(colRightScroll);
             _mainBody.Add(colRightScroll);
             var colRight = colRightScroll.contentContainer;
 
