@@ -82,9 +82,10 @@ namespace FFXU.Runtime.Effects
         /// How many of draw <paramref name="key"/>'s <paramref name="vertices"/> vertices to draw this update (its first
         /// ones): all, or, when it has grown since the update compared, only the vertices it had then. The draw's points
         /// (<paramref name="positions"/> from <paramref name="first"/>) are needed for the B271 cross-fade exception;
-        /// without them every growth is held.
+        /// without them every growth is held. The draw's colours (<paramref name="colours"/>, the same indices) are needed for
+        /// the B296 quad-by-quad exception (<see cref="PairedQuads"/>).
         /// </summary>
-        internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0)
+        internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0, Color[]? colours = null)
         {
             _nth.TryGetValue(key, out int n); _nth[key] = n + 1;
             string tex = texture ?? "";
@@ -99,6 +100,9 @@ namespace FFXU.Runtime.Effects
             // B271: the most it was drawn whole with lately, if that is still remembered
             bool recentWhole = was.High > 0 && _update - was.HighAt <= RecentlyWhole;
             if (visible < vertices && !LastOnly && recentWhole && vertices == was.High && Overlaps(positions, first, had, vertices))
+                visible = vertices;
+            // B296: a flipbook sprite batch cross-fading quad by quad (every new quad on its neighbour) is drawn whole
+            if (visible < vertices && !LastOnly && PairedQuads(positions, colours, first, had, vertices))
                 visible = vertices;
             if (visible < vertices) Held++;
             // only a count drawn whole counts: a held growth that shrinks and grows again is held again
@@ -127,6 +131,67 @@ namespace FFXU.Runtime.Effects
             return true;
         }
 
+        /// <summary>
+        /// Lane B296: how far (each axis, as a share of the quad's own size) a cross-fading quad's points may lie from the
+        /// quad it repeats. The waterfall-foot splashes in bvyt00/bvyt10 repeat theirs within 0.8% while the game moves
+        /// them (1-2 units on quads 14-70 wide); a mist sheet's new rows are a whole row away.
+        /// </summary>
+        internal const float PairedShare = .02f;
+
+        /// <summary>A quad smaller than this (units, its longest diagonal axis) is no sprite: leftover memory reads as one point.</summary>
+        internal const float SmallestQuad = 1e-2f;
+
+        /// <summary>
+        /// Lane B296: whether draw vertices <paramref name="had"/>..<paramref name="vertices"/> (from <paramref name="first"/>
+        /// in <paramref name="positions"/> and <paramref name="colours"/>) are whole quads that each lie on the quad just
+        /// before or after them, within <see cref="PairedShare"/> of their size, with the very same colours: a batch of
+        /// flipbook sprites cross-fading quad by quad, each sprite drawn twice in a row (this frame of the strip and the
+        /// next, the game giving both the sprite's colour). Slots the game has placed but not yet written (B248) hold
+        /// what the memory held before, so their colours are not their neighbour's. The waterfall-foot splashes in
+        /// Bevelle (bvyt00 fp2-4 and fp9-12, bvyt10 fp1-3) go round 32, 60, 36, 64 vertices so; held, every other update
+        /// lost half their light, the owner's "flashing water clouds". Unlike <see cref="Overlaps"/> (B271: the new tail repeats the head) the pairs
+        /// sit side by side anywhere in the draw, and a size need not have been drawn whole before.
+        /// </summary>
+        internal static bool PairedQuads(Vector3[]? positions, Color[]? colours, int first, int had, int vertices)
+        {
+            if (positions == null || colours == null || had <= 0 || vertices <= had || had % 4 != 0 || vertices % 4 != 0 || first < 0
+                || first + vertices > positions.Length || first + vertices > colours.Length)
+                return false;
+            int quads = vertices / 4;
+            for (int q = had / 4; q < quads; q++)
+            {
+                int at = first + 4 * q;
+                float size = 0;
+                for (int k = 0; k < 4; k++)
+                {
+                    Vector3 p = positions[at + k];
+                    if (!EffectDrawView.ValidPoint(p)) return false;
+                    for (int j = k + 1; j < 4; j++)
+                    {
+                        Vector3 d = p - positions[at + j];
+                        size = Math.Max(size, Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z))));
+                    }
+                }
+                if (!(size >= SmallestQuad)) return false;
+                float near = size * PairedShare;
+                if (!(q > 0 && SameQuad(positions, colours, at, at - 4, near))
+                    && !(q + 1 < quads && SameQuad(positions, colours, at, at + 4, near)))
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool SameQuad(Vector3[] positions, Color[] colours, int a, int b, float near)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 p = positions[a + k], o = positions[b + k];
+                if (!(Math.Abs(p.x - o.x) <= near && Math.Abs(p.y - o.y) <= near && Math.Abs(p.z - o.z) <= near)) return false;
+                if (colours[a + k] != colours[b + k]) return false;
+            }
+            return true;
+        }
+
         /// <summary>Ends the capture: its draw sizes are what the next capture is compared with.</summary>
         internal void End()
         {
@@ -147,7 +212,7 @@ namespace FFXU.Runtime.Effects
             {
                 var d = draws[i];
                 int whole = d.Vertices;
-                int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First);
+                int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First, frame.Colours);
                 d.HeldVertices = whole - visible;
                 draws[i] = d;
             }
