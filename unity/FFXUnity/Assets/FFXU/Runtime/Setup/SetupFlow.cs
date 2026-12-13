@@ -678,8 +678,13 @@ namespace FFXU.Runtime.Setup
                 if (!allowRetry) _changing = true; // The pinned core installs process-global state once.
                 Picker(allowRetry ? "Choose a Steam copy of the game." : "Choose a copy to use the next time FFX Unity starts.", _candidate?.Path);
             }, true, footer: true);
-            // lane B266 review: keyboard and pad reach the action at once (as on the other setup screens)
-            choose.schedule.Execute(choose.Focus);
+            // lane B266 review: keyboard and pad reach the action at once (as on the other setup screens). The footer was
+            // hidden while loading (LateUpdate shows it only later) and a hidden element takes no focus: show it now and
+            // try for a few ticks, until the button has laid out; never after it took the focus once.
+            Ui.Show(_footer, true);
+            int tries = 0;
+            choose.schedule.Execute(() => { tries++; choose.Focus(); }).Every(50)
+                .Until(() => tries >= 10 || choose.panel == null || choose.panel.focusController?.focusedElement == choose);
             if (_changing && _host.Error.Length == 0) Button("Cancel", () => { _changing = false; Hide(); }, footer: true);
             Debug.Log("FFXU setup: returned to welcome: " + error);
             if (_bootErrorTest) StartCoroutine(BootErrorCheck(!allowRetry, choose));
