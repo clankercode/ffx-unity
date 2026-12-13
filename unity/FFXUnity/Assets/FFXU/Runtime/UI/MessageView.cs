@@ -489,6 +489,21 @@ namespace FFXU.Runtime.UI
         internal static string PitchLineTag(float pitch) =>
             "<line-height=" + (Mathf.Round(pitch * 10f) / 10f).ToString("0.#", CultureInfo.InvariantCulture) + "px>";
 
+        /// <summary>
+        /// Lane B299 (the owner 2026-12-13 22:19 and 22:21, 70% Interface scale: "the subtitles here aren't
+        /// aligned"): how far a pitched body's lines move down so each sits in the middle of its pitch-high band, where
+        /// a row's text sits (rows are pitch-high boxes with their text centred) and where the game's own 2D labels
+        /// beside them are (LF..GL, the bracket's bars). The body is one label whose lines are <paramref name="pitch"/>
+        /// apart from its top, its first line's box at the top: without this its text sat (pitch - line height) / 2
+        /// too high, 3 points at 100% (1280x720) and more as the Interface scale shrinks the font while the game's
+        /// pitch stays, 12 px at the owner's 70% on 1364 rows. <paramref name="lineHeight"/> is the font's own line
+        /// height at its size (one line measured); 0 when unknown or the lines fill the pitch.
+        /// </summary>
+        internal static float PitchedLineOffset(float pitch, float lineHeight) =>
+            float.IsFinite(pitch) && float.IsFinite(lineHeight) && lineHeight > 0f && pitch > lineHeight
+                ? (pitch - lineHeight) * 0.5f
+                : 0f;
+
         public static (string Body, string[] Options, int Cursor, RowLines Lines) Layout(
             string text, int options, int choice) =>
             Layout(text, options, choice, ReferencePenScale);
@@ -529,8 +544,15 @@ namespace FFXU.Runtime.UI
                 // lane B180: the rows in the game's order (their marks), each the text up to the next mark in the text,
                 // without the pen moves that place the next one (the Set Techs grid lists its rows column by column,
                 // three marks a line); the lines after a row's own that carry no mark are shown, never picked
+                // lane B299: the markup's colour carries from piece to piece, as the game's pen colour carries
+                // through its text, so every piece goes through it once and in the text's order: a line with
+                // nothing to read is still formatted for its codes (Assign Positions ends each run of placed, blue
+                // players with "{0a:41}" alone on the line before the next row's mark; skipping it left the next
+                // unplaced players blue, the owner,
+                // 2026-12-13 22:21), and a line shown earlier is never formatted a second time
                 List<string> shownText = null;
                 List<int> shownRow = null;
+                var formatted = new string[marks.Length];
                 body = format.Format(text.Substring(0, marks[0].Start));
                 for (int k = 0; k < marks.Length; k++)
                 {
@@ -540,6 +562,7 @@ namespace FFXU.Runtime.UI
                     int br = raw.IndexOf('\n');
                     string own = br < 0 ? raw : RowText(raw, 0, br);
                     string row = format.Format(own);
+                    formatted[k] = row;
                     if (index >= 0) rows[index] = row;
                     List<string> extras = null;
                     if (br >= 0)
@@ -547,9 +570,10 @@ namespace FFXU.Runtime.UI
                         foreach (var extra in raw.Substring(br + 1).Split('\n'))
                         {
                             string rawLine = RowText(extra, 0, extra.Length);
+                            string line = format.Format(rawLine);
                             if (IsBlank(Clean(rawLine))) continue;
                             extras ??= new List<string>();
-                            extras.Add(rawLine);
+                            extras.Add(line);
                         }
                     }
                     if (extras == null && index >= 0)
@@ -562,22 +586,16 @@ namespace FFXU.Runtime.UI
                         // the lines so far were each a row
                         shownText = new List<string>(); shownRow = new List<int>();
                         for (int j = 0; j < k; j++)
-                            if (marks[j].Index < options)
-                            {
-                                shownText.Add(rows[marks[j].Index]);
-                                shownRow.Add(marks[j].Index);
-                            }
-                            else
-                            {
-                                shownText.Add(format.Format(RowText(text, marks[j].End, marks[j + 1].Start)));
-                                shownRow.Add(-1);
-                            }
+                        {
+                            shownText.Add(formatted[j]);
+                            shownRow.Add(marks[j].Index < options ? marks[j].Index : -1);
+                        }
                     }
                     shownText.Add(row); shownRow!.Add(index);
                     if (extras != null)
-                        foreach (var rawLine in extras)
+                        foreach (var line in extras)
                         {
-                            shownText.Add(format.Format(rawLine)); shownRow.Add(-1);
+                            shownText.Add(line); shownRow.Add(-1);
                         }
                 }
                 if (shownText != null) lines = new RowLines(shownText, shownRow!);
@@ -1633,6 +1651,7 @@ namespace FFXU.Runtime.UI
                 w.PresentRows(layout.Options, layout.Cursor, layout.Lines, cells,
                     viewKnown ? PenScale(view) : ReferencePenScale);
                 w.AlignBody(BodyAtRowText(w.Pitched, layout.Options.Length, cells != null));
+                w.CentrePitchedLines();
                 Ui.Show(w.Panel, true);
                 w.Openness = frame.Known ? frame.Openness : -1;
                 w.Fade.Update(m.State, w.Openness, update);
@@ -2292,6 +2311,50 @@ namespace FFXU.Runtime.UI
             }
 
             private float _bodyIndent;
+
+            /// <summary>
+            /// Lane B299: a pitched body's lines centred in their pitch bands (<see cref="PitchedLineOffset"/>), from
+            /// one line of the body's font measured at its size (again only when the size, weight or face changes);
+            /// FFXU's own layout (not pitched) puts nothing.
+            /// </summary>
+            internal void CentrePitchedLines()
+            {
+                if (!Pitched) { ApplyPitchedLineHeight(float.NaN); return; }
+                if (Body.panel == null) return;
+                float size = Body.resolvedStyle.fontSize;
+                if (!(size > 0f) || !float.IsFinite(size)) return;
+                if (float.IsNaN(_lineHeight) || Mathf.Abs(size - _measuredSize) > 0.01f || Heavy != _measuredHeavy
+                    || Bare != _measuredBare)
+                {
+                    var m = Body.MeasureTextSize("Ag", 0f, VisualElement.MeasureMode.Undefined, 0f,
+                        VisualElement.MeasureMode.Undefined);
+                    if (!(m.y > 0f) || !float.IsFinite(m.y)) return;
+                    _lineHeight = m.y; _measuredSize = size; _measuredHeavy = Heavy; _measuredBare = Bare;
+                }
+                ApplyPitchedLineHeight(_lineHeight);
+            }
+
+            /// <summary>
+            /// Lane B299: moves the body's text (and the fill over it) down to centre its lines for a font line of
+            /// <paramref name="lineHeight"/> points (NaN: back to the top). A translation, so the window's size and
+            /// the rows after the body stay where the game's pitch puts them.
+            /// </summary>
+            internal void ApplyPitchedLineHeight(float lineHeight)
+            {
+                float want = Pitched ? PitchedLineOffset(Pitch, lineHeight) : 0f;
+                if (Mathf.Abs(want - PitchedLineShift) < 0.05f) return;
+                PitchedLineShift = want;
+                var shift = want > 0f
+                    ? new StyleTranslate(new Translate(0f, want))
+                    : new StyleTranslate(StyleKeyword.Null);
+                Body.style.translate = shift;
+                Fill.style.translate = shift;
+            }
+
+            /// <summary>Lane B299: how far the body's lines are moved down (points), 0 none.</summary>
+            internal float PitchedLineShift { get; private set; }
+            private float _lineHeight = float.NaN, _measuredSize;
+            private bool _measuredHeavy, _measuredBare;
 
             internal void Draw()
             {

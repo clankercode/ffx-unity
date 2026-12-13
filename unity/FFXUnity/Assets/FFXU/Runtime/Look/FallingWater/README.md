@@ -126,3 +126,21 @@ effects together, the listed sheets, each fall surface, and the `--falling-water
 unlisted effects. `--falling-water-walk=MAP,...` walks there first (the room check's walker; `/` between
 alternatives), `--battle=F,G,N` starts a battle and waits `--falling-water-battle-wait=S` (8) seconds. It frames
 with `StateView3D.CloseUp` (a 30° view from the game camera's side) and exits 0.
+
+Lane B296 added these to the probe:
+- `--falling-water-warp=MAP[,ENTRANCE]` jumps to a room first. MAP is a map number or a room code (`bvyt10`, looked
+  up in the room graph; the log says `ffx falling water: warp X is map N`). Use it from a developer save beside the
+  room: devsave 102 for bvyt10 (195), devsave 109 for bvyt00 (205).
+- `--falling-water-probe-ids=ID,...` names the effects to trace and frame, listed or not; `bvyt10-fp*` takes a prefix.
+- `--falling-water-probe-trace=N` writes N updates of per-draw sums (vertices, held, colour, UV) to `probe.txt`, then
+  a census per effect: `census ID: seen N updates, held N draws, drawn whole by the pair rule N`, and a
+  `census total:` line. With `--falling-water-probe-ids='*'` it covers every effect in the room.
+- `--falling-water-probe-dump=ID` writes that effect's every vertex per traced update to `DIR/dump.txt`: colour, UV,
+  point, and whether an index uses it.
+- `--falling-water-probe-clip=S` keeps S seconds of 60 fps frames, framed on the traced effects (the game's camera with
+  `--falling-water-probe-view=game`). It runs at each speed of `--falling-water-probe-speeds=1,2` and in each look of
+  `--falling-water-probe-looks=remastered,classic`, into `DIR/<look>-x<speed>/0000.jpg`. The recorder is
+  `FallingWaterClip`.
+
+These found the bvyt00/bvyt10 fall-foot flashing (B296). It was not the falls. It was `GrowthHold` holding the splash
+sprite batches' cross-fade growth; see `Runtime/Effects/README.md`.
