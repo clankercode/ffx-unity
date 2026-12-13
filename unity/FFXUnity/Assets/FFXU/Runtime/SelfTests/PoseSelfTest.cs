@@ -931,6 +931,10 @@ namespace FFXU.Runtime
                 string cover = CoverText(GameHost.Instance?.View.Current);
                 Debug.Log($"ffx pose: close-up {file} at update {update}, screen {(cover.Length > 0 ? cover : "clear")}");
                 LogShot($"{name}-{side}", eye, head, facing, turn, lift);
+                // lane B305: what the hanging strands did for this picture
+                Debug.Log($"ffx pose: close-up {name}-{side} strands: {Looks.Hair.PartyHairRuntime.ActiveStrands} stepped"
+                    + $"{(Looks.Hair.PartyHairRuntime.StrandsEnabled ? "" : " (off)")}, hang {Looks.Hair.PartyHairRuntime.LastHang:F2}, "
+                    + $"largest offset {Looks.Hair.PartyHairRuntime.LastMaxStrandOffset:F2}");
             }
             if (_clipFrames > 0)
             {

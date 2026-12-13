@@ -21,6 +21,8 @@ namespace FFXU.Runtime.Looks.Hair
         /// <summary>Lane B305: hanging strands stepped in the last frame, and their largest node offset from rest (world units).</summary>
         public static int ActiveStrands { get; private set; }
         public static float LastMaxStrandOffset { get; private set; }
+        /// <summary>Lane B305: the largest hang amount (0 authored shape .. 1 fully hanging) of the last frame's strands.</summary>
+        public static float LastHang { get; private set; }
         /// <summary>Lane B305: hanging strands off (dev flag <c>--no-hair-strands</c>, or the cost A/B): B185's offsets only.</summary>
         internal static bool StrandsOff;
         private static bool? _strandsFlag;
@@ -184,7 +186,7 @@ namespace FFXU.Runtime.Looks.Hair
 
                 _tickSeq++;
                 int activeCount = 0, strandCount = 0;
-                float maxDisp = 0f, maxStrand = 0f;
+                float maxDisp = 0f, maxStrand = 0f, maxHang = 0f;
                 bool strandsOn = StrandsEnabled;
                 var actors = view.Actors();
                 bool ownCamera = GameStateView.OwnCamera;
@@ -272,6 +274,7 @@ namespace FFXU.Runtime.Looks.Hair
                                 HairStrandSolver.Step(strands, authoredDown, colliders, floorY, gameDt, snapActor);
                                 HairStrandSolver.WriteRows(strands);
                                 strandCount += strands.Count;
+                                maxHang = Mathf.Max(maxHang, HairStrandSolver.HangAmount(authoredDown));
                                 if (strands.LastMaxOffset > maxStrand) maxStrand = strands.LastMaxOffset;
                             }
                             else
@@ -311,6 +314,7 @@ namespace FFXU.Runtime.Looks.Hair
                 LastMaxDisplacement = maxDisp;
                 ActiveStrands = strandCount;
                 LastMaxStrandOffset = maxStrand;
+                LastHang = maxHang;
             }
 
             /// <summary>Lane B305: a state and the bones for every draw with strands (once, when the actor's hair changes).</summary>
