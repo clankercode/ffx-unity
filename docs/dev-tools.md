@@ -1374,7 +1374,9 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
 
 `--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
 [--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
-mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; then:
+mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+`ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
+tools/native.sh install-unity" (the player also logs that warning once per run). Then:
 - `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
   developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
   Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10

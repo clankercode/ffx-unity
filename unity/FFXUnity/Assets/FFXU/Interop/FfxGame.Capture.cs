@@ -1,6 +1,8 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using UnityEngine;
 
 namespace FFXU.Interop
 {
@@ -64,15 +66,62 @@ namespace FFXU.Interop
         /// on the equipped weapons of characters <paramref name="chrs"/> (save indices), queued for the next update
         /// so it is in place before a battle asked for after it. The lines come back in <see cref="RequestResults"/>.
         /// </summary>
-        public bool SelfCheckGiveCapture(byte[] chrs) =>
-            _game != IntPtr.Zero && ffxu_selfcheck_give_capture(_game, chrs, (uint)chrs.Length) != 0;
+        public bool SelfCheckGiveCapture(byte[] chrs)
+        {
+            if (_game == IntPtr.Zero) return false;
+            try { return ffxu_selfcheck_give_capture(_game, chrs, (uint)chrs.Length) != 0; }
+            catch (EntryPointNotFoundException)
+            {
+                NoteMissingEntry(nameof(ffxu_selfcheck_give_capture));
+                return false;
+            }
+        }
+
+        private static readonly object MissingGate = new();
+        private static readonly List<string> MissingEntries = new();
+
+        /// <summary>
+        /// The capture entry points the loaded native plug-in lacks, one line each ("" when none is missing): an old
+        /// plug-in left in Assets/FFXU/Plugins. The self-check fails with this text instead of an empty read.
+        /// </summary>
+        public static string MissingNative
+        {
+            get { lock (MissingGate) return string.Join("; ", MissingEntries); }
+        }
+
+        /// <summary>The warning for a missing entry point <paramref name="entry"/>.</summary>
+        public static string MissingEntryText(string entry) =>
+            $"native plug-in lacks {entry}: rebuild with tools/native.sh install-unity";
+
+        /// <summary>
+        /// Records that the plug-in lacks <paramref name="entry"/> and logs one warning for it per run; true the first
+        /// time. Called from the EntryPointNotFoundException catches, which never run silently.
+        /// </summary>
+        public static bool NoteMissingEntry(string entry)
+        {
+            string text = MissingEntryText(entry);
+            lock (MissingGate)
+            {
+                if (MissingEntries.Contains(text)) return false;
+                MissingEntries.Add(text);
+            }
+            Debug.LogWarning("ffx: " + text);
+            return true;
+        }
+
+        /// <summary>Tests only: forgets the recorded missing entry points.</summary>
+        public static void ForgetMissingEntries()
+        {
+            lock (MissingGate) MissingEntries.Clear();
+        }
 
         private bool _noCapture;
 
         /// <summary>
         /// Reads the arena list (area and species per fiend), capture counts, the first three party members and their
         /// Capture weapons, and each enemy's arena fiend into <paramref name="b"/>. False without a game, before the
-        /// arena list is mapped, or with an older native library. No allocation.
+        /// arena list is mapped, or with an older native library (one warning per run, see
+        /// <see cref="MissingNative"/>). No allocation.
         /// </summary>
         public bool Capture(out CaptureRecord record, CaptureBuffers b)
         {
@@ -86,6 +135,7 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noCapture = true;
+                NoteMissingEntry(nameof(ffxu_capture_record));
                 return false;
             }
         }
