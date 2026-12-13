@@ -799,8 +799,9 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
     **Landed dd79bbcb6** (Opus medium review: land with follow-ups; fix 179e6d25e makes the cap a window fit,
     `InterfaceScale.FitPanel`: 162% on landscape windows, 121% portrait; owner check 247). Follow-ups: (a) owner
-    decision: should big windows reach more of 162-400% (a pixel-based UI scale mode)? (b) live size while
-    dragging; (c) Esc-box threshold in portrait.
+    decided 2026-12-13: no bigger than the fit; a much better scaler that goes way smaller; (b) live size while
+    dragging; (c) Esc-box threshold in portrait. All three → **lane B280 `ui-scale-2`** (Opus high; brief
+    `docs/lanes/briefs/B280-ui-scale-2.md`).
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
     names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
     `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
