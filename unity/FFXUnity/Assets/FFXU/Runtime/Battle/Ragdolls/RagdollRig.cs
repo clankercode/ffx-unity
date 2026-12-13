@@ -53,6 +53,53 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public readonly float Size;
         public int Shoves;
         public bool Awake { get; private set; }
+        /// <summary>
+        /// Lane B278: why this rig can't be given to PhysX (null: it can). A body at a non-finite or absurd place, a turn
+        /// that is no rotation or a capsule of no size crashes the native step; the director drops a broken rig (the
+        /// game's own pose plays) and logs this once.
+        /// </summary>
+        public string? Broken { get; private set; }
+
+        private void Break(string why)
+        {
+            if (Broken != null) return;
+            Broken = why;
+            // nothing of a broken rig takes part in the next step
+            for (int b = 0; b < Parts.Length; b++)
+                if (Parts[b].Body != null) { Parts[b].Body.isKinematic = true; Parts[b].Body.detectCollisions = false; }
+        }
+
+        /// <summary>Whether a body's place and turn can be given to PhysX; breaks the rig (with the body named) when not.</summary>
+        private bool Check(int b, Vector3 position, Quaternion rotation, string when)
+        {
+            if (!RagdollGuard.On || RagdollGuard.Place(position) && RagdollGuard.Turn(rotation)) return true;
+            Break($"body {b} (bone {BoneName(b)}) {when} at {position} turned {rotation}");
+            return false;
+        }
+
+        private string BoneName(int b) => Parts[b].Lead != null ? Parts[b].Lead.name : "?";
+
+        /// <summary>
+        /// After a physics step: whether what the step left can be given to PhysX again (every body at a place it can take,
+        /// turned by a rotation, at a speed and spin within reason). Breaks the rig when not. No allocation while all is well.
+        /// </summary>
+        public bool Validate()
+        {
+            if (Broken != null) return false;
+            if (!RagdollGuard.On) return true;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                var rb = Parts[b].Body;
+                if (!Check(b, rb.position, rb.rotation, "after a step")) return false;
+                if (rb.isKinematic) continue;
+                if (!RagdollGuard.Speed(rb.linearVelocity, RagdollGuard.MostSpeed) || !RagdollGuard.Speed(rb.angularVelocity, RagdollGuard.MostSpin))
+                {
+                    Break($"body {b} (bone {BoneName(b)}) moving {rb.linearVelocity} spinning {rb.angularVelocity} after a step");
+                    return false;
+                }
+            }
+            return true;
+        }
 
         /// <summary>
         /// The bodies of <paramref name="plan"/> for a skeleton of <paramref name="bones"/> (parents first), made where the
@@ -73,19 +120,38 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 ref var part = ref Parts[b];
                 part.Lead = bones[body.Lead]; part.Fit = bones[body.Fit];
                 part.Centre = body.Centre;
-                part.Turn = Quaternion.FromToRotation(Vector3.up, body.Axis);
-                float scale = part.Fit.TransformVector(body.Axis).magnitude;
+                // lane B278: an axis or centre read from a bad skin (NaN, or no length) is no rotation or place PhysX can take
+                var axis = body.Axis;
+                if (RagdollGuard.On && (!RagdollGuard.Finite(axis) || axis.sqrMagnitude < 1e-12f || !RagdollGuard.Finite(body.Centre)))
+                {
+                    Break($"body {b} (bone {(part.Lead != null ? part.Lead.name : "?")}) fitted with axis {axis} centre {body.Centre}");
+                    axis = Vector3.up; part.Centre = Vector3.zero;
+                }
+                part.Turn = Quaternion.FromToRotation(Vector3.up, axis);
+                float scale = part.Fit.TransformVector(axis).magnitude;
                 if (scale < 1e-6f || float.IsNaN(scale)) scale = 1;
-                worldSize = Mathf.Max(worldSize, plan.Size * scale / Mathf.Max(1e-6f, body.Axis.magnitude));
+                worldSize = Mathf.Max(worldSize, plan.Size * scale / Mathf.Max(1e-6f, axis.magnitude));
                 Place(part, out var position, out var rotation);
+                float radius = body.Radius * scale, height = Mathf.Max(body.Height * scale, 2 * radius);
+                // lane B278: a place, turn or size PhysX can't take is never given to it (the body is made at rest
+                // where it is harmless, and the rig is broken: the director drops it)
+                if (RagdollGuard.On)
+                {
+                    if (RagdollGuard.Capsule(radius, height) is { } bad) { Break($"body {b} (bone {BoneName(b)}): {bad}"); radius = 1; height = 2; }
+                    if (!RagdollGuard.Place(position) || !RagdollGuard.Turn(rotation))
+                    {
+                        Break($"body {b} (bone {BoneName(b)}) made at {position} turned {rotation}");
+                        position = Vector3.zero; rotation = Quaternion.identity;
+                    }
+                }
                 var go = new GameObject("body " + b);
                 go.transform.SetParent(Root.transform, false);
                 go.transform.SetPositionAndRotation(position, rotation);
                 var capsule = go.AddComponent<CapsuleCollider>();
                 part.Capsule = capsule;
                 capsule.direction = 1;
-                capsule.radius = body.Radius * scale;
-                capsule.height = Mathf.Max(body.Height * scale, 2 * capsule.radius);
+                capsule.radius = radius;
+                capsule.height = height;
                 if (material != null) capsule.sharedMaterial = material;
                 var rb = go.AddComponent<Rigidbody>();
                 rb.isKinematic = true;
@@ -96,8 +162,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 part.Body = rb; part.At = go.transform;
                 if (!pusher) go.AddComponent<RagdollContact>().Rig = this;
             }
-            Size = worldSize;
-            if (!pusher) Joints(plan, bones);
+            Size = RagdollGuard.Finite(worldSize) && worldSize > 0 ? worldSize : plan.Size;
+            if (RagdollGuard.On && !(Size > 0 && Size <= RagdollGuard.MostSize)) Break($"its size {Size}");
+            if (!pusher && Broken == null) Joints(plan, bones);
         }
 
         private void Joints(RagdollPlan plan, IReadOnlyList<Transform> bones)
@@ -166,6 +233,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// </summary>
         public void Pose(Vector3[] before, Quaternion[] beforeTurn, float seconds, float fastest)
         {
+            if (Broken != null) return;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                if (!Check(b, Placed(b, out var r), r, "posed")) return;
+            }
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
@@ -188,6 +260,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     if (degrees > 180) degrees -= 360;
                     if (!float.IsNaN(axis.x) && !float.IsInfinity(axis.x)) spin = Vector3.ClampMagnitude(axis * (degrees * Mathf.Deg2Rad / seconds), 8);
                 }
+                if (RagdollGuard.On) { velocity = RagdollGuard.SafeSpeed(velocity, RagdollGuard.MostSpeed); spin = RagdollGuard.SafeSpeed(spin, RagdollGuard.MostSpin); }
                 rb.linearVelocity = velocity; rb.angularVelocity = spin;
                 rb.WakeUp();
             }
@@ -197,6 +270,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>A pusher's bodies are moved to where the bones are now, <paramref name="share"/> of the way from where they were moved to last.</summary>
         public void Follow(bool first, float share)
         {
+            if (Broken != null) return;
+            if (first)
+            {
+                // the game's pose this update: every body's place checked before any is moved (a model scaled to nothing or
+                // a bone the game left unset gives no rotation; lane B278)
+                for (int b = 0; b < Parts.Length; b++) if (!Check(b, Placed(b, out var r), r, "following the game's pose")) return;
+            }
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
@@ -207,10 +287,15 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
         }
 
+        /// <summary>Where body <paramref name="b"/> is for the pose the bones are in now (for the checks).</summary>
+        private Vector3 Placed(int b, out Quaternion rotation) { Place(Parts[b], out var position, out rotation); return position; }
+
         /// <summary>A pusher that is out of reach takes no part; one that comes into reach starts where its bones are.</summary>
         public void Reach(bool on)
         {
             if (on == Awake) return;
+            if (on && Broken != null) return;
+            if (on) for (int b = 0; b < Parts.Length; b++) if (!Check(b, Placed(b, out var r), r, "coming into reach")) return;
             Awake = on;
             for (int b = 0; b < Parts.Length; b++)
             {
@@ -228,6 +313,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>After the steps of one game update: where the bodies were is kept, and where they are now is read.</summary>
         public void Stepped()
         {
+            if (Broken != null) return;
             for (int b = 0; b < Parts.Length; b++)
             {
                 ref var part = ref Parts[b];
