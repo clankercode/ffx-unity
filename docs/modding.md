@@ -111,7 +111,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 | `ffxu.ui.panel(title, lines)` | 1 | the mod's one panel: a title and a table of lines (or one string with `\n`) |
 | `ffxu.ui.hide_panel()` | 1 | removes the panel |
 | `ffxu.ui.toast(text)` | 1 | a toast, in the pickup toasts' style |
-| `ffxu.request.speed(n)` | 1 | the game speed, ×0.25 to ×8 (snapped to the speed keys' steps) |
+| `ffxu.request.speed(n)` | 1 | the game speed, ×0.25 to ×16 (snapped to the speed keys' steps: 0.25, 0.5, 1, 1.5, 2, 3, 4, 8, 12, 16) |
 | `ffxu.request.pause(on)` | 1 | holds the game (true) or lets it go (false); a stopped mod lets go |
 | `ffxu.request.quick_save()` | 1 | the Esc menu's save here, where Save anywhere allows one |
 | `ffxu.settings` | 1 | the `[settings]` of `mod.toml`, with `settings.toml` (same keys, top level) over it |
