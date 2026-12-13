@@ -148,6 +148,7 @@ parse_test_invocation() {
     test_doc_only=0
     test_target_selected=0
     test_no_fail_fast=0
+    test_quiet=0
     test_help=0
     libtest_args=()
     local i arg
@@ -158,7 +159,7 @@ parse_test_invocation() {
                 for ((i++; i < ${#args[@]}; i++)); do libtest_args+=("${args[i]}"); done
                 break
                 ;;
-            --no-run) test_no_run=1 ;;
+            --no-run|--unit-graph) test_no_run=1 ;;
             --doc) test_doc_only=1; test_target_selected=1 ;;
             --no-fail-fast) test_no_fail_fast=1 ;;
             -h|--help) test_help=1; test_target_selected=1 ;;
@@ -172,10 +173,13 @@ parse_test_invocation() {
             --test=*|--bin=*|--example=*|--bench=*)
                 test_target_selected=1
                 ;;
-            -p|--package|--exclude|-j|--jobs|-F|--features|--color|--config|-Z|--profile|--target|--target-dir|-m|--manifest-path|--message-format|--lockfile)
+            -p|--package|--exclude|-j|--jobs|-F|--features|--color|--config|-Z|--profile|--target|--target-dir|-m|--manifest-path|--message-format|--lockfile|--lockfile-path)
                 (( ++i ))
                 ;;
-            -q|--quiet) libtest_args+=(--quiet) ;;
+            -q|--quiet)
+                test_quiet=1
+                libtest_args+=(--quiet)
+                ;;
             -*) ;;
             *) libtest_args+=("$arg") ;;
         esac
@@ -255,17 +259,26 @@ case "$command" in
             "${cap[@]}" cargo test -j "${CARGO_BUILD_JOBS:-4}" --release "${pkg_args[@]}" \
                 "${compile_args[@]}" > "$work/build.log" 2>&1 || compile_status=$?
             # Cargo's --no-run prints an `Executable` line per target; a real test run prints
-            # `Running` instead (test_runner.py writes those below). Keep the former out of the log.
-            sed '/^  Executable /d' "$work/build.log"
+            # `Running` instead (test_runner.py writes those below). Keep the former out of the log,
+            # and keep Cargo's build messages and compile errors on stderr like `cargo test`.
+            python3 -I "$repo/native/test_runner.py" filter-log "$work/build.log" "  Executable " >&2
             if (( compile_status != 0 )); then
                 status=$compile_status
             else
                 json_args=()
                 separated=0
-                for arg in "${test_args[@]}"; do
-                    if [[ "$arg" == -- ]]; then
-                        json_args+=(--no-run --message-format=json)
-                        separated=1
+                for ((i = 0; i < ${#test_args[@]}; i++)); do
+                    arg=${test_args[i]}
+                    if (( ! separated )); then
+                        if [[ "$arg" == -- ]]; then
+                            json_args+=(--no-run --message-format=json)
+                            separated=1
+                        elif [[ "$arg" == --message-format=* ]]; then
+                            continue
+                        elif [[ "$arg" == --message-format ]]; then
+                            (( ++i ))
+                            continue
+                        fi
                     fi
                     json_args+=("$arg")
                 done
@@ -285,10 +298,10 @@ case "$command" in
                     else
                         doc_wanted=0
                         doc_status=0
-                        if (( ! test_target_selected )); then
-                            # No target selection means Cargo also runs library doctests. Build and run
-                            # those while the target lock is still held, but show their output in Cargo's
-                            # place, after the unit tests.
+                        if (( ! test_target_selected )) && python3 -I "$repo/native/test_runner.py" has-doctests "$work/manifest.json"; then
+                            # No target selection means Cargo also runs library doctests when a
+                            # selected package has a library target. Build and run those while the
+                            # target lock is still held, and replay their output after unit tests.
                             doc_wanted=1
                             doc_args=()
                             separated=0
@@ -307,15 +320,16 @@ case "$command" in
                         flock -u 8
                         exec 8>&-
                         export FFXU_NATIVE_NO_FAIL_FAST="$test_no_fail_fast"
+                        export FFXU_NATIVE_QUIET="$test_quiet"
                         export FFXU_NATIVE_FAILURES="$work/failed-targets"
                         : > "$FFXU_NATIVE_FAILURES"
                         "${cap[@]}" python3 -I "$repo/native/test_runner.py" run \
                             "$work/manifest.json" -- "${libtest_args[@]}" || status=$?
-                        unset FFXU_NATIVE_NO_FAIL_FAST FFXU_NATIVE_FAILURES
+                        unset FFXU_NATIVE_NO_FAIL_FAST FFXU_NATIVE_QUIET FFXU_NATIVE_FAILURES
                         if (( doc_wanted )) && (( status == 0 || test_no_fail_fast )); then
                             # One Cargo test run prints `Finished` once, before the unit tests; the
                             # doctest phase has no second one.
-                            sed '/^    Finished /d' "$work/doc.log"
+                            python3 -I "$repo/native/test_runner.py" filter-log "$work/doc.log" "    Finished "
                             if (( status == 0 )); then
                                 status=$doc_status
                             fi

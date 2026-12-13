@@ -93,17 +93,34 @@ if [[ -n "${STUB_WRITE_SKIPS:-}" && -n "${FFXU_TEST_SKIPS:-}" ]]; then
     printf '%b' "$STUB_WRITE_SKIPS" >> "$FFXU_TEST_SKIPS"
 fi
 if [[ " $* " == *" --message-format=json "* ]]; then
-    printf '{"reason":"compiler-artifact","manifest_path":"%s/repo/native/ffx-unity-core/Cargo.toml","target":{"kind":["lib"],"name":"fake","src_path":"%s/repo/native/ffx-unity-core/src/lib.rs","test":true},"profile":{"test":true},"executable":"%s"}\n' \
-        "$STUB_TMP" "$STUB_TMP" "$STUB_TMP/fake-test-bin"
-    if [[ -n "${STUB_TWO_TESTS:-}" ]]; then
-        printf '{"reason":"compiler-artifact","manifest_path":"%s/repo/native/ffx-unity-core/Cargo.toml","target":{"kind":["test"],"name":"two","src_path":"%s/repo/native/ffx-unity-core/tests/two.rs","test":true},"profile":{"test":true},"executable":"%s"}\n' \
-            "$STUB_TMP" "$STUB_TMP" "$STUB_TMP/fake-test-bin2"
+    if [[ -n "${STUB_BIN_ONLY:-}" ]]; then
+        printf '{"reason":"compiler-artifact","package_id":"path+file://%s/repo/native/ffxu-cli#0.1.0","manifest_path":"%s/repo/native/ffxu-cli/Cargo.toml","target":{"kind":["bin"],"name":"ffxu","src_path":"%s/repo/native/ffxu-cli/src/main.rs","test":true,"doctest":false},"profile":{"test":true},"executable":"%s"}\n' \
+            "$STUB_TMP" "$STUB_TMP" "$STUB_TMP" "$STUB_TMP/fake-test-bin"
+    elif [[ -n "${STUB_BENCH_TARGET:-}" ]]; then
+        printf '{"reason":"compiler-artifact","package_id":"path+file://%s/repo/native/ffx-unity-core#0.1.0","manifest_path":"%s/repo/native/ffx-unity-core/Cargo.toml","target":{"kind":["bench"],"name":"mybench","src_path":"%s/repo/native/ffx-unity-core/benches/mybench.rs","test":false,"doctest":false},"profile":{"test":true},"executable":"%s"}\n' \
+            "$STUB_TMP" "$STUB_TMP" "$STUB_TMP" "$STUB_TMP/fake-test-bin"
+    else
+        if [[ -n "${STUB_TWO_TESTS:-}" && -n "${STUB_REVERSE_JSON:-}" ]]; then
+            printf '{"reason":"compiler-artifact","package_id":"path+file://%s/repo/native/ffx-unity-core#0.1.0","manifest_path":"%s/repo/native/ffx-unity-core/Cargo.toml","target":{"kind":["test"],"name":"two","src_path":"%s/repo/native/ffx-unity-core/tests/two.rs","test":true,"doctest":false},"profile":{"test":true},"executable":"%s"}\n' \
+                "$STUB_TMP" "$STUB_TMP" "$STUB_TMP" "$STUB_TMP/fake-test-bin2"
+        fi
+        printf '{"reason":"compiler-artifact","package_id":"path+file://%s/repo/native/ffx-unity-core#0.1.0","manifest_path":"%s/repo/native/ffx-unity-core/Cargo.toml","target":{"kind":["lib"],"name":"fake","src_path":"%s/repo/native/ffx-unity-core/src/lib.rs","test":true,"doctest":true},"profile":{"test":true},"executable":"%s"}\n' \
+            "$STUB_TMP" "$STUB_TMP" "$STUB_TMP" "$STUB_TMP/fake-test-bin"
+        if [[ -n "${STUB_TWO_TESTS:-}" && -z "${STUB_REVERSE_JSON:-}" ]]; then
+            printf '{"reason":"compiler-artifact","package_id":"path+file://%s/repo/native/ffx-unity-core#0.1.0","manifest_path":"%s/repo/native/ffx-unity-core/Cargo.toml","target":{"kind":["test"],"name":"two","src_path":"%s/repo/native/ffx-unity-core/tests/two.rs","test":true,"doctest":false},"profile":{"test":true},"executable":"%s"}\n' \
+                "$STUB_TMP" "$STUB_TMP" "$STUB_TMP" "$STUB_TMP/fake-test-bin2"
+        fi
     fi
 elif [[ " $* " == *" --no-run "* ]]; then
+    if [[ -n "${STUB_COMPILE_ERR:-}" ]]; then
+        printf '%s\n' "$STUB_COMPILE_ERR" >&2
+        exit "${STUB_CARGO_EXIT:-101}"
+    fi
     cat > "$STUB_TMP/fake-test-bin" <<'EOS'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUB_TEST_ARGS_OUT"
 pwd > "$STUB_TEST_CWD_OUT"
+printf '%s\n' "$(basename "$0")" >> "$STUB_RUN_ORDER"
 if flock -n "$CARGO_TARGET_DIR/.ffxu-target.lock" -c true; then
     printf 'unlocked\n' > "$STUB_TARGET_UNLOCKED"
 else
@@ -114,11 +131,18 @@ exit "${STUB_TEST_EXIT:-0}"
 EOS
     chmod +x "$STUB_TMP/fake-test-bin"
     cp "$STUB_TMP/fake-test-bin" "$STUB_TMP/fake-test-bin2"
-    printf '  Executable unittests src/lib.rs (%s)\n' "$STUB_TMP/fake-test-bin"
-    if [[ -n "${STUB_TWO_TESTS:-}" ]]; then
-        printf '  Executable tests/two.rs (%s)\n' "$STUB_TMP/fake-test-bin2"
+    if [[ -n "${STUB_ANSI:-}" ]]; then
+        printf '\033[1m\033[92m  Executable\033[0m unittests src/lib.rs (%s)\n' "$STUB_TMP/fake-test-bin" >&2
+    elif [[ " $* " != *" -q "* && " $* " != *" --quiet "* ]]; then
+        printf '  Executable unittests src/lib.rs (%s)\n' "$STUB_TMP/fake-test-bin" >&2
+        if [[ -n "${STUB_TWO_TESTS:-}" ]]; then
+            printf '  Executable tests/two.rs (%s)\n' "$STUB_TMP/fake-test-bin2" >&2
+        fi
     fi
 else
+    if [[ -n "${STUB_ANSI:-}" ]]; then
+        printf '\033[1m\033[92m    Finished\033[0m `release` profile in 0.01s\n' >&2
+    fi
     printf '   Doc-tests fake\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored\n'
 fi
 exit "${STUB_CARGO_EXIT:-0}"
@@ -133,6 +157,7 @@ export STUB_SKIPS_PATH="$tmp/skips.path"
 export STUB_TEST_ARGS_OUT="$tmp/test.args"
 export STUB_TEST_CWD_OUT="$tmp/test.cwd"
 export STUB_TARGET_UNLOCKED="$tmp/target.unlocked"
+export STUB_RUN_ORDER="$tmp/run.order"
 
 run_native() {
     : > "$STUB_EVENTS"
@@ -142,11 +167,13 @@ run_native() {
     : > "$STUB_TEST_ARGS_OUT"
     : > "$STUB_TEST_CWD_OUT"
     : > "$STUB_TARGET_UNLOCKED"
+    : > "$STUB_RUN_ORDER"
     status=0
     PATH="$bin:$PATH" "$fake/tools/native.sh" "$@" > "$tmp/out" 2> "$tmp/err" || status=$?
     out=$(cat "$tmp/out")
     err=$(cat "$tmp/err")
     cargo_args=$(sed -n '1p' "$STUB_CARGO_ARGS")
+    all_cargo_args=$(cat "$STUB_CARGO_ARGS")
     events=$(cat "$STUB_EVENTS")
 }
 
@@ -164,8 +191,8 @@ STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="" STUB_CARGO_EXIT=0 run_native test
 [[ "$(cat "$STUB_TEST_CWD_OUT")" == "$fake/native/ffx-unity-core" ]] || {
     echo "case 1: wrong test working directory: $(cat "$STUB_TEST_CWD_OUT")"; exit 1;
 }
-[[ "$out" != *"Executable unittests"* && "$out" == *"     Running unittests src/lib.rs"* ]] || {
-    echo "case 1: cargo's Executable lines were not replaced by Running: $out"; exit 1;
+[[ "$out" != *"Executable unittests"* && "$err" != *"Executable unittests"* && "$err" == *"     Running unittests src/lib.rs"* ]] || {
+    echo "case 1: cargo's Executable lines were not replaced by Running on stderr: out=$out err=$err"; exit 1;
 }
 [[ "$out" == *"native test: 0 game-gated tests skipped (game folder present)"* ]] || {
     echo "case 1: bad summary: $out"; exit 1;
@@ -329,5 +356,58 @@ STUB_CARGO_EXIT=0 run_native clippy
 [[ "$events" == *"take_build_lock"* && "$events" == *"build_lock_exit"* ]] || {
     echo "case 11: build lock not taken/released: $events"; exit 1;
 }
+
+# 12. Bin-only crate (no library target / doctest=false) does NOT invoke `cargo test --doc`.
+STUB_BIN_ONLY=1 FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test -p ffxu-cli
+[[ $status -eq 0 ]] || { echo "case 12: status=$status err=$err"; exit 1; }
+[[ "$all_cargo_args" != *" --doc"* ]] || { echo "case 12: unexpectedly ran --doc for bin-only crate: $all_cargo_args"; exit 1; }
+
+# 13. -q / --quiet suppresses Running lines, forwards --quiet to libtest, and keeps deterministic order.
+STUB_TWO_TESTS=1 STUB_REVERSE_JSON=1 FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test -q
+[[ $status -eq 0 ]] || { echo "case 13: status=$status err=$err"; exit 1; }
+[[ "$err" != *"Running "* && "$out" != *"Running "* ]] || { echo "case 13: -q still printed Running: out=$out err=$err"; exit 1; }
+[[ "$(cat "$STUB_TEST_ARGS_OUT")" == "--quiet" ]] || { echo "case 13: test binary did not get --quiet: $(cat "$STUB_TEST_ARGS_OUT")"; exit 1; }
+[[ "$(tr '\n' ',' < "$STUB_RUN_ORDER")" == "fake-test-bin,fake-test-bin2," ]] || {
+    echo "case 13: -q lost deterministic lib-before-test order: $(cat "$STUB_RUN_ORDER")"; exit 1;
+}
+
+# 14. ANSI-colored Executable and Finished lines are still stripped and turned into clean Running lines.
+STUB_ANSI=1 FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test --color=always
+[[ $status -eq 0 ]] || { echo "case 14: status=$status err=$err"; exit 1; }
+[[ "$err" != *"Executable"* && "$err" == *"     Running unittests src/lib.rs"* ]] || {
+    echo "case 14: ANSI Executable not replaced: err=$err"; exit 1;
+}
+[[ "$out" != *"Finished"* ]] || { echo "case 14: ANSI Finished leaked from doc.log: out=$out"; exit 1; }
+
+# 15. User --message-format is stripped before adding --message-format=json in the JSON query step.
+FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test --message-format=short -p ffx-unity-core --lib
+[[ $status -eq 0 ]] || { echo "case 15a: status=$status err=$err"; exit 1; }
+json_line=$(sed -n '2p' "$STUB_CARGO_ARGS")
+[[ "$json_line" != *"--message-format=short"* && "$json_line" == *"--message-format=json"* ]] || {
+    echo "case 15a: bad json cargo args: $json_line"; exit 1;
+}
+FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test --message-format short -p ffx-unity-core --lib
+[[ $status -eq 0 ]] || { echo "case 15b: status=$status err=$err"; exit 1; }
+json_line=$(sed -n '2p' "$STUB_CARGO_ARGS")
+[[ "$json_line" != *"--message-format short"* && "$json_line" == *"--message-format=json"* ]] || {
+    echo "case 15b: bad json cargo args: $json_line"; exit 1;
+}
+
+# 16. Bench/example test targets (target.test=false, profile.test=true) are still selected and run.
+STUB_BENCH_TARGET=1 FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test --all-targets
+[[ $status -eq 0 ]] || { echo "case 16: status=$status err=$err"; exit 1; }
+[[ "$(cat "$STUB_RUN_ORDER")" == "fake-test-bin" ]] || {
+    echo "case 16: bench target with target.test=false was skipped: $(cat "$STUB_RUN_ORDER")"; exit 1;
+}
+
+# 17. Compile error prints Cargo diagnostics to stderr, exits non-zero, cleans up temp dir and locks.
+compile_tmp="$tmp/compile-err-tmp"
+mkdir -p "$compile_tmp"
+TMPDIR="$compile_tmp" STUB_COMPILE_ERR="error[E0425]: cannot find value \`missing\`" STUB_CARGO_EXIT=101 \
+    FFX_GAME_DIR="" run_native test -p ffx-unity-core --lib
+[[ $status -eq 101 ]] || { echo "case 17: expected 101, got $status"; exit 1; }
+[[ "$err" == *"error[E0425]: cannot find value"* ]] || { echo "case 17: compile error missing on stderr: err=$err out=$out"; exit 1; }
+[[ "$events" == *"build_lock_exit"* ]] || { echo "case 17: build lock not released"; exit 1; }
+[[ -z "$(ls -A "$compile_tmp")" ]] || { echo "case 17: temp dir leaked: $(ls -A "$compile_tmp")"; exit 1; }
 
 printf 'native.sh test routing: PASS\n'
