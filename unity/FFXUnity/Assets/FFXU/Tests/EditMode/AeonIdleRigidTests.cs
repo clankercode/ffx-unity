@@ -80,6 +80,14 @@ namespace FFXU.Tests
                 // without a base table nothing is placed (no bases read: the rest stays, as before)
                 driver.AttachClipBases(null);
                 Assert.That(driver.HasClipBases, Is.False);
+
+                // review (B298): a base element with no skeleton node is skipped (resolved once, not looked up per
+                // frame): the part keeps where it was and nothing throws
+                wheel.localPosition = new Vector3(0f, -1f, 0f);
+                var held = wheel.position;
+                driver.AttachClipBases(new ushort[] { 0, 7 });
+                Assert.That(driver.Play(clip, 0.5f), Is.EqualTo(2), "only the two skin bones are posed");
+                Assert.That(Vector3.Distance(wheel.position, held), Is.LessThan(1e-4f), "a part without a base node stays put");
             }
             finally
             {
