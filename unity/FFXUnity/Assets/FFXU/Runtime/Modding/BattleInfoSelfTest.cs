@@ -255,20 +255,24 @@ namespace FFXU.Modding
                     if (now - _phaseAt < 1.2) return;
                     if (hud?.Portraits is { } portraits)
                     {
-                        int reserveWithGear = 0;
-                        var desc = portraits.Describe();
+                        // review B272: every ready reserve portrait must draw its held weapon (the active party's
+                        // portraits had theirs before this lane, so counting every cell proved nothing)
+                        int reserve = 0, reserveWithGear = 0;
+                        string missing = "";
                         for (int c = 0; c < BattlePortraits.Cells; c++)
                         {
-                            int hd = portraits.HeldDrawCount(c);
-                            if (hd > 0) reserveWithGear++;
+                            if (!portraits.IsReadyReserve(c)) continue;
+                            reserve++;
+                            if (portraits.HeldDrawCount(c) > 0) reserveWithGear++;
+                            else missing += " " + c;
                         }
-                        Debug.Log($"ffx battle-info: reserve portraits ready, cellsWithHeldDraws={reserveWithGear} :: {desc}");
-                        if (reserveWithGear == 0)
+                        if (reserve == 0 || reserveWithGear < reserve)
                         {
                             if (now - _phaseAt < 5.0) return;
-                            Finish(false, "no portrait cells had held weapon draws: " + desc);
+                            Finish(false, $"reserve portraits without held weapon draws: {reserveWithGear}/{reserve} (slots{missing}) :: {portraits.Describe()}");
                             return;
                         }
+                        Debug.Log($"ffx battle-info: reserve portraits ready, reserve cells with held weapons {reserveWithGear}/{reserve} :: {portraits.Describe()}");
                     }
                     if (!_tookClassic)
                     {
