@@ -2022,6 +2022,44 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      then the page.
      Result:
 
+275. **Primers and the minimap** (B297 minimap-fixes, 12f893c9b). In Bikanel (bika02) the Al Bhed primer shows as a
+     pink book on the minimap and the room map; take it and it stays gone after you leave and come back. At Home,
+     use the small room's sphere and walk out: the minimap stays up, also after a battle, Esc, F7 and a load.
+     Result:
+
+276. **Bahamut's wheel, azit04 walls, Jecht** (B298 model-looks, 4f8cd05c6). On the aeon page or a summon card,
+     Bahamut's wheel is on his back, not at his feet; the other aeons look as before. In Remastered, in the Al Bhed
+     home room where Kimahri says "Yuna!" (azit04), the walls above the door and at the upper left are drawn, with
+     no flat navy area; Classic looks as before. In the Zanarkand dream scene before the throne (znkd03), Jecht's
+     whole body shows while he fades (no developer save reaches it). When a faded character passes behind another
+     character, the front character's hair still looks right.
+     Result:
+
+277. **Oasis reflections, Bevelle falls spray, summons** (B296 water-looks, 0e6aab77f). (1) Oasis (bika00),
+     Remastered: the palms' upside-down reflection shows in the pool once, with no second, shifted copy; F7 to
+     Classic looks as before. (2) Bevelle falls (bvyt00 at 1×, bvyt10 at 2×), both looks: the white spray where the
+     falls meet the water stays on screen and moves smoothly, with no flashing every other frame. (3) Any Shiva or
+     Anima summon, both looks: the effects look as before, with no stray or stretched triangles.
+     Result:
+
+278. **Blitzball set-up colours, alignment, mark table** (B299 blitz-setup-2, 35e97b718). (1) On a set-up screen
+     with more players than places, only players already placed are blue; unplaced ones (Jumal, Jassu) are white.
+     (2) At 70% and 100% Interface scale, the names in Positions and Set Mark sit on the LF..GL rows and the bracket
+     page text sits in its bars. (3) Set Mark → Mark:: the comparison table is in the bottom-right panel, clear of the
+     lists and help text, at 4:3 and 21:9. (4) Dialogue and tutorial windows outside Blitzball look as in 165.
+     Result:
+
+279. **Sphere Monitors and Triangle › Help** (B304 tutorial-machines, f9bbec1d3). (1) Walk up to a Sphere Monitor
+     (Calm Lands entrance, Thunder Plains agency or Kilika Inn) in Remastered, then Classic (F7): the menu opens in
+     FFXU's field-menu style with Tutorials, Fiend Info (where practice fiends exist) and Basic Terms. (2) With mouse,
+     keyboard and pad: Basic Terms is a two-column grid; Battle Mode a diagram with callout cards; The CTB Window a
+     tall diagram beside the text; Overdrives a diagram above the text; Elements all three paragraphs. (3) The top
+     menu shows Exit, pages below it Back. (4) With "Story tutorials: Skip" on, a tutorial picked from the monitor
+     plays, with the manual Skip button. (5) Leave the room, then reach a story tutorial: it is skipped as before.
+     (6) Triangle › Help › Basic Terms › Overdrives: the same diagram layout. (7) Close and reopen a diagram page a
+     few times: no slowdown builds up.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

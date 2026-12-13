@@ -487,6 +487,31 @@ namespace FFXU.Tests
             Assert.That(WaterRules.IsBakedReflection(znkdReflection, 0f, 21, 21), Is.True, "genuine znkd10 baked reflection stays hidden");
         }
 
+        // ---- lane B296 (water-looks): the game's baked reflection stays drawn under the mirror -------------------------
+
+        [Test]
+        public void BakedReflectionStaysDrawnUnderThePlanarMirror()
+        {
+            // bika00: the planar mirror cannot see the palms behind the ledge, and from the game's camera it is only F0
+            // strong, so hiding the game's upside-down palms left the oasis without them (owner report 2026-12-13)
+            Assert.That(WaterRules.HidesBakedReflection(planarMirror: true, legacyHide: false), Is.False);
+            Assert.That(WaterRules.HidesBakedReflection(planarMirror: false, legacyHide: false), Is.False);
+            Assert.That(WaterRules.HidesBakedReflection(planarMirror: false, legacyHide: true), Is.False, "nothing hides it without the mirror");
+            Assert.That(WaterRules.HidesBakedReflection(planarMirror: true, legacyHide: true), Is.True, "--water-hide-baked: the old rule, for A/B");
+        }
+
+        [Test]
+        public void WaterRuntimeHidesTheBakedReflectionOnlyByTheRule()
+        {
+            // the class: every room's baked reflection goes through one switch in WaterRuntime.Sync
+            string file = System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "Water", "WaterRuntime.cs");
+            string text = System.IO.File.ReadAllText(file);
+            Assert.That(text, Does.Contain("WaterRules.HidesBakedReflection(planar, HideBaked)"));
+            Assert.That(text, Does.Not.Contain("if (planar) HideMirrored()"), "the mirror alone must not hide the game's reflection");
+            Assert.That(System.Text.RegularExpressions.Regex.Matches(text, @"\bHideMirrored\(\)").Count, Is.EqualTo(2),
+                "HideMirrored: its definition and the one call behind the rule");
+        }
+
         // ---- lane B164 (water-edges): outer sea surrounds & seamless horizon blend ------------------------------------
 
         [Test]
