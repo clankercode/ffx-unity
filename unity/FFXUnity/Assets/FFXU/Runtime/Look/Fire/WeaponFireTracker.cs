@@ -478,7 +478,7 @@ namespace FFXU.Runtime.Looks.Fire
         /// is left out of <see cref="TakenMask"/>, so the game's own sprites stay.
         /// </summary>
         internal int EmitSources(Func<ushort, Transform?> actorRootOf, FireSource[] dest, WeaponShownFn? shown = null,
-            Func<ushort, bool>? isShown = null, float dt = 0f, in GameMoment moment = default)
+            Func<ushort, bool>? isShown = null, float dt = 0f, in GameMoment moment = default, WeaponLineFn? line = null)
         {
             Array.Clear(_taken, 0, _taken.Length);
             int count = 0;
@@ -514,6 +514,13 @@ namespace FFXU.Runtime.Looks.Fire
                 // lane B276: on the weapon's own mesh as drawn this frame
                 Transform? part = s.LinePart;
                 bool onLine = part != null && part.gameObject.activeInHierarchy;
+                // review B276: the line as drawn this frame (a skinned gear's bounds move about its part between captures:
+                // Lulu's doll sat 0.29 off on the second frame of an update); a different part waits for the next capture
+                if (onLine && line != null && line(s.WeaponSlotId, out Transform? nowPart, out Vector3 nowGrip, out Vector3 nowTip,
+                        out Vector3 nowCentre) && ReferenceEquals(nowPart, part) && (nowTip - nowGrip).sqrMagnitude > 1e-6f)
+                {
+                    s.LineGrip = nowGrip; s.LineTip = nowTip; s.LineCentre = nowCentre;
+                }
                 if (onLine && s.Kind != Kind.Blade) basePos = part!.TransformPoint(s.LineCentre);
 
                 if (s.Kind == Kind.Blade && FireLook.BladeStyle == BladeFireStyle.Sheet && onLine)

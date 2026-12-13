@@ -470,7 +470,7 @@ namespace FFXU.Runtime.Looks.Fire
             var moment = new GameMoment(prev.GameTime, snap.GameTime, view.Alpha,
                 snap.World.Paused || snap.Menus.EscMenu || GameStateView.Frozen, view.Cut);
             int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources, _cachedWeaponShown, _cachedWeaponIsShown,
-                Fire.FrameDt, moment);
+                Fire.FrameDt, moment, _cachedWeaponLine);
             // lane B178: only the characters whose flame is placed lose their classic sprites (next capture's build)
             EffectReplacements.WeaponFireTaken = _weaponFires.TakenMask;
             if (NoteTaken(_weaponFires.TakenMask)) effects.Draw.RequestRebuild();
