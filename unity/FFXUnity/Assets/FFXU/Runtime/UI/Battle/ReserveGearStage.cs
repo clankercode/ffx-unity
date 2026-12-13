@@ -51,6 +51,10 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>For the checks: pieces made and destroyed since start (a leak shows as made − destroyed growing).</summary>
         internal static long Made, Destroyed;
 
+        /// <summary>For the cost check: the time (stopwatch ticks) and the allocations of the per-frame gear work.</summary>
+        internal static bool Measure;
+        internal static long Ticks, Bytes, Frames;
+
         internal int Count => _pieces.Count;
         internal IReadOnlyList<ushort> Holders => _holders;
 

@@ -1104,6 +1104,9 @@ namespace FFXU.Runtime.UI.Battle
             var sb = new StringBuilder();
             double offWork = 0, onWork = 0, offRender = 0, onRender = 0, offGpu = 0, onGpu = 0;
             int offCount = 0;
+            // lane B284: the reserve gear's per-frame work (placing the worn weapons/armour) is timed on its own
+            ReserveGearStage.Ticks = 0; ReserveGearStage.Bytes = 0; ReserveGearStage.Frames = 0;
+            ReserveGearStage.Measure = true;
             try
             {
                 foreach (var (name, on) in phases)
@@ -1142,6 +1145,7 @@ namespace FFXU.Runtime.UI.Battle
             finally
             {
                 StateView3D.ReserveIdleBenchOff = false;
+                ReserveGearStage.Measure = false;
                 QualitySettings.vSyncCount = prevVsync;
                 Application.targetFrameRate = prevFps;
                 if (rMain.Valid) rMain.Dispose();
@@ -1154,6 +1158,11 @@ namespace FFXU.Runtime.UI.Battle
             if (offCount > 0) { offWork /= offCount; offRender /= offCount; offGpu /= offCount; }
             string delta = FormattableString.Invariant(
                 $"delta (idle - held): mainWork {onWork - offWork:+0.000;-0.000;0.000} ms, render {onRender - offRender:+0.000;-0.000;0.000} ms, gpu {onGpu - offGpu:+0.000;-0.000;0.000} ms");
+            long gearFrames = Math.Max(1, ReserveGearStage.Frames);
+            string gearBytes = ReserveGearStage.Bytes < 0 ? "n/a"
+                : (ReserveGearStage.Bytes / (double)gearFrames).ToString("0.00", CultureInfo.InvariantCulture);
+            delta += FormattableString.Invariant(
+                $"; reserve gear {ReserveGearStage.Ticks * 1000.0 / Stopwatch.Frequency / gearFrames:0.0000} ms/frame, {gearBytes} B/frame over {ReserveGearStage.Frames} frames, {ReserveGearStage.Made - ReserveGearStage.Destroyed} pieces live");
             Debug.Log("ffx battle-ux reserve cost: " + delta);
             Finish(true, $"part2-swap reserve cost ({LiveLook.Label}, idles {_p2IdleNote}): {delta}");
         }
