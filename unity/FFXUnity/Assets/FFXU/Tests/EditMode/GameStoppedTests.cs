@@ -301,11 +301,16 @@ namespace FFXU.Tests.EditMode
             Assert.IsFalse(view.Compact);
             view.SetCompact(true);
             Assert.IsTrue(view.Compact);
-            // keyboard Left/Right walk the two-by-two grid as Up/Down do
+            // in the two-by-two grid Left/Right move a column and Up/Down a row
             view.HandleInput(new PauseView.MenuKeys { Right = true, AnyKey = true });
             Assert.AreEqual(1, view.Cursor);
             view.HandleInput(new PauseView.MenuKeys { Left = true, AnyKey = true });
             Assert.AreEqual(0, view.Cursor);
+            view.HandleInput(new PauseView.MenuKeys { Down = true, AnyKey = true });
+            Assert.AreEqual(2, view.Cursor, "Down from Load a save is Copy report, under it");
+            view.HandleInput(new PauseView.MenuKeys { Up = true, AnyKey = true });
+            Assert.AreEqual(0, view.Cursor);
+            view.ScrollReport(1f); // no layout in EditMode: must not throw
             view.SetCompact(false);
             Assert.IsFalse(view.Compact);
         }

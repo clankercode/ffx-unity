@@ -314,9 +314,9 @@ namespace FFXU.Runtime.UI
     /// </summary>
     internal sealed class GameStoppedView : VisualElement
     {
-        private const string KeyboardHelp = "[↑↓] Select    [Enter] Confirm    [Esc] Menu    [F10] Settings    [Insert] Bug report";
-        private const string XboxHelp = "[D-pad] Select    [A] Confirm    [View] Menu";
-        private const string PlayStationHelp = "[D-pad] Select    [×] Confirm    [Share] Menu";
+        private const string KeyboardHelp = "[Arrows] Select    [PgUp/PgDn] Scroll    [Enter] Confirm    [Esc] Menu    [F10] Settings    [Insert] Bug report";
+        private const string XboxHelp = "[D-pad] Select    [R stick] Scroll    [A] Confirm    [View] Menu";
+        private const string PlayStationHelp = "[D-pad] Select    [R stick] Scroll    [×] Confirm    [Share] Menu";
 
         /// <summary>Below this layer height (panel units) the four actions sit two by two (lane B266).</summary>
         internal const float CompactHeight = 600f;
@@ -546,11 +546,26 @@ namespace FFXU.Runtime.UI
             if (keys.View || keys.Pad != 0) SetDevice(true, playStation);
             else if (keys.AnyKey) SetDevice(false, false);
 
-            if (keys.Up || keys.Left) SetCursor((_cursor + _buttons.Length - 1) % _buttons.Length);
-            else if (keys.Down || keys.Right || keys.Toggle) SetCursor((_cursor + 1) % _buttons.Length);
+            int n = _buttons.Length;
+            // lane B266: in the 2x2 grid Up/Down move a row and Left/Right a column; in the column every arrow steps
+            if (_compact && (keys.Up || keys.Down)) SetCursor((_cursor + 2) % n);
+            else if (keys.Up || keys.Left) SetCursor((_cursor + n - 1) % n);
+            else if (keys.Down || keys.Right || keys.Toggle) SetCursor((_cursor + 1) % n);
 
             if (keys.Confirm) Activate(_cursor);
         }
+
+        /// <summary>Scrolls the report box by <paramref name="pages"/> of its visible height (PgUp/PgDn, right stick).</summary>
+        internal void ScrollReport(float pages)
+        {
+            if (!_open || pages == 0f) return;
+            float view = _detailBox.contentViewport.layout.height;
+            if (float.IsNaN(view) || view <= 0f) view = 100f;
+            Vector2 at = _detailBox.scrollOffset;
+            _detailBox.scrollOffset = new Vector2(at.x, at.y + pages * view * 0.9f);
+        }
+
+        internal float ReportScrollY => _detailBox.scrollOffset.y;
 
         internal void SetCursor(int index)
         {
