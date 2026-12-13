@@ -1993,6 +1993,27 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and again after the ice bridge breaks, and never on the way in before Seymour. "Skip it + Destruction Sphere"
      gives the prize once and lands at the top of the Great Hall stairs with the Guado escape scene ready.
      Result:
+270. **No HP labels over non-targets** (B292 battle-bars, 16bd2c343). With the Encounters mod on, in Remastered and
+     again after F7: Oasis: nothing labelled over Tidus or the party, the fiend keeps its label once revealed. Airship
+     deck, Evrae: only Evrae has an HP label (not Cid or the Magic Urn). Evrae Altana: it and both Gate Locks have
+     labels, the Magic Urn none. Bevelle: the Warrior Monks have labels; the rifles have none and no Overdrive gauge.
+     Result:
+271. **Triangle headers and Overdrive keys** (B293 menu-lines, d824631ee). Triangle pages on a wide window: header
+     tabs stay on one line. Overdrive › Set Mode with a member who knows only some modes: Down twice quickly then
+     Enter sets the lit mode. Party picker with a short last row: the row sits centred, Down from above goes to the
+     card below or the nearest one. Small Interface scale: tabs stay inside the screen, long names end in "…".
+     Result:
+272. **Flora out of wrong places** (B295 flora-wrong-places, 4a9323e6d). Remastered: Oasis (bika00) dunes stay
+     sand-coloured, no moss; palms and pond plants still there. Via Purifico (bvyt10): no sea grass, kelp or coral in
+     the flooded tunnels, and nothing green covers the camera in the entry cutscene. Besaid, Kilika woods, Mi'ihen,
+     Macalania forest: flora as before. Gagazet's underwater cave (mtgz06) keeps its sea plants (the game reads it as
+     open to the wind); say if you'd rather it were bare (a "no sky" rule would also strip some open-water rooms).
+     Result:
+273. **Message pages at ×2** (B294 dialogue-pages, 15bab781f). At ×2, talk to someone with a long message: each page stays until
+     you press Confirm, once per page, and the box closes only after the last page. A voiced chat at ×2: each line
+     stays up about as long as at ×1 and one press moves on. The cutscene skip in a voiced scene still runs as fast as
+     before. Voiced scenes at ×2 now run about 2 s longer than before; say if that's too slow.
+     Result:
 
 ## Done
 
