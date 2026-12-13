@@ -39,10 +39,26 @@ namespace FFXU.Runtime.Effects
         internal string IdOf(int draw) => _owners.IdAt(draw, _level);
         // lane B197: IdOf as one delegate for the per-draw replacements (made once, not a frame)
         private Func<int, string> _idOfFn;
-        // lane B248 review: the vertices a draw gained since the update before, held back one update
+        // lane B248 review / B261: the vertices a draw gained since the update before, held back one update
         private readonly GrowthHold _growth = new();
+        private int _growthAppliedRevision = -1;
+        private uint _growthAppliedUpdate;
         /// <summary>Lane B248 review: draws of the shown capture drawn without the vertices they gained this update.</summary>
         internal int GrowthHeld => _growth.Held;
+
+        private void ApplyGrowthHold()
+        {
+            _growth.Apply(Capture);
+            _growthAppliedRevision = Revision;
+            _growthAppliedUpdate = Capture.Update;
+        }
+
+        private void ResetGrowthHold()
+        {
+            _growth.Reset();
+            _growthAppliedRevision = -1;
+            _growthAppliedUpdate = 0;
+        }
         /// <summary>Lane R8/B93: the shown capture's draws of the game's underwater overlay (listed + found by kind).</summary>
         internal int UnderwaterDraws { get; private set; }
         /// <summary>Lane B93: the shown capture's draws matched by the static list (<see cref="Looks.Underwater.UnderwaterSense.Overlays"/>) only.</summary>
@@ -195,7 +211,7 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = true;
                 _seen = -1;
                 _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
-                _cursor.Reset(); _blend.Reset(); _growth.Reset();
+                _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
                 AtOneReset();
                 Shown = (0, 0, 0);
                 return;
@@ -210,7 +226,7 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = false;
                 _seen = -1;
             }
-            if (levelChanged) { _cursor.Reset(); _blend.Reset(); _growth.Reset(); }
+            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); }
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
             // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)
             bool hidesFalls = Looks.FallingWater.FallingWaterRuntime.Hides;
@@ -273,11 +289,14 @@ namespace FFXU.Runtime.Effects
                 }
                 BenchProbe.End("fx.owners", probe);
                 CaptureChosen?.Invoke(game, state);
+                Revision++;
+                // lane B261: stamp GrowthHold once on the capture before AtOneTake, EffectBlend.Begin and Build so
+                // every consumer sees the exact same held vertex counts and withholds held slots
+                if (valid) ApplyGrowthHold();
                 probe = BenchProbe.Begin();
                 if (valid) AtOneTake(state);
                 BenchProbe.End("fx.atone-take", probe);
                 Remaster.EffectReplacements.BeginCapture();
-                Revision++;
                 probe = BenchProbe.Begin();
                 if (valid) _blend.Begin(Capture, blend, WarpDistance * Mathf.Max(span, 1)); else _blend.Reset();
                 BenchProbe.End("fx.blend-begin", probe);
@@ -371,20 +390,22 @@ namespace FFXU.Runtime.Effects
             Grow(ref _indices, Capture.IndexCount);
             // lane B76: what each vertex is, from the decode (one pass, not a check per primitive corner)
             byte[] flags = Capture.VertexFlags();
-            // lane B197: the per-draw replacements see the capture before its draws are gone through
+            // lane B261: ensure GrowthHold has been applied to Capture (already done in TickCapture; covers direct
+            // Build/BuildForTest calls in EditMode tests too)
+            if (_growthAppliedRevision != Revision || _growthAppliedUpdate != Capture.Update)
+            {
+                ApplyGrowthHold();
+                if (_growth.Held > 0) _blend.WithholdHeld(Capture.Draws);
+            }
+            // lane B197: the per-draw replacements see the capture after GrowthHold, before its draws are gone through
             Remaster.EffectReplacements.CaptureDraws(Capture, _idOfFn ??= IdOf, _level);
-            // lane B248 review: a draw grown since the update before draws only the vertices it had then (GrowthHold)
-            _growth.Begin(Capture.Update);
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
-                int whole = d.Vertices;
-                d.Vertices = _growth.Visible(d.Key, d.Texture, whole);
-                // and the next capture does not blend the held slots in from what they held here
-                if (d.Vertices < whole) _blend.Withhold(d.First + d.Vertices, whole - d.Vertices);
+                int visible = d.VisibleVertices;
                 int stride = d.LineList ? 2 : 3;
                 var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
-                if (d.Pass > PassAfterPost || d.Vertices == 0 || d.IndexCount < stride) continue;
+                if (d.Pass > PassAfterPost || visible == 0 || d.IndexCount < stride) continue;
                 // Lane R1: a recreated effect stands in for this draw's effect (its id, or its game event).
                 string id = _owners.IdAt(i, _level);
                 uint fxOwner = FxOwner(i);
@@ -403,7 +424,7 @@ namespace FFXU.Runtime.Effects
                 }
                 if (Remaster.EffectReplacements.Skips(id, fxOwner))
                 {
-                    Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, d.Vertices);
+                    Remaster.EffectReplacements.NoteSkipped(id, Capture.Positions, d.First, visible);
                     continue;
                 }
                 // lane B197: a per-draw replacement stands in for this one draw (a field pyrefly's card), not its effect
@@ -413,9 +434,9 @@ namespace FFXU.Runtime.Effects
                 if (state.Mask == 0) continue;
                 int first = used;
                 long probe = BenchProbe.Begin();
-                used = AppendPrimitives(Capture, d, _indices, used, flags);
+                used = AppendPrimitives(Capture, d, _indices, used, flags, state.Textured);
                 BenchProbe.End("fx.build-primitives", probe);
-                if (Verify) VerifyPrimitives(d, first, used);
+                if (Verify) VerifyPrimitives(d, first, used, state.Textured);
                 if (used == first) continue;
                 bool fb = d.Texture == FrameBufferName;
                 string textureKey = state.Textured ? d.Texture : "";
@@ -435,7 +456,6 @@ namespace FFXU.Runtime.Effects
                     _parts[last] = (material, d.Pass, p.First, used - p.First, topology);
                 else _parts.Add((material, d.Pass, first, used - first, topology));
             }
-            _growth.End();
             falls?.End();
             Shown = (drawn, textured, update);
             _usedIndices = used;
@@ -487,9 +507,11 @@ namespace FFXU.Runtime.Effects
 
         internal static float ViewShare(Frame capture, Draw d, in Matrix4x4 worldToClip)
         {
-            if (d.LineList || d.Vertices < 3 || d.IndexCount < 3 || capture.VertexCount <= 0) return 0;
+            int visible = d.VisibleVertices;
+            if (d.LineList || visible < 3 || d.IndexCount < 3 || capture.VertexCount <= 0) return 0;
+            bool checkUv = LookOf(d, capture.Blends).Textured;
             int indexEnd = Math.Min(d.IndexFirst + d.IndexCount, capture.Indices.Length) - 3;
-            int vertLimit = Math.Min(d.First + d.Vertices, capture.VertexCount);
+            int vertLimit = Math.Min(d.First + visible, capture.VertexCount);
             float total = 0;
             Span<Vector4> nearClip = stackalloc Vector4[6];
             Span<Vector4> nearTmp = stackalloc Vector4[6];
@@ -498,11 +520,11 @@ namespace FFXU.Runtime.Effects
             for (int k = d.IndexFirst; k <= indexEnd; k += 3)
             {
                 int a = capture.Indices[k], b = capture.Indices[k + 1], c = capture.Indices[k + 2];
-                if ((uint)a >= (uint)d.Vertices || (uint)b >= (uint)d.Vertices || (uint)c >= (uint)d.Vertices) continue;
+                if ((uint)a >= (uint)visible || (uint)b >= (uint)visible || (uint)c >= (uint)visible) continue;
                 if (a == b || a == c || b == c) continue;
                 a += d.First; b += d.First; c += d.First;
                 if (a >= vertLimit || b >= vertLimit || c >= vertLimit) continue;
-                if (!ValidVertex(capture, a) || !ValidVertex(capture, b) || !ValidVertex(capture, c)) continue;
+                if (!ValidVertex(capture, a, checkUv) || !ValidVertex(capture, b, checkUv) || !ValidVertex(capture, c, checkUv)) continue;
                 Vector4 ca = ToClip(worldToClip, capture.Positions[a]);
                 Vector4 cb = ToClip(worldToClip, capture.Positions[b]);
                 Vector4 cc = ToClip(worldToClip, capture.Positions[c]);
@@ -668,14 +690,18 @@ namespace FFXU.Runtime.Effects
         /// out of range, degenerate or with an invalid vertex are dropped; a trailing partial primitive is ignored.
         /// </summary>
         internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used)
+            => AppendPrimitives(capture, d, indices, used, LookOf(d, capture.Blends).Textured);
+
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, bool checkUv)
         {
             int stride = d.LineList ? 2 : 3;
+            int vertices = d.VisibleVertices;
             for (int k = 0; k <= d.IndexCount - stride; k += stride)
             {
                 int a = capture.Indices[d.IndexFirst + k], b = capture.Indices[d.IndexFirst + k + 1];
-                if (a >= d.Vertices || b >= d.Vertices || a == b) continue;
+                if (a >= vertices || b >= vertices || a == b) continue;
                 a += d.First; b += d.First;
-                if (!ValidVertex(capture, a) || !ValidVertex(capture, b)) continue;
+                if (!ValidVertex(capture, a, checkUv) || !ValidVertex(capture, b, checkUv)) continue;
                 if (d.LineList)
                 {
                     indices[used++] = a; indices[used++] = b;
@@ -683,9 +709,9 @@ namespace FFXU.Runtime.Effects
                 else
                 {
                     int c = capture.Indices[d.IndexFirst + k + 2];
-                    if (c >= d.Vertices) continue;
+                    if (c >= vertices) continue;
                     c += d.First;
-                    if (a == c || b == c || !ValidVertex(capture, c)) continue;
+                    if (a == c || b == c || !ValidVertex(capture, c, checkUv)) continue;
                     indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
                 }
             }
@@ -697,19 +723,23 @@ namespace FFXU.Runtime.Effects
         /// (<see cref="Frame.VertexFlags"/>): the same primitives, in the same order.
         /// </summary>
         internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, byte[] flags)
+            => AppendPrimitives(capture, d, indices, used, flags, LookOf(d, capture.Blends).Textured);
+
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, byte[] flags, bool checkUv)
         {
             int stride = d.LineList ? 2 : 3;
             int need = KeepUnset ? Frame.PointValid : Frame.PointValid | Frame.ColourSet;
+            bool testUv = checkUv && !KeepUnset;
             int[] wire = capture.Indices;
             Vector2[] uvs = capture.Uvs;
-            int vertices = d.Vertices, first = d.First, end = d.IndexFirst + d.IndexCount - stride;
+            int vertices = d.VisibleVertices, first = d.First, end = d.IndexFirst + d.IndexCount - stride;
             for (int k = d.IndexFirst; k <= end; k += stride)
             {
                 int a = wire[k], b = wire[k + 1];
                 if (a >= vertices || b >= vertices || a == b) continue;
                 a += first; b += first;
                 if ((flags[a] & need) != need || (flags[b] & need) != need) continue;
-                if (!KeepUnset && (!UvSet(uvs[a]) || !UvSet(uvs[b]))) continue;
+                if (testUv && (!UvSet(uvs[a]) || !UvSet(uvs[b]))) continue;
                 if (d.LineList)
                 {
                     indices[used++] = a; indices[used++] = b;
@@ -719,15 +749,15 @@ namespace FFXU.Runtime.Effects
                     int c = wire[k + 2];
                     if (c >= vertices) continue;
                     c += first;
-                    if (a == c || b == c || (flags[c] & need) != need || (!KeepUnset && !UvSet(uvs[c]))) continue;
+                    if (a == c || b == c || (flags[c] & need) != need || (testUv && !UvSet(uvs[c]))) continue;
                     indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
                 }
             }
             return used;
         }
 
-        private static bool ValidVertex(Frame capture, int i) =>
-            ValidPoint(capture.Positions[i]) && (KeepUnset || (!Unset(capture.Colours[i]) && UvSet(capture.Uvs[i])));
+        internal static bool ValidVertex(Frame capture, int i, bool checkUv = true) =>
+            ValidPoint(capture.Positions[i]) && (KeepUnset || (!Unset(capture.Colours[i]) && (!checkUv || UvSet(capture.Uvs[i]))));
 
         /// <summary>Lane B27: a kept vertex the effects' blend may start from (what <see cref="ValidVertex"/> draws).</summary>
         internal static bool Blendable(Vector3 p, Color c) => ValidPoint(p) && (KeepUnset || !Unset(c));
@@ -737,11 +767,11 @@ namespace FFXU.Runtime.Effects
         internal static bool ValidPoint(Vector3 p) => Mathf.Abs(p.x) < 1e7f && Mathf.Abs(p.y) < 1e7f && Mathf.Abs(p.z) < 1e7f;
 
         /// <summary>
-        /// Lane B248 review: UVs beyond this are memory the game never wrote, not a place on the texture (lane R10's
-        /// falling water uses the same limit). Thunder Plains' mist sheets (kami00) grow by 32 vertices whose colours
-        /// pass <see cref="Unset"/> but whose UVs are whole numbers in the hundreds or thousands: drawn, they were the
-        /// owner's green and purple bars across the screen. Drawn effects' UVs stay within about ±33 (scrolling sheets);
-        /// census: 60,376 drawn vertices under 64, 1,489 over it, of which 1,459 whole numbers.
+        /// Lane B248 review / B261: UVs beyond this on textured draws are memory the game never wrote, not a place on the
+        /// texture (lane R10's falling water uses the same limit). B261 census across 21 scenes (6,200 captures, 20.17M
+        /// textured vertices): 100% of textured vertices stay under 4 (max 2.991), while untextured draws (save sphere
+        /// halos, Thunder Plains rain streaks and lightning bolts like D0FD58) never write UVs and carry leftover buffer
+        /// floats or 0xCDCDCDCD, so <see cref="UvSet"/> is checked only when <see cref="Look.Textured"/> is true.
         /// </summary>
         internal const float UvLimit = 64;
 
@@ -955,7 +985,7 @@ namespace FFXU.Runtime.Effects
                     }
                 }
                 float share = ViewShare(c, d);
-                line($"draw {i} key={d.Key:X} share={share:F3} tex={d.Texture} pass={d.Pass} verts={d.Vertices} "
+                line($"draw {i} key={d.Key:X} share={share:F3} tex={d.Texture} pass={d.Pass} verts={d.Vertices} held={d.HeldVertices} "
                     + $"flags={d.Flags:X} tech={d.Technique} form={l.Form} tx={l.Textured} src={l.Src} dst={l.Dst} op={l.Op} "
                     + $"mask={l.Mask} col={Range(lo, hi)}" + (starts ? $" start={Range(slo, shi)}" : ""));
                 if (share <= 0.03f && hi.x <= 1.5f && hi.y <= 1.5f && hi.z <= 1.5f && lo.x >= -0.001f && lo.y >= -0.001f)
@@ -963,7 +993,7 @@ namespace FFXU.Runtime.Effects
                 for (int k = d.First; k < end; k++)
                 {
                     var p = c.Positions[k]; var col = c.Colours[k]; var uv = c.Uvs[k];
-                    line($"  v{k - d.First} ok={ValidVertex(c, k)} p=({p.x:F1},{p.y:F1},{p.z:F1}) "
+                    line($"  v{k - d.First} ok={ValidVertex(c, k, l.Textured)} p=({p.x:F1},{p.y:F1},{p.z:F1}) "
                         + $"c=({col.r:F3},{col.g:F3},{col.b:F3},{col.a:F3}) uv=({uv.x:F3},{uv.y:F3})");
                 }
             }
