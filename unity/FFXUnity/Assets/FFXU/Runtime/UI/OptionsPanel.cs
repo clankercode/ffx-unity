@@ -341,6 +341,7 @@ namespace FFXU.Runtime.UI
             Choice(GamePage, "Sensor", () => AlwaysSensor.Label(AlwaysSensorEffective()),
                 _ => { if (AlwaysSensorOverridden) return; _prefs.AlwaysSensor = !_prefs.AlwaysSensor; },
                 commandLine: AlwaysSensorOverridden);
+            if (AlwaysSensorOverridden) _rows[GamePage][_rows[GamePage].Count - 1].Button.AddToClassList("pc-binding-fixed");
             SettingNote(GamePage, "Shows fiend HP, elements, statuses, and Sensor hints while aiming without a Sensor weapon. Fiends hidden from Sensor still need Scan.");
             // lane B16 / B75: Classic turns pickup toasts off (unless --pickups=toast forces them), greyed and unchangeable while Classic is on
             Choice(GamePage, "Item pickups", () => PickupsLabel(_prefs, Looks.LiveLook.Classic, PickupToasts.Forced),
