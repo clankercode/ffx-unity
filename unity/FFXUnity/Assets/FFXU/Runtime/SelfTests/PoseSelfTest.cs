@@ -224,7 +224,7 @@ namespace FFXU.Runtime
             }
             if (_walking) return;
             // a scene in the room walked into: confirm through its talking
-            if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 2); }
+            if (_walked && _phase == 0 && !s.World.Battle && !s.World.PlayerControl && !s.World.MapChange && now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 2)) _nextTap = now + 0.7;
             if (_watch > 0) { Watch(host, world, s, now); return; }
             switch (_phase)
             {
@@ -398,7 +398,7 @@ namespace FFXU.Runtime
                     NextBattle(now);
                     break;
                 case 11 when !s.World.Battle && !s.World.PlayerControl && now >= _nextTap && now - _entered > 2:
-                    _nextTap = now + 0.7; host.TapUpdates(Confirm, 2);
+                    if (SelfTestInput.TapIfIdle(host, Confirm, 2)) _nextTap = now + 0.7;
                     if (now - _entered > 60) { Report(host, s, "leave-stuck"); Finish(false, $"no field control 60 s after leaving battle {_battle}: {_census.Summary()}"); }
                     break;
                 // a battle with no escape: end it as a win through the game's own end (never by editing HP)
@@ -547,7 +547,7 @@ namespace FFXU.Runtime
             // --pose-fight chooses battle actions on purpose (in battle the game may report the player in control);
             // --pose-tap alone stays as it was: Confirm whenever the player has no control
             if (_tap && _fight && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
-            else if (_tap && now >= _nextTap && !s.World.PlayerControl) { _nextTap = now + 0.7; host.TapUpdates(Confirm, 3); }
+            else if (_tap && now >= _nextTap && !s.World.PlayerControl && SelfTestInput.TapIfIdle(host, Confirm, 3)) _nextTap = now + 0.7;
             if (!Ready(world, s)) { _watchSettle = -1; return; }
             // lane B227: a close-up held back by a screen fade goes as soon as the screen is clear
             if (_closeUpWait >= 0 && !_closing) TryCloseUp(world, s, now);
@@ -1289,7 +1289,7 @@ namespace FFXU.Runtime
                 {
                     // someone speaks on the way: let go, and confirm until control comes back
                     Steer(host, Vector3.zero, side);
-                    if (now - tapped > .6) { host.TapUpdates(Confirm, 2); tapped = now; }
+                    if (now - tapped > .6 && SelfTestInput.TapIfIdle(host, Confirm, 2)) tapped = now;
                     progressed = now;
                     yield return null;
                     continue;
@@ -1321,7 +1321,7 @@ namespace FFXU.Runtime
             {
                 // a scene may play in the new room: confirm through its talking
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now - tapped > .7 && now - left0 > 2 && host.View.Current is { World: { PlayerControl: false, MapChange: false } }) { host.TapUpdates(Confirm, 2); tapped = now; }
+                if (now - tapped > .7 && now - left0 > 2 && host.View.Current is { World: { PlayerControl: false, MapChange: false } } && SelfTestInput.TapIfIdle(host, Confirm, 2)) tapped = now;
                 yield return null;
             }
             Debug.Log($"ffx pose: walked from {from} to {host.View.Current?.World.Level} (map {host.View.Current?.World.Map}) at update {host.View.Current?.Update}");

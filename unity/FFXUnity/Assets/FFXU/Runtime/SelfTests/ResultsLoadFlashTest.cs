@@ -313,18 +313,18 @@ namespace FFXU.Runtime.SelfTests
                                 else if (!s.Boosters.AutoBattle) { host.Tap(AutoBattleKey); nextTap = now + 0.3; boostersEnabled = true; }
                                 else { boostersEnabled = true; }
                             }
-                            else if ((end.Open && !ResultsBackdropCapture.IsClosingState(end.State)) || (battle && !s.Boosters.AutoBattle))
+                            else if (((end.Open && !ResultsBackdropCapture.IsClosingState(end.State)) || (battle && !s.Boosters.AutoBattle))
+                                && SelfTestInput.TapIfIdle(host, ConfirmKey, 2))
                             {
-                                host.TapUpdates(ConfirmKey, 2);
                                 nextTap = now + (end.Open ? 0.35 : 0.35);
                             }
                         }
                     }
                     else if (_mode == "flee")
                     {
-                        if (end.Open && !ResultsBackdropCapture.IsClosingState(end.State) && now >= nextTap)
+                        if (end.Open && !ResultsBackdropCapture.IsClosingState(end.State) && now >= nextTap
+                            && SelfTestInput.TapIfIdle(host, ConfirmKey, 2))
                         {
-                            host.TapUpdates(ConfirmKey, 2);
                             nextTap = now + 0.35;
                         }
                         // Turn off auto-battle if on, then choose Escape on the right command page.

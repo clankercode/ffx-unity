@@ -434,9 +434,9 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"training battle did not start (msgs={s?.Messages.Count}, mask=0x{s?.Menus.MainMask:x}, map={s?.World.Map})");
                     yield break;
                 }
-                if ((host.View.Current?.Messages.Count ?? 0) > 0 && now >= nextConfirm)
+                if ((host.View.Current?.Messages.Count ?? 0) > 0 && now >= nextConfirm
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
-                    host.TapUpdates(ConfirmScan, 2);
                     nextConfirm = now + 0.4;
                 }
                 yield return null;
@@ -522,11 +522,11 @@ namespace FFXU.Runtime.SelfTests
                 var cur = host.View.Current!;
                 if (now >= nextTap)
                 {
-                    if (cur.Menus.MainCursor < helpIdx) { host.TapUpdates(DownScan, 2); nextTap = now + 0.2; }
-                    else if (cur.Menus.MainCursor > helpIdx) { host.TapUpdates(UpScan, 2); nextTap = now + 0.2; }
+                    if (cur.Menus.MainCursor < helpIdx) { if (SelfTestInput.TapIfIdle(host, DownScan, 2)) nextTap = now + 0.2; }
+                    else if (cur.Menus.MainCursor > helpIdx) { if (SelfTestInput.TapIfIdle(host, UpScan, 2)) nextTap = now + 0.2; }
                     // One Confirm, then a long wait: a repeat while Help is still opening lands on its
                     // focused first row (Basic Terms, page 3, a two-column grid) instead of page 0.
-                    else { host.TapUpdates(ConfirmScan, 2); nextTap = now + 2.5; }
+                    else { if (SelfTestInput.TapIfIdle(host, ConfirmScan, 2)) nextTap = now + 2.5; }
                 }
                 yield return null;
             }
@@ -582,9 +582,9 @@ namespace FFXU.Runtime.SelfTests
                     yield break;
                 }
                 var snap = host.View.Current;
-                if (snap != null && now >= nextTap)
+                if (snap != null && now >= nextTap
+                    && SelfTestInput.TapIfIdle(host, snap.Messages.Count > 0 ? ConfirmScan : TalkScan, 2))
                 {
-                    host.TapUpdates(snap.Messages.Count > 0 ? ConfirmScan : TalkScan, 2);
                     nextTap = now + 0.4;
                 }
                 yield return null;
@@ -608,9 +608,9 @@ namespace FFXU.Runtime.SelfTests
                     yield break;
                 }
                 var snap = host.View.Current;
-                if (snap != null && snap.Messages.Count > 0 && now >= nextTap)
+                if (snap != null && snap.Messages.Count > 0 && now >= nextTap
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
-                    host.TapUpdates(ConfirmScan, 2);
                     nextTap = now + 0.4;
                 }
                 yield return null;
@@ -635,9 +635,9 @@ namespace FFXU.Runtime.SelfTests
                     yield break;
                 }
                 var snap = host.View.Current;
-                if (snap != null && snap.Messages.Count > 0 && now >= nextTap)
+                if (snap != null && snap.Messages.Count > 0 && now >= nextTap
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
-                    host.TapUpdates(ConfirmScan, 2);
                     nextTap = now + 0.4;
                 }
                 yield return null;
@@ -662,19 +662,21 @@ namespace FFXU.Runtime.SelfTests
                 {
                     if (choices.Cursor < clamped)
                     {
-                        host.TapUpdates(DownScan, 2);
-                        nextTap = now + 0.25;
+                        if (SelfTestInput.TapIfIdle(host, DownScan, 2))
+                            nextTap = now + 0.25;
                     }
                     else if (choices.Cursor > clamped)
                     {
-                        host.TapUpdates(UpScan, 2);
-                        nextTap = now + 0.25;
+                        if (SelfTestInput.TapIfIdle(host, UpScan, 2))
+                            nextTap = now + 0.25;
                     }
                     else
                     {
-                        host.TapUpdates(ConfirmScan, 2);
-                        yield return WaitSeconds(0.4);
-                        yield break;
+                        if (SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+                        {
+                            yield return WaitSeconds(0.4);
+                            yield break;
+                        }
                     }
                 }
                 yield return null;
@@ -712,9 +714,9 @@ namespace FFXU.Runtime.SelfTests
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now - start > 6.0)
                 { Finish(false, $"shop did not close via Cancel (page={ui.Shop.State.Page})"); yield break; }
-                if (now >= nextTap && (!ui.Shop.Open || ui.Shop.State.InputReady))
+                if (now >= nextTap && (!ui.Shop.Open || ui.Shop.State.InputReady)
+                    && SelfTestInput.TapIfIdle(host, CancelScan, 2))
                 {
-                    host.TapUpdates(CancelScan, 2);
                     nextTap = now + 0.35;
                 }
                 yield return null;
