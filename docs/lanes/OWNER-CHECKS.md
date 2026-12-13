@@ -2060,6 +2060,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      few times: no slowdown builds up.
      Result:
 
+280. **Status page, Monster Arena and Help keep their keys** (B306 cloister-followups, c56322770; lead fix acd5c21dd).
+     (1) Triangle › Status: switch characters with L1/R1 and scroll the right column with the mouse wheel. (2) At the
+     Monster Arena keeper and in Triangle › Help, move through the lists and an article with arrows and the wheel. (3)
+     Close the menu, then press Tab and Left in the field: nothing hidden takes the keys from the game.
+     Result:
+
+281. **Yuna and Rikku in their FFX-2 looks** (B302 x2-models, db3211e56; needs `FFX2_Data.vbf` beside
+     `FFX_Data.vbf`). (1) Esc › Settings › Graphics › Character models: set Yuna and/or Rikku to FFX-2; they swap live.
+     (2) In a field room stand still, then run, and press F7 a few times: Rikku's scarf tails and Yuna's braid and
+     half-skirt hang and swing without poking into the body. (3) In battle Yuna holds her FFX staff and Rikku wears her
+     targe with no claw over her sleeve; CTB portraits, the Party swap list and the Triangle menu's Party Picker,
+     Status and Equipment show the FFX-2 models. (4) Set both back to FFX: Rikku's claw is back in battle and nothing
+     of the FFX-2 models stays.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
