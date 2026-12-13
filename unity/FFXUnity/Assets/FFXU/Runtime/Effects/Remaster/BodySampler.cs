@@ -175,36 +175,9 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_dists.Length < written) _dists = new float[written];
             for (int i = 0; i < written; i++)
                 _dists[i] = Vector3.Distance(into[i], BulkCentre);
-            SortFloats(_dists, written);
+            FloatSort.Sort(_dists, written);
             int mid = written >> 1;
             BulkRadius = (written & 1) == 1 ? _dists[mid] : 0.5f * (_dists[mid - 1] + _dists[mid]);
-        }
-
-        // In-place O(n log n) heapsort: avoids Unity Mono's Array.Sort<float> delegate allocation on battle deaths.
-        private static void SortFloats(float[] a, int n)
-        {
-            if (n <= 1) return;
-            for (int start = (n >> 1) - 1; start >= 0; start--) SiftDown(a, start, n);
-            for (int end = n - 1; end > 0; end--)
-            {
-                float tmp = a[0]; a[0] = a[end]; a[end] = tmp;
-                SiftDown(a, 0, end);
-            }
-        }
-
-        private static void SiftDown(float[] a, int root, int end)
-        {
-            while (true)
-            {
-                int child = (root << 1) + 1;
-                if (child >= end) return;
-                int swap = root;
-                if (a[swap] < a[child]) swap = child;
-                if (child + 1 < end && a[swap] < a[child + 1]) swap = child + 1;
-                if (swap == root) return;
-                float tmp = a[root]; a[root] = a[swap]; a[swap] = tmp;
-                root = swap;
-            }
         }
 
         private Vector3 Skinned(Transform[] bones, int bone, Vector3 p)
