@@ -381,7 +381,9 @@ namespace FFXU.Runtime.SelfTests
                         Finish(false, _stall.Message);
                         yield break;
                     }
-                    if ((ms?.Menus.MainMask ?? 0) == 0 && now - lastTriangle > 1.5)
+                    // A re-tap only once the last one was played: on a slow box a second queued Triangle would shut
+                    // the menu the first one opened (review B310).
+                    if ((ms?.Menus.MainMask ?? 0) == 0 && now - lastTriangle > 1.5 && !host.IsScanTapBusy(TriangleScan))
                     {
                         host.TapUpdates(TriangleScan);
                         lastTriangle = now;
@@ -450,7 +452,8 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, _stall.Message);
                     yield break;
                 }
-                if (now - lastConfirm > 0.65 && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady))
+                if (now - lastConfirm > 0.65 && !host.IsScanTapBusy(ConfirmScan)
+                    && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady))
                 {
                     host.TapUpdates(ConfirmScan);
                     lastConfirm = now;
