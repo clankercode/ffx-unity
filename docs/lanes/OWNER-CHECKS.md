@@ -2060,6 +2060,37 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      few times: no slowdown builds up.
      Result:
 
+280. **Status page, Monster Arena and Help keep their keys** (B306 cloister-followups, c56322770; lead fix acd5c21dd).
+     (1) Triangle › Status: switch characters with L1/R1 and scroll the right column with the mouse wheel. (2) At the
+     Monster Arena keeper and in Triangle › Help, move through the lists and an article with arrows and the wheel. (3)
+     Close the menu, then press Tab and Left in the field: nothing hidden takes the keys from the game.
+     Result:
+
+281. **Yuna and Rikku in their FFX-2 looks** (B302 x2-models, db3211e56; needs `FFX2_Data.vbf` beside
+     `FFX_Data.vbf`). (1) Esc › Settings › Graphics › Character models: set Yuna and/or Rikku to FFX-2; they swap live.
+     (2) In a field room stand still, then run, and press F7 a few times: Rikku's scarf tails and Yuna's braid and
+     half-skirt hang and swing without poking into the body. (3) In battle Yuna holds her FFX staff and Rikku wears her
+     targe with no claw over her sleeve; CTB portraits, the Party swap list and the Triangle menu's Party Picker,
+     Status and Equipment show the FFX-2 models. (4) Set both back to FFX: Rikku's claw is back in battle and nothing
+     of the FFX-2 models stays.
+     Result:
+
+282. **Gear flames sit on the weapon** (B300 battle-fx-2, c29839b37). (1) Mt. Gagazet battle (or any battle) with
+     Rikku holding a fire weapon, Remastered look: the flame is about claw size and burns on her claw hand, idle and
+     when she attacks, never over her body. (2) Wakka's fire ball burns on the ball, not inside it; Lulu's doll has a
+     small flame on the doll. (3) Press F7 for Classic: the flames sit in about the same places; swords (Tidus, Auron)
+     are unchanged. (4) Thrust Kick (Bevelle, YKT-63 as the last enemy): the camera cuts to YKT-63 and the kicked
+     member is gone when it cuts back, in both looks. That is the game's own behaviour; say whether FFXU should add
+     its own fly-off.
+     Result:
+
+283. **Voice holds only in story talk** (B307 voice-hold-scope, 5dc23610f). (1) At ×2, voiced story lines (devsave 6,
+     the Rikku/Blitzball talk) stay up as long as at ×1, as since B294; voiced field talk (Belgemine before her aeon
+     tutorial) still holds. (2) Windows in menus and tutorial panels (the aeon tutorial's own boxes, Esc menus) no
+     longer wait for any voice: one Confirm moves on at once. (3) The cutscene skip is no slower than before. Try ×2
+     in a tutorial panel: it should not hang on after a sound ends.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

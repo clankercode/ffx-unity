@@ -3231,3 +3231,31 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   ffx-multiplayer HOLDS, x-boss waiters queue first come first served (`~/.ffxu-mp-hold.q/`), release players first.
   Follow-ups: the HOLDS path has run only in the unit test, so watch the first live HOLDS; shellcheck not installed;
   `.counter` never resets (harmless).
+
+- **B306 cloister-followups landed c56322770** (4598689ea; glm-5.4 lane, Opus-medium review: land with follow-ups,
+  1 fix 193d86cdf manual cloister check 300 s + timed lines). Hidden Status/Arena scrollers take no focus; a
+  reflection test checks every field-menu page; cloister self-tests are dev-only. Post-land the page test caught
+  B304's Arena article scroller (the lanes never met); lead fix acd5c21dd. Owner check 280. Follow-ups: (a) run the
+  settle loop's battle/results branch live once; (b) the Kilika warp takes ~150 s of the manual check (B309 may
+  help); (c) Status self-test's 10 s menu-open limit fails under load (B310); (d) 8 self-tests force battle wins
+  without an IsDev gate (B310); (e) the page test sees only constructor-built controls.
+- **B302 x2-models landed db3211e56** (792fc6055; Opus lane, Opus-high review: land with follow-ups, 5 fixes:
+  outfit lookup 0 B/frame f1bcd1ce4, failed import falls back to FFX 8f83e52e4, missing archive probed at most 1/s
+  b6ca26dd8, `pose/cloth` probe bd3673bc7, drape reads bones once per tick 8cd7e3578). Owner check 281. Follow-ups:
+  (a) `fx.blend-begin`/`fx.tick` allocate every battle frame (not lane code); (b) a quiet swap on/off cost run on a
+  box with the archive; (c) hiku08 close-up framing; (d) the battle model-detail self-test needs `--devsave=105`
+  with `--battle=34,0,0` (dev-tools.md).
+- **B300 battle-fx-2 landed c29839b37** (2e4d33a82; Opus lane, Opus-medium review: land with follow-ups, no code
+  fixes). Compact gear flames sized from the gear's shown box and centred on the game's own fire centroid (Rikku's
+  claw, Wakka's ball, Lulu's doll). Thrust Kick: the game hides the kicked member (0x12) and never animates them.
+  Owner check 282. Follow-ups: (1) owner decision on an FFXU fly-off for ejected members (Thrust Kick, Banish-type,
+  Bribe, Yojimbo leaving); (2) check the other ejections live; (3) enemy burning gear live; (4) weapon-fire pass p95
+  +0.3-0.6 ms with three plumes (FireReplacement mesh build and lights), if wanted; (5) `--pose-fight` stalls in
+  Classic at YKT-63.
+- **B307 voice-hold-scope landed 5dc23610f** (8e0ca6634; Opus lane, Opus-high review: land with follow-ups, no
+  fixes). The ×2 voice hold applies only to dialogue windows (`is_dialogue_window`); menu and tutorial-panel windows
+  no longer wait for a voice. Owner check 283. Follow-ups: (a) a native test that pins the per-tick drop in
+  `on_control_message_window` (and whether the sticky drop should be re-checked per press); (b) `voice_x1_ms` returns
+  a stale `last_closed` for an inactive slot: return -1 or clear it on room change/load; (c) a `--msg-trace` census of
+  voiced opens over story devsaves; (d) the B98 msg-skip self-test's 50 ms double press can merge on a busy box: hold
+  each press for two updates.

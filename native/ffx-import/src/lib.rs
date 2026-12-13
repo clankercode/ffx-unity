@@ -70,6 +70,7 @@ pub const MAP_SCALE: f32 = 10.0;
 
 /// The archive's prefix of the remaster's data.
 const PS3DATA: &str = "ffx_data/gamedata/ps3data";
+const X2_PS3DATA: &str = "ffx-2_data/gamedata/ps3data";
 
 /// What can go wrong.
 #[derive(Debug)]
@@ -173,6 +174,27 @@ pub fn character_model_path(model: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{PS3DATA}/chr/{kind}/{m}/mdl/d3d11/{m}.dae.phyre"))
+}
+
+/// An FFX-2 character model's name (`c001`, `c026`, `c201`, `c202`...) as its
+/// path inside `FFX2_Data.vbf`.
+#[must_use]
+pub fn x2_character_model_path(model: &str) -> Option<String> {
+    let m = model.trim().to_ascii_lowercase();
+    if m.len() < 2 || !m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let kind = match m.as_bytes()[0] {
+        b'c' => "pc",
+        b'm' => "mon",
+        b'n' => "npc",
+        b's' => "sum",
+        b'w' => "wep",
+        b'f' => "obj",
+        b'k' => "skl",
+        _ => return None,
+    };
+    Some(format!("{X2_PS3DATA}/chr/{kind}/{m}/mdl/d3d11/{m}.dae.phyre"))
 }
 
 /// Resolve a cache directory before any writes, rejecting Steam and game paths.
@@ -322,6 +344,11 @@ pub struct Importer {
     archive: ffx_vbf::Archive,
     /// The archive's file (ranged reads: [`Importer::read_range`]).
     vbf: PathBuf,
+    /// Optional sibling `data/FFX2_Data.vbf`, opened lazily on first FFX-2 model request.
+    x2_vbf: PathBuf,
+    x2_archive: std::sync::OnceLock<Option<ffx_vbf::Archive>>,
+    /// Effect variants read from `FFX2_Data.vbf`, by import id.
+    x2_effects: std::sync::Mutex<HashMap<String, Option<Value>>>,
     /// Kernel tables read so far, by archive path.
     kernel: std::sync::Mutex<HashMap<String, Option<std::sync::Arc<ffx_kernel::Table>>>>,
     /// Localisation kits read so far ([`Importer::loc_text`]), by archive path.
@@ -357,6 +384,18 @@ pub struct DevSave {
     pub scenario: u16,
 }
 
+/// Whether the environment hides `FFX2_Data.vbf` (for missing-file tests, never moving game files).
+fn x2_disabled_flag(val: Option<&str>) -> bool {
+    matches!(
+        val.map(str::trim),
+        Some(v) if v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+    )
+}
+
+fn x2_disabled_by_env() -> bool {
+    x2_disabled_flag(std::env::var("FFXU_DISABLE_X2_ARCHIVE").ok().as_deref())
+}
+
 impl Importer {
     /// Opens `game_dir`'s `data/FFX_Data.vbf` (only reads it).
     ///
@@ -364,11 +403,15 @@ impl Importer {
     /// When the archive is missing or unreadable.
     pub fn open(game_dir: &Path) -> Result<Self> {
         let path = game_dir.join("data").join("FFX_Data.vbf");
+        let x2_vbf = game_dir.join("data").join("FFX2_Data.vbf");
         let archive = ffx_vbf::Archive::open(&path)
             .map_err(|e| Error::Archive(format!("{}: {e}", path.display())))?;
         Ok(Self {
             archive,
             vbf: path,
+            x2_vbf,
+            x2_archive: std::sync::OnceLock::new(),
+            x2_effects: std::sync::Mutex::default(),
             kernel: std::sync::Mutex::default(),
             lockit: std::sync::Mutex::default(),
             effects: std::sync::Mutex::default(),
@@ -377,6 +420,132 @@ impl Importer {
             maps: std::sync::OnceLock::new(),
             rigs: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Whether `data/FFX2_Data.vbf` sits beside `data/FFX_Data.vbf` (and is not hidden by `FFXU_DISABLE_X2_ARCHIVE`).
+    #[must_use]
+    pub fn has_x2_archive(&self) -> bool {
+        !x2_disabled_by_env() && self.x2_vbf.is_file()
+    }
+
+    pub(crate) fn x2_archive(&self) -> Option<&ffx_vbf::Archive> {
+        if x2_disabled_by_env() {
+            return None;
+        }
+        self.x2_archive
+            .get_or_init(|| {
+                if !self.x2_vbf.is_file() {
+                    return None;
+                }
+                ffx_vbf::Archive::open(&self.x2_vbf).ok()
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn read_x2(&self, path: &str) -> Result<Vec<u8>> {
+        let archive = self
+            .x2_archive()
+            .ok_or_else(|| Error::Missing("data/FFX2_Data.vbf".to_string()))?;
+        let entry = archive
+            .find(path)
+            .ok_or_else(|| Error::Missing(path.to_string()))?;
+        archive
+            .read(entry)
+            .map_err(|e| Error::Archive(format!("{path}: {e}")))
+    }
+
+    fn x2_effect_extras(&self, effect: &str) -> Option<Value> {
+        let mut cache = self
+            .x2_effects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache
+            .entry(effect.to_ascii_lowercase())
+            .or_insert_with(|| {
+                let x2_path = effect::variant_path(effect).replacen("ffx_data/", "ffx-2_data/", 1);
+                self.read_x2(&x2_path)
+                    .ok()
+                    .and_then(|bytes| effect::variant_extras(bytes).ok())
+            })
+            .clone()
+            .or_else(|| self.effect_extras(effect))
+    }
+
+    fn x2_model_glb(&self, path: &str) -> Result<Vec<u8>> {
+        let archive = self
+            .x2_archive()
+            .ok_or_else(|| Error::Missing("data/FFX2_Data.vbf".to_string()))?;
+        let bytes = self.read_x2(path)?;
+        let model =
+            ffx_phyre::Model::parse(&bytes).map_err(|e| Error::Model(format!("{path}: {e}")))?;
+        let mut pngs: HashMap<String, Option<Vec<u8>>> = HashMap::new();
+        let glb = model.to_glb_with(
+            false,
+            |t| {
+                let x2_tex = t.archive_path().replacen("ffx_data/", "ffx-2_data/", 1);
+                pngs.entry(x2_tex)
+                    .or_insert_with_key(|p| {
+                        let entry = archive.find(p)?;
+                        let tx = ffx_phyre::Texture::parse(archive.read(entry).ok()?).ok()?;
+                        Some(tx.to_png())
+                    })
+                    .clone()
+            },
+            &[],
+        );
+        let tags = morph::tags(&bytes);
+        let model_ids = segment_model_ids(&bytes);
+        let cloth = if path.contains("/chr/") {
+            segment_cloth(&bytes)
+        } else {
+            Vec::new()
+        };
+        let morphs = morph::read(&bytes);
+        let part_ids = ids::ModelIds::of(path, &model);
+        edit_glb(&glb, |doc, bin| {
+            self.add_x2_extras(&model, &tags, doc);
+            add_morph_targets(&model, &morphs, doc, bin);
+            add_color_morph_streams(&model, doc, bin);
+            add_model_ids(&model_ids, doc);
+            add_cloth(&cloth, doc, bin);
+            fill_texcoord_gaps(doc);
+            add_ids(&model, &part_ids, doc);
+        })
+        .ok_or_else(|| Error::Model(format!("{path}: bad glTF from the export")))
+    }
+
+    fn add_x2_extras(&self, model: &ffx_phyre::Model, tags: &[morph::Tags], doc: &mut Value) {
+        if let Some(mats) = doc.get_mut("materials").and_then(Value::as_array_mut) {
+            for (m, src) in mats.iter_mut().zip(&model.materials) {
+                let Some(fx) = src.effect.as_deref().and_then(|e| self.x2_effect_extras(e)) else {
+                    continue;
+                };
+                if !m["extras"].is_object() {
+                    m["extras"] = json!({});
+                }
+                if let (Some(extras), Some(add)) = (m["extras"].as_object_mut(), fx.as_object()) {
+                    for (k, v) in add {
+                        extras.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+        let texcoords = match doc.get_mut("meshes").and_then(Value::as_array_mut) {
+            Some(meshes) => self.mesh_extras(model, None, tags, meshes),
+            None => HashMap::new(),
+        };
+        if let Some(mats) = doc.get_mut("materials").and_then(Value::as_array_mut) {
+            for (i, (t, c)) in texcoords {
+                if let Some(m) = mats.get_mut(i).filter(|m| m["extras"].is_object()) {
+                    m["extras"]["ffx_texcoords"] = t;
+                    m["extras"]["ffx_colors"] = c;
+                }
+            }
+        }
+        if !doc["asset"].is_object() {
+            doc["asset"] = json!({"version": "2.0"});
+        }
+        doc["asset"]["extras"] = json!({"ffx_import": FORMAT});
     }
 
     /// The archive's paths containing `needle` (lower case), sorted.
@@ -1378,11 +1547,26 @@ impl Importer {
     }
 
     /// The character model `model` imported under `cache`
-    /// (`<cache>/chr/<model>.glb`).
+    /// (`<cache>/chr/<model>.glb`). Names prefixed with `x2_` import from the
+    /// sibling `data/FFX2_Data.vbf` archive.
     ///
     /// # Errors
     /// When `model` names no character, or as [`Importer::import`].
     pub fn import_character(&self, model: &str, cache: &Path) -> Result<PathBuf> {
+        let trimmed = model.trim().to_ascii_lowercase();
+        if let Some(x2_name) = trimmed.strip_prefix("x2_") {
+            let path =
+                x2_character_model_path(x2_name).ok_or_else(|| Error::Missing(model.to_string()))?;
+            let out = cache.join("chr").join(format!("{trimmed}.glb"));
+            if !out.is_file() || glb_format(&out) != Some(FORMAT) {
+                let glb = none_without_meshes(self.x2_model_glb(&path), || {
+                    format!("{model} has no drawable meshes")
+                })?;
+                write_glb(&out, &glb)?;
+            }
+            self.write_x2_rig_map(&trimmed, x2_name, &out);
+            return Ok(out);
+        }
         let path = character_model_path(model).ok_or_else(|| Error::Missing(model.to_string()))?;
         let name = file_stem(&path);
         match none_without_meshes(
@@ -2218,6 +2402,81 @@ mod tests {
         );
         assert_eq!(character_model_path("x001"), None);
         assert_eq!(character_model_path("c0/1"), None);
+        assert_eq!(
+            x2_character_model_path("c001").as_deref(),
+            Some("ffx-2_data/gamedata/ps3data/chr/pc/c001/mdl/d3d11/c001.dae.phyre")
+        );
+        assert_eq!(
+            x2_character_model_path("c026").as_deref(),
+            Some("ffx-2_data/gamedata/ps3data/chr/pc/c026/mdl/d3d11/c026.dae.phyre")
+        );
+        assert_eq!(x2_character_model_path("x001"), None);
+        assert_eq!(
+            chars::x2_chr_path("c026").as_deref(),
+            Some("ffx_ps2/ffx2/master/jppc/chr/pc/c026/mdl/c026.chr")
+        );
+        assert!(x2_disabled_flag(Some("1")));
+        assert!(x2_disabled_flag(Some("true")));
+        assert!(x2_disabled_flag(Some("YES")));
+        assert!(!x2_disabled_flag(Some("0")));
+        assert!(!x2_disabled_flag(Some("")));
+        assert!(!x2_disabled_flag(None));
+    }
+
+    #[test]
+    fn x2_default_models_import_rig_points_cloth_and_idle() {
+        let Some(dir) = crate::test_support::game_dir("x2_default_models_import_rig_points_cloth_and_idle") else {
+            return;
+        };
+        let imp = Importer::open(&dir).unwrap();
+        if !imp.has_x2_archive() {
+            return;
+        }
+        let cache = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("ffx-import-test-x2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cache);
+        for (model, min_cloth) in [
+            ("x2_c001", 6usize),
+            ("x2_c026", 11),
+            ("x2_c201", 6),
+            ("x2_c202", 13),
+        ] {
+            let glb = imp.import_character(model, &cache).unwrap();
+            let raw = std::fs::read(&glb).unwrap();
+            assert_eq!(&raw[0..4], b"glTF", "{model} must export a valid GLB");
+            let rig_file = glb.with_extension("rig.json");
+            let rig_text = std::fs::read_to_string(&rig_file).unwrap();
+            let rig_val: Value = serde_json::from_str(&rig_text).unwrap();
+            assert_eq!(rig_val["kind"].as_str(), Some("person"), "{model}");
+            assert!(
+                rig_val["bones"].as_array().map_or(0, Vec::len) >= 22,
+                "{model} needs >=22 canonical bones"
+            );
+            assert!(
+                rig_val["chains"]
+                    .as_array()
+                    .is_some_and(|cs| cs.iter().any(|c| c["name"].as_str().is_some_and(|n| n.starts_with("Cloth")))),
+                "{model} expected Cloth.* chain(s) in rig.json"
+            );
+            let pts = imp.character_points(model);
+            assert!(pts.iter().any(|p| p.id == 0x0e), "{model} missing weapon point 0x0e");
+            assert!(pts.iter().any(|p| p.id == 0x0f), "{model} missing armour point 0x0f");
+            let cloth = imp.character_cloth_params(model);
+            assert!(
+                cloth.len() >= min_cloth,
+                "{model} expected >={min_cloth} cloth strands, got {}",
+                cloth.len()
+            );
+        }
+        for model in ["x2_c001", "x2_c026"] {
+            let idle = imp.battle_idle(model).expect("x2 battle idle");
+            let clip = imp
+                .motion_clip(model, idle)
+                .expect("x2 battle idle clip");
+            assert!(clip.frames > 1 && clip.bones > 100, "{model} bad idle clip");
+        }
+        let _ = std::fs::remove_dir_all(&cache);
     }
 
     fn glb_json(glb: &[u8]) -> Value {
