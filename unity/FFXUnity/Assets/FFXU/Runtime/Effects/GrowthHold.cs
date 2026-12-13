@@ -16,12 +16,15 @@ namespace FFXU.Runtime.Effects
     /// game's mist.
     /// So a draw that grew since the update before (the same key, the n-th of it, the same texture) draws only the
     /// vertices it had then, for this one update; a new draw, a shrunk one or one of the same size is drawn whole.
-    /// Lane B271: "had then" is the most the draw was drawn whole with within <see cref="RecentlyWhole"/> updates,
-    /// not only at the update before. Seymour's battle (mcyt06) draws Shiva's cold air as sprites that cross-fade between animation frames:
-    /// one quad on a frame, two quads at the same place between frames (4, 8, 8, 4, 4, 8 vertices). The second quad's
-    /// slots were filled by the game one or two updates before, so they are not unwritten memory; holding them hid half
-    /// the sprite's light on every cross-fade, an every-update flicker at 1.5x (owner report 1606_2). The Thunder Plains
-    /// sheets only ever grow to sizes they never had (16, 48, 80; 160, 768, 1472), so they are held as before.
+    /// Lane B271: one exception. Seymour's battle (mcyt06) draws Shiva's cold air as sprites that cross-fade between
+    /// animation frames: one quad on a frame, two quads at the same place between frames (4, 8, 8, 4, 4, 8 vertices).
+    /// Holding each re-growth hid half the sprite's light on every cross-fade, an every-update flicker at 1.5x (owner
+    /// report 1606_2). So a draw that grows back exactly to the most it was drawn whole with within
+    /// <see cref="RecentlyWhole"/> updates, and whose every new vertex lies on the kept vertex of the same place in the
+    /// draw (<see cref="Overlaps"/>), is drawn whole. Neither part proves the new slots were written (the game's fill
+    /// buffers are a ring that resets every frame), but together they pick out the cross-fade: 401 of the 406 held
+    /// cold-air draws in the census, and none of the kami00 mist growths in B248's censuses 3-9 (their new vertices are
+    /// new places), which stay held as before.
     /// <see cref="Apply"/> stamps each draw's <see cref="EffectDrawView.Draw.HeldVertices"/> on the capture once so
     /// every consumer (<c>Build</c>, always-1x <c>AtOne</c>, <c>FallingWaterShapes</c>, <c>Ui2dOverlay</c>,
     /// <c>FireScreenProbe</c>, per-draw replacements) sees the exact same held count, and <see cref="WithholdHeld"/>
@@ -33,13 +36,15 @@ namespace FFXU.Runtime.Effects
         internal const uint MostApart = 4;
 
         /// <summary>
-        /// Lane B271: a draw drawn whole with at least this many vertices within this many updates has had those slots
-        /// written by the game, so growing back to them is not held. Shiva's cold-air sprites grow back 2-7 updates
-        /// after they shrank (mcyt06 census: 190 at 2, 147 at 4, 19 at 5-7).
+        /// Lane B271: how many updates a draw's most drawn-whole size is remembered for the cross-fade exception. Shiva's
+        /// cold-air sprites grow back 2-7 updates after they shrank (mcyt06 census: 190 at 2, 147 at 4, 19 at 5-7).
         /// </summary>
         internal const uint RecentlyWhole = 8;
 
-        /// <summary>Developer flag <c>--fx-hold-last-only</c>: the rule before B271 (compare with the update before only), for before/after runs.</summary>
+        /// <summary>Lane B271: how far (units, each axis) a cross-fade's new vertex may lie from the kept vertex it repeats.</summary>
+        internal const float SamePlace = 1e-3f;
+
+        /// <summary>Developer flag <c>--fx-hold-last-only</c>: the rule before B271 (no cross-fade exception), for before/after runs.</summary>
         internal static bool LastOnly = GameSettings.Flag("fx-hold-last-only");
 
         /// <summary>Out-of-range sentinel position (fails <see cref="EffectDrawView.ValidPoint"/>) for withheld blend slots.</summary>
@@ -75,9 +80,11 @@ namespace FFXU.Runtime.Effects
 
         /// <summary>
         /// How many of draw <paramref name="key"/>'s <paramref name="vertices"/> vertices to draw this update (its first
-        /// ones): all, or, when it has grown past the most it was drawn whole with lately, only that many.
+        /// ones): all, or, when it has grown since the update compared, only the vertices it had then. The draw's points
+        /// (<paramref name="positions"/> from <paramref name="first"/>) are needed for the B271 cross-fade exception;
+        /// without them every growth is held.
         /// </summary>
-        internal int Visible(ulong key, string? texture, int vertices)
+        internal int Visible(ulong key, string? texture, int vertices, Vector3[]? positions = null, int first = 0)
         {
             _nth.TryGetValue(key, out int n); _nth[key] = n + 1;
             string tex = texture ?? "";
@@ -87,16 +94,37 @@ namespace FFXU.Runtime.Effects
                 _now[id] = (vertices, tex, vertices, _update);
                 return vertices;
             }
-            // the most it was drawn whole with within RecentlyWhole updates (B271), else what it had at the update compared
-            bool recentWhole = !LastOnly && was.High > 0 && _update - was.HighAt <= RecentlyWhole;
-            int had = recentWhole && was.High > was.Vertices ? was.High : was.Vertices;
+            int had = was.Vertices;
             int visible = vertices <= had || had == 0 ? vertices : had;
+            // B271: the most it was drawn whole with lately, if that is still remembered
+            bool recentWhole = was.High > 0 && _update - was.HighAt <= RecentlyWhole;
+            if (visible < vertices && !LastOnly && recentWhole && vertices == was.High && Overlaps(positions, first, had, vertices))
+                visible = vertices;
             if (visible < vertices) Held++;
-            // only a count drawn whole counts as had: a held growth that shrinks and grows again is held again
+            // only a count drawn whole counts: a held growth that shrinks and grows again is held again
             (int high, uint at) = recentWhole ? (was.High, was.HighAt) : (0, 0u);
             if (visible == vertices && vertices >= high) (high, at) = (vertices, _update);
             _now[id] = (vertices, tex, high, at);
             return visible;
+        }
+
+        /// <summary>
+        /// Lane B271: whether vertices <paramref name="had"/>..<paramref name="vertices"/> of a draw (from
+        /// <paramref name="first"/> in <paramref name="positions"/>) each lie on the vertex <paramref name="had"/> before
+        /// them, as a sprite's second quad does while it cross-fades to the next animation frame.
+        /// </summary>
+        internal static bool Overlaps(Vector3[]? positions, int first, int had, int vertices)
+        {
+            int added = vertices - had;
+            if (positions == null || had <= 0 || added <= 0 || added > had || first < 0 || first + vertices > positions.Length)
+                return false;
+            for (int k = 0; k < added; k++)
+            {
+                Vector3 a = positions[first + k], b = positions[first + had + k];
+                if (!(Math.Abs(a.x - b.x) <= SamePlace && Math.Abs(a.y - b.y) <= SamePlace && Math.Abs(a.z - b.z) <= SamePlace))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>Ends the capture: its draw sizes are what the next capture is compared with.</summary>
@@ -119,7 +147,7 @@ namespace FFXU.Runtime.Effects
             {
                 var d = draws[i];
                 int whole = d.Vertices;
-                int visible = Visible(d.Key, d.Texture, whole);
+                int visible = Visible(d.Key, d.Texture, whole, frame.Positions, d.First);
                 d.HeldVertices = whole - visible;
                 draws[i] = d;
             }

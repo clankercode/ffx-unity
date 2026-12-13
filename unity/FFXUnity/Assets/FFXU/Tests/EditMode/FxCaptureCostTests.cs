@@ -626,47 +626,110 @@ public sealed class FxCaptureCostTests
         g.End();
     }
 
-    [Test]
-    public void ADrawGrowingBackToARecentWholeSizeIsNotHeld()
+    // lane B271: a quad (4 points) and, between animation frames, a second quad on the same 4 points (a cross-fade);
+    // or 4 more points somewhere else (a sheet growing, B248)
+    private static Vector3[] Quads(bool crossFade, int vertices)
     {
-        // lane B271 (owner report 1606_2): Shiva's cold air in mcyt06 is sprites that cross-fade between animation frames,
-        // one quad on a frame and two between (4, 8, 8, 4, 4, 8 vertices). Holding each re-growth hid half the sprite on
-        // every cross-fade: an every-update flicker at 1.5x. Slots the draw was drawn whole with lately were written by
-        // the game, so growing back to them draws whole; growing past them is still held for one update (B248).
-        var g = new GrowthHold();
-        int[] sizes = { 4, 8, 8, 4, 4, 8, 4, 8, 8, 4 };
-        int[] shown = { 4, 4, 8, 4, 4, 8, 4, 8, 8, 4 };
+        var p = new Vector3[16];
+        for (int k = 0; k < 4; k++) p[k] = new Vector3(3.2f + k, 16.2f - k, -45.7f);
+        for (int k = 4; k < vertices; k++) p[k] = crossFade ? p[k - 4] : p[k - 4] + new Vector3(0, 0, 2);
+        return p;
+    }
+
+    private static int[] Run(GrowthHold g, uint from, int[] sizes, bool crossFade = true)
+    {
+        var shown = new int[sizes.Length];
         for (int i = 0; i < sizes.Length; i++)
         {
-            g.Begin((uint)(200 + i));
-            Assert.AreEqual(shown[i], g.Visible(9, "cold", sizes[i]), $"update {200 + i}: {sizes[i]} vertices");
+            g.Begin(from + (uint)i);
+            shown[i] = g.Visible(9, "cold", sizes[i], Quads(crossFade, sizes[i]), 0);
             g.End();
         }
+        return shown;
+    }
 
-        // growing past the most it had lately is held, as is growing back to a size it was never drawn whole with
-        g.Begin(210);
-        Assert.AreEqual(8, g.Visible(9, "cold", 12), "past the recent most: held");
-        g.End();
-        g.Begin(211);
-        Assert.AreEqual(4, g.Visible(9, "cold", 4));
-        g.End();
-        g.Begin(212);
-        Assert.AreEqual(8, g.Visible(9, "cold", 12), "12 was held, never drawn whole: held again (to the 8 drawn whole)");
-        g.End();
+    [Test]
+    public void ACrossFadeGrowingBackToARecentWholeSizeIsNotHeld()
+    {
+        // lane B271 (owner report 1606_2): Shiva's cold air in mcyt06 is sprites that cross-fade between animation
+        // frames, one quad on a frame and two at the same place between (4, 8, 8, 4, 4, 8 vertices). Holding each
+        // re-growth hid half the sprite on every cross-fade: an every-update flicker at 1.5x. Growing back exactly to
+        // the most it was drawn whole with lately, every new point on a kept one, draws whole; anything else is held.
+        bool was = GrowthHold.LastOnly;
+        try
+        {
+            GrowthHold.LastOnly = false;
+            var g = new GrowthHold();
+            CollectionAssert.AreEqual(new[] { 4, 4, 8, 4, 4, 8, 4, 8, 8, 4 },
+                Run(g, 200, new[] { 4, 8, 8, 4, 4, 8, 4, 8, 8, 4 }), "cross-fades: only the first growth is held");
 
-        // too long ago: what it had at the update before counts again
-        g.Begin(213); Assert.AreEqual(4, g.Visible(9, "cold", 4)); g.End();
-        for (uint u = 214; u <= 214 + GrowthHold.RecentlyWhole; u++) { g.Begin(u); g.Visible(9, "cold", 4); g.End(); }
-        g.Begin(215 + GrowthHold.RecentlyWhole);
-        Assert.AreEqual(4, g.Visible(9, "cold", 8), "drawn whole at 8 too long ago: held");
-        g.End();
+            // the same sizes, but the new points are new places (a mist sheet growing back, B248): held every time
+            g = new GrowthHold();
+            CollectionAssert.AreEqual(new[] { 4, 4, 8, 4, 4, 4, 4, 4, 8, 4 },
+                Run(g, 200, new[] { 4, 8, 8, 4, 4, 8, 4, 8, 8, 4 }, crossFade: false), "not a cross-fade: held");
+
+            // growing back to less than the recent most is held, even on the same points (the most was 8)
+            g = new GrowthHold();
+            Run(g, 300, new[] { 4, 8, 8, 4 });
+            g.Begin(304);
+            var p = Quads(true, 8); p[6] = p[2]; p[7] = p[3];
+            Assert.AreEqual(4, g.Visible(9, "cold", 6, p, 0), "6 of a recent 8: held");
+            g.End();
+
+            // a rebuild of the same update draws the same
+            g = new GrowthHold();
+            Run(g, 600, new[] { 4, 8, 8, 4 });
+            g.Begin(604); Assert.AreEqual(8, g.Visible(9, "cold", 8, Quads(true, 8), 0)); g.End();
+            g.Begin(604); Assert.AreEqual(8, g.Visible(9, "cold", 8, Quads(true, 8), 0), "a rebuild: the same"); g.End();
+
+            // without the points (a caller that has none) every growth is held, as before B271
+            g = new GrowthHold();
+            Run(g, 400, new[] { 4, 8, 8, 4 });
+            g.Begin(404); Assert.AreEqual(4, g.Visible(9, "cold", 8)); g.End();
+        }
+        finally { GrowthHold.LastOnly = was; }
+    }
+
+    [Test]
+    public void ACrossFadeIsRememberedForRecentlyWholeUpdatesExactly()
+    {
+        // lane B271: 8 drawn whole at update 501; at 4 since. Growing back at 501 + RecentlyWhole draws whole, one
+        // update later it is held.
+        bool was = GrowthHold.LastOnly;
+        try
+        {
+            GrowthHold.LastOnly = false;
+            foreach (uint late in new[] { 0u, 1u })
+            {
+                var g = new GrowthHold();
+                Run(g, 500, new[] { 8, 8 });
+                uint back = 501 + GrowthHold.RecentlyWhole + late;
+                for (uint u = 502; u < back; u++) { g.Begin(u); g.Visible(9, "cold", 4, Quads(true, 4), 0); g.End(); }
+                g.Begin(back);
+                Assert.AreEqual(late == 0 ? 8 : 4, g.Visible(9, "cold", 8, Quads(true, 8), 0), $"{back - 501} updates after");
+                g.End();
+            }
+        }
+        finally { GrowthHold.LastOnly = was; }
+    }
+
+    [Test]
+    public void OverlapsNeedsEveryNewPointOnTheKeptOne()
+    {
+        var p = Quads(true, 8);
+        Assert.IsTrue(GrowthHold.Overlaps(p, 0, 4, 8));
+        p[7] += new Vector3(0, 0.01f, 0);
+        Assert.IsFalse(GrowthHold.Overlaps(p, 0, 4, 8), "one point 0.01 off");
+        Assert.IsFalse(GrowthHold.Overlaps(Quads(true, 8), 0, 2, 8), "more new points than kept");
+        Assert.IsFalse(GrowthHold.Overlaps(Quads(true, 8), 10, 4, 8), "past the array");
+        Assert.IsFalse(GrowthHold.Overlaps(null, 0, 4, 8));
     }
 
     [Test]
     public void LastOnlyFlagHoldsEveryRegrowthAsBefore()
     {
-        // lane B271: --fx-hold-last-only keeps the rule before the fix (compare with the update before only), for the
-        // before/after cost and flicker runs on one build
+        // lane B271: --fx-hold-last-only keeps the rule before the fix (no cross-fade exception), for the before/after
+        // cost and flicker runs on one build
         bool was = GrowthHold.LastOnly;
         try
         {
@@ -677,7 +740,7 @@ public sealed class FxCaptureCostTests
             for (int i = 0; i < sizes.Length; i++)
             {
                 g.Begin((uint)(300 + i));
-                Assert.AreEqual(shown[i], g.Visible(9, "cold", sizes[i]), $"update {300 + i}");
+                Assert.AreEqual(shown[i], g.Visible(9, "cold", sizes[i], Quads(true, sizes[i]), 0), $"update {300 + i}");
                 g.End();
             }
         }
