@@ -757,6 +757,14 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
 - **Crash during Anima's overdrive** (mcyt06, Seymour; urgent): unported `MSVCR110.dll!_CIcos` stub 0x030003fc from
   `op_rot_point` <- `opus_camera_limit` <- `magic_0154.dll`. → **lane B265 `anima-crash`** (Opus high; brief
   `docs/lanes/briefs/B265-anima-crash.md`).
+  **Landed 62d05ebad** (lane f641146cf; Opus-high review: land with follow-ups, fixes 3d7b32c3c crt_math fallback
+  logged once + all 11 `_libm_sse2` tested, ef03a4bc8 `--frames-supercharge`). Cause: `rcAngle2D` is a 4-word call,
+  call_float capped at 3 words → NaN → `_CIcos(NaN)`; carried patch `docs/upstream/ffx-rust-float-calls.patch`.
+  Native 643/0, sweep 3/3. Overdrive (magic 154) not reached live: party KO'd first. Follow-ups:
+  (a) **hard crash in `Physics.Simulate` from `RagdollDirector.After`** when a 3rd party member falls to Anima's Pain
+  (Remastered ×4) → **lane B278 `ragdoll-crash`** (urgent; brief `docs/lanes/briefs/B278-ragdoll-crash.md`);
+  (b) a dev hook to make the overdrive live-checkable; (c) the segment test should assert its outputs;
+  (d) compare the `_CI*` fallbacks with the real DLL once a Unicorn build exists.
 - **Stop screen unreadable at 16:9** (headline is the whole chain, buttons under the hints and off the panel).
   → **lane B266 `stop-screen`** (Opus medium; brief `docs/lanes/briefs/B266-stop-screen.md`).
   **B266 landed 856c6e67e** (head 48705f8f4; Opus-medium review: land with follow-ups, 2 fixes: the load-failure

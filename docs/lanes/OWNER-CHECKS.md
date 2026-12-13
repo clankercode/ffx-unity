@@ -1862,6 +1862,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Anima crash before B265 lands), at a normal 16:9 window: a short headline, the report scrolls, every button is
      visible and reachable by keys, pad and mouse; Copy report copies the full text.
      Result:
+246. **Anima's overdrive no longer stops the game** (B265 anima-crash, 62d05ebad). Load your save from the crash
+     (ffx_284, Macalania Temple, by Seymour's door) and fight Seymour until Anima uses Oblivion, in both looks (F7):
+     the battle goes on, no "game stopped" screen. If the player log has a line starting `crt_math:`, send it.
+     Known separate risk until B278 lands: the window can close when a third party member falls to Anima's attacks
+     in Remastered; the Ragdolls setting off (or Classic) avoids it.
+     Result:
 
 ## Done
 
