@@ -18,6 +18,7 @@ namespace FFXU.Runtime.UI.SphereGrid
         private const int MaxIndicesPerChunk = 96000;
         internal const float MaxChordErrorPx = 0.20f;
         internal const float MaxSegmentAngleRad = 0.20f;
+        internal const float MaxMiterRatio = 1.6f;
         internal const int MaxArcSegments = 128;
         internal const int MaxRingSegments = 192;
         private const int MaxStripPoints = MaxRingSegments + 1;
@@ -854,7 +855,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                     {
                         m /= Mathf.Sqrt(mLenSq);
                         float cosHalf = Vector2.Dot(m, nOut);
-                        float miterScale = 1f / Mathf.Max(cosHalf, 0.35f);
+                        float miterScale = Mathf.Min(1f / Mathf.Max(cosHalf, 1e-4f), MaxMiterRatio);
                         dstOffsets[k] = m * (halfWidth * miterScale);
                     }
                 }
