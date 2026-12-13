@@ -771,6 +771,10 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
   before Seymour; a choice then leaves the skip not working on the way out. Owner save 290 (after Seymour) for the
   way out: `.scratch/owner-2026-12-13d/`. → **lane B268 `macalania-cloister`** (Opus high; brief
   `docs/lanes/briefs/B268-macalania-cloister.md`).
+- **Owner idea 2026-12-13 17:2x:** in battle, an icon over each enemy that can still teach Kimahri a Ronso Rage
+  (Lancet), as a Lua mod. Needs Lua API 10 (each enemy's Rage, Kimahri's learnt Rages, a learnt event) and a
+  bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
+  `docs/lanes/briefs/B270-ronso-hint.md`).
 
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
