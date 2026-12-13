@@ -80,7 +80,7 @@ namespace FFXU.Runtime
         private static readonly string? ClipDir = GameSettings.Arg("bench-clip");
         private static readonly string? ClipModel = GameSettings.Arg("bench-clip-model");
         private UI.Battle.Overdrive.FrameClip? _clip;
-        private bool _clipStarted, _aeonChosen;
+        private bool _clipStarted, _aeonChosen, _summonOpened;
 
         private sealed class LoopTiming
         {
@@ -309,7 +309,7 @@ namespace FFXU.Runtime
             double now = Time.realtimeSinceStartupAsDouble;
             var host = GameHost.Instance;
             if (host == null || host.Error.Length != 0) { Fail(host?.Error ?? "game host lost"); return; }
-            if (_window < 0 && now - _start > (_scene == "summon" ? 200 : 100)) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
+            if (_window < 0 && now - _start > (_scene == "summon" ? GameSettings.Float("bench-summon-wait", 200f) : 100)) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
             if (host.Game is not { } game || host.View.Current is not { } state || StateView3D.Instance is not { } world) return;
             if (_stall.Check(now, _scene, state.Update, 30, "the benchmark scene to keep updating"))
             { Fail(_stall.Message); return; }
@@ -451,15 +451,22 @@ namespace FFXU.Runtime
         /// </summary>
         private bool Summon(GameHost host, Snapshot s, double now)
         {
-            foreach (var a in s.Actors) if (a.Kind == 3 && GameStateView.Drawn(a)) return true;
+            // lane B271: with --bench-aeon the window waits for that aeon (a foe's aeon, Seymour's Anima, is Kind 3 too)
+            if (BenchAeon is not { Length: > 0 } || _aeonChosen)
+                foreach (var a in s.Actors) if (a.Kind == 3 && GameStateView.Drawn(a)) return true;
             if (_summonStep == 0) { _summonStep = 1; _nextTap = now + 3; }
+            if (!_summonAllowed && SummonAfter is { Length: > 0 } after)
+                foreach (var a in s.Actors)
+                    if (a.Model == after && GameStateView.Drawn(a)) { _summonAllowed = true; Debug.Log($"ffx bench: {after} drawn at update {s.Update}"); }
+            PaceSummon(host, s);
             if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return false;
             var m = s.Menus;
             int press = 0;
             if (m.BattleTarget.Open) press = Confirm;
             else if (m.BattleWindow != 0 && m.BattleIds.Length >= 2 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
             {
-                int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, "Summon"))
+                // before --bench-summon-after's model is drawn every fighter attacks (row 0), Yuna too
+                int row = m.BattleDepth == 0 ? (SummonAllowed ? Math.Max(0, Row(m, "Summon")) : 0)
                     : BenchAeon is { Length: > 0 } aeon ? Math.Max(0, Row(m, aeon)) : 0;
                 press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
             }
@@ -471,10 +478,34 @@ namespace FFXU.Runtime
             if (press == Confirm && !settled) return false;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
-            // the aeon list's confirm: its intro starts now (the clip's start without --bench-clip-model)
-            if (press == Confirm && m.BattleDepth > 0) _aeonChosen = true;
+            // the aeon list's confirm: its intro starts now (the clip's start without --bench-clip-model). Only the list
+            // the Summon row opened counts: another fighter's target window is a confirm at depth 1 too (lane B271)
+            if (press == Confirm && m.BattleDepth == 0) _summonOpened = !m.BattleTarget.Open && Row(m, "Summon") is >= 0 and var r && m.BattleCursor == r;
+            else if (press == Confirm && _summonOpened && !m.BattleTarget.Open) _aeonChosen = true;
             return false;
         }
+
+        /// <summary>
+        /// Lane B271: <c>--bench-fast-speed=S</c> plays the fight before the summon at S (a boss's first phase), and gives
+        /// the run's own speed back once Yuna's Summon row is offered or the clip's model is drawn.
+        /// </summary>
+        private void PaceSummon(GameHost host, Snapshot s)
+        {
+            if (FastSpeed <= 0 || host.Game is not { } game) return;
+            bool slow = _clipStarted || _aeonChosen || ClipWanted(s) || (SummonAllowed
+                && s.Menus.BattleWindow != 0 && s.Menus.BattleDepth == 0 && Row(s.Menus, "Summon") >= 0);
+            if (_runSpeed <= 0) _runSpeed = game.Speed; // the run's own speed (--speed or the user's setting)
+            double want = slow ? _runSpeed : FastSpeed;
+            if (Math.Abs(game.Speed - want) > 1e-3) { game.SetSpeed(want); Debug.Log($"ffx bench: speed {want:0.##}"); }
+        }
+
+        /// <summary>Lane B271: <c>--bench-summon-after=MODEL</c>: Yuna summons only once that model is drawn (Seymour's Anima, m125).</summary>
+        private static readonly string? SummonAfter = GameSettings.Arg("bench-summon-after");
+        private bool _summonAllowed;
+        private double _runSpeed;
+        private bool SummonAllowed => _summonAllowed || SummonAfter is not { Length: > 0 };
+
+        private static readonly double FastSpeed = GameSettings.Float("bench-fast-speed", 0f);
 
         /// <summary>Lane B271: the clip starts once the aeon is chosen (its intro), or with <c>--bench-clip-model=M</c> once that model is drawn.</summary>
         private bool ClipWanted(Snapshot s)
