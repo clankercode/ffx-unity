@@ -195,7 +195,6 @@ namespace FFXU.Tests
                 ("name entry", WithMenu(CutsceneSnapshot(), mainMask: CutsceneSkip.NameEntryMask), CutsceneSkip.StopReason.NameEntry),
                 ("field menu", WithMenu(CutsceneSnapshot(), mainMask: 0x2), CutsceneSkip.StopReason.Menu),
                 ("esc menu", WithMenu(CutsceneSnapshot(), escMenu: true), CutsceneSkip.StopReason.Menu),
-                ("battle window", WithMenu(CutsceneSnapshot(), battleWindow: 1), CutsceneSkip.StopReason.Menu),
                 ("save screen", WithMenu(CutsceneSnapshot(), saveState: 2), CutsceneSkip.StopReason.Menu),
                 ("sphere grid", WithSphereGrid(CutsceneSnapshot()), CutsceneSkip.StopReason.Menu),
                 ("battle", new Snapshot { Update = 100, World = new World { Map = 17, Battle = true } }, CutsceneSkip.StopReason.Battle),
@@ -223,6 +222,29 @@ namespace FFXU.Tests
                 Assert.That(speed, Is.EqualTo(2.0), $"{c.Name}: restored speed");
                 Assert.That(taps, Is.Zero, $"{c.Name}: must never tap confirm");
             }
+        }
+
+        [Test]
+        public void StaleBattleWindowOnFieldDoesNotBlockSkipOrMenus()
+        {
+            // B301: FFX leaves BTL_WINDOW_OPEN (Menus.BattleWindow) non-zero after leaving a battle.
+            // Outside battle (World.Battle == false) it is stale residue and must not block cutscene skip or cloister offers.
+            var fieldAfterBattle = WithMenu(CutsceneSnapshot(), battleWindow: 1);
+            Assert.That(CutsceneSkip.HasBlockingMenu(fieldAfterBattle), Is.False, "stale BattleWindow on field");
+            Assert.That(CutsceneSkip.CanStartInEngine(fieldAfterBattle, false, false), Is.True, "can skip cutscene after battle");
+
+            var skip = new CutsceneSkip();
+            double speed = 1.0;
+            Assert.That(skip.OnChord(fieldAfterBattle, false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            Assert.That(skip.Tick(WithMenu(CutsceneSnapshot(101), battleWindow: 1), false, false, true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.None));
+
+            // Inside an actual battle (World.Battle == true), BattleWindow is live and blocks both HasBlockingMenu and CutsceneSkip.
+            var liveBattle = WithMenu(new Snapshot { Update = 102, World = new World { Map = 17, Battle = true } }, battleWindow: 1);
+            Assert.That(CutsceneSkip.HasBlockingMenu(liveBattle), Is.True, "live BattleWindow during battle");
+            Assert.That(skip.Tick(liveBattle, false, false, true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
+                Is.EqualTo(CutsceneSkip.StopReason.Battle));
         }
 
         [Test]

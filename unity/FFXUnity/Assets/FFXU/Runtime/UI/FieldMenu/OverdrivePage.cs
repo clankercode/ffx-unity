@@ -38,10 +38,16 @@ namespace FFXU.Runtime.UI.FieldMenu
         private readonly Button _backBtn;
 
         private readonly OverdriveMenuState _state = new();
+        private readonly OverdriveMenuState _navState = new();
         private readonly OverdrivePageModel _model = new();
         private readonly OverdriveDriver _driver = new();
         private readonly StatusPage.UiTextBridge _textBridge = new();
         private byte[] _buffer = new byte[4096];
+        private byte[] _navBuffer = new byte[4096];
+        private MenuNavRepeat _navRepeat;
+        private bool _navActive;
+        private bool _navWaitRelease;
+        private int _confirmTakenFrame = -1;
 
         private const byte TapUp = 1 << 0, TapDown = 1 << 1, TapLeft = 1 << 2, TapRight = 1 << 3;
         private const byte TapConfirm = 1 << 4, TapCancel = 1 << 5;
@@ -98,6 +104,132 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool ClickTabForTest(int tab) => _visible && _driver.ClickTab(tab, _state, Time.realtimeSinceStartupAsDouble);
         internal bool ClickModeForTest(int gameListIndex, byte modeId) => _visible && _driver.ClickMode(gameListIndex, modeId, _state, Time.realtimeSinceStartupAsDouble);
         internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        internal bool LayoutNavActive => _navActive;
+
+        /// <summary>
+        /// Pure rule (lane B293): whether arrow/pad directions should be routed through FFXU's 17-mode layout
+        /// instead of the game's packed learned-only <c>LIMIT_WINDOW2</c> grid.
+        /// </summary>
+        public static bool ShouldUseLayoutNav(OverdriveMenuState? s) =>
+            s != null && s.Open && !s.IsFallback && !s.IsAeon
+            && s.Focus == OverdriveFocus.ModesList && s.LearnedModeCount > 0;
+
+        /// <summary>
+        /// Resolves a directional press over FFXU's 2-column 17-mode grid to the target mode's game list index
+        /// (<see cref="OverdriveModeRecord.GameListIndex"/>), or <c>-1</c> if no learned mode lies in that direction.
+        /// </summary>
+        public static int ResolveLayoutMove(OverdriveMenuState? state, int currentGameIndex, MenuNavDirection direction)
+        {
+            if (state == null || direction == MenuNavDirection.None) return -1;
+            int total = Math.Min((int)state.ModeCount, OverdriveMenuState.MaxModes);
+            if (total <= 0) return -1;
+            Span<MenuNavSlot> slots = stackalloc MenuNavSlot[OverdriveMenuState.MaxModes];
+            int count = 0;
+            for (int i = 0; i < total; i++)
+            {
+                var r = state.Modes[i];
+                if (!r.Learned || r.GameListIndex < 0) continue;
+                slots[count++] = new MenuNavSlot(r.GameListIndex, i % 2, i / 2);
+            }
+            return MenuLayoutNav.FindTarget(slots.Slice(0, count), currentGameIndex, direction);
+        }
+
+        /// <summary>
+        /// Called right before <see cref="GameInput.Poll"/> (via <see cref="FieldMenuView.SyncHorizontalNav"/>) so
+        /// raw arrow keys never leak into <c>LIMIT_WINDOW2</c>'s packed grid order while Set Mode is focused.
+        /// </summary>
+        internal bool SyncLayoutNav(Snapshot s, FfxGame game, bool blocked, double now)
+        {
+            if (blocked || (s.Menus.MainMask & (1u << Bit)) == 0)
+            {
+                ResetLayoutNav();
+                return false;
+            }
+            int n = game.OverdriveMenuState(ref _navBuffer);
+            if (n <= 0 || !_navState.Parse(_navBuffer, n) || !ShouldUseLayoutNav(_navState))
+            {
+                ResetLayoutNav();
+                return false;
+            }
+
+            // Review fix (B293): a layout move walks the game's cursor through the modes between (one tap per grid step,
+            // a few updates apart), so a raw Confirm in that window would equip a mode the player never saw lit. While a
+            // walk is in flight, Confirm is FFXU's: walk on to the drawn highlight, then confirm there.
+            if (_driver.FocusedModeTarget >= 0 && GameInput.ConfirmPressedThisFrame() && TakeConfirmDuringWalk(_navState, now))
+            {
+                GameInput.WithholdConfirmPress();
+                _confirmTakenFrame = Time.frameCount;
+            }
+
+            var held = GameInput.ReadHeldDirection();
+            if (!_navActive)
+            {
+                _navActive = true;
+                _navRepeat.Reset();
+                _navWaitRelease = held != MenuNavDirection.None;
+            }
+            if (_navWaitRelease)
+            {
+                if (held == MenuNavDirection.None) _navWaitRelease = false;
+                return true;
+            }
+
+            var step = MenuLayoutNav.StepRepeat(ref _navRepeat, held, now);
+            if (step != MenuNavDirection.None)
+                ApplyLayoutDirection(_navState, step, now);
+            return true;
+        }
+
+        /// <summary>
+        /// Turns a Confirm pressed while a layout walk is in flight into "walk to the drawn highlight, then confirm"
+        /// (the driver's click-to-equip goal). False when no walk is in flight or the target mode is unknown.
+        /// </summary>
+        internal bool TakeConfirmDuringWalk(OverdriveMenuState st, double now)
+        {
+            int target = _driver.FocusedModeTarget;
+            if (target < 0 || !ShouldUseLayoutNav(st)) return false;
+            int total = Math.Min((int)st.ModeCount, OverdriveMenuState.MaxModes);
+            for (int i = 0; i < total; i++)
+            {
+                var r = st.Modes[i];
+                if (r.Learned && r.GameListIndex == target)
+                    return _driver.ClickMode(target, r.ModeId, st, now);
+            }
+            return false;
+        }
+
+        internal int StepLayoutDirectionForTest(MenuNavDirection direction, double now) =>
+            ApplyLayoutDirection(_state, direction, now);
+
+        internal int StepLayoutDirectionForTest(OverdriveMenuState state, MenuNavDirection direction, double now) =>
+            ApplyLayoutDirection(state, direction, now);
+
+        private int ApplyLayoutDirection(OverdriveMenuState st, MenuNavDirection direction, double now)
+        {
+            if (!ShouldUseLayoutNav(st) || direction == MenuNavDirection.None) return -1;
+            if (_inspectedModeId >= 0)
+            {
+                _inspectedModeId = -1;
+                _hasChangeKey = false;
+            }
+            int origin = _driver.FocusedModeTarget >= 0 ? _driver.FocusedModeTarget : st.ListCursor;
+            int target = ResolveLayoutMove(st, origin, direction);
+            if (target >= 0)
+            {
+                _driver.FocusMode(target, st, now);
+                return target;
+            }
+            // No learned mode in that direction: stay put (cancel any pending mouse click-to-equip).
+            if (_driver.Busy && _driver.FocusedModeTarget < 0) _driver.Clear();
+            return -1;
+        }
+
+        internal void ResetLayoutNav()
+        {
+            _navActive = false;
+            _navWaitRelease = false;
+            _navRepeat.Reset();
+        }
 
         internal OverdrivePage(VisualElement safe, Ui? ui)
         {
@@ -246,6 +378,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _lastFocusKey = -1;
                 _scrollOverride = -1;
                 _window = default;
+                ResetLayoutNav();
                 _driver.Reset();
                 ClearOwnedTaps(_lastHost, TapAll);
                 _state.Clear();
@@ -429,7 +562,10 @@ namespace FFXU.Runtime.UI.FieldMenu
                 && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open && !_state.IsFallback;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
-            bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0 || _inspectedModeId >= 0) && PlayerPressedNavKey();
+            // The Confirm the layout walk took this frame (SyncLayoutNav) is the goal's own, not a player override.
+            bool confirmTaken = _confirmTakenFrame == Time.frameCount;
+            bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0 || _inspectedModeId >= 0)
+                && (_navActive ? PlayerPressedNonDirectionalNavKey(confirmTaken) : PlayerPressedNavKey());
             if (playerActed && _inspectedModeId >= 0)
             {
                 _inspectedModeId = -1;
@@ -564,6 +700,24 @@ namespace FFXU.Runtime.UI.FieldMenu
             float w = tree.width > 0f ? tree.width : Screen.width;
             return (h > 0f && h <= StatusOverdriveTheme.CompactViewportHeight)
                 || (w > 0f && w <= StatusOverdriveTheme.CompactViewportWidth);
+        }
+
+        private static bool PlayerPressedNonDirectionalNavKey(bool confirmTaken)
+        {
+            if (PcMenuRouting.MouseBack) return true;
+            var kb = Keyboard.current;
+            if (kb != null && (kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame))
+                return true;
+            if (!confirmTaken && kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
+                || kb.cKey.wasPressedThisFrame))
+                return true;
+            var pad = Gamepad.current;
+            if (pad != null && (pad.buttonEast.wasPressedThisFrame
+                || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame))
+                return true;
+            if (!confirmTaken && pad != null && pad.buttonSouth.wasPressedThisFrame)
+                return true;
+            return false;
         }
 
         private static bool PlayerPressedNavKey()
