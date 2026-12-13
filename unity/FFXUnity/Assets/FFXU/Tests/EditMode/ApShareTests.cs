@@ -263,5 +263,57 @@ namespace FFXU.Tests
                 if (host != null) UnityEngine.Object.DestroyImmediate(host);
             }
         }
+
+        /// <summary>
+        /// Lane B285 review: a command-line row that also has <c>enabledWhen</c> (Smooth hands: greyed in Classic) keeps
+        /// <c>pc-binding-fixed</c> when <c>Refresh</c> re-enables it after a switch to Remastered, and still refuses
+        /// writes, while an unpinned <c>enabledWhen</c> row (Water) loses the grey.
+        /// </summary>
+        [Test]
+        public void PinnedRowStaysGreyedWhenRefreshReenablesIt()
+        {
+            bool savedSmooth = UserSettings.Current.SmoothHands;
+            GameObject host = null;
+            PauseView view = null;
+            try
+            {
+                FFXU.Runtime.Looks.ModelDetail.ModelDetailSettings.OverrideCliForTest(smoothHands: true, highDetailField: null);
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+                UserSettings.Current.SmoothHands = false;
+
+                host = new GameObject("Pinned row refresh test");
+                var ui = host.AddComponent<Ui>();
+                view = new PauseView(new VisualElement(), ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.GraphicsPage);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "Smooth hands", out bool en0, out bool grey0), Is.True);
+                Assert.That(en0, Is.False, "Classic disables Smooth hands");
+                Assert.That(grey0, Is.True);
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "Water", out _, out bool water0), Is.True);
+                Assert.That(water0, Is.True, "Classic greys Water");
+
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                options.Show(null, null); // re-reads every page (Refresh)
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "Water", out bool waterEn, out bool water1), Is.True);
+                Assert.That(waterEn && !water1, Is.True, "Refresh ran: unpinned Water is enabled and not greyed in Remastered");
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "Smooth hands", out bool en1, out bool grey1), Is.True);
+                Assert.That(en1, Is.True, "Remastered re-enables the row (focusable)");
+                Assert.That(grey1, Is.True, "--smooth-hands pins the row: it stays greyed after Refresh");
+                Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Smooth hands", 1), Is.True);
+                Assert.That(UserSettings.Current.SmoothHands, Is.False, "a pinned row refuses writes");
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "Smooth hands", out _, out bool grey2), Is.True);
+                Assert.That(grey2, Is.True, "still greyed after a refused step");
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.ModelDetail.ModelDetailSettings.ResetForTest();
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                UserSettings.Current.SmoothHands = savedSmooth;
+                view?.Dispose();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
     }
 }
