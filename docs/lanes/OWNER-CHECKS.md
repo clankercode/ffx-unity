@@ -1868,6 +1868,39 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Known separate risk until B278 lands: the window can close when a third party member falls to Anima's attacks
      in Remastered; the Ragdolls setting off (or Classic) avoids it.
      Result:
+247. **Interface scale from 30% to 400%** (B273 ui-scale, dd79bbcb6). Settings › Interface › Interface scale, any
+     landscape window: 100% looks smaller than build 150; dragging the slider moves the value and the size
+     changes on release; Left/Right, the pad and the wheel step 5% below 100%, then 10%, then 25%. Above 162% the
+     label reads "400% (fits at 162%)" and the Esc menu, battle and dialogue stay on screen; at 30% all is tiny
+     but drawn. Say if 400% should really be bigger than 162% on your 3440×1440 (a design change).
+     Result:
+248. **Recorded spheres play clean** (B275 sphere-playback, 0ea467332). In build 156 or later, play Jyscal's sphere
+     (Guadosalam) and the Macalania sphere at ×2 in Remastered and in Classic: the water sheet stays whole with no
+     dark flickering blocks. Lightning flashes are the game's own.
+     Result:
+249. **Macalania cloister skip on the way out** (B268 macalania-cloister, 855628a6b). Your save 290 (after
+     Seymour), or any save inside the Cloister of Trials at story 1542-1549: the skip offer shows; take the prize
+     ("Prize taken: Luck Sphere · Trial skipped", one Luck Sphere added). You arrive in the Great Hall, not the
+     antechamber; walk down to the trigger and the escape scene plays as normal. On a save from the way in (before
+     the trial) no offer shows.
+     Result:
+250. **Ronso Rage marks** (B270 ronso-hint, 0affc37b1). Devsave 45, battle 30,0,4 with Kimahri in the party: each
+     enemy that can teach Kimahri a Rage he lacks shows a small teal medallion over its head that follows it.
+     Lancet one: he learns it and both marks vanish (both teach the same Rage). Devsave 7 (before Kimahri): no
+     marks. Try 4:3, 21:9 and Interface scale small and large; the mod can be turned off under Mods. Say if marks
+     should hide while Kimahri is KO'd or in reserve.
+     Result:
+251. **Sound keeps playing through loads** (B279 load-audio, 798bd7982). Remastered at ×1 and ×2: walk into a new
+     room (or jump to Mi'ihen or Kilika), win a battle through the results back to the field, and load a save from
+     the title and from free control. Music and ambience play straight through every loading screen and
+     transition, with no cut-out and no stutter at battle start. Esc and minimize (with "Pause while minimized")
+     still pause and resume sound.
+     Result:
+252. **Speaker names on their own line** (B274 speaker-names, e68017f18). Subtitles style Tinted: the blitzball
+     locker room (team cheer), Barthello's scene (mcfr01) and Jecht's sphere (stbv01): each speaker's name sits on
+     its own line above the words like party members', in German too; Legacy keeps names inline. Known: lines with
+     a word before or after the name in DE/CH/KR are not split yet.
+     Result:
 
 ## Done
 

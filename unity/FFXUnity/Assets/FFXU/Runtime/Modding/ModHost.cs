@@ -21,6 +21,8 @@ namespace FFXU.Modding
         Motion,
         // API 9 (lane B248)
         Lightning,
+        // API 10 (lane B270)
+        RageLearnt, EnemiesChanged,
     }
 
     /// <summary>What a mod can ask of FFXU. The runtime implements it on the game; the tests record the calls.</summary>
@@ -110,6 +112,7 @@ namespace FFXU.Modding
             "update", "frame", "map_loaded", "battle_start", "battle_end", "menu_opened",
             "turn", "damage", "room_enter", "look_changed", "menu_open", "menu_close", "item_got", "key",
             "motion", "lightning",
+            "rage_learnt", "enemies_changed",
         };
         /// <summary>The first event of API 2: an API 1 mod can't handle it or any after it.</summary>
         private const int FirstApi2Event = (int)ModEvent.Turn;
@@ -117,6 +120,8 @@ namespace FFXU.Modding
         private const int FirstApi6Event = (int)ModEvent.Motion;
         /// <summary>The first event of API 9 (lane B248).</summary>
         private const int FirstApi9Event = (int)ModEvent.Lightning;
+        /// <summary>The first event of API 10 (lane B270).</summary>
+        private const int FirstApi10Event = (int)ModEvent.RageLearnt;
         private const CoreModules Modules = CoreModules.GlobalConsts | CoreModules.TableIterators | CoreModules.Metatables
             | CoreModules.String | CoreModules.Table | CoreModules.Basic | CoreModules.ErrorHandling | CoreModules.Math
             | CoreModules.Bit32 | CoreModules.Coroutine | CoreModules.OS_Time;
@@ -159,7 +164,7 @@ end";
             internal int WarmCalls = WarmUpCalls;
             internal readonly List<DynValue>[] Handlers = new List<DynValue>[EventNames.Length];
             internal readonly Dictionary<string, DynValue> Required = new Dictionary<string, DynValue>(StringComparer.Ordinal);
-            internal Table State, Room, Leader, PartyData, Lightning;
+            internal Table State, Room, Leader, PartyData, Lightning, Kimahri, KimahriRages;
             internal readonly List<Table> Members = new List<Table>();
             internal readonly ModState Pushed = new ModState();
             internal bool PushedOnce, PauseHeld, HandlersDirty;
@@ -532,6 +537,14 @@ end";
                 m.Lightning = new Table(script);
                 m.State.Set("lightning", ReadOnly(m, m.Lightning, "ffxu.state.lightning"));
             }
+            // API 10 (lane B270): Kimahri's party/battle status and learnt Ronso Rages (absent from older APIs)
+            if (m.Manifest.Api >= 10)
+            {
+                m.Kimahri = new Table(script);
+                m.KimahriRages = new Table(script);
+                m.Kimahri.Set("rages", ReadOnly(m, m.KimahriRages, "ffxu.state.kimahri.rages"));
+                m.State.Set("kimahri", ReadOnly(m, m.Kimahri, "ffxu.state.kimahri"));
+            }
             m.State.Set("party", ReadOnly(m, m.PartyData, "ffxu.state.party"));
             m.State.Set("leader", ReadOnly(m, m.Leader, "ffxu.state.leader"));
             ffxu.Set("state", ReadOnly(m, m.State, "ffxu.state"));
@@ -734,6 +747,7 @@ end";
             int e = EventIndex(name);
             if (e < 0) throw new ScriptRuntimeException($"ffxu.on: no event '{name}' (events: {string.Join(", ", EventNames)})");
             // the newest gate first, so the message names the API the event came in
+            if (e >= FirstApi10Event && m.Manifest.Api < 10) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 10 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi9Event && m.Manifest.Api < 9) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 9 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi6Event && m.Manifest.Api < 6) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 6 (mod.toml says api = {m.Manifest.Api})");
             if (e >= FirstApi2Event && m.Manifest.Api < 2) throw new ScriptRuntimeException($"ffxu.on: '{name}' is mod API 2 (mod.toml says api = {m.Manifest.Api})");
@@ -895,7 +909,8 @@ end";
             m.Members.Clear();
             m.Pushed.Party.Clear();
             m.Pushed.Battlers.Clear();
-            m.State = m.Room = m.Leader = m.PartyData = null;
+            m.Pushed.KimahriRages.Clear();
+            m.State = m.Room = m.Leader = m.PartyData = m.Lightning = m.Kimahri = m.KimahriRages = null;
             m.ReadOnly = null;
             m.Script = null;
             m.PushedOnce = false;
@@ -973,6 +988,7 @@ end";
             if (m.Battlers != null) PushBattlers(m, all);
             if (m.Manifest.Api >= 2) PushState2(m, all);
             if (m.Manifest.Api >= 9) PushState9(m, all);
+            if (m.Manifest.Api >= 10) PushState10(m, all);
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 
