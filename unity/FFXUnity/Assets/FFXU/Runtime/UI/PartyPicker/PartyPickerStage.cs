@@ -37,9 +37,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>Lane B260: offscreen atlas cell width over height, wide enough to capture held gear without shrinking bodies.</summary>
         internal const float StageAspect = 1.24f;
         private const float CellEdgeMargin = 0.03f;
-        private const float BodySideMargin = 0.04f;
-        private const float GearSideMargin = 0.025f;
-        private const float MaxInwardYaw = 66f;
+        private const float BodySideMargin = 0.02f;
+        private const float GearSideMargin = 0.015f;
+        private const float MaxInwardYaw = 72f;
         private const float MaxOutwardYaw = 54f;
         private const int IdleEnvelopeSamples = 4;
         /// <summary>The most character models kept (the party, a guest and room to spare); unused ones past it are destroyed.</summary>
@@ -2014,9 +2014,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             ScratchBodyPts.Clear();
             ScratchGearPts.Clear();
 
-            float screenScale = strip ? 1f : PickerFraming.FitScreenExtent(bestMin, bestMax, safeMin, safeMax, maxShift);
-            var (camShift, cellScale) = PickerFraming.FitCellHorizontal(bestMin / screenScale, bestMax / screenScale, StageAspect, CellEdgeMargin);
-            float totalScale = screenScale * cellScale;
+            // Never shrink a member's body relative to neighbours for screen-edge clamping: yaw foreshortening +
+            // PlaceOverflowQuad clamping bring gear inside the safe screen while keeping every body at full size.
+            var (camShift, totalScale) = PickerFraming.FitCellHorizontal(bestMin, bestMax, StageAspect, CellEdgeMargin);
             float scaledMin = bestMin / totalScale;
             float scaledMax = bestMax / totalScale;
             bool cameraChanged = Mathf.Abs(camShift - _cellCamShift[cell]) > 1e-4f
@@ -2702,34 +2702,6 @@ namespace FFXU.Runtime.UI.PartyPicker
             float overSpan = float.IsFinite(safePMin) && float.IsFinite(safePMax)
                 ? Math.Max(0f, (pMax - pMin) - (safePMax - safePMin)) : 0f;
             return Math.Max(overSpan, Math.Max(overLeft, overRight));
-        }
-
-        /// <summary>
-        /// Lane B260: minimum scale (&gt;= 1) needed only when gear still exceeds [<paramref name="safePMin"/> -
-        /// <paramref name="maxShiftP"/>, <paramref name="safePMax"/> + <paramref name="maxShiftP"/>] after yaw turn.
-        /// Returns 1 whenever the member fits cleanly.
-        /// </summary>
-        public static float FitScreenExtent(float pMin, float pMax, float safePMin, float safePMax, float maxShiftP)
-        {
-            if (!(pMax > pMin) || !(safePMax > safePMin)) return 1f;
-            float shift = Math.Max(0f, maxShiftP);
-            float scale = 1f;
-            if (float.IsFinite(safePMin))
-            {
-                float allowLeft = safePMin - shift;
-                if (pMin < allowLeft && allowLeft < -1e-3f) scale = Math.Max(scale, pMin / allowLeft);
-            }
-            if (float.IsFinite(safePMax))
-            {
-                float allowRight = safePMax + shift;
-                if (pMax > allowRight && allowRight > 1e-3f) scale = Math.Max(scale, pMax / allowRight);
-            }
-            if (float.IsFinite(safePMin) && float.IsFinite(safePMax))
-            {
-                float safeSpan = safePMax - safePMin;
-                if (pMax - pMin > safeSpan && safeSpan > 1e-3f) scale = Math.Max(scale, (pMax - pMin) / safeSpan);
-            }
-            return scale;
         }
 
         /// <summary>

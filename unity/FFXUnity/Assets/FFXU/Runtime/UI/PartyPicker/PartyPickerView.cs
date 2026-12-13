@@ -803,8 +803,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal const float CursorScale = 1.035f;
         /// <summary>Panel-pixel inset from the safe screen edges so weapon tips and rim outlines stay cleanly on screen.</summary>
         internal const float ScreenEdgePad = 6f;
-        /// <summary>Maximum horizontal shift (as a share of card width) that keeps a character squarely over their own plinth.</summary>
-        internal const float MaxCleanShiftShare = 0.34f;
+        /// <summary>Maximum horizontal shift (as a share of card width) targeted before yaw turn kicks in.</summary>
+        internal const float MaxCleanShiftShare = 0.28f;
 
         private readonly PartyPickerStage _stage;
         private readonly bool _allowHorizontalOverflow;
