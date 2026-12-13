@@ -29,7 +29,7 @@ namespace FFXU.Runtime
         /// <summary>Lane B129: still draw gate (catches cold-still or post-scale RT reallocation regressions) and report longest-frame gate.</summary>
         private static readonly double StillGateMs = System.Math.Max(3.0, GateMs);
         private static readonly double ReportGateMs = System.Math.Max(15.0, GateMs * 3.0);
-        private enum Step { WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, SettleScale, OpenScaled, CloseScaled, SettleReport, ReportOpen, ReportWait, Done }
+        private enum Step { WaitField, SettleEdge, PauseEdge, Reference, Settle, OpenCold, AfterOpenCold, IdleCold, NavigateHome, Navigate, Close1, Settle2, OpenWarm, AfterOpenWarm, IdleWarm, Close2, SettleScale, OpenScaled, CloseScaled, SettleReport, ReportOpen, ReportWait, DragOpen, DragSettle, Drag, DragHold, Done }
         private Step _step;
         private readonly SelfTestProgress _stall = new("PcMenuBench");
         private int _frames, _pressFrame = -1, _nav, _edgeCount, _reportReadyFrame = -1;
@@ -349,9 +349,93 @@ namespace FFXU.Runtime
                         break;
                     }
                     ReportBugReport(waitReports);
+                    // lane B280: a drag on the Interface scale slider, measured (reported, not gated)
+                    InputSystem.QueueStateEvent(_keys, _escape);
+                    Next(Step.DragOpen);
+                    break;
+                case Step.DragOpen:
+                    // Settings › Interface, the scale row focused (as a mouse press on its slider does)
+                    if (_frames == 1) InputSystem.QueueStateEvent(_keys, _none);
+                    if (!ui.Pause.Blocking) { if (_frames > 30) { Finish(false, "the menu did not open for the drag"); return; } break; }
+                    if (_frames == 2) ui.Pause.SelectHome(PauseView.HomeRow.Settings);
+                    if (_frames == 6) ui.Pause.SetCategoryForTest(OptionsPanel.InterfacePage);
+                    if (_frames < 30) break;
+                    if (ui.Pause.Options?.ScaleRowForTest is not { } dragRow) { Finish(false, "no Interface scale row"); return; }
+                    _dragRow = dragRow;
+                    _dragRow.PressForTest();
+                    _dragFrom = InterfaceScale.ToPosition(UserSettings.Current.UiScale);
+                    Next(Step.DragSettle);
+                    break;
+                case Step.DragSettle:
+                    if (_frames < SettleScaleFrames) break;
+                    m.BeginWindow();
+                    Next(Step.Drag);
+                    break;
+                case Step.Drag:
+                    // One frame per stop, floor to top and back: each frame a new size (the worst case of a drag). The
+                    // work, render and GPU of the frame before are sampled each frame.
+                    if (_frames > 1) SampleDrag(m);
+                    int span = DragStops * 2;
+                    if (_frames <= span)
+                    {
+                        int k = _frames <= DragStops ? _frames : span - _frames;
+                        _dragRow.Dragged((float)k / DragStops);
+                        break;
+                    }
+                    ReportDrag("drag_each_frame", m.EndWindow("drag_each_frame"));
+                    _dragRow.Dragged(_dragFrom);
+                    m.BeginWindow();
+                    Next(Step.DragHold);
+                    break;
+                case Step.DragHold:
+                    // Held within one stop: the pointer moves a little each frame, the size stays
+                    if (_frames > 1) SampleDrag(m);
+                    if (_frames <= Window / 2) { _dragRow.Dragged(_dragFrom + ((_frames & 1) == 0 ? 1e-4f : 0f)); break; }
+                    ReportDrag("drag_hold", m.EndWindow("drag_hold"));
+                    _dragRow.Release();
+                    ui.SetScale(_restoreScale);
                     Finish(_pass, _pass ? "gates" : string.Join("; ", _failures));
                     break;
             }
+        }
+
+        // ---- lane B280: the Interface scale drag ----
+        private const int DragStops = 120;
+        private PcMenuScaleRow _dragRow;
+        private float _dragFrom;
+        private readonly double[] _dragWork = new double[DragStops * 2 + Window], _dragRender = new double[DragStops * 2 + Window],
+            _dragGpu = new double[DragStops * 2 + Window];
+        private int _dragSamples;
+
+        private void SampleDrag(PcMenuMeasurements m)
+        {
+            if (_dragSamples >= _dragWork.Length) return;
+            _dragWork[_dragSamples] = WorkMs(m); _dragRender[_dragSamples] = Ms(_render); _dragGpu[_dragSamples] = Ms(_gpu);
+            _dragSamples++;
+        }
+
+        /// <summary>One line per drag window: main-thread work, render thread and GPU, mean / p95 / p99 / max, and the
+        /// window's heap growth and collections.</summary>
+        private void ReportDrag(string name, PcMenuMeasurements.Window w)
+        {
+            var c = CultureInfo.InvariantCulture;
+            Debug.Log(w.Format(name));
+            Debug.Log(string.Format(c, "ffx pc-menu {0}: samples={1} work_ms {2} render_ms {3} gpu_ms {4} heap_growth_B={5} gc={6}",
+                name, _dragSamples, Stats(_dragWork, _dragSamples), Stats(_dragRender, _dragSamples), Stats(_dragGpu, _dragSamples),
+                w.HeapGrowth, w.Collections));
+            _dragSamples = 0;
+        }
+
+        private static string Stats(double[] v, int n)
+        {
+            if (n == 0) return "none";
+            var a = new double[n];
+            System.Array.Copy(v, a, n);
+            System.Array.Sort(a);
+            double sum = 0;
+            for (int i = 0; i < n; i++) sum += a[i];
+            return string.Format(CultureInfo.InvariantCulture, "mean={0:F3} p95={1:F3} p99={2:F3} max={3:F3}",
+                sum / n, a[(int)(0.95 * (n - 1))], a[(int)(0.99 * (n - 1))], a[n - 1]);
         }
 
         /// <summary>The Home row above Settings (lane B14 put Saves between Resume and Settings): one Down from it is Settings.</summary>
