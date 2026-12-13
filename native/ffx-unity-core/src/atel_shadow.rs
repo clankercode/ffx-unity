@@ -49,6 +49,15 @@ use ffx_script::vm::bridge::signal;
 pub const SCRIPT_RUN: u32 = 0x0086_41e0;
 /// `AtelDecodeSignal(worker index, level)`.
 pub const DECODE_SIGNAL: u32 = 0x0086_53f0;
+/// `AtelDecodeCommand(worker index, mode)`: calls `run::script_run` directly in Rust
+/// (`ffx-script/src/vm/bridge/helpers.rs:1095`), skipping `0x008641e0` (used by `ffx-battle`).
+pub const DECODE_COMMAND: u32 = 0x0086_41c0;
+/// `Atel_CtrlStart(ctrl)`: calls `run::script_run` and `signal::atel_decode_signal` directly
+/// in Rust (`ffx-script/src/vm/bridge/helpers.rs:1066,1073`).
+pub const CTRL_START: u32 = 0x0086_83e0;
+/// `Atel_RequestBattleEndEntries_0086e8d0(tag)`: calls `signal::atel_decode_signal` directly
+/// in Rust (`ffx-script/src/vm/bridge/helpers.rs:4011`).
+pub const REQUEST_BATTLE_END_ENTRIES: u32 = 0x0086_e8d0;
 /// The line size the log and the C# memory share.
 pub const LINE: u32 = 64;
 /// An update's log stops growing here (`X`).
@@ -107,12 +116,20 @@ pub fn register(table: &mut Table) {
     for (at, link) in [
         (SCRIPT_RUN, Link::Rust(on_script_run as _)),
         (DECODE_SIGNAL, Link::Rust(on_decode_signal as _)),
+        (DECODE_COMMAND, Link::Rust(on_decode_command as _)),
+        (CTRL_START, Link::Rust(on_ctrl_start as _)),
+        (
+            REQUEST_BATTLE_END_ENTRIES,
+            Link::Rust(on_request_battle_end_entries as _),
+        ),
     ] {
         if !table.chain(at, link) {
             eprintln!("ffxu atel shadow: no port at {at:#x}; the C# VM has no record");
         }
     }
-    eprintln!("ffxu atel shadow: recording Script_Run and AtelDecodeSignal");
+    eprintln!(
+        "ffxu atel shadow: recording Script_Run, AtelDecodeSignal, and direct Rust callers"
+    );
 }
 
 /// Files each update's log at the frame boundary (before the lockstep park).
@@ -206,6 +223,98 @@ fn on_decode_signal(e: &mut Exec, args: &Args, next: Next) -> Ret {
         rec.flush_into_current();
     });
     Ret::VOID
+}
+
+fn on_decode_command(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !recording(e) {
+        return next.call(e, args);
+    }
+    let i = args.arg(Conv::Cdecl, 0);
+    let mode = args.arg(Conv::Cdecl, 1);
+    let _inside = InsideGuard::enter();
+    let r = routed(e, || {
+        let mut raw = RawMem { image: ffx_bridge::IMAGE_BASE };
+        let w = ffx_script::vm::bridge::atel_get_basic_work(&mut raw, i.cast_signed());
+        let mut rec = Rec::new(raw);
+        let v = rec.script_run(w, mode, 1);
+        rec.flush_into_current();
+        v
+    });
+    Ret::eax(r)
+}
+
+fn on_ctrl_start(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !recording(e) {
+        return next.call(e, args);
+    }
+    let c = args.arg(Conv::Cdecl, 0);
+    let _inside = InsideGuard::enter();
+    let r = routed(e, || {
+        let mut raw = RawMem { image: ffx_bridge::IMAGE_BASE };
+        let n = u32::from(raw.read::<u16>(c + 0xc));
+        let mode = u32::from(raw.read::<u8>(c + 8));
+        for i in 0..n {
+            let w = ffx_script::vm::bridge::atel_get_basic_work(&mut raw, i.cast_signed());
+            loop {
+                let mut rec = Rec::new(RawMem { image: ffx_bridge::IMAGE_BASE });
+                rec.script_run(w, mode, 1);
+                rec.flush_into_current();
+                if raw.read::<u8>(w + 0x34) & 0x10 != 0 {
+                    break;
+                }
+            }
+        }
+        for i in 0..n {
+            let mut rec = Rec::new(RawMem { image: ffx_bridge::IMAGE_BASE });
+            rec.decode_signal(i, -1);
+            rec.flush_into_current();
+        }
+        let b = raw.read::<u8>(c);
+        raw.write(c, b | 8);
+        if n == 0 { 0 } else { c }
+    });
+    Ret::eax(r)
+}
+
+fn on_request_battle_end_entries(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !recording(e) {
+        return next.call(e, args);
+    }
+    let tag = args.arg(Conv::Cdecl, 0);
+    let _inside = InsideGuard::enter();
+    let r = routed(e, || {
+        let mut raw = RawMem { image: ffx_bridge::IMAGE_BASE };
+        let c = raw.read::<u32>(raw.rebase(0x0132_6b28));
+        let b = raw.read::<u32>(c + 0x48);
+        if b == 0 {
+            return 0;
+        }
+        let t = raw.read::<u32>(b + 0x24);
+        if t == 0 {
+            return b;
+        }
+        let tab = b.wrapping_add(t);
+        let mut i = 0u32;
+        while i < raw.read::<u32>(tab) {
+            let entry_at = tab + 4 + i * 0x10;
+            if raw.read::<u32>(entry_at) == tag
+                || ffx_script::vm::bridge::globals::atel_get_battle_end_tag_always(&raw) != 0
+            {
+                let worker = u32::from(raw.read::<u16>(entry_at + 4));
+                let entry = u32::from(raw.read::<u16>(entry_at + 6));
+                if worker != 0xffff {
+                    let req = signal::Request::new(0xffff, worker, 0, 8, entry);
+                    signal::atel_regist_signal_main(&mut raw, req);
+                }
+                let mut rec = Rec::new(RawMem { image: ffx_bridge::IMAGE_BASE });
+                rec.decode_signal(worker, -1);
+                rec.flush_into_current();
+            }
+            i += 1;
+        }
+        tab
+    });
+    Ret::eax(r)
 }
 
 /// What a [`Rec`] has written and touched (shared with the instruction trace's closure).
@@ -635,6 +744,100 @@ mod tests {
         let tags: Vec<u8> = scan(&log).into_iter().map(|(t, _)| t).collect();
         assert_eq!(tags.first(), Some(&b'D'));
         assert_eq!(tags.last(), Some(&b'E'));
+    }
+
+    #[test]
+    fn direct_rust_script_callers_are_recorded() {
+        use ffx_host::table::{Entry, Port};
+
+        fn noop(_: &mut Exec, _: &Args) -> Ret {
+            Ret::eax(0)
+        }
+
+        const CB_NOOP: u32 = 0x0040_1000;
+        let prev_on = ON.swap(true, Ordering::Relaxed);
+        let mut table = ffx_host::ports::table();
+        // Stub Win32-backed mutex lock/unlock and ctrl run begin/end callbacks.
+        for (addr, words) in [(run::MUTEX_LOCK, 1), (run::MUTEX_UNLOCK, 1), (CB_NOOP, 2)] {
+            table.register(
+                addr,
+                Entry {
+                    name: "test_noop",
+                    conv: Conv::Cdecl,
+                    words,
+                    port: Port::Exec(noop),
+                },
+            );
+        }
+        register(&mut table);
+        let mut exec = crate::test_support::test_exec(table);
+
+        // Set up ctrl work 0 + 1 worker in arena memory (inside 0x0040_0000..0x0277_d000).
+        const ARENA_BASE: u32 = 0x0200_0000;
+        const WORKER0: u32 = ARENA_BASE;
+        const BLK: u32 = ARENA_BASE + 0x4000;
+        const HDR: u32 = BLK + 0x100;
+        const C_CODE: u32 = BLK + 0x1000;
+        const BTL_TAB: u32 = BLK + 0x2000;
+        {
+            let mut m = exec.mem();
+            m.write(0x0132_6b28u32, CTRL);
+            m.write(0x0132_6bd8u32, 1f32.to_bits());
+            m.write(0x00c5_2740u32, 1u32); // run mutex exists
+            m.write(CTRL + 0x0c, 1u16); // actors
+            m.write(CTRL + 0x10, 1u16); // workers
+            m.write(CTRL + 0x1c, WORKER0);
+            m.write(CTRL + 0x48, BLK);
+            m.write(CTRL + 0x58, CB_NOOP); // run_begin callback
+            m.write(CTRL + 0x5c, CB_NOOP); // run_end callback
+            m.write(BLK + 0x24, BTL_TAB - BLK); // battle-end table offset
+            m.write(BLK + 0x30, C_CODE - BLK);
+            m.write(WORKER0, HDR);
+            m.write(WORKER0 + 4, BLK);
+            m.write(WORKER0 + 0x34, 6u16); // active
+            m.write(WORKER0 + 0x94, 1f32.to_bits());
+            // Single `0x3c` (end) opcode so Script_Run finishes cleanly in 1 step.
+            m.write(C_CODE, 0x3cu8);
+            m.write(WORKER0 + 0x12c + 0x18, C_CODE);
+            // Battle-end table: 1 entry with tag=7, worker=0, entry=0.
+            m.write(BTL_TAB, 1u32);
+            m.write(BTL_TAB + 4, 7u32);
+            m.write(BTL_TAB + 8, 0u16);
+            m.write(BTL_TAB + 10, 0u16);
+        }
+
+        // 1. AtelDecodeCommand (0x0086_41c0, called by ffx-battle): calls script_run directly in Rust.
+        logs().current.clear();
+        exec.call_cdecl(0x0086_41c0, &[0, 0]).expect("AtelDecodeCommand");
+        let tags1: Vec<u8> = scan(&logs().current).into_iter().map(|(t, _)| t).collect();
+        assert!(
+            tags1.contains(&b'R') && tags1.contains(&b'E'),
+            "AtelDecodeCommand must record R..E in shadow log, got {tags1:?}"
+        );
+
+        // 2. Atel_CtrlStart (0x0086_83e0): calls script_run + atel_decode_signal directly in Rust.
+        exec.mem().write(WORKER0 + 0x34, 0x16u16); // bit 0x10 set so init loop exits after 1 run
+        exec.mem().write(WORKER0 + 0x12c + 0x18, C_CODE);
+        logs().current.clear();
+        exec.call_cdecl(0x0086_83e0, &[CTRL]).expect("Atel_CtrlStart");
+        let tags2: Vec<u8> = scan(&logs().current).into_iter().map(|(t, _)| t).collect();
+        assert!(
+            tags2.contains(&b'R') && tags2.contains(&b'D'),
+            "Atel_CtrlStart must record both R and D in shadow log, got {tags2:?}"
+        );
+
+        // 3. Atel_RequestBattleEndEntries (0x0086_e8d0): calls atel_decode_signal directly in Rust.
+        logs().current.clear();
+        exec.call_cdecl(0x0086_e8d0, &[7])
+            .expect("Atel_RequestBattleEndEntries");
+        let tags3: Vec<u8> = scan(&logs().current).into_iter().map(|(t, _)| t).collect();
+        assert!(
+            tags3.contains(&b'D') && tags3.contains(&b'E'),
+            "Atel_RequestBattleEndEntries must record D..E in shadow log, got {tags3:?}"
+        );
+
+        logs().current.clear();
+        ON.store(prev_on, Ordering::Relaxed);
     }
 
     /// The records of a log: (tag, offset of the tag).
