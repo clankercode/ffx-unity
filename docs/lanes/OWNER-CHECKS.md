@@ -2009,6 +2009,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Macalania forest: flora as before. Gagazet's underwater cave (mtgz06) keeps its sea plants (the game reads it as
      open to the wind); say if you'd rather it were bare (a "no sky" rule would also strip some open-water rooms).
      Result:
+273. **Message pages at ×2** (B294 dialogue-pages, 15bab781f). At ×2, talk to someone with a long message: each page stays until
+     you press Confirm, once per page, and the box closes only after the last page. A voiced chat at ×2: each line
+     stays up about as long as at ×1 and one press moves on. The cutscene skip in a voiced scene still runs as fast as
+     before. Voiced scenes at ×2 now run about 2 s longer than before; say if that's too slow.
+     Result:
 
 ## Done
 
