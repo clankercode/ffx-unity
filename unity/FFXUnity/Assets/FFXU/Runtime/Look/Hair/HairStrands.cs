@@ -89,6 +89,11 @@ namespace FFXU.Runtime.Looks.Hair
         internal const float MergeReach = .5f;
         /// <summary>A strand's tip must end at least this many head radii from the head centre (off the scalp).</summary>
         internal const float MinTipReach = 1.25f;
+        /// <summary>The tip is the centre of the strand's last stretch: vertices this far along its length or more.</summary>
+        internal const float TipBand = .8f;
+        /// <summary>A strand's root may sit at most this many head radii above the head centre: knots and ties are
+        /// at the back and sides; a lock rooted on the crown runs down the skull and folds into it when it hangs.</summary>
+        internal const float MaxRootLift = .5f;
 
         /// <summary>
         /// Groups the acquired sheets of <paramref name="data"/> into strands: vertices welded by position and joined
@@ -96,7 +101,9 @@ namespace FFXU.Runtime.Looks.Hair
         /// the surface from the pins gives each vertex its arc fraction. Writes UV4.zw = (strand + 1, fraction) for
         /// strand vertices (UV4.xy, B185's weights, are kept) and returns the strands' rest nodes; null when none.
         /// With <paramref name="headCenter"/> (bind space, -Y up) only strands that hang off the head count: the tip
-        /// ends below the head centre, further out than the root and at least <see cref="MinTipReach"/> radii out.
+        /// ends below the head centre, further out than the root and at least <see cref="MinTipReach"/> radii out
+        /// (the tip being the centre of the last <see cref="TipBand"/> of the strand), and the root is no more than
+        /// <see cref="MaxRootLift"/> radii above the centre.
         /// Scalp and fringe locks that lie along the skull (c007, c107's top hair) stay on B185's offsets.
         /// </summary>
         internal static HairStrandSet? Solve(LoopSubdivider.SubdividedMeshData data, IEnumerable<int> acquired,
@@ -264,14 +271,24 @@ namespace FFXU.Runtime.Looks.Hair
                 return nearest <= MaxRootSpread * lengths[comp];
             }
             Vector3 RootOf(int comp) => pinSum[comp] / pinCount[comp];
+            // The tip: the centre of the strand's last stretch (one far vertex can dip below a lock that lies on the skull).
+            var tipSum = new Dictionary<int, Vector3>();
+            var tipCount = new Dictionary<int, int>();
+            for (int i = 0; i < count; i++)
+            {
+                if (root[i] < 0 || dist[i] < TipBand * lengths[root[i]]) continue;
+                tipSum.TryGetValue(root[i], out var ts); tipSum[root[i]] = ts + nodePos[i];
+                tipCount.TryGetValue(root[i], out int tc); tipCount[root[i]] = tc + 1;
+            }
             // Off the head: a lock that ends on the scalp or above the head centre would fold into the skull when
             // it re-hangs; only strands whose tips hang away from and below the head are chains.
             bool OffHead(int comp)
             {
                 if (headCenter is not { } c) return true;
-                Vector3 tip = nodePos[tipNode[comp]] - c;
-                float rootReach = (RootOf(comp) - c).magnitude;
-                return tip.y > 0f && tip.magnitude > rootReach && tip.magnitude >= MinTipReach * headRadius;
+                Vector3 tip = (tipCount.TryGetValue(comp, out int tc) ? tipSum[comp] / tc : nodePos[tipNode[comp]]) - c;
+                Vector3 rootRel = RootOf(comp) - c;
+                return tip.y > 0f && tip.magnitude > rootRel.magnitude && tip.magnitude >= MinTipReach * headRadius
+                    && rootRel.y >= -MaxRootLift * headRadius;
             }
             var order = new List<int>();
             foreach (var kv in lengths)

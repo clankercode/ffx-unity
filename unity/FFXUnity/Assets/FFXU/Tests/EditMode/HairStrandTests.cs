@@ -107,6 +107,66 @@ namespace FFXU.Tests.EditMode
             foreach (int i in braid) Assert.AreEqual(1f, uv4[i].z, "the braid is strand 1");
         }
 
+        /// <summary>A strip of constant width along a polyline (first row pinned).</summary>
+        private static void PolyStrip(List<Vector3> v, List<int> tris, List<bool> pins, params Vector3[] points)
+        {
+            Vector3 side = Vector3.right * .1f;
+            int b = v.Count;
+            for (int r = 0; r < points.Length; r++)
+            {
+                v.Add(points[r] - side); v.Add(points[r] + side);
+                pins.Add(r == 0); pins.Add(r == 0);
+            }
+            for (int r = 0; r < points.Length - 1; r++)
+            {
+                int a = b + r * 2;
+                tris.AddRange(new[] { a, a + 1, a + 2, a + 1, a + 3, a + 2 });
+            }
+        }
+
+        [Test]
+        public void ALockRootedOnTheCrownIsNoStrandEvenWhenItsTipHangsFarOut()
+        {
+            // c107's top lock: pinned on the crown (1.2 radii above the centre), it runs over the back of the skull
+            // and ends below and well away from the head. Its tip passes every tip rule; its root does not.
+            var v = new List<Vector3>(); var pins = new List<bool>();
+            var crown = new List<int>(); var braid = new List<int>();
+            Strip(v, crown, pins, new Vector3(.4f, -1f, .3f), new Vector3(0, 2.6f, 1.6f), 6);
+            Strip(v, braid, pins, new Vector3(0, .3f, .75f), new Vector3(0, 2.4f, 1.6f), 6);
+            var data = Mesh(v, new List<int[]> { crown.ToArray(), braid.ToArray() });
+
+            var set = HairStrands.Solve(data, new[] { 0, 1 }, (sub, i) => pins[i], .84f, Vector3.zero);
+
+            Assert.IsNotNull(set);
+            Assert.AreEqual(1, set!.Count, "the crown lock stays on B185's offsets");
+            var uv4 = data.Uvs[4]!;
+            foreach (int i in crown) Assert.AreEqual(0f, uv4[i].z, "crown lock");
+            foreach (int i in braid) Assert.AreEqual(1f, uv4[i].z, "braid");
+        }
+
+        [Test]
+        public void ALockWhoseLastVertexDipsBelowTheCentreButWhoseTipLiesAboveIsNoStrand()
+        {
+            // A side lock lies out and up along the skull, then hooks down at its very end: its farthest vertex is
+            // just below the head centre, but its last stretch as a whole lies above it (c107's side lock).
+            var v = new List<Vector3>(); var pins = new List<bool>();
+            var hook = new List<int>(); var braid = new List<int>();
+            PolyStrip(v, hook, pins,
+                new Vector3(.9f, .1f, .3f), new Vector3(1.3f, -.05f, .6f), new Vector3(1.7f, -.2f, .9f),
+                new Vector3(2.1f, -.35f, 1.2f), new Vector3(2.5f, -.5f, 1.5f),
+                new Vector3(2.5f, -.225f, 1.5f), new Vector3(2.5f, .05f, 1.5f));
+            Strip(v, braid, pins, new Vector3(0, .3f, .75f), new Vector3(0, 2.4f, 1.6f), 6);
+            var data = Mesh(v, new List<int[]> { hook.ToArray(), braid.ToArray() });
+
+            var set = HairStrands.Solve(data, new[] { 0, 1 }, (sub, i) => pins[i], .84f, Vector3.zero);
+
+            Assert.IsNotNull(set);
+            Assert.AreEqual(1, set!.Count, "the hooked lock stays on B185's offsets");
+            var uv4 = data.Uvs[4]!;
+            foreach (int i in hook) Assert.AreEqual(0f, uv4[i].z, "hooked lock");
+            foreach (int i in braid) Assert.AreEqual(1f, uv4[i].z, "braid");
+        }
+
         [Test]
         public void SheetsWithoutPinsMakeNoStrands()
         {
