@@ -4,12 +4,15 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Text;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Saves;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime
 {
@@ -20,6 +23,11 @@ namespace FFXU.Runtime
     /// refusal says stopped, exercises Copy report, presses Esc twice (verifying Pause opens and closes without getting
     /// stuck), opens Load a save (verifying relaunch args for a save and Back returning to the stopped screen), and
     /// triggers Return to title (verifying relaunch args).
+    /// Lane B266: with <c>--stop-sizes=WxH,...</c> (and <c>--stop-ui-scales=1,1.5</c>, <c>--stop-shots-dir=DIR</c>) it
+    /// first shows a long caller-chain stop (the owner's crash had 20 callers) and, at each window size, UI scale and
+    /// look, checks the layout (<see cref="GameStoppedRules.LayoutProblems(VisualElement)"/>: the panel on screen, every
+    /// button and the key hints whole and apart, the report box at least a few lines, the headline at most two lines)
+    /// and takes a picture. A fault fails the run, after every size has been pictured.
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class GameStoppedSelfTest : MonoBehaviour
@@ -77,6 +85,20 @@ namespace FFXU.Runtime
             {
                 Finish(false, $"unexpected headline: '{stopped.HeadlineText}'");
                 yield break;
+            }
+
+            // 1b. Lane B266: the layout at every window size, UI scale and look, with a long caller chain.
+            if (GameSettings.Arg("stop-sizes") is { Length: > 0 } sizes)
+            {
+                var faults = new List<string>();
+                yield return CheckLayouts(ui, stopped, sizes, faults);
+                if (faults.Count > 0)
+                {
+                    Finish(false, $"stopped-screen layout: {faults.Count} fault(s); first: {faults[0]}");
+                    yield break;
+                }
+                stopped.ShowStopped(host.StoppedReason, host.StoppedReport, LiveLook.Classic);
+                yield return null;
             }
 
             // 2. Verify Save refusal is a plain message (never raw stack) and MapJump says stopped.
@@ -248,6 +270,91 @@ namespace FFXU.Runtime
 
             ui.RelaunchOverride = null;
             Finish(true, $"headline='{stopped.HeadlineText}', esc2=ok, loadSave=ok, returnToTitle=ok, copyReport=ok, saveRefusal=ok, warpRefusal='{warpRefusal}'");
+        }
+
+        /// <summary>A caller chain as long as the owner's (2026-12-13), made up: twenty callers, each "name (address)".</summary>
+        internal static string LongChainReason()
+        {
+            var sb = new StringBuilder("native game stopped: unported address 0x030003fc (MSVCR110.dll!_CIcos, an import) called from ");
+            for (int i = 0; i < 20; i++)
+            {
+                if (i > 0) sb.Append(" <- ");
+                uint address = 0x007e0000u + (uint)i * 0x1530u;
+                sb.Append(string.Format(CultureInfo.InvariantCulture, "selftest_caller_{0:x8} (0x{0:x8})", address));
+            }
+            return sb.Append(" (eip 0x030003fc)").ToString();
+        }
+
+        private static IEnumerator CheckLayouts(Ui ui, GameStoppedView stopped, string sizes, List<string> faults)
+        {
+            string reason = LongChainReason();
+            string report = GameStoppedRules.BuildReport(reason, "outcome: selftest\nstop: long chain", null, "selftest");
+            string dir = GameSettings.Arg("stop-shots-dir") ?? "stop-screen";
+            if (!Path.IsPathRooted(dir)) dir = Path.Combine(Paths.Data, dir);
+            Directory.CreateDirectory(dir);
+            var scales = new List<float>();
+            foreach (var part in (GameSettings.Arg("stop-ui-scales") ?? "1").Split(','))
+                if (float.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && f > 0) scales.Add(f);
+            if (scales.Count == 0) scales.Add(1f);
+            bool startClassic = LiveLook.Classic;
+            int checks = 0;
+            foreach (var size in sizes.Split(','))
+            {
+                string[] wh = size.Trim().Split('x');
+                if (wh.Length != 2 || !int.TryParse(wh[0], out int w) || !int.TryParse(wh[1], out int h))
+                {
+                    faults.Add($"bad size '{size}'");
+                    continue;
+                }
+                yield return Resize(w, h);
+                foreach (float scale in scales)
+                {
+                    ui.SetScale(scale);
+                    foreach (bool classic in new[] { false, true })
+                    {
+                        stopped.ShowStopped(reason, report, classic);
+                        for (int i = 0; i < 6; i++) yield return null;
+                        yield return new WaitForEndOfFrame();
+                        string tag = string.Format(CultureInfo.InvariantCulture, "{0}x{1}-ui{2:0.##}-{3}",
+                            Screen.width, Screen.height, scale, classic ? "classic" : "remastered");
+                        var picture = ScreenCapture.CaptureScreenshotAsTexture();
+                        File.WriteAllBytes(Path.Combine(dir, $"stop-{tag}.png"), picture.EncodeToPNG());
+                        Destroy(picture);
+                        var problems = GameStoppedRules.LayoutProblems(stopped);
+                        checks++;
+                        Say($"layout {tag} (asked {w}x{h}): " +
+                            (problems.Count == 0 ? "ok" : "FAIL " + string.Join("; ", problems)));
+                        foreach (var problem in problems) faults.Add($"{tag}: {problem}");
+                    }
+                }
+            }
+            ui.SetScale(UserSettings.Current.UiScale);
+            stopped.SyncLook(startClassic);
+            Say($"layout checks: {checks}, faults: {faults.Count}");
+        }
+
+        private static IEnumerator Resize(int w, int h)
+        {
+            if (Screen.width == w && Screen.height == h) yield break;
+            Screen.SetResolution(w, h, FullScreenMode.Windowed);
+            double since = Time.realtimeSinceStartupAsDouble;
+            bool asked = false;
+            while (Screen.width != w || Screen.height != h)
+            {
+                double t = Time.realtimeSinceStartupAsDouble - since;
+                // a window manager that ignores the player's own request is asked directly (X11/XWayland)
+                if (!asked && t > 1)
+                {
+                    asked = true;
+                    using var x = WindowX11.Open();
+                    x?.ManagerResize(w, h);
+                }
+                if (t > 3) break;
+                yield return null;
+            }
+            if (Screen.width != w || Screen.height != h)
+                Say($"window is {Screen.width}x{Screen.height}, asked {w}x{h}");
+            for (int i = 0; i < 10; i++) yield return null;
         }
 
         private static IEnumerator WaitFrames(int count)
