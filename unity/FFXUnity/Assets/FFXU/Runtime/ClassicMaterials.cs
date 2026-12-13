@@ -183,11 +183,18 @@ namespace FFXU.Runtime
         /// render queue: <c>ro / 1e8 == 1</c> first (2600..3099), others second (3100..3599), ordered by
         /// <c>ro % 1000</c> ascending then <c>(ro % 100000) / 1000</c> ascending (<c>PCheckVisibleBoundsJob_compareEntries</c>).
         /// </summary>
+        /// <summary>Lane B298: the queue of an opaque part in the far class (<c>m_DObjKind == 1</c>), drawn before the
+        /// room's other opaque parts (2000), as the game sorts it.</summary>
+        internal const int FarOpaqueQueue = 1990;
+
         internal static int RenderQueue(long order, bool layer, bool post, bool blend)
         {
             if (layer) return 2510;
             if (post) return order >= 100_000_000L && order / 100_000_000L == 1 ? 3790 : 3800;
-            if (!blend) return 2000;
+            // lane B298 (azit04): the game draws the far class first among the opaque parts as well. An opaque far
+            // shell shared queue 2000 with the room, where Unity's own sort decided: azit04's 160-unit shell drew after
+            // three wall pieces that do not write depth (opaque, ZWrite off) and covered them in navy fog.
+            if (!blend) return order >= 100_000_000L && order / 100_000_000L == 1 ? FarOpaqueQueue : 2000;
             long positive = order < 0 ? 0 : order;
             int bucket = positive / 100_000_000L == 1 ? 2600 : 3100;
             int low = (int)(positive % 1000);

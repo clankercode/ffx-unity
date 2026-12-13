@@ -3153,9 +3153,79 @@ namespace FFXU.Runtime
                     target.localScale = s;
                     posed++;
                 }
+                if (_clipBases != null) posed += PlaceClipRigid(clip, seconds);
                 // the batch's saved pose is the game's, from before: drop it, so the next game pose starts afresh
                 Invalidate();
                 return posed;
+            }
+
+            // lane B298: the model's base elements (.chr model table) for clip-posed rigid parts, and the skeleton
+            // nodes no skin binds (a part's base may be one), posed from the clip beside the skin bones
+            private ushort[]? _clipBases;
+            private readonly List<(Transform Node, int Element)> _clipNodes = new List<(Transform, int)>();
+            private readonly Dictionary<int, Transform> _clipNodeByElement = new Dictionary<int, Transform>();
+            // review (B298): each rigid part's base node, resolved once in AttachClipBases (null: none), so Play looks
+            // nothing up per frame
+            private Transform?[] _clipRigidNode = Array.Empty<Transform?>();
+
+            /// <summary>Lane B298: whether <see cref="AttachClipBases"/> gave this driver its model's base elements.</summary>
+            internal bool HasClipBases => _clipBases != null;
+
+            /// <summary>
+            /// Lane B298: gives a clip-posed driver (<see cref="Play"/>: the aeon page, the summon card) its model's base
+            /// elements (<see cref="FFXU.Interop.FfxGame.ClassicModelBases"/>), so <see cref="Play"/> puts each rigid
+            /// part where the game draws it, as <see cref="TickRigid"/> does in the world. Without it a rigid part kept
+            /// the file's rest at the model's root: Bahamut's wheel (a rigid part on his back element) sat at his feet.
+            /// The skeleton nodes no skin binds are indexed too, since a part's base can be one of them.
+            /// </summary>
+            internal void AttachClipBases(ushort[]? bases)
+            {
+                _clipBases = bases is { Length: > 0 } && _rigid.Length > 0 ? bases : null;
+                _clipNodes.Clear();
+                _clipNodeByElement.Clear();
+                _clipRigidNode = Array.Empty<Transform?>();
+                if (_clipBases == null) return;
+                const string prefix = "SkeletonNode_";
+                foreach (var t in InstanceRoot.GetComponentsInChildren<Transform>(true))
+                {
+                    if (!t.name.StartsWith(prefix, StringComparison.Ordinal)
+                        || !int.TryParse(t.name.AsSpan(prefix.Length), out int e) || e < 0
+                        || _clipNodeByElement.ContainsKey(e)) continue;
+                    _clipNodeByElement.Add(e, t);
+                    if (!_boneElements.ContainsKey(t)) _clipNodes.Add((t, e));
+                }
+                _clipRigidNode = new Transform?[_rigid.Length];
+                for (int i = 0; i < _rigid.Length; i++)
+                {
+                    int id = _rigid[i].Model;
+                    if (id >= 0 && id < _clipBases.Length && _clipNodeByElement.TryGetValue(_clipBases[id], out var node))
+                        _clipRigidNode[i] = node;
+                }
+            }
+
+            private int PlaceClipRigid(ReserveIdle.Clip clip, float seconds)
+            {
+                for (int i = 0; i < _clipNodes.Count; i++)
+                {
+                    var (node, e) = _clipNodes[i];
+                    if (node == null || e >= clip.Bones) continue;
+                    clip.Sample(e, seconds, out var p, out var r, out var s);
+                    node.SetLocalPositionAndRotation(p, r);
+                    node.localScale = s;
+                }
+                int placed = 0;
+                for (int i = 0; i < _clipRigidNode.Length; i++)
+                {
+                    var t = _rigid[i].Target;
+                    var node = _clipRigidNode[i];
+                    if (t == null || node == null) continue;
+                    var local = (t.parent != null ? t.parent.worldToLocalMatrix : Matrix4x4.identity) * node.localToWorldMatrix;
+                    var m = Pose.FromBoneMatrix(local);
+                    if (m.Solid) SetLocal(t, m);
+                    else { t.localPosition = m.Position; t.localScale = Vector3.one * 1e-4f; }
+                    placed++;
+                }
+                return placed;
             }
             public void Rest()
             {

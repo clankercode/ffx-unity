@@ -46,9 +46,13 @@ namespace FFXU.Runtime.Looks.Flora
         }
 
         /// <summary>Thread-safe overload operating on pre-extracted material values (lane B83).</summary>
-        public static bool IsCandidate(in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness, float heightWorld)
+        public static bool IsCandidate(in FoliageMeasures m, float dstBlend, float zWrite, Vector4 emissiveness, float heightWorld,
+            bool refuseSand = true)
         {
             if (m.Water || m.Cut || m.Triangles == 0) return false;
+            // lane B295: sand (dunes, beaches, sand paths) never takes moss: the shader's own sand guard reads the lit
+            // colour, so a shaded dune slope passed it and turned green (the Oasis, bika00)
+            if (refuseSand && FoliageRules.IsSandSurface(m)) return false;
             if (dstBlend > .5f || zWrite < .5f) return false;
             // skip sky domes and huge backdrop cylinders
             if (heightWorld > 700f) return false;

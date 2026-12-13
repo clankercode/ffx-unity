@@ -553,7 +553,7 @@ namespace FFXU.Runtime
             SetPlace(d, place);
             d.Mode = host.GameStopped ? $"the game stopped ({host.StoppedReason})"
                 : battle ? "a battle"
-                : s.Menus.MainMask != 0 || s.Menus.SaveState != 0 || s.SphereGrid.Open ? "a game menu"
+                : s.Menus.MainMask != 0 || UI.SaveLoadView.MachineShowsScreen(s.Menus.SaveState) || s.SphereGrid.Open ? "a game menu"
                 : Media.MovieView.Instance is { IsActive: true } ? "a movie"
                 : w.PlayerControl ? "the field (the player has control)" : "a cutscene or an event (the game has control)";
             d.Settings.Add($"minimap {(minimap.Enabled ? "on" : "off")}, its markers {(minimap.Markers ? "on" : "off")}; speed level {s.Boosters.SpeedLevel}, " +

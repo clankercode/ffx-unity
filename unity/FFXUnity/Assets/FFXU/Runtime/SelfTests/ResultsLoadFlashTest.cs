@@ -148,6 +148,7 @@ namespace FFXU.Runtime.SelfTests
                 yield return null;
             }
             if (Late()) { Finish(false, "initial field foliage reveal never finished"); yield break; }
+            if (initReveal.CapFailure("initial field") is { } initCap) { Finish(false, initCap); yield break; }
             Debug.Log($"ffx rlf: ready on {host.View.Current?.World.Level} (map {host.View.Current?.World.Map}), spare='{screen.SpareReady}', mode={_mode}");
 
             if (_mode == "room")
@@ -388,6 +389,7 @@ namespace FFXU.Runtime.SelfTests
                 }
 
                 if (Late()) { Finish(false, $"timed out during battle #{b + 1}"); yield break; }
+                if (returnWait.CapFailure($"battle #{b + 1} field return") is { } returnCap) { Finish(false, returnCap); yield break; }
 
                 if (_clipActive && _clip != null)
                 {
@@ -495,12 +497,12 @@ namespace FFXU.Runtime.SelfTests
                     break;
             }
             if (late()) { Finish(false, $"room {fromLevel}->{toLevel} timed out waiting for foliage reveal"); yield break; }
+            if (revealWait.CapFailure($"room {fromLevel}->{toLevel}") is { } roomCap) { Finish(false, roomCap); yield break; }
             int pauses = AudioPause.NativePauses - pauses0;
             long underruns = host.Game!.State.AudioUnderruns - underruns0;
             bool ok = shownFrames > 0 && (!_musicGaps || pauses == 0 && underruns == 0);
-            string capNote = revealWait.TimedOut ? " (cap)" : "";
-            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms{capNote}, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
-            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms{capNote}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, revealWait={revealWait.RevealWaitMs:F0}ms, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
         }
 
         private static (bool RevealHolding, bool FoliageReady) FoliageState()
@@ -570,6 +572,15 @@ namespace FFXU.Runtime.SelfTests
             CapSeconds = capSeconds > 0 ? capSeconds : DefaultCapSeconds;
             SettleSeconds = settleSeconds >= 0 ? settleSeconds : DefaultSettleSeconds;
         }
+
+        /// <summary>
+        /// Review of B287: the self-test's failure line when the wait ended on <see cref="CapSeconds"/> rather than the
+        /// reveal's done signal (null otherwise). A capped wait is a failure, never a pass: the picture read after it may
+        /// still be held by the reveal.
+        /// </summary>
+        public string? CapFailure(string where) => TimedOut
+            ? FormattableString.Invariant($"{where}: foliage reveal or loading screen still holding after the {CapSeconds:F1} s cap")
+            : null;
 
         public void Reset()
         {

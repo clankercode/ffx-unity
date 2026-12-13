@@ -279,6 +279,66 @@ namespace FFXU.Tests.EditMode
             Assert.That(page.Rows.Pending, Is.EqualTo(2));
         }
 
+        [Test]
+        public void MenuLayoutNavFollowsVisualTwoColGridAndSparseColumns()
+        {
+            // Exact owner bug report 2026-12-13_1745_bika01:
+            // Stoic (row 0, col 0, game 0), Comrade (row 1, col 0, game 1), Slayer (row 4, col 0, game 2).
+            MenuNavSlot[] bika =
+            {
+                new MenuNavSlot(0, 0f, 0f), // Stoic
+                new MenuNavSlot(1, 0f, 1f), // Comrade
+                new MenuNavSlot(2, 0f, 4f), // Slayer
+            };
+            Assert.That(MenuLayoutNav.FindTarget(bika, 0, MenuNavDirection.Down), Is.EqualTo(1), "Stoic Down -> Comrade");
+            Assert.That(MenuLayoutNav.FindTarget(bika, 1, MenuNavDirection.Down), Is.EqualTo(2), "Comrade Down -> Slayer");
+            Assert.That(MenuLayoutNav.FindTarget(bika, 2, MenuNavDirection.Down), Is.EqualTo(-1), "Slayer Down -> none");
+            Assert.That(MenuLayoutNav.FindTarget(bika, 2, MenuNavDirection.Up), Is.EqualTo(1), "Slayer Up -> Comrade");
+            Assert.That(MenuLayoutNav.FindTarget(bika, 1, MenuNavDirection.Up), Is.EqualTo(0), "Comrade Up -> Stoic");
+            Assert.That(MenuLayoutNav.FindTarget(bika, 0, MenuNavDirection.Right), Is.EqualTo(-1), "Stoic Right -> none in right column");
+            Assert.That(MenuLayoutNav.FindTarget(bika, 0, MenuNavDirection.Left), Is.EqualTo(-1), "Stoic Left -> none");
+
+            // Sparse two-column layout with learned entries in both columns:
+            // Col 0: Stoic (0,0)->g0, Comrade (0,1)->g1, Slayer (0,4)->g3, Loner (0,8)->g5
+            // Col 1: Healer (1,1)->g2, Victor (1,5)->g4
+            MenuNavSlot[] sparse =
+            {
+                new MenuNavSlot(0, 0f, 0f),
+                new MenuNavSlot(1, 0f, 1f),
+                new MenuNavSlot(2, 1f, 1f),
+                new MenuNavSlot(3, 0f, 4f),
+                new MenuNavSlot(4, 1f, 5f),
+                new MenuNavSlot(5, 0f, 8f),
+            };
+            // Vertical traversal stays in its own column when a same-column entry exists.
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 1, MenuNavDirection.Down), Is.EqualTo(3), "Comrade Down -> Slayer (same col)");
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 3, MenuNavDirection.Down), Is.EqualTo(5), "Slayer Down -> Loner (same col, skips col 1 Victor)");
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 2, MenuNavDirection.Down), Is.EqualTo(4), "Healer Down -> Victor (same col)");
+            // When nothing lies below in the same column, Down falls back to the nearest entry below.
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 4, MenuNavDirection.Down), Is.EqualTo(5), "Victor Down -> Loner (fallback)");
+            // Horizontal traversal hops cleanly into the adjacent column, preferring same row then nearest row.
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 1, MenuNavDirection.Right), Is.EqualTo(2), "Comrade Right -> Healer (same row)");
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 0, MenuNavDirection.Right), Is.EqualTo(2), "Stoic Right -> Healer (nearest in right col)");
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 3, MenuNavDirection.Right), Is.EqualTo(4), "Slayer Right -> Victor (nearest in right col)");
+            Assert.That(MenuLayoutNav.FindTarget(sparse, 4, MenuNavDirection.Left), Is.EqualTo(3), "Victor Left -> Slayer (nearest in left col)");
+        }
+
+        [Test]
+        public void MenuLayoutNavRepeatFiresOnPressRepeatsAfterDelayAndResetsOnRelease()
+        {
+            var rep = default(MenuNavRepeat);
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.Down, 1.0), Is.EqualTo(MenuNavDirection.Down));
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.Down, 1.1), Is.EqualTo(MenuNavDirection.None));
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.Down, 1.31), Is.EqualTo(MenuNavDirection.Down));
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.Down, 1.35), Is.EqualTo(MenuNavDirection.None));
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.Down, 1.43), Is.EqualTo(MenuNavDirection.Down));
+            // Direction change fires immediately.
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.Up, 1.44), Is.EqualTo(MenuNavDirection.Up));
+            // Release resets so the next press fires immediately.
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.None, 1.45), Is.EqualTo(MenuNavDirection.None));
+            Assert.That(MenuLayoutNav.StepRepeat(ref rep, MenuNavDirection.Up, 1.46), Is.EqualTo(MenuNavDirection.Up));
+        }
+
         private sealed class TestLongPage : FieldMenuPage
         {
             public override int Bit => 10;

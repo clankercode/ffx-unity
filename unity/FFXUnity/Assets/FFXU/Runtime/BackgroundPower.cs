@@ -156,8 +156,8 @@ namespace FFXU.Runtime
         /// player opens a window, so a throttle would cap their timings at 30 fps (LookTest fails on it).</summary>
         internal static readonly string[] CheckFlags =
         {
-            "--look-test", "--screen-bench", "--fx-sandbox", "--map-chest-check", "--pose-shots", "--setup-sea-stills",
-            "--camera-cost",
+            "--look-test", "--screen-bench", "--fx-sandbox", "--map-chest-check", "--map-primer-check", "--pose-shots",
+            "--setup-sea-stills", "--camera-cost",
         };
 
         /// <summary>Whether <paramref name="args"/> run a self-ending check: <see cref="Boot.IsSelfEnding"/>, the picture

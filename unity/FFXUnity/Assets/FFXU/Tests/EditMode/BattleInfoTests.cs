@@ -223,6 +223,48 @@ namespace FFXU.Tests
             Assert.That(EnemyLimitRules.ShouldShow(zeroMax, battleActive: true, magicId: 0), Is.False);
         }
 
+        // ---- Lane B292: labels, gauges and Lua lists only over real targets --------------------------------------
+
+        [Test]
+        public void ANonTargetSlotIsNotListed()
+        {
+            // the airship's Cid / Magic Urn, Oasis "???": a script clears STAT_CURSOR, the native view sets bit 0x80
+            var urn = new BattlerInfo { Index = 22, Flags = 0x80 };
+            Assert.That(urn.NotTarget, Is.True);
+            Assert.That(urn.Listed, Is.False, "a monster the cursor skips gets no label or Lua row");
+        }
+
+        [Test]
+        public void AStaleMonsterSlotIsNotListed()
+        {
+            // a slot the formation leaves empty, +0xdc8 left from an earlier battle: native bit 0x80 too
+            var stale = new BattlerInfo { Index = 25, Flags = 0x80 | 0x10 | 0x01 };
+            Assert.That(stale.Listed, Is.False, "an empty slot never shows, whatever else its flags say");
+        }
+
+        [Test]
+        public void AHolderBoundPartGetsNoGaugeEvenWithTheBarFlag()
+        {
+            // a Fire Rifle: dies with its holder, cursor flag 0; even with a limit bar it gets no gauge
+            var rifle = new BattlerInfo { Index = 23, Flags = 0x80 | 0x40, Limit = 5, LimitMax = 20 };
+            Assert.That(rifle.Listed, Is.False);
+            Assert.That(EnemyLimitRules.ShouldShow(rifle, battleActive: true, magicId: 0), Is.False);
+        }
+
+        [Test]
+        public void AHiddenMultipartTargetStaysListed()
+        {
+            // a Sinscale or Gate Lock: STAT_EXIST_FLAG (0x10) and the turn order (0x01) clear, cursor kept
+            var sinscale = new BattlerInfo { Index = 21, Flags = 0 };
+            Assert.That(sinscale.NotTarget, Is.False);
+            Assert.That(sinscale.Listed, Is.True, "B92: parts that clear +0xdd2 stay targets");
+            var bossWithBar = new BattlerInfo { Index = 20, Flags = 0x40, Limit = 5, LimitMax = 20 };
+            Assert.That(bossWithBar.Listed && EnemyLimitRules.ShouldShow(bossWithBar, true, 0), Is.True);
+            // a party member is listed only when shown; an older library's 0x80 is always clear
+            Assert.That(new BattlerInfo { Index = 0, Flags = 0 }.Listed, Is.False);
+            Assert.That(new BattlerInfo { Index = 0, Flags = 0x10 }.Listed, Is.True);
+        }
+
         [Test]
         public void SensorViewShowsEnemyOverdriveGaugeOnlyWhenGameFlagIsOn()
         {

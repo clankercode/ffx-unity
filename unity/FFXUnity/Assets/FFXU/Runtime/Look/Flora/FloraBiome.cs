@@ -91,6 +91,28 @@ namespace FFXU.Runtime.Looks.Flora
         public static bool IsIndoorRoom(float windStrength, float indoorFactor) =>
             windStrength <= IndoorWindMax || indoorFactor >= PathPavingRules.MaxJointPlantIndoorFactor;
 
+        /// <summary>Lane B295: the share of a room's level ground that must be sand for <see cref="IsDesertRoom"/>.</summary>
+        public const float DesertMinSandShare = .75f;
+
+        /// <summary>
+        /// Lane B295: a desert room (the Sanubia sands, the Oasis): no grassy ground and at least
+        /// <see cref="DesertMinSandShare"/> of its level opaque ground is sand
+        /// (<see cref="Foliage.FoliageRules.IsSandSurface"/>). A desert is never a natural room, so its few oasis palms don't
+        /// bring moss, bushes, wildflowers or ground cover onto the dunes; the palms keep their own sway. Besaid's beach
+        /// rooms keep their flora: they have grassy ground and far less sand (40-44 % of level ground in the census).
+        /// </summary>
+        public static bool IsDesertRoom(float sandLevelArea, float levelArea, int groundParts) =>
+            groundParts == 0 && levelArea > 0f && sandLevelArea >= DesertMinSandShare * levelArea;
+
+        /// <summary>
+        /// Lane B295: whether seabed plants (sea grass, kelp, coral, motes) may grow in a room's water. Water inside an
+        /// enclosed, built place gets none: a room roofed over its walkways (indoor factor &gt;= 0.85: Via Purifico's
+        /// Two Fates, Baaj's flooded halls, temple pools) or an indoor room with no sky at all (Bevelle's halls). Open
+        /// water under the sky keeps them: Besaid, the Oasis, Baaj's open lagoon, the Moonflow, Macalania's lake.
+        /// </summary>
+        public static bool AllowsSeaFlora(float windStrength, float indoorFactor, bool hasSky) =>
+            indoorFactor < PathPavingRules.MaxJointPlantIndoorFactor && (hasSky || windStrength > IndoorWindMax);
+
         /// <summary>Human-readable summary of generated flora kinds for a room's biome (logs and census).</summary>
         public static string DescribeKinds(FloraBiome biome, bool naturalRoom, bool hasGround)
         {
