@@ -710,5 +710,57 @@ namespace FFXU.Tests
             canvas.ResolveLinkStrip(board, 0, 2.50f, 4f, out _, out _, out _, out _);
             Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(4));
         }
+
+        [Test]
+        public void ZoomWhileDraggingKeepsCursorAnchoredAndFooterAvoidsToolbarOverlap()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.AddNode(-1000, -1000, kind: 1);
+            board.AddNode(1000, 1000, kind: 1);
+            board.RebuildAdjacencyIfNeeded();
+
+            // Simulate active drag at scale 1.0, centered at (0, 0), pointer at (800, 400) on 1280x720.
+            var area = new UnityEngine.Rect(0f, 0f, 1280f, 720f);
+            var pointer = new UnityEngine.Vector2(800f, 400f);
+            type.GetField("_scale", Flags).SetValue(view, 1.0f);
+            type.GetField("_targetScale", Flags).SetValue(view, 1.0f);
+            type.GetField("_center", Flags).SetValue(view, UnityEngine.Vector2.zero);
+            type.GetField("_targetCenter", Flags).SetValue(view, UnityEngine.Vector2.zero);
+            type.GetField("_dragging", Flags).SetValue(view, true);
+            type.GetField("_lastPointerPos", Flags).SetValue(view, pointer);
+            type.GetField("_lastDragPos", Flags).SetValue(view, pointer);
+
+            var originMethod = type.GetMethod("CanvasOrigin", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            var origin = (UnityEngine.Vector2)originMethod.Invoke(null, new object[] { area });
+            var worldBefore = view.ViewCenter + (pointer - origin) / view.ViewScale;
+
+            var zoomMethod = type.GetMethod("ZoomAroundPoint", Flags, null,
+                new[] { typeof(UnityEngine.Vector2), typeof(float), typeof(UnityEngine.Rect) }, null);
+            Assert.That(zoomMethod, Is.Not.Null);
+            zoomMethod.Invoke(view, new object[] { pointer, 1.5f, area });
+
+            // Immediate scale & anchor update while dragging keeps the world point under the cursor fixed.
+            Assert.That(view.ViewScale, Is.EqualTo(1.5f).Within(1e-3f));
+            var worldAfter = view.ViewCenter + (pointer - origin) / view.ViewScale;
+            Assert.That(UnityEngine.Vector2.Distance(worldAfter, worldBefore), Is.LessThan(1e-2f),
+                "zooming while dragging must keep the world point under the pointer anchored");
+
+            // Footer responsive max-width keeps clear of bottom-right zoom toolbar at 4:3, 150%-scaled, and 21:9 widths.
+            var syncFooter = type.GetMethod("SyncFooterMaxWidth", Flags);
+            var footer = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-title");
+            foreach (float width in new[] { 682f, 853f, 1024f, 1280f, 1920f })
+            {
+                syncFooter.Invoke(view, new object[] { width });
+                float maxW = footer.style.maxWidth.value.value;
+                Assert.That(maxW, Is.LessThanOrEqualTo(width - 379f).Or.EqualTo(220f).Within(1f),
+                    $"footer max-width ({maxW:F0}px) must leave room for toolbar at width {width:F0}px");
+            }
+        }
     }
 }
