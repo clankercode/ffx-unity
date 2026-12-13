@@ -193,6 +193,28 @@ namespace FFXU.Runtime
         private readonly Dictionary<ushort, ReserveIdle.Clip?> _reserveClips = new();
         private readonly List<ushort> _reserveClipDrop = new();
         private ReserveIdle.Clock _reserveClock;
+        // lane B272: held weapon/armour actors staged alongside their reserve holders on HiddenLayer
+        private readonly List<(ActorNode Prop, Actor Actor, ushort Holder)> _reserveGear = new(8);
+        private readonly Dictionary<ushort, ReserveHolderCache> _reserveHolderCache = new();
+        private readonly Dictionary<ushort, ReservePropCache> _reservePropCache = new();
+        private readonly Dictionary<string, Dictionary<int, Vector3>> _reservePointOffsets = new(StringComparer.OrdinalIgnoreCase);
+
+        private sealed class ReserveHolderCache
+        {
+            public ClassicLibrary.Instance? Instance;
+            public readonly Dictionary<int, Transform> AllBones = new();
+            public readonly List<(Transform Target, int Element)> ExtraBones = new();
+        }
+
+        private sealed class ReservePropCache
+        {
+            public ClassicLibrary.Instance? Instance;
+            public readonly Dictionary<int, Transform> Nodes = new();
+            public ushort[] Bases = Array.Empty<ushort>();
+            public int FollowHolderSlot = -1, FollowElement = -1;
+            public ClassicLibrary.Instance? FollowHolderInstance;
+            public readonly List<(Transform Gear, Transform Holder)> Follow = new();
+        }
         /// <summary>Lane B145, for the cost check: reserve members hold their last pose instead of playing on.</summary>
         internal static bool ReserveIdleBenchOff;
         /// <summary>Lane B145, for the checks: how many reserve poses were played (it stops when the swap screen shuts).</summary>
@@ -207,7 +229,11 @@ namespace FFXU.Runtime
         {
             if (slots == null || slots.Count == 0)
             {
-                if (_portraitReserveSlots.Count > 0) { _portraitReserveSlots.Clear(); _reserveRestApplied.Clear(); _reserveClips.Clear(); }
+                if (_portraitReserveSlots.Count > 0)
+                {
+                    _portraitReserveSlots.Clear(); _reserveRestApplied.Clear(); _reserveClips.Clear();
+                    _reserveHolderCache.Clear(); _reservePropCache.Clear();
+                }
                 _reserveClock.Detach();
                 return;
             }
@@ -219,7 +245,7 @@ namespace FFXU.Runtime
             {
                 _reserveClipDrop.Clear();
                 foreach (var k in _reserveClips.Keys) if (!_portraitReserveSlots.Contains(k)) _reserveClipDrop.Add(k);
-                foreach (var k in _reserveClipDrop) _reserveClips.Remove(k);
+                foreach (var k in _reserveClipDrop) { _reserveClips.Remove(k); _reserveHolderCache.Remove(k); }
             }
         }
 
@@ -1833,6 +1859,8 @@ namespace FFXU.Runtime
                     _portraitReserveSlots.Clear();
                     _reserveRestApplied.Clear();
                     _reserveClips.Clear();
+                    _reserveHolderCache.Clear();
+                    _reservePropCache.Clear();
                     _reserveClock.Detach();
                 }
             }
@@ -1844,6 +1872,7 @@ namespace FFXU.Runtime
             bool highDetail = Looks.ModelDetail.ModelDetailSettings.HighDetailFieldEnabled;
             _socketProps.Clear();
             _directSocketProps.Clear();
+            _reserveGear.Clear();
             _replacementClothCount = 0;
             double reserveTime = _portraitReserveSlots.Count > 0 && view.Current is { } reserveCur
                 ? _reserveClock.Advance(view.Previous?.GameTime ?? reserveCur.GameTime, reserveCur.GameTime,
@@ -1936,13 +1965,23 @@ namespace FFXU.Runtime
                     && IsPortraitSlot(a.Slot, a.Parent, snapActors, _portraitSlots, battleView)
                     && (GameStateView.CulledByGameCamera(a, magic) || GameStateView.HiddenByBattleCamera(a, magic));
                 bool reservePortrait = !shown && !portraitOnly && _portraitReserveSlots.Contains(a.Slot) && n.Instance != null && !HideCharacters;
-                bool active = (shown || portraitOnly || reservePortrait) && n.Instance != null && !HideCharacters;
+                // lane B272: stage held weapon/armour actors alongside reserve holders on HiddenLayer (same portrait path as CTB)
+                bool reserveGear = ShouldStageReserveGear(a, shown, portraitOnly, reservePortrait, _portraitReserveSlots)
+                    && n.Instance != null && !HideCharacters;
+                bool active = (shown || portraitOnly || reservePortrait || reserveGear) && n.Instance != null && !HideCharacters;
                 if (n.Instance != null)
                 {
                     if (shown && n.Root.layer != 0) SetLayer(n.Root, 0);
-                    else if ((portraitOnly || reservePortrait) && n.Root.layer != HiddenLayer) SetLayer(n.Root, HiddenLayer);
+                    else if ((portraitOnly || reservePortrait || reserveGear) && n.Root.layer != HiddenLayer) SetLayer(n.Root, HiddenLayer);
                 }
                 n.Root.SetActive(active);
+                if (reserveGear)
+                {
+                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    if (!_noHiddenParts) n.HiddenApplied = _hidden.Apply(n.Instance!, _hidden.Mask(a.Slot), n.HiddenApplied);
+                    _reserveGear.Add((n, a, (ushort)a.Parent));
+                    continue;
+                }
                 if (reservePortrait)
                 {
                     if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
@@ -1972,6 +2011,7 @@ namespace FFXU.Runtime
                             double at = reserveTime + a.Slot * 0.37;
                             float seconds = (float)(at % idle.Length);
                             posed += reserveBones.Play(idle, seconds);
+                            PoseReserveExtraBones(a.Slot, n, idle, seconds);
                             ReserveIdlePlays++;
                             BenchProbe.End("pose/reserve_idle", tIdle);
                         }
@@ -1985,6 +2025,8 @@ namespace FFXU.Runtime
                 }
                 _reserveRestApplied.Remove(a.Slot);
                 _reserveClips.Remove(a.Slot);
+                _reserveHolderCache.Remove(a.Slot);
+                _reservePropCache.Remove(a.Slot);
                 if (!active || n.Instance == null)
                 {
                     if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
@@ -2057,6 +2099,7 @@ namespace FFXU.Runtime
             _posedFrame = Time.frameCount;
             if (_poseBatch.LastRetargeted > 0 && Animation.RetargetReport.On) ReportRetarget();
             if (_socketProps.Count > 0) PlaceOnSockets(_socketProps, deferDirect: true);
+            if (_reserveGear.Count > 0) PlaceReserveGear();
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
@@ -3279,6 +3322,8 @@ namespace FFXU.Runtime
             _portraitReserveSlots.Clear();
             _reserveRestApplied.Clear();
             _reserveClips.Clear();
+            _reserveHolderCache.Clear();
+            _reservePropCache.Clear();
             if (_loadHold.Holding)
             {
                 _loadHold.ForceRelease(Time.realtimeSinceStartupAsDouble);
@@ -3441,6 +3486,163 @@ namespace FFXU.Runtime
             return new SceneGeometryAudit(gameObj, ffxuObj, unmatchedObj, forceOffObj, waterMirrored,
                 gameActors, widerFrustum, ffxuActors, rigidParts, rigidPosed, string.Join(",", notes));
         }
+
+        /// <summary>
+        /// Lane B272: indexes every <c>SkeletonNode_N</c> transform under a staged reserve holder (including unskinned
+        /// leaf attach sockets skipped by <see cref="BoneDriver"/> and Wakka's pruned <c>56 -&gt; 57</c> weapon chain
+        /// under right palm <c>SkeletonNode_50</c>) so reserve portraits attach equipped weapons/armour cleanly.
+        /// </summary>
+        private ReserveHolderCache EnsureReserveHolderCache(ushort slot, ActorNode holder)
+        {
+            if (!_reserveHolderCache.TryGetValue(slot, out var cache))
+                _reserveHolderCache[slot] = cache = new ReserveHolderCache();
+            if (ReferenceEquals(cache.Instance, holder.Instance) || holder.Instance == null) return cache;
+            cache.Instance = holder.Instance;
+            cache.AllBones.Clear();
+            cache.ExtraBones.Clear();
+            const string prefix = "SkeletonNode_";
+            var all = holder.Instance.Root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                var t = all[i];
+                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
+                if (!cache.AllBones.ContainsKey(elem)) cache.AllBones.Add(elem, t);
+                if (holder.Bones != null && holder.Bones.ElementTransform(elem) == null)
+                    cache.ExtraBones.Add((t, elem));
+            }
+            if (string.Equals(holder.GameModel, "c005", StringComparison.OrdinalIgnoreCase)
+                && !cache.AllBones.ContainsKey(57) && cache.AllBones.TryGetValue(50, out var palm))
+            {
+                if (!cache.AllBones.TryGetValue(56, out var b56))
+                {
+                    var go56 = new GameObject("SkeletonNode_56") { layer = HiddenLayer, hideFlags = HideFlags.HideAndDontSave };
+                    b56 = go56.transform;
+                    b56.SetParent(palm, false);
+                    cache.AllBones[56] = b56;
+                    cache.ExtraBones.Add((b56, 56));
+                }
+                var go57 = new GameObject("SkeletonNode_57") { layer = HiddenLayer, hideFlags = HideFlags.HideAndDontSave };
+                var b57 = go57.transform;
+                b57.SetParent(b56, false);
+                cache.AllBones[57] = b57;
+                cache.ExtraBones.Add((b57, 57));
+            }
+            return cache;
+        }
+
+        private void PoseReserveExtraBones(ushort slot, ActorNode holder, ReserveIdle.Clip clip, float seconds)
+        {
+            var cache = EnsureReserveHolderCache(slot, holder);
+            for (int i = 0; i < cache.ExtraBones.Count; i++)
+            {
+                var (target, elem) = cache.ExtraBones[i];
+                if (target == null || elem < 0 || elem >= clip.Bones) continue;
+                clip.Sample(elem, seconds, out var p, out var r, out _);
+                target.SetLocalPositionAndRotation(p, r);
+                target.localScale = Vector3.one;
+            }
+        }
+
+        private Vector3 ReservePointOffset(string model, int element)
+        {
+            if (string.IsNullOrEmpty(model) || element < 0) return Vector3.zero;
+            if (!_reservePointOffsets.TryGetValue(model, out var byElem))
+            {
+                byElem = new Dictionary<int, Vector3>();
+                if (GameHost.Instance?.Game is { } game)
+                {
+                    var pts = game.ClassicCharacterPoints(model);
+                    for (int i = 0; i < pts.Length; i++)
+                    {
+                        var p = pts[i];
+                        if (p.element < 0 || p.kind != 1 || p.offset == null || p.offset.Length < 3) continue;
+                        if (p.id != 0x0e && p.id != 0x0f) continue;
+                        byElem[p.element] = new Vector3(-p.offset[0] * 100f, p.offset[1] * 100f, p.offset[2] * 100f);
+                    }
+                }
+                _reservePointOffsets[model] = byElem;
+            }
+            return byElem.TryGetValue(element, out var off) ? off : Vector3.zero;
+        }
+
+        /// <summary>
+        /// Lane B272: places every reserve party member's held weapon/armour actors on their posed holder's
+        /// <see cref="Actor.ParentBone"/> transform on <see cref="HiddenLayer"/>, matching active CTB portraits and
+        /// <see cref="UI.PartyPicker.PartyPickerStage"/> (rigid base elements and limb-following claws included).
+        /// </summary>
+        private void PlaceReserveGear()
+        {
+            const string prefix = "SkeletonNode_";
+            for (int i = 0; i < _reserveGear.Count; i++)
+            {
+                var (prop, a, holderSlot) = _reserveGear[i];
+                if (prop.Instance == null || !_actors.TryGetValue(holderSlot, out var holder)
+                    || holder.Instance == null || !holder.Root.activeInHierarchy || !_reserveRestApplied.Contains(holderSlot))
+                {
+                    prop.Root.SetActive(false);
+                    continue;
+                }
+                var holderCache = EnsureReserveHolderCache(holderSlot, holder);
+                Transform? bone = holder.Bones?.ElementTransform(a.ParentBone);
+                if (bone == null) holderCache.AllBones.TryGetValue(a.ParentBone, out bone);
+                if (bone == null || !float.IsFinite(bone.position.x + bone.position.y + bone.position.z))
+                {
+                    prop.Root.SetActive(false);
+                    continue;
+                }
+                var localOff = ReservePointOffset(holder.GameModel, a.ParentBone);
+                UI.PartyPicker.PartyPickerStage.GearRoot(bone.position, bone.rotation, localOff, out var at, out var turn);
+                prop.Root.transform.SetPositionAndRotation(at, turn);
+                prop.Root.transform.localScale = Vector3.one;
+
+                if (!_reservePropCache.TryGetValue(a.Slot, out var pc))
+                    _reservePropCache[a.Slot] = pc = new ReservePropCache();
+                bool fresh = !ReferenceEquals(pc.Instance, prop.Instance);
+                if (fresh)
+                {
+                    pc.Instance = prop.Instance;
+                    pc.Nodes.Clear();
+                    var all = prop.Instance.Root.GetComponentsInChildren<Transform>(true);
+                    for (int k = 0; k < all.Length; k++)
+                    {
+                        var t = all[k];
+                        if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                        if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
+                        if (!pc.Nodes.ContainsKey(elem)) pc.Nodes.Add(elem, t);
+                    }
+                    int mc = a.Models.Count;
+                    pc.Bases = mc > 0 ? new ushort[mc] : Array.Empty<ushort>();
+                    for (int m = 0; m < mc; m++) pc.Bases[m] = (ushort)a.Models[m].Base;
+                    if (prop.Bones != null) { prop.Bones.Invalidate(); prop.Bones.Rest(); }
+                    if (pc.Bases.Length > 0)
+                        UI.PartyPicker.PartyPickerStage.PlaceRigidParts(prop.Instance.Root.transform, prop.Instance.Parts, pc.Bases, pc.Nodes);
+                    pc.FollowHolderSlot = -1;
+                    pc.FollowHolderInstance = null;
+                    pc.Follow.Clear();
+                }
+                if (pc.FollowHolderSlot != holderSlot || pc.FollowElement != a.ParentBone || !ReferenceEquals(pc.FollowHolderInstance, holder.Instance))
+                {
+                    pc.FollowHolderSlot = holderSlot;
+                    pc.FollowElement = a.ParentBone;
+                    pc.FollowHolderInstance = holder.Instance;
+                    pc.Follow.Clear();
+                    foreach (var pair in UI.PartyPicker.PartyPickerStage.MatchFollow(pc.Nodes, holderCache.AllBones, a.ParentBone))
+                        pc.Follow.Add(pair);
+                }
+                for (int f = 0; f < pc.Follow.Count; f++)
+                {
+                    var (gearBone, holderBone) = pc.Follow[f];
+                    if (gearBone != null && holderBone != null)
+                        gearBone.SetPositionAndRotation(holderBone.position, holderBone.rotation);
+                }
+            }
+        }
+
+        /// <summary>Lane B272: true when <paramref name="a"/> is a held weapon/armour actor bound to a staged reserve holder.</summary>
+        internal static bool ShouldStageReserveGear(Actor a, bool shown, bool portraitOnly, bool reservePortrait, HashSet<ushort> reserveSlots) =>
+            !shown && !portraitOnly && !reservePortrait && !ActorGroup.Disabled
+            && a.Parent >= 0 && a.Parent <= ushort.MaxValue && reserveSlots.Contains((ushort)a.Parent);
 
         /// <summary>
         /// Lane B145, for the checks: each staged reserve member's slot, model, the motion it plays (-1: rest pose) and

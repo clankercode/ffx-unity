@@ -3,7 +3,7 @@
 id = "encounters"
 name = "Encounter counter"
 version = "1.0.0"
-api = 2
+api = 10
 enabled = false
 keep_store = true          # the totals survive a restart (beside settings.json, in mod-stores/)
 

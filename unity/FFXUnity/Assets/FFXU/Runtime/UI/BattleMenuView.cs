@@ -71,6 +71,10 @@ namespace FFXU.Runtime.UI
         internal Label TabOf(PageTab t) => _tab[(int)t];
         private readonly MenuList _commands, _targets;
         private readonly List<string> _rows = new(), _targetNames = new(), _targetHps = new();
+        // lane B272: per-row compact status badge strips inside #targets, pooled and rebuilt only when StatusMask changes
+        private readonly List<TargetStatusStrip> _targetStrips = new();
+        private readonly List<BattleStatusDef> _targetStatusScratch = new(16);
+        private const int MaxRowStatusBadges = 4;
         private readonly List<bool> _enabled = new(), _greyed = new();
         private readonly List<string> _counts = new();
         private readonly List<int> _rowIcons = new();
@@ -110,6 +114,9 @@ namespace FFXU.Runtime.UI
         internal MenuList Targets => _targets;
         internal IReadOnlyList<int> TargetIds => _targetIds;
         internal IReadOnlyList<string> TargetNames => _targetNames;
+        /// <summary>For checks (lane B272): displayed status mask on target list row <paramref name="row"/>.</summary>
+        internal ulong TargetRowStatusMask(int row) =>
+            (uint)row < (uint)_targetStrips.Count ? _targetStrips[row].ShownMask : 0UL;
         private int _handsOpen, _top, _aboveKey = -1, _belowKey = -1;
         private readonly Label _above, _below;
         /// <summary>The rows of commands shown at once: the game's longer lists (items, magic) scroll under the cursor.</summary>
@@ -351,7 +358,7 @@ namespace FFXU.Runtime.UI
             int columns = StagedIds != null ? Math.Max(1, StagedColumns) : known ? Math.Max(1, list.Columns) : 1;
             int cursor = targeting ? -1 : StagedIds != null ? StagedCursor : known ? list.Cursor : m.BattleCursor;
             if (cursor >= total) cursor = total - 1;
-            int widthMode = columns > 1 ? 2 : reserveOpen ? 1 : 0;
+            int widthMode = columns > 1 ? 2 : (reserveOpen || targeting) ? 1 : 0;
             if (columns != _columnsShown || widthMode != _widthMode)
             {
                 _columnsShown = columns;
@@ -447,22 +454,18 @@ namespace FFXU.Runtime.UI
             if (aeon != null) _aeon.Render(aeon, BattleData.Shared.Aeons, s, text, _panel, _helpBox, Looks.LiveLook.Classic, AeonPreviewPane.IsMagusSistersCell(list, aeonCell));
             else _aeon.Hide(release: targeting || !BattleData.SummonListOpen(list)); // a blank cell keeps the model loaded
             // the game's help line for the command under its cursor (empty while the game shows none). While aiming,
-            // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities, statuses and help text.
-            if (targeting)
-            {
-                bool showHelpBox = _sensor.RenderTargetHelp(text, sensor);
-                _helpBox.style.visibility = showHelpBox ? Visibility.Visible : Visibility.Hidden;
-            }
-            else
+            // Sensor (or a previously Scanned fiend) supplies the targeted fiend's affinities and help text, and
+            // lane B272 adds active lasting status pills (party and enemy) plus the enemy overdrive bar when active.
+            if (!targeting)
             {
                 _sensor.ClearTargetHelp();
                 string help = text.BattleHelp(s);
                 // the box keeps its place and size; an empty help hides only its text
                 _helpBox.style.visibility = help.Length > 0 ? Visibility.Visible : Visibility.Hidden;
                 Ui.Text(_help, help);
+                PlaceHelp();
+                return;
             }
-            PlaceHelp();
-            if (!targeting) return;
             _targetNames.Clear(); _targetHps.Clear();
             int active = TargetList.Build(BattleData.Shared.View, target, s.Battlers, _targetIds, _otherIds);
             if (active >= 0 && active < _targetIds.Count) _currentTarget = _targetIds[active];
@@ -480,10 +483,18 @@ namespace FFXU.Runtime.UI
                 if (!confirm) _listHovered = id;
                 else ClickTarget(id);
             }, _targetHps, null);
+            RenderTargetRowStatuses();
             // The heading says "Target" and the list marks the one aimed at. A command that takes a whole side says
             // so in a line of its own (the list can mark only one row).
             int aimed = 0;
             for (uint mask = target.Mask; mask != 0; mask &= mask - 1) aimed++;
+            int singleAimed = aimed == 1
+                ? (active >= 0 && active < _targetIds.Count ? _targetIds[active] : target.Character)
+                : -1;
+            var aimedInfo = singleAimed >= 0 ? BattleData.Shared.View.Find(singleAimed) : null;
+            bool showHelpBox = _sensor.RenderTargetHelp(text, sensor, aimedInfo, BattleData.Shared.View.BattleActive, s.Effects.Magic);
+            _helpBox.style.visibility = showHelpBox ? Visibility.Visible : Visibility.Hidden;
+            PlaceHelp();
             Target = aimed > 1 ? target.Side == 1 ? "All enemies" : "All allies" : BattleHudView.Name(s, text, target.Character);
             Ui.Show(_target, aimed > 1);
             Ui.Text(_target, aimed > 1 ? Target : "");
@@ -515,6 +526,131 @@ namespace FFXU.Runtime.UI
                 _handBattlers[_handsOpen] = i;
                 _hands[_handsOpen++] = (hand, HandPoint(a));
             }
+        }
+
+        /// <summary>Lane B272: updates compact status pills beside each target's name/HP inside <c>#targets</c>.</summary>
+        private void RenderTargetRowStatuses()
+        {
+            var view = BattleData.Shared.View;
+            bool classic = Looks.LiveLook.Classic;
+            for (int i = 0; i < _targetIds.Count; i++)
+            {
+                var rowEl = _targets.RowElement(i);
+                if (rowEl == null) continue;
+                while (_targetStrips.Count <= i) _targetStrips.Add(new TargetStatusStrip());
+                var strip = _targetStrips[i];
+                strip.Attach(rowEl);
+                var info = view.Find(_targetIds[i]);
+                ulong mask = info is { HasStatusMask: true } ? (info.StatusMask & BattleStatuses.DisplayMask) : 0UL;
+                strip.Render(mask, classic, _targetStatusScratch);
+            }
+            for (int i = _targetIds.Count; i < _targetStrips.Count; i++)
+                _targetStrips[i].Hide();
+        }
+
+        private sealed class TargetStatusStrip
+        {
+            private VisualElement? _parent;
+            private VisualElement? _root;
+            private readonly Label[] _tags = new Label[MaxRowStatusBadges + 1];
+            private ulong _mask = ulong.MaxValue;
+            private bool _classic;
+            private bool _shown;
+            internal ulong ShownMask => _shown ? _mask : 0UL;
+
+            internal void Attach(VisualElement rowEl)
+            {
+                if (ReferenceEquals(_parent, rowEl) && _root != null)
+                {
+                    KeepBeforeCount(rowEl, _root);
+                    return;
+                }
+                _parent = rowEl;
+                if (_root == null)
+                {
+                    _root = new VisualElement { name = "target-statuses", pickingMode = PickingMode.Ignore };
+                    _root.AddToClassList("target-statuses");
+                    for (int i = 0; i < _tags.Length; i++)
+                    {
+                        var l = Ui.Label(_root, "target-status-tag");
+                        Ui.Show(l, false);
+                        _tags[i] = l;
+                    }
+                    Ui.Show(_root, false);
+                }
+                KeepBeforeCount(rowEl, _root);
+            }
+
+            private static void KeepBeforeCount(VisualElement rowEl, VisualElement strip)
+            {
+                int countIdx = -1;
+                for (int i = 0; i < rowEl.childCount; i++)
+                {
+                    if (rowEl[i].ClassListContains("ui-count")) { countIdx = i; break; }
+                }
+                if (strip.parent != rowEl)
+                {
+                    if (countIdx >= 0) rowEl.Insert(countIdx, strip);
+                    else rowEl.Add(strip);
+                }
+                else if (countIdx >= 0 && rowEl.IndexOf(strip) > countIdx)
+                {
+                    rowEl.Insert(countIdx, strip);
+                }
+            }
+
+            internal void Hide()
+            {
+                if (!_shown) return;
+                _shown = false;
+                if (_root != null) Ui.Show(_root, false);
+            }
+
+            internal void Render(ulong mask, bool classic, List<BattleStatusDef> scratch)
+            {
+                if (_root == null) return;
+                if (_shown == (mask != 0) && _mask == mask && _classic == classic) return;
+                _mask = mask;
+                _classic = classic;
+                _shown = mask != 0;
+                _root.EnableInClassList("status-classic", classic);
+                Ui.Show(_root, _shown);
+                if (!_shown) return;
+                int count = BattleStatuses.Collect(mask, scratch);
+                int shown = count <= MaxRowStatusBadges ? count : MaxRowStatusBadges;
+                for (int i = 0; i < shown; i++)
+                {
+                    var def = scratch[i];
+                    var tag = _tags[i];
+                    Ui.Show(tag, true);
+                    Ui.Text(tag, def.ShortLabel);
+                    string wantCss = def.CssClass;
+                    for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
+                        tag.EnableInClassList(BattleStatuses.AllCssClasses[c], BattleStatuses.AllCssClasses[c] == wantCss);
+                    tag.EnableInClassList("status-pill-more", false);
+                }
+                int used = shown;
+                if (count > MaxRowStatusBadges)
+                {
+                    var more = _tags[used++];
+                    Ui.Show(more, true);
+                    Ui.Text(more, MoreLabel(count - MaxRowStatusBadges));
+                    for (int c = 0; c < BattleStatuses.AllCssClasses.Length; c++)
+                        more.EnableInClassList(BattleStatuses.AllCssClasses[c], false);
+                    more.EnableInClassList("status-pill-more", true);
+                }
+                for (int i = used; i < _tags.Length; i++) Ui.Show(_tags[i], false);
+            }
+
+            private static readonly string[] MoreLabels = MakeMore();
+            private static string[] MakeMore()
+            {
+                var a = new string[40];
+                for (int i = 0; i < a.Length; i++) a[i] = "+" + i;
+                return a;
+            }
+            private static string MoreLabel(int extra) =>
+                (uint)extra < (uint)MoreLabels.Length ? MoreLabels[extra] : "+";
         }
 
         /// <summary>Where a target hand points: over the body where it is drawn this frame (lanes R5, B146).</summary>
@@ -1380,6 +1516,7 @@ namespace FFXU.Runtime.UI
         {
             _end.Tick(Time.unscaledDeltaTime);
             _aeon.Tick();
+            if (_targeting) _sensor.PulseEnemyOd((int)(Time.realtimeSinceStartup * 2) % 2 == 0);
             if (PanelOpen) PlaceHelp();
             if (ReserveOpen)
             {

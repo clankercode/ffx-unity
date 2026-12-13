@@ -267,7 +267,10 @@ included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists th
 | `hp`, `max_hp`, `mp`, `max_mp` | the live values; nil for an enemy not revealed |
 | `ctb`, `dead`, `haste`, `slow` | its turn counter and statuses |
 | `acting` | its turn now (`ffxu.state.turn` is the index, nil when none) |
-| `x`, `y` | where its head is drawn on the screen this frame, 0..1 from the top left; nil when it isn't in view. The game's head point moves once per game update, but the models and the camera are drawn blended between updates; `x`, `y` follow the drawn model (the head point's bone-local offset applied to its head bone as posed this frame, or a ragdoll's own), so a window placed there moves smoothly at any frame rate and game speed. Because `x`, `y` reflect the current render frame's blend, display aspect, and ragdoll pose, mods that log or compare them across runs will see frame-timed values rather than fixed per-update coordinates. Damage numbers and target hands likewise follow the drawn model each frame |
+| `x`, `y` | where its head is drawn on the screen this frame, 0..1 from the top left; nil when it isn't in view or is hidden by the battle camera (e.g. while the camera focuses on the party). The game's head point moves once per game update, but the models and the camera are drawn blended between updates; `x`, `y` follow the drawn model (the head point's bone-local offset applied to its head bone as posed this frame, or a ragdoll's own), so a window placed there moves smoothly at any frame rate and game speed. For tall monsters standing on screen whose head extends past the top edge, `x`, `y` stay non-nil so following bars clamp cleanly at the top edge. Because `x`, `y` reflect the current render frame's blend, display aspect, and ragdoll pose, mods that log or compare them across runs will see frame-timed values rather than fixed per-update coordinates. Damage numbers and target hands likewise follow the drawn model each frame |
+| `statuses` | (API 10) read-only array of active lasting status IDs read from the game's battle actor status fields (e.g. `{"protect", "shell", "haste", "nul_blaze"}`), empty when none |
+| `limit_bar` | (API 10) true when the game's enemy Overdrive gauge flag is active for this foe (e.g. Anima, rival aeons, Sin); false for ordinary enemies and party members |
+| `limit`, `limit_max` | (API 10) Overdrive gauge value and maximum; always present for party members, present for an enemy only while `limit_bar` is true (else nil) |
 
 ### Events (API 2)
 
@@ -548,6 +551,34 @@ whatever the minimap's size setting; with no minimap drawn it takes the top left
 `StreamingAssets/mods/lightning-dodges` shows those counters in a small window under the minimap (and under the
 place's name hanging below it), in the two open plains only (kami00, kami03). It draws on its first update, on
 `room_enter` and on `lightning`, and runs nothing on the updates in between (0 B of GC a frame while shown). It is on until Settings › Mods turns it off.
+
+## API version 10
+
+`api = 10` in `mod.toml` (lane B272). Everything in API 1 to 9 stays.
+
+Each entry of `ffxu.state.battlers` and `ffxu.state.enemies` adds:
+
+- `statuses`: read-only array of canonical lowercase IDs for every active lasting status on the battler, read directly
+  from the game's battle actor status fields (`protect`, `shell`, `reflect`, `haste`, `regen`, `auto_life`,
+  `nul_blaze`, `nul_tide`, `nul_shock`, `nul_frost`, `shield`, `boost`, `defend`, `guard`, `sentinel`,
+  `distill_power`, `distill_mana`, `distill_speed`, `distill_ability`, `power_break`, `magic_break`, `armor_break`,
+  `mental_break`, `ko`, `petrify`, `poison`, `zombie`, `sleep`, `silence`, `darkness`, `slow`, `confuse`, `berserk`,
+  `provoke`, `threaten`, `curse`, `doom`). Rebuilt only when the battler's status mask changes.
+- `limit_bar`: true when FFX's enemy Overdrive gauge flag (`MsGetChrLimitBarFlag`) is on for this foe; false for
+  ordinary enemies and party members.
+- `limit`, `limit_max`: current and maximum Overdrive gauge. Always exposed for party members; for enemies, exposed
+  only while `limit_bar` is true (else `nil`).
+
+```lua
+ffxu.on("update", function()
+  if not ffxu.state.battle then return end
+  for _, b in ipairs(ffxu.state.battlers) do
+    if #b.statuses > 0 then
+      ffxu.log(b.name .. ": " .. table.concat(b.statuses, ", "))
+    end
+  end
+end)
+```
 
 ## Live reload
 

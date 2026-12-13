@@ -673,6 +673,12 @@ end";
             {
                 if ((++steps & 255) == 0) m.Budget.Check();
                 DynValue v = list.Get(i);
+                if (v.IsNil() && list.MetaTable != null)
+                {
+                    DynValue idx = list.MetaTable.Get("__index");
+                    if (idx.Type == DataType.Table) v = idx.Table.Get(i);
+                    else if (idx.Type == DataType.Function || idx.Type == DataType.ClrFunction) v = c.Call(idx, vlist, DynValue.NewNumber(i));
+                }
                 if (v.Type != DataType.Number && v.Type != DataType.String)
                     throw new ScriptRuntimeException("invalid value ({1}) at index {0} in table for 'concat'", i, v.Type.ToLuaTypeString());
                 string s = v.ToPrintString();
