@@ -134,12 +134,26 @@
 .sg-stat-value { margin: 0; padding: 0; font-size: 14px; color: #fff0ce; -unity-font-style: bold; }
 .sg-classic .sg-stat-name { color: #c9cde8; }
 
-/* ---- Top HUD Bar: Active Character + Party Switcher + Sphere Stock ---- */
-.sg-topbar {
+/* ---- Top HUD Column (_topBar + _dockArea in flex flow) ---- */
+.sg-hud-column {
     position: absolute;
     left: 18px;
     right: 18px;
     top: 14px;
+    bottom: 114px;
+    flex-direction: column;
+}
+
+.sg-dock-area {
+    position: relative;
+    flex-grow: 1;
+    min-height: 0;
+    margin-top: 10px;
+}
+
+/* ---- Top HUD Bar: Active Character + Party Switcher + Sphere Stock ---- */
+.sg-topbar {
+    flex-shrink: 0;
     flex-direction: column;
     padding: 6px 10px;
     background-color: rgba(9, 20, 30, 0.86);
@@ -318,7 +332,7 @@
 /* ---- Active Sweep / Action Progress Banner ---- */
 .sg-sweep-banner {
     position: absolute;
-    top: 72px;
+    top: 0;
     left: 0;
     right: 0;
     flex-direction: row;
@@ -365,7 +379,7 @@
 /* ---- Status Notice Toast (transient feedback after sweep/move/error) ---- */
 .sg-toast-host {
     position: absolute;
-    top: 72px;
+    top: 0;
     left: 0;
     right: 0;
     flex-direction: row;
@@ -393,10 +407,10 @@
 /* ---- Right Dock: Game List Panel (Command / Items / Confirm / Help) ---- */
 .sg-panel {
     position: absolute;
-    right: 18px;
-    top: 74px;
+    right: 0;
+    top: 0;
     width: 340px;
-    max-height: 500px;
+    max-height: 100%;
     padding: 10px 12px 12px 12px;
     background-color: rgba(10, 24, 34, 0.92);
     border-width: 1px;
@@ -511,10 +525,11 @@
 /* ---- Node Inspector & Route / Sweep Preview Card (Left-Side or Right-Side Dock) ---- */
 .sg-inspector {
     position: absolute;
-    left: 18px;
-    top: 74px;
+    left: 0;
+    top: 0;
     width: 356px;
     max-width: 44%;
+    max-height: 100%;
     padding: 12px 14px;
     background-color: rgba(9, 21, 31, 0.92);
     border-width: 1px;
