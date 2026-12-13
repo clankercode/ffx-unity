@@ -25,7 +25,8 @@ namespace FFXU.Runtime
     /// <c>--bench=SCENE</c>: settles 4 s in a ready scene, then records 10 s VSync-off and uncapped and writes JSON.
     /// Scenes: besaid, besaid-walk, luca, battle (save 7's 3,0,0), and (lane B71) field (the field of
     /// <c>--devsave=N</c>, as it stands; <c>--bench-map=M</c> to wait for one map) and summon (<c>--devsave=N
-    /// --battle=F,G,N [--party=HEX]</c>: the window starts when the first aeon arrives; save 12, 34,0,0 and
+    /// --battle=F,G,N [--party=HEX]</c>, or <c>--loadpack=SAVE</c> for the devsave; <c>--bench-aeon=NAME</c> picks the aeon
+    /// and <c>--bench-clip=DIR</c> records a 60 fps clip from its intro, lane B271: the window starts when the first aeon arrives; save 12, 34,0,0 and
     /// 01000405ff020306 give Yuna, Tidus and Wakka). Lane B71 adds the work, not the gap: the main thread's player
     /// loop less its frame-limit and present waits, the render thread and the GPU, each as mean and percentiles.
     /// Lane B76: <c>--battle=F,G,N</c> picks the battle scene's fight, and <c>--bench-auto-battle</c> lets the game's
@@ -73,6 +74,13 @@ namespace FFXU.Runtime
         private double _nextTap;
         private uint _tapAt;
         private string _menuSeen = "";
+        // lane B271: --bench-aeon=NAME picks that aeon in the Summon list (default the first); --bench-clip=DIR records a
+        // 60 fps clip (FrameClip) from the aeon's arrival, or from the first drawn model --bench-clip-model=M (Anima: m125)
+        private static readonly string? BenchAeon = GameSettings.Arg("bench-aeon");
+        private static readonly string? ClipDir = GameSettings.Arg("bench-clip");
+        private static readonly string? ClipModel = GameSettings.Arg("bench-clip-model");
+        private UI.Battle.Overdrive.FrameClip? _clip;
+        private bool _clipStarted, _aeonChosen, _summonOpened;
 
         private sealed class LoopTiming
         {
@@ -226,7 +234,10 @@ namespace FFXU.Runtime
             int explicitDevsave = GameSettings.Int("devsave", 0);
             runner._explicitDevsave = explicitDevsave > 0;
             int devsave = ResolveDevSave(scene, explicitDevsave);
-            if (devsave <= 0) { runner.Fail($"--bench={scene} needs --devsave=N"); return; }
+            // lane B271: field and summon may start from --loadpack=SAVE instead (an owner save's own party and aeons)
+            bool pack = scene is "field" or "summon" && GameSettings.Arg("loadpack") != null;
+            if (pack) devsave = 0;
+            else if (devsave <= 0) { runner.Fail($"--bench={scene} needs --devsave=N or --loadpack=SAVE"); return; }
             if (scene == "summon" && GameSettings.Arg("battle") == null) { runner.Fail("--bench=summon needs --battle=F,G,N"); return; }
             // Scene Awake has bound the host, but its Start has not run yet.
             if (GameHost.Instance is not { } host || !host.Start(null, devsave))
@@ -298,12 +309,13 @@ namespace FFXU.Runtime
             double now = Time.realtimeSinceStartupAsDouble;
             var host = GameHost.Instance;
             if (host == null || host.Error.Length != 0) { Fail(host?.Error ?? "game host lost"); return; }
-            if (_window < 0 && now - _start > (_scene == "summon" ? 200 : 100)) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
+            if (_window < 0 && now - _start > (_scene == "summon" ? GameSettings.Float("bench-summon-wait", 200f) : 100)) { Fail($"scene did not become ready: {host.View.Current?.World.Level}"); return; }
             if (host.Game is not { } game || host.View.Current is not { } state || StateView3D.Instance is not { } world) return;
             if (_stall.Check(now, _scene, state.Update, 30, "the benchmark scene to keep updating"))
             { Fail(_stall.Message); return; }
             bool battle = _scene is "battle" or "summon";
-            if (battle && AutoBattle && state.World.Battle) Fight(host, state, now);
+            if (battle && AutoBattle && state.World.Battle && (_scene != "summon" || _window >= 0)) Fight(host, state, now);
+            if (ClipDir != null && !_clipStarted && state.World.Battle && ClipWanted(state)) StartClip(state);
             int wantMap = ResolveWantMap(_scene, _explicitDevsave, _benchMap);
             if (_warpMap >= 0 && !_warpRequested && !state.World.Battle && state.World.PlayerControl && !state.World.MapChange
                 && !game.IsPaused && !world.LoadHolding && world.MapLevel == state.World.Level)
@@ -320,7 +332,7 @@ namespace FFXU.Runtime
                 }
                 _warpRequested = true;
             }
-            bool fieldReady = !state.World.Battle
+            bool fieldReady = !state.World.Battle && !host.StartupPackPending
                 && (wantMap < 0 ? !SelfTestProgress.IsTitleOrOpeningMap(state.World.Map) : state.World.Map == wantMap)
                 && state.World.Level.Length > 0;
             if (fieldReady && _wantThird && state.World.PlayerControl && Cameras.CameraModes.Instance is { } camModes)
@@ -439,16 +451,29 @@ namespace FFXU.Runtime
         /// </summary>
         private bool Summon(GameHost host, Snapshot s, double now)
         {
-            foreach (var a in s.Actors) if (a.Kind == 3 && GameStateView.Drawn(a)) return true;
+            // lane B271: with --bench-aeon the window waits for that aeon (a foe's aeon, Seymour's Anima, is Kind 3 too)
+            if (BenchAeon is not { Length: > 0 } || _aeonChosen)
+                foreach (var a in s.Actors) if (a.Kind == 3 && GameStateView.Drawn(a)) return true;
             if (_summonStep == 0) { _summonStep = 1; _nextTap = now + 3; }
+            if (!_summonAllowed && SummonAfter is { Length: > 0 } after)
+                foreach (var a in s.Actors)
+                    if (a.Model == after && GameStateView.Drawn(a)) { _summonAllowed = true; Debug.Log($"ffx bench: {after} drawn at update {s.Update}"); }
+            PaceSummon(host, s);
             if (now < _nextTap || unchecked(s.Update - _tapAt) < 10) return false;
             var m = s.Menus;
             int press = 0;
             if (m.BattleTarget.Open) press = Confirm;
             else if (m.BattleWindow != 0 && m.BattleIds.Length >= 2 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
             {
-                int row = m.BattleDepth == 0 ? Math.Max(0, Row(m, "Summon")) : 0;
+                // before --bench-summon-after's model is drawn every fighter attacks (row 0), Yuna too
+                int row = m.BattleDepth == 0 ? (SummonAllowed ? Math.Max(0, Row(m, "Summon")) : 0)
+                    : BenchAeon is { Length: > 0 } aeon ? Math.Max(0, AeonRow(m, aeon)) : 0;
                 press = m.BattleCursor == row ? Confirm : m.BattleCursor < row ? Down : Up;
+                // a row number past the list's visible rows: the cursor field is the visible row and stops while the
+                // list scrolls, so count the presses down from the top instead (the list opens on its first row)
+                if (m.BattleDepth > 0 && _summonOpened && BenchAeon is { Length: > 0 } a2
+                    && int.TryParse(a2, NumberStyles.None, CultureInfo.InvariantCulture, out int want))
+                    press = _aeonDowns < want ? Down : Confirm;
             }
             if (press == 0) return false;
             string seen = $"{m.BattleCharacter}/{m.BattleDepth}/{m.BattleCursor}/{m.BattleTarget.Open}";
@@ -458,7 +483,124 @@ namespace FFXU.Runtime
             if (press == Confirm && !settled) return false;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
+            if (ClipDir != null) Debug.Log($"ffx bench: summon press {press} at {seen} (update {s.Update}, rows {m.BattleIds.Length / 2}: {BitConverter.ToString(m.BattleIds)})");
+            if (press == Down && m.BattleDepth > 0 && _summonOpened) _aeonDowns++;
+            // the aeon list's confirm: its intro starts now (the clip's start without --bench-clip-model). Only the list
+            // the Summon row opened counts: another fighter's target window is a confirm at depth 1 too (lane B271)
+            if (press == Confirm && m.BattleDepth == 0)
+            {
+                _summonOpened = !m.BattleTarget.Open && Row(m, "Summon") is >= 0 and var r && m.BattleCursor == r;
+                _aeonDowns = 0;
+            }
+            else if (press == Confirm && _summonOpened && !m.BattleTarget.Open) _aeonChosen = true;
             return false;
+        }
+
+        /// <summary>
+        /// Lane B271: <c>--bench-fast-speed=S</c> plays the fight before the summon at S (a boss's first phase), and gives
+        /// the run's own speed back once Yuna's Summon row is offered or the clip's model is drawn.
+        /// </summary>
+        private void PaceSummon(GameHost host, Snapshot s)
+        {
+            if (FastSpeed <= 0 || host.Game is not { } game) return;
+            bool slow = _clipStarted || _aeonChosen || ClipWanted(s) || (SummonAllowed
+                && s.Menus.BattleWindow != 0 && s.Menus.BattleDepth == 0 && Row(s.Menus, "Summon") >= 0);
+            if (_runSpeed <= 0) _runSpeed = game.Speed; // the run's own speed (--speed or the user's setting)
+            double want = slow ? _runSpeed : FastSpeed;
+            if (Math.Abs(game.Speed - want) > 1e-3) { game.SetSpeed(want); Debug.Log($"ffx bench: speed {want:0.##}"); }
+        }
+
+        /// <summary>Lane B271: <c>--bench-summon-after=MODEL</c>: Yuna summons only once that model is drawn (Seymour's Anima, m125).</summary>
+        private static readonly string? SummonAfter = GameSettings.Arg("bench-summon-after");
+        private bool _summonAllowed;
+        private int _aeonDowns;
+        private double _runSpeed;
+        private bool SummonAllowed => _summonAllowed || SummonAfter is not { Length: > 0 };
+
+        private static readonly double FastSpeed = GameSettings.Float("bench-fast-speed", 0f);
+
+        /// <summary>Lane B271: the clip starts once the aeon is chosen (its intro), or with <c>--bench-clip-model=M</c> once that model is drawn.</summary>
+        private bool ClipWanted(Snapshot s)
+        {
+            if (_aeonChosen && ClipModel is not { Length: > 0 }) return true;
+            foreach (var a in s.Actors)
+            {
+                if (!GameStateView.Drawn(a)) continue;
+                if (ClipModel is { Length: > 0 } m ? a.Model == m : a.Kind == 3) return true;
+            }
+            return false;
+        }
+
+        private void StartClip(Snapshot s)
+        {
+            _clipStarted = true;
+            string dir = Path.IsPathRooted(ClipDir!) ? ClipDir! : Path.Combine(Paths.Data, ClipDir!);
+            _clip = new UI.Battle.Overdrive.FrameClip(dir, Math.Max(60, GameSettings.Int("bench-clip-frames", 600)));
+            Debug.Log($"ffx bench: clip starts at update {s.Update} into {dir}");
+            StartCoroutine(RecordClip());
+        }
+
+        /// <summary>
+        /// Lane B271 diagnostic: <c>--bench-fx-census=FROM-TO</c> writes every effect draw of the capture shown at clip
+        /// frames FROM..TO (<see cref="Effects.EffectDrawView.CensusDraws"/>) to fx-census.txt beside the clip, so a
+        /// draw that changes every update (its size, texture, blend match) can be read off frame by frame.
+        /// </summary>
+        private void CensusFrame(int frame)
+        {
+            if (CensusRange is not { } r || frame < r.From || frame > r.To) return;
+            var view = Effects.EffectsRuntime.Instance?.Draw;
+            if (view == null) return;
+            _census ??= new System.Text.StringBuilder(1 << 20);
+            _censusDir ??= Path.IsPathRooted(ClipDir!) ? ClipDir! : Path.Combine(Paths.Data, ClipDir!);
+            _census.Append("frame ").Append(frame).Append(" game ").Append(GameHost.Instance?.View.Current?.Update ?? 0)
+                .Append(" cursor ").Append(view.Cursor.Drawn).Append('/').Append(view.Cursor.Newest)
+                .Append(" weight ").Append(view.BlendWeight.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+            view.CensusDraws(l => _census.Append(l).Append('\n'), CensusVertices);
+        }
+
+        /// <summary>Lane B271 diagnostic: while the clip records, logs the speed asked and the clock's whenever either changes.</summary>
+        private void NoteSpeed()
+        {
+            if (GameHost.Instance?.Game is not { } game) return;
+            double asked = game.Speed, running = game.RunningSpeed;
+            if (Math.Abs(asked - _notedAsked) < 1e-6 && Math.Abs(running - _notedRunning) < 1e-6) return;
+            _notedAsked = asked; _notedRunning = running;
+            Debug.Log($"ffx bench: clip frame {_clip?.Frames ?? 0} update {GameHost.Instance?.View.Current?.Update ?? 0}: speed asked {asked:0.##}, running {running:0.##}");
+        }
+        private double _notedAsked = -1, _notedRunning = -1;
+
+        private static readonly (int From, int To)? CensusRange = ParseRange(GameSettings.Arg("bench-fx-census"));
+        /// <summary>Lane B271: <c>--bench-fx-census-verts</c> lists every vertex of every draw, not only the large or odd ones.</summary>
+        private static readonly bool CensusVertices = GameSettings.Flag("bench-fx-census-verts");
+        private System.Text.StringBuilder? _census;
+        private string? _censusDir;
+
+        private static (int, int)? ParseRange(string? s)
+        {
+            if (s is not { Length: > 0 }) return null;
+            var p = s.Split('-');
+            return p.Length == 2 && int.TryParse(p[0], out int a) && int.TryParse(p[1], out int b) ? (a, b) : null;
+        }
+
+        private System.Collections.IEnumerator RecordClip()
+        {
+            var eof = new WaitForEndOfFrame();
+            while (_clip != null && _clip.Frames < GameSettings.Int("bench-clip-frames", 600) && !_done)
+            {
+                yield return eof;
+                // the clip's frames are 16.7 ms apart (60 fps), so the window's figures are not uncapped while it runs
+                Application.targetFrameRate = 60;
+                _clip?.Frame(GameHost.Instance?.View.Current?.Update ?? 0);
+                CensusFrame(_clip?.Frames ?? 0);
+                NoteSpeed();
+            }
+            if (_census != null) { File.WriteAllText(Path.Combine(_censusDir!, "fx-census.txt"), _census.ToString()); _census = null; }
+            double deadline = Time.realtimeSinceStartupAsDouble + 15;
+            while (_clip != null && _clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < deadline) yield return null;
+            if (_clip != null) Debug.Log($"ffx bench: clip done, {_clip.Frames} frame(s), {_clip.Skipped} skipped");
+            _clip?.Close();
+            _clip = null;
+            Application.targetFrameRate = -1;
         }
 
         /// <summary>
@@ -487,6 +629,10 @@ namespace FFXU.Runtime
             if (!s.Boosters.AutoBattle) host.Tap(0x3e); // F4
             else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
         }
+
+        /// <summary>Lane B271: <c>--bench-aeon=NAME</c>, or a row number (0 = the first) for a save whose aeons the player renamed.</summary>
+        private static int AeonRow(Menus m, string aeon) =>
+            int.TryParse(aeon, NumberStyles.None, CultureInfo.InvariantCulture, out int row) ? row : Row(m, aeon);
 
         private static int Row(Menus m, string name)
         {
@@ -529,7 +675,8 @@ namespace FFXU.Runtime
         private void Finish(double seconds)
         {
             if (_walking) Walk(false);
-            if (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0)
+            // lane B271: a --bench-clip run holds 60 fps while it records; its figures are pictures' timing, not cost
+            if (!_clipStarted && (QualitySettings.vSyncCount != 0 || Application.targetFrameRate > 0))
             { Fail($"frame rate capped during the window (vSync {QualitySettings.vSyncCount}, target {Application.targetFrameRate})"); return; }
             var report = _samples!.Report;
             report.scene = _scene; report.level = _level; report.seconds = seconds;
