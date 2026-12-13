@@ -260,9 +260,7 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 while (!Late())
                 {
-                    var s = host.View.Current;
-                    var w = StateView3D.Instance;
-                    if (s != null && s.World.Map == _jumpMap && !s.World.MapChange && w != null && w.MapLevel == s.World.Level && w.ModelsPending == 0)
+                    if (WarpWait.IsReady(host, _jumpMap) && StateView3D.Instance is { ModelsPending: 0 })
                         break;
                     yield return null;
                 }

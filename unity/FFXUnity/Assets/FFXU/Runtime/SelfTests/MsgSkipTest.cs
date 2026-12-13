@@ -226,7 +226,7 @@ namespace FFXU.Runtime.SelfTests
 
                 case Phase.WaitWarp:
                     if (now - _phaseAt > 30.0) { Finish(false, $"warp to {_warpMap} timed out (at map={s.World.Map})"); return; }
-                    if (s.World.Map != _warpMap || !s.World.PlayerControl || s.World.Fading) return;
+                    if (!WarpWait.IsReady(host, _warpMap, requireControl: true) || s.World.Fading) return;
                     Debug.Log($"ffx msg-skip-test: arrived map={s.World.Map} ({s.World.Level}) story={s.World.Story} upd={s.Update} speed={game.Speed:F2} mode={MessageSkip.Label(MessageSkip.Active)}");
                     _phase = Phase.TriggerTalk;
                     _phaseAt = now;

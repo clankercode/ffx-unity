@@ -176,11 +176,7 @@ namespace FFXU.Runtime.DebugTools
                 {
                     if (snap.Update != lastUpdate) { lastUpdate = snap.Update; lastUpdateAt = Time.realtimeSinceStartupAsDouble; }
                     else if (Time.realtimeSinceStartupAsDouble - lastUpdateAt > 5.0) yield break;
-                    bool levelMatches = string.IsNullOrEmpty(snap.World.Level)
-                        || !snap.World.Level.StartsWith("/map/", StringComparison.Ordinal)
-                        || StateView3D.Instance == null
-                        || string.Equals(StateView3D.Instance.MapLevel, snap.World.Level, StringComparison.Ordinal);
-                    if (snap.World.Map == expectedMap && snap.World.PlayerControl && levelMatches)
+                    if (WarpWait.IsReady(host, expectedMap, requireControl: true))
                     {
                         for (int i = 0; i < 12; i++) yield return null;
                         yield break;

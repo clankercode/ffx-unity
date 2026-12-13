@@ -3259,3 +3259,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   a stale `last_closed` for an inactive slot: return -1 or clear it on room change/load; (c) a `--msg-trace` census of
   voiced opens over story devsaves; (d) the B98 msg-skip self-test's 50 ms double press can merge on a busy box: hold
   each press for two updates.
+- **B309 warp-settle landed a25c2f871** (36d57c5a5; agy lane, Opus-medium review: land with follow-ups, 2 fixes:
+  look-only warp tests wait for control or 5 s shown again 614a606b5, a zero-allocation test that can fail
+  060e90a6d). One shared "warped room is shown" check (`SelfTests/WarpWait.cs`) for 29 self-tests; dev tooling, no
+  owner check. Follow-ups: (a) a "level changed since the warp" guard for the thin edge before the cover shows;
+  (b) tune the 5 s grace if a look-only test in a room that gives control is ever seen passing on it.
