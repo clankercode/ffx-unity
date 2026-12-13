@@ -2,12 +2,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using FFXU.Api;
 using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.SphereGrid;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -30,7 +32,8 @@ namespace FFXU.Runtime
         private readonly SphereGridPanel _panel = new();
         private string? _shots;
         private string _mode = "explore";
-        private bool _tutorialTrace, _normalRun, _upgradeRun, _clipMode, _costMode, _panelOnly;
+        private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _clipMode, _costMode, _panelOnly;
+        private bool _gridLinesStarted;
         private int _upgradeStep;
         private int _upgradeTarget = -1;
         private int _upgradeChr = -1;
@@ -83,7 +86,8 @@ namespace FFXU.Runtime
             _mode = (GameSettings.Arg("selftest-sphere-grid") ?? "explore").ToLowerInvariant();
             _tutorialTrace = _mode is "explore" or "tutorial-trace" or "skip" or "skip-grid";
             _upgradeRun = _mode == "upgrade";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade";
+            _gridLinesRun = _mode == "grid-lines";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -472,6 +476,7 @@ namespace FFXU.Runtime
             if (_phase == 23)
             {
                 if (now < _nextAction) return;
+                if (_gridLinesRun) { GridLinesLateUpdate(ui, now); return; }
                 if (_upgradeRun) { UpgradeLateUpdate(host, ui, game, s, now); return; }
                 if (_clipMode) { StartClip(now); return; }
                 if (_costMode) { StartCost(now); return; }
@@ -733,6 +738,274 @@ namespace FFXU.Runtime
                 ui.Field.SyncLook();
                 Finish(true, $"upgrade pass: nodes={board.NodeCount} links={board.LinkCount} sweepStarted={_upgradeSweepStarted} litDelta={(CountActivated(board, _upgradeChr) - _upgradeLitBefore)}");
             }
+        }
+
+        private void GridLinesLateUpdate(Ui ui, double now)
+        {
+            if (_gridLinesStarted) return;
+            var grid = ui.Field.Grid;
+            var board = grid.Board;
+            if (!board.Open || board.NodeCount == 0)
+            {
+                if (now - _phaseAt > 15) Finish(false, "grid-lines check: FXSB board never populated");
+                return;
+            }
+            if (board.Fading || board.Busy) return;
+            _gridLinesStarted = true;
+            StartCoroutine(RunGridLines(ui, grid, board));
+        }
+
+        private IEnumerator RunGridLines(Ui ui, SphereGridView grid, SphereGridBoard board)
+        {
+            int activeChr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+            int activeMask = 1 << activeChr;
+            Vector2 cursorPos = board.CursorNode < board.NodeCount
+                ? new Vector2(board.Nodes[board.CursorNode].X, board.Nodes[board.CursorNode].Y)
+                : Vector2.zero;
+
+            // 1. Pick a prominent curved travelled link (prefer active character's, longest sweep).
+            int bestCurve = -1;
+            float bestCurveScore = -1f;
+            Vector2 curveMid = cursorPos;
+            for (int j = 0; j < board.LinkCount; j++)
+            {
+                var l = board.Links[j];
+                if (!l.HasAnchor || l.A >= board.NodeCount || l.B >= board.NodeCount || l.Anchor >= board.NodeCount) continue;
+                bool activeTrav = (l.Travelled & activeMask) != 0;
+                bool anyTrav = (l.Travelled & 0x7f) != 0;
+                if (!anyTrav) continue;
+                var na = board.Nodes[l.A];
+                var nb = board.Nodes[l.B];
+                var nc = board.Nodes[l.Anchor];
+                Vector2 va = new Vector2(na.X - nc.X, na.Y - nc.Y);
+                Vector2 vb = new Vector2(nb.X - nc.X, nb.Y - nc.Y);
+                float ra = va.magnitude, rb = vb.magnitude;
+                if (ra < 5f || rb < 5f) continue;
+                float angA = Mathf.Atan2(va.y, va.x);
+                float delta = Mathf.Atan2(vb.y, vb.x) - angA;
+                while (delta > Mathf.PI) delta -= Mathf.PI * 2f;
+                while (delta < -Mathf.PI) delta += Mathf.PI * 2f;
+                float arcLen = Mathf.Abs(delta) * 0.5f * (ra + rb);
+                float score = arcLen + (activeTrav ? 200f : 0f);
+                if (score > bestCurveScore)
+                {
+                    bestCurveScore = score;
+                    bestCurve = j;
+                    float midAng = angA + delta * 0.5f;
+                    float midR = 0.5f * (ra + rb);
+                    curveMid = new Vector2(nc.X + Mathf.Cos(midAng) * midR, nc.Y + Mathf.Sin(midAng) * midR);
+                }
+            }
+
+            // 2. Pick a default-zoom viewpoint near curved travelled paths AND lock-blocked links.
+            Vector2 defaultCenter = cursorPos;
+            float bestDefaultScore = float.MaxValue;
+            for (int j = 0; j < board.LinkCount; j++)
+            {
+                var l = board.Links[j];
+                if (l.A >= board.NodeCount || l.B >= board.NodeCount) continue;
+                bool isLockLink = (l.Flags & BoardLink.FlagLockBlocked) != 0
+                    || (board.TryGetKind(board.Nodes[l.A].Kind, out var ka) && ka.IsLock)
+                    || (board.TryGetKind(board.Nodes[l.B].Kind, out var kb) && kb.IsLock);
+                if (!isLockLink) continue;
+                Vector2 mid = new Vector2(
+                    0.5f * (board.Nodes[l.A].X + board.Nodes[l.B].X),
+                    0.5f * (board.Nodes[l.A].Y + board.Nodes[l.B].Y));
+                float d = Vector2.Distance(mid, curveMid);
+                if (d < bestDefaultScore)
+                {
+                    bestDefaultScore = d;
+                    defaultCenter = Vector2.Lerp(curveMid, mid, 0.45f);
+                }
+            }
+
+            // 3. Pick a stat/ability node unlocked by the most characters (preferring >= 2).
+            int unlockedNode = board.CursorNode < board.NodeCount ? board.CursorNode : 0;
+            int bestActCount = -1;
+            for (int i = 0; i < board.NodeCount; i++)
+            {
+                var n = board.Nodes[i];
+                if (!n.Valid || (n.ActMask & 0x7f) == 0) continue;
+                if (board.TryGetKind(n.Kind, out var k) && (k.IsLock || k.IsEmpty)) continue;
+                int cnt = 0;
+                for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                    if ((n.ActMask & (1 << c)) != 0) cnt++;
+                int tieBonus = n.IsActivatedBy(activeChr) ? 1 : 0;
+                int total = cnt * 10 + tieBonus;
+                if (total > bestActCount)
+                {
+                    bestActCount = total;
+                    unlockedNode = i;
+                }
+            }
+
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx selftest sphere-grid: grid-lines targets chr={0} cursor={1} curveLink={2} curveMid=({3:F1},{4:F1}) defaultCenter=({5:F1},{6:F1}) unlockedNode={7} actMask=0x{8:x2}",
+                activeChr, board.CursorNode, bestCurve, curveMid.x, curveMid.y, defaultCenter.x, defaultCenter.y,
+                unlockedNode, board.Nodes[unlockedNode].ActMask));
+
+            // Pictures in Remastered look
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            grid.SetCameraForTest(defaultCenter, 1.25f);
+            yield return WaitFrames(8);
+            yield return CaptureShot("01-default-remastered");
+
+            grid.SetCameraForTest(curveMid, 3.0f);
+            yield return WaitFrames(8);
+            yield return CaptureShot("02-curve-zoomin-remastered");
+
+            grid.ZoomToFitForTest();
+            yield return WaitFrames(25);
+            yield return CaptureShot("03-zoomout-remastered");
+
+            Vector2 unlockedPos = new Vector2(board.Nodes[unlockedNode].X, board.Nodes[unlockedNode].Y);
+            grid.SetCameraForTest(unlockedPos, 1.8f);
+            yield return WaitFrames(6);
+            grid.HoverNodeForTest(unlockedNode);
+            yield return WaitFrames(6);
+            yield return CaptureShot("04-hover-unlocked-remastered");
+
+            grid.ClearHoverForTest();
+            grid.SetCameraForTest(cursorPos, 1.8f);
+            yield return WaitFrames(8);
+            yield return CaptureShot("05-cursor-card-remastered");
+
+            // Pictures in Classic look
+            FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+            ui.Field.SyncLook();
+            grid.SetCameraForTest(defaultCenter, 1.25f);
+            yield return WaitFrames(8);
+            yield return CaptureShot("06-default-classic");
+
+            grid.ZoomToFitForTest();
+            yield return WaitFrames(25);
+            yield return CaptureShot("07-zoomout-classic");
+
+            // Restore Remastered for cost measurement
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+
+            if (GameSettings.Flag("sphere-grid-cost"))
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+
+                using var recMain = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "Main Thread");
+                using var recWaitPresent = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Gfx.WaitForPresentOnGfxThread");
+                using var recPresentWait = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Main Thread Present Wait Time");
+                using var recWaitFps = ProfilerRecorder.StartNew(ProfilerCategory.Internal, "WaitForTargetFPS");
+                using var recRender = ProfilerRecorder.StartNew(ProfilerCategory.Render, "CPU Render Thread Frame Time");
+                using var recGpu = ProfilerRecorder.StartNew(ProfilerCategory.Render, "GPU Frame Time");
+
+                grid.SetCameraForTest(defaultCenter, 1.25f);
+                yield return MeasureGridPhase("open_idle", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, null);
+
+                double panT0 = Time.realtimeSinceStartupAsDouble;
+                yield return MeasureGridPhase("panning_default", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, () =>
+                {
+                    float t = (float)(Time.realtimeSinceStartupAsDouble - panT0);
+                    Vector2 off = new Vector2(Mathf.Cos(t * 1.4f) * 260f, Mathf.Sin(t * 1.1f) * 200f);
+                    grid.SetCameraForTest(defaultCenter + off, 1.25f);
+                });
+
+                double panT1 = Time.realtimeSinceStartupAsDouble;
+                yield return MeasureGridPhase("panning_zoomout", 4.0, grid, recMain, recWaitPresent, recPresentWait, recWaitFps, recRender, recGpu, () =>
+                {
+                    float t = (float)(Time.realtimeSinceStartupAsDouble - panT1);
+                    Vector2 off = new Vector2(Mathf.Cos(t * 1.4f) * 180f, Mathf.Sin(t * 1.1f) * 140f);
+                    grid.SetCameraForTest(defaultCenter + off, 0.35f);
+                });
+            }
+
+            Finish(true, $"grid-lines pass: nodes={board.NodeCount} links={board.LinkCount} shots={_shotsTaken}");
+        }
+
+        private IEnumerator WaitFrames(int count)
+        {
+            for (int i = 0; i < count; i++) yield return null;
+        }
+
+        private IEnumerator CaptureShot(string name)
+        {
+            if (_shots == null) yield break;
+            _shotsTaken++;
+            yield return Capture(Path.Combine(_shots, name + ".png"));
+        }
+
+        private IEnumerator MeasureGridPhase(string phase, double seconds, SphereGridView grid,
+            ProfilerRecorder recMain, ProfilerRecorder recWaitPresent, ProfilerRecorder recPresentWait,
+            ProfilerRecorder recWaitFps, ProfilerRecorder recRender, ProfilerRecorder recGpu, Action? perFrame)
+        {
+            for (double w0 = Time.realtimeSinceStartupAsDouble; Time.realtimeSinceStartupAsDouble - w0 < 0.8;)
+            {
+                perFrame?.Invoke();
+                yield return null;
+            }
+            var mainWork = new List<double>(1024);
+            var renderMs = new List<double>(1024);
+            var gpuMs = new List<double>(1024);
+            var frameGap = new List<double>(1024);
+            var drawMs = new List<double>(1024);
+            long vertsSum = 0, indicesSum = 0, flushesSum = 0;
+            int samples = 0;
+            double start = Time.realtimeSinceStartupAsDouble;
+            while (Time.realtimeSinceStartupAsDouble - start < seconds)
+            {
+                perFrame?.Invoke();
+                yield return null;
+                frameGap.Add(Time.unscaledDeltaTime * 1000.0);
+                if (recMain.Valid && recMain.LastValue > 0)
+                {
+                    double main = recMain.LastValue * 1e-6;
+                    double wp = recWaitPresent.Valid && recWaitPresent.LastValue > 0 ? recWaitPresent.LastValue * 1e-6 : 0.0;
+                    double pw = recPresentWait.Valid && recPresentWait.LastValue > 0 ? recPresentWait.LastValue * 1e-6 : 0.0;
+                    double wf = recWaitFps.Valid && recWaitFps.LastValue > 0 ? recWaitFps.LastValue * 1e-6 : 0.0;
+                    mainWork.Add(Math.Max(0.0, main - Math.Max(wp, pw) - wf));
+                }
+                if (recRender.Valid && recRender.LastValue > 0) renderMs.Add(recRender.LastValue * 1e-6);
+                if (recGpu.Valid && recGpu.LastValue > 0) gpuMs.Add(recGpu.LastValue * 1e-6);
+                drawMs.Add(grid.Canvas.LastDrawMs);
+                vertsSum += grid.Canvas.LastVertexCount;
+                indicesSum += grid.Canvas.LastIndexCount;
+                flushesSum += grid.Canvas.LastFlushCount;
+                samples++;
+            }
+            double gapMean = StatMean(frameGap);
+            double fps = gapMean > 0.01 ? 1000.0 / gapMean : 0.0;
+            double avgVerts = samples > 0 ? (double)vertsSum / samples : 0.0;
+            double avgIndices = samples > 0 ? (double)indicesSum / samples : 0.0;
+            double avgFlushes = samples > 0 ? (double)flushesSum / samples : 0.0;
+            Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                "ffx selftest sphere-grid: cost phase={0} frames={1} {2}x{3} main_work mean={4:F3}ms p95={5:F3}ms | " +
+                "render mean={6:F3}ms p95={7:F3}ms | gpu mean={8:F3}ms p95={9:F3}ms | " +
+                "canvas_draw mean={10:F3}ms p95={11:F3}ms verts={12:F0} tris={13:F0} flushes={14:F1} | " +
+                "frame_gap mean={15:F3}ms ({16:F1} fps)",
+                phase, frameGap.Count, Screen.width, Screen.height,
+                StatMean(mainWork), StatPct(mainWork, 0.95),
+                StatMean(renderMs), StatPct(renderMs, 0.95),
+                StatMean(gpuMs), StatPct(gpuMs, 0.95),
+                StatMean(drawMs), StatPct(drawMs, 0.95),
+                avgVerts, avgIndices / 3.0, avgFlushes,
+                gapMean, fps));
+        }
+
+        private static double StatMean(List<double> v)
+        {
+            if (v.Count == 0) return 0.0;
+            double s = 0.0;
+            for (int i = 0; i < v.Count; i++) s += v[i];
+            return s / v.Count;
+        }
+
+        private static double StatPct(List<double> v, double p)
+        {
+            if (v.Count == 0) return 0.0;
+            v.Sort();
+            int idx = Mathf.Clamp((int)Math.Floor(p * (v.Count - 1)), 0, v.Count - 1);
+            return v[idx];
         }
 
         private static int FindBestSweepTarget(SphereGridBoard board, int chr, out SweepPlan? bestPlan)
