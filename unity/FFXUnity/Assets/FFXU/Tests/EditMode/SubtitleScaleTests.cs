@@ -73,15 +73,18 @@ namespace FFXU.Tests
             Assert.That(SubtitleScale.Clamp(-1f), Is.EqualTo(1f));
             Assert.That(SubtitleScale.Clamp(0f), Is.EqualTo(1f));
 
-            // Interface at largest (162% -> panel 1.3) + Subtitle 200% (unclamped 2.6) clamps to MaxCombinedScale (2.0)
+            // Interface at its largest (lane B280: the window's top stop, 162% -> panel 1.296 at 16:9) + Subtitle 200%
+            // (unclamped 2.59) clamps to MaxCombinedScale (2.0)
+            float topPanel = InterfaceScale.Panel(4f, 1920, 1080);
+            Assert.That(topPanel, Is.EqualTo(InterfaceScale.Base * 1.62f).Within(1e-4f));
             float maxEff = SubtitleScale.Effective(4f, 2f, 1920, 1080);
             Assert.That(maxEff, Is.EqualTo(SubtitleScale.MaxCombinedScale).Within(1e-4f));
             Assert.That(SubtitleScale.Multiplier(4f, 2f, 1920, 1080),
-                Is.EqualTo(SubtitleScale.MaxCombinedScale / InterfaceScale.MaxPanelScale).Within(1e-4f));
+                Is.EqualTo(SubtitleScale.MaxCombinedScale / topPanel).Within(1e-4f));
             Assert.That(SubtitleScale.Capped(4f, 2f, 1920, 1080), Is.True);
             int shown = SubtitleScale.LargestShownPercent(4f, 1920, 1080);
-            Assert.That(shown, Is.EqualTo(153));
-            Assert.That(PcMenuSubtitleScaleRow.Label(2f, 4f, 1920, 1080), Is.EqualTo("200% (fits at 153%)"));
+            Assert.That(shown, Is.EqualTo(154));
+            Assert.That(PcMenuSubtitleScaleRow.Label(2f, 4f, 1920, 1080), Is.EqualTo("200% (fits at 154%)"));
 
             // Portrait width constraint keeps >= MinCharsAcross em-widths
             float portraitCap = SubtitleScale.MaxCombined(1080, 1920);
@@ -273,6 +276,12 @@ namespace FFXU.Tests
             // Reset returns to 100%
             row.Reset();
             Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1f).Within(1e-6f));
+            Assert.That(row.ValueText, Is.EqualTo("100%"));
+
+            // confirm on the row (Enter, the pad's South) resets to 100% as well (lane B280's Confirm dispatch)
+            row.Dragged(1f);
+            Assert.That(options.ConfirmRowForTest(OptionsPanel.InterfacePage, "Subtitle size"), Is.True);
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1f).Within(1e-6f), "confirm resets to 100%");
             Assert.That(row.ValueText, Is.EqualTo("100%"));
 
             // Command-line override greys and locks the row and leaves saved setting untouched

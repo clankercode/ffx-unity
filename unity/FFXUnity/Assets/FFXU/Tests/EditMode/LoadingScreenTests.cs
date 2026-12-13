@@ -1,8 +1,12 @@
 using System.Linq;
+using System.Reflection;
 using FFXU.Api;
 using FFXU.Runtime;
+using FFXU.Runtime.Saves;
 using FFXU.Runtime.Setup;
 using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -300,6 +304,139 @@ namespace FFXU.Tests
             Assert.That(rule.ShouldWait(a, b, isMapLevel: false, false, false, false, false), Is.False);
             Assert.That(rule.ShouldWait(a, b, isMapLevel: true, false, false, setupCovering: true, false), Is.False);
             Assert.That(rule.ShouldWait(a, b, isMapLevel: true, false, false, false, movieCovering: true), Is.False);
+        }
+
+        [Test]
+        public void GameStoppedClearsShownScreenAndAllHolds()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var go = new GameObject("LoadingScreen GameStopped test");
+            var root = new VisualElement();
+            try
+            {
+                var host = go.AddComponent<GameHost>();
+                var screen = go.AddComponent<LoadingScreen>();
+
+                typeof(GameHost).GetProperty(nameof(GameHost.Started))!.SetValue(host, true);
+                host.View.SetStateForTest(null, new Snapshot { World = new World { Level = "/map/bsil/bsil02/" } }, 1f, 0);
+                typeof(LoadingScreen).GetField("_off", flags)!.SetValue(screen, false);
+                typeof(LoadingScreen).GetField("_view", flags)!.SetValue(screen, new LoadingView(root));
+
+                // Show the screen via an active load cover leaving a battle/scene (holds capture, LoadCover, LoadDucked).
+                LoadCover.Rule.Begin(10.0, immediate: true);
+                screen.Tick(host, hasWorld: true, mapLevel: "/map/bsil/bsil00/", loadHeld: true, library: null, now: 10.0, deltaTime: 0.016f);
+
+                Assert.That(screen.Shown, Is.True, "loading screen is shown before GameStopped");
+                Assert.That(screen.Waiting, Is.True);
+                Assert.That(screen.FullyShown, Is.True);
+                Assert.That(screen.Alpha, Is.EqualTo(1f));
+                Assert.That(host.Captured, Is.True, "shown loading screen captures host input");
+                Assert.That(LoadCover.Rule.Active, Is.True);
+                Assert.That(GameAudio.LoadDucked, Is.True);
+
+                // Native game stops mid-load: the loading screen and every hold it owns must clear immediately.
+                typeof(GameHost).GetProperty(nameof(GameHost.GameStopped))!.SetValue(host, true);
+                screen.Tick(host, hasWorld: true, mapLevel: "/map/bsil/bsil00/", loadHeld: true, library: null, now: 10.1, deltaTime: 0.016f);
+
+                Assert.That(screen.Shown, Is.False, "loading screen must clear on host.GameStopped");
+                Assert.That(screen.Waiting, Is.False);
+                Assert.That(screen.FullyShown, Is.False);
+                Assert.That(screen.Alpha, Is.EqualTo(0f));
+                Assert.That(host.Captured, Is.False, "host input capture must be released on GameStopped");
+                Assert.That(LoadCover.Rule.Active, Is.False, "LoadCover must be cleared on GameStopped");
+                Assert.That(LoadCover.Rule.DuckAudio, Is.False);
+                Assert.That(GameAudio.LoadDucked, Is.False, "LoadDucked must be cleared on GameStopped");
+                Assert.That(root[0].style.display.value, Is.EqualTo(DisplayStyle.None), "loading screen element is hidden");
+            }
+            finally
+            {
+                LoadCover.Fail();
+                GameAudio.LoadDucked = false;
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void GameStoppedClearsPlainRoomChangeScreenWithoutLoadCover()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var go = new GameObject("LoadingScreen RoomChange GameStopped test");
+            var root = new VisualElement();
+            try
+            {
+                var host = go.AddComponent<GameHost>();
+                var screen = go.AddComponent<LoadingScreen>();
+
+                typeof(GameHost).GetProperty(nameof(GameHost.Started))!.SetValue(host, true);
+                host.View.SetStateForTest(null, new Snapshot { World = new World { Level = "/map/bsil/bsil02/" } }, 1f, 0);
+                typeof(LoadingScreen).GetField("_off", flags)!.SetValue(screen, false);
+                typeof(LoadingScreen).GetField("_view", flags)!.SetValue(screen, new LoadingView(root));
+
+                // Plain room change (no LoadCover): wait past Delay and Fade until the screen is fully shown.
+                screen.Tick(host, hasWorld: true, mapLevel: "/map/bsil/bsil00/", loadHeld: false, library: null, now: 10.0, deltaTime: 0.016f);
+                screen.Tick(host, hasWorld: true, mapLevel: "/map/bsil/bsil00/", loadHeld: false, library: null, now: 10.0 + LoadingView.Delay + 0.1, deltaTime: (float)LoadingView.Fade);
+
+                Assert.That(screen.Shown, Is.True);
+                Assert.That(screen.Waiting, Is.True);
+                Assert.That(screen.FullyShown, Is.True);
+                Assert.That(host.Captured, Is.True);
+
+                typeof(GameHost).GetProperty(nameof(GameHost.GameStopped))!.SetValue(host, true);
+                screen.Tick(host, hasWorld: true, mapLevel: "/map/bsil/bsil00/", loadHeld: false, library: null, now: 11.0, deltaTime: 0.016f);
+
+                Assert.That(screen.Shown, Is.False);
+                Assert.That(screen.Waiting, Is.False);
+                Assert.That(screen.Alpha, Is.EqualTo(0f));
+                Assert.That(host.Captured, Is.False);
+                Assert.That(root[0].style.display.value, Is.EqualTo(DisplayStyle.None));
+            }
+            finally
+            {
+                LoadCover.Fail();
+                GameAudio.LoadDucked = false;
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void StoppedHostClearsShownScreenAndCaptureHold()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var go = new GameObject("LoadingScreen StoppedHost test");
+            var root = new VisualElement();
+            try
+            {
+                var host = go.AddComponent<GameHost>();
+                var screen = go.AddComponent<LoadingScreen>();
+
+                typeof(GameHost).GetProperty(nameof(GameHost.Started))!.SetValue(host, true);
+                host.View.SetStateForTest(null, new Snapshot { World = new World { Level = "/map/bsil/bsil02/" } }, 1f, 0);
+                typeof(LoadingScreen).GetField("_off", flags)!.SetValue(screen, false);
+                typeof(LoadingScreen).GetField("_view", flags)!.SetValue(screen, new LoadingView(root));
+
+                LoadCover.Rule.Begin(20.0, immediate: true);
+                screen.Tick(host, hasWorld: true, mapLevel: "/map/bsil/bsil00/", loadHeld: true, library: null, now: 20.0, deltaTime: 0.016f);
+                Assert.That(screen.Shown, Is.True);
+                Assert.That(host.Captured, Is.True);
+
+                // Host stops (Started = false) while the loading screen is up: screen and capture hold must also clear.
+                typeof(GameHost).GetProperty(nameof(GameHost.Started))!.SetValue(host, false);
+                screen.Tick(host, hasWorld: true, mapLevel: "/map/bsil/bsil00/", loadHeld: true, library: null, now: 20.1, deltaTime: 0.016f);
+
+                Assert.That(screen.Shown, Is.False);
+                Assert.That(screen.Waiting, Is.False);
+                Assert.That(screen.Alpha, Is.EqualTo(0f));
+                Assert.That(host.Captured, Is.False);
+                Assert.That(LoadCover.Rule.Active, Is.False);
+                Assert.That(GameAudio.LoadDucked, Is.False);
+                Assert.That(root[0].style.display.value, Is.EqualTo(DisplayStyle.None));
+            }
+            finally
+            {
+                LoadCover.Fail();
+                GameAudio.LoadDucked = false;
+                Object.DestroyImmediate(go);
+            }
         }
     }
 }
