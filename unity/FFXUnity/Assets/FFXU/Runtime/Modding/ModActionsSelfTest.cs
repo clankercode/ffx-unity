@@ -24,10 +24,10 @@ namespace FFXU.Modding
     /// writes 30 throwaway mods of 10 actions each into the run's own mods folder and the bundled <c>grant-ap</c>
     /// (switched on in the copy) into its own bundled folder, then, in the field:
     /// <list type="bullet">
-    /// <item>Esc › Mods (real keys): 31 mods listed, a filter box; 25 rows down scrolls; a filter finds Tidus's 1,000 AP
+    /// <item>Esc › Mods (real keys): 31 mods listed, a filter box; 25 rows down scrolls; a filter finds Tidus's next S.Lv
     /// (pictures <c>01-esc-mods</c>, <c>02-scrolled</c>, <c>03-filter</c>);</item>
     /// <item>with Settings › Mods › "Allow cheat mods" off, Enter on it is refused with the reason under the list and the
-    /// AP unchanged (<c>04-refused</c>); with it on, the grant is paid: Tidus's total AP +1,000, one log line
+    /// AP unchanged (<c>04-refused</c>); with it on, the grant is paid: Tidus's S.Lv +1, one log line
     /// (<c>05-granted</c>);</item>
     /// <item>F10 › Mods › "Mod actions" opens the same page (<c>06-f10-settings</c>, <c>07-f10-mods</c>);</item>
     /// <item>Triangle › Status on Tidus shows the snapshot's S.Lv (<c>08-status</c>);</item>
@@ -175,9 +175,9 @@ namespace FFXU.Modding
             for (int i = 0; i < 10; i++) page.SetFilter(i % 2 == 0 ? "test action 7" : "");
             watch.Stop();
             Log($"10 filter rebuilds over {ModActions.Count} actions: {watch.Elapsed.TotalMilliseconds / 10:F3} ms each");
-            page.TypeFilter("tidus 1,000");
+            page.TypeFilter("tidus next");
             yield return null;
-            if (page.Current != ModActionsView.Level.Filter || page.RowCount != 1 || !page.RowText(0).Contains("Tidus: 1,000 AP"))
+            if (page.Current != ModActionsView.Level.Filter || page.RowCount != 1 || !page.RowText(0).Contains("Tidus: AP for the next S.Lv"))
             { Finish(false, $"the filter found {page.RowCount} rows: '{page.RowText(0)}'"); yield break; }
             yield return Shot("03-filter");
 
@@ -209,8 +209,9 @@ namespace FFXU.Modding
             uint total1 = TotalAp(host), ap1 = Ap(host);
             byte level1 = Level(host);
             Log($"Tidus: total AP {total0} -> {total1}, AP {ap0} -> {ap1}, S.Lv {level0} -> {level1}");
-            if (total1 != total0 + 1000) { Finish(false, $"Tidus's total AP {total0} -> {total1}, not +1,000"); yield break; }
-            if (level1 < level0) { Finish(false, "S.Lv went down"); yield break; }
+            // "AP for the next S.Lv" pays exactly one sphere level (below 99), as the battle results would
+            if (total1 <= total0) { Finish(false, $"Tidus's total AP {total0} -> {total1}: nothing paid"); yield break; }
+            if (level0 < 99 && level1 != level0 + 1) { Finish(false, $"S.Lv {level0} -> {level1}, not one more"); yield break; }
 
             // 6. F10 › Settings › Mods › Mod actions opens the same page; back returns to Settings.
             yield return _input.TapAndWait(Key.F10, () => ui.Pause.Blocking && ui.Pause.Screen == "Options", 5.0);
@@ -218,7 +219,7 @@ namespace FFXU.Modding
             ui.Pause.SetCategoryForTest(OptionsPanel.ModsPageIndex);
             ui.Pause.Options.FocusAndStepRowForTest(OptionsPanel.ModsPageIndex, "Mod actions", 0);
             yield return WaitFrames(4);
-            if (!ui.Pause.Options.TryRowTextForTest(OptionsPanel.ModsPageIndex, "Allow cheat mods", out string allow) || !allow.StartsWith("On"))
+            if (!ui.Pause.Options.TryRowTextForTest(OptionsPanel.ModsPageIndex, "Allow cheat mods", out string allow) || !allow.Contains("On") || allow.Contains("Off"))
             { Finish(false, "Settings › Mods has no 'Allow cheat mods' row reading On: " + allow); yield break; }
             yield return Shot("06-f10-settings");
             yield return _input.TapAndWait(Key.Enter, () => ui.Pause.Screen == "Mods", 3.0);
@@ -261,7 +262,7 @@ namespace FFXU.Modding
             if (_costSeconds > 0) yield return MeasureCost(mods, _costSeconds, lines);
             if (_done) yield break;
             UserSettings.Current.AllowCheatMods = savedAllow;
-            Finish(true, $"Esc + F10 Mods page with {Mods + 1} mods, refusal, grant +1,000 AP (S.Lv {level0} -> {level1}), Status S.Lv {level1}"
+            Finish(true, $"Esc + F10 Mods page with {Mods + 1} mods, refusal, grant next S.Lv (S.Lv {level0} -> {level1}), Status S.Lv {level1}"
                 + (lines.Count > 0 ? "; cost: " + string.Join(" | ", lines) : ""));
         }
 
