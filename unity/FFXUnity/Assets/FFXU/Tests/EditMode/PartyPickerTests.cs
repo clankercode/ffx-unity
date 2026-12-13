@@ -709,6 +709,36 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BodyCapsulesKeepOnlyThoseAChainCanReachAndNotItsRoot()
+        {
+            var root = new UnityEngine.GameObject("c007").transform;
+            try
+            {
+                var id = UnityEngine.Quaternion.identity;
+                var a = Node("SkeletonNode_33", root, new UnityEngine.Vector3(0f, 10f, 0f), id);
+                var b = Node("SkeletonNode_34", a, new UnityEngine.Vector3(0f, -1f, 0f), id);
+                var chains = new[] { new[] { a, b } };
+                var bind = UnityEngine.Matrix4x4.identity;
+                var body = new[]
+                {
+                    // the head the chain is tied to: holds its root, dropped
+                    new PartyPickerStage.BodyCapsule(root, bind, new UnityEngine.Vector3(0f, 10.2f, 0f), new UnityEngine.Vector3(0f, 9.9f, 0f), 0.4f),
+                    // the chest just under it: kept
+                    new PartyPickerStage.BodyCapsule(root, bind, new UnityEngine.Vector3(0f, 9.5f, -0.5f), new UnityEngine.Vector3(0f, 8.5f, -0.5f), 0.3f),
+                    // a foot far below the chain's reach: dropped
+                    new PartyPickerStage.BodyCapsule(root, bind, new UnityEngine.Vector3(0f, 1f, 0f), new UnityEngine.Vector3(0f, 0f, 0f), 0.3f),
+                };
+                var kept = PartyPickerStage.ClearOfChains(body, chains);
+                Assert.That(kept.Length, Is.EqualTo(1));
+                Assert.That(kept[0].A, Is.EqualTo(body[1].A));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root.gameObject);
+            }
+        }
+
+        [Test]
         public void HungChainsDrapeOverTheBodyNotThroughIt()
         {
             // review B252: Rikku leans forward in her idle, so straight down from her headband runs through her chest;
