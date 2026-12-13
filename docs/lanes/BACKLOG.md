@@ -811,6 +811,9 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   clears whole at 256; ffx-import rejects a non-UTF-8 subcommand with an error.
 - `ffxu-sphere-grid.uss:132` `align-items: baseline` (B250) is not a USS value: Unity warns on import and ignores it.
   Use `flex-end` or `center` (seen in release 149's log).
+  With B256 follow-ups (a)-(c) → **lane B259 `grid-tidy`** (agy Neon, 2026-12-13 13:09).
+- B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
+  `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
