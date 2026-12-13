@@ -2406,7 +2406,11 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     offline indoor factors; (b) R12 indoor factor wobbles on mcyt02; (c) sand test also passes pale planks/paving;
     (d) no shader-math test for the near-camera fade's .40/.70. Owner check 272.
   - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
-    waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
+    waterfalls meet water (bvyt00 1957, bvyt10 2018_2). **Landed 0e6aab77f** (49b6e17f5; Opus-high review: land
+    with follow-ups, no fixes). Follow-ups: (a) the paired-quad growth rule also reaches Shiva/Anima summon
+    cross-fades (mcyt06) and one azit03 fire, which now draw whole one update earlier (owner check 277 item 3);
+    (b) WaterSelfTest.Warp waits for PlayerControl, so znkd07/bvyt10 (rooms that open in a cutscene) time out, also
+    in 164: settle on "room shown" instead.
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
     small primer room (azit03 1915). **Landed 12f893c9b** (3af2cc3c5; Opus review: land with follow-ups, fixes
     89c398da8: census pins the 25 placed primers (Primer VIII is given by Rin in mihn0300, never placed), kami0100

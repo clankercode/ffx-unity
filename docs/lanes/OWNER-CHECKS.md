@@ -2035,6 +2035,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      character, the front character's hair still looks right.
      Result:
 
+277. **Oasis reflections, Bevelle falls spray, summons** (B296 water-looks, 0e6aab77f). (1) Oasis (bika00),
+     Remastered: the palms' upside-down reflection shows in the pool once, with no second, shifted copy; F7 to
+     Classic looks as before. (2) Bevelle falls (bvyt00 at 1×, bvyt10 at 2×), both looks: the white spray where the
+     falls meet the water stays on screen and moves smoothly, with no flashing every other frame. (3) Any Shiva or
+     Anima summon, both looks: the effects look as before, with no stray or stretched triangles.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
