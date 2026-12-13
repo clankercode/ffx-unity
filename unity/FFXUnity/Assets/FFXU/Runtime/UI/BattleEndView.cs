@@ -109,7 +109,7 @@ namespace FFXU.Runtime.UI
         private ResultsSizeAnimator _fullHeightAnim, _fullMarginAnim, _fullOpacityAnim;
         private ResultsSizeAnimator _doneOpacityAnim, _backOpacityAnim;
         private bool _firstOpenRender, _compactTarget, _compactShown, _apHeightLocked, _spoilsHeightLocked;
-        private bool _apCompactSwapped, _lastExchangeForAnim, _lastHeldForAnim, _trayWantEmpty = true;
+        private bool _apCompactSwapped, _lastExchangeForAnim, _lastHeldForAnim, _lastGearFull, _trayWantEmpty = true;
         private bool _lastFrameAnimating;
         private float _lastFrameCurveStep;
         private int _lastTrayKey = int.MinValue, _lastGearCount, _lastHeldCount, _lastItemCount;
@@ -381,7 +381,19 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _modelTiles.Length; i++) _modelTiles[i] = new SpoilTile(_modelsGrid, _modelsStage);
             _modelsMore = Ui.Label(_modelsTray, "br-spoil-more");
             Ui.Show(_modelsTray, false);
-            _root.RegisterCallback<GeometryChangedEvent>(_ => { if (_open) { _lastTrayKey = int.MinValue; ApplySpoilModelsLayout(_appearAnim.Value < 0.05f); } });
+            _root.RegisterCallback<GeometryChangedEvent>(_ =>
+            {
+                if (!_open) return;
+                _lastTrayKey = int.MinValue;
+                float fullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
+                ApplySpoilModelsLayout(_appearAnim.Value < 0.05f, _lastGearFull, fullH);
+                if (_spoilsHeightLocked)
+                {
+                    float tgtSpoilsH = ComputeSpoilsTargetHeight(_lastExchangeForAnim, _count > 4, _lastItemCount,
+                        _lastGearCount, _lastHeldCount, _countedOpacityAnim.Target > 0.5f, fullH);
+                    _spoilsHeightAnim.SetTarget(tgtSpoilsH);
+                }
+            });
 
             _fullBox = Box(_panel, "br-full-box");
             _full = Ui.Label(_fullBox, "br-full");
@@ -664,6 +676,7 @@ namespace FFXU.Runtime.UI
             Pump(s, state);
 
             // Gear full banner (smooth height + opacity; keep last text while collapsing out).
+            _lastGearFull = e.GearFull;
             string fullText = !_exchange ? "Your equipment is full: next, choose what to keep."
                 : state is 0x22 or 0x23 or 0x28 or 0x29 ? "The spoils include a weapon that cannot be left behind. Make room for it."
                 : _picked ? "Now choose the piece to swap it with."
@@ -1108,12 +1121,17 @@ namespace FFXU.Runtime.UI
                 _panel.style.translate = new StyleTranslate(new Translate(new Length(0f), new Length(16f * (1f - e))));
             }
 
-            // Refine _full banner target height once UI Toolkit measures its wrapped text height.
-            if (_fullOpacityAnim.Target > 0.5f && _full.layout.height > 1f)
+            // Refine _full banner target height once UI Toolkit measures its unconstrained wrapped text height.
+            // Guard >= 24px (padding 11 + >=1 line) so a pre-text empty-label measurement (~11px) never crushes the banner.
+            if (_fullOpacityAnim.Target > 0.5f && _full.layout.height >= 24f)
             {
                 float measuredFull = _full.layout.height;
                 if (Math.Abs(measuredFull - _fullHeightAnim.Target) > 1.0f)
+                {
                     _fullHeightAnim.SetTarget(measuredFull);
+                    _lastTrayKey = int.MinValue;
+                    ApplySpoilModelsLayout(false, _lastGearFull, measuredFull);
+                }
             }
 
             // Step all layout/size animators (returns false immediately once settled: zero style writes when idle).
@@ -1432,7 +1450,7 @@ namespace FFXU.Runtime.UI
 
         private float EstimateFullHeight(string text)
         {
-            if (_full.layout.height > 1f && ReferenceEquals(text, _fullTextKey))
+            if (_full.layout.height >= 24f && ReferenceEquals(text, _fullTextKey))
                 return _full.layout.height;
             float availW = _panel.contentRect.width > 1f ? _panel.contentRect.width - 23f : 1000f;
             float estCharsPerLine = Math.Max(30f, availW / 8.5f);
@@ -1458,7 +1476,7 @@ namespace FFXU.Runtime.UI
             _compactTarget = _compactShown = false;
             _apHeightLocked = _spoilsHeightLocked = false;
             _apCompactSwapped = true;
-            _lastExchangeForAnim = _lastHeldForAnim = false;
+            _lastExchangeForAnim = _lastHeldForAnim = _lastGearFull = false;
             _lastFrameAnimating = false;
             _lastFrameCurveStep = 0f;
             _lastHeldCount = _lastGearCount = _lastItemCount = 0;
