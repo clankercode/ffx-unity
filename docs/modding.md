@@ -569,7 +569,9 @@ place's name hanging below it), in the two open plains only (kami00, kami03). It
     `kimahri.joined` change (initial spawn, enemy death, departure or reinforcement), so a battle overlay mod needs
     no `update` handler.
 - Window option `bare = true` (default `false`): draws the window without the panel box, border or padding, for small
-  floating icons over a battler.
+  floating icons over a battler. A bare window shows only (it takes no buttons, lists or `on_key`: that is an
+  error) and keeps the panel's limit of 92% of the screen's width. A window that follows a battler is moved by a
+  transform each frame, not laid out again.
 
 ```lua
 ffxu.on("rage_learnt", function(cmd)
