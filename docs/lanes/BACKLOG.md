@@ -2414,7 +2414,11 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     `hides_when_taken` accepts any later `ChrHide 1` in e0; `--map-shots` taps F3 first (booster toast fade).
   - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
-    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
+    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924). **Landed 4f8cd05c6** (43b17de11; Opus medium
+    review: land with follow-ups, fix 23f10b071 clip rigid parts resolve their base once); POSTLAND OK. Owner check
+    276. Braids/tassels physics → B305. Follow-ups: Jecht in znkd03 has no live picture (no devsave reaches story
+    1630); a faded actor now draws over another character's hair cards in front of it (watch story fades with two
+    characters close together).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
     subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
   - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon

@@ -2027,6 +2027,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      use the small room's sphere and walk out: the minimap stays up, also after a battle, Esc, F7 and a load.
      Result:
 
+276. **Bahamut's wheel, azit04 walls, Jecht** (B298 model-looks, 4f8cd05c6). On the aeon page or a summon card,
+     Bahamut's wheel is on his back, not at his feet; the other aeons look as before. In Remastered, in the Al Bhed
+     home room where Kimahri says "Yuna!" (azit04), the walls above the door and at the upper left are drawn, with
+     no flat navy area; Classic looks as before. In the Zanarkand dream scene before the throne (znkd03), Jecht's
+     whole body shows while he fades (no developer save reaches it). When a faded character passes behind another
+     character, the front character's hair still looks right.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
