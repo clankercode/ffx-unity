@@ -616,6 +616,49 @@ namespace FFXU.Tests
             var rikkuChip = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-hover-unlock-6");
             Assert.That(rikkuChip.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
             Assert.That(rikkuChip.ClassListContains("sg-unlock-chip-active"), Is.True, "active character chip highlighted");
+
+            // 5. Settled hover allocates 0 bytes when hovered node and position do not change.
+            update.Invoke(view, new object[] { text, 6 });
+            long beforeAlloc = System.GC.GetAllocatedBytesForCurrentThread();
+            update.Invoke(view, new object[] { text, 6 });
+            long settledAlloc = System.GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
+            Assert.That(settledAlloc, Is.EqualTo(0L), "settled cursor card update must allocate 0 bytes");
+
+            // 6. Fit zoom hides the floating cursor card (footer already shows it), while pointer hover still shows it.
+            type.GetField("_scale", Flags).SetValue(view, 0.26f);
+            update.Invoke(view, new object[] { text, 6 });
+            Assert.That(hoverBox.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "floating cursor card should hide at Fit zoom");
+            type.GetField("_pointerInside", Flags).SetValue(view, true);
+            type.GetField("_hoveredNode", Flags).SetValue(view, 0);
+            update.Invoke(view, new object[] { text, 6 });
+            Assert.That(hoverBox.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "pointer hover card must remain visible at Fit zoom");
+
+            // 7. Unjoined character in ActMask and Japanese language switch refresh both hover card and footer chips.
+            var langProp = typeof(UiText).GetProperty("Language", Flags);
+            var renderFooter = type.GetMethod("RenderFooter", Flags);
+            langProp.SetValue(text, "en");
+            renderFooter.Invoke(view, new object[] { new FFXU.Api.Snapshot(), text, 0, 0, false });
+            var footerNode = (UnityEngine.UIElements.Label)type.GetField("_footerNode", Flags).GetValue(view);
+            Assert.That(footerNode.text, Does.Contain("Tidus").And.Contain("HP +200"));
+
+            board.JoinedMask = 0x01; // only Tidus joined; Auron(2) and Rikku(6) not yet in party
+            var chrNames = (string[])type.GetField("_chrNames", Flags).GetValue(view);
+            chrNames[0] = "ティーダ";
+            chrNames[2] = "アーロン";
+            chrNames[6] = "リュック";
+            names[1] = "ＨＰ＋２００";
+            langProp.SetValue(text, "jp");
+            renderFooter.Invoke(view, new object[] { new FFXU.Api.Snapshot(), text, 0, 0, false });
+            update.Invoke(view, new object[] { text, 0 });
+            Assert.That(hoverTitle.text, Is.EqualTo("ＨＰ＋２００"));
+            Assert.That(footerNode.text, Does.Contain("ティーダ").And.Contain("ＨＰ＋２００"));
+            var footerRikku = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-footer-unlock-6");
+            Assert.That(footerRikku.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "unjoined character present in ActMask still displays its name chip");
+            var footerRikkuLbl = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(footerRikku);
+            Assert.That(footerRikkuLbl.text, Is.EqualTo("リュック"));
         }
 
         [Test]

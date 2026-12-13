@@ -767,7 +767,7 @@
     font-size: 14px;
     -unity-font-style: bold;
     color: #f6e6c4;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .sg-hover-sub {
