@@ -163,7 +163,7 @@
 .char-rename-row { flex-direction: row; align-items: center; justify-content: space-between; min-height: 42px; padding: 6px 14px; margin: 2px 0; background-color: #163742; border-width: 1px; border-color: #365e64; border-radius: 4px; }
 .char-rename-row:hover, .char-rename-row.ui-row-selected { background-color: #245059; border-color: #f3c787; }
 .char-rename-row-unjoined { opacity: 0.78; }
-.char-rename-row-left { flex-direction: row; align-items: baseline; flex-grow: 1; flex-shrink: 1; }
+.char-rename-row-left { flex-direction: row; align-items: flex-end; flex-grow: 1; flex-shrink: 1; }
 .char-rename-row-name { color: #f4f5ec; font-size: 19px; -unity-font-style: bold; margin: 0 10px 0 0; }
 .char-rename-row-default { color: #9fc5bc; font-size: 14px; margin: 0; }
 .char-rename-row-right { flex-direction: row; align-items: center; flex-shrink: 0; }

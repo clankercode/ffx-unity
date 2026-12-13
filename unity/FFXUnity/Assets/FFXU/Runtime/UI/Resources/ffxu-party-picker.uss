@@ -191,7 +191,7 @@
 
 .picker-plinth-top {
     flex-direction: row;
-    align-items: baseline;
+    align-items: flex-end;
     justify-content: space-between;
     margin-bottom: 4px;
 }
@@ -247,7 +247,7 @@
 
 .picker-stat-row {
     flex-direction: row;
-    align-items: baseline;
+    align-items: flex-end;
     justify-content: space-between;
     margin-top: 2px;
 }
