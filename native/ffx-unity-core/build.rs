@@ -29,6 +29,24 @@ fn active_ffx_rust_dir(manifest_dir: &Path, upstream: &Path) -> PathBuf {
     upstream.to_path_buf()
 }
 
+/// Resolve a Git metadata path from the repository that owns it. A worktree's `.git` is a file, so a
+/// literal `.git/index` (or an upstream clone's path, when the submodule is a link file) need not exist;
+/// watching a missing path makes Cargo rerun this script on every build.
+fn git_path(repo: &Path, name: &str) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--git-path", name])
+        .current_dir(repo)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let path = std::str::from_utf8(&output.stdout).ok()?.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(path);
+    Some(if path.is_absolute() { path } else { repo.join(path) })
+}
+
 fn main() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let upstream = manifest_dir.join("../../upstream/ffx-rust");
@@ -43,9 +61,16 @@ fn main() {
         .and_then(|o| std::str::from_utf8(&o.stdout).ok())
         .unwrap_or("unknown")
         .trim();
-    println!("cargo::rerun-if-changed=../../upstream/ffx-rust/.git/HEAD");
-    println!("cargo::rerun-if-changed=../../upstream/ffx-rust/.git/refs");
-    println!("cargo::rerun-if-changed=../../.git/index");
+    // This script reads no state from the checkout's own Git index, so don't watch it. A worktree's
+    // `.git` is a file, which made the old literal `../../.git/index` nonexistent and forced Cargo to
+    // rerun this script on every build. Upstream's metadata is different: it supplies the embedded
+    // commit and the symbol table, so resolve those paths for checkouts and worktrees alike (the
+    // worktree copies are clones, and a submodule's .git can be a link file).
+    for name in ["HEAD", "refs", "packed-refs"] {
+        if let Some(path) = git_path(&upstream, name).filter(|p| p.exists()) {
+            println!("cargo::rerun-if-changed={}", path.display());
+        }
+    }
     // ffx-host's heap can say where its last block ends once it splits and joins its blocks (`Heap::used`,
     // docs/upstream/ffx-host-resource-leak.md). A walk of the blocks no longer finds that place then, so
     // `ffxu_host_memory` asks the heap instead (`abi/diagnostics.rs`).
@@ -55,14 +80,17 @@ fn main() {
     let active = active_ffx_rust_dir(&manifest_dir, &upstream);
     // Say which carried patches are in: a patched copy is .build/ffx-rust-patched/<rev>-<patch hash>
     // (tools/ffx-rust-source.sh), so `ffxu_version` reads e.g. "<commit>+patched-3961ab61f9cb".
+    let patched_ready = active.join(".ffxu-patched-ready");
     let patches = active
         .file_name()
         .and_then(|n| n.to_str())
-        .filter(|_| active.join(".ffxu-patched-ready").is_file())
+        .filter(|_| patched_ready.is_file())
         .and_then(|n| n.rsplit_once('-'))
         .map_or_else(|| "+unpatched".to_owned(), |(_, hash)| format!("+patched-{hash}"));
     println!("cargo::rustc-env=FFX_RUST_COMMIT={commit}{patches}");
-    println!("cargo::rerun-if-changed={}", active.join(".ffxu-patched-ready").display());
+    if patched_ready.exists() {
+        println!("cargo::rerun-if-changed={}", patched_ready.display());
+    }
     let imports = active.join("crates/ffx-host/src/imports.rs");
     println!("cargo::rerun-if-changed={}", imports.display());
     if std::fs::read_to_string(&imports).is_ok_and(|s| s.contains("pub fn used(&self) -> u32")) {
