@@ -322,6 +322,13 @@ namespace FFXU.Runtime.Setup
         /// <summary>The field room remembered from before the current or most recent battle, if any.</summary>
         public string PreBattleField => _preBattleField;
 
+        /// <summary>Clears remembered pre-battle and return-grace state (e.g. when the game stops).</summary>
+        public void Reset()
+        {
+            _preBattleField = "";
+            _returnSince = -1;
+        }
+
         public static bool IsBattleLevel(string? level) =>
             !string.IsNullOrEmpty(level) && level.StartsWith("/btlmap/", StringComparison.OrdinalIgnoreCase);
 
