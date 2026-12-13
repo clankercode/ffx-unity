@@ -1,0 +1,242 @@
+// FFXU (lane B272, battle-info): lasting battle statuses decoded from the battle actor's status mask,
+// and enemy overdrive gauge visibility rules matching FFX's TOBtlDrawEnemyLimit / MsGetChrLimitBarFlag.
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace FFXU.Runtime.UI.Battle
+{
+    /// <summary>Visual grouping for a battle status pill (controls its colour class in ffxu-battle.uss).</summary>
+    public enum BattleStatusKind : byte
+    {
+        Buff = 0,
+        NulFire = 1,
+        NulWater = 2,
+        NulLightning = 3,
+        NulIce = 4,
+        Stance = 5,
+        Break = 6,
+        Debuff = 7,
+    }
+
+    /// <summary>One lasting battle status backed by a bit of <see cref="BattlerInfo.StatusMask"/>.</summary>
+    public readonly struct BattleStatusDef
+    {
+        public readonly int Bit;
+        /// <summary>Canonical lowercase identifier for Lua (<c>ffxu.state.battlers[i].statuses</c>).</summary>
+        public readonly string Id;
+        /// <summary>Full short name shown in the aiming info strip.</summary>
+        public readonly string Label;
+        /// <summary>Compact tag shown beside a target's name in the target list.</summary>
+        public readonly string ShortLabel;
+        public readonly BattleStatusKind Kind;
+
+        public BattleStatusDef(int bit, string id, string label, string shortLabel, BattleStatusKind kind)
+        {
+            Bit = bit;
+            Id = id;
+            Label = label;
+            ShortLabel = shortLabel;
+            Kind = kind;
+        }
+
+        public ulong Mask => 1UL << Bit;
+
+        public string CssClass => Kind switch
+        {
+            BattleStatusKind.Buff => "status-pill-buff",
+            BattleStatusKind.NulFire => "status-pill-nul-fire",
+            BattleStatusKind.NulWater => "status-pill-nul-water",
+            BattleStatusKind.NulLightning => "status-pill-nul-lightning",
+            BattleStatusKind.NulIce => "status-pill-nul-ice",
+            BattleStatusKind.Stance => "status-pill-stance",
+            BattleStatusKind.Break => "status-pill-break",
+            _ => "status-pill-debuff",
+        };
+    }
+
+    /// <summary>
+    /// Lane B272: every lasting battle status the game keeps on a battle actor (<c>+0x606</c> bits 0..11,
+    /// <c>+0x608..+0x614</c> counters 0..12, <c>+0x616</c> bits 0..14; <c>upstream/ffx-rust/docs/formats/battle.md</c>),
+    /// ordered for readable display (buffs, elemental Nuls, stances, breaks, ailments). Internal flags (Scan/Libra bit
+    /// 25, unused move memory bit 29, Eject bit 33) are excluded from <see cref="All"/>.
+    /// </summary>
+    public static class BattleStatuses
+    {
+        // Bit indices in BattlerInfo.StatusMask (40 bits total, matching native battle.rs read_status_mask):
+        //   0..11: +0x606 (0 KO, 1 Zombie, 2 Petrify, 3 Poison, 4 PowerBrk, 5 MagicBrk, 6 ArmorBrk, 7 MentalBrk,
+        //                  8 Confuse, 9 Berserk, 10 Provoke, 11 Threaten)
+        //  12..24: +0x608..+0x614 (12 Sleep, 13 Silence, 14 Darkness, 15 Shell, 16 Protect, 17 Reflect,
+        //                          18 NulTide, 19 NulBlaze, 20 NulShock, 21 NulFrost, 22 Regen, 23 Haste, 24 Slow)
+        //  25..39: +0x616 (25 Scan, 26 DistillPwr, 27 DistillMana, 28 DistillSpd, 29 unused, 30 DistillAbil,
+        //                  31 Shield, 32 Boost, 33 Eject, 34 Auto-Life, 35 Curse, 36 Defend, 37 Guard, 38 Sentinel, 39 Doom)
+        public const int BitKo = 0;
+        public const int BitZombie = 1;
+        public const int BitPetrify = 2;
+        public const int BitPoison = 3;
+        public const int BitPowerBreak = 4;
+        public const int BitMagicBreak = 5;
+        public const int BitArmorBreak = 6;
+        public const int BitMentalBreak = 7;
+        public const int BitConfuse = 8;
+        public const int BitBerserk = 9;
+        public const int BitProvoke = 10;
+        public const int BitThreaten = 11;
+        public const int BitSleep = 12;
+        public const int BitSilence = 13;
+        public const int BitDarkness = 14;
+        public const int BitShell = 15;
+        public const int BitProtect = 16;
+        public const int BitReflect = 17;
+        public const int BitNulTide = 18;
+        public const int BitNulBlaze = 19;
+        public const int BitNulShock = 20;
+        public const int BitNulFrost = 21;
+        public const int BitRegen = 22;
+        public const int BitHaste = 23;
+        public const int BitSlow = 24;
+        public const int BitScan = 25;
+        public const int BitDistillPower = 26;
+        public const int BitDistillMana = 27;
+        public const int BitDistillSpeed = 28;
+        public const int BitDistillAbility = 30;
+        public const int BitShield = 31;
+        public const int BitBoost = 32;
+        public const int BitEject = 33;
+        public const int BitAutoLife = 34;
+        public const int BitCurse = 35;
+        public const int BitDefend = 36;
+        public const int BitGuard = 37;
+        public const int BitSentinel = 38;
+        public const int BitDoom = 39;
+
+        /// <summary>Displayed lasting statuses in UI/Lua order.</summary>
+        public static readonly BattleStatusDef[] All =
+        {
+            // Defensive & speed buffs
+            new BattleStatusDef(BitProtect, "protect", "Protect", "Pro", BattleStatusKind.Buff),
+            new BattleStatusDef(BitShell, "shell", "Shell", "Shl", BattleStatusKind.Buff),
+            new BattleStatusDef(BitReflect, "reflect", "Reflect", "Ref", BattleStatusKind.Buff),
+            new BattleStatusDef(BitHaste, "haste", "Haste", "Hst", BattleStatusKind.Buff),
+            new BattleStatusDef(BitRegen, "regen", "Regen", "Rgn", BattleStatusKind.Buff),
+            new BattleStatusDef(BitAutoLife, "auto_life", "Auto-Life", "ALife", BattleStatusKind.Buff),
+            // Elemental Nuls
+            new BattleStatusDef(BitNulBlaze, "nul_blaze", "NulBlaze", "N·Fir", BattleStatusKind.NulFire),
+            new BattleStatusDef(BitNulTide, "nul_tide", "NulTide", "N·Wtr", BattleStatusKind.NulWater),
+            new BattleStatusDef(BitNulShock, "nul_shock", "NulShock", "N·Ltn", BattleStatusKind.NulLightning),
+            new BattleStatusDef(BitNulFrost, "nul_frost", "NulFrost", "N·Ice", BattleStatusKind.NulIce),
+            // Stances & Distills
+            new BattleStatusDef(BitShield, "shield", "Shield", "Shld", BattleStatusKind.Stance),
+            new BattleStatusDef(BitBoost, "boost", "Boost", "Bst", BattleStatusKind.Stance),
+            new BattleStatusDef(BitDefend, "defend", "Defend", "Def", BattleStatusKind.Stance),
+            new BattleStatusDef(BitGuard, "guard", "Guard", "Grd", BattleStatusKind.Stance),
+            new BattleStatusDef(BitSentinel, "sentinel", "Sentinel", "Snt", BattleStatusKind.Stance),
+            new BattleStatusDef(BitDistillPower, "distill_power", "Distill Pwr", "D·Pwr", BattleStatusKind.Stance),
+            new BattleStatusDef(BitDistillMana, "distill_mana", "Distill Mana", "D·Mna", BattleStatusKind.Stance),
+            new BattleStatusDef(BitDistillSpeed, "distill_speed", "Distill Spd", "D·Spd", BattleStatusKind.Stance),
+            new BattleStatusDef(BitDistillAbility, "distill_ability", "Distill Abil", "D·Abl", BattleStatusKind.Stance),
+            // Breaks
+            new BattleStatusDef(BitPowerBreak, "power_break", "Power Brk", "P·Brk", BattleStatusKind.Break),
+            new BattleStatusDef(BitMagicBreak, "magic_break", "Magic Brk", "M·Brk", BattleStatusKind.Break),
+            new BattleStatusDef(BitArmorBreak, "armor_break", "Armor Brk", "A·Brk", BattleStatusKind.Break),
+            new BattleStatusDef(BitMentalBreak, "mental_break", "Mental Brk", "Mn·Brk", BattleStatusKind.Break),
+            // Ailments & debuffs
+            new BattleStatusDef(BitKo, "ko", "KO", "KO", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitPetrify, "petrify", "Petrify", "Stone", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitPoison, "poison", "Poison", "Psn", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitZombie, "zombie", "Zombie", "Zmb", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitSleep, "sleep", "Sleep", "Slp", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitSilence, "silence", "Silence", "Sil", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitDarkness, "darkness", "Darkness", "Drk", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitSlow, "slow", "Slow", "Slw", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitConfuse, "confuse", "Confuse", "Cnf", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitBerserk, "berserk", "Berserk", "Bsk", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitProvoke, "provoke", "Provoke", "Prv", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitThreaten, "threaten", "Threaten", "Thr", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitCurse, "curse", "Curse", "Crs", BattleStatusKind.Debuff),
+            new BattleStatusDef(BitDoom, "doom", "Doom", "Doom", BattleStatusKind.Debuff),
+        };
+
+        /// <summary>Bitmask of all statuses shown in UI and exposed in Lua (excludes Scan/Libra, unused, Eject).</summary>
+        public static readonly ulong DisplayMask = ComputeDisplayMask();
+
+        private static ulong ComputeDisplayMask()
+        {
+            ulong m = 0;
+            for (int i = 0; i < All.Length; i++) m |= All[i].Mask;
+            return m;
+        }
+
+        /// <summary>All CSS colour classes used on status pills, for toggling without allocation.</summary>
+        public static readonly string[] AllCssClasses =
+        {
+            "status-pill-buff",
+            "status-pill-nul-fire",
+            "status-pill-nul-water",
+            "status-pill-nul-lightning",
+            "status-pill-nul-ice",
+            "status-pill-stance",
+            "status-pill-break",
+            "status-pill-debuff",
+        };
+
+        /// <summary>Collects the definitions set in <paramref name="mask"/> into <paramref name="into"/> (allocation-free).</summary>
+        public static int Collect(ulong mask, List<BattleStatusDef> into)
+        {
+            into.Clear();
+            ulong shown = mask & DisplayMask;
+            if (shown == 0) return 0;
+            for (int i = 0; i < All.Length; i++)
+            {
+                if ((shown & All[i].Mask) != 0) into.Add(All[i]);
+            }
+            return into.Count;
+        }
+
+        /// <summary>Formats active displayed status labels separated by <c>" · "</c>, or <c>""</c> when none.</summary>
+        public static string FormatLabels(ulong mask)
+        {
+            ulong shown = mask & DisplayMask;
+            if (shown == 0) return "";
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < All.Length; i++)
+            {
+                if ((shown & All[i].Mask) == 0) continue;
+                if (sb.Length > 0) sb.Append("  ·  ");
+                sb.Append(All[i].Label);
+            }
+            return sb.ToString();
+        }
+    }
+
+    /// <summary>
+    /// Lane B272: whether an enemy's Overdrive gauge should be shown, matching FFX's <c>TOBtlDrawEnemyLimit</c>
+    /// (<c>0x008933c0</c>) and <c>MsGetChrLimitBarFlag</c> (<c>0x00795250</c>).
+    /// </summary>
+    public static class EnemyLimitRules
+    {
+        /// <summary>The two magic files during which <c>MsGetChrLimitBarFlag</c> hides all overdrive bars.</summary>
+        public const int NoBarMagic1 = 0x130;
+        public const int NoBarMagic2 = 0x254;
+
+        /// <summary>
+        /// True when <paramref name="b"/> is a living monster whose game limit-bar flag (<c>+0x718</c>
+        /// <c>STAT_LIMIT_BAR_FLAG</c>, <c>+0x719</c> <c>STAT_LIMIT_BAR_FLAG_CAM</c>, <c>+0x15</c>, <c>+0x40 != 0</c>)
+        /// is set, its gauge has a positive max, combat is active, and neither no-bar magic file is playing.
+        /// </summary>
+        public static bool ShouldShow(BattlerInfo? b, bool battleActive, int magicId)
+        {
+            if (b == null || !battleActive || !b.Monster || b.Dead || !b.LimitBar || b.LimitMax <= 0)
+                return false;
+            return magicId != NoBarMagic1 && magicId != NoBarMagic2;
+        }
+
+        /// <summary>Fill ratio in <c>[0..1]</c> for an enemy's overdrive gauge.</summary>
+        public static float Fill(BattlerInfo? b)
+        {
+            if (b == null || b.LimitMax <= 0) return 0f;
+            float r = (float)b.Limit / b.LimitMax;
+            return r < 0f ? 0f : r > 1f ? 1f : r;
+        }
+    }
+}
