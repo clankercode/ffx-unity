@@ -19,6 +19,9 @@ namespace FFXU.Runtime.UI.Battle
     /// aims at the fiend, and asserts HP and help show.</item>
     /// <item><c>--selftest-sensor=scan --devsave=N --battle=F,G,N</c>: casts Scan on a fiend, verifies the Scan popup
     /// window, closes it, then verifies HP and help stay visible when aiming at the scanned fiend.</item>
+    /// <item><c>--selftest-sensor=always-toggle --devsave=7 --battle=6,0,0</c>: aims without Sensor (asserts nothing
+    /// shows), cancels aim, opens Settings › Game, toggles the Sensor row to Always on, resumes, and aims again
+    /// (asserts HP and Sensor help show without a Sensor weapon).</item>
     /// </list>
     /// Pictures go to <c>--sensor-shots=DIR</c> (default <c>sensor-shots</c> under the data folder). Fails within
     /// about 5 s when stuck.
@@ -28,8 +31,8 @@ namespace FFXU.Runtime.UI.Battle
         private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Left = 0xcb, Right = 0xcd, SwitchParty = 0x1e;
         private const double StallSeconds = 5.0;
 
-        private enum Mode { Both, None, On, Scan }
-        private enum Phase { Start, AimOff, Summon, AimOn, FindScan, WaitScanPopup, CloseScan, AimScanned, Capturing, Done }
+        private enum Mode { Both, None, On, Scan, AlwaysToggle }
+        private enum Phase { Start, AimOff, Summon, ToggleSetting, AimOn, FindScan, WaitScanPopup, CloseScan, AimScanned, Capturing, Done }
 
         private Mode _mode;
         private Phase _phase;
@@ -57,6 +60,7 @@ namespace FFXU.Runtime.UI.Battle
                 "none" => Mode.None,
                 "on" or "here" => Mode.On,
                 "scan" => Mode.Scan,
+                "always-toggle" => Mode.AlwaysToggle,
                 _ => Mode.Both,
             };
             string dir = GameSettings.Arg("sensor-shots") ?? "sensor-shots";
@@ -93,6 +97,12 @@ namespace FFXU.Runtime.UI.Battle
             if (host.Game == null || host.View.Current is not { } s) return;
             _frame++;
 
+            if (ui.Pause.Blocking)
+            {
+                _updateAt = now;
+                _stepAt = now;
+                return;
+            }
             if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _updateAt = now; }
             else if (now - _updateAt > StallSeconds)
             {
@@ -137,6 +147,9 @@ namespace FFXU.Runtime.UI.Battle
                     break;
                 case Phase.Summon:
                     RunSummon(host, s, data, now);
+                    break;
+                case Phase.ToggleSetting:
+                    RunToggleSetting(host, ui, s, now);
                     break;
                 case Phase.AimOn:
                     RunAimCheck(host, ui, s, data, expectShown: true, now);
@@ -237,7 +250,7 @@ namespace FFXU.Runtime.UI.Battle
             _aimSettledAt = -1;
             _phase = _mode switch
             {
-                Mode.Both or Mode.None => Phase.AimOff,
+                Mode.Both or Mode.None or Mode.AlwaysToggle => Phase.AimOff,
                 Mode.On => Phase.AimOn,
                 Mode.Scan => Phase.FindScan,
                 _ => Phase.AimOff,
@@ -317,11 +330,13 @@ namespace FFXU.Runtime.UI.Battle
                 if (shownHelp.Length != 0 || helpBoxVisible) { Finish(false, $"Sensor help showed without Sensor: help='{shownHelp}' vis={helpBoxVisible}"); return; }
                 _offSummary = $"without Sensor: {rowName} HP hidden, help hidden";
                 string file = ShotName(_mode == Mode.None ? "none" : "off");
+                Phase next = _mode == Mode.None ? Phase.Done : _mode == Mode.AlwaysToggle ? Phase.ToggleSetting : Phase.Summon;
                 _phase = Phase.Capturing;
-                StartCoroutine(CaptureThen(file, _mode == Mode.None ? Phase.Done : Phase.Summon));
+                StartCoroutine(CaptureThen(file, next));
             }
             else
             {
+                if (_mode == Mode.AlwaysToggle && !sensor.PartySensor) { Finish(false, $"expected PartySensor true after enabling Settings › Game › Sensor, got false"); return; }
                 if (!sensor.ShowInfo) { Finish(false, $"expected Sensor/Scan ShowInfo true on {rowName} ({targetChr}), got false (partySensor={sensor.PartySensor}, scanned={sensor.TargetScanned}, hidden={sensor.TargetHidden})"); return; }
                 if (sensor.TargetMaxHp <= 0) { Finish(false, $"expected positive MaxHP on {rowName}, got {sensor.TargetHp}/{sensor.TargetMaxHp}"); return; }
                 string expectedHp = SensorModel.FormatHp(sensor.TargetHp, sensor.TargetMaxHp);
@@ -409,6 +424,75 @@ namespace FFXU.Runtime.UI.Battle
                 int key = m.BattleCursor == targetRow ? Confirm : m.BattleCursor < targetRow ? Down : Up;
                 TapSettled(host, s, m, key, now);
             }
+        }
+
+        private void RunToggleSetting(GameHost host, Ui ui, Snapshot s, double now)
+        {
+            if (!s.World.Battle) return;
+            if (s.Menus.BattleTarget.Open)
+            {
+                Tap(host, s, Cancel, now, 0.5);
+                return;
+            }
+            if (!ui.Pause.Warm) return;
+            _phase = Phase.Capturing;
+            StartCoroutine(ToggleAlwaysSensorViaSettings(ui));
+        }
+
+        private IEnumerator ToggleAlwaysSensorViaSettings(Ui ui)
+        {
+            if (AlwaysSensor.Forced.HasValue)
+            {
+                Finish(false, "always-toggle requires no --always-sensor CLI override");
+                yield break;
+            }
+            if (UserSettings.Current.AlwaysSensor || AlwaysSensor.Active)
+            {
+                Finish(false, "expected AlwaysSensor Off before toggling Settings › Game › Sensor");
+                yield break;
+            }
+            ui.Pause.OpenSettings();
+            for (int i = 0; i < 4; i++) yield return null;
+            ui.Pause.SetCategoryForTest(OptionsPanel.GamePage);
+            for (int i = 0; i < 4; i++) yield return null;
+            if (!ui.Pause.Options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string before))
+            {
+                Finish(false, "Settings › Game › Sensor row not found");
+                yield break;
+            }
+            if (!before.Contains("Off") || before.Contains("(command line)"))
+            {
+                Finish(false, $"unexpected Sensor row before toggle: '{before}'");
+                yield break;
+            }
+            if (!ui.Pause.Options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1))
+            {
+                Finish(false, "failed to step Settings › Game › Sensor row");
+                yield break;
+            }
+            for (int i = 0; i < 6; i++) yield return null;
+            if (!ui.Pause.Options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string after)
+                || !after.Contains("Always on"))
+            {
+                Finish(false, $"Sensor row did not switch to Always on: '{after}'");
+                yield break;
+            }
+            if (!UserSettings.Current.AlwaysSensor || !AlwaysSensor.Active)
+            {
+                Finish(false, $"AlwaysSensor did not become active after stepping row (saved={UserSettings.Current.AlwaysSensor}, active={AlwaysSensor.Active})");
+                yield break;
+            }
+            Debug.Log($"ffx sensor: toggled Settings › Game › Sensor row '{before}' -> '{after}'");
+            string settingsPath = ShotName("settings");
+            yield return new WaitForEndOfFrame();
+            ScreenCapture.CaptureScreenshot(settingsPath);
+            Debug.Log($"ffx sensor: saved {settingsPath}");
+            yield return new WaitForEndOfFrame();
+            ui.Pause.Resume();
+            for (int i = 0; i < 6; i++) yield return null;
+            _updateAt = _stepAt = Time.realtimeSinceStartupAsDouble;
+            _aimSettledAt = -1;
+            _phase = Phase.AimOn;
         }
 
         private void RunFindScan(GameHost host, Snapshot s, BattleData data, double now)
