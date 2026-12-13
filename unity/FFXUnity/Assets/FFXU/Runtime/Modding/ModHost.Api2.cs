@@ -204,6 +204,13 @@ namespace FFXU.Modding
                 interactive |= item.Kind == ModItemKind.Button || item.Kind == ModItemKind.List;
             }
             if (n != w.Count) { w.Count = n; w.LayoutDirty = true; }
+            // review B270: a bare window has no box, so one that took clicks or keys would be an unseen trap over the game
+            if (bare && (interactive || w.OnKey != null))
+            {
+                w.OnKey = null;
+                if (w.Interactive) { w.Interactive = false; w.LayoutDirty = true; }
+                throw new ScriptRuntimeException("ffxu.ui.window: a bare window takes no buttons, lists or on_key");
+            }
             if (interactive || w.OnKey != null) { if (!w.Interactive) { w.Interactive = true; w.LayoutDirty = true; } }
             else if (w.Interactive) { w.Interactive = false; w.LayoutDirty = true; }
         }

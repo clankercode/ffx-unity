@@ -230,6 +230,8 @@ namespace FFXU.Modding
                 st.backgroundColor = Color.clear;
                 st.paddingLeft = 0; st.paddingRight = 0; st.paddingTop = 0; st.paddingBottom = 0;
                 st.minWidth = auto;
+                // review B270: the ui-panel class's own limit, kept without the class
+                st.maxWidth = Length.Percent(92);
                 st.alignItems = Align.Center;
             }
             else
@@ -238,6 +240,7 @@ namespace FFXU.Modding
                 st.backgroundColor = Back;
                 st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
                 st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
+                st.maxWidth = new StyleLength(StyleKeyword.Null);
                 st.alignItems = new StyleEnum<Align>(StyleKeyword.Auto);
             }
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
