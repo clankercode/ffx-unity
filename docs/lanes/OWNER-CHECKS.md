@@ -2003,6 +2003,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Enter sets the lit mode. Party picker with a short last row: the row sits centred, Down from above goes to the
      card below or the nearest one. Small Interface scale: tabs stay inside the screen, long names end in "…".
      Result:
+272. **Flora out of wrong places** (B295 flora-wrong-places, 4a9323e6d). Remastered: Oasis (bika00) dunes stay
+     sand-coloured, no moss; palms and pond plants still there. Via Purifico (bvyt10): no sea grass, kelp or coral in
+     the flooded tunnels, and nothing green covers the camera in the entry cutscene. Besaid, Kilika woods, Mi'ihen,
+     Macalania forest: flora as before. Gagazet's underwater cave (mtgz06) keeps its sea plants (the game reads it as
+     open to the wind); say if you'd rather it were bare (a "no sky" rule would also strip some open-water rooms).
+     Result:
 
 ## Done
 
