@@ -627,6 +627,42 @@ public sealed class FxCaptureCostTests
     }
 
     [Test]
+    public void ADrawGrowingBackToARecentWholeSizeIsNotHeld()
+    {
+        // lane B271 (owner report 1606_2): Shiva's cold air in mcyt06 is sprites that cross-fade between animation frames,
+        // one quad on a frame and two between (4, 8, 8, 4, 4, 8 vertices). Holding each re-growth hid half the sprite on
+        // every cross-fade: an every-update flicker at 1.5x. Slots the draw was drawn whole with lately were written by
+        // the game, so growing back to them draws whole; growing past them is still held for one update (B248).
+        var g = new GrowthHold();
+        int[] sizes = { 4, 8, 8, 4, 4, 8, 4, 8, 8, 4 };
+        int[] shown = { 4, 4, 8, 4, 4, 8, 4, 8, 8, 4 };
+        for (int i = 0; i < sizes.Length; i++)
+        {
+            g.Begin((uint)(200 + i));
+            Assert.AreEqual(shown[i], g.Visible(9, "cold", sizes[i]), $"update {200 + i}: {sizes[i]} vertices");
+            g.End();
+        }
+
+        // growing past the most it had lately is held, as is growing back to a size it was never drawn whole with
+        g.Begin(210);
+        Assert.AreEqual(8, g.Visible(9, "cold", 12), "past the recent most: held");
+        g.End();
+        g.Begin(211);
+        Assert.AreEqual(4, g.Visible(9, "cold", 4));
+        g.End();
+        g.Begin(212);
+        Assert.AreEqual(8, g.Visible(9, "cold", 12), "12 was held, never drawn whole: held again (to the 8 drawn whole)");
+        g.End();
+
+        // too long ago: what it had at the update before counts again
+        g.Begin(213); Assert.AreEqual(4, g.Visible(9, "cold", 4)); g.End();
+        for (uint u = 214; u <= 214 + GrowthHold.RecentlyWhole; u++) { g.Begin(u); g.Visible(9, "cold", 4); g.End(); }
+        g.Begin(215 + GrowthHold.RecentlyWhole);
+        Assert.AreEqual(4, g.Visible(9, "cold", 8), "drawn whole at 8 too long ago: held");
+        g.End();
+    }
+
+    [Test]
     public void HeldVerticesAreNotBlendedFromByTheNextCapture()
     {
         // lane B248 review (census 8): the held update was kept whole by the blend, so the next capture (the same size,
