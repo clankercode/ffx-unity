@@ -2317,11 +2317,47 @@ and room). Grouped by cause; started lanes first.
   airship's destinations): lane B291 `capture-helper` (Opus, Mod API 13).
 - **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
   Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
+- **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
+  lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
 - **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): not started. First a
   survey of which screens they open and which FFXU doesn't draw yet; queued after B289, which surveys Flash screens.
 - **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
   7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
-  drop the unused `RagdollGuard.Append`.
+  drop the unused `RagdollGuard.Append`. Owner check 261.
+- **B284 reserve-weapons:** landed be462c586 (Opus-high review: land with follow-ups, fix fa8740a91 win-battle leak
+  check, 10 made = 10 destroyed; native 574/0/2, EditMode 112/112, sweep 3/3). Owner check 262. Follow-ups: the
+  brief's "BattleMenu" filter matches no test class; `PointsCache` is static (main thread only); `PlaceReserveGear`
+  runs every frame (0.033 ms); up to 24 unused models kept hidden per battle.
+- **B287 load-followups:** landed a065dc3c8 (agy Neon lane, self-checked, no independent review): LoadingScreen
+  clears on GameStopped (fde2dea29); ResultsLoadFlashTest waits for the foliage reveal's done signal, capped at
+  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Follow-up: an independent review when a slot is free.
+
+## Owner bug reports 2026-12-13 17:28 - 2026-12-14 00:45 (30, builds 151-159)
+
+Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/` folders are never loaded by lanes).
+
+- **HP labels over non-targets** (bika00_a 1739 "??? 1/1", hiku15 1952 Magic Urn and Cid, stbv00 2100 Magic Urn,
+  bvyt00_a 1958 Fire Rifles) → **lane B292 `battle-bars`** (Opus high).
+- **Triangle menu headers wrap on wide windows** (bika01 1750/1751, stbv01 2124) **and Overdrive page arrow keys**
+  (bika01 1745) → **lane B293 `menu-lines`** (agy Neon).
+- **Second message page closes after ~200 ms** (nagi00 2214, at 2×) → **lane B294 `dialogue-pages`** (Opus high).
+- Queued (briefs to write when a slot frees, in this order):
+  - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
+    Two Fates view (bvyt10 2017/2018); Remastered only. Fix the class (natural-room/sand/stone rules, census).
+  - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
+    waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
+  - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
+    small primer room (azit03 1915).
+  - **B298 `model-looks`**: Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
+    gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
+    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
+  - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
+    subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
+  - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
+    fire too big and off the hand in Remastered (mtgz01_a 2358; B276 did Auron's).
+  - **B301 `cloister-shiva`**: Macalania cloister skip not offered after the Seymour fight from a save before it
+    (mcyt05 0045; B268 landed in 159, so this is on the fixed code).
+  - **Rin's shop blank** (hiku05 1934): worked after a restart on build 155 (hiku05 1939). Not reproduced; recheck.
 
 ## Waiting for the owner to recheck
 
