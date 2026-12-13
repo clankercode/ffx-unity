@@ -1317,5 +1317,39 @@ namespace FFXU.Tests
             Assert.That(t[2].ToString(), Is.EqualTo("72@-102.4;-4.0;-6.5"));
             Assert.That(FFXU.Runtime.SelfTests.BlitzSelfTest.ParseTalks(null), Is.Empty);
         }
+
+        // lane B283: --blitz-mark-all walks the half-time Set Mark list so player row p marks opponent row p
+        [Test]
+        public void MarkAllWalkMarksOpponentRowPForEachPlayerRowP()
+        {
+            const int down = 0xd0, up = 0xc8, confirm = 0x1c, players = 6;
+            var walk = FFXU.Runtime.SelfTests.BlitzSelfTest.MarkAllWalk.Start;
+            var marks = new int[players];
+            for (int i = 0; i < players; i++) marks[i] = -1;
+            int cursor = 3, open = -1, finishes = 0; // the Set Mark list opens on a middle row; open: the player's Mark list
+            for (int tap = 0; tap < 200 && !walk.Done; tap++)
+            {
+                bool inMarks = open >= 0;
+                int key = walk.Step(inMarks ? players + 1 : -1, inMarks ? cursor : 0, inMarks ? -1 : players + 1,
+                    inMarks ? 0 : cursor, out int marked, out bool finished);
+                if (finished) finishes++;
+                if (key == down) cursor++;
+                else if (key == up) cursor--;
+                else if (key == confirm && inMarks)
+                {
+                    Assert.That(marked, Is.EqualTo(open), "the log names the player row just marked");
+                    marks[open] = cursor;
+                    cursor = open;
+                    open = -1;
+                }
+                else if (key == confirm) { open = cursor; cursor = 5; } // the Mark list opens on its own row
+                else Assert.That(walk.Done, Is.True, "0 only once every player is marked");
+                Assert.That(cursor, Is.InRange(0, players));
+            }
+            Assert.That(walk.Done, Is.True);
+            Assert.That(finishes, Is.EqualTo(1));
+            for (int p = 0; p < players; p++) Assert.That(marks[p], Is.EqualTo(p), $"player row {p}");
+            Assert.That(walk.Step(players + 1, 0, -1, 0, out _, out _), Is.EqualTo(0), "a finished walk leaves the lists alone");
+        }
     }
 }

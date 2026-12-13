@@ -1601,6 +1601,10 @@ game's own message names the learner, not the technique). Off costs one atomic l
 key. `--blitz-techcopy-watch` (developer builds) logs the windows with the setting off too. The log lines are
 `ffxu blitz techcopy: uN chance (tech T)`, `press (second half)`, `press taken (ffxu|player)`,
 `press taken in the first half (too early)`, `copied: tech T by slot S (player P)` and `missed: tech T`.
+A window only opens for the swimmers who mark the technique's user: bltz0000 w2 e18 (asm line 24117 on) lists
+slot s in `v140` only when `v14[s]`, his mark, is the user. A match warped in with no marks never has one.
+`--blitz-mark-all` (with `--selftest-blitz`) marks opponent row p for each of our players p at the first half-time
+through the game's Set Mark menu, and the second half can then show Tech Copy windows.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
