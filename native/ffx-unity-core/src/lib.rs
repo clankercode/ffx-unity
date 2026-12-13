@@ -2,6 +2,8 @@ mod abi;
 mod aeon_preview; // lane B189 (aeon-preview): the Summon list's aeon status card
 mod abilities; // lane B152 (abilities-page): Triangle-menu Abilities page state
 mod ap_share; // optional full-party AP share at battle end
+mod arena; // lane B289 (arena-ui): Monster Arena / sa_menu (slot 0xb) reader
+pub mod arena_captures; // lane B289 (arena-ui; shared with B291): Monster Arena capture counts reader
 mod atel_breaks; // lane B73 (atel-breaks): story-progress / storage-0 watch and 0x40 breakpoints
 mod atel_shadow; // lane C2 (atel-vm): the record the C# Atel VM replays, only under --shadow
 mod atel_stall;
@@ -56,6 +58,7 @@ mod movie_eof;
 mod minigame; // lane B163 (small-fixes): the game's timed mini-games, for game speed ×1
 mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodges
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
+mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
