@@ -602,8 +602,9 @@ namespace FFXU.Runtime.SelfTests
                 var s = host.View.Current;
                 if (s == null || (s.Menus.MainMask & 2u) == 0)
                 {
-                    // a section left with Back can leave the Triangle menu shut too: open it again
-                    host.TapUpdates(TriangleScan);
+                    // a section left with Back can leave the Triangle menu shut too: open it again, unless a Triangle
+                    // press is still in flight (it opens the menu by itself; a second one queued behind it would shut it)
+                    SelfTestInput.TapIfIdle(host, TriangleScan);
                     yield return WaitUntil(() => host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0
                         && cs.Menus.MainOptionList.Count > 0, "Triangle menu again");
                     if (_done) yield break;
