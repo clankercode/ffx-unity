@@ -52,6 +52,8 @@ folder). Run players on the test box (`tools/test-box.sh (not published) run`), 
   missing-file message.
 - `--selftest-firstrun=missing-runtime` (a fixture without `msvcr110.dll`) and
   `--selftest-firstrun=boot-error` (the folder vanishing after the check).
+  A failed start shows a short reason (`GameStoppedRules.ShortReason`); the full error follows it in the
+  scrolling body, and the footer buttons never shrink (lane B266).
 - `--selftest-firstrun=shots --firstrun-shot-dir=DIR [--firstrun-browse=FOLDER]`: walks the
   screens without choosing and saves a picture of each (found, find your game, the browser in
   FOLDER and in its parent, prepare, prepare with focus). With `--firstrun-shot-dir` the other
