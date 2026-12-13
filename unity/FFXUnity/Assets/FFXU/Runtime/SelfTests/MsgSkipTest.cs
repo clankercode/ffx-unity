@@ -21,8 +21,11 @@ namespace FFXU.Runtime.SelfTests
     /// configured cadence, and logs exact open-to-close wall time and game updates for each line. When
     /// <c>--msg-skip-double-ms=50</c> is set for talk <c>K</c> (a talk opening two consecutive lines, e.g.
     /// <c>--devsave=27 --msg-skip-warp=77,0 --msg-skip-worker=12 --msg-skip-double-ms=50</c>, Luca <c>lchb18</c>
-    /// worker 12), sends two Confirm presses 50 ms apart once Line 1 is dismissable and asserts
+    /// worker 12), sends two Confirm presses once Line 1 is dismissable and asserts
     /// that Line 1 closes while Line 2 stays open for at least 0.6 s before a third press closes it cleanly.
+    /// Since lane B311 each press is held for <see cref="DoublePressHoldUpdates"/> game updates and released for
+    /// two, so <c>--msg-skip-double-ms</c> is only the least wait before Press 2 is queued: the two rising edges
+    /// reach the game at least four updates apart (~133 ms at ×1), never merged.
     /// </summary>
     internal sealed class MsgSkipTest : MonoBehaviour
     {
