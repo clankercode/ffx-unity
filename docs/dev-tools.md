@@ -408,6 +408,9 @@ turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's wea
 unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
 weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
 `blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+Lane B291 adds a second grant of the same kind: `ffxu_selfcheck_give_capture` (C# `SelfCheckGiveCapture`) puts
+Capture (0x807a) on characters' equipped weapons the same way, refused unless `--selftest-capture-helper` runs (its
+`--give-capture=CHR[,CHR]`, below). Both grants write only the save's ability words, so the game itself applies them.
 Lane B253: `--blade-fire-style=sheet|plumes` picks how a blade burns: `sheet` (the default) is one fire along the whole
 blade, rising from its edge and trailing the swing; `plumes` is lane B178's row of up to 4 upright plumes. A sheet's census
 line adds `sheet half=` (world units from its middle to each end) and `lean=` (the tops' trail), and its
@@ -836,6 +839,29 @@ texture whose surface was re-made, reads each new 2D colour render texture back 
 with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
 saved). All in `DIR/census.csv`; costly, for diagnosis only.
 
+### Summon bench and effect diagnostics (lane B271)
+
+`--bench=summon` drives Yuna's Summon row; it starts from `--devsave=N` or, like `--bench=field`, from
+`--loadpack=SAVE` (that save's own party and aeons). `--bench-aeon=NAME` picks the aeon by name; `--bench-aeon=N` by
+row, 0 = the first (N presses down from the list's first row, so it reaches rows past the visible ones). Each press is
+logged as `summon press` with the list's rows, so check that line: a lost cursor press summons another aeon.
+`--bench-summon-after=MODEL` lets Yuna summon only once that model is drawn (Seymour's Anima, `m125`); until then every
+fighter attacks. `--bench-fast-speed=S` plays the fight before the summon at speed S and gives the run's own speed back
+once the Summon row is offered. `--bench-summon-wait=SECONDS` (default 200) is how long the summon scene may take to
+become ready. With `--bench-auto-battle` the summon run fights only once its window has opened.
+
+`--bench-clip=DIR` saves the window's frames (60 fps) with `frames.csv` (`frame,update,real_time_s`); the clip starts
+when the aeon is chosen, or with `--bench-clip-model=MODEL` once that model is drawn, and `--bench-clip-frames=N` sets
+its length. While it records, the log has a `clip frame … speed asked …, running …` line whenever either speed
+changes. `--bench-fx-census=FROM-TO` writes `fx-census.txt` for those clip frames: every shown effect draw (key,
+texture, look, colour ranges, held vertices), the screen distortion grid, the screen clips in force and the drawing
+camera; `--bench-fx-census-verts` lists every vertex and each draw's index list.
+
+Two switches change effect draws for one run, to find which draw makes a fault. `--fx-skip=TEXT` leaves out of the
+effect build every draw whose texture name contains TEXT (e.g. `--fx-skip=14112_19`); always-1x draws (`AtOne`) and the
+falling-water shapes still draw. `--fx-hold-last-only` turns off the B271 cross-fade exception of `GrowthHold` (every
+growth held for one update, as before), the "before" of a flicker or cost check.
+
 ## Master and Background volume
 
 Settings > Audio's Master, and Background (the share kept while the window doesn't have the focus), act in two places
@@ -1093,7 +1119,8 @@ render thread and GPU (mean, p95, p99). `--foliage-distance-scale=F` runs at ano
 - **Filtered tests go first.** `tools/unity.sh test EditMode <filter>` (and PlayMode) leaves a small-job ticket in `.scratch/build-small-next/`; ordinary build waiters hold back while a live ticket exists. The slot count and the 18 GB cap do not change, so this is priority, not a third editor. A progress build's `--priority` remains above it.
 - **Player reuse.** `tools/unity.sh build linux64` records the full build's non-C# inputs and managed C# hash. When nothing changed since that build it says "up to date" and runs no build (no build/Unity slot). Any change, C# included, makes a full build: a `dotnet` compile is not Unity's player compile (no IL post-processing such as Burst job registration, and `RuntimeInitializeOnLoads.json`/`ScriptingAssemblies.json` stay old, so a new `[RuntimeInitializeOnLoadMethod]` would never run). Patching the changed managed DLLs into the previous Mono player is there only behind `FFXU_UNITY_PATCH_DLLS=1`, for C#-only experiments that add no startup method or job. `FFXU_UNITY_SOURCE=head` and `FFXU_RELEASE=1` always build in full. `--scripts-only` requires reuse; `--full` forces the editor. `tools/test-box.sh (not published) sync` uses `--checksum`, so only content changes transfer and an unchanged native plug-in is not sent again; an interrupted sync keeps the old files (`--partial-dir`, `--delay-updates`).
 - **Warm new worktrees.** `tools/wt.sh new` copy-on-write seeds the lane's ignored `Library/` from the main tree's mirror (when it is not in use) and copies generated project files plus their stamp only when the lane's own sources validate against them. A stale generated set is removed, leaving the warm Library for the editor fallback. `FFXU_WT_SEED_LIBRARY=0` turns both seeds off.
-- **Native tests (`tools/native.sh test`) and clippy (`tools/native.sh clippy`).** `test` runs `ffx-unity-core`, `ffx-import`, and `ffx-state-cs` tests with `FFX_GAME_DIR` (auto-discovered via `tools/find-game.sh` when unset; fails immediately if configured to a missing/invalid folder; `FFX_GAME_DIR=""` skips game-gated tests and prints `native test: N game-gated tests skipped: no game folder` at the end); pass `linux --test <name>` or `-p <crate>` to narrow the run. `clippy` lints the same three crates in one Cargo call (`--all-targets -- -D warnings`).
+- **Native build metadata paths.** `native/ffx-unity-core/build.rs` resolves `upstream/ffx-rust`'s real HEAD, refs and packed-refs paths with `git rev-parse --git-path`. A worktree's `.git` is a file, so a literal `.git/index` (or another missing metadata path) makes Cargo rerun the script on every build. The script reads no state from this checkout's own index, so it does not watch that index at all; Cargo already tracks the crate's source files. Upstream metadata is still watched, so the embedded ffx-rust commit and symbol table update when the submodule's commit changes.
+- **Native tests (`tools/native.sh test`) and clippy (`tools/native.sh clippy`).** `test` runs `ffx-unity-core`, `ffx-import`, and `ffx-state-cs` tests with `FFX_GAME_DIR` (auto-discovered via `tools/find-game.sh` when unset; fails immediately if configured to a missing/invalid folder; `FFX_GAME_DIR=""` skips game-gated tests and prints `native test: N game-gated tests skipped: no game folder` at the end); pass `linux --test <name>` or `-p <crate>` to narrow the run. The test executables are compiled under the shared Cargo target lock and copied to a private temporary directory; the lock is released while the copies run, with each test's package directory as its working directory and the same arguments, environment and output as Cargo would use. Library doctests are compiled and run under the target lock before it is released; their output is replayed after the unit tests. `clippy` lints the same three crates in one Cargo call (`--all-targets -- -D warnings`).
 
 ## Progress builds (`tools/release.sh`)
 
@@ -1278,7 +1305,7 @@ the pane's columns with the game's text and with + and − marks worked out from
 their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
 panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
 has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
-`--gear-ui-scale=P` (30 to 400, the Settings percentage) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-ui-scale=P` (a percent, a factor or `min`/`max`, the Settings value) sets the Interface scale for the run, to check the placement at a large one.
 `--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
 work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
 a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
@@ -1346,6 +1373,19 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
   system's time a frame is logged per window, which names the system a difference lives in);
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
 
+`--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
+mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+`ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
+tools/native.sh install-unity" (the player also logs that warning once per run). Then:
+- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
+  developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
+  Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10
+  captures show a label (picture `TAG.png`, default `capture.png`);
+- `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
+- `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
+  the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
+
 ### Followers on the drawn model (lane B146)
 
 `--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
@@ -1399,6 +1439,16 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=weapon [--loadpack=PATH|--devsave=N] [--shop-choice=N[,M]] [--shop-warp=MAP] [--shop-actor=ID|--shop-npc=X,Y,Z] [--shop-via=X,Y,Z] [--shop-shots=DIR] [--shop-no-sell]`: opens a weapon/armour shop, verifies compare pane & both looks, buys 1 affordable weapon (handling `BuyConfirm` + `EquipConfirm` without bleed), checks exact gil & equipment-count delta, checks Sell tab & sells bought gear back, and exits cleanly.
 - `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
+
+## Monster Arena (lane B289)
+
+The Monster Arena screens (pre-unlock capture list, unlocked area selector, per-area fiend lists with capture counts and battle fees, Area Conquest / Species Conquest / Original creation lists, and fight confirmation / notice modals) run inside `TkMenuCtrlHelp` (`MainMask` bit 11 / `0x800`, slot `0xb`, `sa_menu` `sbin == 8`, `mon_boku`). Live screen state is read via `ffxu_arena_state` (`"FXAR"` v1, `native/include/ffx_unity_arena.h`), and the 139-entry capture table + unlock flags are read via the shared `ffxu_arena_captures` reader (`"FXAC"` v1, also used by lane B291 `capture-helper`). State/model/driver (`Runtime/UI/Arena/ArenaCapturesState.cs`, `ArenaState.cs`, `ArenaModel.cs`, `ArenaDriver.cs`) are separated from UI Toolkit drawing (`ArenaPage.cs`, `Resources/ffxu-arena.uss`), and navigation drives the game exclusively through scan-code taps.
+
+- `--selftest-arena=probe --devsave=82 --assume-focus [--arena-unlocked=0|1] [--arena-shots=DIR]`: seeds unlocked or pre-unlock Monster Arena flags on a developer save, warps to `nagi07` (map 307), walks to the Arena Keeper (`n049`, actor 8241), and logs the dialogue choices.
+- `--selftest-arena=preunlock --devsave=82 --assume-focus [--arena-capture-choice=N] [--arena-shots=DIR]`: verifies the pre-unlock capture list (`mon_boku` pages 18-19), paging Prev/Next by mouse driver, both looks (Remastered & Classic), and closing via Back.
+- `--selftest-arena=unlocked --devsave=82 --assume-focus [--arena-fight-choice=N] [--arena-shots=DIR]`: verifies `ffxu_arena_captures`, Area Select, Besaid Fiend List, "not caught" notice modal, Fight Confirm Yes/No modal (Fee & Remaining Gil), Cancel back, Area Conquest creations, and launching a live training battle in both looks.
+- `--selftest-arena=shops --devsave=82 --assume-focus [--arena-weapon-choice=N] [--arena-item-choice=N] [--arena-shots=DIR]`: verifies the Monster Arena's Weapon Shop and Item Shop in both looks.
+- `--selftest-arena=help --devsave=82 --assume-focus [--arena-shots=DIR]`: opens Triangle › Help (non-arena `sa_menu`, `SA_MENU_SBIN == 5`, shared `MainMask` bit 11), verifies the generic fallback in both looks, and closes cleanly. Every wait enforces a 5 s stall fail guard.
 
 ## Formation (lane B117)
 
@@ -1455,6 +1505,11 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
   player-loop systems over 0.5 ms in each open frame (`ffx pc-menu slow:`). `--pc-menu-ui-scale=S` or
   `--pc-menu-window=WxH` changes the UI scale or the window before the cold open, which is then the first open after
   that change. Judge it on test-box `--exclusive`.
+  Lane B280: last, it reopens the menu on Settings › Interface and drags the Interface scale slider one stop per frame
+  from the floor to the top and back with the press held (`drag_each_frame`), rests 90 frames on four stops so each
+  applies (`drag_rest`, one relayout per rest), then holds it within one stop (`drag_hold`). It leaves the saved
+  setting alone. Each logs
+  `ffx pc-menu drag_...: work_ms render_ms gpu_ms` (mean/p95/p99/max), heap growth and collections; reported, not gated.
   Lane B140: these times are the main thread's work, not the box's. A hidden run sits in a control group with a CPU
   quota of 4 cores (`tmc launch` on local-box, `systemd-run` for test-box's headless runs) while the player asks for 5-7,
   so the kernel keeps every thread of it off the processors until a 100 ms period ends: 60-86 of the 120-130 periods
@@ -1588,6 +1643,25 @@ boxes, choices, tutorials, shops and HUD keep their size. `--selftest-subtitle-s
 `--subtitle-battle=F,G,N`, `--subtitle-skip-movie`, `--subtitle-with-band`, `--subtitle-reveal-skip`) and measures
 steady-state frame work and GC allocation.
 
+Lane B283 (the owner: auto Tech Copy). Settings › Game › Blitzball › "Auto Tech Copy: Off / On" (off by default,
+`UserSettings.BlitzAutoTechCopy`; `--blitz-auto-techcopy=on|off`, or the bare flag for On, overrides it for one run
+and greys the row). The game's own rule (`bltz0000`; the module doc of `native/ffx-unity-core/src/blitz_techcopy.rs`
+has it with addresses): when an opponent uses a technique a candidate on our side can still learn, w24 e7 opens the
+window (v144 = 1, phase v219 = 1, the "Techcopy!" banner). w36 e6 moves it to phase 2 after 16 frames and closes it
+16 frames later. w33 e1 reads Confirm every tick (`PadIsHeld(5)`). A press in phase 2 rolls the copy against the
+levels (w24 e8); a press in phase 1 is a silent miss. With the setting on, the core holds the C key (Confirm) in the
+keyboard state the game polls, from the first phase-2 update until the window closes (at most 24 updates). It never
+writes the game's memory. It counts chances, presses, copies (a candidate's learned bit set) and misses into the match
+record (bytes 788..800), and the UI shows "Tech Copy: <technique>" or "Tech Copy missed" after FFXU's presses (the
+game's own message names the learner, not the technique). Off costs one atomic load per update and the game sees no
+key. `--blitz-techcopy-watch` (developer builds) logs the windows with the setting off too. The log lines are
+`ffxu blitz techcopy: uN chance (tech T)`, `press (second half)`, `press taken (ffxu|player)`,
+`press taken in the first half (too early)`, `copied: tech T by slot S (player P)` and `missed: tech T`.
+A window only opens for the swimmers who mark the technique's user: bltz0000 w2 e18 (asm line 24117 on) lists
+slot s in `v140` only when `v14[s]`, his mark, is the user. A match warped in with no marks never has one.
+`--blitz-mark-all` (with `--selftest-blitz`) marks opponent row p for each of our players p at the first half-time
+through the game's Set Mark menu, and the second half can then show Tech Copy windows.
+
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
   Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
@@ -1618,7 +1692,7 @@ steady-state frame work and GC allocation.
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
-  Lane B200: `--blitz-ui-scale=P` (30..400) sets the Interface scale for the run's pictures (not saved).
+  Lane B200: `--blitz-ui-scale=P` (a percent, a factor or `min`/`max`) sets the Interface scale for the run's pictures (not saved).
   Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
