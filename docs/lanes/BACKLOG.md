@@ -3271,3 +3271,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   start-time permission. Dev tooling and safety, no owner check. Follow-ups: (a) census other self-tests' timed
   re-taps that skip `IsScanTapBusy`; (b) click the F12 "Win this battle" button live once; (c) one B92 multipart
   run (Echuilles `9,1,0`) with the gate.
+- **B311 msg-followups landed 8ac6fb7ef** (49832e09a; agy lane, Opus-high review: land with follow-ups, 2 fixes: room
+  change and load also drop still-open lines, so a voiced line open across them can't become the new room's
+  `last_closed` 7ee0cbbc0 (+test); docs say what `--msg-skip-double-ms` means now c6c896121). Native tests pin the
+  per-tick voice-hold drop (kept sticky: a drop only returns the window to the game's own timing);
+  `voice_x1_ms(closed=false)` on an inactive slot returns -1; the B98 msg-skip self-test's double press is paced in
+  updates (3/3 live). Tests only, no owner check. Follow-ups: (a) no live test of a double press under 4 updates:
+  a `--msg-skip-double-updates=N` mode or a native two-edge unit test; (b) a live room-change run with a voiced line
+  open across a warp (a `MsgPagesTest` step).
