@@ -2346,6 +2346,15 @@ and room). Grouped by cause; started lanes first.
   clears on GameStopped (fde2dea29); ResultsLoadFlashTest waits for the foliage reveal's done signal, capped at
   6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Follow-up: an independent review when a slot is free.
 
+## Build tooling
+
+- **B303 build-waits:** landed 0187eff68 (Kiro lane, agy Neon review: land, 8 fixes 506cbea5d/f6dc71beb/30151b11e/
+  88fffb600). `tools/native.sh test` compiles with `--no-run` under the shared target lock, copies the test binaries
+  to a private folder, releases the lock, then runs the copies (`native/test_runner.py`): another checkout's clippy
+  or build no longer waits for a 5-6 min test run. Same 679 tests in the same order, same output lines and exit codes.
+  Follow-ups: one combined failure summary when unit and doc tests both fail under `--no-fail-fast`; a future
+  `CARGO_BIN_EXE_*` or dylib test dependency would need copying too (none today).
+
 ## Multiplayer rules to copy (from ffx-multiplayer)
 
 - Batch 35 (mod main d466ceb, 2026-12-14): an unexpected exception on a network thread becomes a logged link
@@ -2371,7 +2380,7 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
     small primer room (azit03 1915).
-  - **B298 `model-looks`**: Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
+  - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
     pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
