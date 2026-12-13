@@ -262,6 +262,9 @@ namespace FFXU.Runtime.UI.Battle
                 var prev = _prev[i];
 
                 float dx = 0f, dy = 0f, dw = 0f, dh = 0f, maxDelta = 0f;
+                view.CurveMaxStepForElement(Elements[i].Name, out float posAllowed, out float sizeAllowed);
+                float elAllowed = Math.Max(posAllowed, sizeAllowed);
+                bool pop = false;
                 string kind = "";
                 if (prev.Valid)
                 {
@@ -271,7 +274,11 @@ namespace FFXU.Runtime.UI.Battle
                         dy = r.y - prev.Bound.y;
                         dw = r.width - prev.Bound.width;
                         dh = r.height - prev.Bound.height;
-                        maxDelta = Math.Max(Math.Max(Math.Abs(dx), Math.Abs(dy)), Math.Max(Math.Abs(dw), Math.Abs(dh)));
+                        float posDelta = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                        float sizeDelta = Math.Max(Math.Abs(dw), Math.Abs(dh));
+                        maxDelta = Math.Max(posDelta, sizeDelta);
+                        pop = posDelta > posAllowed || sizeDelta > sizeAllowed;
+                        elAllowed = sizeDelta > sizeAllowed ? sizeAllowed : posAllowed;
                         kind = "move/resize";
                     }
                     else if (shown && !prev.Shown)
@@ -281,8 +288,10 @@ namespace FFXU.Runtime.UI.Battle
                         // is checked at full height/min-dimension.
                         dw = r.width;
                         dh = r.height;
-                        float dim = Elements[i].IsRow ? Math.Min(r.width, r.height) : Math.Min(r.width, r.height);
+                        float dim = Math.Min(r.width, r.height);
                         maxDelta = (animating && op <= 0.25f) ? dim * op : dim;
+                        pop = maxDelta > sizeAllowed;
+                        elAllowed = sizeAllowed;
                         kind = "appear";
                     }
                     else if (!shown && prev.Shown)
@@ -290,8 +299,10 @@ namespace FFXU.Runtime.UI.Battle
                         // Disappeared: if smoothly faded out (prev.Opacity <= 0.25 during animation), weight by prev.Opacity.
                         dw = -prev.Bound.width;
                         dh = -prev.Bound.height;
-                        float dim = Elements[i].IsRow ? Math.Min(prev.Bound.width, prev.Bound.height) : Math.Min(prev.Bound.width, prev.Bound.height);
+                        float dim = Math.Min(prev.Bound.width, prev.Bound.height);
                         maxDelta = (animating && prev.Opacity <= 0.25f) ? dim * prev.Opacity : dim;
+                        pop = maxDelta > sizeAllowed;
+                        elAllowed = sizeAllowed;
                         kind = "disappear";
                     }
                 }
@@ -313,13 +324,12 @@ namespace FFXU.Runtime.UI.Battle
                     }
                 }
 
-                bool pop = maxDelta > allowed;
                 if (pop)
                 {
                     _jumpCount++;
                     if (isStaged) _stagedJumps++; else _liveJumps++;
                     string msg = $"stage={_stageLabel} f={_openFrameIndex} clip={clipFrame} upd={update} st=0x{state:x} m={members} ex={(exchange ? 1 : 0)} anim={(animating ? 1 : 0)} "
-                        + $"el={Elements[i].Name} {kind} delta={maxDelta:F1}px (allowed {allowed:F1}, op={prev.Opacity:F2}->{op:F2}) "
+                        + $"el={Elements[i].Name} {kind} delta={maxDelta:F1}px (allowed {elAllowed:F1}, op={prev.Opacity:F2}->{op:F2}) "
                         + $"dx={dx:F1} dy={dy:F1} dw={dw:F1} dh={dh:F1} "
                         + $"prev=({prev.Bound.x:F1},{prev.Bound.y:F1},{prev.Bound.width:F1},{prev.Bound.height:F1})->now=({r.x:F1},{r.y:F1},{r.width:F1},{r.height:F1})";
                     if (_jumpSamples.Count < 80) _jumpSamples.Add(msg);
@@ -327,7 +337,7 @@ namespace FFXU.Runtime.UI.Battle
                 }
 
                 if (maxDelta > 0.25f || pop)
-                    WriteCsvRow(clipFrame, update, state, members, exchange, animating, dt, Elements[i].Name, shown, r, dx, dy, dw, dh, maxDelta, allowed, pop);
+                    WriteCsvRow(clipFrame, update, state, members, exchange, animating, dt, Elements[i].Name, shown, r, dx, dy, dw, dh, maxDelta, elAllowed, pop);
 
                 _prev[i] = new PrevState { Valid = true, Shown = shown, Opacity = op, Bound = r };
             }
@@ -346,11 +356,17 @@ namespace FFXU.Runtime.UI.Battle
         private static bool IsElementShown(VisualElement el, out Rect bound, out float effectiveOpacity)
         {
             bound = el.worldBound;
-            effectiveOpacity = el.resolvedStyle.opacity;
-            if (el.parent != null) effectiveOpacity *= el.parent.resolvedStyle.opacity;
-            if (el.resolvedStyle.display != DisplayStyle.Flex) { effectiveOpacity = 0f; return false; }
-            if (el.resolvedStyle.visibility != Visibility.Visible) { effectiveOpacity = 0f; return false; }
-            if (effectiveOpacity <= 0.02f) return false;
+            effectiveOpacity = 1f;
+            for (var p = el; p != null; p = p.parent)
+            {
+                if (p.resolvedStyle.display != DisplayStyle.Flex || p.resolvedStyle.visibility != Visibility.Visible)
+                {
+                    effectiveOpacity = 0f;
+                    return false;
+                }
+                effectiveOpacity *= p.resolvedStyle.opacity;
+                if (effectiveOpacity <= 0.005f) return false;
+            }
             if (float.IsNaN(bound.width) || float.IsNaN(bound.height)) return false;
             return bound.width > 0.5f && bound.height > 0.5f;
         }
@@ -496,27 +512,35 @@ namespace FFXU.Runtime.UI.Battle
                 Debug.Log($"ffx results-smooth: staged '{label}' (m={memberIds.Length}, items={items}, gear={gear}, full={full}, st=0x{state:x}, picked={picked}, gilLeft={gilLeft})");
             }
 
+            // 1-member party open, then smooth joins up to 7 members and mid-animation retargeting.
+            Apply("staged-open-1m", new[] { 0 }, 1, 1, false, 0x1a, false);
+            yield return new WaitForSecondsRealtime(0.55f);
+
             Apply("staged-open-2m", new[] { 0, 1 }, 1, 1, false, 0x1a, false);
-            yield return new WaitForSecondsRealtime(0.60f);
+            yield return new WaitForSecondsRealtime(0.55f);
 
             Apply("staged-join-3m", new[] { 0, 1, 2 }, 1, 1, false, 0x1a, false);
+            // Retarget mid-animation (after 0.10s, while row 2 is still growing): member 3 joins while member 1 leaves.
+            yield return new WaitForSecondsRealtime(0.10f);
+            Apply("staged-retarget-join-leave", new[] { 0, 2, 3 }, 1, 1, false, 0x1a, false);
             yield return new WaitForSecondsRealtime(0.55f);
 
             Apply("staged-join-4m", new[] { 0, 1, 2, 3 }, 1, 1, false, 0x1a, false);
             yield return new WaitForSecondsRealtime(0.55f);
 
             Apply("staged-join-5m-dense", new[] { 0, 1, 2, 3, 4 }, 2, 1, false, 0x1a, false);
-            yield return new WaitForSecondsRealtime(0.60f);
-
-            Apply("staged-join-6m", new[] { 0, 1, 2, 3, 4, 5 }, 2, 1, false, 0x1a, false);
             yield return new WaitForSecondsRealtime(0.55f);
 
-            // Middle member (1) leaves: rows below (2,3,4,5) must slide up smoothly.
+            Apply("staged-join-7m-max", new[] { 0, 1, 2, 3, 4, 5, 6 }, 8, 2, false, 0x1a, false);
+            yield return new WaitForSecondsRealtime(0.60f);
+            if (!_observe && !view.SpoilsFit) { Finish(false, "staged-join-7m-max: SpoilsFit failed with 7 members and 8 items"); yield break; }
+
+            // Middle member (1) leaves: rows below slide up smoothly.
             Apply("staged-leave-mid-5m", new[] { 0, 2, 3, 4, 5 }, 2, 1, false, 0x1a, false);
             yield return new WaitForSecondsRealtime(0.55f);
 
             Apply("staged-leave-4m-undense", new[] { 0, 2, 3, 4 }, 2, 1, false, 0x1a, false);
-            yield return new WaitForSecondsRealtime(0.60f);
+            yield return new WaitForSecondsRealtime(0.55f);
 
             Apply("staged-gil-counting", new[] { 0, 2, 3, 4 }, 2, 1, false, 0x18, false, gilLeft: 620);
             yield return new WaitForSecondsRealtime(0.50f);
@@ -532,15 +556,26 @@ namespace FFXU.Runtime.UI.Battle
 
             Apply("staged-full-warn", new[] { 0, 2, 3, 4 }, 4, 3, true, 0x1a, false);
             yield return new WaitForSecondsRealtime(0.55f);
+            if (!_observe && view.FullBannerElement.worldBound.height < 24f)
+            { Finish(false, $"staged-full-warn: gear-full banner crushed to {view.FullBannerElement.worldBound.height:F1}px"); yield break; }
 
+            // Enter exchange while a member row (5) is still growing in (0.08s after join).
+            Apply("staged-join-before-exchange", new[] { 0, 2, 3, 4, 5 }, 4, 3, true, 0x1a, false);
+            yield return new WaitForSecondsRealtime(0.08f);
             Apply("staged-exchange-enter", new[] { 0, 2, 3, 4 }, 4, 3, true, 0x20, false);
             yield return new WaitForSecondsRealtime(0.75f);
+            if (!_observe && view.FullBannerElement.worldBound.height < 24f)
+            { Finish(false, $"staged-exchange-enter: gear-full banner crushed to {view.FullBannerElement.worldBound.height:F1}px"); yield break; }
+            if (!_observe && (!view.SpoilsFit || !view.SpoilTilesClearText))
+            { Finish(false, $"staged-exchange-enter: layout check failed (SpoilsFit={view.SpoilsFit}, ClearText={view.SpoilTilesClearText})"); yield break; }
 
             Apply("staged-exchange-pick", new[] { 0, 2, 3, 4 }, 4, 3, true, 0x25, true);
             yield return new WaitForSecondsRealtime(0.55f);
 
-            Apply("staged-exchange-legend", new[] { 0, 2, 3, 4 }, 4, 3, true, 0x22, false);
-            yield return new WaitForSecondsRealtime(0.55f);
+            Apply("staged-exchange-7m", new[] { 0, 1, 2, 3, 4, 5, 6 }, 4, 3, true, 0x22, false);
+            yield return new WaitForSecondsRealtime(0.60f);
+            if (!_observe && (!view.SpoilsFit || view.FullBannerElement.worldBound.height < 24f))
+            { Finish(false, $"staged-exchange-7m: SpoilsFit={view.SpoilsFit}, fullH={view.FullBannerElement.worldBound.height:F1}px"); yield break; }
 
             Apply("staged-exchange-exit", new[] { 0, 1, 2 }, 2, 2, false, 0x1a, false);
             yield return new WaitForSecondsRealtime(0.70f);

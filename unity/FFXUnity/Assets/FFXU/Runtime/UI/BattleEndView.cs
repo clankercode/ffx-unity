@@ -98,7 +98,9 @@ namespace FFXU.Runtime.UI
         private float _fadeOut = 1;
         // Lane B314: smooth single-curve animators (all structs, zero per-frame garbage, zero layout writes once settled).
         private ResultsSizeAnimator _appearAnim, _headMarginAnim;
-        private ResultsSizeAnimator _apHeightAnim, _apFadeAnim;
+        private ResultsSizeAnimator _apHeightAnim;
+        private float _apFadeT = 1f;
+        private bool _apFadeActive;
         private ResultsSizeAnimator _countedHeightAnim, _countedMarginAnim, _countedOpacityAnim;
         private ResultsSizeAnimator _noItemsHeightAnim, _noItemsOpacityAnim;
         private ResultsSizeAnimator _gearRowHeightAnim, _gearBoxHeightAnim, _gearTopAnim;
@@ -108,10 +110,16 @@ namespace FFXU.Runtime.UI
         private ResultsSizeAnimator _exchangeAnim, _spoilsHeightAnim;
         private ResultsSizeAnimator _fullHeightAnim, _fullMarginAnim, _fullOpacityAnim;
         private ResultsSizeAnimator _doneOpacityAnim, _backOpacityAnim;
-        private bool _firstOpenRender, _compactTarget, _compactShown, _apHeightLocked, _spoilsHeightLocked;
+        private bool _firstOpenRender, _apHeightLocked, _spoilsHeightLocked;
+        private int _apColsTarget = 1, _apColsShown = 1;
         private bool _apCompactSwapped, _lastExchangeForAnim, _lastHeldForAnim, _lastGearFull, _trayWantEmpty = true;
         private bool _lastFrameAnimating;
         private float _lastFrameCurveStep;
+        private float _lastPanelStep, _lastApStep, _lastSpoilsStep, _lastItemsStep, _lastGilStep, _lastGearStep, _lastExchangeWStep, _lastTrayStep, _lastFullStep;
+        private bool _lastApLockedForTest;
+        private readonly float[] _lastRowHStep = new float[ResultsModel.MaxMembers];
+        private readonly float[] _lastRowSlideStep = new float[ResultsModel.MaxMembers];
+        private readonly float[] _lastItemHStep = new float[MaxItems];
         private int _lastTrayKey = int.MinValue, _lastGearCount, _lastHeldCount, _lastItemCount;
         private string _fullTextKey = "";
         private float _appliedAppear = -1f, _appliedHeadMargin = -1f, _appliedApHeight = -1f, _appliedApOpacity = -1f;
@@ -186,11 +194,72 @@ namespace FFXU.Runtime.UI
         internal bool IsAnimatingForTest => _lastFrameAnimating || AnyAnimatorActive;
         internal float CurveMaxStepForTest(float dt) => _lastFrameCurveStep;
 
+        /// <summary>
+        /// Per-element curve allowance for <see cref="ResultsSmoothSelfTest"/>: separates position shift (from parent
+        /// panel/section growth) from the element's own size change so a snapped row height cannot hide behind an
+        /// unrelated spoils or exchange curve.
+        /// </summary>
+        internal void CurveMaxStepForElement(string name, out float posAllowed, out float sizeAllowed)
+        {
+            const float pad = 1.5f;
+            const float margin = 1.15f;
+            float baseLim = ResultsSmoothSelfTest.BaseStepLimit;
+            if (!IsAnimatingForTest) { posAllowed = baseLim; sizeAllowed = baseLim; return; }
+
+            if (name.StartsWith("row", StringComparison.Ordinal) && int.TryParse(name.AsSpan(3), out int ri) && (uint)ri < (uint)_lastRowHStep.Length)
+            {
+                float ownSize = _lastApLockedForTest ? Math.Max(_lastRowHStep[ri], _lastApStep) : _lastRowHStep[ri];
+                float ownPos = _lastPanelStep * 0.65f + _lastApStep + _lastRowSlideStep[ri];
+                sizeAllowed = Math.Max(baseLim, ownSize * margin + pad);
+                posAllowed = Math.Max(baseLim, ownPos * margin + pad);
+                return;
+            }
+            if (name.StartsWith("item", StringComparison.Ordinal) && int.TryParse(name.AsSpan(4), out int ii) && (uint)ii < (uint)_lastItemHStep.Length)
+            {
+                float ownSize = Math.Max(_lastItemHStep[ii], _lastExchangeWStep * 0.55f);
+                float ownPos = _lastPanelStep + _lastItemsStep + _lastExchangeWStep;
+                sizeAllowed = Math.Max(baseLim, ownSize * margin + pad);
+                posAllowed = Math.Max(baseLim, ownPos * margin + pad);
+                return;
+            }
+            switch (name)
+            {
+                case "full":
+                    sizeAllowed = Math.Max(baseLim, _lastFullStep * margin + pad);
+                    posAllowed = Math.Max(baseLim, _lastPanelStep * margin + pad);
+                    return;
+                case "tray":
+                    sizeAllowed = Math.Max(baseLim, Math.Max(_lastTrayStep, _lastExchangeWStep) * margin + pad);
+                    posAllowed = Math.Max(baseLim, (_lastPanelStep + _lastGearStep + _lastExchangeWStep) * margin + pad);
+                    return;
+                case "ap":
+                    sizeAllowed = Math.Max(baseLim, _lastApStep * margin + pad);
+                    posAllowed = Math.Max(baseLim, _lastPanelStep * margin + pad);
+                    return;
+                case "hint":
+                    sizeAllowed = baseLim;
+                    posAllowed = Math.Max(baseLim, _lastPanelStep * margin + pad);
+                    return;
+                case "gil":
+                case "items":
+                case "gear":
+                case "held":
+                    sizeAllowed = Math.Max(baseLim, Math.Max(_lastSpoilsStep, _lastExchangeWStep) * margin + pad);
+                    posAllowed = Math.Max(baseLim, Math.Max(_lastPanelStep, _lastExchangeWStep) * margin + pad);
+                    return;
+                default:
+                    float g = Math.Max(baseLim, _lastFrameCurveStep);
+                    posAllowed = g;
+                    sizeAllowed = g;
+                    return;
+            }
+        }
+
         private bool AnyAnimatorActive
         {
             get
             {
-                if (_appearAnim.Active || _headMarginAnim.Active || _apHeightAnim.Active || _apFadeAnim.Active
+                if (_appearAnim.Active || _headMarginAnim.Active || _apHeightAnim.Active || _apFadeActive
                     || _countedHeightAnim.Active || _countedMarginAnim.Active || _countedOpacityAnim.Active
                     || _noItemsHeightAnim.Active || _noItemsOpacityAnim.Active
                     || _gearRowHeightAnim.Active || _gearBoxHeightAnim.Active || _gearTopAnim.Active
@@ -208,25 +277,53 @@ namespace FFXU.Runtime.UI
 
         private float ComputeFrameCurveBound(float stepDt)
         {
-            if (!AnyAnimatorActive) return 0f;
+            _lastApLockedForTest = _apHeightLocked;
+            if (!AnyAnimatorActive)
+            {
+                _lastPanelStep = _lastApStep = _lastSpoilsStep = _lastItemsStep = _lastGilStep = _lastGearStep = _lastExchangeWStep = _lastTrayStep = _lastFullStep = 0f;
+                Array.Clear(_lastRowHStep, 0, _lastRowHStep.Length);
+                Array.Clear(_lastRowSlideStep, 0, _lastRowSlideStep.Length);
+                Array.Clear(_lastItemHStep, 0, _lastItemHStep.Length);
+                return 0f;
+            }
             float apStep = _apHeightLocked ? _apHeightAnim.MaxCurveStep(stepDt) : 0f;
             float maxRowSlide = 0f;
             for (int i = 0; i < _rows.Length; i++)
             {
-                if (!_apHeightLocked) apStep += _rows[i].HeightCurveStep(stepDt);
-                float slide = _rows[i].SlideCurveStep(stepDt);
-                if (slide > maxRowSlide) maxRowSlide = slide;
+                float rh = _rows[i].HeightCurveStep(stepDt);
+                float rs = _rows[i].SlideCurveStep(stepDt);
+                _lastRowHStep[i] = rh;
+                _lastRowSlideStep[i] = rs;
+                if (!_apHeightLocked) apStep += rh;
+                if (rs > maxRowSlide) maxRowSlide = rs;
             }
             float itemsStep = _noItemsHeightAnim.MaxCurveStep(stepDt);
-            for (int i = 0; i < _items.Length; i++) itemsStep += _items[i].HeightCurveStep(stepDt);
+            for (int i = 0; i < _items.Length; i++)
+            {
+                float ih = _items[i].HeightCurveStep(stepDt);
+                _lastItemHStep[i] = ih;
+                itemsStep += ih;
+            }
             float gilStep = _countedHeightAnim.MaxCurveStep(stepDt) + _countedMarginAnim.MaxCurveStep(stepDt);
+            float trayStep = _trayHeightAnim.MaxCurveStep(stepDt) + _trayMarginAnim.MaxCurveStep(stepDt);
             float gearStep = _gearBoxHeightAnim.MaxCurveStep(stepDt) + _gearTopAnim.MaxCurveStep(stepDt)
-                + _noGearHeightAnim.MaxCurveStep(stepDt) + _trayHeightAnim.MaxCurveStep(stepDt) + _trayMarginAnim.MaxCurveStep(stepDt);
+                + _noGearHeightAnim.MaxCurveStep(stepDt) + trayStep;
             float spoilsStep = Math.Max(_spoilsHeightAnim.MaxCurveStep(stepDt), Math.Max(gilStep, Math.Max(itemsStep, gearStep)));
+            float fullStep = _fullHeightAnim.MaxCurveStep(stepDt) + _fullMarginAnim.MaxCurveStep(stepDt);
             float panelStep = _appearAnim.MaxCurveStep(stepDt) * 16f + _headMarginAnim.MaxCurveStep(stepDt)
-                + apStep + spoilsStep + _fullHeightAnim.MaxCurveStep(stepDt) + _fullMarginAnim.MaxCurveStep(stepDt);
+                + apStep + spoilsStep + fullStep;
             float spoilsW = _spoils.layout.width > 1f ? _spoils.layout.width : 1046f;
-            float colWidthStep = _exchangeAnim.Active ? _exchangeAnim.MaxCurveStep(stepDt) * (spoilsW * 0.55f) : 0f;
+            // Under the _leftPane swap, _gearColumn shifts by 1/6 of spoilsW while _normalCols/_heldColumn cross-fade.
+            float colWidthStep = _exchangeAnim.Active ? _exchangeAnim.MaxCurveStep(stepDt) * (spoilsW * 0.25f) : 0f;
+            _lastApStep = apStep;
+            _lastItemsStep = itemsStep;
+            _lastGilStep = gilStep;
+            _lastGearStep = gearStep;
+            _lastTrayStep = trayStep;
+            _lastFullStep = fullStep;
+            _lastSpoilsStep = spoilsStep;
+            _lastPanelStep = panelStep;
+            _lastExchangeWStep = colWidthStep;
             float bound = Math.Max(Math.Max(panelStep, colWidthStep), maxRowSlide);
             return bound * 1.15f + 1.5f;
         }
@@ -495,7 +592,14 @@ namespace FFXU.Runtime.UI
                     _modelsStage.Prefetch(StateView3D.Instance?.Library, view);
                 return;
             }
-            if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State)) _closing = true;
+            if (Staged == null && ResultsBackdropCapture.IsClosingState(e.State))
+            {
+                if (!_closing)
+                {
+                    _closing = true;
+                    _fadeOut = CloseFadeStart(_appearAnim.Value, _fadeOut);
+                }
+            }
             var r = BattleData.Shared.Results;
             bool growth = BattleData.Shared.Available;
             if (Staged != null) { _stagedResults.Update(Staged, view, StagedAllowLeave); r = _stagedResults; growth = true; }
@@ -506,46 +610,62 @@ namespace FFXU.Runtime.UI
             // The exchange needs the panel's height for its lists, and the AP is counted by then: the characters'
             // rows fold into columns of name and AP. With many characters every row is lower.
             bool compact = e.GearFull && e.State >= 0x1c && e.State <= 0x29;
-            _apSection.EnableInClassList("br-dense", tight);
+            int apCols = compact ? (tight ? 3 : 2) : 1;
             _panel.EnableInClassList("br-tight", tight);
 
             SetAnim(ref _headMarginAnim, tight ? 0f : 6f, snapInitial);
             if (snapInitial)
             {
-                _compactShown = _compactTarget = compact;
-                _apSection.EnableInClassList("br-compact", compact);
+                _apColsShown = _apColsTarget = apCols;
+                _apSection.EnableInClassList("br-compact", _apColsShown > 1);
+                _apSection.EnableInClassList("br-dense", _apColsShown > 1 ? _apColsShown == 3 : tight);
                 _apHeightLocked = false;
                 _apCompactSwapped = true;
                 _apHeightAnim.Snap(ComputeApTargetHeight(compact, _count));
-                _apFadeAnim.Snap(1f);
+                _apFadeT = 1f;
+                _apFadeActive = false;
                 _apRows.style.height = StyleKeyword.Null;
                 _appliedApHeight = -1f;
                 ApplyOpacity(_apRows, 1f, ref _appliedApOpacity);
             }
-            else if (compact != _compactTarget)
+            else if (apCols != _apColsTarget)
             {
-                _compactTarget = compact;
-                float curApH = _apRows.layout.height > 1f ? _apRows.layout.height : ComputeApTargetHeight(_compactShown, _count);
+                _apColsTarget = apCols;
                 float tgtApH = ComputeApTargetHeight(compact, _count);
-                _apHeightAnim.Snap(curApH);
-                _apHeightAnim.SetTarget(tgtApH);
-                _apHeightLocked = true;
-                _apCompactSwapped = false;
-                _apFadeAnim.Snap(0f);
-                _apFadeAnim.SetTarget(1f);
+                if (_apHeightLocked)
+                {
+                    // Mid-transition reversal: keep C1 height velocity and exact opacity continuity with zero jump.
+                    _apHeightAnim.SetTarget(tgtApH);
+                    bool alreadyShowingTarget = _apColsShown == _apColsTarget;
+                    _apFadeT = ReverseApFadePhase(_apFadeT, _apCompactSwapped);
+                    _apCompactSwapped = alreadyShowingTarget;
+                    _apFadeActive = true;
+                }
+                else
+                {
+                    float curApH = _apRows.layout.height > 1f ? _apRows.layout.height : ComputeApTargetHeight(_apColsShown > 1, _count);
+                    _apHeightAnim.Snap(curApH);
+                    _apHeightAnim.SetTarget(tgtApH);
+                    _apHeightLocked = true;
+                    _apCompactSwapped = false;
+                    _apFadeT = 0f;
+                    _apFadeActive = true;
+                }
             }
             else if (_apHeightLocked)
             {
-                _apHeightAnim.SetTarget(ComputeApTargetHeight(_compactTarget, _count));
+                _apHeightAnim.SetTarget(ComputeApTargetHeight(_apColsTarget > 1, _count));
             }
+            if (_apColsShown == 1) _apSection.EnableInClassList("br-dense", tight);
 
-            // While _apRows is fading out before the normal <-> compact midpoint swap, hold member row joins/leaves
+            // While _apRows is fading out before a column-count midpoint swap, hold member row joins/leaves
             // steady so wrapping in 2/3-column mode cannot teleport an existing row across columns before opacity hits 0.
             bool holdMemberStructure = _apHeightLocked && !_apCompactSwapped;
-            float memberRowH = (_compactShown || tight) ? DenseMemberH : NormalMemberH;
+            bool compactShown = _apColsShown > 1;
+            float memberRowH = (compactShown || tight) ? DenseMemberH : NormalMemberH;
             if (!holdMemberStructure)
             {
-                bool swapJustHappened = _apHeightLocked && _apCompactSwapped && _apFadeAnim.Value < 0.55f;
+                bool swapJustHappened = _apHeightLocked && _apCompactSwapped && _apFadeT < 0.52f;
                 Array.Clear(_rowSeen, 0, _rowSeen.Length);
                 for (int i = 0; i < _count; i++)
                 {
@@ -557,9 +677,10 @@ namespace FFXU.Runtime.UI
                     _memberSlotOrder[i] = slot;
                     if (joining)
                     {
-                        int insertAt = i == 0 ? 0 : _apRows.IndexOf(_rows[_memberSlotOrder[i - 1]].Root) + 1;
-                        if (insertAt >= 0 && insertAt <= _apRows.childCount && _apRows.IndexOf(_rows[slot].Root) != insertAt)
-                            _apRows.Insert(Math.Min(insertAt, _apRows.childCount - 1), _rows[slot].Root);
+                        int targetAt = i == 0 ? 0 : _apRows.IndexOf(_rows[_memberSlotOrder[i - 1]].Root) + 1;
+                        int curAt = _apRows.IndexOf(_rows[slot].Root);
+                        int insertAt = ComputeInsertIndex(curAt, targetAt, _apRows.childCount);
+                        if (insertAt >= 0) _apRows.Insert(insertAt, _rows[slot].Root);
                         if (snapInitial || swapJustHappened) _rows[slot].SnapJoin(memberRowH);
                         else _rows[slot].BeginJoin(memberRowH);
                     }
@@ -567,7 +688,7 @@ namespace FFXU.Runtime.UI
                     {
                         _rows[slot].CancelLeave(memberRowH);
                     }
-                    _rows[slot].Render(s, text, in r.Members[i], growth, _compactShown, memberRowH, snapInitial || swapJustHappened);
+                    _rows[slot].Render(s, text, in r.Members[i], growth, compactShown, memberRowH, snapInitial || swapJustHappened);
                 }
                 for (int k = 0; k < _rows.Length; k++)
                 {
@@ -1155,7 +1276,12 @@ namespace FFXU.Runtime.UI
             bool layoutChanged = false;
             layoutChanged |= _headMarginAnim.Step(stepDt);
             layoutChanged |= _apHeightAnim.Step(stepDt);
-            layoutChanged |= _apFadeAnim.Step(stepDt);
+            if (_apFadeActive)
+            {
+                _apFadeT = Mathf.Min(1f, _apFadeT + stepDt / ResultsSizeAnimator.DefaultDuration);
+                if (_apFadeT >= 1f) _apFadeActive = false;
+                layoutChanged = true;
+            }
             layoutChanged |= _countedHeightAnim.Step(stepDt);
             layoutChanged |= _countedMarginAnim.Step(stepDt);
             layoutChanged |= _countedOpacityAnim.Step(stepDt);
@@ -1178,16 +1304,22 @@ namespace FFXU.Runtime.UI
             layoutChanged |= _doneOpacityAnim.Step(stepDt);
             layoutChanged |= _backOpacityAnim.Step(stepDt);
 
-            // Midpoint of AP normal <-> compact cross-fade: flip layout class while _apRows opacity is 0.
-            if (_apHeightLocked && !_apCompactSwapped && _apFadeAnim.Value >= 0.4f)
+            // Midpoint of AP column-count cross-fade: flip layout classes while _apRows opacity is 0, and
+            // finish any rows that were still leaving or growing so none linger into 2/3-column compact mode.
+            if (_apHeightLocked && !_apCompactSwapped && _apFadeT >= 0.4f)
             {
                 _apCompactSwapped = true;
-                _compactShown = _compactTarget;
-                _apSection.EnableInClassList("br-compact", _compactShown);
-                float newRowH = (_compactShown || _count > 4) ? DenseMemberH : NormalMemberH;
+                _apColsShown = _apColsTarget;
+                bool compactShown = _apColsShown > 1;
+                _apSection.EnableInClassList("br-compact", compactShown);
+                _apSection.EnableInClassList("br-dense", compactShown ? _apColsShown == 3 : _count > 4);
+                float newRowH = (compactShown || _count > 4) ? DenseMemberH : NormalMemberH;
                 for (int i = 0; i < _rows.Length; i++)
-                    if (_rows[i].IsShown && !_rows[i].IsLeaving)
-                        _rows[i].SwapCompact(_compactShown, newRowH);
+                {
+                    if (!_rows[i].IsShown) continue;
+                    if (_rows[i].IsLeaving) _rows[i].HideImmediate();
+                    else _rows[i].SwapCompact(compactShown, newRowH);
+                }
                 layoutChanged = true;
             }
 
@@ -1232,12 +1364,8 @@ namespace FFXU.Runtime.UI
             {
                 float ah = _apHeightAnim.Value;
                 if (Math.Abs(ah - _appliedApHeight) > 0.01f) { _appliedApHeight = ah; _apRows.style.height = ah; }
-                float f = _apFadeAnim.Value;
-                float op = f < 0.4f
-                    ? 1f - ResultsSizeAnimator.EvalCurve(f / 0.4f)
-                    : ResultsSizeAnimator.EvalCurve((f - 0.4f) / 0.6f);
-                ApplyOpacity(_apRows, op, ref _appliedApOpacity);
-                if (!_apHeightAnim.Active && !_apFadeAnim.Active)
+                ApplyOpacity(_apRows, ComputeApFadeOpacity(_apFadeT), ref _appliedApOpacity);
+                if (!_apHeightAnim.Active && !_apFadeActive)
                 {
                     _apHeightLocked = false;
                     _apRows.style.height = StyleKeyword.Null;
@@ -1413,6 +1541,55 @@ namespace FFXU.Runtime.UI
             else anim.SetTarget(target, duration);
         }
 
+        /// <summary>Starting linear fade-out progress whose eased opacity matches <paramref name="appearOpacity"/> so closing mid-open never flashes brighter.</summary>
+        internal static float CloseFadeStart(float appearOpacity, float currentFadeOut)
+        {
+            float targetOp = Mathf.Clamp01(appearOpacity);
+            float curOp = PcMenuBackdrop.Ease(Mathf.Clamp01(currentFadeOut));
+            if (targetOp >= curOp) return Mathf.Clamp01(currentFadeOut);
+            if (targetOp <= 0f) return 0f;
+            float lo = 0f, hi = 1f;
+            for (int i = 0; i < 12; i++)
+            {
+                float mid = 0.5f * (lo + hi);
+                if (PcMenuBackdrop.Ease(mid) < targetOp) lo = mid;
+                else hi = mid;
+            }
+            return 0.5f * (lo + hi);
+        }
+
+        /// <summary>Single-eased opacity curve for the AP normal &lt;-&gt; compact cross-fade (0..0.4 out, 0.4..1.0 in).</summary>
+        internal static float ComputeApFadeOpacity(float t)
+        {
+            t = Mathf.Clamp01(t);
+            return t < 0.4f
+                ? 1f - ResultsSizeAnimator.EvalCurve(t / 0.4f)
+                : ResultsSizeAnimator.EvalCurve((t - 0.4f) / 0.6f);
+        }
+
+        /// <summary>Maps phase <paramref name="t"/> across the 0.4 midpoint when reversing a compact transition mid-flight, preserving exact opacity.</summary>
+        internal static float ReverseApFadePhase(float t, bool alreadySwapped)
+        {
+            t = Mathf.Clamp01(t);
+            if (!alreadySwapped)
+            {
+                float u = Mathf.Clamp01(t / 0.4f);
+                return 0.4f + 0.6f * (1f - u);
+            }
+            float v = Mathf.Clamp01((t - 0.4f) / 0.6f);
+            return 0.4f * (1f - v);
+        }
+
+        /// <summary>Target index for <see cref="VisualElement.Insert"/> when reordering an existing child (returns -1 when already in place).</summary>
+        internal static int ComputeInsertIndex(int curIndex, int targetIndex, int childCount)
+        {
+            if (childCount <= 0) return -1;
+            int idx = curIndex >= 0 && curIndex < targetIndex ? targetIndex - 1 : targetIndex;
+            if (idx < 0) idx = 0;
+            else if (idx >= childCount) idx = childCount - 1;
+            return idx == curIndex ? -1 : idx;
+        }
+
         private int FindMemberSlot(int character)
         {
             for (int i = 0; i < _rows.Length; i++)
@@ -1424,10 +1601,19 @@ namespace FFXU.Runtime.UI
         {
             for (int i = 0; i < _rows.Length; i++)
                 if (!_rows[i].IsShown) return i;
-            int best = 0;
-            for (int i = 1; i < _rows.Length; i++)
-                if (_rows[i].CurrentHeight < _rows[best].CurrentHeight) best = i;
-            return best;
+            int best = -1;
+            for (int i = 0; i < _rows.Length; i++)
+            {
+                if (_rowSeen[i] || !_rows[i].IsLeaving) continue;
+                if (best < 0 || _rows[i].CurrentHeight < _rows[best].CurrentHeight) best = i;
+            }
+            if (best >= 0) return best;
+            for (int i = 0; i < _rows.Length; i++)
+            {
+                if (_rowSeen[i]) continue;
+                if (best < 0 || _rows[i].CurrentHeight < _rows[best].CurrentHeight) best = i;
+            }
+            return best >= 0 ? best : 0;
         }
 
         private static float ComputeApTargetHeight(bool compact, int count)
@@ -1500,7 +1686,7 @@ namespace FFXU.Runtime.UI
             _lastTrayKey = int.MinValue;
             _trayWantEmpty = true;
             _fullTextKey = "";
-            _compactTarget = _compactShown = false;
+            _apColsTarget = _apColsShown = 1;
             _apHeightLocked = _spoilsHeightLocked = false;
             _apCompactSwapped = true;
             _lastExchangeForAnim = _lastHeldForAnim = _lastGearFull = false;
@@ -1520,7 +1706,9 @@ namespace FFXU.Runtime.UI
             _appliedDoneO = _appliedBackO = -1f;
 
             _headMarginAnim.Reset();
-            _apHeightAnim.Reset(); _apFadeAnim.Reset();
+            _apHeightAnim.Reset();
+            _apFadeT = 1f;
+            _apFadeActive = false;
             _countedHeightAnim.Reset(); _countedMarginAnim.Reset(); _countedOpacityAnim.Reset();
             _noItemsHeightAnim.Reset(); _noItemsOpacityAnim.Reset();
             _gearRowHeightAnim.Reset(); _gearBoxHeightAnim.Reset(); _gearTopAnim.Reset();
