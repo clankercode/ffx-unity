@@ -2323,6 +2323,33 @@ and room). Grouped by cause; started lanes first.
   7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
   drop the unused `RagdollGuard.Append`.
 
+## Owner bug reports 2026-12-13 17:28 - 2026-12-14 00:45 (30, builds 151-159)
+
+Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/` folders are never loaded by lanes).
+
+- **HP labels over non-targets** (bika00_a 1739 "??? 1/1", hiku15 1952 Magic Urn and Cid, stbv00 2100 Magic Urn,
+  bvyt00_a 1958 Fire Rifles) → **lane B292 `battle-bars`** (Opus high).
+- **Triangle menu headers wrap on wide windows** (bika01 1750/1751, stbv01 2124) **and Overdrive page arrow keys**
+  (bika01 1745) → **lane B293 `menu-lines`** (agy Neon).
+- **Second message page closes after ~200 ms** (nagi00 2214, at 2×) → **lane B294 `dialogue-pages`** (Opus high).
+- Queued (briefs to write when a slot frees, in this order):
+  - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
+    Two Fates view (bvyt10 2017/2018); Remastered only. Fix the class (natural-room/sand/stone rules, census).
+  - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
+    waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
+  - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
+    small primer room (azit03 1915).
+  - **B298 `model-looks`**: Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
+    gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
+    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
+  - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
+    subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
+  - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
+    fire too big and off the hand in Remastered (mtgz01_a 2358; B276 did Auron's).
+  - **B301 `cloister-shiva`**: Macalania cloister skip not offered after the Seymour fight from a save before it
+    (mcyt05 0045; B268 landed in 159, so this is on the fixed code).
+  - **Rin's shop blank** (hiku05 1934): worked after a restart on build 155 (hiku05 1939). Not reproduced; recheck.
+
 ## Waiting for the owner to recheck
 
 Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.md`, the list they work through.
