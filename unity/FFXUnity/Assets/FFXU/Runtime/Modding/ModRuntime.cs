@@ -208,10 +208,11 @@ namespace FFXU.Modding
                     _host.Fire(ModEvent.MapLoaded, _state.Map, _state.MapName);
                     _host.Fire(ModEvent.RoomEnter, _state.Map, _state.Entrance, _state.MapName);
                 }
+                bool battleStarted = false;
                 if (_state.Battle != _wasBattle)
                 {
                     _wasBattle = _state.Battle;
-                    if (_state.Battle) { _battleStarted = _state.GameTime; _host.Fire(ModEvent.BattleStart); }
+                    if (_state.Battle) { battleStarted = true; _battleStarted = _state.GameTime; _host.Fire(ModEvent.BattleStart); }
                     else
                     {
                         string result = _outcome.Take();
@@ -222,6 +223,7 @@ namespace FFXU.Modding
                 Events2(s, deltaUpdates);
                 MotionEvents(s);
                 LightningEvent();
+                RonsoEvents(battleStarted);
                 _host.Fire(ModEvent.Update);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
@@ -248,6 +250,15 @@ namespace FFXU.Modding
             _lightBest = l.LightningBest; _lightStreak = l.LightningStreak;
             _host.Fire(ModEvent.Lightning);
         }
+
+        // API 10 (lane B270): `rage_learnt(command_id)` and `enemies_changed` via RonsoTracker (zero GC per update).
+        private readonly ushort[] _ronsoRages = new ushort[FfxGame.MaxRonsoRages];
+        private readonly ushort[] _ronsoEnemyRages = new ushort[FfxGame.MaxRonsoEnemies];
+        private bool _ronsoValid;
+        private readonly RonsoTracker _ronso = new RonsoTracker();
+        private static readonly Action<int> LogRageLearnt = cmd => Debug.Log($"ffx mods: rage_learnt 0x{cmd:x4}");
+
+        private void RonsoEvents(bool battleStarted) => _ronso.Update(_state, battleStarted, _host, LogRageLearnt);
 
         private void TurnOn()
         {
@@ -282,6 +293,8 @@ namespace FFXU.Modding
             _damage.Reset();
             _pickups.Clear();
             _outcome.Take(); // a battle cut off by mods going off starts the next one clean
+            _ronsoValid = false;
+            _ronso.Reset();
             Debug.Log("ffx mods: off");
         }
 
@@ -345,6 +358,27 @@ namespace FFXU.Modding
                 _state.LightningStrikes = _state.LightningDodged = _state.LightningBest = _state.LightningStreak = 0;
             }
             _state.Classic = Runtime.Looks.LiveLook.Classic;
+            // API 10 (lane B270): Kimahri's party/battle status, learnt Ronso Rages and active enemies' Lancet commands
+            _ronsoValid = game.Ronso(out var ronso, _ronsoRages, _ronsoEnemyRages);
+            if (_ronsoValid)
+            {
+                _state.KimahriJoined = ronso.Joined != 0;
+                _state.KimahriInBattle = ronso.InBattle != 0;
+                int rn = Math.Min((int)ronso.RageCount, _ronsoRages.Length);
+                var rl = _state.KimahriRages;
+                for (int i = 0; i < rn; i++)
+                {
+                    int cmd = _ronsoRages[i];
+                    if (i < rl.Count) rl[i] = cmd; else rl.Add(cmd);
+                }
+                if (rl.Count > rn) rl.RemoveRange(rn, rl.Count - rn);
+            }
+            else
+            {
+                _state.KimahriJoined = false;
+                _state.KimahriInBattle = false;
+                if (_state.KimahriRages.Count > 0) _state.KimahriRages.Clear();
+            }
             Battlers(s);
             Motions(s);
             _state.HasLeader = false;
@@ -506,6 +540,8 @@ namespace FFXU.Modding
             foreach (var b in s.Battlers)
                 if (b.Index == index) { mb.Hp = b.Hp; mb.MaxHp = b.MaxHp; mb.Mp = b.Mp; mb.MaxMp = b.MaxMp; break; }
             mb.Revealed = !enemy || sensor.PartySensor || (uint)index < (uint)_scanned.Length && _scanned[index];
+            int enemySlot = index - BattlerInfo.FirstMonster;
+            mb.RonsoRage = _ronsoValid && enemy && (uint)enemySlot < (uint)_ronsoEnemyRages.Length ? _ronsoEnemyRages[enemySlot] : 0;
         }
 
         /// <summary>Each frame in battle: where each battler's head is drawn on the screen (for windows that follow one;

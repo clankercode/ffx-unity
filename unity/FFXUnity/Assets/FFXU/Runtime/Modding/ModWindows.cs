@@ -224,7 +224,22 @@ namespace FFXU.Modding
                 st.marginLeft = 0; st.marginTop = 0;
             }
             st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
-            st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
+            if (w.Bare)
+            {
+                v.Root.RemoveFromClassList("ui-panel");
+                st.backgroundColor = Color.clear;
+                st.paddingLeft = 0; st.paddingRight = 0; st.paddingTop = 0; st.paddingBottom = 0;
+                st.minWidth = auto;
+                st.alignItems = Align.Center;
+            }
+            else
+            {
+                v.Root.AddToClassList("ui-panel");
+                st.backgroundColor = Back;
+                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
+                st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
+                st.alignItems = new StyleEnum<Align>(StyleKeyword.Auto);
+            }
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             st.overflow = Overflow.Hidden;
             v.Title.text = w.Title;
@@ -407,6 +422,9 @@ namespace FFXU.Modding
                         float wdt = item.Width > 0 ? item.Width : tex != null && tex.height > 0 ? h * tex.width / tex.height : 0;
                         image.style.height = h;
                         image.style.width = wdt;
+                        float margin = w.Bare ? 0f : 3f;
+                        image.style.marginTop = margin;
+                        image.style.marginBottom = margin;
                         break;
                     }
                     case ModItemKind.Button:

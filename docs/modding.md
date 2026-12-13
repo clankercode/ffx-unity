@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 8; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 10; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (8) |
+| `ffxu.api` | 1 | the API version this FFXU runs (10) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -149,6 +149,7 @@ read the update. They never run during a reload or while another mod runs.
 | `battlers[i]` | 1 | the battle's battlers (empty outside battle): see [`ffxu.state.battlers`](#ffxustatebattlers) |
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
 | `lightning` | 9 | the Thunder Plains' lightning dodges: `known`, `strikes`, `dodged`, `best`, `streak` (see [API version 9](#api-version-9)) |
+| `kimahri` | 10 | Kimahri's party/battle status and learnt Ronso Rages: `joined`, `in_battle`, `rages` (see [API version 10](#api-version-10)) |
 
 A party member's `index` is the character (0 Tidus, 1 Yuna, ...); in a battle its HP and MP are the live values.
 `#ffxu.state.party`, `#ffxu.state.battlers`, `ipairs` and `pairs` work on the read-only tables as on plain ones.
@@ -549,6 +550,41 @@ whatever the minimap's size setting; with no minimap drawn it takes the top left
 place's name hanging below it), in the two open plains only (kami00, kami03). It draws on its first update, on
 `room_enter` and on `lightning`, and runs nothing on the updates in between (0 B of GC a frame while shown). It is on until Settings › Mods turns it off.
 
+## API version 10
+
+`api = 10` in `mod.toml` (lane B270). Everything in API 1 to 9 stays.
+
+- On each enemy in `ffxu.state.battlers` and `ffxu.state.enemies`: `ronso_rage`, the command id (`0x3068`..`0x3073`)
+  the enemy teaches Kimahri through Lancet (`actor + 0xf88` -> `+6`), or `nil` when it teaches none (and `nil` on
+  party members). API 1 to 9 mods do not see this field.
+- `ffxu.state.kimahri`: a read-only table `{ joined, in_battle, rages }`:
+  - `joined`: `true` once Kimahri is a party member (active or reserve: `MsGetSavePlyJoin(3) ~= 0`);
+  - `in_battle`: `true` while Kimahri is active on the battlefield in the current battle;
+  - `rages`: a read-only sequence of the Ronso Rage command ids Kimahri has learnt, read from the same `STATUS_ROM` +
+    `MsGetSaveCommand(3, id)` source as Triangle › Overdrive.
+- Events:
+  - `rage_learnt(command_id)`: fires in battle on the update a new Ronso Rage appears in `ffxu.state.kimahri.rages`
+    (after Lancet teaches it); never fires on save loads or outside battle.
+  - `enemies_changed()`: fires in battle when the enemy roster's indices, death flags, `ronso_rage` values or
+    `kimahri.joined` change (initial spawn, enemy death, departure or reinforcement), so a battle overlay mod needs
+    no `update` handler.
+- Window option `bare = true` (default `false`): draws the window without the panel box, border or padding, for small
+  floating icons over a battler.
+
+```lua
+ffxu.on("rage_learnt", function(cmd)
+  ffxu.ui.toast(string.format("Learnt Ronso Rage 0x%04x!", cmd))
+end)
+```
+
+### The bundled mod: Ronso Rage hint
+
+`StreamingAssets/mods/ronso-hint` floats a small original Ronso medallion icon (`bare = true`, `follow = enemy.index`,
+`area = "full"`) over each living enemy in battle that can teach Kimahri a Ronso Rage he has not learnt yet, whenever
+Kimahri has joined the party. It hides icons immediately when a Rage is learnt (`rage_learnt`), when an enemy dies or
+leaves (`enemies_changed`) and when the battle ends (`battle_end`), doing no per-update work and 0 B of GC a frame
+while shown. It is on by default; Settings › Mods turns it off.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -589,7 +625,10 @@ end)
 
 ## Checks
 
-- EditMode `ModdingTests`: API 8's `ffxu.menus.extra()` (the Aeons and Customize fields, read-only, nil while
+- EditMode `ModdingTests`: API 10's `ffxu.state.kimahri` (`joined`, `in_battle`, `rages`, read-only), `ronso_rage` on
+  `battlers`/`enemies` (nil on non-teachers, party and API 9 mods), `rage_learnt` and `enemies_changed` events, `bare`
+  windows, `RonsoTracker`, and the bundled `ronso-hint` mod's rules; API 9's `ffxu.state.lightning`, `lightning` event,
+  `under_minimap` anchor and `lightning-dodges`; API 8's `ffxu.menus.extra()` (the Aeons and Customize fields, read-only, nil while
   shut, absent from API 7 mods); API 7's `ffxu.blitz` (the match and team-menu fields, read-only, nil outside, absent
   from API 6 mods); API 6's `ffxu.anim` (registration and clearing, every refusal with its overlay error, a
   link out of the folder, another mod's motion, a reload that clears first and swaps the clip, rig and socket reads,
@@ -603,3 +642,6 @@ end)
   order of handlers, events' arguments, reload without leaked handlers, an error stopping only its mod, the switch.
 - `--selftest-mods=samples/mods --devsave=7` (docs/dev-tools.md): the samples and the bundled Encounter counter on the
   game, with a live edit of the counter's `main.lua` that keeps its store.
+- `--selftest-ronso-hint=teach|no-teach|unjoined|cost` (docs/dev-tools.md): the bundled Ronso Rage hint mod on live
+  developer-save battles (icon over teaching enemy, Lancet learning removes it, non-teaching enemy and pre-Kimahri
+  save show no icon, and battle A/B/A/B cost).

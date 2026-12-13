@@ -168,16 +168,23 @@ namespace FFXU.Modding
             float width = (float)Clamp(Number(spec, "width", 0), 0, 1600), height = (float)Clamp(Number(spec, "height", 0), 0, 1200);
             var show = Show(spec);
             int follow = spec.Get("follow").IsNil() ? -1 : (int)Clamp(Number(spec, "follow", -1), -1, 31);
+            bool bare = m.Manifest.Api >= 10 && spec.Get("bare").CastToBool();
             string title = Clip(Text(spec, "title", ""), TitleLength);
             var onKey = spec.Get("on_key");
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
-                || w.Show != show || w.Follow != follow || w.Title != title)
+                || w.Show != show || w.Follow != follow || w.Bare != bare || w.Title != title)
             {
+                bool bareChanged = w.Bare != bare;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
-                w.Show = show; w.Follow = follow; w.Title = title;
+                w.Show = show; w.Follow = follow; w.Bare = bare; w.Title = title;
                 w.LayoutDirty = true;
+                if (bareChanged)
+                {
+                    for (int i = 0; i < w.Count; i++)
+                        if (w.Items[i].Kind == ModItemKind.Image) { w.Items[i].Dirty = true; w.Dirty = true; }
+                }
             }
             w.OnKey = onKey.IsNil() ? null : onKey;
 
@@ -486,6 +493,7 @@ namespace FFXU.Modding
         {
             var s = _state;
             var was = m.PushedBattlers;
+            bool api10 = m.Manifest.Api >= 10;
             bool enemies = false;
             for (int i = 0; i < s.Battlers.Count; i++)
             {
@@ -496,14 +504,14 @@ namespace FFXU.Modding
                     m.BattlerTables.Add(data);
                     was.Add(now);
                     m.Battlers.Set(i + 1, ReadOnly(m, data, "ffxu.state.battlers[" + (i + 1) + "]"));
-                    Battler(data, now);
+                    Battler(data, now, api10);
                     enemies = true;
                 }
                 else if (all || !now.Same(was[i]))
                 {
                     if (now.Index != was[i].Index || now.Enemy != was[i].Enemy) enemies = true;
                     was[i] = now;
-                    Battler(m.BattlerTables[i], now);
+                    Battler(m.BattlerTables[i], now, api10);
                 }
             }
             while (was.Count > s.Battlers.Count)
@@ -523,7 +531,7 @@ namespace FFXU.Modding
             }
         }
 
-        private static void Battler(Table t, in ModBattler b)
+        private static void Battler(Table t, in ModBattler b, bool api10)
         {
             bool hidden = b.Enemy && !b.Revealed;
             t.Set("index", DynValue.NewNumber(b.Index));
@@ -543,6 +551,8 @@ namespace FFXU.Modding
             t.Set("acting", DynValue.NewBoolean(b.Acting));
             t.Set("x", b.OnScreen ? DynValue.NewNumber(Math.Round(b.X, 4)) : DynValue.Nil);
             t.Set("y", b.OnScreen ? DynValue.NewNumber(Math.Round(b.Y, 4)) : DynValue.Nil);
+            if (api10)
+                t.Set("ronso_rage", b.Enemy && b.RonsoRage > 0 ? DynValue.NewNumber(b.RonsoRage) : DynValue.Nil);
         }
 
         // ---- ffxu.store: kept across reloads (and, with keep_store, across restarts) ---------------------------------
