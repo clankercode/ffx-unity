@@ -14,8 +14,8 @@ namespace FFXU.Runtime.Animation
     /// </summary>
     internal static class CanonicalRig
     {
-        // ---- people (HumanBodyBones names) ----
-        public const string Hips = "Hips", Spine = "Spine", Chest = "Chest", UpperChest = "UpperChest", Neck = "Neck",
+        // ---- people (HumanBodyBones names + optional split-pelvis Pelvis, lane B316) ----
+        public const string Hips = "Hips", Pelvis = "Pelvis", Spine = "Spine", Chest = "Chest", UpperChest = "UpperChest", Neck = "Neck",
             Head = "Head", Jaw = "Jaw", LeftEye = "LeftEye", RightEye = "RightEye";
         public const string LeftShoulder = "LeftShoulder", LeftUpperArm = "LeftUpperArm", LeftLowerArm = "LeftLowerArm",
             LeftHand = "LeftHand", RightShoulder = "RightShoulder", RightUpperArm = "RightUpperArm",
@@ -27,7 +27,7 @@ namespace FFXU.Runtime.Animation
         /// <summary>Every person bone a map may name (fingers are optional and not written by the importer yet).</summary>
         public static readonly string[] PersonBones =
         {
-            Hips, Spine, Chest, UpperChest, Neck, Head, Jaw, LeftEye, RightEye,
+            Hips, Pelvis, Spine, Chest, UpperChest, Neck, Head, Jaw, LeftEye, RightEye,
             LeftShoulder, LeftUpperArm, LeftLowerArm, LeftHand, RightShoulder, RightUpperArm, RightLowerArm, RightHand,
             LeftUpperLeg, LeftLowerLeg, LeftFoot, LeftToes, RightUpperLeg, RightLowerLeg, RightFoot, RightToes,
         };

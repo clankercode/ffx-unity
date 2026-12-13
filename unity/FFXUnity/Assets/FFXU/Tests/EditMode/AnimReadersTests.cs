@@ -54,7 +54,7 @@ namespace FFXU.Tests
         private static RigMap BuildGameMap(bool withTailChain = false)
         {
             var sb = new System.Text.StringBuilder();
-            sb.Append("{\"format\":2,\"model\":\"test\",\"kind\":\"person\",\"source\":\"tool\",\"bone_count\":24,");
+            sb.Append($"{{\"format\":{RigMap.Format},\"model\":\"test\",\"kind\":\"person\",\"source\":\"tool\",\"bone_count\":24,");
             sb.Append("\"alignment\":{\"rotation\":[0,0,1,0],\"y_down\":true,\"mirror_x\":true,\"height\":18,\"feet_y\":0,\"hips_height\":10},\"bones\":[");
             for (int i = 0; i < GameRest.Length; i++)
             {
