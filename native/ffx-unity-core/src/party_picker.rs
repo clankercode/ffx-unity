@@ -182,7 +182,9 @@ fn main_ctrl_state<S: Source>(mem: &Overlay<'_, S>) -> Option<u32> {
     (rec != 0).then(|| mem.read::<u32>(rec.wrapping_add(0x1c)))
 }
 
-fn read_gear_model<S: Source>(mem: &mut Overlay<'_, S>, slot: u8) -> u16 {
+/// The 3D model id (`0x4000 | n`, 0 none) of the equipment record worn in `slot` (`ply_save` `+0x2d`/`+0x2e`), read
+/// through `MsGetSaveWeapon`: 0 for an empty slot (0xff) or a free record.
+fn read_gear_model<M: Mem>(mem: &mut M, slot: u8) -> u16 {
     if slot == 0xff {
         return 0;
     }
@@ -191,6 +193,18 @@ fn read_gear_model<S: Source>(mem: &mut Overlay<'_, S>, slot: u8) -> u16 {
         return 0;
     }
     mem.read::<u16>(ptr.wrapping_add(0xc))
+}
+
+/// The equipped weapon and armour model ids (`0x4000 | n`, 0 none) of character `chr` (`ply_save[chr]`), as the
+/// party picker shows them (lane B150) and the battle's reserve portraits draw them (lane B284). Read-only.
+pub(crate) fn equipped_gear_models<M: Mem>(mem: &mut M, chr: u8) -> (u16, u16) {
+    if chr >= MAX_PLY_SAVE {
+        return (0, 0);
+    }
+    let base = PLY_SAVE + u32::from(chr) * PLY_SAVE_SIZE;
+    let w_slot = mem.read::<u8>(base + PLY_SAVE_WEAPON_OFF);
+    let a_slot = mem.read::<u8>(base + PLY_SAVE_ARMOUR_OFF);
+    (read_gear_model(mem, w_slot), read_gear_model(mem, a_slot))
 }
 
 fn fill_rows<S: Source>(mem: &mut Overlay<'_, S>, s: &mut PickerState, rows: u8) {
@@ -202,10 +216,7 @@ fn fill_rows<S: Source>(mem: &mut Overlay<'_, S>, s: &mut PickerState, rows: u8)
             let base = PLY_SAVE + u32::from(chr) * PLY_SAVE_SIZE;
             s.member_flags[i] = mem.read::<u8>(base + PLY_SAVE_FLAGS_OFF);
             s.models[i] = mem.read::<u32>(PLAYER_MODELS + 4 * u32::from(chr)) as u16;
-            let w_slot = mem.read::<u8>(base + PLY_SAVE_WEAPON_OFF);
-            let a_slot = mem.read::<u8>(base + PLY_SAVE_ARMOUR_OFF);
-            s.weapon_models[i] = read_gear_model(mem, w_slot);
-            s.armour_models[i] = read_gear_model(mem, a_slot);
+            (s.weapon_models[i], s.armour_models[i]) = equipped_gear_models(mem, chr);
         }
     }
 }

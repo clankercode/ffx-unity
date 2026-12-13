@@ -116,6 +116,8 @@ namespace FFXU.Runtime.UI.Battle
         private readonly List<DrawList> _lists = new();
         private readonly List<Material> _materials = new();
         private readonly List<ushort> _heldSlots = new(8);
+        // lane B284: the held models drawn in a cell (a reserve member's from ReserveGearStage, others' from the game's actors)
+        private readonly List<ClassicLibrary.Instance> _heldModels = new(8);
         private readonly List<ushort> _portraitSlots = new(24);
         private readonly List<Draw> _cellDraws = new(32);
         // skinned battlers the main camera does not see are still posed, so that their avatars are not stale
@@ -1050,18 +1052,27 @@ namespace FFXU.Runtime.UI.Battle
             int heldDrawCount = 0;
             // lane B108: draw any active held weapons/props with their holder in the same canvas slot (framing stays
             // strictly on the holder's own model so long weapons never shrink or shift the face)
+            // lane B284: a reserve member's are the gear FFXU loads for it (ReserveGearStage), never the game's actors
             if (!ActorGroup.Disabled && holderSlot >= 0)
             {
-                _heldSlots.Clear();
-                ActorGroup.CollectHeldSlots(s.Actors, holderSlot, _heldSlots, v);
-                if (_heldSlots.Count > 0)
+                _heldModels.Clear();
+                if (isReserve) world.ReserveGear.PiecesOf((ushort)holderSlot, _heldModels);
+                else
+                {
+                    _heldSlots.Clear();
+                    ActorGroup.CollectHeldSlots(s.Actors, holderSlot, _heldSlots, v);
+                    for (int h = 0; h < _heldSlots.Count; h++)
+                        if (world.ActorModel(_heldSlots[h]) is { } actorModel && AllowHeldLayer(actorModel.Root.layer, culled, false))
+                            _heldModels.Add(actorModel);
+                }
+                if (_heldModels.Count > 0)
                 {
                     _cellDraws.Clear();
-                    for (int h = 0; h < _heldSlots.Count; h++)
+                    for (int h = 0; h < _heldModels.Count; h++)
                     {
-                        if (world.ActorModel(_heldSlots[h]) is not { } heldModel || heldModel.Parts.Count == 0) continue;
+                        var heldModel = _heldModels[h];
+                        if (heldModel.Root == null || heldModel.Parts.Count == 0) continue;
                         if (!heldModel.Root.activeInHierarchy) continue;
-                        if (!AllowHeldLayer(heldModel.Root.layer, culled, isReserve)) continue;
                         var heldDraws = ListOf(heldModel, now).Draws;
                         if (heldDraws.Count == 0) continue;
                         if (heldDrawCount == 0)
