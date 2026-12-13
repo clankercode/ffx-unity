@@ -569,8 +569,9 @@ namespace FFXU.Runtime.UI
             _rows[AudioPage].Add(row);
         }
 
-        /// <summary>Lane B273, lane B280: the Interface scale slider row. Keys, the pad, the wheel and a drag all apply
-        /// each new stop at once; confirm (and the row's "100%" button) resets to 100% (<see cref="PcMenuScaleRow"/>).
+        /// <summary>Lane B273, lane B280: the Interface scale slider row. Keys, the pad and the wheel apply each new stop
+        /// at once; a held drag applies its stop on a rest or the release; confirm (and the row's "100%" button)
+        /// resets to 100% (<see cref="PcMenuScaleRow"/>).
         /// Saved after the change settles.</summary>
         private void ScaleRow(int page, string name)
         {

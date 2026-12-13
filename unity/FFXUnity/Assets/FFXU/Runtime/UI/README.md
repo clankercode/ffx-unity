@@ -161,10 +161,14 @@ state. It is the same key the self-test's stall check uses (lane B213).
 - **Settings › Interface › Interface scale** is a logarithmic slider over the
   current window's own range, with a "100%" button that resets it. Left/Right,
   the pad and the mouse wheel step one stop; confirm (Enter, the pad's South)
-  resets to 100%. A drag applies each new stop live: the row reads the pointer
-  itself against the track's place on the screen when the press started, so a
-  new size never moves the stop under the pointer. A move within a stop costs
-  nothing; a new stop costs one panel relayout. `PcMenuScaleRow`.
+  resets to 100%. Keys, pad and wheel apply each stop at once. A held drag
+  shows each stop it reaches (knob and value) and applies it when the drag
+  rests on it for 0.2 s or ends: a new size is a relayout of the whole panel
+  (about 34 ms at 1080p, 50 ms with the Esc menu up, measured on test-box), so
+  applying every stop the pointer passes was a hitch per stop. The row reads
+  the pointer itself against the track's place on the screen (re-read after
+  each mid-drag apply), so a new size never moves the stop under the pointer.
+  A move within a stop costs nothing. `PcMenuScaleRow`.
 - **The range is the window's** (lane B280, `InterfaceScale`):
   - top: what fits, `FitPanel(w, h) / 0.8`. The panel scales with the screen
     (Expand), so every landscape window has the same layout area and stops at
@@ -184,7 +188,9 @@ state. It is the same key the self-test's stall check uses (lane B213).
   0.8 × the setting the window shows. `Ui` re-applies it each frame, so a
   resized window gets its own range. `Ui`, `SkipFmvButton`,
   `SkipTutorialButton`, the loading screen and the save-page preview read it;
-  the bug report writes both the setting and the panel scale.
+  the bug report writes both the setting and the panel scale. The loading
+  screen follows it down but stops at panel scale 1 (`LoadingView.MaxPanelScale`):
+  its list fills 484 of 504 units there and would clip above.
 - **Boxes sized in window percent follow the scale** (`ScaledBox`, lane B280):
   below 100% a box keeps its 100% size in panel units, so the whole view
   shrinks as one and lays out as it does at 100%; above 100% it grows with its
