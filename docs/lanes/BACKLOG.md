@@ -3126,3 +3126,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Cargo lock held through tests:** `tools/native.sh` holds the shared Cargo target lock through the whole test run
   (~7 min, ~1 min of it compiling); other lanes' clippy/build wait behind it (B288 waited 266 s). Fix: release the
   lock after the build, run the test binaries unlocked. With the build.rs .git/index worktree rerun (B288 confirming).
+  Both are B303 `build-waits` (Kiro), running.
+- **B288 `sensor-forward-test`** (glm54; brief `docs/lanes/briefs/B288-sensor-forward-test.md`). **Landed 57e87efbb**
+  (c415ab12a; Opus medium review: land, no fixes). Test-only: `read_forwards_the_always_sensor_setting`, a drop guard
+  that puts the setting back, and a test lock the C smoke test takes too; both `read()` mutants fail it. Without the
+  lock the test pair failed 271 of 2000 runs, with it 0. Nit: smoke.c can leave the setting on only if it already
+  fails mid-toggle.
