@@ -156,6 +156,41 @@ state. It is the same key the self-test's stall check uses (lane B213).
   allocations minus reclaimed) from cumulative bytes allocated. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
+### Interface scale (lane B273)
+
+- **Settings › Interface › Interface scale** is a slider from 30% to 400%,
+  logarithmic so 100% sits near the middle. It snaps to round stops: 5% steps
+  below 100%, 10% to 200%, 25% above. Left/Right, the pad and the mouse wheel
+  step one stop and apply at once; a mouse drag shows the value as it moves
+  and applies it when the button is let go.
+- **The new 100% is 0.8× the size before** (owner, 2026-12-13). The setting
+  (`UserSettings.UiScale`, 1 = 100%) is unchanged: an old settings file reads
+  100% and gets the smaller size, with no migration.
+- **One function gives the panel scale**: `InterfaceScale.Panel(setting)` =
+  0.8 × setting, at most `InterfaceScale.FitPanel()`: the largest panel scale
+  at which the window's layout area still holds the area every view was
+  checked in (1280×720 at 1.3, where the battle party panel and CTB list
+  nearly meet). The panel scales with the screen (Expand), so every landscape
+  window (1280×720, 1920×1080, 3440×1440, 3840×2160, 4:3) has that same room
+  and stops at 162%; a portrait window fits less. Larger settings are kept and
+  shown as "400% (fits at 162%)". `Ui` re-applies the scale each frame, so a
+  resized window gets what fits. `Ui.SetScale(setting)`, `Ui.Awake`, `SkipFmvButton` and
+  `SkipTutorialButton` read it; the bug report writes both the setting and the
+  panel scale. Self-test flags that take a UI scale (`--gear-ui-scale`,
+  `--blitz-ui-scale`, `--tutorial-ui-scale`, `--portrait-ui-scale`) take the
+  setting, 30 to 400. `--ui-scale=P` (`150`, `150%` or `1.5`) sets it for a
+  run, for checks and pictures (with `--selftest-ux --ux-shots=DIR`: the Esc
+  menu, every Settings page and a dialogue choice; `--selftest-battle`: a
+  battle). Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
+- **The Esc menu and Settings box** is sized in screen percent while its
+  rows grow with the scale, so above 106% (panel scale 0.85) it takes nearly
+  the whole window (`pc-shell-large`, `PauseView.FitShell`, checked each open
+  frame so a slider change while open applies at once). At 125% the old
+  compact box cut off "Quit to desktop" at 16:9.
+- Not scaled by it: the developer overlays (F9, F12: `DevPanelScale`), the
+  loading screen, the setup flow and the mods' panels, which keep their own
+  sizes as before.
+
 ### The left rail's map and place (lane B111)
 
 Under the wordmark the rail shows where the player is (`PauseInfoView`, filled

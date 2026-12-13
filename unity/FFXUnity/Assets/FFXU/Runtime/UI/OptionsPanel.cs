@@ -45,6 +45,7 @@ namespace FFXU.Runtime.UI
         }
         private readonly List<Row>[] _rows = new List<Row>[Categories.Length];
         private readonly List<PcMenuAudioRow> _audio = new();
+        private PcMenuScaleRow _scale; // lane B273
         private readonly List<DisplayInfo> _monitors = new();
         private readonly List<Vector2Int> _resolutions = new();
         private readonly UserSettings _prefs = UserSettings.Current;
@@ -74,6 +75,7 @@ namespace FFXU.Runtime.UI
             internal Func<bool> Visible;
             internal Func<bool> EnabledWhen;
             internal PcMenuAudioRow Audio;
+            internal PcMenuScaleRow Scale; // lane B273: the Interface scale slider
             internal string Name, Value, Text, Override;
             internal int Source;
             internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true;
@@ -373,8 +375,7 @@ namespace FFXU.Runtime.UI
                 ? OnOff(clickForced) + " (this run)" : OnOff(_prefs.ClickToMove),
                 _ => _prefs.ClickToMove = !_prefs.ClickToMove, "click-to-move");
             BuildControlColumns();
-            Choice(5, "Interface scale", () => Mathf.RoundToInt(_prefs.UiScale * 100) + "%", d =>
-            { _prefs.UiScale = Mathf.Clamp(Mathf.Round((_prefs.UiScale + d * 0.05f) * 20) / 20, 0.8f, 1.3f); _ui.SetScale(_prefs.UiScale); });
+            ScaleRow(InterfacePage, "Interface scale"); // lane B273: a 30%-400% slider, 100% = 0.8x of the size before
             Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => _prefs.AutoHideCursor = !_prefs.AutoHideCursor);
             Choice(5, "Show FPS", () => OnOff(FpsHud.Visible), _ => { FpsHud.Visible = !FpsHud.Visible; _prefs.ShowFps = FpsHud.Visible; });
             // lane R3: the backdrop reads the mode each frame, so a change shows behind the menu at once.
@@ -549,6 +550,24 @@ namespace FFXU.Runtime.UI
             foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
             _audio.Add(row.Audio);
             _rows[AudioPage].Add(row);
+        }
+
+        /// <summary>Lane B273: the Interface scale slider row. Keys, the pad and the wheel step a stop and apply it; a
+        /// drag applies on release (<see cref="PcMenuScaleRow"/>). Saved after the change settles.</summary>
+        private void ScaleRow(int page, string name)
+        {
+            var row = new Row { Name = name };
+            row.Scale = _scale = new PcMenuScaleRow(_pages[page], name, () => _prefs.UiScale, (v, apply) =>
+            {
+                _prefs.UiScale = InterfaceScale.Clamp(v);
+                if (apply) { _ui.SetScale(_prefs.UiScale); Persist(false); }
+                if (_rows[page].Contains(row)) FocusRow(page, row);
+            });
+            row.Element = row.Scale.Root;
+            row.Element.usageHints |= UsageHints.DynamicColor;
+            row.Change = d => row.Scale.Step(d); // confirm (0) does nothing
+            foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
+            _rows[page].Add(row);
         }
 
         /// <summary>Makes an audio row live or disabled ("Coming soon"); keyboard and pad skip disabled rows.</summary>
@@ -747,7 +766,7 @@ namespace FFXU.Runtime.UI
         {
             if (!RowAvailable(row)) return;
             row.Change(step);
-            if (_binding == null) Persist(row.Audio == null);
+            if (_binding == null) Persist(row.Audio == null && row.Scale == null);
             if (_page == ModsPageIndex && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); return; } // lane B62
             // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
             Refresh(_page, false);
@@ -763,6 +782,7 @@ namespace FFXU.Runtime.UI
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
+            _scale?.Refresh(); // lane B273
             SetCategory(RememberedPage(_prefs.SettingsPage, Categories.Length)); // lane B182: the page shown last
         }
         /// <summary>The page to open on: the one shown last, or the first when that page no longer exists (the
@@ -809,13 +829,15 @@ namespace FFXU.Runtime.UI
             var row = rows[_row];
             if ((left || right) && row.Column >= 0) SwitchColumn(left ? -1 : 1);
             else if (left || right) Change(row, left ? -1 : 1);
-            else if (confirm) Change(row, row.Audio != null ? 0 : 1);
+            else if (confirm) Change(row, row.Audio != null || row.Scale != null ? 0 : 1);
         }
         internal bool Back()
         {
             if (!_inRows) return false;
             _inRows = false; Highlight(); return true;
         }
+        /// <summary>Lane B273: the Interface scale row, for tests.</summary>
+        internal PcMenuScaleRow ScaleRowForTest => _scale;
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
         internal static bool? ParseRagdollArg(string arg) => arg is "on" or "On" or "true" ? true : arg is "off" or "Off" or "false" ? false : (bool?)null;
 
@@ -834,7 +856,7 @@ namespace FFXU.Runtime.UI
         internal bool TryRowTextForTest(int page, string name, out string text)
         {
             foreach (var r in _rows[page])
-                if (r.Name == name) { text = r.Button?.text ?? r.Text ?? ""; return true; }
+                if (r.Name == name) { text = r.Button?.text ?? r.Scale?.ValueText ?? r.Text ?? ""; return true; }
             text = null; return false;
         }
         internal bool TryRowEnabledForTest(int page, string name, out bool enabled, out bool greyed)
@@ -921,6 +943,7 @@ namespace FFXU.Runtime.UI
             {
                 bool selected = _inRows && i == _row;
                 if (rows[i].Audio != null) rows[i].Audio.Select(selected);
+                else if (rows[i].Scale != null) rows[i].Scale.Select(selected);
                 else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
         }
@@ -1568,6 +1591,7 @@ namespace FFXU.Runtime.UI
             if (open && (holdEnded || moved || modeChanged)) Refresh(DisplayPage, false);
             if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             if (open) RefreshModKeys(); // lane B91
+            if (open) _scale?.Tick(UnityEngine.InputSystem.Mouse.current is { } mouse && mouse.leftButton.isPressed); // lane B273
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
         }
