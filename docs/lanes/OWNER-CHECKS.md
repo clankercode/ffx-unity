@@ -1884,6 +1884,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      antechamber; walk down to the trigger and the escape scene plays as normal. On a save from the way in (before
      the trial) no offer shows.
      Result:
+250. **Ronso Rage marks** (B270 ronso-hint, 0affc37b1). Devsave 45, battle 30,0,4 with Kimahri in the party: each
+     enemy that can teach Kimahri a Rage he lacks shows a small teal medallion over its head that follows it.
+     Lancet one: he learns it and both marks vanish (both teach the same Rage). Devsave 7 (before Kimahri): no
+     marks. Try 4:3, 21:9 and Interface scale small and large; the mod can be turned off under Mods. Say if marks
+     should hide while Kimahri is KO'd or in reserve.
+     Result:
 
 ## Done
 

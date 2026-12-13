@@ -790,6 +790,13 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
   (Lancet), as a Lua mod. Needs Lua API 10 (each enemy's Rage, Kimahri's learnt Rages, a learnt event) and a
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
   `docs/lanes/briefs/B270-ronso-hint.md`).
+  **LANDED 0affc37b1** (e16a111c9; Opus high review: land with follow-ups, 4 fixes: no game names in git, bare
+  windows refuse buttons/lists/keys, cost A/B turns off only this mod, followed windows move by translate +
+  DynamicTransform: repaint +0.38 → +0.04 ms; native 645/0/4, ModdingTests 115/115, sweep 3/3, live x-boss
+  teach 2→0 / no-teach 0 / unjoined 0). Owner check 250. Follow-ups:
+  - (a) B272 battle-info moves to Lua API 11 on B270's API 10 pieces, keeping the translate move;
+  - (b) about +1.1 KB/frame GC outside the mods while followed windows show: trace with the alloc counter;
+  - (c) owner's call: marks show while Kimahri is KO'd or in reserve (rule keys on "joined"); only in battle?
 
 ## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
 
