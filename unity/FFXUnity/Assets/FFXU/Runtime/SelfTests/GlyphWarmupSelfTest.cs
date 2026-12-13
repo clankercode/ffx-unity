@@ -36,7 +36,9 @@ namespace FFXU.Runtime.SelfTests
         private const int ItemsId = 0, AbilitiesId = 1, EquipmentId = 2;
         private const double StallSeconds = 5.0;
 
-        private bool _audit, _done;
+        private bool _audit, _done, _warmGameGlyphs;
+        // Menus whose first open grew the Lato atlas (a glyph the boot warm-up missed): the run fails on any.
+        private readonly List<string> _grew = new();
         private int _waitSerial;
         private readonly SelfTestProgress _stall = new("GlyphWarmup");
 
@@ -50,6 +52,7 @@ namespace FFXU.Runtime.SelfTests
         private void Awake()
         {
             _audit = GameSettings.Flag("glyph-audit");
+            _warmGameGlyphs = !GameSettings.Flag("no-warm-game-glyphs");
         }
 
         private IEnumerator Start()
@@ -159,7 +162,14 @@ namespace FFXU.Runtime.SelfTests
             // Optional full audit of decoded game text across Western languages.
             if (_audit) RunAudit(game, host.View.Current!);
 
-            Finish(true, $"lang={lang} bootWarmMs={ui.Pause.WarmGlyphsMs.ToString("F3", CultureInfo.InvariantCulture)}");
+            string boot = ui.Pause.WarmGlyphsMs.ToString("F3", CultureInfo.InvariantCulture);
+            // With the warm-up on, no menu's first open may add a glyph (review of B263: the check could not fail).
+            if (_warmGameGlyphs && _grew.Count > 0)
+            {
+                Finish(false, $"lang={lang} bootWarmMs={boot}: the Lato atlas grew on first open of {string.Join(", ", _grew)}");
+                yield break;
+            }
+            Finish(true, $"lang={lang} bootWarmMs={boot}{(_warmGameGlyphs ? "" : " (warm-up off: growth reported only)")}");
         }
 
         private IEnumerator OpenMemberPage(GameHost host, Ui ui, FontAsset? font, int optionId, int bit, string label)
@@ -244,6 +254,7 @@ namespace FFXU.Runtime.SelfTests
             string addedStr = added.Length == 0
                 ? "none"
                 : string.Join(" ", added.Select(cp => $"'{(char)cp}'(U+{cp:X4})"));
+            if (added.Length > 0) _grew.Add($"{label} ({addedStr})");
             double mean = frames.Count > 0 ? frames.Average() : 0;
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx selftest glyph-warmup: open {0}: worst={1:F2}ms (frame {2}/{3}) mean={4:F2}ms gc={5:F2}MB chars=+{6} atlases={7}->{8} added=[{9}]",

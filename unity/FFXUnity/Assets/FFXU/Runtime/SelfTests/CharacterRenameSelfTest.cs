@@ -144,6 +144,13 @@ namespace FFXU.Runtime.SelfTests
                 sb.x, sb.y, sb.yMax, sb.height,
                 sb.y - nb.y, sb.yMax - nb.yMax);
             Debug.Log($"ffx selftest char-rename: row0 '{row0.CurrentName}' / '{row0.Subtitle}' {geom}");
+            // B259's rule (.char-rename-row-left align-items: flex-end) sets the subtitle on the name's bottom line;
+            // fail when the two bottoms part by more than a pixel (review of B263: the check only logged them).
+            if (Mathf.Abs(sb.yMax - nb.yMax) > 1f)
+            {
+                Finish(false, $"subtitle not on the name's bottom line: {geom}");
+                yield break;
+            }
 
             // Capture pictures in both looks (Remastered and Classic). Close/reopen Esc around the look switch so
             // PcMenuBackdrop captures the new look's live 3D frame behind the rename panel as well.
