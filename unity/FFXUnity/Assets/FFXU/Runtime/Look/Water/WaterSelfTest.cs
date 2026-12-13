@@ -598,7 +598,9 @@ namespace FFXU.Runtime.Looks.Water
             while (check == FFXU.Interop.FfxGame.MapJumpChecking && !late()) { Progress("warp-check"); yield return null; check = game.MapJumpRefusal(map, 0); }
             if (!string.IsNullOrEmpty(check)) { fail(check!); yield break; }
             if (!game.RequestMapJump(map, 0)) { fail(game.LastError); yield break; }
-            while (!late() && !WarpWait.IsReady(host, map)) { Progress("warp-settle"); yield return null; }
+            // B309 review: control as before where the room gives it; cutscene rooms (znkd07, bvyt10) go on after the grace
+            var gate = new WarpWait.ControlOrGrace();
+            while (!late() && !gate.Step(host, map, Time.realtimeSinceStartupAsDouble)) { Progress("warp-settle"); yield return null; }
             double settle = Time.realtimeSinceStartupAsDouble + 3;
             while (Time.realtimeSinceStartupAsDouble < settle) { Progress("warp-settle"); yield return null; }
             if (late()) fail("timed out");

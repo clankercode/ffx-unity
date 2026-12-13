@@ -173,6 +173,8 @@ namespace FFXU.Runtime
         {
             double started = Time.realtimeSinceStartupAsDouble;
             double readySince = -1;
+            // B309 review: control as before where the warped room gives it, else the grace
+            var gate = new WarpWait.ControlOrGrace();
             while (!Late())
             {
                 var host = GameHost.Instance;
@@ -181,7 +183,7 @@ namespace FFXU.Runtime
                 if (host != null && host.Error.Length != 0) { Finish(false, host.Error); yield break; }
                 bool ready = (expectedMap >= 0
                     ? host is { Started: true } && s != null && world != null
-                        && WarpWait.IsReady(host, expectedMap)
+                        && gate.Step(host, expectedMap, Time.realtimeSinceStartupAsDouble)
                         && !s.World.Battle && MapPrefetch.IsMapLevel(s.World.Level)
                         && world.Posed.Models > 0 && world.ModelsPending == 0
                         && !s.World.Level.Contains("/titl/")

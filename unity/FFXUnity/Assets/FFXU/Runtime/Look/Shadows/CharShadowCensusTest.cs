@@ -178,7 +178,8 @@ namespace FFXU.Runtime.Looks
                 if (s != null && (s.World.Map == map || s.World.MapChange || s.World.SceneLoading)) break;
                 yield return null;
             }
-            yield return WaitRoomSettled(waitSeconds, requireControl: false, targetMap: map);
+            // B309 review: control as before; the 4.5 s relaxed rule already covers rooms that open in a cutscene
+            yield return WaitRoomSettled(waitSeconds, requireControl: true, targetMap: map);
         }
 
         private IEnumerator LoadSpec(string spec)

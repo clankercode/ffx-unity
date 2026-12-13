@@ -69,6 +69,7 @@ namespace FFXU.Runtime
         private int _roomLeakCount;
         private int _jumpMap = -1, _jumpEnt, _jumpTargetMap = -1;
         private bool _jumped;
+        private readonly WarpWait.ControlOrGrace _warpGate = new WarpWait.ControlOrGrace();
         private float _handDist = 5.4f;
         private float _faceDist = 8.6f;
         private float _bodyDist = 33.0f;
@@ -150,6 +151,7 @@ namespace FFXU.Runtime
                         return;
                     }
                     _jumpTargetMap = _jumpMap;
+                    _warpGate.Reset();
                     _jumpMap = -1;
                     _phase = 2;
                     _readySince = -1;
@@ -216,7 +218,8 @@ namespace FFXU.Runtime
 
         private bool WarpRoomReady(GameHost host, StateView3D world, Snapshot s, int targetMap, double now)
         {
-            if (s.World.Battle || !WarpWait.IsReady(host, targetMap) || !Ready(world, s)) { _readySince = -1; return false; }
+            // B309 review: control as before (FieldReady asked for it) where the room gives it, else the grace
+            if (s.World.Battle || !_warpGate.Step(host, targetMap, now) || !Ready(world, s)) { _readySince = -1; return false; }
             if (_readySince < 0) _readySince = now;
             return now - _readySince > 1.5;
         }
@@ -358,9 +361,10 @@ namespace FFXU.Runtime
                 }
 
                 double deadline = Time.realtimeSinceStartupAsDouble + 25.0;
+                var leakGate = new WarpWait.ControlOrGrace(); // B309 review: control as before, else the grace
                 while (Time.realtimeSinceStartupAsDouble < deadline)
                 {
-                    if (host.View.Current is { } cur && WarpWait.IsReady(host, targetMap) && Ready(world, cur))
+                    if (host.View.Current is { } cur && leakGate.Step(host, targetMap, Time.realtimeSinceStartupAsDouble) && Ready(world, cur))
                         break;
                     yield return null;
                 }

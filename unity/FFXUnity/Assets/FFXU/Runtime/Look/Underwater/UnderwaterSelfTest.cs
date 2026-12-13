@@ -71,6 +71,7 @@ namespace FFXU.Runtime.Looks.Underwater
 
         private int _phase;
         private double _phaseAt, _lastInput, _lastProgressAt;
+        private readonly WarpWait.ControlOrGrace _dryGate = new WarpWait.ControlOrGrace();
         private long _lastProgress = -1;
         private bool _held, _done;
         // the measure
@@ -175,7 +176,8 @@ namespace FFXU.Runtime.Looks.Underwater
                     host.Game.RequestMapJump(_dry, 0);
                     return;
                 case 1:
-                    if (!WarpWait.IsReady(host, _dry)) { _phaseAt = now; return; }
+                    // B309 review: control as before where the room gives it, else the grace
+                    if (!_dryGate.Step(host, _dry, now)) { _phaseAt = now; return; }
                     if (now - _phaseAt < _settle) return;
                     Debug.Log($"ffx selftest underwater: in the dry room {_dry} at update {s.Update} (level {s.World.Level}, water bits {runtime?.Sense.Water ?? -1}, 2D layers only {StateView3D.Instance?.LayersOnly})");
                     Next(now);
