@@ -269,6 +269,11 @@ namespace FFXU.Runtime
         // Interface › Subtitle speaker: Tinted (default), Badge, Gold, Legacy.
         public int SubtitleNameStyle;
 
+        // lane B282 (subtitle-scale): Settings › Interface › "Subtitle size" (0.5..2.0, default 1.0 = 100%).
+        // Multiplied on top of Interface scale for subtitle windows only (UI.SubtitleScale).
+        // Command line: --subtitle-scale=N (percent or factor).
+        public float SubtitleScale = UI.SubtitleScale.Default;
+
         // lane B217 (autosave-chocobo): Settings › Interface › "Autosave indicator" (0 Chocobo, 1 Text, 2 Off; default 0).
         // Command line: --autosave-indicator=chocobo|text|off.
         public int AutosaveIndicator;
@@ -409,6 +414,7 @@ namespace FFXU.Runtime
             if (UI.SafeArea.ParseLayout(arg("ui-layout") ?? arg("ui-width")) is { } uiLayout) run.UiLayout = (int)uiLayout;
             if (UI.AutosaveChocobo.ParseMode(arg("autosave-indicator")) is { } autosaveMode) run.AutosaveIndicator = (int)autosaveMode;
             if (DevPanelScale.ParseMultiplier(arg("dev-panel-scale")) is { } devScale) run.DeveloperPanelScale = devScale;
+            if (UI.SubtitleScale.Parse(arg("subtitle-scale")) is { } subScale) run.SubtitleScale = subScale;
             run.Clamp();
             return run;
         }
@@ -450,6 +456,7 @@ namespace FFXU.Runtime
             Movies = Bounded(Movies, 0, 1);
             Background = Bounded(Background, 0, 1);
             UiScale = UI.InterfaceScale.Clamp(UiScale); // lane B273: 30%-400%
+            SubtitleScale = UI.SubtitleScale.Clamp(SubtitleScale); // lane B282: 50%-200%
             DeveloperPanelScale = DevPanelScale.ClampMultiplier(DeveloperPanelScale);
             QuickSlots = Mathf.Clamp(QuickSlots, 1, 99);
             Shadows = Mathf.Clamp(Shadows, 0, 2);

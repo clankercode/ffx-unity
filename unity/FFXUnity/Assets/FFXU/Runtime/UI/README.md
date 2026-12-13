@@ -191,6 +191,35 @@ state. It is the same key the self-test's stall check uses (lane B213).
   loading screen, the setup flow and the mods' panels, which keep their own
   sizes as before.
 
+### Subtitle size (lane B282)
+
+- **Settings › Interface › Subtitle size** (beside Subtitle background and
+  Subtitle speaker) is a semi-logarithmic slider from 50% to 200% (100% at the
+  middle; 5% steps below 100%, 10% steps above) with a Reset button (and Confirm
+  resets to 100%). Saved as `UserSettings.SubtitleScale` (default 1 = 100%).
+  `--subtitle-scale=N` (percent or factor) overrides it for one run and greys
+  and locks the row.
+- **One effective-size helper (`SubtitleScale`)**: multiplies the active
+  `InterfaceScale` panel scale by `SubtitleScale` and clamps to what fits the
+  window's safe area (`MaxCombinedScale = 2.0`, width-fit `MinCharsAcross = 24`,
+  and an 8 px physical readability floor). At 100% the multiplier is strictly
+  `1.0` and all inline overrides stay `StyleKeyword.Null` (identical to before
+  lane B282). At other sizes, body/speaker font sizes and panel coordinates snap
+  to whole physical pixels so smaller subtitles stay crisp without half-pixel
+  blur.
+- **Scope (`MessageView.IsSubtitleWindow`)**: scales only plateless subtitle
+  windows (`IsBare`: kinds 1 and 2 with no choice rows), excluding blitzball
+  2D-aligned stat-row name tags (`blitz && IsCornerAnchor`), pitched blitzball
+  logs (`UsesGamePitch`), and non-movie 2D route-map borderless labels
+  (`IsBorderlessLabel`). Scales body text, stroke/fill layers, speaker names
+  (all styles), soft band outsets (kept ≥ `BandFeather`), and page-break marks;
+  updates live mid-scene with zero per-frame allocation when unchanged. Plated
+  dialogue boxes, choices, tutorials, shops, menus, and HUD are untouched.
+- **Layout**: grows upward from the bottom edge inside `SafeArea`, wraps inside
+  the safe width, clears `#battle-party` in battle (`ClearObstacle`), and clears
+  `SkipFmvButton` during movies (`ClearLeftObstacle`).
+- Tests: `Tests/EditMode/SubtitleScaleTests.cs`.
+
 ### The left rail's map and place (lane B111)
 
 Under the wordmark the rail shows where the player is (`PauseInfoView`, filled
