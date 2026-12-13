@@ -52,7 +52,9 @@ namespace FFXU.Runtime.Looks.Foliage
             StartCoroutine(Run(host, FoliageRuntime.Instance));
         }
 
-        private static bool Settled(GameHost host) => host.View.Current is { } s && s.World.PlayerControl && !s.World.MapChange
+        // lane B295: --foliage-any-state takes rooms the game enters in a cutscene (no control), from its own camera
+        private static readonly bool AnyState = GameSettings.Flag("foliage-any-state");
+        private static bool Settled(GameHost host) => host.View.Current is { } s && (s.World.PlayerControl || AnyState) && !s.World.MapChange
             && s.World.Level.StartsWith("/map/", StringComparison.Ordinal) && StateView3D.Instance?.MapLevel == s.World.Level
             && StateView3D.Instance.ModelsPending == 0;
 
