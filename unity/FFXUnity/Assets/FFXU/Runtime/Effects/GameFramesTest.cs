@@ -213,6 +213,7 @@ namespace FFXU.Runtime.Effects
             if (s.World.Battle)
             {
                 if (!s.Boosters.AutoBattle) host.Tap(0x3e); // F4
+                else if (!s.Boosters.Powerup && GameSettings.Flag("frames-supercharge")) host.Tap(0x3c); // F2
                 else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
             }
             else if (!s.World.PlayerControl && GameSettings.Flag("frames-confirm")) host.TapUpdates(0x1c, 2);

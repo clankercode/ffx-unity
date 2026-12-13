@@ -46,6 +46,9 @@ namespace FFXU.Runtime
         private float _fov = 30f;
         private string? _event;
         private uint _eventFrame;
+        private int _warpMap = -1, _warpEnt;
+        private bool _noControl;
+        private float _dwell;
         private readonly StringBuilder _rows = new(), _groups = new();
         private readonly Dictionary<GroupKey, Group> _acc = new();
 
@@ -57,6 +60,9 @@ namespace FFXU.Runtime
             var p = new GameObject("Farplane probe").AddComponent<FarplaneProbe>();
             p._dir = Path.GetFullPath(Path.Combine(Paths.Data, dir));
             if (float.TryParse(GameSettings.Arg("farplane-trace"), NumberStyles.Float, CultureInfo.InvariantCulture, out float t) && t > 0) p._trace = t;
+            if (float.TryParse(GameSettings.Arg("farplane-dwell"), NumberStyles.Float, CultureInfo.InvariantCulture, out float dw) && dw > 0) p._dwell = dw;
+            p._noControl = GameSettings.Flag("farplane-no-control");
+            p.ReadWarp();
             p.ReadWalk();
             p.ReadEvent();
             string[]? cam = GameSettings.Arg("farplane-cam")?.Split(',');
@@ -81,6 +87,17 @@ namespace FFXU.Runtime
             if (w == null || w.Length < 2) return;
             if (float.TryParse(w[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) && float.TryParse(w[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
             { _walk = new Vector2(x, z); _walking = true; }
+        }
+
+        private void ReadWarp()
+        {
+            string[]? w = GameSettings.Arg("farplane-warp")?.Split(':');
+            if (w == null || w.Length == 0) return;
+            if (int.TryParse(w[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int map) && map >= 0)
+            {
+                _warpMap = map;
+                if (w.Length >= 2 && int.TryParse(w[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int ent)) _warpEnt = ent;
+            }
         }
 
         private void ReadEvent()
@@ -201,6 +218,8 @@ namespace FFXU.Runtime
                 var w = host.View.Current;
                 if (w != null && Settled(host))
                 {
+                    if (_warpMap >= 0) break;
+                    if (_noControl) break;
                     if (_event == null || _walking) { if (w.World.PlayerControl) break; }
                     else if (w.World.Event == _event)
                     {
@@ -215,9 +234,49 @@ namespace FFXU.Runtime
                 }
                 yield return null;
             }
+            if (_warpMap >= 0 && !Late())
+            {
+                double ctrl = Time.realtimeSinceStartupAsDouble + 12;
+                string? refusal = null;
+                bool checkedRefusal = false;
+                while (!Late() && Time.realtimeSinceStartupAsDouble < ctrl)
+                {
+                    if (host.View.Current is { } cs && cs.World.PlayerControl)
+                    {
+                        refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
+                        checkedRefusal = true;
+                        if (string.IsNullOrEmpty(refusal)) break;
+                        bool transient = refusal == FFXU.Interop.FfxGame.MapJumpChecking
+                            || refusal.IndexOf("paused", StringComparison.OrdinalIgnoreCase) >= 0
+                            || refusal.IndexOf("fade", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (!transient) break;
+                    }
+                    yield return null;
+                }
+                if (!checkedRefusal) refusal = host.Game!.MapJumpRefusal(_warpMap, _warpEnt);
+                if (!string.IsNullOrEmpty(refusal)) { Log($"FAIL: warp {_warpMap}:{_warpEnt} refused: {refusal}"); SelfTestExit.Quit(1); yield break; }
+                string? err = null;
+                yield return FireCensusSelfTest.WarpToMap(host, _warpMap, _warpEnt, Late, e => err = e);
+                if (err != null) { Log($"FAIL: warp {_warpMap}:{_warpEnt}: {err}"); SelfTestExit.Quit(1); yield break; }
+                while (!Late())
+                {
+                    var w = host.View.Current;
+                    if (w != null && w.World.Map == _warpMap && Settled(host))
+                    {
+                        if (_noControl) break;
+                        if (_event == null || _walking) { if (w.World.PlayerControl) break; }
+                        else if (w.World.Event == _event && w.World.EventFrame >= _eventFrame) break;
+                    }
+                    yield return null;
+                }
+                if (Late()) { Log($"FAIL: timed out waiting after warp {_warpMap}:{_warpEnt}"); SelfTestExit.Quit(1); yield break; }
+            }
             var s = host.View.Current;
             if (s == null || world == null) { Log("FAIL: no field with the player's control"); SelfTestExit.Quit(1); yield break; }
             Directory.CreateDirectory(_dir);
+            if (_dwell > 0f)
+                for (double dw0 = Time.realtimeSinceStartupAsDouble; !Late() && Time.realtimeSinceStartupAsDouble - dw0 < _dwell;)
+                    yield return null;
             for (int i = 0; i < 10; i++) yield return null;
             bool walked = _walking;
             // review (B249): walk in the game's own camera; the stick and click-to-move steer by the drawn camera
@@ -436,7 +495,8 @@ namespace FFXU.Runtime
             for (int i = 0; i < draws.Count; i++)
             {
                 var d = draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.Vertices <= 0 || d.IndexCount < 6 || d.LineList) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || visible <= 0 || d.IndexCount < 6 || d.LineList) continue;
                 var kind = FieldPyreflyArt.Classify(map, d.Texture);
                 if (kind == FieldPyreflyArt.Kind.Other) continue;
                 string? id = draw.IdOf(i);
@@ -455,7 +515,9 @@ namespace FFXU.Runtime
                     int n = 0;
                     for (int k = 0; k < 6; k++)
                     {
-                        int v = d.First + frame.Indices[b + k];
+                        int localIdx = frame.Indices[b + k];
+                        if ((uint)localIdx >= (uint)visible) continue;
+                        int v = d.First + localIdx;
                         if ((uint)v >= (uint)frame.Positions.Length || !EffectDrawView.ValidPoint(frame.Positions[v])) continue;
                         var p = frame.Positions[v];
                         c += p; n++; lo = Vector3.Min(lo, p); hi = Vector3.Max(hi, p);

@@ -50,6 +50,11 @@
     the save and warp refusals, both looks, Esc twice, F10 open and close, Load a save and Back, the arguments and
     environment of both relaunches (its `relaunch environment:` line: `FFXU_STOP_GAME_AT` is set in this process and
     absent from the relaunch), Insert.
+    Add `--stop-sizes=WxH,...` (and `--stop-ui-scales=1,1.5`, `--stop-shots-dir=DIR`) to show a long made-up caller
+    chain at each size, scale and look, save `stop-WxH-uiS-LOOK.png` and check the layout (lane B266): headline at most
+    two lines, report box at least 40 px tall and scrolling, buttons and key hints inside the panel with no overlap.
+    The headline is short (`GameStoppedRules.ShortReason`: no caller chain, at most 80 characters); the full chain is
+    in the report box and in Copy report. Below 600 px of layer height the four buttons sit in a 2×2 grid.
   - `--selftest-farplane --loadpack=PATH --assume-focus` (dev builds) proves the Farplane entrance on a save that
     stands before it: holds Up, lets the entrance scene play to control on map 257, walks South out. It fails when
     the game stops on the way. `PATH` is a save given to the run; none is shipped.
@@ -439,7 +444,8 @@ flame. `--fire-census-shot-levels=klyt05,...` keeps `screen-map*-{classic,remast
 **Field pyreflies (lane B197).** `--selftest-field-pyreflies=DIR` (dev builds) loads each room of
 `--fp-rooms=SAVE[:MAP[:ENTRANCE]],...` (default `47:105`, genk01's cutscene), dwells `--fp-dwell=S` (6) at
 `--fp-speed=X`, then pauses and writes `DIR/census.tsv` (each pyrefly-art draw: program, kind, texture and folder,
-quads, hidden or not) and `DIR/rooms.tsv` (cards, flies, cards left to the game, draws hidden), with
+quads, hidden or not), `DIR/rooms.tsv` (cards, flies, cards left to the game, draws hidden) and `DIR/groups.tsv`
+(per-key head spread over the dwell updates for `PyreflyCardTracker.ScatteredHeads`), with
 `<label>-<map>-remastered.png` and `-classic.png` from the same paused frame. `--fp-clip=N` keeps N 60 fps frames of each
 room in the look being run (`--pyreflies=classic` for the game's) under `DIR/clip-<label>-<look>/`, and
 `--fp-clip-both` adds N more frames of the game's own cards with the same camera; `--fp-cost=S` measures the first room Classic / Remastered / Classic again
@@ -454,22 +460,25 @@ differs by more than 0.02 or a vertex moves more than half a pixel. The same A/B
 opening (`--intro-pyrefly-bench=FILE --intro-jobs-ab`: pauses one second after the start frame, keeps
 `opening-ab-managed.png` and `-jobs.png` next to FILE).
 
-**Farplane probe (lane B249).** `--farplane-probe=DIR` (dev builds) waits for the room of a `--loadpack` save with
-the player's control, or with `--farplane-event=ik/ikai0101:1000` holds a cutscene at that frame of that event (the
-game's camera), traces `--farplane-trace=S` (12) and pauses. `--farplane-cam=fx,fy,fz,ax,ay,az[,fov]` holds a free
-camera there; `--farplane-walk=x,z` first walks the leader to that place with the game's stick, in the camera's frame
-(an Anywhere save loaded with `--loadpack` starts at the room's entrance). `DIR/flies.tsv` has one row per tracked
-fly per game update (place, speed, width, light, the nearest drawn actor and its distance, screen position),
-`DIR/groups.tsv` the capture's pyrefly draws per key (head quads, trail quads, how far apart the heads are),
-`DIR/actors.txt` the actors, the camera and each drawn actor's renderers (on, visible, viewport box, materials with
-their blend, `_ActorAlpha` and `_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on
-`DIR/cards.png` the same frame with the game's own cards.
+**Farplane probe (lanes B249, B262).** `--farplane-probe=DIR` (dev builds) waits for the room of a `--loadpack` or
+`--devsave` save with the player's control (optionally warping first with `--farplane-warp=MAP[:ENT]`, dwelling with
+`--farplane-dwell=S`, or proceeding without control via `--farplane-no-control`), or with
+`--farplane-event=ik/ikai0101:1000` holds a cutscene at that frame of that event (the game's camera), traces
+`--farplane-trace=S` (12) and pauses. `--farplane-cam=fx,fy,fz,ax,ay,az[,fov]` holds a fixed camera standing at `(fx,fy,fz)` and looking at the world point `(ax,ay,az)` (a look-at point, not Euler angles; optional `fov` in degrees, default 30, range 10–120);
+`--farplane-walk=x,z` first walks the leader to that place with the game's stick, in the camera's frame (an Anywhere
+save loaded with `--loadpack` starts at the room's entrance). `DIR/flies.tsv` has one row per tracked fly per game
+update (place, speed, width, light, the nearest drawn actor and its distance, screen position), `DIR/groups.tsv` the
+capture's pyrefly draws per key (head quads, trail quads, how far apart the heads are), `DIR/actors.txt` the actors,
+the camera and each drawn actor's renderers (on, visible, viewport box, materials with their blend, `_ActorAlpha` and
+`_FaderDepthOn`); `DIR/<look>.png` is the held frame, and with FFXU's pyreflies on `DIR/cards.png` the same frame
+with the game's own cards.
 
-**Faded characters (lane B249).** A character the game fades (ActorFader) blends its front surface only: before the
-transparent pass its opaque parts draw their depth into a private texture (ActorFadeDepth; four faded characters at
-once, the others fade as before the lane) and its fade clones drop the fragments behind it. `--no-fade-depth` draws
-them as before the lane. `--no-far-fly-fade` draws a far field pyrefly as before the lane (its glow held at
-13 px with all its light).
+**Faded characters (lanes B249, B262).** A character the game fades (ActorFader) blends its front surface only: before
+the transparent pass its opaque parts draw their depth into a private full-resolution texture (ActorFadeDepth; four
+faded characters at once, matching the colour target 1:1 so silhouette edges do not double-blend; the others fade as
+before the lane) and its fade clones drop the fragments behind it. `--no-fade-depth` draws them as before the lane.
+`--no-far-fly-fade` draws a far field pyrefly as before B249 (its glow held at 13 px with all its light and its cool
+near-fly palette instead of warming toward the game's golden-green hue at distance).
 
 **PyreSmoke's build (lane B202).** Every PyreSmoke user (deaths, the opening, field pyreflies) builds its mesh with
 Burst jobs (`Effects/Remaster/PyreSmoke.Jobs.cs`). `--pyre-smoke-managed` draws with the managed reference build
@@ -782,7 +791,7 @@ tools/xleft.sh fetch <stamp>/data/ab1
   - any other enabled renderer (`r:<path>`).
 
   The summary gains a `movers:` part per kind: how many moved, how many step (still in over a third of their moving frames), and the worst. `DIR/LABEL-movers.csv` has one row per mover (moving and still frames, still share, path length, first and last frame). `DIR/LABEL-tracks.csv` has the drawn place frame by frame of the six movers of each kind that went furthest, plus every mover whose name starts with a prefix in `--frames-track=fx41b,fx41c`.
-- `--frames-forward=MS` holds the up arrow for MS milliseconds of the measurement while the player has the control (owner save 30: the walk to Baaj's falling rocks). `--frames-confirm` confirms a scene's lines.
+- `--frames-forward=MS` holds the up arrow for MS milliseconds of the measurement while the player has the control (owner save 30: the walk to Baaj's falling rocks). `--frames-confirm` confirms a scene's lines. `--frames-supercharge` (lane B265's review) has the battle's auto-battle turn on the game's F2 Supercharge booster too, so a party that would lose a long boss fight (owner save 284's Seymour) reaches its later phases.
 - Measure on x-left with the GPU shared, or `--exclusive` (at most 300 s) for a cost figure.
 - `--frames-ab=N` switches the drawing fixes off and on every N drawn frames of one measurement (one battle, one box load for both). The summary gives the effects' CPU time a frame for each, and `DIR/LABEL.csv` gains `ab_off`, `ab_first` (the frame after a switch, left out), `fx_blended` (effect draws blended) and `fx_ms`, to split the step measures and the cost by state. The effect geometry track reads the positions drawn (the blend's while blending).
 - What the run measures, above ×1 only (at ×1 and below, and paused, the newest update is drawn each frame as before and the cut and warp limits are the one-tick ones): effects and texture animations step through the updates one a drawn frame, at most one behind the newest; the camera's turn and field-of-view limits and the warp limits scale with the game ticks an update folds (at most 9). The camera's distance limit (100 units) does not: a cut moves it further than it moves in 9 ticks.
@@ -1770,3 +1779,8 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 
 - `--selftest-msg-skip --language=en --assume-focus [--msg-skip-warp=MAP,ENT] --msg-skip-worker=W [--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS] [--msg-skip-hold-ms=MS] [--msg-skip-double-ms=MS] [--msg-skip-double-talk=K] [--msg-skip-clip=DIR] [--message-skip=fast|classic] [--msg-trace]` (`Runtime/SelfTests/MsgSkipTest.cs`): verifies unvoiced field dialogue dismiss timing and the 50 ms double-press hold across two consecutive lines.
 - Working two-line double-press run (B255 review): `--selftest-msg-skip --devsave=27 --msg-skip-warp=77,0 --msg-skip-worker=12 --msg-skip-double-ms=50 --language=en --assume-focus`. Without `--msg-skip-warp=77,0` (Luca `lchb18`), devsave 27 lands on map 123 where worker 12 has only one line and fails with "Line 2 never appeared"; worker 12 on map 77 opens a two-line talk whose Line 1 dismisses fast and whose Line 2 is held ~606 ms after the second Confirm press.
+
+## Character rename and glyph warm-up checks (lane B263)
+
+- `--selftest-char-rename --devsave=N [--rename-shots=DIR] [--rename-name=NAME]` (`Runtime/SelfTests/CharacterRenameSelfTest.cs`): opens Esc › Rename characters from field control, checks the "Show all" toggle (all 18 party/aeon slots), renames row 0 through the manual modal so the `Default: …` subtitle renders beside the name, logs `.char-rename-row-left` / name / subtitle bounds and fails when the subtitle's bottom is more than 1 px off the name's (B259's `align-items: flex-end`), captures Remastered and Classic looks when `--rename-shots` is set, and closes cleanly back to field control. Exits 1 on any failure or stall.
+- `--selftest-glyph-warmup --devsave=N [--language=CODE] [--no-picker-3d] [--no-warm-game-glyphs] [--glyph-audit]` (`Runtime/SelfTests/GlyphWarmupSelfTest.cs`): logs boot `TryAddCharacters` time (`WarmGlyphsMs`, worst single-update `WarmGlyphsMaxStepMs`, slice count `WarmGlyphsSteps`, `WarmLanguageGlyphsMs`) and measures first-open main-thread work, GC allocation, and dynamic Lato atlas growth across Triangle, Items, Abilities, Equipment, and Esc › Rename characters. With `--glyph-audit`, scans decoded game text across Western languages (`us`, `fr`, `de`, `it`, `sp`) and benchmarks incremental `TryAddCharacters` on a fresh `Lato-Regular` `FontAsset`. `--no-warm-game-glyphs` disables per-language Western warm-up for A/B comparison. With the warm-up on, the run fails (exit 1) when any measured first open adds a glyph to the Lato atlas (`chars=+N` on its `open` line); with it off, growth is only reported. `--glyph-early-open` holds the sliced warm-up so Triangle opens with glyphs still queued (`open early-triangle`): the run fails unless the open warmed the queue in one batch (`early open fallback flushes=1 added=N ms=…`) and its layout added nothing. The end also logs `fresh asset after JIT`: a fresh font asset's first 2-glyph add once the code is compiled, beside the boot's step 1, which also pays Mono's first-call JIT.

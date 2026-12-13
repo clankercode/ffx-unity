@@ -127,8 +127,14 @@ state. It is the same key the self-test's stall check uses (lane B213).
 - **Warm-up.** `PauseView.WarmUp` runs from the first `Ui` frame after the game
   starts, whether Ui was built at scene load or deferred after setup. It shows
   each page at opacity 0.01 for a frame (an opacity-0 tree is skipped by the
-  renderer, so it would warm nothing), adds the menu's glyphs to the font atlas,
-  and runs one hidden backdrop capture. Escape opens the menu only once it is warm.
+  renderer, so it would warm nothing), warms the remaining Lato glyphs and
+  active Western language glyphs in small slices (`WarmGlyphSliceSize`) over the
+  existing `_warmStep` updates so no single update spikes, draws fallback
+  symbols once, and runs one hidden backdrop capture. Escape opens the menu only
+  once it is warm. A menu that opens while glyphs are still queued (the game's
+  own menus, a shop, a save screen or name entry in the ~20 updates after boot
+  or a language change, or Esc after a language change) warms the rest in one
+  call before its layout (`PauseView.FlushGlyphWarm`).
 - **Showing and hiding.** The menu's layers (the dim, the box, the cutscene
   pause) stay in the tree, displayed, and move on or off screen with a
   translate on `DynamicTransform` elements. `display:none` throws away a
@@ -644,6 +650,13 @@ a name (`ffxu_char_rename_apply`) writes the 20-byte `g_SaveChrNames` slot (sett
 `+0x12` language and `+0x13` default-match flag; blank text or the default name
 restores the default) and mirrors it to active battle RAM (`actor + 0x540`) without
 triggering story aeon achievement unlocks. Changes persist on the next save.
+
+Player check: `--selftest-char-rename --devsave=N [--rename-shots=DIR] [--rename-name=NAME]`
+(`Runtime/SelfTests/CharacterRenameSelfTest.cs`): opens Esc › Rename characters,
+verifies the "Show all" toggle (all 18 targets), renames row 0 through the manual
+modal so the `Default: …` subtitle renders beside the name, fails when the
+subtitle's bottom is more than 1 px off the name's, captures both Remastered and Classic looks when `--rename-shots` is set,
+and closes cleanly back to field control.
 
 ### Fast unvoiced message skip (`MessageSkip`, lane B98)
 

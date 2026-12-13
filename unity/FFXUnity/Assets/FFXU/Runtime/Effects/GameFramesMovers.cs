@@ -89,16 +89,17 @@ namespace FFXU.Runtime.Effects
                 foreach (var d in capture.Draws)
                 {
                     _nth.TryGetValue(d.Key, out int n); _nth[d.Key] = n + 1;
-                    if (d.Vertices <= 0) continue;
+                    int visible = d.VisibleVertices;
+                    if (visible <= 0) continue;
                     Vector3 sum = Vector3.zero;
                     int count = 0;
-                    for (int k = 0; k < d.Vertices; k++)
+                    for (int k = 0; k < visible; k++)
                     {
                         var p = drawn[d.First + k];
                         if (!EffectDrawView.ValidPoint(p)) continue;
                         sum += p; count++;
                     }
-                    if (count > 0) Add($"fx{d.Key:x}#{n}:{d.Vertices}", "effect draw", sum / count);
+                    if (count > 0) Add($"fx{d.Key:x}#{n}:{visible}", "effect draw", sum / count);
                 }
             }
             _frame++;
