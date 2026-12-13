@@ -52,6 +52,12 @@ namespace FFXU.Runtime.UI.Battle
         public bool Shown => (Flags & 0x10) != 0;
         /// <summary>Lane B193: Petrified (stone), matching native battle view flag bit 0x20.</summary>
         public bool Stone => (Flags & 0x20) != 0;
+        /// <summary>Lane B272: Enemy overdrive bar flag (<c>MsGetChrLimitBarFlag</c> gates, bit 0x40).</summary>
+        public bool LimitBar => (Flags & 0x40) != 0;
+        /// <summary>Lane B272: 40-bit packed lasting status mask from actor <c>+0x606</c>, <c>+0x608..+0x614</c>, <c>+0x616</c>.</summary>
+        public ulong StatusMask;
+        /// <summary>Lane B272: true when this record came from a native view carrying <see cref="StatusMask"/> (<c>size >= 80</c>).</summary>
+        public bool HasStatusMask;
         public bool Monster => Index >= FirstMonster;
     }
 
@@ -362,6 +368,7 @@ namespace FFXU.Runtime.UI.Battle
         private static int U16(byte[] b, int o) => b[o] | b[o + 1] << 8;
         private static float F32(byte[] b, int o) => BitConverter.ToSingle(b, o);
         private static uint U32(byte[] b, int o) => (uint)(b[o] | b[o + 1] << 8 | b[o + 2] << 16 | b[o + 3] << 24);
+        private static ulong U64(byte[] b, int o) => U32(b, o) | ((ulong)U32(b, o + 4) << 32);
 
         /// <summary>
         /// Header byte 50 of a view (lane R8): the water bits, or -1 when the bytes are not a view or come from a
@@ -420,6 +427,8 @@ namespace FFXU.Runtime.UI.Battle
                 x.HasHead = size >= 72 && b[o + 55] == 1;
                 x.HeadX = x.HasHead ? F32(b, o + 56) : 0; x.HeadY = x.HasHead ? F32(b, o + 60) : 0;
                 x.HeadZ = x.HasHead ? F32(b, o + 64) : 0; x.Feet = x.HasHead ? F32(b, o + 68) : 0;
+                x.HasStatusMask = size >= 80;
+                x.StatusMask = x.HasStatusMask ? U64(b, o + 72) : 0UL;
             }
             int at = header + battlers * size;
             TurnCount = Math.Min(turns, MaxTurns);

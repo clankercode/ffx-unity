@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using FFXU.Runtime.UI.Battle;
 using MoonSharp.Interpreter;
 
 namespace FFXU.Modding
@@ -20,6 +21,17 @@ namespace FFXU.Modding
         public const int ImageBytes = 1 << 20, MaxImagePixels = 1024;
         private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a };
         public const string StoreFileSuffix = ".store.json";
+        /// <summary>Lane B272: first API version exposing <c>statuses</c>, <c>limit</c>, <c>limit_max</c> and <c>limit_bar</c> on battlers.</summary>
+        internal const int BattleInfoApi = 11;
+        private static readonly DynValue[] StatusDynValues = BuildStatusDynValues();
+
+        private static DynValue[] BuildStatusDynValues()
+        {
+            var all = BattleStatuses.All;
+            var arr = new DynValue[all.Length];
+            for (int i = 0; i < all.Length; i++) arr[i] = DynValue.NewString(all[i].Id);
+            return arr;
+        }
 
         public sealed partial class Mod
         {
@@ -34,6 +46,7 @@ namespace FFXU.Modding
             internal Table Store;
             internal Table Battlers, Enemies;
             internal readonly List<Table> BattlerTables = new List<Table>();
+            internal readonly List<Table> BattlerStatusTables = new List<Table>();
             internal readonly List<ModBattler> PushedBattlers = new List<ModBattler>();
             internal readonly List<ModWindow> Windows = new List<ModWindow>();
             internal readonly List<string> Keys = new List<string>();
@@ -99,6 +112,7 @@ namespace FFXU.Modding
             m.Store = null;
             m.Battlers = m.Enemies = null;
             m.BattlerTables.Clear();
+            m.BattlerStatusTables.Clear();
             m.PushedBattlers.Clear();
         }
 
@@ -500,6 +514,7 @@ namespace FFXU.Modding
         {
             var s = _state;
             var was = m.PushedBattlers;
+            bool battleInfo = m.Manifest.Api >= BattleInfoApi;
             bool api10 = m.Manifest.Api >= 10;
             bool enemies = false;
             for (int i = 0; i < s.Battlers.Count; i++)
@@ -509,16 +524,28 @@ namespace FFXU.Modding
                 {
                     var data = new Table(m.Script);
                     m.BattlerTables.Add(data);
+                    Table statuses = null;
+                    if (battleInfo)
+                    {
+                        statuses = new Table(m.Script);
+                        data.Set("statuses", ReadOnly(m, statuses, "ffxu.state.battlers[" + (i + 1) + "].statuses"));
+                    }
+                    m.BattlerStatusTables.Add(statuses);
                     was.Add(now);
                     m.Battlers.Set(i + 1, ReadOnly(m, data, "ffxu.state.battlers[" + (i + 1) + "]"));
-                    Battler(data, now, api10);
+                    Battler(data, now, default, true, battleInfo, api10);
+                    if (statuses != null) PushBattlerStatuses(statuses, now);
                     enemies = true;
                 }
                 else if (all || !now.Same(was[i]))
                 {
-                    if (now.Index != was[i].Index || now.Enemy != was[i].Enemy) enemies = true;
+                    var prev = was[i];
+                    if (now.Index != prev.Index || now.Enemy != prev.Enemy) enemies = true;
                     was[i] = now;
-                    Battler(m.BattlerTables[i], now, api10);
+                    Battler(m.BattlerTables[i], now, prev, all, battleInfo, api10);
+                    if (battleInfo && m.BattlerStatusTables[i] is { } st
+                        && (all || EffectiveStatusMask(now) != EffectiveStatusMask(prev)))
+                        PushBattlerStatuses(st, now);
                 }
             }
             while (was.Count > s.Battlers.Count)
@@ -526,6 +553,7 @@ namespace FFXU.Modding
                 int last = was.Count - 1;
                 m.Battlers.Remove(last + 1);
                 m.BattlerTables.RemoveAt(last);
+                m.BattlerStatusTables.RemoveAt(last);
                 was.RemoveAt(last);
                 enemies = true;
             }
@@ -538,7 +566,31 @@ namespace FFXU.Modding
             }
         }
 
-        private static void Battler(Table t, in ModBattler b, bool api10)
+        private static ulong EffectiveStatusMask(in ModBattler b)
+        {
+            ulong mask = b.StatusMask & BattleStatuses.DisplayMask;
+            if (!b.HasStatusMask && mask == 0)
+            {
+                if (b.Haste) mask |= 1UL << BattleStatuses.BitHaste;
+                if (b.Slow) mask |= 1UL << BattleStatuses.BitSlow;
+            }
+            return mask;
+        }
+
+        private static void PushBattlerStatuses(Table statuses, in ModBattler b)
+        {
+            ulong mask = EffectiveStatusMask(b);
+            var all = BattleStatuses.All;
+            int n = 0;
+            for (int i = 0; i < all.Length; i++)
+            {
+                if ((mask & all[i].Mask) == 0) continue;
+                statuses.Set(++n, StatusDynValues[i]);
+            }
+            for (int k = statuses.Length; k > n; k--) statuses.Remove(k);
+        }
+
+        private static void Battler(Table t, in ModBattler b, in ModBattler was, bool all, bool battleInfo, bool api10)
         {
             bool hidden = b.Enemy && !b.Revealed;
             t.Set("index", DynValue.NewNumber(b.Index));
@@ -560,6 +612,22 @@ namespace FFXU.Modding
             t.Set("y", b.OnScreen ? DynValue.NewNumber(Math.Round(b.Y, 4)) : DynValue.Nil);
             if (api10)
                 t.Set("ronso_rage", b.Enemy && b.RonsoRage > 0 ? DynValue.NewNumber(b.RonsoRage) : DynValue.Nil);
+            if (battleInfo) BattlerLimit(t, b, was, all);
+        }
+
+        /// <summary>
+        /// Review B272: the Overdrive fields (API 11), written only when they change (a <c>Table.Set</c> makes a key and a
+        /// value, and a battler's table is rewritten every update its head moves on the screen), so they add nothing a
+        /// frame. A party member's gauge always shows; an enemy's only while the game draws its bar.
+        /// </summary>
+        private static void BattlerLimit(Table t, in ModBattler b, in ModBattler was, bool all)
+        {
+            bool show = !b.Enemy || b.LimitBar, wasShown = !was.Enemy || was.LimitBar;
+            if (all || b.LimitBar != was.LimitBar) t.Set("limit_bar", b.LimitBar ? DynValue.True : DynValue.False);
+            if (all || show != wasShown || show && b.Limit != was.Limit)
+                t.Set("limit", show ? DynValue.NewNumber(b.Limit) : DynValue.Nil);
+            if (all || show != wasShown || show && b.LimitMax != was.LimitMax)
+                t.Set("limit_max", show ? DynValue.NewNumber(b.LimitMax) : DynValue.Nil);
         }
 
         // ---- ffxu.store: kept across reloads (and, with keep_store, across restarts) ---------------------------------
