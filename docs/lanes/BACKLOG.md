@@ -3252,3 +3252,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Bribe, Yojimbo leaving); (2) check the other ejections live; (3) enemy burning gear live; (4) weapon-fire pass p95
   +0.3-0.6 ms with three plumes (FireReplacement mesh build and lights), if wanted; (5) `--pose-fight` stalls in
   Classic at YKT-63.
+- **B307 voice-hold-scope landed 5dc23610f** (8e0ca6634; Opus lane, Opus-high review: land with follow-ups, no
+  fixes). The ×2 voice hold applies only to dialogue windows (`is_dialogue_window`); menu and tutorial-panel windows
+  no longer wait for a voice. Owner check 283. Follow-ups: (a) a native test that pins the per-tick drop in
+  `on_control_message_window` (and whether the sticky drop should be re-checked per press); (b) `voice_x1_ms` returns
+  a stale `last_closed` for an inactive slot: return -1 or clear it on room change/load; (c) a `--msg-trace` census of
+  voiced opens over story devsaves; (d) the B98 msg-skip self-test's 50 ms double press can merge on a busy box: hold
+  each press for two updates.

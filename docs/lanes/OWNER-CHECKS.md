@@ -2084,6 +2084,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      its own fly-off.
      Result:
 
+283. **Voice holds only in story talk** (B307 voice-hold-scope, 5dc23610f). (1) At ×2, voiced story lines (devsave 6,
+     the Rikku/Blitzball talk) stay up as long as at ×1, as since B294; voiced field talk (Belgemine before her aeon
+     tutorial) still holds. (2) Windows in menus and tutorial panels (the aeon tutorial's own boxes, Esc menus) no
+     longer wait for any voice: one Confirm moves on at once. (3) The cutscene skip is no slower than before. Try ×2
+     in a tutorial panel: it should not hang on after a sound ends.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
