@@ -14,7 +14,8 @@
 The owner asked for ×12 and ×16 beside the other game speeds (Settings › Game's buttons and the `[` `]` keys,
 2026-12-14). FFXU's `Game::set_speed` (`native/ffx-unity-core/src/game.rs`) clamps to `ffx_host::clock::SPEEDS` and
 then calls `Clock::set_speed`, which clamps to the same constant again, so the top speed cannot be raised from FFXU's
-side. `SPEEDS` has one other reader in the host, none elsewhere in ffx-rust: the constant itself.
+side. In ffx-rust the range is read in one place only, `Clock::set_speed` (the line below its definition); no other
+module of the host and no other crate uses it.
 
 The behaviour at every speed up to ×8 is the same as before: the constant is a range and nothing below its old end
 moved.
