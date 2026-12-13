@@ -1,5 +1,5 @@
 land with follow-ups
-reviewed head e0314022f
+reviewed head 5c3f01614
 
 # B270 ronso-hint review (Opus, high)
 
@@ -61,6 +61,7 @@ macalania-cloister).
 - bfd5b8257 merge ffxu-dev (B273 ui-scale, B275)
 - 2ef634d2e docs: bare limits, follow transform, cost trace (modding.md, dev-tools.md)
 - e0314022f merge ffxu-dev (B268 macalania-cloister)
+- 5c3f01614 merge ffxu-dev (backlog docs only; no code change since e0314022f's checks)
 
 ## Checks
 
