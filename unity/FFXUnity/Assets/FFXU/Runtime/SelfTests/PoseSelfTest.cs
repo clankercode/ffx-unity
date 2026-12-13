@@ -124,7 +124,9 @@ namespace FFXU.Runtime
         // --pose-closeup-sweep=DEG (how far the clip turns from there)
         private int _closeTurn, _closeSweep = 180, _closeDistance = 60, _closeLift = 10;
         private int _warpMap, _warpEntrance;
-        private bool _warping;
+        // lane B275: --pose-warp-scene: the room jumped to is a scene (a recorded sphere's own map plays with the game
+        // holding the control), so the warp ends once its models are posed, control or not
+        private bool _warping, _warpScene;
         private string? _warpError;
         private readonly Queue<string> _battles = new();
         private int _battlesDone, _battlesSkipped;
@@ -161,6 +163,7 @@ namespace FFXU.Runtime
             _closeSweep = GameSettings.Int("pose-closeup-sweep", 180);
             _closeDistance = Mathf.Clamp(GameSettings.Int("pose-closeup-distance", 60), 10, 1000);
             _closeLift = Mathf.Clamp(GameSettings.Int("pose-closeup-lift", 10), -50, 200);
+            _warpScene = GameSettings.Flag("pose-warp-scene");
             if (GameSettings.Arg("pose-warp") is { Length: > 0 } warp)
             {
                 var wp = warp.Split(',');
@@ -441,8 +444,21 @@ namespace FFXU.Runtime
             var world = StateView3D.Instance;
             string from = world.MapLevel;
             Debug.Log($"ffx pose: warp to map {map} entrance {entrance} asked from {from}");
-            if (host.Game == null || !host.Game.RequestMapJump(map, entrance))
-            { _warpError = $"cannot jump to map {map} entrance {entrance}"; yield break; }
+            // lane B275: the native gate reads the field state only once asked, so a jump asked cold is refused; ask the
+            // pre-check until it clears (as the room-warp self-test does), 10 s at most, and say why when it never does.
+            // Any refusal is waited out, not only "checking": just after a load the gate also says fade or no control
+            string? why = FFXU.Interop.FfxGame.MapJumpChecking;
+            double asked = Time.realtimeSinceStartupAsDouble;
+            while (!_finish && host.Game != null && Time.realtimeSinceStartupAsDouble - asked < 10
+                   && (why = host.Game.MapJumpRefusal(map, entrance)) != null)
+                yield return null;
+            if (_finish) yield break;
+            if (host.Game == null) { _warpError = $"cannot jump to map {map} entrance {entrance}: no game"; yield break; }
+            if (why != null || !host.Game.RequestMapJump(map, entrance))
+            {
+                _warpError = $"cannot jump to map {map} entrance {entrance}: {why ?? host.Game.LastError}";
+                yield break;
+            }
             double start = Time.realtimeSinceStartupAsDouble;
             string seen = from;
             bool arrived = false;
@@ -451,14 +467,16 @@ namespace FFXU.Runtime
                 var s = host.View.Current;
                 if (s != null)
                 {
-                    if (!arrived && s.World.Level != from)
+                    // lane B275: a sphere's own map can play in the very level the save stands in (bsmm0000, map 252,
+                    // is a scene in bsil00), so the map number arriving counts too
+                    if (!arrived && (s.World.Level != from || s.World.Map == map))
                     {
                         arrived = true;
                         seen = s.World.Level;
                         Debug.Log($"ffx pose: warped to {seen} (map {s.World.Map}) after {Time.realtimeSinceStartupAsDouble - start:F1} s");
                     }
                     if (arrived && s.World.Level != seen) seen = s.World.Level;
-                    if (arrived && s.World.Level == seen && s.World.PlayerControl && Ready(world!, s))
+                    if (arrived && s.World.Level == seen && (s.World.PlayerControl || _warpScene) && Ready(world!, s))
                     {
                         // lane B227 review: the jump is done. The flag was never cleared, so the update went on returning
                         // at "warping" and the run neither watched nor failed (it ended at the run limit)
@@ -470,7 +488,7 @@ namespace FFXU.Runtime
                 yield return null;
             }
             if (!_finish) _warpError = arrived
-                ? $"{seen} (map {map} entrance {entrance}) gave no field control with its models posed in 60 s"
+                ? $"{seen} (map {map} entrance {entrance}) gave no {(_warpScene ? "" : "field control with its ")}models posed in 60 s"
                 : $"the jump to map {map} entrance {entrance} did not leave {from} in 60 s";
         }
 
