@@ -700,7 +700,9 @@ namespace FFXU.Tests.EditMode
         public IEnumerator NothingToChangeModelsCacheNoOpAndSkipSubsequentPasses()
         {
             // Lane B258: c005 / c105 have no free garment vertices to rebind. After the first pass discovers nothing to
-            // change, subsequent variants for the same source mesh must skip the garment pass completely.
+            // change, later variants that hang the same input must skip the garment pass completely. Review B258: the
+            // drape turns strips before the hang reads them, so a draped variant runs its own pass (on the worker,
+            // never the main thread) and only a later variant with the same drape skips it.
             string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
                 Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache chr folder holding c005 and c105");
@@ -724,7 +726,7 @@ namespace FFXU.Tests.EditMode
                     {
                         Assert.GreaterOrEqual(asset.GarmentNoChangeCount, 1, $"{id}: no-change cached after first variant");
 
-                        // Trigger a second HairVariant with the same source mesh (drape=true vs drape=false).
+                        // A draped variant of the same source mesh: its own pass, all of it on the worker.
                         FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
                         var make2 = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: true);
                         while (!make2.IsCompleted) yield return null;
@@ -732,9 +734,24 @@ namespace FFXU.Tests.EditMode
                         try
                         {
                             Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.SessionMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
-                                $"{id}: main thread must do no garment work on second variant");
+                                $"{id}: main thread must do no garment work on the draped variant");
+                            int drapedNoChange = asset.GarmentNoChangeCount;
+
+                            // Another draped variant (sheets off): the same hang input, so a cached "nothing to change"
+                            // skips the pass.
+                            FFXU.Runtime.Looks.Hair.PartyHairSettings.SetTestOverride(false);
+                            FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
+                            bool smooth = FFXU.Runtime.Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;
+                            for (int guard = 0; !inst2.SyncDetailMeshes(smooth); guard++)
+                            {
+                                if (guard > 20000) Assert.Fail($"{id}: the sheets-off variant was never ready");
+                                yield return null;
+                            }
+                            Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.SessionMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
+                                $"{id}: main thread must do no garment work on the second draped variant");
+                            Assert.GreaterOrEqual(drapedNoChange, 1, $"{id}: the draped hang changed nothing either");
                             Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.WorkerMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
-                                $"{id}: cached no-change source mesh must skip garment pass on second variant");
+                                $"{id}: cached no-change draped mesh must skip the garment pass on the second draped variant");
                         }
                         finally
                         {
