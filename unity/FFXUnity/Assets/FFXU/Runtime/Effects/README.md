@@ -6,6 +6,17 @@ FXDR reuses one ordered mesh and its staging buffers; CLTH reuses two capture fr
 
 **Growth hold, blend withhold and UV validity (B248 review, lanes B261 & B267).** When a game effect draw grows mid-update (same key, n-th draw, same texture, within `GrowthHold.MostApart` = 4 updates), its newly added tail slots can carry leftover memory before the game writes them. `GrowthHold.Apply` stamps `Draw.HeldVertices` once on each newly decoded capture before any consumer runs, so drawing paths (`EffectDrawView.Build`, always-1x `AtOne`, `FallingWaterShapes`, `Ui2dOverlay`, `FireScreenProbe`, `PyreflyCardTracker`) and measurement/detection readers (`FireDetector`, `WeaponFireTracker`, `ScreenFadeView`, `FallingWaterPlace`, `FieldPyreflies`, `FireRuntime`, and effect probes/self-tests) all read `Draw.VisibleVertices` for that one update; whole `Draw.Vertices` stays only for decode, `GrowthHold`, blend pairing, copies, raw capture census (`CensusDraws`), and raw paired index/vertex JSON dumps. `GrowthHold.WithholdHeld` marks the held tail slots unblendable (`GrowthHold.NeverBlend`) in both `EffectBlend` and always-1x `AtOne` states, so the next capture (same whole vertex count) blends only the old slots and starts the new slots cleanly. `EffectDrawView.UvSet` (`|UV| < UvLimit`, 64) applies only to textured draws (`Look.Textured`): untextured draws (save-sphere halos, Thunder Plains rain streaks and lightning bolts) never write UVs and `ClassicEffect.shader` does not read them.
 
+**Pair cross-fades are drawn whole (lane B296).** Some flipbook sprite batches cross-fade frames by drawing each quad
+twice, in adjacent slots, at the same place with the same colours. The Bevelle waterfall-foot splashes (bvyt00
+`fp2-4`/`fp9-12`, bvyt10 `fp1-3`, texture 13888) do this, so their draw size cycles 32 → 60 → 36 → 64 vertices.
+
+Holding each growth drew only 32 of 60, or 36 of 64, on every other update. The splash light swung by a median 92%
+from one update to the next. Drawn whole, the swing is about 2%. The holds flashed in both looks.
+
+`GrowthHold.PairedQuads` now draws a growth whole when every new quad sits on its neighbour quad (within 2% of the
+quad's size) with exactly equal colours. Stale B248 slots never pass, because their colours differ from their
+neighbour's. `--fx-hold-last-only` turns this off as well.
+
 Use the Linux player with `FFX_NO_STEAM=1`, an isolated display and `--documents` under `.scratch/`; see [the reference runner](../../../../../../docs/reference-oracle.md). `--selftest-effects --devsave=7` checks the owned save-sphere draw and moving, matched cloth. `--selftest-effects-battle --devsave=7 --shot=.scratch/battle-fx.png --shots=3` requests formation (3,0,0) and captures drawn effects during the fight. Use the usual `--shot ... --hold-shot --hold-update=...` for field pictures (use `--shot=PATH` syntax).
 
 ## C# cloth (lanes B194, B208, B241, B242; `ClothFallback.cs` / `ClothFallbackJob.cs`)
