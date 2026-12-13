@@ -360,6 +360,7 @@ namespace FFXU.Runtime.Looks.Fire
         private Func<ushort, Transform?>? _cachedActorRootOf;
         private WeaponShownFn? _cachedWeaponShown;
         private Func<ushort, bool>? _cachedWeaponIsShown;
+        private WeaponLineFn? _cachedWeaponLine;
         private readonly WeaponFireTracker _weaponFires = new WeaponFireTracker();
         // lane B178: the Classic-sprite mask the effect build last saw (a change asks for a rebuild, so a paused frame
         // never keeps sprites skipped whose flame has gone, nor shows both)
@@ -428,6 +429,7 @@ namespace FFXU.Runtime.Looks.Fire
                 _cachedActorRootOf = world.ActorRoot;
                 _cachedWeaponShown = world.WeaponShown;
                 _cachedWeaponIsShown = world.IsWeaponShown;
+                _cachedWeaponLine = world.WeaponLine;
             }
             return _cachedActorRootOf;
         }
@@ -461,9 +463,14 @@ namespace FFXU.Runtime.Looks.Fire
             }
             var rootOf = GetActorRootOf(world!);
             _weaponFires.ObserveCapture(effects!.Draw.Capture, effects.Draw.Revision, GetFxOwnerOf(effects.Draw), snap!.Actors, rootOf,
-                _cachedWeaponShown);
+                _cachedWeaponShown, _cachedWeaponLine);
+            // lane B276: the trail on blended game time (the characters' blend), held while the game is paused
+            var view = host!.View;
+            var prev = view.Previous ?? snap;
+            var moment = new GameMoment(prev.GameTime, snap.GameTime, view.Alpha,
+                snap.World.Paused || snap.Menus.EscMenu || GameStateView.Frozen, view.Cut);
             int n = _weaponFires.EmitSources(rootOf, _weaponFires.ScratchSources, _cachedWeaponShown, _cachedWeaponIsShown,
-                Fire.FrameDt);
+                Fire.FrameDt, moment, _cachedWeaponLine);
             // lane B178: only the characters whose flame is placed lose their classic sprites (next capture's build)
             EffectReplacements.WeaponFireTaken = _weaponFires.TakenMask;
             if (NoteTaken(_weaponFires.TakenMask)) effects.Draw.RequestRebuild();

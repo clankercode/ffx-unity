@@ -615,7 +615,7 @@ namespace FFXU.Runtime
             d.Speed = game.Speed.ToString("G", CultureInfo.InvariantCulture) + "×";
             d.Settings.Add($"look {(classic ? "Classic" : "Remastered")}; text language {(prefs.TextLanguage.Length == 0 ? "the game's default" : prefs.TextLanguage)}, " +
                 $"voice language {(prefs.VoiceLanguage.Length == 0 ? "the game's default" : prefs.VoiceLanguage)}");
-            d.Settings.Add($"UI scale {prefs.UiScale.ToString("0.00", CultureInfo.InvariantCulture)}, render scale {prefs.RenderScale.ToString("0.00", CultureInfo.InvariantCulture)}, " +
+            d.Settings.Add($"UI scale {InterfaceScale.Percent(prefs.UiScale)} (panel {InterfaceScale.Panel(prefs.UiScale).ToString("0.00", CultureInfo.InvariantCulture)}), subtitle size {SubtitleScale.Percent(SubtitleScale.EffectiveSetting)}, render scale {prefs.RenderScale.ToString("0.00", CultureInfo.InvariantCulture)}, " +
                 $"upscaler {prefs.Upscaler}, anti-aliasing {prefs.AntiAliasingVersion}; window {Screen.width}×{Screen.height}, {Screen.fullScreenMode}");
             d.Settings.Add($"camera mode {Cameras.CameraModes.Asked}; click to move {(prefs.ClickToMove ? "on" : "off")}");
             d.Settings.Add($"anywhere saves {(prefs.AnywhereSaves ? "on" : "off")} ({prefs.QuickSlots} quick slots); Lua mods {(prefs.Mods ? "on" : "off")}" +

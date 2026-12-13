@@ -219,12 +219,35 @@ namespace FFXU.Modding
             }
             else
             {
-                // over the head, placed whole inside its layer by Follow each frame (lane B248), so no translate
+                // over the head, placed whole inside its layer by Follow each frame (lane B248). Review B270: moved by its
+                // translate from the layer's corner, as a dynamic transform: a left/top change each frame made UI Toolkit
+                // lay out and re-tessellate the window every frame (+0.38 ms main in UIElementsRepaintPanels, two icons)
+                st.left = 0; st.top = 0;
                 st.translate = new Translate(0, 0);
                 st.marginLeft = 0; st.marginTop = 0;
             }
+            var hints = w.Follow >= 0 ? UsageHints.DynamicTransform : UsageHints.None;
+            if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
-            st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
+            if (w.Bare)
+            {
+                v.Root.RemoveFromClassList("ui-panel");
+                st.backgroundColor = Color.clear;
+                st.paddingLeft = 0; st.paddingRight = 0; st.paddingTop = 0; st.paddingBottom = 0;
+                st.minWidth = auto;
+                // review B270: the ui-panel class's own limit, kept without the class
+                st.maxWidth = Length.Percent(92);
+                st.alignItems = Align.Center;
+            }
+            else
+            {
+                v.Root.AddToClassList("ui-panel");
+                st.backgroundColor = Back;
+                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
+                st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
+                st.maxWidth = new StyleLength(StyleKeyword.Null);
+                st.alignItems = new StyleEnum<Align>(StyleKeyword.Auto);
+            }
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             st.overflow = Overflow.Hidden;
             v.Title.text = w.Title;
@@ -407,6 +430,9 @@ namespace FFXU.Modding
                         float wdt = item.Width > 0 ? item.Width : tex != null && tex.height > 0 ? h * tex.width / tex.height : 0;
                         image.style.height = h;
                         image.style.width = wdt;
+                        float margin = w.Bare ? 0f : 3f;
+                        image.style.marginTop = margin;
+                        image.style.marginBottom = margin;
                         break;
                     }
                     case ModItemKind.Button:
@@ -482,9 +508,10 @@ namespace FFXU.Modding
         private bool Follow(View v, Snapshot s)
         {
             // Lane B248 (the owner, 2026-12-10: "the monster's HP is off the top of the screen"): the window is kept whole
-            // inside its layer and, for a battler off the screen, pinned to the nearest edge with a mark (FollowPlacement).
+            // inside its layer. Lane B272 (the owner, 2026-12-13, maca02): hide when the battler is hidden by the battle
+            // camera or off screen (OnScreen stays true for tall on-screen monsters whose head pokes past the top edge).
             var b = FindBattler(v.Window.Follow);
-            if (b is not { InFront: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0f)
+            if (b is not { OnScreen: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0f)
             {
                 HidePin(v);
                 return false;
@@ -503,9 +530,10 @@ namespace FFXU.Modding
             var p = FollowPlacement.Place(true, at.X * rootW + insetX + v.Window.X, at.Y * rootH + insetY + v.Window.Y,
                 at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height, keepOut);
             if (!p.Shown) { HidePin(v); return false; }
+            // review B270: a translate, not left/top (see Layout): no layout pass and no new geometry as the battler moves
             var st = v.Root.style;
-            if (st.left.keyword != StyleKeyword.Undefined || st.left.value.value != p.X) st.left = p.X;
-            if (st.top.keyword != StyleKeyword.Undefined || st.top.value.value != p.Y) st.top = p.Y;
+            var t = st.translate.value;
+            if (st.translate.keyword != StyleKeyword.Undefined || t.x.value != p.X || t.y.value != p.Y) st.translate = new Translate(p.X, p.Y);
             PlacePin(v, p, layer);
             return true;
         }
@@ -610,6 +638,9 @@ namespace FFXU.Modding
 
         /// <summary>The title a window shows now, or null when it isn't drawn (for the self-test).</summary>
         internal string Drawn(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown ? v.Title.text : null;
+
+        /// <summary>True when <paramref name="w"/> is currently visible on screen.</summary>
+        internal bool IsShown(ModWindow w) => _views.TryGetValue(w, out var v) && v.Shown;
 
         /// <summary>The pointer is over a window that takes it (click-to-move and the game leave the click alone).</summary>
         internal bool PointerOver => _hover != null && _hover.Shown && _hover.Window.Interactive;

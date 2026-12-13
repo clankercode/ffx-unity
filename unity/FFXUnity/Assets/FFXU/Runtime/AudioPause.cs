@@ -1,6 +1,8 @@
 // FFXU (lane B81, min-pause): shared sound hold between the Esc menu and "Pause while minimized".
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using FFXU.Interop;
 using UnityEngine;
 
@@ -18,12 +20,21 @@ namespace FFXU.Runtime
         private readonly PauseHolds _holds = new();
         private readonly Action<bool> _setListener;
         private readonly Func<bool, bool> _setNative;
+        private readonly Action<string>? _log;
+        private readonly Func<double>? _clock;
+        private readonly Dictionary<object, double> _since = new();
         private bool _nativeHeld;
 
-        internal AudioPauseHolds(Action<bool> setListener, Func<bool, bool> setNative)
+        internal AudioPauseHolds(
+            Action<bool> setListener,
+            Func<bool, bool> setNative,
+            Action<string>? log = null,
+            Func<double>? clock = null)
         {
             _setListener = setListener;
             _setNative = setNative;
+            _log = log;
+            _clock = clock;
         }
 
         internal bool Held => _holds.Held;
@@ -34,11 +45,14 @@ namespace FFXU.Runtime
         /// battle-start check counts them.</summary>
         internal int NativePauses { get; private set; }
 
-        private void ApplyNativePause()
+        private void ApplyNativePause(bool fromSync)
         {
             if (!_setNative(true)) return;
             _nativeHeld = true;
             NativePauses++;
+            if (fromSync)
+                _log?.Invoke(string.Format(CultureInfo.InvariantCulture,
+                    "ffx: audio-pause: native-sync active={0} nativePauses={1}", _holds.Count, NativePauses));
         }
 
         /// <summary>
@@ -53,7 +67,7 @@ namespace FFXU.Runtime
                 _setListener(on);
                 if (on)
                 {
-                    ApplyNativePause();
+                    ApplyNativePause(false);
                 }
                 else
                 {
@@ -64,7 +78,26 @@ namespace FFXU.Runtime
             else if (on && !_nativeHeld && _holds.Held)
             {
                 // A hold began before the native audio bridge existed; apply it now if the bridge is ready.
-                ApplyNativePause();
+                ApplyNativePause(false);
+            }
+            if (changed && _log != null)
+            {
+                double now = _clock?.Invoke() ?? 0.0;
+                if (on)
+                {
+                    _since[owner] = now;
+                    _log(string.Format(CultureInfo.InvariantCulture,
+                        "ffx: audio-pause: +holder=\"{0}\" active={1} native={2} nativePauses={3}",
+                        owner, _holds.Count, _nativeHeld ? 1 : 0, NativePauses));
+                }
+                else
+                {
+                    double heldMs = _since.TryGetValue(owner, out double start) ? Math.Max(0.0, (now - start) * 1000.0) : 0.0;
+                    _since.Remove(owner);
+                    _log(string.Format(CultureInfo.InvariantCulture,
+                        "ffx: audio-pause: -holder=\"{0}\" held={1:F0}ms active={2} native={3} nativePauses={4}",
+                        owner, heldMs, _holds.Count, _nativeHeld ? 1 : 0, NativePauses));
+                }
             }
             return changed;
         }
@@ -74,81 +107,34 @@ namespace FFXU.Runtime
         /// </summary>
         internal void SyncNative()
         {
-            if (_holds.Held && !_nativeHeld) ApplyNativePause();
+            if (_holds.Held && !_nativeHeld) ApplyNativePause(true);
         }
     }
 
     /// <summary>
-    /// Lane B190 (speed-fixes): a short game hold that pauses the sound only once it has lasted
-    /// <see cref="DelaySeconds"/>. The room-load hold (B95) and the foliage reveal hold hold the game's update boundary
-    /// while FFXU finishes a room; each also paused the whole mix. A battle's load engages the room-load hold again and
-    /// again for 10-30 ms each (the owner's build-104 log, ×2: six holds in a row while mihn00_b loaded), so the battle's
-    /// intro music faded out and back in six times: the stutter. The update hold alone already keeps any new voice or
-    /// cutscene from starting unseen; the sound is paused only when a hold runs long enough for what already plays to
-    /// matter. Pure when given a callback, for the EditMode tests.
+    /// The process-wide <see cref="AudioPauseHolds"/> instance wired to Unity and <see cref="FfxGame"/>.
+    /// Reserved for owner-initiated pauses (the Esc menu and "Pause while minimized"); loading screens and room or
+    /// foliage transitions must never pause sound (lane B279).
     /// </summary>
-    internal sealed class DeferredAudioHold
-    {
-        /// <summary>How long a game hold runs before it pauses the sound too (a quarter of a second: longer than the
-        /// 10-30 ms holds of a battle's load, shorter than anything a player follows).</summary>
-        internal const double DelaySeconds = 0.25;
-
-        private readonly Action<bool> _set;
-        private readonly double _delay;
-        private double _since = -1;
-
-        /// <summary><paramref name="delay"/>: <see cref="DelaySeconds"/> unless a run asks for another
-        /// (<c>--load-hold-audio-delay=S</c>; 0 is the old way, the "before" of the battle-start check).</summary>
-        internal DeferredAudioHold(Action<bool> set, double delay = DelaySeconds)
-        {
-            _set = set;
-            _delay = double.IsFinite(delay) && delay >= 0 ? delay : DelaySeconds;
-        }
-
-        /// <summary>The delay a run uses: <c>--load-hold-audio-delay=S</c> or <see cref="DelaySeconds"/>.</summary>
-        internal static double RunDelay()
-        {
-            string? arg = GameSettings.Arg("load-hold-audio-delay");
-            return arg != null && double.TryParse(arg, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out double d) && double.IsFinite(d) && d >= 0 ? d : DelaySeconds;
-        }
-
-        /// <summary>The sound is paused by this hold.</summary>
-        internal bool Held { get; private set; }
-        /// <summary>A game hold runs (with or without the sound).</summary>
-        internal bool Active => _since >= 0;
-
-        /// <summary>The game hold began at <paramref name="now"/>.</summary>
-        internal void Begin(double now)
-        {
-            if (_since < 0) _since = now;
-            Tick(now);
-        }
-
-        /// <summary>Each frame while the game hold runs: pauses the sound once it has run <see cref="DelaySeconds"/>.</summary>
-        internal void Tick(double now)
-        {
-            if (_since < 0 || Held || now - _since < _delay) return;
-            Held = true;
-            _set(true);
-        }
-
-        /// <summary>The game hold ended: gives the sound back if this hold had paused it.</summary>
-        internal void End()
-        {
-            _since = -1;
-            if (!Held) return;
-            Held = false;
-            _set(false);
-        }
-    }
-
-    /// <summary>The process-wide <see cref="AudioPauseHolds"/> instance wired to Unity and <see cref="FfxGame"/>.</summary>
     internal static class AudioPause
     {
         private static AudioPauseHolds _shared = Create();
 
-        private static AudioPauseHolds Create() => new(on => AudioListener.pause = on, FfxGame.SetAudioPaused);
+        private static AudioPauseHolds Create() => new(
+            on => AudioListener.pause = on,
+            FfxGame.SetAudioPaused,
+            LogPause,
+            () => Time.realtimeSinceStartupAsDouble);
+
+        private static void LogPause(string message)
+        {
+            var s = GameHost.Instance?.View.Current;
+            string ctx = s != null
+                ? string.Format(CultureInfo.InvariantCulture, " level={0} shown={1} battle={2} map={3}",
+                    s.World.Level, StateView3D.Instance?.MapLevel ?? "", s.World.Battle ? 1 : 0, s.World.Map)
+                : "";
+            Debug.Log(message + ctx);
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetOnReload() => _shared = Create();

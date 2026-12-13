@@ -21,6 +21,9 @@ namespace FFXU.Runtime.UI
         private readonly MenuList _titleRows, _titleSettings;
         private VisualElement _party;
         private readonly Func<Rect> _partyRect;
+        private readonly Func<Rect> _skipFmvRect;
+        private float _lastSubMult = float.NaN, _lastSubPx = float.NaN;
+        private bool _lastSkipFmvVisible;
         private static readonly string[] TitleSettings = { "Settings" };
         internal MenuList Choices { get; private set; }
         internal MenuList TitleChoices => _titleRows;
@@ -106,6 +109,7 @@ namespace FFXU.Runtime.UI
                 local: (_, click) => { if (click) Ui.Instance?.Pause.OpenSettings(); });
             Ui.Show(_title, false);
             _partyRect = PartyRect;
+            _skipFmvRect = SkipFmvRect;
             _party = root.Q("battle-party");
             if (_party != null)
                 _party.RegisterCallback<GeometryChangedEvent>(_ => PlaceShown());
@@ -160,6 +164,51 @@ namespace FFXU.Runtime.UI
         {
             foreach (var w in _windows.Values) w.SyncBand();
         }
+
+        /// <summary>Lane B282: applies the current Subtitle size to every shown subtitle window at once.</summary>
+        internal void SyncSubtitleScale()
+        {
+            var (mult, px) = SubtitleScaleNow();
+            _lastSubMult = mult;
+            _lastSubPx = px;
+            bool any = false;
+            foreach (var w in _windows.Values)
+                if (w.Shown && w.SyncSubtitleScale(mult, px)) { w.Place(); any = true; }
+            if (any) SeparateBare();
+        }
+
+        private (float Multiplier, float PxPerPt) SubtitleScaleNow()
+        {
+            float panel = _ui != null ? _ui.CurrentPanelScale : InterfaceScale.Current;
+            var screen = SubtitleScale.CurrentScreenSize;
+            return (SubtitleScale.MultiplierForPanel(panel, SubtitleScale.EffectiveSetting, screen.x, screen.y),
+                SubtitleScale.PixelsPerPoint(panel, screen.x, screen.y));
+        }
+
+        /// <summary>Tests (lane B282): whether window <paramref name="id"/> is scaled as a subtitle.</summary>
+        internal bool IsSubtitleForTest(int id) => _windows.TryGetValue(id, out var w) && w.Subtitle;
+
+        /// <summary>Tests (lane B282): whether window <paramref name="id"/> carries an inline body font size.</summary>
+        internal bool HasInlineFontSizeForTest(int id) =>
+            _windows.TryGetValue(id, out var w) && w.Body.style.fontSize.keyword != StyleKeyword.Null;
+
+        /// <summary>Tests (lane B282): body font size (USS base 22 when no inline override is set).</summary>
+        internal float BodyFontSizeForTest(int id) =>
+            _windows.TryGetValue(id, out var w) && w.Body.style.fontSize.keyword != StyleKeyword.Null
+                ? w.Body.style.fontSize.value.value : SubtitleScale.BaseBodyFontSize;
+
+        /// <summary>Tests (lane B282): fill font size (USS base 22 when no inline override is set).</summary>
+        internal float FillFontSizeForTest(int id) =>
+            _windows.TryGetValue(id, out var w) && w.Fill.style.fontSize.keyword != StyleKeyword.Null
+                ? w.Fill.style.fontSize.value.value : SubtitleScale.BaseBodyFontSize;
+
+        /// <summary>Tests (lane B282): speaker font size (USS base 16/19 when no inline override is set).</summary>
+        internal float SpeakerFontSizeForTest(int id) =>
+            _windows.TryGetValue(id, out var w) ? w.SpeakerFontSizeForTest : SubtitleScale.BaseSpeakerFontSize;
+
+        /// <summary>Tests (lane B282): band outset (x, y) in UI points.</summary>
+        internal Vector2 BandOutsetForTest(int id) =>
+            _windows.TryGetValue(id, out var w) ? w.BandOutsetForTest : new Vector2(BandOutsetX, BandOutsetY);
 
         /// <summary>
         /// For the checks (lane B216): how every shown bare line is drawn now, in the look of the moment: the look, the
@@ -216,6 +265,17 @@ namespace FFXU.Runtime.UI
                 var p = _party.parent.layout;
                 if (float.IsFinite(p.x + p.y)) { r.x += p.x; r.y += p.y; }
             }
+            return r;
+        }
+
+        private Rect SkipFmvRect()
+        {
+            var skip = SkipFmvButton.Instance;
+            if (skip == null || !skip.IsVisible || skip.ButtonElement is not { } btn) return default;
+            var r = btn.worldBound;
+            if (!float.IsFinite(r.x + r.y + r.width + r.height) || r.width <= 0 || r.height <= 0) return default;
+            var rb = _root.worldBound;
+            if (float.IsFinite(rb.x + rb.y)) { r.x -= rb.x; r.y -= rb.y; }
             return r;
         }
 
@@ -1002,6 +1062,29 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
+        /// Lane B282: keeps a subtitle clear of a bottom-left obstacle (such as <see cref="SkipFmvButton"/>).
+        /// Leaves the window untouched when it does not overlap vertically or already clears the obstacle's right
+        /// edge; otherwise insets its left edge to <c>obstacle.xMax + gap</c> and reports <paramref name="maxWidth"/>.
+        /// </summary>
+        internal static Vector2 ClearLeftObstacle(
+            Vector2 view, Vector2 size, Vector2 at, Rect obstacle, out float maxWidth, float gap = PartyClearanceGap)
+        {
+            maxWidth = float.PositiveInfinity;
+            if (obstacle.width <= 0 || obstacle.height <= 0) return at;
+            if (at.y + size.y <= obstacle.yMin || at.y >= obstacle.yMax) return at;
+            float leftLimit = obstacle.xMax + gap;
+            float room = view.x - EdgeMargin - leftLimit;
+            if (room < 120f) return at;
+            if (at.x < leftLimit)
+            {
+                maxWidth = room;
+                float width = Mathf.Min(size.x, room);
+                at.x = Mathf.Clamp(leftLimit, EdgeMargin, Mathf.Max(EdgeMargin, view.x - width - EdgeMargin));
+            }
+            return at;
+        }
+
+        /// <summary>
         /// Lane B154: a field window the script placed by one of its corners (<c>Native_MsgSetPos</c>'s anchor, the
         /// window's <c>+0x1c</c>, 0 top-left, 1 bottom-left, 2 top-right, 3 bottom-right; 4 and others the centre
         /// rule of <see cref="Anchor"/>) is put with that corner on the script's point, as
@@ -1090,6 +1173,15 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal static bool IsBare(bool battle, FFXU.Interop.MessageWindowFrame frame, int options) =>
             frame.Known && (frame.Kind == 1 || frame.Kind == 2) && options == 0;
+
+        /// <summary>
+        /// Lane B282: whether a message window counts as a subtitle for Settings › Interface › "Subtitle size":
+        /// plateless bare text (<see cref="IsBare"/>) excluding 2D-aligned blitzball stat-row names/pitched logs and
+        /// route-map borderless labels (which stay pinned to 2D paintings unless a movie is playing).
+        /// </summary>
+        internal static bool IsSubtitleWindow(
+            bool bare, bool pitched, bool blitz, int pointAnchor, bool borderless, bool movie = false) =>
+            bare && !pitched && !(blitz && IsCornerAnchor(pointAnchor)) && (movie || !borderless);
 
         /// <summary>
         /// Lane B184: Settings › Interface › "Subtitle background" (<see cref="UserSettings.SubtitleBackground"/>,
@@ -1387,16 +1479,59 @@ namespace FFXU.Runtime.UI
         private static readonly int SubtitleNameStyleArg =
             ParseSubtitleNameStyle(GameSettings.Arg("subtitle-name-style"));
 
-        // The snapshot already expands character-name macros. A newline is not a name marker:
-        // require a plain first line matching an actual saved name, not just a short first line.
-        internal static (string Speaker, string Body) SubtitleParts(string body, bool subtitle, int style,
-            Snapshot snap, UiText text)
+        /// <summary>
+        /// Lane B274: the core's mark (<c>{08:53}</c>, native <c>SPEAKER_MARK</c>) at the end of a message's first
+        /// line: the game's own text names who speaks there (a name macro, or a name of its name dictionaries).
+        /// </summary>
+        internal const string SpeakerMark = "{08:53}";
+
+        /// <summary>
+        /// Lane B274: <paramref name="text"/> without its rich-text tags (a name drawn in its game colour).
+        /// </summary>
+        internal static string StripTags(string text)
         {
-            if (!subtitle || SubtitleNameStyle(style) == 3 || !snap.Save.Valid) return ("", body);
+            if (text.IndexOf('<') < 0) return text;
+            var sb = new StringBuilder(text.Length);
+            for (int i = 0; i < text.Length; i++)
+            {
+                if (text[i] == '<')
+                {
+                    int close = text.IndexOf('>', i + 1);
+                    if (close > i) { i = close; continue; }
+                }
+                sb.Append(text[i]);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Lane B274: whether decoded game text carries <see cref="SpeakerMark"/> on its first line.</summary>
+        internal static bool HasSpeakerMark(string decoded)
+        {
+            if (string.IsNullOrEmpty(decoded)) return false;
+            int at = decoded.IndexOf(SpeakerMark, StringComparison.Ordinal);
+            if (at < 0) return false;
+            int br = decoded.IndexOf('\n');
+            return br < 0 || at < br;
+        }
+
+        // The snapshot already expands character-name macros. A newline alone is not a name marker. Lane B274: the
+        // first line is the speaker when the core marked it (the game names a speaker by a name macro or a name of its
+        // dictionaries, whoever it is); without the mark, only a plain first line equal to a saved party name is.
+        internal static (string Speaker, string Body) SubtitleParts(string body, bool subtitle, int style,
+            Snapshot snap, UiText text, bool marked = false)
+        {
+            if (!subtitle || SubtitleNameStyle(style) == 3) return ("", body);
             int br = body.IndexOf('\n');
             if (br <= 0) return ("", body);
+            if (body.AsSpan(br + 1).Trim().IsEmpty) return ("", body);
+            if (marked)
+            {
+                string name = StripTags(body.Substring(0, br)).Trim();
+                return name.Length == 0 ? ("", body) : (name, body.Substring(br + 1));
+            }
+            if (!snap.Save.Valid) return ("", body);
             var prefix = body.AsSpan(0, br).Trim();
-            if (prefix.IsEmpty || prefix.IndexOf('<') >= 0 || body.AsSpan(br + 1).Trim().IsEmpty) return ("", body);
+            if (prefix.IsEmpty || prefix.IndexOf('<') >= 0) return ("", body);
             var members = snap.Save.Members;
             for (int i = 0; i < members.Count; i++)
             {
@@ -1447,7 +1582,7 @@ namespace FFXU.Runtime.UI
                 // always draw (their rows are what the player picks from).
                 if ((m.Flags >> 8) == 0 && !more && IsBlank(Clean(decoded))) continue;
                 if (!_windows.TryGetValue(m.Window, out var w))
-                    _windows[m.Window] = w = new Window(_root, _ui, m.Window, _partyRect);
+                    _windows[m.Window] = w = new Window(_root, _ui, m.Window, _partyRect, _skipFmvRect);
                 w.Seen = true;
                 var view = _root.layout.size;
                 bool viewKnown = view.x > 0 && view.y > 0 && float.IsFinite(view.x + view.y);
@@ -1471,7 +1606,8 @@ namespace FFXU.Runtime.UI
                 int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
                     : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
                 var parts = w.GetSubtitleParts(layout.Body, bare && m.Window == 0 && frame.Kind == 1
-                    && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text);
+                    && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text,
+                    HasSpeakerMark(decoded));
                 w.SetSpeaker(parts.Speaker, nameStyle);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
@@ -1507,6 +1643,11 @@ namespace FFXU.Runtime.UI
                 // swin02/slik00) inside the centred 16:9 painting rect so they stay aligned at 21:9.
                 w.Borderless = !OldPlace && !blitz
                     && IsBorderlessLabel(snap.World.Battle, m.Window, frame, layout.Options.Length);
+                bool movie = FFXU.Runtime.Media.MovieView.Instance is { IsActive: true };
+                w.SetSubtitle(IsSubtitleWindow(bare, pitched, blitz, w.PointAnchor, w.Borderless, movie));
+                var (subMult, subPx) = SubtitleScaleNow();
+                _lastSubMult = subMult; _lastSubPx = subPx;
+                w.SyncSubtitleScale(subMult, subPx);
                 if (w.Borderless)
                 {
                     w.UseFrameRect = false;
@@ -1634,7 +1775,8 @@ namespace FFXU.Runtime.UI
         private void DrawTestLine(Snapshot? snap = null, UiText? text = null)
         {
             if (_testLine == null && !_windows.ContainsKey(15)) return;
-            if (!_windows.TryGetValue(15, out var w)) _windows[15] = w = new Window(_root, _ui, 15, _partyRect);
+            if (!_windows.TryGetValue(15, out var w))
+                _windows[15] = w = new Window(_root, _ui, 15, _partyRect, _skipFmvRect);
             if (_testLine == null) { w.HideNow(); w.Seen = false; return; }
             // the live window's pen scale and width rule, so a test line's columns are drawn as a game window's are
             var view = _root.layout.size;
@@ -1648,7 +1790,8 @@ namespace FFXU.Runtime.UI
             int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
                 : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
             var parts = snap != null && text != null
-                ? w.GetSubtitleParts(layout.Body, _testBare, nameStyle, snap, text) : ("", layout.Body);
+                ? w.GetSubtitleParts(layout.Body, _testBare, nameStyle, snap, text, HasSpeakerMark(line))
+                : ("", layout.Body);
             w.SetSpeaker(parts.Item1, nameStyle);
             w.SetBodyText(parts.Item2);
             Ui.Show(w.BodyWrap, layout.Body.Length != 0);
@@ -1656,6 +1799,10 @@ namespace FFXU.Runtime.UI
             Ui.Show(w.Panel, true);
             w.Seen = true; w.State = 2; w.Openness = 1;
             w.SetBare(_testBare);
+            w.SetSubtitle(_testBare);
+            var (subMult, subPx) = SubtitleScaleNow();
+            _lastSubMult = subMult; _lastSubPx = subPx;
+            w.SyncSubtitleScale(subMult, subPx);
             w.SetMore(HasMorePages(_testLine));
             w.SyncBand();
             w.Fade.Update(2, 1, 1 / 30.0);
@@ -1670,6 +1817,14 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void Tick(float seconds)
         {
+            if (_windows.Count > 0)
+            {
+                var (mult, px) = SubtitleScaleNow();
+                if (Mathf.Abs(mult - _lastSubMult) > 1e-4f || Mathf.Abs(px - _lastSubPx) > 1e-4f)
+                    SyncSubtitleScale();
+                bool skipVis = SkipFmvButton.Instance is { IsVisible: true };
+                if (skipVis != _lastSkipFmvVisible) { _lastSkipFmvVisible = skipVis; PlaceShown(); }
+            }
             foreach (var w in _windows.Values)
             {
                 if (!w.Shown) continue;
@@ -1688,6 +1843,7 @@ namespace FFXU.Runtime.UI
             internal readonly WindowFade Fade = new();
             internal readonly int Id;
             private readonly Func<Rect> _partyRect;
+            private readonly Func<Rect> _skipFmvRect;
             internal string[] Options = Array.Empty<string>();
             internal int X, Y;
             internal bool UseFrameRect, Borderless;
@@ -1715,6 +1871,15 @@ namespace FFXU.Runtime.UI
             internal int PenReach = -1;
             /// <summary>Lane B154: drawn as bare outlined text, no plate (<see cref="IsBare"/>).</summary>
             internal bool Bare { get; private set; }
+            /// <summary>Lane B282: scaled by "Subtitle size" (<see cref="IsSubtitleWindow"/>).</summary>
+            internal bool Subtitle { get; private set; }
+            private float _appliedScale = 1f, _appliedPx = -1f;
+            private int _appliedSpeakerStyle = -1;
+            private float _bandOutsetX = BandOutsetX, _bandOutsetY = BandOutsetY;
+            internal float SpeakerFontSizeForTest =>
+                _speaker.style.fontSize.keyword != StyleKeyword.Null ? _speaker.style.fontSize.value.value
+                : _speakerStyle == 2 ? SubtitleScale.BaseGoldSpeakerFontSize : SubtitleScale.BaseSpeakerFontSize;
+            internal Vector2 BandOutsetForTest => new Vector2(_bandOutsetX, _bandOutsetY);
             /// <summary>Where <see cref="Place"/> put the panel before <see cref="SetTop"/> moved it.</summary>
             internal Rect PlacedBox;
             /// <summary>
@@ -1727,21 +1892,24 @@ namespace FFXU.Runtime.UI
             private readonly Label _speaker;
             private int _speakerStyle = -1;
             private string _subtitleInput;
+            private bool _subtitleMarked;
             private int _subtitleTextVersion = -1;
             private (string Speaker, string Body) _subtitleParts;
 
             internal (string Speaker, string Body) GetSubtitleParts(string body, bool eligible, int style,
-                Snapshot snap, UiText text)
+                Snapshot snap, UiText text, bool marked = false)
             {
-                if (!eligible || style == 3 || !snap.Save.Valid)
+                if (!eligible || style == 3 || !marked && !snap.Save.Valid)
                 {
                     _subtitleInput = null;
                     return ("", body);
                 }
-                if (_subtitleInput == body && _subtitleTextVersion == text.CacheVersion) return _subtitleParts;
+                if (_subtitleInput == body && _subtitleMarked == marked && _subtitleTextVersion == text.CacheVersion)
+                    return _subtitleParts;
                 _subtitleInput = body;
+                _subtitleMarked = marked;
                 _subtitleTextVersion = text.CacheVersion;
-                return _subtitleParts = SubtitleParts(body, true, style, snap, text);
+                return _subtitleParts = SubtitleParts(body, true, style, snap, text, marked);
             }
 
             internal void SetSpeaker(string name, int style)
@@ -1753,6 +1921,69 @@ namespace FFXU.Runtime.UI
                 _speakerStyle = style;
                 _speaker.EnableInClassList("subtitle-speaker-badge", style == 1);
                 _speaker.EnableInClassList("subtitle-speaker-gold", style == 2);
+                if (Mathf.Abs(_appliedScale - 1f) > 1e-4f) SyncSubtitleScale(_appliedScale, _appliedPx);
+            }
+
+            internal void SetSubtitle(bool subtitle) => Subtitle = subtitle;
+
+            /// <summary>
+            /// Lane B282: applies or clears inline subtitle sizing. At 100% (or on non-subtitle windows) every inline
+            /// override is cleared back to <see cref="StyleKeyword.Null"/> so USS defaults apply unchanged.
+            /// </summary>
+            internal bool SyncSubtitleScale(float mult, float pxPerPt)
+            {
+                float want = Subtitle ? mult : 1f;
+                bool isDefault = Mathf.Abs(want - 1f) < 1e-4f;
+                int style = _speakerStyle;
+                if (isDefault && Mathf.Abs(_appliedScale - 1f) < 1e-4f) return false;
+                if (!isDefault && Mathf.Abs(want - _appliedScale) < 1e-4f
+                    && Mathf.Abs(pxPerPt - _appliedPx) < 1e-4f && style == _appliedSpeakerStyle)
+                    return false;
+                _appliedScale = want;
+                _appliedPx = pxPerPt;
+                _appliedSpeakerStyle = style;
+                if (isDefault)
+                {
+                    Body.style.fontSize = StyleKeyword.Null;
+                    Fill.style.fontSize = StyleKeyword.Null;
+                    Body.style.unityTextOutlineWidth = StyleKeyword.Null;
+                    _speaker.style.fontSize = StyleKeyword.Null;
+                    _speaker.style.unityTextOutlineWidth = StyleKeyword.Null;
+                    _speaker.style.marginBottom = StyleKeyword.Null;
+                    _speaker.style.paddingLeft = StyleKeyword.Null;
+                    _speaker.style.paddingRight = StyleKeyword.Null;
+                    _speaker.style.paddingTop = StyleKeyword.Null;
+                    _speaker.style.paddingBottom = StyleKeyword.Null;
+                    _speaker.style.borderBottomWidth = StyleKeyword.Null;
+                    _bandOutsetX = BandOutsetX; _bandOutsetY = BandOutsetY;
+                    Band.style.left = -BandOutsetX; Band.style.right = -BandOutsetX;
+                    Band.style.top = -BandOutsetY; Band.style.bottom = -BandOutsetY;
+                    More.style.width = MoreW; More.style.height = MoreH;
+                    if (_moreShown) More.style.right = Bare ? -(BandOutsetX + MoreW + MoreOutset) : MoreInset;
+                    return true;
+                }
+                float bodyFont = SubtitleScale.CrispFontSize(SubtitleScale.BaseBodyFontSize, want, pxPerPt);
+                Body.style.fontSize = bodyFont;
+                Fill.style.fontSize = bodyFont;
+                Body.style.unityTextOutlineWidth = SubtitleScale.BaseBodyOutlineWidth * want;
+                float baseSpk = style == 2 ? SubtitleScale.BaseGoldSpeakerFontSize : SubtitleScale.BaseSpeakerFontSize;
+                _speaker.style.fontSize = SubtitleScale.CrispFontSize(baseSpk, want, pxPerPt);
+                _speaker.style.unityTextOutlineWidth = SubtitleScale.BaseSpeakerOutlineWidth * want;
+                _speaker.style.marginBottom = Mathf.Round(2f * want);
+                bool badge = style == 1;
+                _speaker.style.paddingLeft = Mathf.Round((badge ? 8f : 4f) * want);
+                _speaker.style.paddingRight = Mathf.Round((badge ? 8f : 4f) * want);
+                _speaker.style.paddingTop = badge ? Mathf.Max(1f, Mathf.Round(want)) : 0f;
+                _speaker.style.paddingBottom = badge ? Mathf.Max(1f, Mathf.Round(want)) : 0f;
+                _speaker.style.borderBottomWidth = style == 2 ? Mathf.Max(1f, Mathf.Round(want)) : StyleKeyword.Null;
+                _bandOutsetX = Mathf.Max(BandFeather, Mathf.Round(BandOutsetX * want));
+                _bandOutsetY = Mathf.Max(BandFeather, Mathf.Round(BandOutsetY * want));
+                Band.style.left = -_bandOutsetX; Band.style.right = -_bandOutsetX;
+                Band.style.top = -_bandOutsetY; Band.style.bottom = -_bandOutsetY;
+                float moreW = Mathf.Round(MoreW * want), moreH = Mathf.Round(MoreH * want);
+                More.style.width = moreW; More.style.height = moreH;
+                if (_moreShown) More.style.right = Bare ? -(_bandOutsetX + moreW + MoreOutset) : MoreInset;
+                return true;
             }
 
             internal void SetBare(bool bare)
@@ -1802,7 +2033,8 @@ namespace FFXU.Runtime.UI
                 _moreShown = show;
                 if (show)
                 {
-                    More.style.right = Bare ? -(BandOutsetX + MoreW + MoreOutset) : MoreInset;
+                    float moreW = More.style.width.value.value > 0f ? More.style.width.value.value : MoreW;
+                    More.style.right = Bare ? -(_bandOutsetX + moreW + MoreOutset) : MoreInset;
                     More.style.bottom = Bare ? 0f : 2f;
                 }
                 Ui.Show(More, show);
@@ -1973,12 +2205,13 @@ namespace FFXU.Runtime.UI
             }
             private readonly Ui _ui;
 
-            internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect)
+            internal Window(VisualElement root, Ui ui, int id, Func<Rect> partyRect, Func<Rect> skipFmvRect = null)
             {
                 _ui = ui;
                 Root = root;
                 Id = id;
                 _partyRect = partyRect;
+                _skipFmvRect = skipFmvRect;
                 Panel = Ui.Panel(root, "message-" + id);
                 Band = new VisualElement { name = "bare-band", pickingMode = PickingMode.Ignore };
                 Band.AddToClassList("message-band");
@@ -2072,6 +2305,8 @@ namespace FFXU.Runtime.UI
                 _tight = false;
                 AlignBody(false);
                 SetBare(false);
+                SetSubtitle(false);
+                SyncSubtitleScale(1f, -1f);
                 SetMore(false);
                 _subtitleInput = null;
                 SetSpeaker("", 0);
@@ -2125,11 +2360,27 @@ namespace FFXU.Runtime.UI
                 // (lane B216: both looks)
                 if (!Borderless && !UseFrameRect && IsBlitzAnchor(PointAnchor))
                     at.x = Mathf.Max(EdgeMargin, at.x - BareNameGap(Bare, PointAnchor));
+                // lane B282: bigger bottom battle subtitles grow upward from the game's bottom edge
+                if (UseFrameRect && Subtitle && _appliedScale > 1.0001f && FrameAnchor == 4 && FrameY1 >= 340f)
+                {
+                    float bottom = Mathf.Min(view.y - EdgeMargin, FrameY1 * (view.y / 416f));
+                    if (at.y + size.y > bottom) at.y = Mathf.Max(EdgeMargin, bottom - size.y);
+                }
                 float maxWidth = float.PositiveInfinity;
                 if (UseFrameRect && _partyRect != null)
                     at = ClearObstacle(view, size, at, _partyRect(), out maxWidth);
+                if (!UseFrameRect && Subtitle && _skipFmvRect != null)
+                {
+                    at = ClearLeftObstacle(view, size, at, _skipFmvRect(), out float leftMax);
+                    if (leftMax < maxWidth) maxWidth = leftMax;
+                }
                 ApplyWidthLimit(view, maxWidth);
                 SyncTight();
+                if (Subtitle && Mathf.Abs(_appliedScale - 1f) > 1e-4f && _appliedPx > 0f)
+                {
+                    at.x = SubtitleScale.SnapToPixel(at.x, _appliedPx);
+                    at.y = SubtitleScale.SnapToPixel(at.y, _appliedPx);
+                }
                 PlacedBox = new Rect(at, size);
                 if (Bare && !float.IsNaN(_shift)) at.y += _shift;
                 if (Panel.style.left.keyword != StyleKeyword.Undefined

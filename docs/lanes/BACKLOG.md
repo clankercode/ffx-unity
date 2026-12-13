@@ -778,11 +778,25 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
 - **Macalania cloister skip** (owner, 16:5x): offered on the way in, when the cloister is in its solved state
   before Seymour; a choice then leaves the skip not working on the way out. Owner save 290 (after Seymour) for the
   way out: `.scratch/owner-2026-12-13d/`. → **lane B268 `macalania-cloister`** (Opus high; brief
-  `docs/lanes/briefs/B268-macalania-cloister.md`).
+  `docs/lanes/briefs/B268-macalania-cloister.md`). **LANDED 855628a6b** (31b26f8e3; Opus medium review REVIEW2:
+  land with follow-ups, fix cb41b5dfd `--cloister-linger=S`; the offer only in each trial's unsolved window
+  (Macalania 1542-1549, others 0), the way out goes forward to the Great Hall (106, entrance 1, story 1550 as the
+  game writes); native 22/22, mutation caught, Cloister 10/10, live x-boss PASS, sweep 3/3). Owner check 249.
+  Follow-ups:
+  - (a) `AChoiceOnTheWayInDoesNotHideTheOfferOnTheWayOut` also passes on the old code;
+  - (b) Macalania below 1542 says "not yet open" where the others say "not done";
+  - (c) no native test runs the exit step (live runs only).
 - **Owner idea 2026-12-13 17:2x:** in battle, an icon over each enemy that can still teach Kimahri a Ronso Rage
   (Lancet), as a Lua mod. Needs Lua API 10 (each enemy's Rage, Kimahri's learnt Rages, a learnt event) and a
   bundled `ronso-hint` mod with original icon art → **lane B270 `ronso-hint`** (agy Neon; brief
   `docs/lanes/briefs/B270-ronso-hint.md`).
+  **LANDED 0affc37b1** (e16a111c9; Opus high review: land with follow-ups, 4 fixes: no game names in git, bare
+  windows refuse buttons/lists/keys, cost A/B turns off only this mod, followed windows move by translate +
+  DynamicTransform: repaint +0.38 → +0.04 ms; native 645/0/4, ModdingTests 115/115, sweep 3/3, live x-boss
+  teach 2→0 / no-teach 0 / unjoined 0). Owner check 250. Follow-ups:
+  - (a) B272 battle-info moves to Lua API 11 on B270's API 10 pieces, keeping the translate move;
+  - (b) about +1.1 KB/frame GC outside the mods while followed windows show: trace with the alloc counter;
+  - (c) owner's call: marks show while Kimahri is KO'd or in reserve (rule keys on "joined"); only in battle?
 
 ## Owner bug reports 2026-12-13 13:55-17:16 (builds 150-151, triaged 2026-12-13 17:3x)
 
@@ -793,21 +807,86 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
 - **Battle info** (mcyt06 1602 Protect/Shell/Nul* visible while aiming, 1607 Anima's overdrive gauge shown when the
   game shows one, kami00_a 1401 weapons on the party-switch portraits, maca02 1703 Encounters mod HP bars drawn for
   enemies out of view) → **lane B272 `battle-info`** (agy Neon; brief `docs/lanes/briefs/B272-battle-info.md`).
+  **Landed 4f5896f9c** (Opus high review: land with follow-ups, 4 fixes: limit fields pushed on change only (0 B/frame),
+  self-test aim race, an honest reserve check, fields moved to Lua API 11). Statuses while aiming, enemy Overdrive
+  gauges and the encounters mod's on-screen HP bars work; native 669/0/4, 294/294, sweep 3/3. Owner checks 256-258.
+  Not fixed: weapons on the switch portraits for members who start in reserve (the game never loads their weapon
+  actors) → **lane B284 `reserve-weapons`** (brief `docs/lanes/briefs/B284-reserve-weapons.md`; Opus medium, started 23:0x).
+  Post-land: native clippy/build/tests clean; EditMode 184/185 on the first run, then 185/185. The one failure was
+  `ModdingTests.NativeCapsStopPatternDos` tripping the shared "a test changed the machine's real settings files"
+  guard (settings.json hash changed mid-run), not its own assertion. Follow-up: find what writes the real
+  settings.json during EditMode runs (another Unity job or player on this machine?) and make the guard name it.
 - Queued, to brief when a slot frees:
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
     medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
+    **Landed dd79bbcb6** (Opus medium review: land with follow-ups; fix 179e6d25e makes the cap a window fit,
+    `InterfaceScale.FitPanel`: 162% on landscape windows, 121% portrait; owner check 247). Follow-ups: (a) owner
+    decided 2026-12-13: no bigger than the fit; a much better scaler that goes way smaller; (b) live size while
+    dragging; (c) Esc-box threshold in portrait. All three → **lane B280 `ui-scale-2`** (Opus high; brief
+    `docs/lanes/briefs/B280-ui-scale-2.md`).
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
     names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
     `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
+    **Landed e68017f18** (a178c8f6c; Opus review: land with follow-ups, 4 fixes: the plain-name lookup read the
+    dictionary section table at the wrong offset (the lane's fixture shared the mistake), now codes 0x19/0x1a from
+    base −0x4c with untracked reads and a regression test; shadow checkpoint no longer flags marked lines; a long
+    line wrapped; a game name removed). Native 661/0, GameUi|MessageView|MessagePages|Shadow 133/133, sweep 3/3,
+    live devsave 28: a non-party speaker splits in EN Tinted
+    (DE Tinted: only party lines seen), Legacy inline. Owner check 252. Follow-ups: (a) a word before or after the
+    name macro is not split (DE 7 lines, CH 6, KR 12); (b) the plain-text path is proven by tests only (mcfr01,
+    stbv01 not reached live).
   - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
     sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,
     2026-12-13 18:2x; brief `docs/lanes/briefs/B275-sphere-playback.md`; no earlier Jecht fix found in git).
+    **Landed 0ea467332** (own Opus medium review: land with follow-ups, no must-fix). The flicker's cause was
+    already fixed by B261 effect-hold (in 153); this lane pins it with a test of sphere sheets' unused UVs, adds
+    `--pose-warp-scene` and fixes the probe and warp self-tests. Owner check 248.
   - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
     not at a glance) and one for S.Lv progress to the next level. → B277 `party-bars`.
+    **Landed 8757ac933** (Opus review: land with follow-ups). Thin HP/MP/S.Lv bars under the numbers in every row,
+    B94 colours on HP, S.Lv progress from native AP and AP-to-next; Formation rows get them too. Owner check 253.
+    Follow-up: `PartyPickerView` HP bar flags only <=25% and KO, not B94's <50% orange; S.Lv bar there if room.
+  - **Flame stick** B276 **landed 35e3d714e** (Opus high review: land with follow-ups, fix b0f2204c4: the flame
+    re-reads the weapon's drawn line every frame, which also fixed Lulu's doll). Owner check 255. Follow-ups:
+    (a) an enemy burning weapon not seen live; (b) `WeaponLine` takes the largest part's longest bounds axis: census
+    all weapon models; (c) one image-based check (fire pixels against blade pixels).
+  - **Always-on Sensor** (owner request 2026-12-13, beside AP share) → **lane B281 `always-sensor`** (agy Neon; brief
+    `docs/lanes/briefs/B281-always-sensor.md`). **Landed 6c7029141** (agy Neon review: land with follow-ups).
+    Settings › Game "Sensor: Off / Always on" and `--always-sensor`; native reads it without writing game memory;
+    hidden-from-Sensor fiends stay hidden. Owner check 254. Follow-ups: (a) AP share row should grey under its
+    command line like Sensor's; (b) a Rust test of the `read()` forwarder; (c) `Interop/README.md` says 230 symbols
+    (252 now).
+  - **Subtitle size** (owner request 2026-12-13 22:xx: "scaling for just subtitles (on top of UI scaling)") → **lane
+    B282 `subtitle-scale`** (agy Neon; brief `docs/lanes/briefs/B282-subtitle-scale.md`).
+    **Landed 759ffd121** (b8ba093d9; Opus medium review: land with follow-ups, no fixes). Settings › Interface
+    "Subtitle size" 50%-200% on top of Interface scale, `--subtitle-scale=N`; one helper
+    (`SubtitleScale.MultiplierForPanel`) sizes bare lines (cutscene, field, battle, movie subtitles, speaker
+    names, band); framed boxes, choices, blitzball labels and menus keep their size; 100% draws as before.
+    Grows upward, clears the battle party panel and Skip FMV; 20/20 tests. Owner check 259. Follow-ups: (a) merging
+    B280 `ui-scale-2` gives 2 small text conflicts (OptionsPanel Scale-row callback + Confirm dispatch,
+    `UserSettings.Clamp`): keep both, and B280's Confirm(row) must still reset Subtitle size; (b) plateless field
+    prompts (examine lines) also scale, by the same bare-line rule.
+  - **Small follow-ups** (B277 review, B281 review follow-ups a and c) → **lane B285 `small-followups`** (agy
+    Neon). **Landed 785835d10** (7596283d7; Opus medium review: land with follow-ups, 1 fix c34cde063: a pinned row
+    lost its grey after Refresh, e.g. after F7). The party picker's HP bar uses B94's rule (orange under 50%,
+    red-orange at 25% or less, KO wins); every command-line Settings row greys in `OptionsPanel.Choice`;
+    `Interop/README.md` says how to count `ffxu_*` symbols (253). Owner check 260. Nits: Classic bar-track style
+    nobody asked for, duplicate Classic USS rules, KO derived twice.
+  - **Blitzball auto Tech Copy** (owner request 2026-12-13 22:3x: press Tech Copy for the player so fast play
+    doesn't miss chances; the copy can still fail; a small Blitzball section beside AP share) → **lane B283
+    `blitz-techcopy`** (Opus high; brief `docs/lanes/briefs/B283-blitz-techcopy.md`).
+  - **Audio pauses during loads** (owner message 19:4x): the base game never stops sound for a load. → B279
+    `load-audio` (agy Neon). **Landed 798bd7982** (8fb096038; agy Neon review: land, no fixes). The room-load and
+    foliage-reveal holds paused the whole mix after 0.25 s; they now hold only the game's updates. Only the Esc menu
+    and "Pause while minimized" pause sound (an IL-scanning test enforces it). Load-anywhere out of a battle, scene
+    or movie ducks only until the loaded room's map change starts. Pauses from loads 0 in every live run (battle
+    ×1/×2 both looks, room change, title reloads, 7 load-anywhere places), 151/151, 2 mutations caught, sweep 3/3.
+    Owner check 251. Follow-ups: (a) `LoadingScreen` could clear on `host.GameStopped`; (b) `ResultsLoadFlashTest`
+    should wait for foliage reveals over 1 s.
 
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 

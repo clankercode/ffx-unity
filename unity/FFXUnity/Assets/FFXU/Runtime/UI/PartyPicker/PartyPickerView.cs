@@ -29,6 +29,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         private const byte TapUp = 0x01, TapDown = 0x02, TapConfirm = 0x04, TapCancel = 0x08, TapL1 = 0x10, TapR1 = 0x20;
         private const byte TapNav = TapUp | TapDown | TapConfirm | TapL1 | TapR1;
         private const byte TapAll = TapNav | TapCancel;
+        internal const string HpLowClass = "picker-hp-low";
+        internal const string HpCriticalClass = "picker-hp-critical";
+        internal const string HpKoClass = "picker-hp-ko";
         private static readonly Color RemasteredBack = new Color32(10, 30, 40, 255);
         private static readonly Color ClassicBack = new Color32(10, 14, 42, 255);
 
@@ -626,6 +629,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         // ---- self-check hooks ----
         internal VisualElement? CardElement(int slot) => (uint)slot < _slots.Length ? _slots[slot].Root : null;
 
+        internal void BindCardForTest(int slot, PickerRow row, bool marked = false)
+        {
+            if ((uint)slot < _slots.Length) _slots[slot].Bind(row, marked);
+        }
+
         internal bool ClickForTest(int slot)
         {
             if (!CardsOpen || slot >= _model.Rows.Count) return false;
@@ -650,6 +658,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             private readonly int _slot;
             private int _shownLevel = -1;
             private uint _shownHp = uint.MaxValue, _shownMaxHp = uint.MaxValue, _shownMp = uint.MaxValue, _shownMaxMp = uint.MaxValue;
+            private bool _shownKo;
 
             internal Card(VisualElement parent, VisualElement safePanel, PartyPickerStage stage, int slot)
             {
@@ -722,30 +731,34 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Root.EnableInClassList("picker-card-active", row.Active);
                 Ui.Text(_name, row.Name);
                 if (row.Level != _shownLevel) { _shownLevel = row.Level; Ui.Text(_level, $"SLv {row.Level}"); }
-                if (row.Hp != _shownHp || row.MaxHp != _shownMaxHp)
+                bool ko = row.Ko || (row.MaxHp > 0u && row.Hp == 0u);
+                if (row.Hp != _shownHp || row.MaxHp != _shownMaxHp || ko != _shownKo)
                 {
-                    _shownHp = row.Hp; _shownMaxHp = row.MaxHp;
+                    _shownHp = row.Hp; _shownMaxHp = row.MaxHp; _shownKo = ko;
                     Ui.Text(_hp, $"{row.Hp}/{row.MaxHp}");
-                    Fill(_hpBar, row.Hp, row.MaxHp);
-                    bool critical = row.MaxHp > 0 && row.Hp > 0 && row.Hp * 4u <= row.MaxHp;
-                    bool ko = row.MaxHp > 0 && row.Hp == 0;
-                    _hpBar.EnableInClassList("picker-hp-low", critical);
-                    _hpBar.EnableInClassList("picker-hp-ko", ko);
+                    PartyBars.ApplyFill(_hpBar, PartyBars.VitalFill(row.Hp, row.MaxHp));
+                    ApplyHpState(PartyBars.ClassifyHp(row.Hp, row.MaxHp, ko));
                 }
                 if (row.Mp != _shownMp || row.MaxMp != _shownMaxMp)
                 {
                     _shownMp = row.Mp; _shownMaxMp = row.MaxMp;
                     Ui.Text(_mp, $"{row.Mp}/{row.MaxMp}");
-                    Fill(_mpBar, row.Mp, row.MaxMp);
+                    PartyBars.ApplyFill(_mpBar, PartyBars.VitalFill(row.Mp, row.MaxMp));
                 }
                 Model.Sync(_slot);
             }
 
-            private static void Fill(VisualElement bar, uint value, uint max)
+            private void ApplyHpState(BattleHudView.HpState state)
             {
-                float f = max > 0 ? Mathf.Clamp01(value / (float)max) : 0f;
-                var want = Length.Percent(f * 100f);
-                if (bar.style.width != want) bar.style.width = want;
+                bool low = state == BattleHudView.HpState.Low;
+                bool critical = state == BattleHudView.HpState.Critical;
+                bool ko = state == BattleHudView.HpState.Ko;
+                _hpBar.EnableInClassList(HpLowClass, low);
+                _hpBar.EnableInClassList(HpCriticalClass, critical);
+                _hpBar.EnableInClassList(HpKoClass, ko);
+                _hp.EnableInClassList(HpLowClass, low);
+                _hp.EnableInClassList(HpCriticalClass, critical);
+                _hp.EnableInClassList(HpKoClass, ko);
             }
 
             /// <summary>A card's width beyond its frameless 3D model (0: the model spans the full column width).</summary>
@@ -776,10 +789,12 @@ namespace FFXU.Runtime.UI.PartyPicker
                 Ui.Text(_level, "SLv 99");
                 Ui.Text(_hp, "9999/9999");
                 Ui.Text(_mp, "999/999");
-                Fill(_hpBar, 1, 1);
-                Fill(_mpBar, 1, 1);
+                PartyBars.ApplyFill(_hpBar, 1f);
+                PartyBars.ApplyFill(_mpBar, 1f);
+                ApplyHpState(BattleHudView.HpState.Normal);
                 _shownLevel = -1;
                 _shownHp = _shownMaxHp = _shownMp = _shownMaxMp = uint.MaxValue;
+                _shownKo = false;
             }
 
             internal void Hide() => Ui.Show(Root, false);

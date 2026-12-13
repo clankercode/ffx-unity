@@ -18,7 +18,7 @@ namespace FFXU.Runtime.UI
     internal sealed class BattleHudView
     {
         internal const int FirstMonster = 20;
-        private readonly VisualElement _root, _safe, _party;
+        private readonly VisualElement _root, _safe, _party, _enemyOd;
         private readonly BattlePortraits _portraits = new();
         private readonly CtbBar _bar;
         /// <summary>Lane B28: the Overdrive mini-games' screens.</summary>
@@ -31,6 +31,15 @@ namespace FFXU.Runtime.UI
         internal BattleCameraBar CameraBar => _cameraBar;
         private readonly List<Gauge> _gauges = new();
         private readonly List<int> _gaugeActors = new();
+        private readonly List<EnemyGauge> _enemyGauges = new();
+        private readonly List<int> _enemyGaugeActors = new();
+        private int _enemyOdLookRevision = -1;
+        /// <summary>
+        /// Lane B272: set by <c>FFXU.Modding.ModRuntime</c>; returns true when the bundled <c>encounters</c> mod is
+        /// already drawing a floating window (including Overdrive bar) for monster <c>actorIndex</c>, so
+        /// <see cref="BattleHudView"/> does not draw a duplicate bar.
+        /// </summary>
+        internal static System.Func<int, bool> EnemyOverdriveCoveredByMod;
 
         /// <summary>
         /// The Overdrive gauges as drawn, for the checks: per shown party row its actor, the fill (0..1) and whether it
@@ -41,6 +50,14 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++)
                 yield return (_gaugeActors[i], _gauges[i].LimitShown, _gauges[i].LimitGlows);
         }
+
+        /// <summary>For the checks (lane B272): enemy Overdrive gauges drawn by the native HUD fallback.</summary>
+        internal IEnumerable<(int Actor, float Fill, bool Glows)> EnemyOverdrives()
+        {
+            for (int i = 0; i < _enemyGaugeActors.Count && i < _enemyGauges.Count; i++)
+                yield return (_enemyGaugeActors[i], _enemyGauges[i].LimitShown, _enemyGauges[i].LimitGlows);
+        }
+        internal int EnemyOverdriveCount => _enemyGaugeActors.Count;
         private readonly List<Pop> _pops = new();
         private readonly List<Renderer> _popRenderers = new();
         private int _popCount;
@@ -87,6 +104,11 @@ namespace FFXU.Runtime.UI
             _party.AddToClassList("battle-party");
             _party.style.right = BattleLayout.Margin; _party.style.bottom = BattleLayout.Margin;
             Ui.Show(_party, false);
+            _enemyOd = Ui.Panel(_safe, "battle-enemy-od");
+            _enemyOd.AddToClassList("battle-enemy-od");
+            _enemyOd.EnableInClassList("enemy-od-classic", Looks.LiveLook.Classic);
+            _enemyOd.style.left = BattleLayout.Margin; _enemyOd.style.top = 44f;
+            Ui.Show(_enemyOd, false);
             _overdrive = new OverdriveScreens(_safe);
             _cameraBar = new BattleCameraBar(_safe, _cameras);
         }
@@ -112,6 +134,7 @@ namespace FFXU.Runtime.UI
             }
             for (int i = count; i < _gauges.Count; i++) Ui.Show(_gauges[i].Root, false);
             Ui.Show(_party, count > 0);
+            RenderEnemyOverdrives(s, text, data, battle);
 
             // the bar takes the edge above the gauges
             float top = BattleLayout.Margin, room = _safe.layout.height - top - BattleLayout.Margin - 12
@@ -455,8 +478,47 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void PulseGauges(bool bright)
         {
-            if (!Shown || _gaugeActors.Count == 0) return;
+            if (!Shown) return;
             for (int i = 0; i < _gaugeActors.Count && i < _gauges.Count; i++) _gauges[i].Pulse(bright);
+            for (int i = 0; i < _enemyGaugeActors.Count && i < _enemyGauges.Count; i++) _enemyGauges[i].Pulse(bright);
+        }
+
+        private void RenderEnemyOverdrives(Snapshot s, UiText text, BattleData data, bool battle)
+        {
+            if (_enemyOdLookRevision != Looks.LiveLook.Revision)
+            {
+                _enemyOdLookRevision = Looks.LiveLook.Revision;
+                _enemyOd.EnableInClassList("enemy-od-classic", Looks.LiveLook.Classic);
+            }
+            int enemyCount = 0;
+            _enemyGaugeActors.Clear();
+            if (battle && data.Available && data.View.InBattle)
+            {
+                var view = data.View;
+                int magic = s.Effects.Magic;
+                var covered = EnemyOverdriveCoveredByMod;
+                for (int i = 0; i < view.BattlerCount; i++)
+                {
+                    var info = view.Battlers[i];
+                    if (!EnemyLimitRules.ShouldShow(info, view.BattleActive, magic)) continue;
+                    if (covered != null && covered(info.Index)) continue;
+                    if (enemyCount == _enemyGauges.Count) _enemyGauges.Add(new EnemyGauge(_enemyOd));
+                    _enemyGaugeActors.Add(info.Index);
+                    _enemyGauges[enemyCount++].Show(data.Name(s, text, info.Index), info);
+                }
+            }
+            for (int i = enemyCount; i < _enemyGauges.Count; i++) Ui.Show(_enemyGauges[i].Root, false);
+            Ui.Show(_enemyOd, enemyCount > 0);
+        }
+
+        /// <summary>Lane B272: test helper to show an enemy overdrive gauge in the native HUD fallback.</summary>
+        internal void ShowEnemyGaugeForTest(string name, BattlerInfo info)
+        {
+            if (_enemyGauges.Count == 0) _enemyGauges.Add(new EnemyGauge(_enemyOd));
+            _enemyGaugeActors.Clear();
+            _enemyGaugeActors.Add(info.Index);
+            _enemyGauges[0].Show(name, info);
+            Ui.Show(_enemyOd, true);
         }
 
         internal bool GaugeBrightForTest(int index) =>
@@ -638,6 +700,60 @@ namespace FFXU.Runtime.UI
                     }
                 }
                 if (now != _now) { _now = now; Root.EnableInClassList("party-now", now); }
+            }
+        }
+
+        /// <summary>
+        /// Lane B272: fallback enemy Overdrive gauge in <see cref="BattleHudView"/> when the game's
+        /// <c>MsGetChrLimitBarFlag</c> is active and no mod window is already showing it.
+        /// </summary>
+        private sealed class EnemyGauge
+        {
+            internal readonly VisualElement Root;
+            private readonly Label _name;
+            private readonly VisualElement _odStat, _odFill;
+            private int _shownLimit = -1, _shownLimitMax = -1;
+            private bool _full, _bright;
+            internal float LimitShown { get; private set; }
+            internal bool LimitGlows => _full;
+
+            internal EnemyGauge(VisualElement parent)
+            {
+                Root = Box(parent, "enemy-od-row");
+                var head = Box(Root, "enemy-od-head");
+                _name = Ui.Label(head, "enemy-od-name");
+                Ui.Label(head, "party-tag", "OVERDRIVE");
+                _odStat = Box(Root, "enemy-od-stat");
+                var meter = Box(_odStat, "party-meter");
+                _odFill = Box(meter, "party-fill");
+                _odFill.AddToClassList("party-fill-od");
+            }
+
+            internal void Pulse(bool bright)
+            {
+                bright &= _full;
+                if (bright != _bright) { _bright = bright; _odStat.EnableInClassList("party-od-bright", bright); }
+            }
+
+            internal void Show(string name, BattlerInfo info)
+            {
+                Ui.Show(Root, true);
+                Ui.Text(_name, name);
+                int limit = info.Limit, limitMax = info.LimitMax;
+                if (limit != _shownLimit || limitMax != _shownLimitMax)
+                {
+                    _shownLimit = limit; _shownLimitMax = limitMax;
+                    LimitShown = EnemyLimitRules.Fill(info);
+                    _odFill.style.width = Length.Percent(LimitShown * 100f);
+                    bool full = info.LimitFull;
+                    if (full != _full)
+                    {
+                        _full = full;
+                        Root.EnableInClassList("party-od-full", full);
+                        _odStat.EnableInClassList("party-od-full", full);
+                        if (!full && _bright) { _bright = false; _odStat.EnableInClassList("party-od-bright", false); }
+                    }
+                }
             }
         }
 

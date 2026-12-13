@@ -44,6 +44,8 @@ namespace FFXU.Runtime.Looks.Fire
         private string? _giveFirestrike;
         private string? _party;
         private int _weaponShots;
+        private int _weaponTrack;
+        private bool _weaponLive;
         private bool _done;
 
         private readonly ConcurrentQueue<(string Path, byte[] Pixels, int Width, int Height)> _queue =
@@ -98,6 +100,10 @@ namespace FFXU.Runtime.Looks.Fire
             test._giveFirestrike = GameSettings.Arg("give-firestrike");
             test._party = GameSettings.Arg("party");
             test._weaponShots = Math.Max(0, GameSettings.Int("torch-bob-weapon-shots", 0));
+            // lane B276: per-frame weapon-flame track (frames per phase)
+            test._weaponTrack = Math.Max(0, GameSettings.Int("torch-bob-weapon-track", 0));
+            // lane B276 (B253 follow-up 1): F7 mid-battle and a second battle, live
+            test._weaponLive = GameSettings.Flag("torch-bob-weapon-live");
         }
 
         /// <summary>Lane B178: "2,5" → {2, 5} (character save indices), null when empty or unreadable.</summary>
@@ -328,6 +334,13 @@ namespace FFXU.Runtime.Looks.Fire
             if (_weaponShots > 0)
             {
                 yield return RunWeaponFireCheck(host, effects, fireRt, Late);
+                yield break;
+            }
+
+            if (_weaponTrack > 0)
+            {
+                yield return RunWeaponTrack(host, effects, fireRt, Late, finish: !_weaponLive);
+                if (_weaponLive && !_done) yield return RunWeaponLive(host, fireRt, Late);
                 yield break;
             }
 
@@ -982,6 +995,329 @@ namespace FFXU.Runtime.Looks.Fire
             }
             File.WriteAllText(Path.Combine(_outDir, "weapon-census.txt"), census.ToString());
             Finish(true, summary + $" out={_outDir}");
+        }
+
+        /// <summary>
+        /// Lane B276 (<c>--torch-bob-weapon-track=FRAMES</c>, battle only): for each speed of <c>--torch-bob-speeds</c>
+        /// (default 1, 1.5, 2) FRAMES rendered frames at 60 fps, attacking with <c>--torch-bob-attack</c>. Every frame
+        /// writes one line of <c>weapon-track.jsonl</c> per shown weapon of a character with weapon fire: the weapon's
+        /// own line as drawn (<see cref="StateView3D.WeaponLine"/>: grip and tip), its Remastered flame (a sheet's two ends,
+        /// a plume's base, the lean) and how far each lies off the blade, in world units and in pixels. With
+        /// <c>--torch-bob-clip</c> the frames are also saved (<c>clip-weapon-xS/NNNN.jpg</c>). Writes a per-speed summary
+        /// to <c>weapon-track.txt</c>; passes when frames were tracked (the numbers are the evidence).
+        /// </summary>
+        private IEnumerator RunWeaponTrack(GameHost host, EffectsRuntime effects, FireRuntime fireRt, Func<bool> late, bool finish = true)
+        {
+            var game = host.Game!;
+            var world = StateView3D.Instance;
+            if (world == null) { Finish(false, "no StateView3D"); yield break; }
+            bool attack = GameSettings.Flag("torch-bob-attack");
+            double[] speeds = GameSettings.Arg("torch-bob-speeds") is { Length: > 0 } ? _speeds : new[] { 1.0, 1.5, 2.0 };
+            if (_clip)
+            {
+                _encoder = new Thread(EncodeLoop) { IsBackground = true, Name = "torch-bob clip encoder" };
+                _encoder.Start();
+            }
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = _fps;
+            var summary = new StringBuilder(4096);
+            summary.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "battle={0} level={1} screen={2}x{3} look={4} attack={5} frames={6} fps={7}",
+                _battleArg, host.View.Current!.World.Level, Screen.width, Screen.height, LiveLook.Classic ? "classic" : "remastered",
+                attack, _weaponTrack, _fps));
+            var buf = new FireSource[1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources];
+            var sb = new StringBuilder(2048);
+            var prevMid = new Dictionary<ushort, (Vector3 Blade, Vector3 Flame, Vector3 Lean, int Frame)>();
+            double attackAt = Time.realtimeSinceStartupAsDouble + 0.5;
+            int tracked = 0;
+            RenderTexture? rt = null, small = null;
+            using var jsonl = new StreamWriter(Path.Combine(_outDir, "weapon-track.jsonl"), false, new UTF8Encoding(false));
+            try
+            {
+                foreach (double speed in speeds)
+                {
+                    game.SetSpeed(speed);
+                    for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 0.75;)
+                        yield return null;
+                    string phase = string.Format(CultureInfo.InvariantCulture, "x{0:0.##}", speed);
+                    string? clipDir = _clip ? Path.Combine(_outDir, "clip-weapon-" + phase) : null;
+                    if (clipDir != null) Directory.CreateDirectory(clipDir);
+                    var offRoot = new List<double>(); var offTip = new List<double>(); var offLine = new List<double>();
+                    var offPx = new List<double>(); var leanStep = new List<double>(); var gain = new List<double>();
+                    prevMid.Clear();
+                    double tStart = Time.realtimeSinceStartupAsDouble;
+                    for (int f = 0; f < _weaponTrack; f++)
+                    {
+                        if (late()) { Finish(false, $"timed out in weapon track {phase}"); yield break; }
+                        if (attack && Time.realtimeSinceStartupAsDouble > attackAt && host.View.Current is { } s0 && s0.Menus.BattleWindow != 0)
+                        {
+                            host.TapUpdates(s0.Menus.BattleDepth == 0 && s0.Menus.BattleCursor != 0 ? 0xc8 : 0x1c, 1);
+                            attackAt = Time.realtimeSinceStartupAsDouble + 0.45;
+                        }
+                        yield return new WaitForEndOfFrame();
+                        var snap = host.View.Current;
+                        var cam = StateView3D.ClassicCamera;
+                        if (snap == null || !snap.World.Battle) break;
+                        var fire = fireRt.Fire;
+                        int n = fire != null ? fire.CopyActiveSources(buf) : 0;
+                        float dt = Time.unscaledDeltaTime;
+                        sb.Clear();
+                        sb.Append(string.Format(CultureInfo.InvariantCulture,
+                            "{{\"phase\":\"{0}\",\"f\":{1},\"t\":{2:F4},\"dt\":{3:F4},\"speed\":{4:F2},\"span\":{5:F0},\"alpha\":{6:F3},\"snapUpd\":{7},\"capUpd\":{8},\"rev\":{9},\"fdt\":{10:F4},\"gt\":{11:F5},\"cut\":{12},\"w\":[",
+                            phase, f, Time.realtimeSinceStartupAsDouble - tStart, dt, speed, host.View.Span, host.View.Alpha,
+                            snap.Update, effects.Draw.Capture.Update, effects.Draw.Revision, fire?.FrameDt ?? 0f,
+                            host.View.Previous is { } pv ? pv.GameTime + (snap.GameTime - pv.GameTime) * host.View.Alpha : snap.GameTime,
+                            host.View.Cut ? 1 : 0));
+                        bool firstW = true;
+                        foreach (var a in snap.Actors)
+                        {
+                            if (a.Kind != 4 || WeaponFireTracker.IsArmourModel(a.Model)) continue;
+                            if (!world.WeaponLine(a.Slot, out var part, out var lg, out var ltp, out _) || part == null) continue;
+                            Vector3 grip = part.TransformPoint(lg), tip = part.TransformPoint(ltp);
+                            uint seed = 0x57455000u ^ ((uint)(ushort)a.Parent << 8) ^ a.Slot;
+                            int si = -1;
+                            for (int i = 0; i < n; i++) if (buf[i].IsWeaponFire && buf[i].Seed == seed) { si = i; break; }
+                            Vector3 bladeMid = 0.5f * (grip + tip);
+                            if (!firstW) sb.Append(',');
+                            firstW = false;
+                            sb.Append(string.Format(CultureInfo.InvariantCulture,
+                                "{{\"slot\":{0},\"chr\":{1},\"model\":\"{2}\",\"grip\":[{3:F3},{4:F3},{5:F3}],\"tip\":[{6:F3},{7:F3},{8:F3}]",
+                                a.Slot, a.Parent, a.Model, grip.x, grip.y, grip.z, tip.x, tip.y, tip.z));
+                            if (si >= 0)
+                            {
+                                var src = buf[si];
+                                Vector3 e0 = src.Base - src.BladeHalf, e1 = src.Base + src.BladeHalf;
+                                // the root is the sheet end nearer the grip
+                                if ((e1 - grip).sqrMagnitude < (e0 - grip).sqrMagnitude) { var tmp = e0; e0 = e1; e1 = tmp; }
+                                float dRoot = DistToSegment(e0, grip, tip), dTip = DistToSegment(e1, grip, tip);
+                                float dLine = DistToSegment(src.Base, grip, tip);
+                                float px = cam != null ? Mathf.Max(PxToSegment(cam, e0, grip, tip), PxToSegment(cam, e1, grip, tip)) : -1f;
+                                sb.Append(string.Format(CultureInfo.InvariantCulture,
+                                    ",\"sheet\":{0},\"base\":[{1:F3},{2:F3},{3:F3}],\"half\":[{4:F3},{5:F3},{6:F3}],\"lean\":[{7:F3},{8:F3},{9:F3}],\"h\":{10:F3},\"dRoot\":{11:F3},\"dTip\":{12:F3},\"dLine\":{13:F3},\"px\":{14:F1},\"gripToRoot\":{15:F3},\"tipToTip\":{16:F3}",
+                                    src.BladeSheet ? 1 : 0, src.Base.x, src.Base.y, src.Base.z, src.BladeHalf.x, src.BladeHalf.y, src.BladeHalf.z,
+                                    src.Lean.x, src.Lean.y, src.Lean.z, src.Height, dRoot, dTip, dLine, px,
+                                    (e0 - grip).magnitude, (e1 - tip).magnitude));
+                                offRoot.Add(dRoot); offTip.Add(dTip); offLine.Add(dLine);
+                                if (px >= 0f) offPx.Add(px);
+                                if (prevMid.TryGetValue(a.Slot, out var pm) && pm.Frame == f - 1 && dt > 1e-4f)
+                                {
+                                    float bladeSpeed = (bladeMid - pm.Blade).magnitude / dt;
+                                    leanStep.Add((src.Lean - pm.Lean).magnitude);
+                                    if (bladeSpeed > 0.5f) gain.Add(src.Lean.magnitude / bladeSpeed);
+                                    sb.Append(string.Format(CultureInfo.InvariantCulture, ",\"bladeV\":{0:F3},\"flameV\":{1:F3}",
+                                        bladeSpeed, (src.Base - pm.Flame).magnitude / dt));
+                                }
+                                prevMid[a.Slot] = (bladeMid, src.Base, src.Lean, f);
+                            }
+                            sb.Append('}');
+                            tracked++;
+                        }
+                        sb.Append("]}");
+                        jsonl.WriteLine(sb.ToString());
+                        if (clipDir != null) CaptureClipFrame(ref rt, ref small, Path.Combine(clipDir, $"{f:0000}.jpg"));
+                    }
+                    double elapsed = Time.realtimeSinceStartupAsDouble - tStart;
+                    string line = string.Format(CultureInfo.InvariantCulture,
+                        "{0}: {1:F1} fps root-off {2} tip-off {3} middle-off {4} px-off {5} lean-step {6} lean/blade-speed {7}",
+                        phase, _weaponTrack / Math.Max(elapsed, 1e-3), Dist(offRoot), Dist(offTip), Dist(offLine), Dist(offPx), Dist(leanStep), Dist(gain));
+                    summary.AppendLine(line);
+                    Debug.Log("ffxu weapon-track " + line);
+                }
+            }
+            finally
+            {
+                game.SetSpeed(1.0);
+                if (rt != null) { rt.Release(); Destroy(rt); }
+                if (small != null) { small.Release(); Destroy(small); }
+            }
+            File.WriteAllText(Path.Combine(_outDir, "weapon-track.txt"), summary.ToString());
+            if (_clip)
+            {
+                double drainEnd = Time.realtimeSinceStartupAsDouble + 60.0;
+                while (_pending > 0 && Time.realtimeSinceStartupAsDouble < drainEnd) yield return null;
+            }
+            if (finish || tracked == 0) Finish(tracked > 0, $"weapon track: {tracked} weapon-frames out={_outDir}");
+            else Debug.Log($"ffxu weapon-track: {tracked} weapon-frames");
+        }
+
+        /// <summary>
+        /// Lane B276 (<c>--torch-bob-weapon-live</c>, after the track; B253 follow-up 1): live, in this battle,
+        /// (a) F7 to Classic and back: no Remastered weapon flame while Classic, and every burning weapon's flame back on
+        /// its blade within <see cref="LiveBackFrames"/> drawn frames of the switch back; (b) the battle won and a second
+        /// one asked for: every burning weapon's flame on its blade again, its trail starting from rest (lean under
+        /// <see cref="LiveRestLean"/> on the first frame it is drawn). Writes <c>weapon-live.txt</c>.
+        /// </summary>
+        private IEnumerator RunWeaponLive(GameHost host, FireRuntime fireRt, Func<bool> late)
+        {
+            var game = host.Game!;
+            var world = StateView3D.Instance!;
+            var log = new StringBuilder(1024);
+            var buf = new FireSource[1 + FireDetector.MaxDetected + WeaponFireTracker.MaxWeaponSources];
+            bool ok = true;
+            game.SetSpeed(1.0);
+            for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 1.0;) yield return null;
+
+            // (a) F7 mid-battle
+            if (LiveLook.Switchable)
+            {
+                LiveLook.Set(true, "torch-bob weapon-live");
+                int classicFlames = 0;
+                for (int f = 0; f < 30 && !late(); f++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    classicFlames = Math.Max(classicFlames, CountWeaponFlames(fireRt, buf));
+                }
+                LiveLook.Set(false, "torch-bob weapon-live");
+                int backAt = -1;
+                float worst = 0f;
+                for (int f = 0; f < 60 && !late(); f++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    int on = MeasureOnBlade(host, world, fireRt, buf, out float off, out _);
+                    if (on > 0 && backAt < 0) backAt = f;
+                    if (on > 0) worst = Mathf.Max(worst, off);
+                }
+                bool pass = classicFlames == 0 && backAt >= 0 && backAt <= LiveBackFrames && worst <= LiveOffBlade;
+                ok &= pass;
+                log.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "f7: {0} classic-weapon-flames={1} back-after-frames={2} worst-root-off={3:F3}",
+                    pass ? "PASS" : "FAIL", classicFlames, backAt, worst));
+            }
+            else log.AppendLine("f7: skipped (look pinned)");
+
+            // (b) leave the battle and enter a fresh one
+            string[] parts = (_battleArg ?? "").Split(',');
+            bool asked = false;
+            if (parts.Length == 3 && ParseInt(parts[0], out int bf) && ParseInt(parts[1], out int bg) && ParseInt(parts[2], out int bn))
+            {
+                // won through the game's own end-of-battle path, then confirmed through the results (as FoliageSelfTest)
+                game.RequestBattleWin();
+                double winAt = Time.realtimeSinceStartupAsDouble, nextTap = winAt + 0.4;
+                while (!late())
+                {
+                    var cur = host.View.Current;
+                    if (cur != null && !cur.World.Battle && cur.World.PlayerControl && !cur.Menus.BattleEnd.Open
+                        && cur.Menus.MainMask == 0 && !cur.World.MapChange) break;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (cur != null && cur.World.Battle && cur.Menus.BattleWindow != 0 && !cur.Menus.BattleEnd.Open && now - winAt > 3.0)
+                    { game.RequestBattleWin(); winAt = now; }
+                    else if (now >= nextTap) { host.TapUpdates(0x1c, 2); nextTap = now + 0.35; }
+                    yield return null;
+                }
+                for (double t0 = Time.realtimeSinceStartupAsDouble; !late() && Time.realtimeSinceStartupAsDouble - t0 < 1.0;) yield return null;
+                asked = !late() && game.RequestBattle(bf, bg, bn);
+            }
+            if (asked)
+            {
+                while (!late() && (host.View.Current is not { } s3 || !s3.World.Battle || s3.World.MapChange)) yield return null;
+                int firstAt = -1;
+                float firstLean = -1f, worst = 0f;
+                for (int f = 0; f < 600 && !late(); f++)
+                {
+                    yield return new WaitForEndOfFrame();
+                    int on = MeasureOnBlade(host, world, fireRt, buf, out float off, out float lean);
+                    if (on == 0) continue;
+                    if (firstAt < 0) { firstAt = f; firstLean = lean; }
+                    worst = Mathf.Max(worst, off);
+                    if (f - firstAt > 120) break;
+                }
+                bool pass = firstAt >= 0 && worst <= LiveOffBlade && firstLean <= LiveRestLean;
+                ok &= pass;
+                log.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                    "re-enter: {0} first-flame-frame={1} first-lean={2:F3} worst-root-off={3:F3}",
+                    pass ? "PASS" : "FAIL", firstAt, firstLean, worst));
+            }
+            else { ok = false; log.AppendLine("re-enter: FAIL (could not leave and re-enter the battle: " + game.LastError + ")"); }
+            File.WriteAllText(Path.Combine(_outDir, "weapon-live.txt"), log.ToString());
+            Debug.Log("ffxu weapon-live:\n" + log);
+            Finish(ok, "weapon live: " + log.ToString().Replace('\n', ';'));
+        }
+
+        private const int LiveBackFrames = 2;
+        private const float LiveOffBlade = 0.05f, LiveRestLean = 0.05f;
+
+        private static int CountWeaponFlames(FireRuntime fireRt, FireSource[] buf)
+        {
+            int n = fireRt.Fire != null ? fireRt.Fire.CopyActiveSources(buf) : 0, c = 0;
+            for (int i = 0; i < n; i++) if (buf[i].IsWeaponFire) c++;
+            return c;
+        }
+
+        /// <summary>How many shown weapons have their flame drawn this frame; the farthest any sheet end or plume base
+        /// lies off its weapon's line (<paramref name="worstOff"/>) and the longest lean (<paramref name="maxLean"/>).</summary>
+        private static int MeasureOnBlade(GameHost host, StateView3D world, FireRuntime fireRt, FireSource[] buf,
+            out float worstOff, out float maxLean)
+        {
+            worstOff = 0f; maxLean = 0f;
+            if (host.View.Current is not { } snap || !snap.World.Battle) return 0;
+            int n = fireRt.Fire != null ? fireRt.Fire.CopyActiveSources(buf) : 0, on = 0;
+            foreach (var a in snap.Actors)
+            {
+                if (a.Kind != 4 || WeaponFireTracker.IsArmourModel(a.Model)) continue;
+                if (!world.WeaponLine(a.Slot, out var part, out var lg, out var ltp, out _) || part == null) continue;
+                Vector3 grip = part.TransformPoint(lg), tip = part.TransformPoint(ltp);
+                uint seed = 0x57455000u ^ ((uint)(ushort)a.Parent << 8) ^ a.Slot;
+                for (int i = 0; i < n; i++)
+                {
+                    if (!buf[i].IsWeaponFire || buf[i].Seed != seed) continue;
+                    var src = buf[i];
+                    float off = Mathf.Max(DistToSegment(src.Base - src.BladeHalf, grip, tip), DistToSegment(src.Base + src.BladeHalf, grip, tip));
+                    worstOff = Mathf.Max(worstOff, off);
+                    maxLean = Mathf.Max(maxLean, src.Lean.magnitude);
+                    on++;
+                    break;
+                }
+            }
+            return on;
+        }
+
+        private void CaptureClipFrame(ref RenderTexture? rt, ref RenderTexture? small, string path)
+        {
+            int w = Screen.width, h = Screen.height;
+            if (rt == null || rt.width != w || rt.height != h)
+            {
+                if (rt != null) { rt.Release(); Destroy(rt); }
+                if (small != null) { small.Release(); Destroy(small); }
+                rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+                small = new RenderTexture(Mathf.Max(w / _clipScale, 1), Mathf.Max(h / _clipScale, 1), 0, RenderTextureFormat.ARGB32);
+            }
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rt);
+            Graphics.Blit(rt, small);
+            int sw = small!.width, sh = small.height;
+            Interlocked.Increment(ref _pending);
+            AsyncGPUReadback.Request(small, 0, TextureFormat.RGBA32, r =>
+            {
+                if (r.hasError) { Interlocked.Decrement(ref _pending); return; }
+                _queue.Enqueue((path, r.GetData<byte>().ToArray(), sw, sh));
+                _wake.Set();
+            });
+        }
+
+        /// <summary>Lane B276: a point's distance from the segment a-b.</summary>
+        internal static float DistToSegment(Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector3 ab = b - a;
+            float l2 = ab.sqrMagnitude;
+            float t = l2 > 1e-8f ? Mathf.Clamp01(Vector3.Dot(p - a, ab) / l2) : 0f;
+            return (p - (a + ab * t)).magnitude;
+        }
+
+        private static float PxToSegment(Camera cam, Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector3 sp = cam.WorldToScreenPoint(p), sa = cam.WorldToScreenPoint(a), sb = cam.WorldToScreenPoint(b);
+            if (sp.z <= 0f || sa.z <= 0f || sb.z <= 0f) return -1f;
+            sp.z = sa.z = sb.z = 0f;
+            return DistToSegment(sp, sa, sb);
+        }
+
+        private static string Dist(List<double> v)
+        {
+            if (v.Count == 0) return "n=0";
+            v.Sort();
+            double sum = 0;
+            foreach (var x in v) sum += x;
+            return string.Format(CultureInfo.InvariantCulture, "n={0} mean={1:F3} p95={2:F3} max={3:F3}",
+                v.Count, sum / v.Count, v[(int)((v.Count - 1) * 0.95)], v[v.Count - 1]);
         }
 
         /// <summary>

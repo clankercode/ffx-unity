@@ -510,7 +510,7 @@ namespace FFXU.Runtime
         private static float ChangeLayout(Ui ui)
         {
             var c = CultureInfo.InvariantCulture;
-            float applied = 1f;
+            float applied = UserSettings.Current.UiScale; // lane B273: the Interface scale setting, not a panel scale
             if (float.TryParse(GameSettings.Arg("pc-menu-ui-scale"), NumberStyles.Float, c, out float scale) && scale > 0)
             {
                 ui.SetScale(scale);
