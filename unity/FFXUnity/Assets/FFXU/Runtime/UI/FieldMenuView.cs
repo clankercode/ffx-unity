@@ -64,6 +64,8 @@ namespace FFXU.Runtime.UI
                 || s.World.MapChange || s.World.SceneLoading || SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 || s.Menus.EscMenu || _formation.Open)
             {
+                _picker.ResetGridNav();
+                OverdrivePage.ResetLayoutNav();
                 GameInput.HorizontalListNav = false;
                 GameInput.SuppressDirectionalInput = false;
                 GameInput.SuppressGameMouse = false;
@@ -71,8 +73,11 @@ namespace FFXU.Runtime.UI
             }
             double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
             _picker.SyncNav(s, game, blocked, now, out bool pickerHorizontal, out bool pickerSuppress);
-            bool overdriveSuppress = !pickerSuppress && !pickerHorizontal
-                && OverdrivePage.SyncLayoutNav(s, game, blocked, now);
+            bool overdriveSuppress = false;
+            if (!pickerSuppress && !pickerHorizontal)
+                overdriveSuppress = OverdrivePage.SyncLayoutNav(s, game, blocked, now);
+            else
+                OverdrivePage.ResetLayoutNav();
             GameInput.HorizontalListNav = pickerHorizontal;
             GameInput.SuppressDirectionalInput = pickerSuppress || overdriveSuppress;
             GameInput.SuppressGameMouse = s.SphereGrid.Open && (s.Menus.MainMask & (1u << SphereGridBit)) != 0;

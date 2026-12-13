@@ -196,7 +196,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             return -1;
         }
 
-        private void ResetLayoutNav()
+        internal void ResetLayoutNav()
         {
             _navActive = false;
             _navWaitRelease = false;
