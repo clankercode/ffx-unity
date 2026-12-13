@@ -68,11 +68,22 @@ namespace FFXU.Runtime.UI
                 || s.World.MapChange || s.World.SceneLoading || SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 || s.Menus.EscMenu || _formation.Open)
             {
+                _picker.ResetGridNav();
+                OverdrivePage.ResetLayoutNav();
                 GameInput.HorizontalListNav = false;
+                GameInput.SuppressDirectionalInput = false;
                 GameInput.SuppressGameMouse = false;
                 return;
             }
-            GameInput.HorizontalListNav = _picker.IsHorizontalNavActive(s, game);
+            double now = UnityEngine.Time.realtimeSinceStartupAsDouble;
+            _picker.SyncNav(s, game, blocked, now, out bool pickerHorizontal, out bool pickerSuppress);
+            bool overdriveSuppress = false;
+            if (!pickerSuppress && !pickerHorizontal)
+                overdriveSuppress = OverdrivePage.SyncLayoutNav(s, game, blocked, now);
+            else
+                OverdrivePage.ResetLayoutNav();
+            GameInput.HorizontalListNav = pickerHorizontal;
+            GameInput.SuppressDirectionalInput = pickerSuppress || overdriveSuppress;
             GameInput.SuppressGameMouse = s.SphereGrid.Open && (s.Menus.MainMask & (1u << SphereGridBit)) != 0;
             _grid.ReadPrePollShortcuts(s, blocked);
         }
@@ -86,6 +97,7 @@ namespace FFXU.Runtime.UI
         }
         internal ItemsPage ItemsPage => (ItemsPage)_pages[0];
         internal StatusPage StatusPage => (StatusPage)_pages[3];
+        internal OverdrivePage OverdrivePage => (OverdrivePage)_pages[6];
         internal IReadOnlyList<IFieldMenuPage> Pages => _pages;
 
         /// <summary>Lane B211: the native extra-menus record (Aeons, Customize, the story tutorial) as the open page read
