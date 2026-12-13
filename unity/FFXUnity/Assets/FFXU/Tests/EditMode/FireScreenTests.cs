@@ -1541,8 +1541,8 @@ public sealed class FireScreenTests
     public void ACompactFlameBurnsOnItsGearNotOverTheBodyAboveIt()
     {
         // owner report 2026-12-13_2358: the plume stood on the claw's centre and rose its whole height from there, over
-        // Rikku's hip and chest, with the claw itself showing under it. The flame's middle sits on the gear's centre as
-        // drawn, so its body spans the gear; its top never reaches far above the gear's own top.
+        // Rikku's hip and chest, with the claw itself showing under it. The flame's middle sits where the game's fire burns
+        // on the gear as drawn, so its body spans the gear; its top never reaches far above the gear's own top.
         using var w = new FakeWeapons();
         w.Character(6, new Vector3(40f, 0f, -30f));
         var claw = w.Add(11, 6, new Vector3(39f, 6.6f, -30.8f), new Vector3(4.6f, 6.1f, 5.8f), 2.4f);
@@ -1554,14 +1554,51 @@ public sealed class FireScreenTests
         var moment = new GameMoment(0, 1.0 / 30.0, 0.5f, false, false);
         Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line), Is.EqualTo(1));
         var s = sources[0];
-        Assert.That(Vector3.Distance(GearMiddle(s), claw.position), Is.LessThan(0.01f), "the flame's middle on the claw");
+        var onClaw = new Vector3(0.3f, 0.15f, 0f); // the sprites' centre on the claw
+        Assert.That(Vector3.Distance(GearMiddle(s), claw.position + onClaw), Is.LessThan(0.01f), "the flame's middle on the claw");
         Assert.That(s.Base.y, Is.LessThan(claw.position.y), "it starts below the claw's centre, not on it");
         float clawTop = claw.position.y + 0.5f * 6.1f;
         Assert.That(s.Base.y + s.Height, Is.LessThanOrEqualTo(clawTop + 0.5f), "its top stays by the claw's top, not over her chest");
         // the claw swings up: the flame goes with it, its middle still on the claw
         claw.position += new Vector3(1f, 2.5f, -0.5f);
         tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
-        Assert.That(Vector3.Distance(GearMiddle(sources[0]), claw.position), Is.LessThan(0.01f), "follows the claw as drawn");
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), claw.position + onClaw), Is.LessThan(0.01f), "follows the claw as drawn");
+    }
+
+    [Test]
+    public void AGearBurnsWhereTheGamesFireBurnsOnItNotInsideIt()
+    {
+        // lane B300 (Wakka's ball w045, about 6 across): the plume on the ball's centre was hidden inside the ball in
+        // Remastered, while Classic shows the fire on its surface. The plume's middle goes where the game's fire burns on
+        // the gear, in the gear's own space, so it follows the gear as it turns.
+        using var w = new FakeWeapons();
+        w.Character(3, new Vector3(22f, 0f, -86f));
+        var ball = w.Add(11, 3, new Vector3(22.4f, 9.5f, -86.2f), new Vector3(6.4f, 5.8f, 5.8f), 1.0f);
+        var cap = new FakeCapture();
+        var surface = new Vector3(-0.45f, 0.5f, 2.6f); // on the ball's skin, towards the camera
+        for (int i = 0; i < 12; i++)
+            cap.Card(WeaponOwner(3), ball.position + surface + new Vector3(0.25f * Mathf.Sin(i), 0.2f * Mathf.Cos(i), 0.1f * (i % 2)));
+        var tracker = new WeaponFireTracker();
+        tracker.ObserveCapture(cap.Frame, 1, cap.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        var sources = new FireSource[WeaponFireTracker.MaxWeaponSources];
+        var moment = new GameMoment(0, 1.0 / 30.0, 0.5f, false, false);
+        Assert.That(tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line), Is.EqualTo(1));
+        Vector3 mid = GearMiddle(sources[0]);
+        Vector3 fire = ball.position + surface + new Vector3(0f, 0f, 0.05f);
+        Assert.That(Vector3.Distance(mid, fire), Is.LessThan(0.3f), "on the ball's surface where the game burns");
+        Assert.That(Vector3.Distance(mid, ball.position), Is.GreaterThan(2f), "not buried at the ball's centre");
+        // the ball turns half round in the hand: the fire stays on the same spot of the ball
+        ball.rotation = Quaternion.Euler(0f, 180f, 0f);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), ball.TransformPoint(surface + new Vector3(0f, 0f, 0.05f))),
+            Is.LessThan(0.3f), "turns with the ball");
+        // a capture mid-swing whose sprites trail off the ball leaves the settled spot alone
+        var trail = new FakeCapture();
+        for (int i = 0; i < 12; i++) trail.Card(WeaponOwner(3), ball.position + new Vector3(4.5f, 0.1f * i, 0f));
+        tracker.ObserveCapture(trail.Frame, 2, trail.OwnerOf, w.Actors, w.RootOf, w.Shown, w.Line);
+        tracker.EmitSources(w.RootOf, sources, w.Shown, null, 1f / 60f, moment, w.Line);
+        Assert.That(Vector3.Distance(GearMiddle(sources[0]), ball.TransformPoint(surface + new Vector3(0f, 0f, 0.05f))),
+            Is.LessThan(0.3f), "a trail off the gear does not move it");
     }
 
     [Test]

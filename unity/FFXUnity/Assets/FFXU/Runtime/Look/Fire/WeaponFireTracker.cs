@@ -160,6 +160,9 @@ namespace FFXU.Runtime.Looks.Fire
             public Transform? LinePart;
             public Vector3 LineGrip, LineTip, LineCentre;
             public float RunFrom, RunTo;
+            // lane B300: where the game's own fire burns on compact gear, part space, from the mesh centre (Wakka's
+            // ball burns on its surface: a plume on the centre was hidden inside it)
+            public Vector3 FireOffset;
         }
 
         private readonly WeaponSlot[] _slots = new WeaponSlot[MaxTrackedWeapons];
@@ -253,6 +256,7 @@ namespace FFXU.Runtime.Looks.Fire
                 Vector3 lineAxis = lineTip - lineGrip;
                 float lineLen2 = hasLine ? lineAxis.sqrMagnitude : 1f;
                 float tSum = 0f, tSq = 0f;
+                Vector3 pSum = Vector3.zero; // lane B300: the kept points in the part's space
 
                 // 3. the fire's drawn points near the weapon, in the weapon's own space
                 float weaponDiag = hasBounds ? wb.size.magnitude : 0f;
@@ -287,7 +291,9 @@ namespace FFXU.Runtime.Looks.Fire
                         kept++;
                         if (hasLine)
                         {
-                            float t = Vector3.Dot(p2l.MultiplyPoint3x4(p) - lineGrip, lineAxis) / lineLen2;
+                            Vector3 pl = p2l.MultiplyPoint3x4(p);
+                            pSum += pl;
+                            float t = Vector3.Dot(pl - lineGrip, lineAxis) / lineLen2;
                             tSum += t; tSq += t * t;
                         }
                         Vector3 l = w2l.MultiplyPoint3x4(p);
@@ -421,6 +427,17 @@ namespace FFXU.Runtime.Looks.Fire
                     }
                     halfLen = 0f;
                 }
+                // lane B300: compact gear burns where the game's fire burns on it (the ball's surface, the claw's
+                // blades); a fire centre outside the gear's shown box is a trail mid-swing and says nothing of where on
+                // the gear it burns, so that capture leaves the settled place alone
+                Vector3 fireOffset = Vector3.zero;
+                bool fireOnGear = false;
+                if (kind == Kind.Compact && hasLine && hasBounds)
+                {
+                    Vector3 firePart = pSum / kept;
+                    fireOnGear = wb0.Contains(linePart!.localToWorldMatrix.MultiplyPoint3x4(firePart));
+                    if (fireOnGear) fireOffset = firePart - lineCentre;
+                }
 
                 int slotIdx = FindOrAllocateSlot(chr);
                 if (slotIdx < 0) continue;
@@ -443,12 +460,13 @@ namespace FFXU.Runtime.Looks.Fire
                 bool lineChanged = !ReferenceEquals(s.LinePart, hasLine ? linePart : null);
                 s.LinePart = hasLine ? linePart : null;
                 s.LineGrip = lineGrip; s.LineTip = lineTip; s.LineCentre = lineCentre;
-                if (s.Samples == 1 || lineChanged) { s.RunFrom = runFrom; s.RunTo = runTo; }
+                if (s.Samples == 1 || lineChanged) { s.RunFrom = runFrom; s.RunTo = runTo; s.FireOffset = fireOffset; }
                 else
                 {
                     float wr = 1f / Mathf.Min(s.Samples, SettleCap);
                     s.RunFrom = Mathf.Lerp(s.RunFrom, runFrom, wr);
                     s.RunTo = Mathf.Lerp(s.RunTo, runTo, wr);
+                    if (fireOnGear) s.FireOffset = Vector3.Lerp(s.FireOffset, fireOffset, wr);
                 }
                 if (s.Samples == 1)
                 {
@@ -546,8 +564,9 @@ namespace FFXU.Runtime.Looks.Fire
                 }
                 if (onLine && s.Kind != Kind.Blade)
                 {
-                    basePos = part!.TransformPoint(s.LineCentre);
-                    // lane B300: the plume's middle on the gear's centre, not its base (it rose over the body above)
+                    // lane B300: the plume's middle where the game's fire burns on the gear (its surface for a ball), not
+                    // its base on the centre (it rose over the body above, or hid inside the ball)
+                    basePos = part!.TransformPoint(s.LineCentre + s.FireOffset);
                     if (!Legacy) basePos.y -= GearMiddle * s.Height;
                 }
 
