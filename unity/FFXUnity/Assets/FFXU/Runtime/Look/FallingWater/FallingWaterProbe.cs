@@ -75,9 +75,11 @@ namespace FFXU.Runtime.Looks.FallingWater
                 {
                     string id = draw.IdOf(i) ?? "-";
                     var d = c.Draws[i];
+                    int visible = d.VisibleVertices;
+                    if (visible <= 0) continue;
                     if (!byId.TryGetValue(id, out var g)) g = new Group { Name = id, Box = new Bounds(c.Positions[d.First], Vector3.zero), Listed = FallingWaterRules.Effect(id) };
-                    for (int k = d.First; k < d.First + d.Vertices; k++) if (Valid(c.Positions[k])) g.Box.Encapsulate(c.Positions[k]);
-                    g.Draws++; g.Vertices += d.Vertices;
+                    for (int k = d.First; k < d.First + visible; k++) if (Valid(c.Positions[k])) g.Box.Encapsulate(c.Positions[k]);
+                    g.Draws++; g.Vertices += visible;
                     byId[id] = g;
                     if (g.Listed) { if (!anyListed) { listed = g.Box; anyListed = true; } else listed.Encapsulate(g.Box); }
                     if (FallingWaterRules.Effect(id, out var kind) && kind == FallingWaterRules.Part.Sheet)
@@ -159,15 +161,17 @@ namespace FFXU.Runtime.Looks.FallingWater
                     string? id = draw.IdOf(i);
                     if (!FallingWaterRules.Effect(id)) continue;
                     var d = c.Draws[i];
+                    int visible = d.VisibleVertices;
+                    if (visible <= 0) continue;
                     acc.TryGetValue(id!, out var a);
                     if (a.Draws == 0) { a.Lo = new Vector2(1e9f, 1e9f); a.Hi = -a.Lo; a.Tex = Path.GetFileName(d.Texture ?? ""); }
-                    for (int k = d.First; k < d.First + d.Vertices; k++)
+                    for (int k = d.First; k < d.First + visible; k++)
                     {
                         var uv = c.Uvs[k]; a.Uv += uv; a.Lo = Vector2.Min(a.Lo, uv); a.Hi = Vector2.Max(a.Hi, uv);
                         if (Valid(c.Positions[k])) a.P += c.Positions[k];
                         a.Col += c.Colours[k];
                     }
-                    a.Draws++; a.V += d.Vertices;
+                    a.Draws++; a.V += visible;
                     acc[id!] = a;
                 }
                 _report.AppendLine($"  trace update {c.Update}:");

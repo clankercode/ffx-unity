@@ -673,10 +673,11 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int i = 0; i < draw.Capture.Draws.Count && lines < 120; i++)
             {
                 var d = draw.Capture.Draws[i];
-                if (d.Vertices < 4 || d.Vertices > 512 || d.Vertices % 4 != 0) continue;
+                int visible = d.VisibleVertices;
+                if (visible < 4 || visible > 512 || visible % 4 != 0) continue;
                 string texture = d.Texture ?? "";
                 texture = texture.Substring(texture.LastIndexOf('/') + 1);
-                for (int q = 0; q < d.Vertices / 4 && lines < 120; q++)
+                for (int q = 0; q < visible / 4 && lines < 120; q++)
                 {
                     float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, depth = float.MaxValue;
                     for (int k = 0; k < 4; k++)
@@ -688,7 +689,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     // only what could be a small square in the picture
                     if (!(depth > 0) || x1 < 0 || y1 < 0 || x0 > width || y0 > height || x1 - x0 > 400 || y1 - y0 > 400 || x1 - x0 < 4) continue;
                     var c = draw.Capture.Colours[d.First + 4 * q];
-                    text.Append($"\n  draw {i} quad {q} of {d.Vertices / 4} key {d.Key:x} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} flags {d.Flags:x} pass {d.Pass} "
+                    text.Append($"\n  draw {i} quad {q} of {visible / 4} key {d.Key:x} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} flags {d.Flags:x} pass {d.Pass} "
                         + $"x {x0:F0}..{x1:F0} y {y0:F0}..{y1:F0} depth {depth:F0} colour ({c.r:F2}, {c.g:F2}, {c.b:F2}, {c.a:F2}) texture {texture}");
                     lines++;
                 }
@@ -711,11 +712,12 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int i = 0; i < draw.Capture.Draws.Count && listed < 200; i++)
             {
                 var d = draw.Capture.Draws[i];
+                int visible = d.VisibleVertices;
                 uint owner = draw.FxOwner(i);
-                if (owner >> 24 != 4u || d.Vertices == 0) { other++; continue; }
+                if (owner >> 24 != 4u || visible == 0) { other++; continue; }
                 float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, near = float.MaxValue;
                 Color lo = new Color(9, 9, 9, 9), hi = new Color(-9, -9, -9, -9);
-                for (int k = d.First; k < d.First + d.Vertices; k++)
+                for (int k = d.First; k < d.First + visible; k++)
                 {
                     var c = draw.Capture.Colours[k];
                     lo = new Color(Mathf.Min(lo.r, c.r), Mathf.Min(lo.g, c.g), Mathf.Min(lo.b, c.b), Mathf.Min(lo.a, c.a));
@@ -730,24 +732,24 @@ namespace FFXU.Runtime.Effects.Remaster
                 texture = texture.Substring(texture.LastIndexOf('/') + 1);
                 // the first primitive's own size: a quad's sides, or a line's length, in pixels
                 string first = "";
-                if (d.Vertices >= 2)
+                if (visible >= 2)
                 {
                     Vector3 a = camera.WorldToScreenPoint(draw.Capture.Positions[d.First]), b = camera.WorldToScreenPoint(draw.Capture.Positions[d.First + 1]);
                     first = $" first edge {Vector2.Distance(a, b) * width / camera.pixelWidth:F1} px";
-                    if (d.Vertices >= 3) first += $", second {Vector2.Distance(b, camera.WorldToScreenPoint(draw.Capture.Positions[d.First + 2])) * width / camera.pixelWidth:F1} px";
+                    if (visible >= 3) first += $", second {Vector2.Distance(b, camera.WorldToScreenPoint(draw.Capture.Positions[d.First + 2])) * width / camera.pixelWidth:F1} px";
                     var uv0 = draw.Capture.Uvs[d.First]; var uv1 = draw.Capture.Uvs[d.First + 1];
                     first += $", uv {uv0.x:F2},{uv0.y:F2} -> {uv1.x:F2},{uv1.y:F2}";
                 }
-                text.Append($"\n  death draw {i} owner {owner:x} {(d.LineList ? "lines" : "triangles")} {d.Vertices} vertices {d.IndexCount} indices pass {d.Pass} flags {d.Flags:x} technique {d.Technique} "
+                text.Append($"\n  death draw {i} owner {owner:x} {(d.LineList ? "lines" : "triangles")} {visible} vertices {d.IndexCount} indices pass {d.Pass} flags {d.Flags:x} technique {d.Technique} "
                     + $"blend {look.Src}/{look.Dst} {look.Op} form {look.Form} test {look.Test} write {look.Write} texture {texture} "
                     + $"x {x0:F0}..{x1:F0} y {y0:F0}..{y1:F0} depth {near:F0}{first} colour ({lo.r:F2}..{hi.r:F2}, {lo.g:F2}..{hi.g:F2}, {lo.b:F2}..{hi.b:F2}, a {lo.a:F2}..{hi.a:F2})");
                 listed++;
                 // every vertex of the first draw of each kind (flags, technique, vertex count), once a run: the shape
-                string kind = $"{d.Flags:x}/{d.Technique}/{d.Vertices}";
+                string kind = $"{d.Flags:x}/{d.Technique}/{visible}";
                 if (_dumped.Add(kind) && _dumped.Count <= 24)
                 {
                     text.Append($"\n    vertices of {kind} (screen x, y, depth; uv; colour), indices");
-                    for (int k = d.First; k < d.First + d.Vertices; k++)
+                    for (int k = d.First; k < d.First + visible; k++)
                     {
                         var p = camera.WorldToScreenPoint(draw.Capture.Positions[k]);
                         var c = draw.Capture.Colours[k]; var uv = draw.Capture.Uvs[k]; var w = draw.Capture.Positions[k];
@@ -781,11 +783,12 @@ namespace FFXU.Runtime.Effects.Remaster
             for (int i = 0; i < draw.Capture.Draws.Count; i++)
             {
                 var d = draw.Capture.Draws[i];
-                if (d.Pass > EffectDrawView.PassAfterPost || d.Vertices == 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassAfterPost || visible == 0) continue;
                 float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue, near = float.MaxValue, far = float.MinValue;
                 var sum = new Color(0, 0, 0, 0);
                 int front = 0;
-                for (int k = d.First; k < d.First + d.Vertices; k++)
+                for (int k = d.First; k < d.First + visible; k++)
                 {
                     sum += draw.Capture.Colours[k];
                     var v = camera.WorldToViewportPoint(draw.Capture.Positions[k]);
@@ -796,12 +799,12 @@ namespace FFXU.Runtime.Effects.Remaster
                 }
                 // the part of the view its bounds cover (a draw with points behind the camera may cover more)
                 float area = front == 0 ? 0 : Mathf.Max(0, Mathf.Min(x1, 1) - Mathf.Max(x0, 0)) * Mathf.Max(0, Mathf.Min(y1, 1) - Mathf.Max(y0, 0));
-                if (area < 0.04f && front == d.Vertices || lines >= 60) { small++; continue; }
+                if (area < 0.04f && front == visible || lines >= 60) { small++; continue; }
                 var look = EffectDrawView.LookOf(d, draw.Capture.Blends);
-                var mean = sum / d.Vertices;
+                var mean = sum / visible;
                 string texture = d.Texture ?? "";
                 texture = texture.Substring(texture.LastIndexOf('/') + 1);
-                text.Append($"\n  draw {i} pass {d.Pass} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} flags {d.Flags:x} technique {d.Technique} {d.Vertices} vertices ({front} in front) "
+                text.Append($"\n  draw {i} pass {d.Pass} id {draw.IdOf(i) ?? "-"} owner {draw.FxOwner(i):x} flags {d.Flags:x} technique {d.Technique} {visible} vertices ({front} in front) "
                     + $"covers {area:F2} x {x0:F2}..{x1:F2} y {y0:F2}..{y1:F2} depth {near:F0}..{far:F0} mean colour ({mean.r:F2}, {mean.g:F2}, {mean.b:F2}, {mean.a:F2}) "
                     + $"blend {look.Src}/{look.Dst} {look.Op} alpha {look.SrcAlpha}/{look.DstAlpha} mask {look.Mask} test {look.Test} write {look.Write} form {look.Form} texture {texture}");
                 lines++;
