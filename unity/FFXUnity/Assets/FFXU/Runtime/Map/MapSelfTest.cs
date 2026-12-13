@@ -69,8 +69,7 @@ namespace FFXU.Runtime.RoomMap
                 var parts = jump.Split(',');
                 if (parts.Length != 2 || !Number(parts[0], out int target) || !Number(parts[1], out int entrance)) { Finish(false, "--map-jump takes MAP,ENTRANCE"); yield break; }
                 if (!host.Game!.RequestMapJump(target, entrance)) { Finish(false, $"the game refused the jump to map 0x{target:x}: {host.Game.LastError}"); yield break; }
-                while (!Late() && host.View.Current?.World.Map != target) yield return null;
-                while (!Late() && host.View.Current is { } s && (!s.World.PlayerControl || s.World.MapChange)) yield return null;
+                while (!Late() && !WarpWait.IsReady(host, target, requireControl: true)) yield return null;
             }
             if (GameSettings.Arg("map-walk") is { } walk && !Late())
             {

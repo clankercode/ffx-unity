@@ -61,11 +61,12 @@ namespace FFXU.Runtime.Looks.Hair
             }
         }
 
-        private static bool Settled() =>
+        private static bool Settled(int targetMap = -1) =>
             GameHost.Instance is { Started: true } h && h.View.Current is { } s
-            && !s.World.MapChange && !s.World.SceneLoading && !s.World.MapLoading && !s.World.AssetsLoading
+            && WarpWait.IsReady(h, targetMap >= 0 ? targetMap : s.World.Map)
+            && !s.World.SceneLoading && !s.World.AssetsLoading
             && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
-            && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0 && !w.LoadHolding;
+            && StateView3D.Instance is { ModelsPending: 0 };
 
         private static bool BattleSettled() =>
             GameHost.Instance is { Started: true } h && h.View.Current is { } s
@@ -98,7 +99,7 @@ namespace FFXU.Runtime.Looks.Hair
                     {
                         yield return Seconds(0.5, "warp start");
                         double warpStart = Time.realtimeSinceStartupAsDouble;
-                        while (!Settled())
+                        while (!Settled(map))
                         {
                             if (Time.realtimeSinceStartupAsDouble - warpStart > 30) { Finish(false, "warped room never settled"); yield break; }
                             Progress("waiting after warp");
@@ -340,11 +341,12 @@ namespace FFXU.Runtime.Looks.Hair
             }
         }
 
-        private static bool Settled() =>
+        private static bool Settled(int targetMap = -1) =>
             GameHost.Instance is { Started: true } h && h.View.Current is { } s
-            && !s.World.MapChange && !s.World.SceneLoading && !s.World.MapLoading && !s.World.AssetsLoading
+            && WarpWait.IsReady(h, targetMap >= 0 ? targetMap : s.World.Map)
+            && !s.World.SceneLoading && !s.World.AssetsLoading
             && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
-            && StateView3D.Instance is { } w && w.MapLevel == s.World.Level && w.ModelsPending == 0 && !w.LoadHolding;
+            && StateView3D.Instance is { ModelsPending: 0 };
 
         private static bool BattleSettled() =>
             GameHost.Instance is { Started: true } h && h.View.Current is { } s
@@ -377,7 +379,7 @@ namespace FFXU.Runtime.Looks.Hair
                     {
                         yield return Seconds(0.5, "warp start");
                         double warpStart = Time.realtimeSinceStartupAsDouble;
-                        while (!Settled())
+                        while (!Settled(map))
                         {
                             if (Time.realtimeSinceStartupAsDouble - warpStart > 30) { Finish(false, "warped room never settled"); yield break; }
                             Progress("waiting after warp");

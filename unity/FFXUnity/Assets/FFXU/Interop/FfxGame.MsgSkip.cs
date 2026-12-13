@@ -13,8 +13,12 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern void ffxu_set_cutscene_skip_active(IntPtr g, int active);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_message_voice_x1_ms(IntPtr g, uint window, int closed);
+
         private bool _noMessageSkip;
         private bool _noCutsceneSkipActive;
+        private bool _noMessageVoiceX1Ms;
 
         /// <summary>
         /// Sets fast message skip on (<c>true</c>, default: 1/10 of the game's lock in game ticks with a 0.15 s
@@ -36,6 +40,18 @@ namespace FFXU.Interop
             if (_noCutsceneSkipActive) return;
             try { ffxu_set_cutscene_skip_active(_game, active ? 1 : 0); }
             catch (EntryPointNotFoundException) { _noCutsceneSkipActive = true; }
+        }
+
+        /// <summary>
+        /// Lane B307: the voiced line's ×1 duration in ms (capped at 4000) for <paramref name="window"/> (0..7),
+        /// <c>-1</c> if unvoiced, <c>0</c> if voiced and still playing. With <paramref name="closed"/> set, reads the
+        /// outgoing closed/turned slot (for when the next page or line already replaced the slot).
+        /// </summary>
+        public int MessageVoiceX1Ms(uint window, bool closed = false)
+        {
+            if (_noMessageVoiceX1Ms) return -1;
+            try { return ffxu_message_voice_x1_ms(_game, window, closed ? 1 : 0); }
+            catch (EntryPointNotFoundException) { _noMessageVoiceX1Ms = true; return -1; }
         }
     }
 }

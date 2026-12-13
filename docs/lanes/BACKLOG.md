@@ -3245,3 +3245,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   (a) `fx.blend-begin`/`fx.tick` allocate every battle frame (not lane code); (b) a quiet swap on/off cost run on a
   box with the archive; (c) hiku08 close-up framing; (d) the battle model-detail self-test needs `--devsave=105`
   with `--battle=34,0,0` (dev-tools.md).
+- **B300 battle-fx-2 landed c29839b37** (2e4d33a82; Opus lane, Opus-medium review: land with follow-ups, no code
+  fixes). Compact gear flames sized from the gear's shown box and centred on the game's own fire centroid (Rikku's
+  claw, Wakka's ball, Lulu's doll). Thrust Kick: the game hides the kicked member (0x12) and never animates them.
+  Owner check 282. Follow-ups: (1) owner decision on an FFXU fly-off for ejected members (Thrust Kick, Banish-type,
+  Bribe, Yojimbo leaving); (2) check the other ejections live; (3) enemy burning gear live; (4) weapon-fire pass p95
+  +0.3-0.6 ms with three plumes (FireReplacement mesh build and lights), if wanted; (5) `--pose-fight` stalls in
+  Classic at YKT-63.
+- **B307 voice-hold-scope landed 5dc23610f** (8e0ca6634; Opus lane, Opus-high review: land with follow-ups, no
+  fixes). The ×2 voice hold applies only to dialogue windows (`is_dialogue_window`); menu and tutorial-panel windows
+  no longer wait for a voice. Owner check 283. Follow-ups: (a) a native test that pins the per-tick drop in
+  `on_control_message_window` (and whether the sticky drop should be re-checked per press); (b) `voice_x1_ms` returns
+  a stale `last_closed` for an inactive slot: return -1 or clear it on room change/load; (c) a `--msg-trace` census of
+  voiced opens over story devsaves; (d) the B98 msg-skip self-test's 50 ms double press can merge on a busy box: hold
+  each press for two updates.
+- **B309 warp-settle landed a25c2f871** (36d57c5a5; agy lane, Opus-medium review: land with follow-ups, 2 fixes:
+  look-only warp tests wait for control or 5 s shown again 614a606b5, a zero-allocation test that can fail
+  060e90a6d). One shared "warped room is shown" check (`SelfTests/WarpWait.cs`) for 29 self-tests; dev tooling, no
+  owner check. Follow-ups: (a) a "level changed since the warp" guard for the thin edge before the cover shows;
+  (b) tune the 5 s grace if a look-only test in a room that gives control is ever seen passing on it.
