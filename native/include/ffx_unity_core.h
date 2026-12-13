@@ -78,8 +78,9 @@ int32_t ffxu_selfcheck_full_gauge(ffxu_game *g, uint32_t actor);
  * Refused (0) unless the process runs --selftest-overdrive. The result appears
  * in ffxu_request_results. */
 int32_t ffxu_selfcheck_unlock_wakka_reels(ffxu_game *g);
-/* Development only (lane B310): call once before ffxu_start in dev builds so
- * ffxu_request_battle_win is accepted; refused (0) otherwise. */
+/* Development only (lane B310): call right before ffxu_start in dev builds so
+ * that game accepts ffxu_request_battle_win. ffxu_start takes the permission
+ * (one-shot); without it every ffxu_request_battle_win is refused (0). */
 void ffxu_enable_dev_battle_win(void);
 /* Developer shortcut (lane B92, gated by lane B310): ends the active battle as
  * a victory through the game's own end-of-battle path

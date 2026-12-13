@@ -242,8 +242,9 @@ pub unsafe extern "C" fn ffxu_selfcheck_full_gauge(g: *mut Game, actor: u32) -> 
 pub unsafe extern "C" fn ffxu_selfcheck_unlock_wakka_reels(g: *mut Game) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.unlock_wakka_reels_for_self_check())) }
 }
-/// Development only (lane B310): enables `ffxu_request_battle_win` for the next
-/// `ffxu_start`. Refused otherwise so release builds cannot force battle wins.
+/// Development only (lane B310): enables `ffxu_request_battle_win` for the game
+/// the next `ffxu_start` creates (one-shot: that start takes it). Without it
+/// every request is refused, so release builds cannot force battle wins.
 #[unsafe(no_mangle)]
 pub extern "C" fn ffxu_enable_dev_battle_win() {
     crate::game::enable_dev_battle_win();

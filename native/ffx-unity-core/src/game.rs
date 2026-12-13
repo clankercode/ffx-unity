@@ -20,12 +20,18 @@ use crate::snapshots::Encoded;
 pub(crate) static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
 
 /// Lane B310: defaults false (fail-closed). Development Unity builds enable it
-/// once via `ffxu_enable_dev_battle_win` before `ffxu_start`; `Game::start`
-/// latches it for the session.
+/// via `ffxu_enable_dev_battle_win` right before `ffxu_start`; `Game::start`
+/// takes it (one-shot: it reads and clears it), so an enable is spent by the
+/// start that follows it and never carries over to a later start.
 static DEV_BATTLE_WIN: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn enable_dev_battle_win() {
-    DEV_BATTLE_WIN.store(true, Ordering::Relaxed);
+    DEV_BATTLE_WIN.store(true, Ordering::SeqCst);
+}
+
+/// Reads and clears the development battle-win permission (review B310).
+fn take_dev_battle_win() -> bool {
+    DEV_BATTLE_WIN.swap(false, Ordering::SeqCst)
 }
 
 enum Job {
@@ -352,7 +358,7 @@ impl Game {
         let _ = FRAME_JOBS.set((Arc::clone(&boundary), Arc::clone(&results)));
         let boundary_thread = Arc::clone(&boundary);
         let native_opening = crate::abi::native_opening();
-        let dev_battle_win = DEV_BATTLE_WIN.load(Ordering::Relaxed);
+        let dev_battle_win = take_dev_battle_win();
         let dispatcher = (Arc::clone(&inbox), Arc::clone(&results), dev_battle_win);
         let thread = thread::Builder::new()
             .name("ffx-game".into())
@@ -1283,6 +1289,15 @@ mod tests {
             elapsed < Duration::from_millis(250),
             "stop took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn dev_battle_win_permission_is_one_shot_and_off_by_default() {
+        // Review B310: nothing enabled means refused; an enable is spent by the next start and never carries over.
+        assert!(!take_dev_battle_win(), "fail-closed by default");
+        enable_dev_battle_win();
+        assert!(take_dev_battle_win(), "the start after an enable is allowed");
+        assert!(!take_dev_battle_win(), "a later start without its own enable is refused");
     }
 
     #[test]
