@@ -35,6 +35,9 @@ enum Job {
     /// Lane B178 (self-checks only): Firestrike on these characters' weapons
     /// (`crate::battle::give_firestrike_for_self_check`), before a battle.
     Firestrike(Vec<u32>),
+    /// Lane B289 (self-checks only): seed Monster Arena unlock flags & captures
+    /// (`crate::arena_captures::seed_for_self_check`).
+    SeedArena(bool),
     /// Lane B291 (self-checks only): Capture on these characters' weapons
     /// (`crate::battle::give_capture_for_self_check`), before a battle.
     Capture(Vec<u32>),
@@ -218,6 +221,8 @@ pub(crate) struct Game {
     pub(crate) atel_workers: Vec<u8>,
     /// Lane B102: `ffxu_shop_state`'s held binary buffer (only filled while a shop is open).
     pub(crate) shop: Vec<u8>,
+    /// Lane B289: `ffxu_arena_state`'s held binary buffer (only filled while slot 0xb is open).
+    pub(crate) arena: Vec<u8>,
     pub(crate) equipment: Vec<u8>,
     /// Lane B151: `ffxu_items_state`'s held binary buffer (only filled while Items is open).
     pub(crate) items: Vec<u8>,
@@ -387,6 +392,7 @@ impl Game {
             actor_hsv: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
+            arena: Vec::new(),
             equipment: Vec::new(),
             items: Vec::new(),
             status_page: Vec::new(),
@@ -457,6 +463,8 @@ impl Game {
         crate::hidden::reset();
         crate::vfx_cull::reset();
         crate::shop::reset();
+        crate::arena::reset();
+        crate::arena_captures::reset();
         crate::formation::reset();
         crate::blitz::reset();
         crate::blitz_techcopy::reset();
@@ -780,6 +788,16 @@ impl Game {
         self.enqueue(Job::UnlockWakkaReels)
     }
 
+    /// Lane B289 (self-checks only): queues seeding Monster Arena unlock flags
+    /// and sample captures for `--selftest-arena`; refused outside that check.
+    pub(crate) fn seed_arena_for_self_check(&mut self, unlocked: bool) -> bool {
+        if !crate::arena_captures::self_check_running(std::env::args_os()) {
+            eprintln!("ffx: arena seed refused: no --selftest-arena is running");
+            return self.fail("arena seed refused: no --selftest-arena is running");
+        }
+        self.enqueue(Job::SeedArena(unlocked))
+    }
+
     /// Developer shortcut (lane B92): queues winning the active battle through
     /// the game's own end-of-battle path (`crate::battle::win_battle`).
     pub(crate) fn request_battle_win(&mut self) -> bool {
@@ -938,6 +956,21 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                         v.push(line);
                     }
                 }
+                Job::SeedArena(unlocked) => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let line = crate::arena_captures::seed_for_self_check(
+                        &mut mem,
+                        unlocked,
+                        crate::arena_captures::self_check_running(std::env::args_os()),
+                    )
+                    .unwrap_or_else(|e| e);
+                    eprintln!("ffx: {line}");
+                    if let Ok(mut v) = results.lock() {
+                        v.push(line);
+                    }
+                }
                 Job::Party(party) => {
                     shared.arena().write_bytes(0x0113_07e8, &party);
                     if let Ok(mut v) = results.lock() {
@@ -1079,6 +1112,9 @@ fn run_game(
     crate::sensor::observe(s);
     // lane B102: active item/weapon shop state, stored before the snapshot it goes with is published
     crate::shop::observe(s);
+    // lane B289: Monster Arena / sa_menu (slot 0xb) and capture counts (shared with B291)
+    crate::arena_captures::observe(s);
+    crate::arena::observe(s);
     // lane B117: Triangle-menu Formation page state, stored before the snapshot it goes with is published
     crate::formation::observe(s);
     // lane B283: auto Tech Copy, before the blitz record so it carries this update's counts
@@ -1197,6 +1233,7 @@ mod tests {
             actor_hsv: Vec::new(),
             atel_workers: Vec::new(),
             shop: Vec::new(),
+            arena: Vec::new(),
             equipment: Vec::new(),
             items: Vec::new(),
             status_page: Vec::new(),
