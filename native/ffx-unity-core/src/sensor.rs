@@ -481,7 +481,6 @@ pub fn observe(shared: &Arc<Shared>) {
 /// toggles it, in parallel with the other unit tests. Hold the guard for the
 /// whole test.
 #[cfg(test)]
-#[must_use]
 pub(crate) fn always_sensor_test_lock() -> std::sync::MutexGuard<'static, ()> {
     ALWAYS_SENSOR_TEST_LOCK
         .lock()
@@ -853,6 +852,7 @@ mod tests {
     /// puts always-on Sensor back to its default (off) when dropped, pass or
     /// fail. The lock is a field, so it is released only after that: the next
     /// test to take it always finds the setting off.
+    #[must_use]
     struct AlwaysSensorSetting {
         _lock: MutexGuard<'static, ()>,
     }
