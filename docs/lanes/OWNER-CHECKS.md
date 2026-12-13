@@ -1993,6 +1993,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      and again after the ice bridge breaks, and never on the way in before Seymour. "Skip it + Destruction Sphere"
      gives the prize once and lands at the top of the Great Hall stairs with the Guado escape scene ready.
      Result:
+270. **No HP labels over non-targets** (B292 battle-bars, 16bd2c343). With the Encounters mod on, in Remastered and
+     again after F7: Oasis: nothing labelled over Tidus or the party, the fiend keeps its label once revealed. Airship
+     deck, Evrae: only Evrae has an HP label (not Cid or the Magic Urn). Evrae Altana: it and both Gate Locks have
+     labels, the Magic Urn none. Bevelle: the Warrior Monks have labels; the rifles have none and no Overdrive gauge.
+     Result:
+271. **Triangle headers and Overdrive keys** (B293 menu-lines, d824631ee). Triangle pages on a wide window: header
+     tabs stay on one line. Overdrive › Set Mode with a member who knows only some modes: Down twice quickly then
+     Enter sets the lit mode. Party picker with a short last row: the row sits centred, Down from above goes to the
+     card below or the nearest one. Small Interface scale: tabs stay inside the screen, long names end in "…".
+     Result:
 
 ## Done
 

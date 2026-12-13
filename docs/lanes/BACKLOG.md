@@ -2376,8 +2376,14 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
 
 - **HP labels over non-targets** (bika00_a 1739 "??? 1/1", hiku15 1952 Magic Urn and Cid, stbv00 2100 Magic Urn,
   bvyt00_a 1958 Fire Rifles) → **lane B292 `battle-bars`** (Opus high).
+  Reviewed (Opus high): land with follow-ups at 16bd2c343. Follow-ups: (a) make the `ModRuntime.Battlers`
+  filter an internal static so a test covers the call site; (b) modding docs: a party member a script takes out of
+  the fight also leaves `ffxu.state.battlers`. Owner check 270.
 - **Triangle menu headers wrap on wide windows** (bika01 1750/1751, stbv01 2124) **and Overdrive page arrow keys**
   (bika01 1745) → **lane B293 `menu-lines`** (agy Neon).
+  Reviewed (Opus high): land with follow-ups at d824631ee. Follow-ups: (a) the Overdrive cost sample's `gc_bytes`
+  counts the whole frame (upper bound); (b) the header census covers 30-200%, only one test goes to 27%;
+  (c) held-arrow repeat on the Overdrive grid not tried on a physical pad. Owner check 271.
 - **Second message page closes after ~200 ms** (nagi00 2214, at 2×) → **lane B294 `dialogue-pages`** (Opus high).
 - Queued (briefs to write when a slot frees, in this order):
   - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
