@@ -17,7 +17,13 @@ namespace FFXU.Interop
     public sealed partial class FfxGame : IDisposable
     {
         public const uint ExpectedAbi = 3;
+#if FFXU_RELEASE && !UNITY_EDITOR
+        public const bool IsDevBuild = false;
+#else
+        public const bool IsDevBuild = true;
+#endif
         private IntPtr _game;
+        private readonly bool _allowDevBattleWin;
         private readonly object _audioGate = new();
         private string _startError = "";
         private bool _disposed;
@@ -25,8 +31,9 @@ namespace FFXU.Interop
         private readonly TextResult _snapshotResult;
         private NativeMethods.Buffer _prev, _curr;
 
-        public FfxGame()
+        public FfxGame(bool allowDevBattleWin = IsDevBuild)
         {
+            _allowDevBattleWin = IsDevBuild && allowDevBattleWin;
             uint abi;
             try { abi = ffxu_abi_version(); }
             catch (DllNotFoundException e)
@@ -44,6 +51,9 @@ namespace FFXU.Interop
         }
 
         public LibraryVersion Version { get; }
+
+        /// <summary>Whether forced battle wins are allowed on this instance (dev builds only, lane B310).</summary>
+        public bool AllowDevBattleWin => _allowDevBattleWin;
 
 #if UNITY_EDITOR
         /// <summary>The editor's session owner records this pointer while the wrapper is attached.</summary>
@@ -89,6 +99,13 @@ namespace FFXU.Interop
         {
             if (_disposed) throw new ObjectDisposedException(nameof(FfxGame));
             if (_game != IntPtr.Zero) return false;
+#if !FFXU_RELEASE || UNITY_EDITOR
+            if (_allowDevBattleWin)
+            {
+                try { ffxu_enable_dev_battle_win(); }
+                catch (EntryPointNotFoundException) { }
+            }
+#endif
             var error = ArrayPool<byte>.Shared.Rent(4096);
             try
             {
@@ -294,15 +311,37 @@ namespace FFXU.Interop
         /// </summary>
         public bool SelfCheckGiveFirestrike(byte[] chrs) => ffxu_selfcheck_give_firestrike(_game, chrs, (uint)chrs.Length) != 0;
         /// <summary>
-        /// Development only (lane B92): ends the active battle as a victory through the game's own end-of-battle path
-        /// (<c>Native_7034_BtlSetEndForced(2)</c>). Never edits HP. Result appears in <see cref="RequestResults"/>.
+        /// Gate rule for <see cref="RequestBattleWin"/> (lane B310): only development builds may force a battle
+        /// victory; release builds (<c>FFXU_RELEASE</c>) always refuse without invoking native code.
+        /// </summary>
+        public static bool TryRequestBattleWin(bool allowDevBattleWin, Func<bool> invokeNative)
+        {
+            if (!allowDevBattleWin || invokeNative == null) return false;
+            return invokeNative();
+        }
+
+        /// <summary>
+        /// Development only (lane B92, gated by lane B310): ends the active battle as a victory through the game's
+        /// own end-of-battle path (<c>Native_7034_BtlSetEndForced(2)</c>). Never edits HP. Refused in release builds
+        /// (both here and in native <c>Game::request_battle_win</c>). Result appears in <see cref="RequestResults"/>.
         /// </summary>
         public bool RequestBattleWin()
+        {
+#if FFXU_RELEASE && !UNITY_EDITOR
+            return false;
+#else
+            return TryRequestBattleWin(_allowDevBattleWin, InvokeRequestBattleWin);
+#endif
+        }
+
+#if !FFXU_RELEASE || UNITY_EDITOR
+        private bool InvokeRequestBattleWin()
         {
             if (_game == IntPtr.Zero) return false;
             try { return ffxu_request_battle_win(_game) != 0; }
             catch (EntryPointNotFoundException) { return false; }
         }
+#endif
         public bool RequestDevSave(int n) => ffxu_request_devsave(_game, n) != 0;
         public bool RequestMapJump(int map, int entrance) => ffxu_request_map_jump(_game, map, entrance) != 0;
         /// <summary>
