@@ -104,15 +104,111 @@ namespace FFXU.Runtime.UI.PartyPicker
             && (s.Mode == PickerMode.Select || (s.Mode == PickerMode.Target && s.Single));
 
         /// <summary>
-        /// Zero-allocation check called right before <see cref="GameInput.Poll"/> so horizontal Left/Right navigation
-        /// activates and deactivates on the exact frame the game enters or leaves a character select.
+        /// Pure rule (lane B293): true when the party cards wrap onto 2+ rows, so Up/Down must move between rows and
+        /// Left/Right along each row via <see cref="FieldMenu.MenuLayoutNav"/> instead of flat horizontal projection.
         /// </summary>
+        public static bool ShouldUseGridNav(PartyPickerState? s, int perRow) =>
+            ShouldRemapHorizontal(s) && perRow > 0 && perRow < s!.Rows;
+
+        /// <summary>
+        /// Resolves a directional press over a <paramref name="perRow"/>-column wrapped party picker to the target
+        /// game row index, or <c>-1</c> if no selectable card lies in that direction.
+        /// </summary>
+        public static int ResolveGridMove(PartyPickerState? s, int perRow, int currentRow, FieldMenu.MenuNavDirection direction)
+        {
+            if (s == null || perRow <= 0 || direction == FieldMenu.MenuNavDirection.None) return -1;
+            Span<FieldMenu.MenuNavSlot> slots = stackalloc FieldMenu.MenuNavSlot[PartyPickerState.MaxRows];
+            int count = 0;
+            int total = 0;
+            for (int i = 0; i < s.Rows; i++)
+                if (s.Players[i] != 0xff) total++;
+            int drawn = 0;
+            for (int i = 0; i < s.Rows; i++)
+            {
+                if (s.Players[i] == 0xff) continue;
+                int visual = drawn++;
+                if (!s.CanChoose(i)) continue;
+                // Review fix (B293): rows are centred (.picker-cards justify-content: center, SyncScreenBudgets), so a
+                // short last row sits half a card right per missing slot; navigate over the drawn positions.
+                int row = visual / perRow;
+                int rowItems = Math.Min(perRow, total - row * perRow);
+                float x = visual % perRow + 0.5f * (perRow - rowItems);
+                slots[count++] = new FieldMenu.MenuNavSlot(i, x, row);
+            }
+            return FieldMenu.MenuLayoutNav.FindTarget(slots.Slice(0, count), currentRow, direction);
+        }
+
+        /// <summary>
+        /// Zero-allocation check called right before <see cref="GameInput.Poll"/> so single-row horizontal navigation
+        /// and multi-row layout-driven navigation activate and deactivate on the exact frame the picker opens or closes.
+        /// </summary>
+        internal void SyncNav(Snapshot s, FfxGame game, bool blocked, double now, out bool horizontal, out bool suppressDir)
+        {
+            horizontal = false;
+            suppressDir = false;
+            if (blocked || (s.Menus.MainMask & 0x20_005eu) == 0)
+            {
+                ResetGridNav();
+                return;
+            }
+            int n = game.PartyPickerState(_navBuffer);
+            if (n <= 0 || !_navState.Decode(_navBuffer, n))
+            {
+                ResetGridNav();
+                return;
+            }
+            if (ShouldUseGridNav(_navState, _laidOutPerRow))
+            {
+                suppressDir = true;
+                // Review fix (B293): a grid move walks the game's cursor through the rows between, a few updates per
+                // step; a raw Confirm in that window would pick a member the player never saw lit (or use an item on
+                // them). While a walk is in flight, Confirm is FFXU's: walk on to the drawn card, then confirm there.
+                if (_driver.FocusedTargetRow >= 0 && GameInput.ConfirmPressedThisFrame()
+                    && _driver.Click(_driver.FocusedTargetRow, _navState, now))
+                {
+                    GameInput.WithholdConfirmPress();
+                    _confirmTaken = true;
+                }
+                var held = GameInput.ReadHeldDirection();
+                if (!_gridNavActive)
+                {
+                    _gridNavActive = true;
+                    _gridNavRepeat.Reset();
+                    _gridNavWaitRelease = held != FieldMenu.MenuNavDirection.None;
+                }
+                if (_gridNavWaitRelease)
+                {
+                    if (held == FieldMenu.MenuNavDirection.None) _gridNavWaitRelease = false;
+                    return;
+                }
+                var step = FieldMenu.MenuLayoutNav.StepRepeat(ref _gridNavRepeat, held, now);
+                if (step != FieldMenu.MenuNavDirection.None)
+                {
+                    int origin = _driver.FocusedTargetRow >= 0 ? _driver.FocusedTargetRow : _navState.Cursor;
+                    int target = ResolveGridMove(_navState, _laidOutPerRow, origin, step);
+                    if (target >= 0) _driver.Focus(target, _navState, now);
+                    else if (_driver.Busy && _driver.FocusedTargetRow < 0) _driver.Clear();
+                }
+                return;
+            }
+            ResetGridNav();
+            horizontal = ShouldRemapHorizontal(_navState);
+        }
+
+        internal void ResetGridNav()
+        {
+            _confirmTaken = false;
+            _gridNavActive = false;
+            _gridNavWaitRelease = false;
+            _gridNavRepeat.Reset();
+        }
+
         internal bool IsHorizontalNavActive(Snapshot s, FfxGame game)
         {
             if ((s.Menus.MainMask & 0x20_005eu) == 0) return false;
             int n = game.PartyPickerState(_navBuffer);
             if (n <= 0 || !_navState.Decode(_navBuffer, n)) return false;
-            return ShouldRemapHorizontal(_navState);
+            return ShouldRemapHorizontal(_navState) && !ShouldUseGridNav(_navState, _laidOutPerRow);
         }
 
         internal PartyPickerView(VisualElement root)
@@ -381,6 +477,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (_shown != PickerMode.None) Debug.Log("ffx: party picker: closed");
             _shown = PickerMode.None;
             GameInput.HorizontalListNav = false;
+            ResetGridNav();
+            _laidOutPerRow = 0;
             _hover = -1;
             _hasChangeKey = false;
             _lastStripHost = null;
@@ -419,6 +517,12 @@ namespace FFXU.Runtime.UI.PartyPicker
         }
 
         private int _laidOutCount = -1;
+        private int _laidOutPerRow;
+        private FieldMenu.MenuNavRepeat _gridNavRepeat;
+        private bool _gridNavActive;
+        private bool _gridNavWaitRelease;
+        // The Confirm a grid walk took (until it is let go): the driver's own pick goal, not a player override.
+        private bool _confirmTaken;
 
         private void Layout() => LayoutForCount(_model.Rows.Count);
 
@@ -439,6 +543,7 @@ namespace FFXU.Runtime.UI.PartyPicker
             _laidOutHeight = height;
             _laidOutCount = count;
             var (perRow, cardWidth, modelHeight) = ComputeCardMetrics(count, width, height);
+            _laidOutPerRow = perRow;
             SyncScreenBudgets(count, perRow, cardWidth, modelHeight);
             for (int i = 0; i < _slots.Length; i++)
                 if (i < count)
@@ -563,7 +668,9 @@ namespace FFXU.Runtime.UI.PartyPicker
                 && !s.World.MapLoading && !s.World.MapChange && !s.World.SceneLoading
                 && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu && s.Menus.MainMask != 0;
             bool held = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
-            bool acted = !held && (_driver.Busy || _owned != 0) && PlayerActed();
+            if (_confirmTaken && !ConfirmHeld()) _confirmTaken = false;
+            bool acted = !held && (_driver.Busy || _owned != 0)
+                && (_gridNavActive ? PlayerActedNonDirectional(_confirmTaken) : PlayerActed());
             if (!menuOpen || held) ClearOwned(host, TapAll);
             else if (acted) ClearOwned(host, TapNav);
             int scan = _driver.NextScan(_state, menuOpen, held, acted, now);
@@ -597,6 +704,26 @@ namespace FFXU.Runtime.UI.PartyPicker
             if ((clear & TapCancel) != 0) h.ClearTap(PartyPickerDriver.ScanCancel);
             if ((clear & TapL1) != 0) h.ClearTap(PartyPickerDriver.ScanL1);
             if ((clear & TapR1) != 0) h.ClearTap(PartyPickerDriver.ScanR1);
+        }
+
+        private static bool ConfirmHeld()
+        {
+            var kb = Keyboard.current;
+            if (kb != null && (kb.enterKey.isPressed || kb.numpadEnterKey.isPressed || kb.cKey.isPressed)) return true;
+            var pad = Gamepad.current;
+            return pad != null && pad.buttonSouth.isPressed;
+        }
+
+        private static bool PlayerActedNonDirectional(bool confirmTaken)
+        {
+            if (PcMenuRouting.MouseBack) return true;
+            var kb = Keyboard.current;
+            if (kb != null && (kb.xKey.isPressed || kb.escapeKey.isPressed)) return true;
+            if (!confirmTaken && ConfirmHeld()) return true;
+            var pad = Gamepad.current;
+            return pad != null && (pad.buttonEast.isPressed
+                || pad.buttonWest.isPressed || pad.buttonNorth.isPressed
+                || pad.leftShoulder.isPressed || pad.rightShoulder.isPressed);
         }
 
         private static bool PlayerActed()

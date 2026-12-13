@@ -130,6 +130,7 @@ namespace FFXU.Modding
                 case "enemy-od": TickEnemyOd(host, ui, s, now); break;
                 case "encounters-hide": TickEncountersHide(host, ui, s, now); break;
                 case "cost": TickCost(host, ui, s, now); break;
+                case "not-target": TickNotTarget(host, s, now); break;
                 default: Finish(false, "unknown --selftest-battle-info mode: " + _mode); break;
             }
         }
@@ -681,6 +682,70 @@ namespace FFXU.Modding
 
                 case 2:
                     Finish(true, "encounters-hide PASS");
+                    break;
+            }
+        }
+
+        // ---- Mode 5: not-target (lane B292: no label, gauge or Lua row over an actor the game won't let you aim at) --
+
+        private int _ntChecks;
+        private double _ntNextWait;
+
+        private void TickNotTarget(GameHost host, Snapshot s, double now)
+        {
+            var data = BattleData.Shared;
+            var v = data.View;
+            var m = s.Menus;
+            var mr = ModRuntime.Instance;
+            if (!EnterBattle(host, s, now)) return;
+            if (now >= _ntNextWait)
+            {
+                _ntNextWait = now + 5.0;
+                Debug.Log($"ffx battle-info: not-target waiting: mods={mr?.On} data={data.Available} inBattle={v.InBattle} " +
+                          $"window={m.BattleWindow} depth={m.BattleDepth} acting={v.ActingActor} messages={s.Messages.Count} " +
+                          $"battlers={v.BattlerCount} phase={_phase}");
+            }
+            if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
+            if (m.BattleWindow == 0 || m.BattleDepth != 0 || v.ActingActor != BattleView.NoActor || now - _phaseAt < 1.5) return;
+            // every update: no actor the game won't aim at is listed, labelled or given a gauge; every real target is listed
+            int hidden = 0, kept = 0;
+            var line = new System.Text.StringBuilder();
+            for (int i = 0; i < v.BattlerCount; i++)
+            {
+                var b = v.Battlers[i];
+                if (!b.Monster) continue;
+                bool listed = false, labelled = mr.DrawnTitle("encounters", "hp" + b.Index) != null;
+                foreach (var mb in mr.State.Battlers) if (mb.Index == b.Index) { listed = true; break; }
+                line.Append($" #{b.Index}:{(b.NotTarget ? "not-target" : "target")}{(listed ? ",listed" : "")}{(labelled ? ",label" : "")}");
+                if (b.NotTarget)
+                {
+                    hidden++;
+                    if (listed || labelled || EnemyLimitRules.ShouldShow(b, v.BattleActive, s.Effects.Magic))
+                    { Finish(false, $"not-target #{b.Index} shown:{line}"); return; }
+                }
+                else if (!b.Dead)
+                {
+                    kept++;
+                    if (!listed) { Finish(false, $"target #{b.Index} missing from ffxu.state.battlers:{line}"); return; }
+                }
+            }
+            switch (_phase)
+            {
+                case 0:
+                    Debug.Log($"ffx battle-info: not-target hidden={hidden} kept={kept} windows={mr.WindowsShown}:{line}");
+                    if (hidden == 0 && GameSettings.Flag("not-target-expect")) { Finish(false, "no not-target slot in this battle:" + line); return; }
+                    Shot("not-target-remastered", 6);
+                    Go(1, now);
+                    break;
+                case 1:
+                    LiveLook.Set(true, "selftest");
+                    Shot("not-target-classic", 8);
+                    Go(2, now);
+                    break;
+                case 2:
+                    LiveLook.Set(false, "selftest");
+                    if (++_ntChecks < 3) { Go(2, now); _phaseAt = now - 1.0; return; }
+                    Finish(true, $"not-target PASS (hidden={hidden} kept={kept}{line})");
                     break;
             }
         }

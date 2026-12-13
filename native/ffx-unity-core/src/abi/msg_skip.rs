@@ -11,3 +11,10 @@ use crate::game::Game;
 pub extern "C" fn ffxu_set_message_skip(_: *mut Game, fast: i32) {
     crate::msg_skip::set_fast_enabled(fast != 0);
 }
+
+/// Review B294: FFXU's cutscene skip runs (1) or not (0). While it runs a voiced line's end is never held above ×1,
+/// so the skip is as fast as before B294. Safe with NULL `g`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_cutscene_skip_active(_: *mut Game, active: i32) {
+    crate::msg_skip::set_cutscene_skip_active(active != 0);
+}

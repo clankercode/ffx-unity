@@ -256,7 +256,10 @@ ffxu.store.battles = (ffxu.store.battles or 0) + 1   -- counts on across every r
 
 Every mod (API 1 and 2) has it. In a battle, each battler taking part: the active party (an aeon during a summon, the
 swapped-in member after a swap) and every enemy, minions that the game keeps out of its own "exists" flag (Sinscales)
-included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
+included. Never an actor the game won't let anyone aim at (its cursor flag is 0: props and parts such as the
+airship's Cid and Magic Urn, Fire Rifles that die with their holder) or a monster slot left from an earlier battle;
+the game's own target rule, so a label drawn from this list only ever sits over a real target. Out of battle the list
+is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 
 | Field | What |
 | --- | --- |
