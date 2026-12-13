@@ -249,7 +249,8 @@ pub struct Battler {
     pub index: u8,
     /// Bit 0 in the turn order, 1 KO'd, 2 hasted, 3 slowed, 4 shown,
     /// 5 petrified, 6 enemy overdrive bar shown (lane B272: `MsGetChrLimitBarFlag`
-    /// gates `+0x718`, `+0x719`, `+0x15`, `+0x40 != 0.0`, `!dead`, `limit_max > 0`).
+    /// gates `+0x718`, `+0x719`, `+0x15`, `+0x40 != 0.0`, `!dead`, `limit_max > 0`),
+    /// 7 not a target ([`not_a_target`], lane B292; clear from an older library).
     pub flags: u8,
     /// The CTB icon's kind and number (`+0x5c2`, `+0x5c3`,
     /// `TODrawBtlCtbParts`): kinds 0x14 and 0x16 are numbered per kind in
@@ -678,6 +679,19 @@ fn read_status_mask(mem: &impl Mem, i: u32, a: u32, dead: bool, stone: bool) -> 
     mask
 }
 
+/// Lane B292: an actor the game never lets anyone aim at, so FFXU shows no
+/// HP label, gauge or row for it. Its cursor flag `+0xdd9` (`STAT_CURSOR`,
+/// property 0x52) is 0: `MsGetCursorTarget` and `MsCheckTargetsGone` skip it.
+/// Battle setup sets the flag for every monster in the formation and the
+/// scripts clear it for parts and props that are not targets (Cid and the
+/// Magic Urn on the airship, Fire Rifles, the Oasis "???"); Sinscales and Gate
+/// Locks clear only `+0xdd2`/`+0xdd7` and stay targets. Also a monster slot
+/// whose ID (`+0xe`) is 0xffff: the formation leaves it empty, and
+/// `MsSetRamChrData` skips it, so its `+0xdc8` is stale from an earlier battle.
+fn not_a_target(index: u32, cursor: u8, id: u16) -> bool {
+    cursor == 0 || index >= 20 && id == 0xffff
+}
+
 fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
     let chars: u32 = mem.read(CHR_ARRAY);
     let count = mem.read::<i32>(CHR_COUNT).clamp(0, 256).cast_unsigned();
@@ -704,6 +718,8 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
             flags |= u8::from(b(0xdd2) != 0) << 4;
             flags |= u8::from(stone) << 5;
             flags |= u8::from(limit_bar) << 6;
+            let id: u16 = mem.read(a.wrapping_add(0xe));
+            flags |= u8::from(not_a_target(i, b(0xdd9), id)) << 7;
             let status_mask = read_status_mask(mem, i, a, dead, stone);
             let chara: u32 = mem.read(a);
             let slot = if chars != 0 && chara >= chars && (chara - chars).is_multiple_of(CHR_SIZE) {
@@ -721,7 +737,6 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 .take_while(|&c| c != 0)
                 .collect();
             let (icon_type, icon_number, ctb) = (b(0x5c2), b(0x5c3), b(0x65c));
-            let id: u16 = mem.read(a.wrapping_add(0xe));
             let tick = ffx_battle::damage::bridge::ms_get_next_ctb(mem, a, 1, 0, 0);
             Some(Battler {
                 index: i.to_le_bytes()[0],
@@ -1860,6 +1875,7 @@ mod tests {
             m.put(a + 0xdc8, &[1]);
             m.put(a + 0xdd2, &[1]);
             m.put(a + 0xdd7, &[1]);
+            m.put(a + 0xdd9, &[1]);
             m.put(a + 0x5ac, &[agility]);
             m.put(a + 0x65c, &[ctb]);
             m.put(a + 0x540, name);
@@ -2652,6 +2668,31 @@ mod tests {
         assert!(leave_battle(&mut mem).unwrap().contains("resuming step 1"));
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "END_FORCED cleared so step 1 drains");
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 1, "STATUS resumed to 1");
+    }
+
+    #[test]
+    fn not_a_target_is_the_cursor_flag_or_an_empty_monster_slot() {
+        // lane B292: the battlers' bit 7
+        let m = battle();
+        let flags = |m: &Fake, i: u8| {
+            let v = read(m, 1, &mut Overkills::default());
+            v.battlers.iter().find(|b| b.index == i).map(|b| b.flags)
+        };
+        assert_eq!(flags(&m, 20).unwrap() & 0x80, 0, "a formation monster is a target");
+        assert_eq!(flags(&m, 0).unwrap() & 0x80, 0, "a party member is a target");
+        // a prop or holder-bound part: its script clears STAT_CURSOR (property 0x52)
+        m.put(TOP + 21 * SIZE + 0xdd9, &[0]);
+        assert_eq!(flags(&m, 21).unwrap() & 0x80, 0x80, "cursor flag 0: not a target");
+        m.put(TOP + 21 * SIZE + 0xdd9, &[1]);
+        // a Sinscale or Gate Lock: STAT_EXIST_FLAG and the turn order cleared, still a target
+        m.put(TOP + 21 * SIZE + 0xdd2, &[0]);
+        m.put(TOP + 21 * SIZE + 0xdd7, &[0]);
+        let f = flags(&m, 21).unwrap();
+        assert_eq!(f & 0x91, 0, "hidden part out of the turn order stays a target");
+        // a slot the formation leaves empty (ID 0xffff) whose +0xdc8 is left from an earlier battle
+        m.put(TOP + 21 * SIZE + 0xe, &0xffffu16.to_le_bytes());
+        assert_eq!(flags(&m, 21).unwrap() & 0x80, 0x80, "an empty monster slot is not a target");
+        assert!(!not_a_target(0, 1, 0xffff), "a party actor is never an empty monster slot");
     }
 
     #[test]

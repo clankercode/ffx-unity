@@ -505,7 +505,8 @@ namespace FFXU.Modding
         private int _lastTurn = -1;
 
         /// <summary>The battlers taking part (lanes B91 and B92): the battle view's list (the active party, aeons
-        /// included, and every foe, minions whose STAT_EXIST_FLAG +0xdd2 is clear among them), each with its name and
+        /// included, and every foe, minions whose STAT_EXIST_FLAG +0xdd2 is clear among them, but never one the game
+        /// won't let anyone aim at: lane B292, <see cref="BattlerInfo.NotTarget"/>), each with its name and
         /// letter, whether the open command can aim at it, its turn counter and statuses from the view, and its HP and MP
         /// from the snapshot; an enemy's HP only once Sensor or Scan has shown it. How the battle ends is read from the
         /// snapshot's existing battlers (<see cref="BattleOutcome"/>).</summary>
@@ -535,7 +536,7 @@ namespace FFXU.Modding
                 for (int i = 0; i < v.BattlerCount; i++)
                 {
                     var info = v.Battlers[i];
-                    if (!info.Monster && !info.Shown) continue;
+                    if (!info.Listed) continue;
                     var mb = n < list.Count ? list[n] : default;
                     Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead);
                     mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
@@ -545,7 +546,7 @@ namespace FFXU.Modding
                     mb.Letter = data.Letter(info.Index);
                     mb.Targetable = v.BattleActive && (target.Open
                         ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
-                        : !info.Dead && (info.Monster || info.Shown));
+                        : !info.Dead);
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
                 }
