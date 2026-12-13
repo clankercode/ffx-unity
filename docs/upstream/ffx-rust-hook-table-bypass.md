@@ -52,10 +52,11 @@ some or all callers:
    another ported function. The intra-crate calls (pattern 2) stay that way upstream; they are
    ordinary Rust and not worth routing through the table.
 
-Until then FFXU hooks the address the port actually reaches (B255's five fixes). The census
+Until then FFXU hooks the address the port actually reaches (B255's five fixes, plus B264's
+chains on `AtelInitBasicWork` `0x0086cb00` and `AtelExecReturn2` `0x00869350` in
+`atel_shadow.rs`, closing the remaining opt-in `--shadow` decode coverage gap). The census
 (`--hook-census` / `FFXU_HOOK_CENSUS=1`) shows any hook that stays at 0 in a run that
-should reach it. Still open, and only for the opt-in `--shadow` record: `AtelInitBasicWork`
-and `AtelExecReturn2` decode signals the shadow recorder does not see (BACKLOG).
+should reach it.
 
 `CDfileSize_CD` (`0x0076c320`) needs no upstream change. PC runs with `HDD_MODE == 0` and
 asks `CDfileSize_PC` (`0x00a428a0`), as `ffx-host/src/mods.rs:420` says. FFXU dropped its

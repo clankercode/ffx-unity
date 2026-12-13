@@ -58,6 +58,12 @@ pub const CTRL_START: u32 = 0x0086_83e0;
 /// `Atel_RequestBattleEndEntries_0086e8d0(tag)`: calls `signal::atel_decode_signal` directly
 /// in Rust (`ffx-script/src/vm/bridge/helpers.rs:4011`).
 pub const REQUEST_BATTLE_END_ENTRIES: u32 = 0x0086_e8d0;
+/// `AtelInitBasicWork(setup, clear)`: calls `signal::atel_decode_signal` directly in Rust
+/// (`ffx-script/src/vm/bridge/helpers.rs:7521`).
+pub const INIT_BASIC_WORK: u32 = 0x0086_cb00;
+/// `AtelExecReturn2(i, level, reset)`: calls `signal::atel_exec_return` (which calls
+/// `signal::atel_decode_signal`) directly in Rust (`helpers.rs:2787`, `signal.rs:613`).
+pub const EXEC_RETURN2: u32 = 0x0086_9350;
 /// The line size the log and the C# memory share.
 pub const LINE: u32 = 64;
 /// An update's log stops growing here (`X`).
@@ -122,6 +128,8 @@ pub fn register(table: &mut Table) {
             REQUEST_BATTLE_END_ENTRIES,
             Link::Rust(on_request_battle_end_entries as _),
         ),
+        (INIT_BASIC_WORK, Link::Rust(on_init_basic_work as _)),
+        (EXEC_RETURN2, Link::Rust(on_exec_return2 as _)),
     ] {
         if !table.chain(at, link) {
             eprintln!("ffxu atel shadow: no port at {at:#x}; the C# VM has no record");
@@ -315,6 +323,222 @@ fn on_request_battle_end_entries(e: &mut Exec, args: &Args, next: Next) -> Ret {
         tab
     });
     Ret::eax(r)
+}
+
+#[allow(clippy::too_many_lines)] // mirrors ffx-script helpers::atel_init_basic_work field-for-field
+fn on_init_basic_work(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !recording(e) {
+        return next.call(e, args);
+    }
+    let setup = args.arg(Conv::Cdecl, 0);
+    let clear = args.arg(Conv::Cdecl, 1);
+    let _inside = InsideGuard::enter();
+    routed(e, || {
+        let mut raw = RawMem { image: ffx_bridge::IMAGE_BASE };
+        let mut rec = [0_u32; 8];
+        for (k, v) in (0_u32..).zip(&mut rec) {
+            *v = raw.read(setup + 4 * k);
+        }
+        let [active, index, l0, l1, l2, header, code, x1c] = rec;
+        let w = ffx_script::vm::bridge::atel_get_basic_work(&mut raw, index.cast_signed());
+        raw.write(w + 4, code);
+        raw.write(w, header);
+        raw.write(w + 8, x1c);
+        raw.write(w + 0x2e, (index & 0xffff) as u16);
+        for o in (0x0c..=0x28).step_by(4) {
+            raw.write(w + o, 0_u32);
+        }
+        if active == 0 {
+            return;
+        }
+        let (zero, one) = (0_u32, 1.0_f32.to_bits());
+        raw.write(w + 0xb8, 0_u32);
+        raw.write(w + 0xc4, 0_u32);
+        raw.write(w + 0xae, (((l1 << 4) | (l0 & 0xf)) & 0xff) as u8);
+        for o in (0x48..=0x7c).step_by(4) {
+            raw.write(w + o, zero);
+        }
+        ffx_script::vm::bridge::helpers::atel_init_worker_levels(&mut raw, w, l0, l1, l2);
+        let w2 = ffx_script::vm::bridge::atel_get_basic_work(&mut raw, index.cast_signed());
+        raw.write(w2 + 0x94, one);
+        let flags = u32::from(raw.read::<u16>(w + 0x36)) & 0xffc6 | 6;
+        raw.write(
+            w + 0x38,
+            ((u32::from(raw.read::<u16>(w + 0x38)) & 0xe020 | 0x20) & 0xffff) as u16,
+        );
+        let ctx = raw.read::<u32>(raw.rebase(0x0132_6b28));
+        for o in [0x84, 0x80, 0x8c, 0x88] {
+            raw.write(w + o, 0_u32);
+        }
+        raw.write(w + 0x32, 0x040e_0000_u32);
+        raw.write(w + 0x90, 0_u32);
+        raw.write(w + 0x36, (flags & 0xffff) as u16);
+        raw.write(w + 0xbc, 0_u32);
+        let flags = if raw.read::<u16>(ctx + 0x1a) < 2 {
+            flags & 0xffbf
+        } else {
+            flags | 0x40
+        };
+        raw.write(w + 0x94, one);
+        raw.write(w + 0x36, (flags & 0xffff) as u16);
+        raw.write(w + 0x98, zero);
+        raw.write(w + 0xb4, (-10000.0_f32).to_bits());
+        raw.write(w + 0x36, ((flags & 0x7f | 0x800) & 0xffff) as u16);
+        raw.write(w + 0xa8, 0_u16);
+        raw.write(w + 0x9c, 0_u32);
+        raw.write(w + 0x3c, 0_u32);
+        raw.write(w + 0xad, 0_u8);
+        raw.write(w + 0x44, 0_u32);
+        raw.write(w + 0xaf, 0xf_u8);
+        raw.write(w + 0xaa, 0_u8);
+        raw.write(w + 0x40, u32::MAX);
+        let kind = raw.read::<u8>(raw.read::<u32>(w));
+        let mv = match kind {
+            4 => 0,
+            5 | 6 => w + 0x284,
+            _ => w + 0x558,
+        };
+        if kind == 4 {
+            raw.write(w + 0x34, 0x48e_u16);
+        }
+        if kind == 1 {
+            for k in 0..2 {
+                raw.write(w + 0xaf4 + 4 * k, 0_u32);
+                raw.write(w + 0xafc + 4 * k, 0_u32);
+                raw.write(w + 0xb04 + 2 * k, 0_u16);
+                raw.write(w + 0xb08 + 4 * k, 1_u32);
+            }
+            raw.write(w + 0xb14, 0_u16);
+            raw.write(w + 0x34, raw.read::<u16>(w + 0x34) | 0x80);
+            for o in (0xb18..=0xb54).step_by(4) {
+                raw.write(w + o, zero);
+            }
+        }
+        if matches!(kind, 1 | 2 | 3 | 5 | 6) {
+            for o in (0..=0x24).step_by(4) {
+                raw.write(mv + o, zero);
+            }
+            raw.write(mv + 0x28, 0xffff_u16);
+            raw.write(mv + 0x2c, (-1.0_f32).to_bits());
+            for o in [0x30, 0x34, 0x38] {
+                raw.write(mv + o, zero);
+            }
+            // pi / 3
+            raw.write(mv + 0x3c, 0x3f86_0a92_u32);
+            raw.write(mv + 0x4c, 0x3f86_0a92_u32);
+            let [x44, x40, x48, x1c]: [f32; 4] = if kind == 1 {
+                [1.0, 2.0, 1.5, 5.0]
+            } else {
+                [0.0, 0.0, 1.0, -1.0]
+            };
+            raw.write(mv + 0x44, x44.to_bits());
+            raw.write(mv + 0x40, x40.to_bits());
+            raw.write(mv + 0x48, x48.to_bits());
+            raw.write(mv + 0x1c, x1c.to_bits());
+            if kind == 1 {
+                raw.write(w + 0xb16, 10_u16);
+                for o in (0xae0..=0xaf0).step_by(4) {
+                    raw.write(w + o, 0_u32);
+                }
+            }
+        }
+        match raw.read::<u8>(header) {
+            1 => raw.write(w + 0xab, 0xf7_u8),
+            2 | 3 | 5 | 6 => raw.write(w + 0xab, 0xff_u8),
+            4 => raw.write(w + 0xab, 0_u8),
+            _ => {}
+        }
+        ffx_script::vm::bridge::helpers::atel_init_free_signals(&mut raw, w);
+        if clear != 0 {
+            let hdr = raw.read::<u32>(w);
+            let (mut at, mut len) = (0_u32, 0_u32);
+            let vars = raw.read::<u32>(hdr + 0x2c);
+            if vars != 0 {
+                at = raw.read::<u32>(w + 4).wrapping_add(vars);
+                len = raw.read::<u32>(hdr + 0x10);
+            }
+            let private = raw.read::<u32>(w + 0xb8);
+            if private != 0 {
+                len = raw.read::<u32>(hdr + 0x10);
+                at = private;
+            }
+            if at != 0 && len.cast_signed() > 0 {
+                for k in 0..len {
+                    raw.write(at.wrapping_add(k), 0_u8);
+                }
+            }
+        }
+        let levels = [0x16c, 0x16a, 0x168].map(|o| u32::from(raw.read::<u16>(w + o)));
+        let mut req = signal::Request([0xffff, index, 0, 7, 0, levels[0], levels[1], levels[2]]);
+        if index != 0xffff {
+            signal::atel_regist_signal_main(&mut raw, req);
+        }
+        req.0[4] = 1;
+        req.0[3] = 0;
+        if index != 0xffff {
+            signal::atel_regist_signal_main(&mut raw, req);
+        }
+        let mut rec = Rec::new(RawMem { image: ffx_bridge::IMAGE_BASE });
+        rec.decode_signal(index, 10);
+        rec.flush_into_current();
+    });
+    Ret::VOID
+}
+
+fn on_exec_return2(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if !recording(e) {
+        return next.call(e, args);
+    }
+    let i = args.arg(Conv::Cdecl, 0);
+    let lvl = args.arg(Conv::Cdecl, 1);
+    let reset = args.arg(Conv::Cdecl, 2);
+    let _inside = InsideGuard::enter();
+    routed(e, || {
+        use ffx_script::vm::{level, worker};
+        let mut raw = RawMem { image: ffx_bridge::IMAGE_BASE };
+        let w = ffx_script::vm::bridge::atel_get_basic_work(&mut raw, i.cast_signed());
+        if raw.read::<u8>(w + worker::LEVEL) == 0 {
+            return;
+        }
+        let cur = raw.read::<u32>(w + signal::sigwork::CURRENT);
+        if cur != 0 && raw.read::<u8>(cur + signal::sig::KIND) == 2 {
+            let l = u32::from(raw.read::<u8>(cur + signal::sig::LEVEL) & 0xf);
+            let from = u32::from(raw.read::<u16>(w + worker::ID));
+            let to = u32::from(raw.read::<u16>(cur + signal::sig::FROM));
+            let entry = u32::from(raw.read::<u16>(cur + signal::sig::ENTRY));
+            if to != 0xffff {
+                signal::atel_regist_signal_main(&mut raw, signal::Request::new(from, to, 3, l, entry));
+            }
+        }
+        let cur = raw.read::<u32>(w + signal::sigwork::CURRENT);
+        if cur != 0 {
+            signal::atel_free_signal(&mut raw, i, cur);
+        }
+        raw.write(w + signal::sigwork::CURRENT, 0_u32);
+        if lvl.cast_signed() >= 0 {
+            signal::atel_cancel_signals(&mut raw, w, lvl.cast_signed(), 2);
+        }
+        let mut rec = Rec::new(RawMem { image: ffx_bridge::IMAGE_BASE });
+        rec.decode_signal(i, 10);
+        rec.flush_into_current();
+        if reset != 0 {
+            let n = raw.read::<u8>(w + worker::LEVEL);
+            let k = raw.read::<u8>(raw.read::<u32>(w + worker::HEADER));
+            let l = w + worker::LEVELS + ffx_script::vm::level_index(k, i32::from(n)) * level::SIZE;
+            signal::atel_reset_level(&mut raw, w, u32::from(n));
+            signal::atel_change_level_header(&mut raw, w, l);
+            let hdr = raw.read::<u32>(w + worker::HEADER);
+            let block = raw.read::<u32>(w + worker::BLOCK);
+            let table = raw.read::<u32>(hdr + 0x20);
+            let off = raw.read::<u32>(table.wrapping_add(4).wrapping_add(block));
+            let pc = raw.read::<u32>(block + 0x30).wrapping_add(block).wrapping_add(off);
+            raw.write(l + signal::siglevel::RUNNING, 0_u8);
+            raw.write(l + level::PC, pc);
+        }
+        let f = raw.read::<u16>(w + worker::FLAGS) | 0x10;
+        raw.write(w + worker::FLAGS, f);
+    });
+    Ret::VOID
 }
 
 /// What a [`Rec`] has written and touched (shared with the instruction trace's closure).
@@ -746,8 +970,12 @@ mod tests {
         assert_eq!(tags.last(), Some(&b'E'));
     }
 
+    /// Serializes tests that toggle the global `ON` flag and inspect `LOGS`.
+    static SHADOW_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn direct_rust_script_callers_are_recorded() {
+        let _guard = SHADOW_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         use ffx_host::table::{Entry, Port};
 
         fn noop(_: &mut Exec, _: &Args) -> Ret {
@@ -834,6 +1062,149 @@ mod tests {
         assert!(
             tags3.contains(&b'D') && tags3.contains(&b'E'),
             "Atel_RequestBattleEndEntries must record D..E in shadow log, got {tags3:?}"
+        );
+
+        logs().current.clear();
+        ON.store(prev_on, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn init_basic_work_decode_is_recorded() {
+        let _guard = SHADOW_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let prev_on = ON.swap(true, Ordering::Relaxed);
+        let mut table = ffx_host::ports::table();
+        register(&mut table);
+        let mut exec = crate::test_support::test_exec(table);
+
+        const ARENA_BASE: u32 = 0x0200_0000;
+        const WORKER0: u32 = ARENA_BASE;
+        const BLK: u32 = ARENA_BASE + 0x4000;
+        const HDR: u32 = BLK + 0x100;
+        const ENTRIES: u32 = BLK + 0x200;
+        const C_CODE: u32 = BLK + 0x1000;
+        const SETUP_ACTIVE: u32 = ARENA_BASE + 0x6000;
+        const SETUP_INACTIVE: u32 = ARENA_BASE + 0x6040;
+        {
+            let mut m = exec.mem();
+            m.write(0x0132_6b28u32, CTRL);
+            m.write(CTRL + 0x0c, 1u16); // actors
+            m.write(CTRL + 0x10, 1u16); // workers
+            m.write(CTRL + 0x1c, WORKER0);
+            m.write(CTRL + 0x1a, 2u16); // battle ctrl so FLAGS2 bit 0x40 is set (no battle-check call)
+            m.write(BLK + 0x30, C_CODE - BLK);
+            // Type 4 worker header: entry table at +0x20 with entries 0 and 1.
+            m.write(HDR, 4u8);
+            m.write(HDR + 0x20, ENTRIES - BLK);
+            m.write(ENTRIES, 0u32);
+            m.write(ENTRIES + 4, 4u32);
+            // Active setup record: [active=1, index=0, l0=0, l1=0, l2=0, header, code, x1c=0].
+            for (k, v) in [1u32, 0, 0, 0, 0, HDR, BLK, 0].into_iter().enumerate() {
+                m.write(SETUP_ACTIVE + 4 * u32::try_from(k).unwrap(), v);
+            }
+            for (k, v) in [0u32, 0, 0, 0, 0, HDR, BLK, 0].into_iter().enumerate() {
+                m.write(SETUP_INACTIVE + 4 * u32::try_from(k).unwrap(), v);
+            }
+        }
+
+        // Active worker: AtelInitBasicWork queues signals 7 & 0 and decodes at level 10.
+        logs().current.clear();
+        exec.call_cdecl(INIT_BASIC_WORK, &[SETUP_ACTIVE, 0])
+            .expect("AtelInitBasicWork(active)");
+        let log = logs().current.clone();
+        let records = scan(&log);
+        let tags: Vec<u8> = records.iter().map(|(t, _)| *t).collect();
+        assert!(
+            tags.contains(&b'D') && tags.contains(&b'W') && tags.contains(&b'E'),
+            "AtelInitBasicWork must record D..W..E in shadow log, got {tags:?}"
+        );
+        let d_at = records.iter().find(|(t, _)| *t == b'D').unwrap().1;
+        let id = u32::from_le_bytes(log[d_at + 1..d_at + 5].try_into().unwrap());
+        let lvl = i32::from_le_bytes(log[d_at + 5..d_at + 9].try_into().unwrap());
+        assert_eq!((id, lvl), (0, 10));
+        // Level-7 Init signal must have started on the worker.
+        assert_eq!(exec.mem().read::<u8>(WORKER0 + 0x32), 7);
+
+        // Inactive worker: returns early without calling atel_decode_signal.
+        logs().current.clear();
+        exec.call_cdecl(INIT_BASIC_WORK, &[SETUP_INACTIVE, 0])
+            .expect("AtelInitBasicWork(inactive)");
+        assert!(
+            logs().current.is_empty(),
+            "inactive AtelInitBasicWork must not record a decode"
+        );
+
+        logs().current.clear();
+        ON.store(prev_on, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn exec_return2_decode_is_recorded() {
+        let _guard = SHADOW_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let prev_on = ON.swap(true, Ordering::Relaxed);
+        let mut table = ffx_host::ports::table();
+        register(&mut table);
+        let mut exec = crate::test_support::test_exec(table);
+
+        const ARENA_BASE: u32 = 0x0200_0000;
+        const WORKER0: u32 = ARENA_BASE;
+        const BLK: u32 = ARENA_BASE + 0x4000;
+        const HDR: u32 = BLK + 0x100;
+        const ENTRIES: u32 = BLK + 0x200;
+        const C_CODE: u32 = BLK + 0x1000;
+        const SIG_NODE: u32 = ARENA_BASE + 0x6000;
+        {
+            let mut m = exec.mem();
+            m.write(0x0132_6b28u32, CTRL);
+            m.write(CTRL + 0x0c, 1u16);
+            m.write(CTRL + 0x10, 1u16);
+            m.write(CTRL + 0x1c, WORKER0);
+            m.write(BLK + 0x30, C_CODE - BLK);
+            m.write(HDR, 4u8);
+            m.write(HDR + 0x20, ENTRIES - BLK);
+            m.write(ENTRIES, 0u32);
+            m.write(ENTRIES + 4, 4u32);
+            m.write(WORKER0, HDR);
+            m.write(WORKER0 + 4, BLK);
+            m.write(WORKER0 + 0x2e, 0u16);
+            m.write(WORKER0 + 0x32, 1u8); // non-zero request level so AtelExecReturn2 runs
+            m.write(WORKER0 + 0x34, 0x0eu16); // active + runs in battle + takes signals
+            m.write(WORKER0 + 0x36, 0x40u16); // battle flag
+            // One queued request node at level 3 (state=1 queued, unseen bit 0x80).
+            m.write(WORKER0 + signal::sigwork::QUEUE, SIG_NODE);
+            m.write(SIG_NODE + signal::sig::ENTRY, 1u16);
+            m.write(SIG_NODE + signal::sig::FROM, 0xffffu16);
+            m.write(SIG_NODE + signal::sig::TO, 0u16);
+            m.write(SIG_NODE + signal::sig::LEVEL, 0x93u8);
+            m.write(SIG_NODE + signal::sig::KIND, 0u8);
+        }
+
+        // Request level != 0: AtelExecReturn2 delegates to AtelExecReturn and records D(0, 10).
+        logs().current.clear();
+        exec.call_cdecl(EXEC_RETURN2, &[0, 0, 0])
+            .expect("AtelExecReturn2(active)");
+        let log = logs().current.clone();
+        let records = scan(&log);
+        let tags: Vec<u8> = records.iter().map(|(t, _)| *t).collect();
+        assert!(
+            tags.contains(&b'D') && tags.contains(&b'W') && tags.contains(&b'E'),
+            "AtelExecReturn2 must record D..W..E in shadow log, got {tags:?}"
+        );
+        let d_at = records.iter().find(|(t, _)| *t == b'D').unwrap().1;
+        let id = u32::from_le_bytes(log[d_at + 1..d_at + 5].try_into().unwrap());
+        let lvl = i32::from_le_bytes(log[d_at + 5..d_at + 9].try_into().unwrap());
+        assert_eq!((id, lvl), (0, 10));
+        // FLAGS bit 0x10 set by AtelExecReturn, and queued level-3 signal decoded.
+        assert_ne!(exec.mem().read::<u16>(WORKER0 + 0x34) & 0x10, 0);
+        assert_eq!(exec.mem().read::<u8>(WORKER0 + 0x32), 3);
+
+        // Request level == 0: AtelExecReturn2 is a no-op and must not record a decode.
+        exec.mem().write(WORKER0 + 0x32, 0u8);
+        logs().current.clear();
+        exec.call_cdecl(EXEC_RETURN2, &[0, 0, 0])
+            .expect("AtelExecReturn2(level 0)");
+        assert!(
+            logs().current.is_empty(),
+            "AtelExecReturn2 at level 0 must not record a decode"
         );
 
         logs().current.clear();
