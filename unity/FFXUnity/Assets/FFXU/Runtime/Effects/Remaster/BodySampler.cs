@@ -175,7 +175,7 @@ namespace FFXU.Runtime.Effects.Remaster
             if (_dists.Length < written) _dists = new float[written];
             for (int i = 0; i < written; i++)
                 _dists[i] = Vector3.Distance(into[i], BulkCentre);
-            Array.Sort(_dists, 0, written);
+            FloatSort.Sort(_dists, written);
             int mid = written >> 1;
             BulkRadius = (written & 1) == 1 ? _dists[mid] : 0.5f * (_dists[mid - 1] + _dists[mid]);
         }

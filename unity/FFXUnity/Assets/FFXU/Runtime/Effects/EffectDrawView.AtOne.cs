@@ -69,8 +69,8 @@ namespace FFXU.Runtime.Effects
         private readonly (uint Update, double Ticks)[] _ticks = new (uint, double)[16];
         private int _ticksNext;
         private double _lastShownTicks = double.NaN, _atBypassTicks;
-        private readonly Dictionary<(ulong, int), int> _atAt = new();
-        private readonly Dictionary<ulong, int> _atNth = new();
+        private readonly Dictionary<(ulong, int), int> _atAt = new(256);
+        private readonly Dictionary<ulong, int> _atNth = new(256);
         private TextureFetcher _atFetch;
 
         /// <summary>For the checks: the game ticks the listed effects have played through (30 a wall second whatever the speed).</summary>
