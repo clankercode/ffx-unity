@@ -395,6 +395,9 @@ pub fn register(table: &mut Table) {
                 eprintln!("ffxu load-trace: no port for probe {name} at {addr:#x}");
             }
         }
+        if !table.chain(CH_READ_SYNC, Link::Rust(p_read_sync)) {
+            eprintln!("ffxu load-trace: no port for probe chReadSync at {CH_READ_SYNC:#x}");
+        }
     }
 }
 
@@ -1620,6 +1623,7 @@ fn dump_trace(why: &str, took_ms: f64) {
     for &(_, name, _, c) in ALLOC_PROBES {
         s.push_str(&fmt(name, c));
     }
+    s.push_str(&fmt("chReadSync", &C_P_SYNC));
     let latched = C_MENU_LATCHED.swap(0, Ordering::Relaxed);
     if latched > 0 {
         s.push_str(&format!(" menuLatched={latched}"));
@@ -1667,6 +1671,12 @@ fn t_cd_sync(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let r = next.call(e, args);
     let ns = ns_since(t);
     C_CD_SYNC.record(ns);
+    // `Ch_BlkGetHandle` (`ffx-chara/src/handle.rs:1393,1401`) calls `ch_read_sync` directly in
+    // Rust, skipping table `0x0082a5e0` and jumping straight to `CdReadSync` (`0x0076c490`).
+    // Count those inside `Ch_Allocate2` without double-counting table-routed `Ch_ReadSync` (lane B255).
+    if IN_ALLOC2.with(Cell::get) > 0 && IN_READ_SYNC.with(Cell::get) == 0 {
+        C_P_SYNC.record(ns);
+    }
     if ns >= 20_000_000 {
         dump_trace("CdReadSync(0)", ns as f64 / 1e6);
     }
@@ -1762,8 +1772,24 @@ fn t_cache_chrs(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 // Trace-only probes for the callees of `Ch_Allocate` (`0x00824f90`), counted only while a
 // `Ch_Allocate2` is running on this thread (lane B209: where the actor-setup time goes).
+const CH_READ_SYNC: u32 = 0x0082_a5e0;
+static C_P_SYNC: Counter = Counter::new();
+
 thread_local! {
     static IN_ALLOC2: Cell<u32> = const { Cell::new(0) };
+    static IN_READ_SYNC: Cell<u32> = const { Cell::new(0) };
+}
+
+fn p_read_sync(e: &mut Exec, args: &Args, next: Next) -> Ret {
+    if IN_ALLOC2.with(Cell::get) == 0 {
+        return next.call(e, args);
+    }
+    let t = Instant::now();
+    IN_READ_SYNC.with(|d| d.set(d.get() + 1));
+    let r = next.call(e, args);
+    IN_READ_SYNC.with(|d| d.set(d.get() - 1));
+    C_P_SYNC.record(ns_since(t));
+    r
 }
 
 macro_rules! alloc_probes {
@@ -1798,7 +1824,6 @@ alloc_probes! {
     p_mem_check, C_P_MEMCHK, 0x0083_c4d0, "memSetCheck";
     p_read_mgrp, C_P_MGRP, 0x0083_6870, "readSysMgrp";
     p_load_motion, C_P_LOADMOT, 0x0083_75f0, "loadMotionGrp";
-    p_read_sync, C_P_SYNC, 0x0082_a5e0, "chReadSync";
     p_load_cluster, C_P_CLUSTER, 0x0057_bce0, "loadCluster";
     p_on_loaded, C_P_ONLOADED, 0x0082_7d10, "onInstLoaded";
     p_cloth_vb, C_P_CLOTHVB, 0x0063_a810, "clothVB";
@@ -2398,5 +2423,64 @@ mod tests {
         note_sound_loop_call();
         assert_eq!(outer.finish(), (2, 0));
         assert!(!IN_POLL_STEP.with(Cell::get));
+    }
+
+    #[test]
+    fn direct_ch_read_sync_inside_alloc2_is_counted() {
+        use ffx_host::table::{Entry, Port};
+
+        fn noop(_: &mut Exec, _: &Args) -> Ret {
+            Ret::eax(0)
+        }
+        fn ch_read_sync_stub(e: &mut Exec, _: &Args) -> Ret {
+            let _ = e.call_cdecl(CD_READ_SYNC, &[0]);
+            Ret::eax(0)
+        }
+
+        const CH_READ_SYNC: u32 = 0x0082_a5e0;
+        let mut table = Table::new();
+        table.register(
+            CD_READ_SYNC,
+            Entry {
+                name: "CdReadSync_0076c490",
+                conv: Conv::Cdecl,
+                words: 1,
+                port: Port::Exec(noop),
+            },
+        );
+        table.register(
+            CH_READ_SYNC,
+            Entry {
+                name: "Ch_ReadSync",
+                conv: Conv::Cdecl,
+                words: 0,
+                port: Port::Exec(ch_read_sync_stub),
+            },
+        );
+        assert!(table.chain(CD_READ_SYNC, Link::Rust(t_cd_sync)));
+        assert!(table.chain(CH_READ_SYNC, Link::Rust(p_read_sync)));
+
+        let mut exec = crate::test_support::test_exec(table);
+        let _ = C_P_SYNC.take();
+
+        // Simulate ffx-chara/src/handle.rs:1393 calling ch_read_sync directly in Rust
+        // inside Ch_Allocate2 (goes to CdReadSync without entering table 0x0082_a5e0).
+        IN_ALLOC2.with(|d| d.set(1));
+        exec.call_cdecl(CD_READ_SYNC, &[0]).expect("CdReadSync");
+        let (direct_count, _, _) = C_P_SYNC.take();
+        assert_eq!(
+            direct_count, 1,
+            "direct Rust ch_read_sync inside Ch_Allocate2 must still count in C_P_SYNC"
+        );
+
+        // When Ch_ReadSync DOES go through table 0x0082_a5e0 (which then calls CdReadSync),
+        // it must count exactly once (no double-counting).
+        exec.call_cdecl(CH_READ_SYNC, &[]).expect("Ch_ReadSync");
+        let (table_count, _, _) = C_P_SYNC.take();
+        IN_ALLOC2.with(|d| d.set(0));
+        assert_eq!(
+            table_count, 1,
+            "table-routed Ch_ReadSync must not be double-counted"
+        );
     }
 }

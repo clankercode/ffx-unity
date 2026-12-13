@@ -791,6 +791,18 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   bvyt1200, bsil0000 w0) make a later quick save load at entrance 0, not checked live; (c) upstream: other table hooks
   on script natives that ffx-script runs in Rust are skipped the same way; census the `table.chain` sites.
   (c) → **lane B255 `hook-census`** (agy Gemini 4 Neon, 2026-12-13 10:1x; brief `docs/lanes/briefs/B255-hook-census.md`).
+  **B255 landed 3ef4ac5b5** (owner check 239; agy Neon lane, Opus high review: land with follow-ups, 3 fixes). Census
+  of 129 hooked addresses: 121 reached through the table, 7 partly, 1 dead. Fixed: pickups now hook
+  `TOOpenWindowAndMessage` (the VM runs Native_MsgOpen in Rust; test dispatches through the VM), msg_skip also chains
+  `TOIsMessageStatus3Pressed`, atel_shadow chains three direct callers, load_stalls counts direct Ch_ReadSync, the dead
+  CDfileSize_CD chain is gone. `--hook-census` counts every hook's fires (0 cost off); live: save, chest, battle end
+  and FMV hooks all fire. Native 636/0/4, sweep 3/3. Follow-ups: (a) atel_shadow misses decodes in AtelInitBasicWork
+  (0x0086cb00) and AtelExecReturn/2 (0x00869350), shadow coverage only; (b) record the msg-skip self-test's working
+  args (devsave 27, `--msg-skip-warp=77,0`, worker 12); (c) `env::args()` boot panic on non-UTF-8 args in
+  msg_skip.rs:139 and message_text.rs:194 (use `args_os`); (d) upstream decision in
+  `docs/upstream/ffx-rust-hook-table-bypass.md` (owner).
+  (b), (c) with B246 (d, f) and B252 (b, c) → **lane B257 `small-followups`** (agy Neon, 2026-12-13 11:54; brief
+  `docs/lanes/briefs/B257-small-followups.md`).
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
@@ -844,6 +856,7 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   (c) Luca/Besaid still 33/46 px left of their stops, text ~16 px low: compare with a real kami0000 capture;
   (d) a few MessageView.cs lines over 120 chars; (e) glyph scan misses Lua mod UI and run-time decoded text.
   (a), (b), (d) and B248's (f) place-name pill language → **lane B256 `ui-followups`** (agy Neon, 2026-12-13 11:1x).
+  B256 ready cd089006a (all four done; grid stats were already equipment-adjusted) → Opus-medium review.
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
   **B246 landed 2de672617** (owner check 237; Opus-high review: land with follow-ups, 7 fix commits). Hair is

@@ -437,6 +437,7 @@ impl Game {
             }
             if elapsed >= limit {
                 crate::load_stalls::report_at_quit();
+                crate::hook_census::report_at_quit();
                 return false;
             }
             thread::sleep(Duration::from_millis(5).min(limit.saturating_sub(elapsed)));
@@ -987,35 +988,41 @@ fn run_game(
         ..Default::default()
     };
     let mut table = ffx_host::ports::table();
-    assert!(table.chain(0x0064_8ff0, Link::Rust(run_frame_jobs)));
-    crate::esc::register(&mut table);
-    crate::flash::register(&mut table);
-    crate::media::register(&mut table);
-    crate::movie_eof::register(&mut table);
-    crate::scene_thunks::register(&mut table); // lane B220 (farplane-stop): g_PhyreScene map-object thunks
-    crate::fmod_trace::register(&mut table);
-    crate::cloth_note::register(&mut table);
+    let mut census = crate::hook_census::Tracker::begin(&table);
+    census.track("game", &mut table, |t| {
+        assert!(t.chain(0x0064_8ff0, Link::Rust(run_frame_jobs)));
+    });
+    census.track("esc", &mut table, crate::esc::register);
+    census.track("flash", &mut table, crate::flash::register);
+    census.track("media", &mut table, crate::media::register);
+    census.track("movie_eof", &mut table, crate::movie_eof::register);
+    census.track("scene_thunks", &mut table, crate::scene_thunks::register); // lane B220 (farplane-stop): g_PhyreScene map-object thunks
+    census.track("fmod_trace", &mut table, crate::fmod_trace::register);
+    census.track("cloth_note", &mut table, crate::cloth_note::register);
     let atel_stall = crate::abi::diagnostics::atel_stall_enabled();
-    crate::abi::saves::register(&mut table, &documents);
-    crate::fxevents::register(&mut table);
-    crate::fxglow::register(&mut table);
-    crate::dream::register(&mut table); // lane B23: the flashback filter's quads
-    crate::shatter::register(&mut table); // lane B23: the battle-entry transition's pieces
-    crate::abi::pickups::register(&mut table);
-    crate::msg_skip::register(&mut table); // lane B98: message lock diagnostics and fast dismiss
-    crate::ap_share::register(&mut table); // optional full-party AP share at battle end
-    crate::host_cost::register(&mut table); // lane N3: only with FFXU_HOST_COST=1
-    crate::load_stalls::register(&mut table); // lane B206: load-stall diagnostics & fixes
-    crate::world_skip::register(&mut table); // lane N3: the game's world draw, which FFXU never shows
-    crate::skeleton_bounds::register(&mut table); // lane B195: native fast path for updateBoundsFromSkeleton
-    crate::calc_element::register(&mut table); // lane B195: native fast path for Ch_CalcElement
-    crate::vfx_cull::register(&mut table); // lane B110: field-effect camera cull bypass for own cameras
-    crate::vfx_actors::register(&mut table); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
-    crate::actor_hsv::register(&mut table); // lane B193: per-character HSV pass state and Petrify (stone) status
-    crate::hidden::register(&mut table); // lane B69: the draw's leaves skipped while minimized
-    crate::tex_audit::register(&mut table); // lane B112: only with FFXU_LOG_TEX_SIZES=1
-    crate::atel_shadow::register(&mut table); // lane C2: only after ffxu_enable_atel_shadow
-    let _ = crate::file_mods::setup_at_boot(&mut table); // lane B134: boot-time file mods + live overlay
+    census.track("abi/saves", &mut table, |t| {
+        crate::abi::saves::register(t, &documents);
+    });
+    census.track("fxevents", &mut table, crate::fxevents::register);
+    census.track("fxglow", &mut table, crate::fxglow::register);
+    census.track("dream", &mut table, crate::dream::register); // lane B23: the flashback filter's quads
+    census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
+    census.track("abi/pickups", &mut table, crate::abi::pickups::register);
+    census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
+    census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
+    census.track("host_cost", &mut table, crate::host_cost::register); // lane N3: only with FFXU_HOST_COST=1
+    census.track("load_stalls", &mut table, crate::load_stalls::register); // lane B206: load-stall diagnostics & fixes
+    census.track("world_skip", &mut table, crate::world_skip::register); // lane N3: the game's world draw, which FFXU never shows
+    census.track("skeleton_bounds", &mut table, crate::skeleton_bounds::register); // lane B195: native fast path for updateBoundsFromSkeleton
+    census.track("calc_element", &mut table, crate::calc_element::register); // lane B195: native fast path for Ch_CalcElement
+    census.track("vfx_cull", &mut table, crate::vfx_cull::register); // lane B110: field-effect camera cull bypass for own cameras
+    census.track("vfx_actors", &mut table, crate::vfx_actors::register); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+    census.track("actor_hsv", &mut table, crate::actor_hsv::register); // lane B193: per-character HSV pass state and Petrify (stone) status
+    census.track("hidden", &mut table, crate::hidden::register); // lane B69: the draw's leaves skipped while minimized
+    census.track("tex_audit", &mut table, crate::tex_audit::register); // lane B112: only with FFXU_LOG_TEX_SIZES=1
+    census.track("atel_shadow", &mut table, crate::atel_shadow::register); // lane C2: only after ffxu_enable_atel_shadow
+    let _ = census.track("file_mods", &mut table, crate::file_mods::setup_at_boot); // lane B134: boot-time file mods + live overlay
+    census.finish(&mut table); // lane B255: outer fire-count hooks only when --hook-census / FFXU_HOOK_CENSUS=1
     let mut exec = match ffx_host::boot_opts(&exe, table, &opts) {
         Ok(e) => e,
         Err(e) => return format!("boot: {e}"),
@@ -1127,6 +1134,7 @@ fn run_game(
         Err(e) => format!("error: {e}"),
     };
     crate::load_stalls::report_at_quit(); // lane B209: `verify=N/M` once whenever verify is on
+    crate::hook_census::report_at_quit(); // lane B255: per-hook fire counts when --hook-census / FFXU_HOOK_CENSUS=1
     outcome
 }
 

@@ -43,6 +43,7 @@ mod heading; // lane B39 (first-person-turn)
 mod items; // lane B151 (items-page): Triangle › Items page state
 mod status_overdrive; // lane B162 (status-page): Triangle › Status & Overdrive pages state
 mod hidden; // lane B69 (hidden-power): the game's picture work stops while minimized
+mod hook_census; // lane B255 (hook-census): opt-in per-hook fire counts across every table hook
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
 mod load_stalls; // lane B206 (load-stalls): boot and room-load main-thread stall fixes
 mod keys;
