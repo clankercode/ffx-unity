@@ -773,6 +773,8 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   the screen at 16:9 as the first card (frame cells with gear bounds); (b) `BattleCameraBar.DrawnBound` not reset on
   HUD dispose; (c) `ClassicModelBases` reads the archive on the main thread once per gear stage.
   (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
+  B260 ready bbc292c6a (report 5de288f7f): only cards whose gear crosses the safe edge turn inward (≤72°), middle
+  members unchanged; 39/39, sweep 3/3 → Opus-high review `review-picker-framing`.
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
@@ -843,6 +845,7 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (d) the Agency counter's own paging is not seen live;
   - (e) the lightning dodge is not run live;
   - (f) the place-name pill showed Japanese (雷平原・南部) in the review's English run: check the language source.
+  (a), (b) → **lane B261 `effect-hold`** (agy Neon, 2026-12-13 15:0x; brief `docs/lanes/briefs/B261-effect-hold.md`).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).
