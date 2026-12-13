@@ -3264,3 +3264,27 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   060e90a6d). One shared "warped room is shown" check (`SelfTests/WarpWait.cs`) for 29 self-tests; dev tooling, no
   owner check. Follow-ups: (a) a "level changed since the warp" guard for the thin edge before the cover shows;
   (b) tune the 5 s grace if a look-only test in a room that gives control is ever seen passing on it.
+- **B310 battle-win-gate landed 3e3e3012e** (0527f21d9; agy lane, Opus-high review: land with follow-ups, 4 fixes:
+  one-shot native permission 1093723e7, one dev rule (BuildFlavor reads FfxGame.IsDevBuild) b4feb724c, release
+  `--battle-win` logs a refusal 40a2b0e0a, Status self-test re-taps only after the last tap played e59dadfe3). A
+  release player can't force a win: the import is compiled out of release Interop and native refuses without the
+  start-time permission. Dev tooling and safety, no owner check. Follow-ups: (a) census other self-tests' timed
+  re-taps that skip `IsScanTapBusy`; (b) click the F12 "Win this battle" button live once; (c) one B92 multipart
+  run (Echuilles `9,1,0`) with the gate.
+- **B311 msg-followups landed 8ac6fb7ef** (49832e09a; agy lane, Opus-high review: land with follow-ups, 2 fixes: room
+  change and load also drop still-open lines, so a voiced line open across them can't become the new room's
+  `last_closed` 7ee0cbbc0 (+test); docs say what `--msg-skip-double-ms` means now c6c896121). Native tests pin the
+  per-tick voice-hold drop (kept sticky: a drop only returns the window to the game's own timing);
+  `voice_x1_ms(closed=false)` on an inactive slot returns -1; the B98 msg-skip self-test's double press is paced in
+  updates (3/3 live). Tests only, no owner check. Follow-ups: (a) no live test of a double press under 4 updates:
+  a `--msg-skip-double-updates=N` mode or a native two-edge unit test; (b) a live room-change run with a voiced line
+  open across a warp (a `MsgPagesTest` step).
+- **B312 fx-battle-allocs landed 976ef27a0** (0e4634d47; agy lane, Opus-medium review: land with follow-ups, 2 fixes:
+  one tested `FloatSort` in place of two heapsort copies 159649d7c; decode scratch sized only for decoding frames,
+  not up to 160 always-1x copies of ~130 KiB each f7f2664ff). Battle 34,0,0 `fx.blend-begin` 655 → 0 B/frame,
+  `fx.tick` 978 → 0; `EffectAllocTests` pin it (mutations M1-M5 each fail a test); sweep 3/3 exact, fx-verify 0
+  mismatches; post-land EditMode 295/0/4. No owner check (no visible change). Follow-ups: (a) bench GC still
+  ≈ 0.86-0.9 KB/frame outside the fx spans: a probe sweep of the other spans; (b) the devsave 7 effects battle has
+  too few captures for an fx-verify total line: print the verify count at the end or use a busier battle; (c)
+  `FireDetector.MedianInPlace` and `ClothFallback` still use Mono's allocating float sorts (build time, not per
+  frame): move to `FloatSort` if they show up in a probe.
