@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 10; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 13; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -657,8 +657,9 @@ refused) writes one log line and shows one toast.
 `grant_ap` runs on the game thread at the next frame boundary, even while the Esc menu holds the game. It pays AP the
 way the battle results do (the results' count-up through the game's `MsSaveAddAP`): each step pays at most what the
 member's next level still needs, so every level's own price counts, and nothing past S.Lv 99 is kept. It refuses, with
-the reason, when no save is loaded, in battle (the results pay AP there), with a game menu or the sphere grid open, or
-during a room change. `done(result)` is called once the game answers: `{ok, error?, members = {{index, added, dropped,
+the reason, when no save is loaded, in battle (the results pay AP there), with a game menu (name entry included), the
+sphere grid or the save screen open, while a save is written, or during a room change; FFXU refuses a new grant while
+32 already wait for the game. `done(result)` is called once the game answers: `{ok, error?, members = {{index, added, dropped,
 level_before, level_after, ap_before, ap_after} or {index, error}, ...}}`.
 
 ```lua
