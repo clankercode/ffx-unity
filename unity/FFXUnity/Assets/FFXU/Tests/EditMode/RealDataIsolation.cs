@@ -52,7 +52,7 @@ public sealed class RealDataIsolation
     private static Dictionary<string, RealDataSnapshot.Entry> _settingsBefore = new();
     private static DateTime _testStartUtc;
 
-    /// <summary>When the run's baseline was taken (UTC), for <see cref="RealDataSnapshot.LivePlayerSince"/>.</summary>
+    /// <summary>When the run's baseline was taken (UTC), for <see cref="RealDataSnapshot.CheckLivePlayer"/>.</summary>
     internal static DateTime RunStartUtc { get; private set; }
 
     /// <summary>The real data folder as it was before the run (Unity's own files excluded).</summary>
@@ -92,12 +92,7 @@ public sealed class RealDataIsolation
                 DeleteQuietly(testDir);
             }
         }
-        var verdict = RealDataSnapshot.EvaluateChange(
-            "a test changed the machine's real settings files",
-            "the real settings changed while a live FFXU player was active on the real data folder; the change cannot be told apart from the player's own save",
-            _settingsBefore, after, _testStartUtc);
-        if (verdict.Inconclusive) Assert.Inconclusive(verdict.Message);
-        if (verdict.Changed) Assert.Fail(verdict.Message);
+        AssertUnchanged(TestHeadline, TestLiveHeadline, _settingsBefore, after, _testStartUtc);
     }
 
     [OneTimeTearDown]
@@ -123,19 +118,24 @@ public sealed class RealDataIsolation
                 DeleteQuietly(root);
             }
         }
-        var verdict = RealDataSnapshot.EvaluateChange(
-            "the EditMode run changed the machine's real data folder",
-            "the real data folder changed while a live FFXU player was active on it; the change cannot be told apart from the player's own saves",
-            Baseline, after, RunStartUtc);
-        if (verdict.Inconclusive) Assert.Inconclusive(verdict.Message);
-        if (verdict.Changed) Assert.Fail(verdict.Message);
+        AssertUnchanged(RunHeadline, RunLiveHeadline, Baseline, after, RunStartUtc);
     }
 
-    internal static bool Same(string[] a, string[] b)
+    internal const string TestHeadline = "a test changed the machine's real settings files";
+    internal const string TestLiveHeadline = "the real settings changed while a live FFXU player was active on the real "
+        + "data folder; the change cannot be told apart from the player's own save";
+    internal const string RunHeadline = "the EditMode run changed the machine's real data folder";
+    internal const string RunLiveHeadline = "the real data folder changed while a live FFXU player was active on it; "
+        + "the change cannot be told apart from the player's own saves";
+
+    /// <summary>Fails when a snapshot changed with no live player on the real folder, else Inconclusive.</summary>
+    internal static void AssertUnchanged(string headline, string liveHeadline,
+        Dictionary<string, RealDataSnapshot.Entry> before, Dictionary<string, RealDataSnapshot.Entry> after,
+        DateTime sinceUtc)
     {
-        if (a.Length != b.Length) return false;
-        for (int i = 0; i < a.Length; i++) if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
-        return true;
+        var verdict = RealDataSnapshot.EvaluateChange(headline, liveHeadline, before, after, sinceUtc);
+        if (verdict.Inconclusive) Assert.Inconclusive(verdict.Message);
+        if (verdict.Changed) Assert.Fail(verdict.Message);
     }
 
     private static void EnsureRun()
@@ -325,14 +325,12 @@ namespace FFXU.Tests
             public readonly int Pid;
             public readonly string Name;
             public readonly DateTime StartUtc;
-            public readonly string EffectiveDataDir;
 
-            public LivePlayerProcess(int pid, string name, DateTime startUtc, string effectiveDataDir)
+            public LivePlayerProcess(int pid, string name, DateTime startUtc)
             {
                 Pid = pid;
                 Name = name ?? "";
                 StartUtc = startUtc;
-                EffectiveDataDir = effectiveDataDir ?? "";
             }
         }
 
@@ -340,13 +338,11 @@ namespace FFXU.Tests
         {
             public readonly bool Seen;
             public readonly string Summary;
-            public readonly DateTime? LogWriteUtc;
 
-            public LivePlayerReport(bool seen, string summary, DateTime? logWriteUtc)
+            public LivePlayerReport(bool seen, string summary)
             {
                 Seen = seen;
                 Summary = summary ?? "";
-                LogWriteUtc = logWriteUtc;
             }
         }
 
@@ -445,15 +441,10 @@ namespace FFXU.Tests
         }
 
         /// <summary>
-        /// A short description of a live FFXU player using the real data folder since <paramref name="sinceUtc"/>,
-        /// or null. EditMode never writes <c>Player.log</c> and never spawns an FFXU player on <see cref="Paths.RealData"/>.
+        /// Whether a live FFXU player used <paramref name="dataRoot"/> since <paramref name="sinceUtc"/>: a running player
+        /// process on that folder started no later than the earliest changed file, or a fresh <c>Player.log</c> or
+        /// <c>Player-prev.log</c>. EditMode never writes either log and never spawns a player on the real folder.
         /// </summary>
-        public static string LivePlayerSince(DateTime sinceUtc)
-        {
-            var report = CheckLivePlayer(Paths.RealData, sinceUtc, null);
-            return report.Seen ? report.Summary : null;
-        }
-
         internal static LivePlayerReport CheckLivePlayer(
             string dataRoot,
             DateTime sinceUtc,
@@ -466,7 +457,7 @@ namespace FFXU.Tests
             DateTime? prevLogWriteUtc = TryLastWriteUtc(Path.Combine(dataRoot, "Player-prev.log"));
             string logInfo = FormatLogInfo(logWriteUtc);
             if (sinceUtc == default || sinceUtc > nowUtc.AddSeconds(1))
-                return new LivePlayerReport(false, "none seen (" + logInfo + ")", logWriteUtc);
+                return new LivePlayerReport(false, "none seen (" + logInfo + ")");
 
             DateTime? earliestWriteUtc = EarliestChangeWriteUtc(changes);
             DateTime referenceUtc = earliestWriteUtc ?? nowUtc;
@@ -478,26 +469,23 @@ namespace FFXU.Tests
                 for (int i = 0; i < procs.Count; i++)
                 {
                     var p = procs[i];
-                    if (string.IsNullOrEmpty(p.EffectiveDataDir)
-                        || !Paths.SameDirectory(p.EffectiveDataDir, dataRoot))
-                        continue;
                     if (p.StartUtc != default && p.StartUtc > referenceUtc.AddSeconds(1))
                         continue;
                     string started = p.StartUtc != default ? ", started " + FormatUtc(p.StartUtc) : "";
                     string summary = "PID " + p.Pid.ToString(CultureInfo.InvariantCulture)
                         + " (" + p.Name + started + "; " + logInfo + ")";
-                    return new LivePlayerReport(true, summary, logWriteUtc);
+                    return new LivePlayerReport(true, summary);
                 }
             }
 
             if (logWriteUtc is { } t && t >= sinceUtc.AddSeconds(-1))
-                return new LivePlayerReport(true, "Player.log written at " + FormatUtc(t), logWriteUtc);
+                return new LivePlayerReport(true, "Player.log written at " + FormatUtc(t));
 
             if (prevLogWriteUtc is { } pt && pt >= sinceUtc.AddSeconds(-1))
                 return new LivePlayerReport(true,
-                    "Player-prev.log written at " + FormatUtc(pt) + " (" + logInfo + ")", logWriteUtc);
+                    "Player-prev.log written at " + FormatUtc(pt) + " (" + logInfo + ")");
 
-            return new LivePlayerReport(false, "none seen (" + logInfo + ")", logWriteUtc);
+            return new LivePlayerReport(false, "none seen (" + logInfo + ")");
         }
 
         internal static bool IsFfxuPlayerName(string name) =>
@@ -532,7 +520,9 @@ namespace FFXU.Tests
             DateTime nowUtc)
         {
             var found = new List<LivePlayerProcess>();
-            if (string.IsNullOrEmpty(procRoot) || !Directory.Exists(procRoot) || string.IsNullOrEmpty(targetDataDir))
+            // Without our own UID we can't tell whose processes these are: read nobody's cmdline or environ.
+            if (string.IsNullOrEmpty(procRoot) || !Directory.Exists(procRoot) || string.IsNullOrEmpty(targetDataDir)
+                || string.IsNullOrEmpty(myUid))
                 return found;
             try
             {
@@ -546,11 +536,8 @@ namespace FFXU.Tests
                         string comm = ReadTrimmedText(Path.Combine(dir, "comm"));
                         if (!IsFfxuPlayerName(comm)) continue;
 
-                        if (!string.IsNullOrEmpty(myUid))
-                        {
-                            string uid = ReadRealUid(Path.Combine(dir, "status"));
-                            if (!string.Equals(uid, myUid, StringComparison.Ordinal)) continue;
-                        }
+                        string uid = ReadRealUid(Path.Combine(dir, "status"));
+                        if (!string.Equals(uid, myUid, StringComparison.Ordinal)) continue;
 
                         string[] args = ReadNullSeparated(Path.Combine(dir, "cmdline"));
                         if (args == null || args.Length == 0) continue; // kernel thread or zombie
@@ -573,15 +560,15 @@ namespace FFXU.Tests
                             continue;
 
                         DateTime startUtc = ReadProcStartUtc(Path.Combine(dir, "stat"), bootUnixSeconds, nowUtc);
-                        found.Add(new LivePlayerProcess(pid, comm, startUtc, effectiveDir));
+                        found.Add(new LivePlayerProcess(pid, comm, startUtc));
                     }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+                    catch (Exception)
                     {
-                        // Process exited or became inaccessible mid-scan.
+                        // Process exited or became inaccessible mid-scan; the guard itself must never throw.
                     }
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            catch (Exception) { /* /proc unreadable: fall back to the Player.log checks */ }
             return found;
         }
 
@@ -604,7 +591,7 @@ namespace FFXU.Tests
                         if (!IsFfxuPlayerName(name)) continue;
                         DateTime startUtc = default;
                         try { startUtc = p.StartTime.ToUniversalTime(); } catch (Exception) { }
-                        found.Add(new LivePlayerProcess(p.Id, name, startUtc, defaultDataDir));
+                        found.Add(new LivePlayerProcess(p.Id, name, startUtc));
                     }
                     catch (Exception) { }
                 }
@@ -752,14 +739,6 @@ namespace FFXU.Tests
         internal static string FormatUtcWithMs(DateTime utc) =>
             utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " UTC";
 
-        public static string[] Lines(Dictionary<string, Entry> map)
-        {
-            var lines = new List<string>(map.Count);
-            foreach (var entry in map) lines.Add(entry.Key + "=" + entry.Value.Fingerprint);
-            lines.Sort(StringComparer.Ordinal);
-            return lines.ToArray();
-        }
-
         internal static bool IsIgnored(string relative)
         {
             if (relative.StartsWith("Unity" + Path.DirectorySeparatorChar, StringComparison.Ordinal)
@@ -889,22 +868,16 @@ namespace FFXU.Tests
         [Test]
         public void TheRealDataFolderIsUnchangedByTheRun()
         {
-            var verdict = RealDataSnapshot.EvaluateChange(
-                "the EditMode run changed the machine's real data folder",
-                "the real data folder changed while a live FFXU player was active on it; the change cannot be told apart from the player's own saves",
+            RealDataIsolation.AssertUnchanged(RealDataIsolation.RunHeadline, RealDataIsolation.RunLiveHeadline,
                 RealDataIsolation.Baseline, RealDataSnapshot.All(), RealDataIsolation.RunStartUtc);
-            if (verdict.Inconclusive) Assert.Inconclusive(verdict.Message);
-            if (verdict.Changed) Assert.Fail(verdict.Message);
         }
 
         [Test]
         public void NoLivePlayerIsSeenBeforeTheEpochOrInTheFarFuture()
         {
-            Assert.That(RealDataSnapshot.LivePlayerSince(default), Is.Null);
-            Assert.That(RealDataSnapshot.LivePlayerSince(DateTime.UtcNow.AddYears(1)), Is.Null);
-            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "a" }), Is.True);
-            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "b" }), Is.False);
-            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "a", "b" }), Is.False);
+            Assert.That(RealDataSnapshot.CheckLivePlayer(Paths.RealData, default, null).Seen, Is.False);
+            Assert.That(RealDataSnapshot.CheckLivePlayer(Paths.RealData, DateTime.UtcNow.AddYears(1), null).Seen,
+                Is.False);
         }
 
         [Test]
