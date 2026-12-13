@@ -2371,7 +2371,7 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
     waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
     small primer room (azit03 1915).
-  - **B298 `model-looks`**: Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
+  - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
     pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
