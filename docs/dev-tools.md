@@ -1548,6 +1548,17 @@ the whole white glyph over it. Lane B216 (the owner, 2026-12-10: "the subtitles 
 as those for remastered view"): the same in both looks. The style, the band setting and B167's name-tag gap
 (`BareNameGap`, 6 points) take no look; before, Classic drew B184's semibold, outlined and shadowed text, without the
 band and without the gap. Nothing in the message view listens to F7 any more.
+Lane B274 (the owner: a story speaker's name was not split off like the party's): who speaks a subtitle comes from
+the game's own text. The game writes a speaker as a first line of its own, named by a macro: `{13:3x}` a party
+member, `{19:xx}`/`{1a:xx}` an entry of the name dictionaries (`g_MacroDic` sections 6 and 7, which every language
+loads from its own `macrodic.dcp`); two names joined by a short separator are two speakers at once. A plain-text
+first line is a speaker only when it equals an entry of those dictionaries or a party member's name. The core
+(`message_text.rs` `speaker_line`) checks the window's raw bytes before expansion and puts `{08:53}` (`SPEAKER_MARK`,
+a code that draws nothing and that no shipped table uses) at the end of the first line; `MessageView.HasSpeakerMark`
+splits a marked line in every `--subtitle-name-style` but Legacy, whoever it names, with or without a save. Battle
+help and the status line (slots 16-17) are never marked. Without the mark, only a first line equal to a saved party
+name splits (B250's rule). A line of words, a choice row, a pen-moved table, a number, or a name with nothing said
+after it is never split.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
