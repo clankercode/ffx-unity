@@ -192,5 +192,123 @@ namespace FFXU.Tests
             Assert.That(panelRule.Groups[1].Value, Does.Contain("top: 0;"),
                 ".sg-panel anchors to the top of .sg-dock-area, not a fixed screen pixel offset");
         }
+
+        [Test]
+        public void DockAreaKeepsMinimum160PxHeightWithoutReintroducingTopBarOverlap()
+        {
+            string uss = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                UnityEngine.Application.dataPath, "FFXU/Runtime/UI/Resources/ffxu-sphere-grid.uss"));
+
+            var colRule = System.Text.RegularExpressions.Regex.Match(uss, @"\.sg-hud-column\s*\{([^}]*)\}");
+            Assert.That(colRule.Success, Is.True, ".sg-hud-column rule exists");
+            Assert.That(colRule.Groups[1].Value, Does.Not.Contain("overflow: hidden;"),
+                ".sg-hud-column must not clip .sg-dock-area when a very short window hits the 160 px floor");
+
+            var dockRule = System.Text.RegularExpressions.Regex.Match(uss, @"\.sg-dock-area\s*\{([^}]*)\}");
+            Assert.That(dockRule.Success, Is.True, ".sg-dock-area rule exists");
+            Assert.That(dockRule.Groups[1].Value, Does.Contain("min-height: 160px;"),
+                ".sg-dock-area floors dock max-height at 160 px in very short windows while keeping short panels compact");
+
+            var panelRule = System.Text.RegularExpressions.Regex.Match(uss, @"(?<!\S)\.sg-panel\s*\{([^}]*)\}");
+            Assert.That(panelRule.Success, Is.True, ".sg-panel rule exists");
+            Assert.That(panelRule.Groups[1].Value, Does.Contain("max-height: 100%;").And.Contain("top: 0;"));
+
+            var inspRule = System.Text.RegularExpressions.Regex.Match(uss, @"(?<!\S)\.sg-inspector\s*\{([^}]*)\}");
+            Assert.That(inspRule.Success, Is.True, ".sg-inspector rule exists");
+            Assert.That(inspRule.Groups[1].Value, Does.Contain("max-height: 100%;").And.Contain("top: 0;"));
+        }
+
+        [Test]
+        public void SyncDockLayoutUsesDockAreaWorldBoundAndTracksDockAndHeightChanges()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var lastDockTop = type.GetField("_lastDockTop", Flags);
+            Assert.That(lastDockTop, Is.Not.Null);
+
+            // Unlaid-out dock area (worldBound.y == NaN/0) should not fabricate a fallback from _topBar.layout.yMax.
+            var syncArea = type.GetMethod("SyncDockLayout", Flags, null, new[] { typeof(UnityEngine.Rect) }, null);
+            Assert.That(syncArea, Is.Not.Null);
+            bool unlaid = (bool)syncArea.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1024, 768) });
+            Assert.That(unlaid, Is.False, "unlaid-out dock area must not invent a fallback _lastDockTop");
+            Assert.That((float)lastDockTop.GetValue(view), Is.EqualTo(-1f));
+
+            var syncWithY = type.GetMethod("SyncDockLayout", Flags, null,
+                new[] { typeof(UnityEngine.Rect), typeof(float) }, null);
+            Assert.That(syncWithY, Is.Not.Null, "SyncDockLayout(Rect, float) seam should exist");
+
+            // Too-short area and unlaid-out Y both return false.
+            Assert.That((bool)syncWithY.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1024, 90), 120f }), Is.False);
+            Assert.That((bool)syncWithY.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1024, 768), float.NaN }), Is.False);
+            Assert.That((bool)syncWithY.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1024, 768), 0f }), Is.False);
+
+            // First laid-out reading records rounded dockTop and reports dockMoved.
+            Assert.That((bool)syncWithY.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1024, 768), 112.4f }), Is.True);
+            Assert.That((float)lastDockTop.GetValue(view), Is.EqualTo(112f));
+
+            // Within 1 px vertically and 2 px area height does not churn.
+            Assert.That((bool)syncWithY.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1024, 769), 112.9f }), Is.False);
+
+            // Header wrap shifting dockTop by > 1 px reports dockMoved and updates _lastDockTop.
+            Assert.That((bool)syncWithY.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1024, 768), 142.2f }), Is.True);
+            Assert.That((float)lastDockTop.GetValue(view), Is.EqualTo(142f));
+
+            // Window height change > 2 px at same dockTop reports dockMoved.
+            Assert.That((bool)syncWithY.Invoke(view, new object[] { new UnityEngine.Rect(0, 0, 1280, 600), 142f }), Is.True);
+            Assert.That((float)lastDockTop.GetValue(view), Is.EqualTo(142f));
+
+            // Source guard: dead _topBar.layout.yMax fallback removed.
+            string src = System.IO.File.ReadAllText(System.IO.Path.Combine(
+                UnityEngine.Application.dataPath, "FFXU/Runtime/UI/SphereGridView.cs"));
+            Assert.That(src, Does.Not.Contain("_topBar.layout.yMax"),
+                "dead _topBar.layout.yMax fallback should be removed");
+            Assert.That(src, Does.Contain("_dockArea.worldBound.y"),
+                "SyncDockLayout should read _dockArea.worldBound.y directly");
+        }
+
+        [Test]
+        public void ExploreSelfTestIgnoresParkedPartyActorsAndUsesFieldMenuOffTutorialMap()
+        {
+            const System.Reflection.BindingFlags StaticFlags = System.Reflection.BindingFlags.Static
+                | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            var testType = typeof(FFXU.Runtime.SphereGridSelfTest);
+            var targetAt = testType.GetMethod("TargetAt", StaticFlags);
+            Assert.That(targetAt, Is.Not.Null);
+
+            // Reproduces devsave 109 (map 203 sins02): player at (223,29,964), party slots 2..7 parked at (0,0,0).
+            var devsave109 = new FFXU.Api.Snapshot();
+            devsave109.World.Map = 203;
+            devsave109.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 1, Position = new UnityEngine.Vector3(223, 29, 964) });
+            for (ushort id = 2; id <= 7; id++)
+                devsave109.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = id, Position = UnityEngine.Vector3.zero });
+
+            object[] args = new object[] { devsave109, UnityEngine.Vector3.zero };
+            bool foundOn109 = (bool)targetAt.Invoke(null, args);
+            Assert.That(foundOn109, Is.False,
+                "devsave 109 parked party slots at (0,0,0) must not be chosen as an NPC walk target");
+
+            var shouldMenu = testType.GetMethod("ShouldUseMenuExplore", StaticFlags);
+            Assert.That(shouldMenu, Is.Not.Null, "ShouldUseMenuExplore helper should exist");
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "explore", devsave109 }), Is.True,
+                "explore on a non-tutorial save should open the sphere grid from the field menu");
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "tutorial-trace", devsave109 }), Is.False);
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "skip", devsave109 }), Is.False);
+
+            // Al Bhed ship tutorial (map 71) with Rikku (actor 41) keeps the tutorial walk.
+            var tutorial = new FFXU.Api.Snapshot();
+            tutorial.World.Map = 71;
+            tutorial.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 1, Position = new UnityEngine.Vector3(10, 0, 20) });
+            tutorial.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 2, Position = UnityEngine.Vector3.zero });
+            tutorial.Actors.Add(new FFXU.Api.Actor { Kind = 0, Id = 41, Position = new UnityEngine.Vector3(50, 0, 80) });
+
+            object[] tutArgs = new object[] { tutorial, UnityEngine.Vector3.zero };
+            Assert.That((bool)targetAt.Invoke(null, tutArgs), Is.True, "Rikku (actor 41) is found on map 71");
+            Assert.That((UnityEngine.Vector3)tutArgs[1], Is.EqualTo(FFXU.Runtime.GameStateView.FieldPoint(new UnityEngine.Vector3(50, 0, 80))));
+            Assert.That((bool)shouldMenu.Invoke(null, new object[] { "explore", tutorial }), Is.False,
+                "explore on the Al Bhed ship tutorial save keeps walking to Rikku");
+        }
     }
 }
