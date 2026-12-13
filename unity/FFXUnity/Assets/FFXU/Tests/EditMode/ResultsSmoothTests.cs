@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using NUnit.Framework;
 
@@ -209,6 +210,51 @@ namespace FFXU.Tests.EditMode
             Assert.That(ResultsSizeAnimator.RowContentOpacity(46f, 22f, 32f), Is.EqualTo(1f),
                 "normal <-> dense height transition stays fully opaque");
             Assert.That(Allocations.Least(() => ResultsSizeAnimator.RowContentOpacity(27f, 22f, 32f)), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void CloseFadeStartMatchesAppearOpacityWithoutUpwardFlash()
+        {
+            foreach (float appear in new[] { 0f, 0.15f, 0.4f, 0.72f, 1f })
+            {
+                float start = BattleEndView.CloseFadeStart(appear, 1f);
+                Assert.That(PcMenuBackdrop.Ease(start), Is.EqualTo(appear).Within(0.005f),
+                    $"closing at appear={appear:F2} must start from exact current opacity");
+            }
+            Assert.That(BattleEndView.CloseFadeStart(0.9f, 0.2f), Is.EqualTo(0.2f),
+                "already-lower fadeOut must never jump upward");
+        }
+
+        [Test]
+        public void ComputeInsertIndexHandlesForwardAndBackwardReorderWithoutOffByOne()
+        {
+            // Moving child 0 to right after child 2 (target=3) in a 4-child list lands at index 2 after removal.
+            Assert.That(BattleEndView.ComputeInsertIndex(0, 3, 4), Is.EqualTo(2));
+            // Moving child 3 to right after child 1 (target=2) lands at index 2.
+            Assert.That(BattleEndView.ComputeInsertIndex(3, 2, 4), Is.EqualTo(2));
+            // Already at target or immediately before target (no-op after removal).
+            Assert.That(BattleEndView.ComputeInsertIndex(2, 2, 4), Is.EqualTo(-1));
+            Assert.That(BattleEndView.ComputeInsertIndex(1, 2, 4), Is.EqualTo(-1));
+            Assert.That(BattleEndView.ComputeInsertIndex(0, 0, 4), Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void ApCrossFadeReversalPreservesExactOpacityContinuity()
+        {
+            foreach (float t in new[] { 0.05f, 0.2f, 0.35f })
+            {
+                float before = BattleEndView.ComputeApFadeOpacity(t);
+                float reversed = BattleEndView.ReverseApFadePhase(t, alreadySwapped: false);
+                float after = BattleEndView.ComputeApFadeOpacity(reversed);
+                Assert.That(after, Is.EqualTo(before).Within(0.001f), $"pre-swap reversal at t={t:F2}");
+            }
+            foreach (float t in new[] { 0.45f, 0.7f, 0.92f })
+            {
+                float before = BattleEndView.ComputeApFadeOpacity(t);
+                float reversed = BattleEndView.ReverseApFadePhase(t, alreadySwapped: true);
+                float after = BattleEndView.ComputeApFadeOpacity(reversed);
+                Assert.That(after, Is.EqualTo(before).Within(0.001f), $"post-swap reversal at t={t:F2}");
+            }
         }
     }
 }
