@@ -71,7 +71,7 @@ pub const SBIN_SPHERE_MONITOR: u32 = 11;
 /// Size of one `sa_menu` record (`0x138` bytes).
 const RECORD_BYTES: u32 = 0x138;
 const MAX_RECORDS_PER_PAGE: usize = 256;
-const MAX_TEXT_BYTES: usize = 512;
+const MAX_TEXT_BYTES: usize = 4096;
 
 /// Private scratch addresses in the copy-on-write [`Overlay`] (never read from guest).
 const SCRATCH_OUT: u32 = 0xffff_8000;
@@ -1135,13 +1135,15 @@ mod tests {
         mem.w16(rec_addr(2) + 0x16, 0);
         mem.w32(rec_addr(2) + 0x38 + 7 * 0xc, 0x9000); // Cancel -> other page
 
-        // [3] visible Title
+        // [3] visible Title (and verify >512-byte help articles are not truncated)
         mem.w8(rec_addr(3), 0);
         mem.w16(rec_addr(3) + 4, 60);
         mem.w16(rec_addr(3) + 6, 40);
         mem.w16(rec_addr(3) + 0x16, 1);
         mem.w32(TEXTS + 4, 0x20);
-        mem.wbytes(TEXT_BASE + 0x20, &[0x51, 0x70, 0x82, 0x78, 0x72, 0x00]); // "Basic"
+        let mut long_article = vec![0x70u8; 700];
+        long_article.push(0x00);
+        mem.wbytes(TEXT_BASE + 0x20, &long_article);
 
         // [4] kind=6 picture (table 0x30, raw idx 19 -> help5, 512x512)
         mem.w8(rec_addr(4), 6);
@@ -1157,6 +1159,7 @@ mod tests {
         assert_eq!(st.items.len(), 2, "occluded r0 must be dropped; title + picture kept");
         assert_eq!(st.items[0].rec_index, 3);
         assert_eq!(st.items[0].kind, 0);
+        assert_eq!(st.items[0].text.len(), 700, "long help articles (>512 bytes) must not truncate");
         assert_eq!(st.items[1].rec_index, 4);
         assert_eq!(st.items[1].kind, 6);
         assert_eq!(st.items[1].digit_value, 5);
