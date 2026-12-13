@@ -1529,14 +1529,27 @@ pub fn first_turn_menu<S: Source>(source: &S) -> bool {
     STATUS.get(&mem) != 0 && CHR_TOP.get(&mem) != 0 && mem.read::<i8>(BTL_ACTION_DEPTH) == 0
 }
 
-/// Developer shortcut (lane B92): ends the active battle as a victory through the
-/// game's own end-of-battle path (`Native_7034_BtlSetEndForced(2)`): sets
-/// `END_FORCED` (`0x0112_c9f1`) to 2 (normal victory) and advances `STATUS`
-/// (`0x0112_a8e0`) from 1 to 2, letting `MsBattleProcess_Status` run the game's
-/// normal end sequence (sound/camera/effect waits, victory poses, results, and
-/// `AtelBattleEndCallback`). Never edits HP or actor records. Refused outside an
-/// active battle (`STATUS != 1`).
-pub fn win_battle(mem: &mut impl Mem) -> Result<String, String> {
+/// Lane B310: forced battle wins are allowed only in development builds
+/// (latched at start via `ffxu_enable_dev_battle_win`).
+pub const fn check_win_battle_allowed(dev_allowed: bool) -> Result<(), &'static str> {
+    if dev_allowed {
+        Ok(())
+    } else {
+        Err("battle win refused: development builds only")
+    }
+}
+
+/// Developer shortcut (lane B92, gated by lane B310): ends the active battle as a
+/// victory through the game's own end-of-battle path
+/// (`Native_7034_BtlSetEndForced(2)`): sets `END_FORCED` (`0x0112_c9f1`) to 2
+/// (normal victory) and advances `STATUS` (`0x0112_a8e0`) from 1 to 2, letting
+/// `MsBattleProcess_Status` run the game's normal end sequence
+/// (sound/camera/effect waits, victory poses, results, and
+/// `AtelBattleEndCallback`). Never edits HP or actor records. Refused outside
+/// development builds (`!dev_allowed`) or outside an active battle
+/// (`STATUS != 1`).
+pub fn win_battle(mem: &mut impl Mem, dev_allowed: bool) -> Result<String, String> {
+    check_win_battle_allowed(dev_allowed)?;
     let status = STATUS.get(mem);
     if status == 0 {
         return Err("battle win refused: not in a battle".into());
@@ -2657,14 +2670,27 @@ mod tests {
     }
 
     #[test]
+    fn win_battle_refused_outside_dev_build() {
+        let m = Fake::default();
+        m.put(0x0112_a8e0, &[1]); // active battle
+        let mut mem = Overlay::new(&m);
+        let err = win_battle(&mut mem, false).expect_err("release build refused");
+        assert!(err.contains("development builds only"), "{err}");
+        assert_eq!(mem.read::<u8>(0x0112_c9f1), 0, "END_FORCED untouched");
+        assert_eq!(mem.read::<u8>(0x0112_a8e0), 1, "STATUS untouched");
+        assert!(check_win_battle_allowed(false).is_err());
+        assert!(check_win_battle_allowed(true).is_ok());
+    }
+
+    #[test]
     fn win_battle_sets_end_forced_and_advances_status_only_when_active() {
         let m = Fake::default();
-        assert!(win_battle(&mut Overlay::new(&m)).is_err(), "not in battle");
+        assert!(win_battle(&mut Overlay::new(&m), true).is_err(), "not in battle");
         m.put(0x0112_a8e0, &[2]);
-        assert!(win_battle(&mut Overlay::new(&m)).is_err(), "already ending");
+        assert!(win_battle(&mut Overlay::new(&m), true).is_err(), "already ending");
         m.put(0x0112_a8e0, &[1]);
         let mut mem = Overlay::new(&m);
-        let msg = win_battle(&mut mem).expect("active battle");
+        let msg = win_battle(&mut mem, true).expect("active battle");
         assert!(msg.contains("END_FORCED=2"), "{msg}");
         assert_eq!(mem.read::<u8>(0x0112_c9f1), 2);
         assert_eq!(mem.read::<u8>(0x0112_a8e0), 2);

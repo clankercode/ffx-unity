@@ -580,5 +580,61 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.GameInput.IsConfirmKeyAction(0x2d), Is.False, "X is Back, not Confirm");
             Assert.That(FFXU.Runtime.GameInput.IsConfirmKeyAction(0x01), Is.False);
         }
+
+        [Test]
+        public void StatusPageSelfTestWaitPassesSlowBoxAndFailsStallOrStageLimit()
+        {
+            double stall = FFXU.Runtime.SelfTests.StatusPageSelfTest.StallSeconds;
+            double stageLimit = FFXU.Runtime.SelfTests.StatusPageSelfTest.StageLimitSeconds;
+            Assert.That(stall, Is.EqualTo(5.0).Within(1e-9));
+            Assert.That(stageLimit, Is.InRange(30.0, 60.0));
+
+            // 1. Busy box: updates tick slowly (every 2.5 s) for 25 s (well beyond the old 10 s limit) -> passes.
+            var slow = new FFXU.Runtime.SelfTestProgress("StatusPage", stall) { Held = () => false };
+            long update = 100;
+            for (double t = 0.0; t <= 25.0; t += 2.5)
+            {
+                update++;
+                Assert.That(
+                    FFXU.Runtime.SelfTests.StatusPageSelfTest.CheckStageWait(
+                        slow, t, 0.0, "open Status", update, stall, stageLimit, () => "Status page open"),
+                    Is.False, $"slow progress at t={t:F1}s must not fail");
+            }
+
+            // 2. Real hang (frozen updates): fails at the 5 s no-progress stall limit and names the stage.
+            var frozen = new FFXU.Runtime.SelfTestProgress("StatusPage", stall) { Held = () => false };
+            Assert.That(
+                FFXU.Runtime.SelfTests.StatusPageSelfTest.CheckStageWait(
+                    frozen, 10.0, 10.0, "open Status", 500, stall, stageLimit, () => "Status page open"),
+                Is.False);
+            Assert.That(
+                FFXU.Runtime.SelfTests.StatusPageSelfTest.CheckStageWait(
+                    frozen, 14.9, 10.0, "open Status", 500, stall, stageLimit, () => "Status page open"),
+                Is.False);
+            Assert.That(
+                FFXU.Runtime.SelfTests.StatusPageSelfTest.CheckStageWait(
+                    frozen, 15.0, 10.0, "open Status", 500, stall, stageLimit, () => "Status page open"),
+                Is.True, "no-progress hang must fail at 5 s");
+            Assert.That(frozen.Message, Does.Contain("open Status"));
+            Assert.That(frozen.Message, Does.Contain("stalled"));
+
+            // 3. Real hang (updates keep ticking, menu never opens): fails at StageLimitSeconds and names the stage.
+            var stuck = new FFXU.Runtime.SelfTestProgress("StatusPage", stall) { Held = () => false };
+            long tick = 1;
+            for (double t = 0.0; t < stageLimit; t += 1.0)
+            {
+                tick++;
+                Assert.That(
+                    FFXU.Runtime.SelfTests.StatusPageSelfTest.CheckStageWait(
+                        stuck, t, 0.0, "open Triangle menu", tick, stall, stageLimit, () => "Triangle menu open"),
+                    Is.False, $"should not fail before stage limit at t={t:F1}s");
+            }
+            tick++;
+            Assert.That(
+                FFXU.Runtime.SelfTests.StatusPageSelfTest.CheckStageWait(
+                    stuck, stageLimit, 0.0, "open Triangle menu", tick, stall, stageLimit, () => "Triangle menu open"),
+                Is.True, "stage limit must stop a ticking hang");
+            Assert.That(stuck.Message, Does.Contain("open Triangle menu"));
+        }
     }
 }

@@ -111,8 +111,13 @@ namespace FFXU.Interop
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_selfcheck_give_firestrike(IntPtr g, [In] byte[] chrs, uint len);
 
+#if !FFXU_RELEASE || UNITY_EDITOR
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void ffxu_enable_dev_battle_win();
+
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_request_battle_win(IntPtr g);
+#endif
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_request_devsave(IntPtr g, long n);

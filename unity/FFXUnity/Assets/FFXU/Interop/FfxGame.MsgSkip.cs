@@ -43,9 +43,10 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// Lane B307: the voiced line's ×1 duration in ms (capped at 4000) for <paramref name="window"/> (0..7),
-        /// <c>-1</c> if unvoiced, <c>0</c> if voiced and still playing. With <paramref name="closed"/> set, reads the
-        /// outgoing closed/turned slot (for when the next page or line already replaced the slot).
+        /// Lane B307 + B311: the voiced line's ×1 duration in ms (capped at 4000) for <paramref name="window"/> (0..7),
+        /// <c>-1</c> if unvoiced or inactive, <c>0</c> if voiced and still playing. With <paramref name="closed"/>
+        /// false, reads only the active slot; with <paramref name="closed"/> true, reads the outgoing closed/turned
+        /// slot (cleared on room change and save load).
         /// </summary>
         public int MessageVoiceX1Ms(uint window, bool closed = false)
         {
