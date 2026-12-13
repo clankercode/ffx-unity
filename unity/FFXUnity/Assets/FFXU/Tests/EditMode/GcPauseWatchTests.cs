@@ -15,8 +15,15 @@ namespace FFXU.Tests.EditMode
             {
                 Thread.Sleep(50); // the spinner is up
                 System.GC.Collect(2, System.GCCollectionMode.Forced, blocking: true, compacting: true);
-                Thread.Sleep(50); // it has turned since
+                // a Lowest-priority spinner on a busy box may not turn for a while after the collect (release 164's
+                // flake: 0 seen after a fixed 50 ms at load 16): wait for its count, at most 2 s
+                var waited = System.Diagnostics.Stopwatch.StartNew();
                 var seen = GcPauseWatch.Read();
+                while (seen.Pauses < 1 && waited.ElapsedMilliseconds < 2000)
+                {
+                    Thread.Sleep(10);
+                    seen = GcPauseWatch.Read();
+                }
                 Assert.That(seen.Pauses, Is.GreaterThanOrEqualTo(1), "GC.Collect suspends the spinner");
                 Assert.That(seen.TotalMs, Is.GreaterThan(0));
                 Assert.That(seen.LongestMs, Is.LessThanOrEqualTo(seen.TotalMs));
