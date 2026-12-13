@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 
 namespace FFXU.Runtime.RoomMap
 {
-    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination }
+    public enum MarkerKind : byte { None, Player, Party, Person, Creature, SaveSphere, Chest, Exit, Ping, OpenedChest, Destination, Primer }
 
     /// <summary>
     /// One thing marked on the map. The game's own markers and any other source's (a multiplayer layer's
@@ -40,8 +40,8 @@ namespace FFXU.Runtime.RoomMap
         public static MapMarker Of(MarkerKind icon, Vector3 position) => new()
         {
             Position = position, Icon = icon, Colour = MapMarkers.Colour(icon), Size = 1, Facing = float.NaN,
-            Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Ping or MarkerKind.Destination,
-            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.OpenedChest => 2, MarkerKind.Ping or MarkerKind.Destination => 3, MarkerKind.Player => 4, _ => 1 })
+            Pinned = icon is MarkerKind.Exit or MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.Primer or MarkerKind.Ping or MarkerKind.Destination,
+            Layer = (byte)(icon switch { MarkerKind.Exit => 0, MarkerKind.SaveSphere or MarkerKind.Chest or MarkerKind.OpenedChest or MarkerKind.Primer => 2, MarkerKind.Ping or MarkerKind.Destination => 3, MarkerKind.Player => 4, _ => 1 })
         };
 
         /// <summary>The same, from a point in the game's field space (y down).</summary>
@@ -91,15 +91,29 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public const uint ChestOpenMotion = 0x50021000u, ChestClosedMotion = 0x50021001u, ChestOpenedMotion = 0x50021002u, ChestChocoboOpenMotion = 0x50021003u;
 
+        /// <summary>
+        /// The Al Bhed primer's model (<c>f011</c>, <c>0x500b</c>; lane B297). Every primer's script gives it the stand
+        /// motion <see cref="PrimerMotion"/>, reads its own bit of the game's primer flags on room load and hides the model
+        /// (<c>Native_ChrHide 1</c>, the event hide bit) once it was taken, and again as it is picked up (census over every
+        /// event script: <c>native/ffx-unity-core/src/primers.rs</c>). A present <c>f011</c> in that motion is an untaken
+        /// primer; <see cref="Present"/> leaves a taken one out. The two <c>f011</c> props in the Thunder Plains
+        /// agency (<c>kami0100</c>, a message, no flag) never get the motion, so they are not marked. Primer VIII is never
+        /// placed: Rin gives it in Mi'ihen's agency (<c>mihn0300</c>), so the 25 placed primers are all there is to mark.
+        /// </summary>
+        public const string PrimerModel = "f011";
+
+        /// <summary>The primer's stand motion, set by every primer script (<c>0x501b 0x500b1000</c>).</summary>
+        public const uint PrimerMotion = 0x500B1000;
+
         /// <summary>Whether a chest actor's current motion (<c>Actor.Motion</c>) is its opened stand or opening motion.</summary>
         public static bool IsChestOpened(uint motion) =>
             motion == ChestOpenedMotion || motion == ChestOpenMotion || motion == ChestChocoboOpenMotion;
 
         /// <summary>
         /// A character's marker from its kind (0 party, 1 monster, 2 NPC, 3 aeon, 5 object), model and current motion.
-        /// Of the objects only two are marked: the save sphere (<c>f001</c> on every map) and the treasure chests
+        /// Of the objects three are marked: the save sphere (<c>f001</c> on every map), the treasure chests
         /// (<c>f002</c> and the Al Bhed <c>f170</c>, the only two models the game's scripts give the chest's
-        /// open stand to). Weapons, props and skeletons are not marked.
+        /// open stand to) and the Al Bhed primers (<see cref="PrimerModel"/>). Weapons, props and skeletons are not marked.
         /// </summary>
         public static MarkerKind Classify(byte kind, string model, bool player, uint motion = 0)
         {
@@ -112,6 +126,7 @@ namespace FFXU.Runtime.RoomMap
                 case 5:
                     if (model == "f001") return MarkerKind.SaveSphere;
                     if (model == "f002" || model == "f170") return IsChestOpened(motion) ? MarkerKind.OpenedChest : MarkerKind.Chest;
+                    if (model == PrimerModel && motion == PrimerMotion) return MarkerKind.Primer;
                     return MarkerKind.None;
                 default: return MarkerKind.None;
             }
@@ -139,6 +154,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Exit => new Color32(255, 200, 104, 255),
             MarkerKind.Ping => new Color32(255, 240, 150, 255),
             MarkerKind.Destination => new Color32(255, 76, 68, 255),
+            MarkerKind.Primer => new Color32(255, 132, 206, 255), // the pink of the Al Bhed letters one knows (B47)
             _ => new Color32(255, 255, 255, 255)
         };
 
@@ -152,6 +168,7 @@ namespace FFXU.Runtime.RoomMap
             MarkerKind.Creature => 3.1f,
             MarkerKind.SaveSphere => 4.6f,
             MarkerKind.Chest or MarkerKind.OpenedChest => 4.2f,
+            MarkerKind.Primer => 4.2f,
             MarkerKind.Exit => 4.4f,
             MarkerKind.Ping => 2.6f,
             _ => 3
@@ -159,7 +176,7 @@ namespace FFXU.Runtime.RoomMap
 
         internal static int Shape(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, _ => 0
+            MarkerKind.Player or MarkerKind.Destination => 1, MarkerKind.SaveSphere => 2, MarkerKind.Chest or MarkerKind.OpenedChest => 3, MarkerKind.Exit => 4, MarkerKind.Primer => 7, _ => 0
         };
         internal static float Variant(MarkerKind kind) => kind == MarkerKind.OpenedChest ? 1 : 0;
         internal const int PointerShape = 5, PulseShape = 6;
@@ -182,7 +199,7 @@ namespace FFXU.Runtime.RoomMap
         /// </summary>
         public static float Reach(MarkerKind kind) => kind switch
         {
-            MarkerKind.Player or MarkerKind.Destination => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, _ => 1.3f
+            MarkerKind.Player or MarkerKind.Destination => 1.6f, MarkerKind.SaveSphere => 1.75f, MarkerKind.Exit => 1.5f, MarkerKind.Chest or MarkerKind.OpenedChest => 1.4f, MarkerKind.Primer => 1.45f, _ => 1.3f
         };
 
         /// <summary>
@@ -219,7 +236,7 @@ namespace FFXU.Runtime.RoomMap
         }
 
         /// <summary>
-        /// Moves the things (exits, save spheres, chests, pings) apart on the screen so that none hides another.
+        /// Moves the things (exits, save spheres, chests, primers, pings) apart on the screen so that none hides another.
         /// Marker <paramref name="keep"/> is the player and never moves (-1 for none). An exit the player stands on
         /// (a <see cref="Ground"/> thing, its middle within half the arrow's radius) stays where it is, under the
         /// arrow, and gets <see cref="Held"/>; one that only overlaps the arrow moves clear of it, the more the

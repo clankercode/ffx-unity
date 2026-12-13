@@ -346,7 +346,7 @@ namespace FFXU.Runtime.UI.Shop
 
         private void RenderCore(Snapshot s, FfxGame game, UiText text)
         {
-            bool shopMaskUp = s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0 && !s.Menus.EscMenu
+            bool shopMaskUp = s.Save.Valid && !s.World.Battle && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu
                 && (s.Menus.MainMask & ShopMask) != 0;
             if (!shopMaskUp)
             {
@@ -400,7 +400,7 @@ namespace FFXU.Runtime.UI.Shop
         private void PumpCore(GameHost host, Snapshot s, bool blocked, double now)
         {
             if (!_open && !_driver.Busy) return;
-            bool shopMaskUp = _open && s.Save.Valid && !s.World.Battle && s.Menus.SaveState == 0
+            bool shopMaskUp = _open && s.Save.Valid && !s.World.Battle && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & ShopMask) != 0;
             bool playerActed = !blocked && _driver.Busy && PlayerActedThisFrame();
             int scan = _driver.NextScan(_state, shopMaskUp, blocked || host.Captured, playerActed, now);
