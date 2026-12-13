@@ -31,7 +31,7 @@ namespace FFXU.Runtime.Looks.Fire
         private readonly Func<bool>? _cutProvider;
         private readonly PyreflyCardTracker _tracker;
         // a room's field programs, each with its index for the tracker (-1: not ours)
-        private readonly Dictionary<string, int> _programs = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _programs = new(64, StringComparer.Ordinal);
         // by program index: whether it has drawn the pyrefly wisp in this room. A glow core alone is not a pyrefly
         // (the shared 15456 sheet is also Bevelle's glyph glows and genk06's sphere): only a wisp program's cores are
         private bool[] _drewWisp = new bool[32];

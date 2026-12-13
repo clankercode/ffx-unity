@@ -43,7 +43,46 @@ namespace FFXU.Runtime.SelfTests
             public int Presses;
             public bool OpenedByPress;
             public bool More;
+            public bool SawVoice;
             public double VoiceX1Seconds;
+        }
+
+        /// <summary>
+        /// Lane B311: resolves a closing page's voiced ×1 duration in seconds when <c>voice_x1_ms(w, closed=false)</c>
+        /// returns <c>-1</c> for an inactive slot.
+        /// <list type="bullet">
+        /// <item>If already captured while open (<paramref name="knownSeconds"/> &gt; 0), keeps it.</item>
+        /// <item>On <paramref name="nextPage"/>, reads <c>closed=true</c> (<c>last_closed</c>).</item>
+        /// <item>On window close, reads the active slot (<c>closed=false</c>) first (state-4 close animation); only if
+        /// that returns <c>-1</c> (slot already deactivated) AND <paramref name="sawVoice"/> was observed while open
+        /// does it fall back to <c>closed=true</c>, so an unvoiced window never reads a stale prior voiced line.</item>
+        /// </list>
+        /// </summary>
+        internal static double ResolveClosedVoiceX1Seconds(
+            double knownSeconds, bool sawVoice, bool nextPage, Func<bool, int> queryMs)
+        {
+            if (knownSeconds > 0.0) return knownSeconds;
+            if (nextPage)
+            {
+                int vms = queryMs(true);
+                return vms > 0 ? vms / 1000.0 : 0.0;
+            }
+            int activeMs = queryMs(false);
+            if (activeMs > 0) return activeMs / 1000.0;
+            if (activeMs < 0 && sawVoice)
+            {
+                int closedMs = queryMs(true);
+                if (closedMs > 0) return closedMs / 1000.0;
+            }
+            return 0.0;
+        }
+
+        private static void PollVoice(Interop.FfxGame game, uint window, Page page)
+        {
+            if (page.VoiceX1Seconds > 0.0) return;
+            int vms = game.MessageVoiceX1Ms(window, closed: false);
+            if (vms >= 0) page.SawVoice = true;
+            if (vms > 0) page.VoiceX1Seconds = vms / 1000.0;
         }
 
         /// <summary>
@@ -134,11 +173,7 @@ namespace FFXU.Runtime.SelfTests
                 _open.TryGetValue(m.Window, out var page);
                 if (page != null && page.Text == text)
                 {
-                    if (page.VoiceX1Seconds <= 0)
-                    {
-                        int vms = game.MessageVoiceX1Ms(m.Window, closed: false);
-                        if (vms > 0) page.VoiceX1Seconds = vms / 1000.0;
-                    }
+                    PollVoice(game, m.Window, page);
                     // a reader's press once the page has been up long enough (and the window is open, not opening)
                     if (m.State == 2 && now - page.OpenedAt >= _readSeconds * (1 + page.Presses) && now - _lastPress > 0.3)
                     {
@@ -153,12 +188,14 @@ namespace FFXU.Runtime.SelfTests
                 if (page != null) Close(game, page, m.Window, now, s.Update, game.Speed, "next page");
                 _pageCount.TryGetValue(m.Window, out int n);
                 _pageCount[m.Window] = ++n;
-                _open[m.Window] = new Page
+                var opened = new Page
                 {
                     Index = n, Text = text, OpenedAt = now, OpenedUpdate = s.Update,
                     OpenedByPress = _lastPress >= 0 && now - _lastPress < 1.0,
                     More = MessageView.HasMorePages(text),
                 };
+                PollVoice(game, m.Window, opened);
+                _open[m.Window] = opened;
                 _progress++;
                 _talkPages++;
                 _lastActivity = now;
@@ -204,15 +241,9 @@ namespace FFXU.Runtime.SelfTests
             _progress++;
             _lastActivity = now;
             double shown = now - page.OpenedAt;
-            double voiceX1 = page.VoiceX1Seconds;
-            if (voiceX1 <= 0)
-            {
-                // For "next page", the new page already replaced the active slot; for "window closed", native's slot
-                // is either still active (state 4 close animation) or already moved to last_closed (voice_x1_ms picks
-                // whichever holds this closing window).
-                int vms = game.MessageVoiceX1Ms(window, closed: why == "next page");
-                if (vms > 0) voiceX1 = vms / 1000.0;
-            }
+            double voiceX1 = ResolveClosedVoiceX1Seconds(
+                page.VoiceX1Seconds, page.SawVoice, why == "next page",
+                closed => game.MessageVoiceX1Ms(window, closed));
             bool fast = IsFastPage(page.OpenedByPress, page.Presses, shown, _minSeconds, voiceX1);
             // a page that says another follows ({01}) but the window closed: the pages after it were never shown
             bool skipped = page.More && why == "window closed";

@@ -9,9 +9,9 @@ namespace FFXU.Runtime.Effects
 {
     internal sealed class EffectView
     {
-        private readonly Dictionary<ushort, uint> _playing = new();
-        private readonly HashSet<ushort> _seen = new();
-        private readonly List<ushort> _ended = new();
+        private readonly Dictionary<ushort, uint> _playing = new(64);
+        private readonly HashSet<ushort> _seen = new(64);
+        private readonly List<ushort> _ended = new(32);
         internal int Started { get; private set; }
 
         internal void Tick(Snapshot s)
@@ -34,7 +34,7 @@ namespace FFXU.Runtime.Effects
     {
         public byte[] Bytes = new byte[4096];
         private int _count;
-        private readonly Dictionary<(uint, string), string> _ids = new();
+        private readonly Dictionary<(uint, string), string> _ids = new(128);
 
         public bool Index(int length, int expected)
         {

@@ -97,14 +97,14 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane R1, for the checks: captures exchanged for the newest one with owners, and captures shown without owners.</summary>
         internal int FxOwnerRetakes { get; private set; }
         internal int FxOwnerMisses { get; private set; }
-        private readonly Dictionary<string, Texture2D> _textures = new();
-        private readonly Dictionary<string, (Task<TextureResult> Work, int Attempts, uint Retry)> _loads = new();
-        private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new();
+        private readonly Dictionary<string, Texture2D> _textures = new(64);
+        private readonly Dictionary<string, (Task<TextureResult> Work, int Attempts, uint Retry)> _loads = new(32);
+        private readonly Dictionary<(string Texture, Look State, bool Linear), Material> _materials = new(128);
         private readonly List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> _parts = new(256);
-        private readonly HashSet<string> _shownIds = new(), _shownTextures = new();
+        private readonly HashSet<string> _shownIds = new(128), _shownTextures = new(64);
         private readonly Shader _shader = Resources.Load<Shader>("ClassicEffect");
         private readonly Mesh _mesh = new Mesh { name = "FFX FXDR" };
-        private int[] _indices = new int[16384];
+        private int[] _indices = new int[InitialIndices];
         private long _seen = -1;
         private string _level;
         private bool _pending, _waitingRestore;
@@ -128,7 +128,8 @@ namespace FFXU.Runtime.Effects
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
 
-        private byte[] _topologies = Array.Empty<byte>();
+        private byte[] _topologies = new byte[256];
+        private static readonly int TexPropId = Shader.PropertyToID("_Tex");
 
         internal EffectDrawView() => _mesh.MarkDynamic();
 
@@ -651,7 +652,7 @@ namespace FFXU.Runtime.Effects
         /// capture's whole. The arrays may be longer than what is used.
         /// </summary>
         // the colours as the starts' channel takes them (Vector4), for an upload without starts (main thread only)
-        private static Vector4[] _colourStarts = new Vector4[1024];
+        private static Vector4[] _colourStarts = new Vector4[InitialVertices];
 
         public static void Upload(Mesh mesh, Vector3[] positions, Color[] colours, Vector2[] uvs, int vertices, int[] indices,
             List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> parts)
@@ -902,7 +903,7 @@ namespace FFXU.Runtime.Effects
             if (blend < 0) return false;
             Texture texture = null;
             var material = MaterialFor(d.Texture, look, false, update, fetch);
-            if (material) texture = material.GetTexture("_Tex");
+            if (material) texture = material.GetTexture(TexPropId);
             falls.Note(id, part, Capture, d, texture, blend, look.Form);
             return true;
         }
