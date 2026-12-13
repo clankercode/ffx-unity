@@ -322,7 +322,7 @@ namespace FFXU.Runtime
                         Destroy(picture);
                         var problems = GameStoppedRules.LayoutProblems(stopped);
                         checks++;
-                        Say($"layout {tag} (asked {w}x{h}): " +
+                        Say($"layout {tag} (asked {w}x{h}): compact={stopped.Compact} " +
                             (problems.Count == 0 ? "ok" : "FAIL " + string.Join("; ", problems)));
                         foreach (var problem in problems) faults.Add($"{tag}: {problem}");
                     }
