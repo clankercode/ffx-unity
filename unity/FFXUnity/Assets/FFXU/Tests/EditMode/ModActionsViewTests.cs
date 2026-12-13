@@ -175,6 +175,22 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void UiToolkitNavigationStopsAtAnOnDemandField()
+        {
+            // the Tab that asks for the keys also comes as UI Toolkit's "next" move; with a focused window it took the
+            // focus straight back out of the box (live, 2026-12-14)
+            // (no panel in EditMode to dispatch through; the live check's Tab step is the end-to-end proof)
+            var field = new TextField();
+            FfxuKeys.FocusOnDemand(field);
+            using (var e = NavigationMoveEvent.GetPooled(NavigationMoveEvent.Direction.Next))
+            {
+                e.target = field;
+                FfxuKeys.StopNavigation(e);
+                Assert.That(e.isPropagationStopped, Is.True, "a move stops at the field");
+            }
+        }
+
+        [Test]
         public void AShortListHasNoFilterBox()
         {
             Publish(2, 3);
