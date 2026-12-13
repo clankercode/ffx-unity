@@ -1,6 +1,8 @@
 using System;
+using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
+using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Cloister;
 using NUnit.Framework;
 
@@ -261,6 +263,108 @@ namespace FFXU.Tests
             Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, lvl, "/map/title/"), Is.False, "3D view still on previous map");
             Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, lvl, null), Is.False, "3D view not loaded yet");
             Assert.That(CloisterRules.IsSceneReady(false, false, false, 306, 306, "/btlmap/bvyt00/", "/btlmap/bvyt00/"), Is.False, "non-field level");
+        }
+
+        [Test]
+        public void OfferShowsAfterBattleWithStaleBattleWindowAcrossAllSixCloisters()
+        {
+            // B301: FFX leaves BTL_WINDOW_OPEN (Menus.BattleWindow) non-zero after a battle ends (e.g. Seymour before
+            // Macalania Trials) and even across in-process save loads. On the field (World.Battle == false), stale
+            // BattleWindow must NOT block the offer in any cloister; an actual live battle still blocks it.
+            var cloisters = new (byte Id, ushort Room, ushort Story, string Level, string Name)[]
+            {
+                (CloisterState.TrialBesaid, 122, 162, "/map/bsyt/bsyt01/", "Besaid"),
+                (CloisterState.TrialKilika, 108, 333, "/map/klyt/klyt10/", "Kilika"),
+                (CloisterState.TrialDjose, 214, 995, "/map/djyt/djyt06/", "Djose"),
+                (CloisterState.TrialMacalania, 239, 1545, "/map/mcyt/mcyt05/", "Macalania (1545 after Shiva)"),
+                (CloisterState.TrialMacalania, 239, 1550, "/map/mcyt/mcyt05/", "Macalania (1550 after bridge shatter)"),
+                (CloisterState.TrialBevelle, 306, 2135, "/map/bvyt/bvyt11/", "Bevelle"),
+                (CloisterState.TrialZanarkand, 320, 2767, "/map/dome/dome07/", "Zanarkand"),
+            };
+
+            uint visit = 1;
+            foreach (var c in cloisters)
+            {
+                var offer = new CloisterOfferState();
+                var state = TrialState(trialId: c.Id, room: c.Room, story: c.Story, unfinished: true, visit: visit++);
+                var afterBattleSnap = new Snapshot
+                {
+                    Update = 500,
+                    World = new World { Map = c.Room, Story = c.Story, Level = c.Level, Battle = false, PlayerControl = true },
+                    Menus = new Menus { BattleWindow = 1 },
+                };
+                bool sceneReady = CloisterRules.IsSceneReady(false, false, false, c.Room, c.Room, c.Level, c.Level);
+                Assert.That(sceneReady, Is.True, c.Name);
+                bool blocked = CloisterRules.IsOfferUiBlocked(afterBattleSnap, sceneReady, uiBlocked: false);
+                Assert.That(blocked, Is.False, $"{c.Name}: stale BattleWindow=1 on field must not block offer");
+                Assert.That(offer.Update(state, settingAsk: true, uiBlocked: blocked, now: 10.0), Is.False, $"{c.Name}: holds 0.5 s");
+                Assert.That(offer.Update(state, settingAsk: true, uiBlocked: blocked, now: 10.5), Is.True, $"{c.Name}: offers after battle");
+
+                // A live battle with BattleWindow=1 still blocks.
+                var liveBattleSnap = new Snapshot
+                {
+                    Update = 501,
+                    World = new World { Map = c.Room, Story = c.Story, Level = c.Level, Battle = true, PlayerControl = false },
+                    Menus = new Menus { BattleWindow = 1 },
+                };
+                Assert.That(CloisterRules.IsOfferUiBlocked(liveBattleSnap, sceneReady, uiBlocked: false), Is.True,
+                    $"{c.Name}: live battle must block offer");
+            }
+        }
+
+        [Test]
+        public void OfferFollowsLiveStateAcrossCutsceneNameEntryMenuAndF7()
+        {
+            // Entering after Seymour -> Shiva name entry -> cutscene -> F7 look toggle -> field control:
+            // offer stays hidden while blocked (name entry, Esc menu, scene reload) and appears once control settles.
+            var offer = new CloisterOfferState();
+            const ushort room = 239;
+            const string level = "/map/mcyt/mcyt05/";
+
+            // 1. Way in (before Seymour, story 1530): native reports unfinished=false -> never offered.
+            var wayIn = TrialState(CloisterState.TrialMacalania, room, 1530, unfinished: false, visit: 1);
+            var snapField = new Snapshot
+            {
+                Update = 100,
+                World = new World { Map = room, Story = 1530, Level = level, Battle = false, PlayerControl = true },
+                Menus = new Menus { BattleWindow = 0 },
+            };
+            Assert.That(offer.Update(wayIn, true, CloisterRules.IsOfferUiBlocked(snapField, true, false), 1.0), Is.False);
+            Assert.That(offer.Update(wayIn, true, CloisterRules.IsOfferUiBlocked(snapField, true, false), 2.0), Is.False);
+
+            // 2. After Seymour (stale BattleWindow=1) & Shiva name entry still open on first frame -> blocked.
+            var wayOut = TrialState(CloisterState.TrialMacalania, room, 1545, unfinished: true, visit: 3);
+            var snapNameEntry = new Snapshot
+            {
+                Update = 200,
+                World = new World { Map = room, Story = 1545, Level = level, Battle = false, PlayerControl = true },
+                Menus = new Menus { MainMask = CutsceneSkip.NameEntryMask, BattleWindow = 1 },
+            };
+            Assert.That(CloisterRules.IsOfferUiBlocked(snapNameEntry, true, false), Is.True, "name entry blocks");
+            Assert.That(offer.Update(wayOut, true, true, 10.0), Is.False);
+
+            // 3. Name entry closes, cutscene still playing (PlayerControl=false) -> waits.
+            var snapCutscene = new Snapshot
+            {
+                Update = 210,
+                World = new World { Map = room, Story = 1545, Level = level, Battle = false, PlayerControl = false },
+                Menus = new Menus { BattleWindow = 1 },
+            };
+            var wayOutCutscene = TrialState(CloisterState.TrialMacalania, room, 1545, unfinished: true, playerControl: false, visit: 3);
+            Assert.That(offer.Update(wayOutCutscene, true, CloisterRules.IsOfferUiBlocked(snapCutscene, true, false), 11.0), Is.False);
+
+            // 4. Control returns, F7 toggles look (scene stays ready, BattleWindow still 1) -> offer appears after 0.5 s.
+            var snapAfterF7 = new Snapshot
+            {
+                Update = 220,
+                World = new World { Map = room, Story = 1550, Level = level, Battle = false, PlayerControl = true },
+                Menus = new Menus { BattleWindow = 1 },
+            };
+            var wayOut1550 = TrialState(CloisterState.TrialMacalania, room, 1550, unfinished: true, playerControl: true, visit: 3);
+            bool blocked = CloisterRules.IsOfferUiBlocked(snapAfterF7, true, false);
+            Assert.That(blocked, Is.False);
+            Assert.That(offer.Update(wayOut1550, true, blocked, 12.0), Is.False);
+            Assert.That(offer.Update(wayOut1550, true, blocked, 12.5), Is.True, "offer appears at 1550 after battle + cutscene + F7");
         }
     }
 }
