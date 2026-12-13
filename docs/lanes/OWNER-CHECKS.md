@@ -2015,6 +2015,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      before. Voiced scenes at ×2 now run about 2 s longer than before; say if that's too slow.
      Result:
 
+274. **Mod actions: Grant AP** (B290 mod-actions, 5db202f89). Load a save, open Esc › Mods (or F10 › Settings ›
+     Mods › Mod actions) and pick Grant AP › Tidus: AP for the next S.Lv. With "Allow cheat mods" off it is refused
+     and names the setting. Turn on F10 › Settings › Mods › Allow cheat mods and run it again: the toast shows
+     S.Lv n → n+1 and Status shows the new S.Lv. Type in the filter (Tab or pad Y); Esc leaves the filter first,
+     then the page.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

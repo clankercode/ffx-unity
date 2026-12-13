@@ -87,3 +87,11 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-report-help { font-size: 14px; color: #ace0d4; margin: 8px 0 0 0; }
 .pc-report-input .unity-base-text-field__input { margin: 0; color: #f4f5ec; background-color: #091f29; border-width: 1px; border-color: #84c8ba; border-radius: 4px; padding: 8px 10px; font-size: 16px; white-space: normal; -unity-text-align: upper-left; --unity-cursor-color: #f4f5ec; --unity-selection-color: rgba(132, 200, 186, 0.35); }
 .pc-report-input:focus .unity-base-text-field__input { border-color: #f3c787; }
+/* Lane B290: the Mods page (Esc › Mods): a filter box when the list is long, the rows scroll, the action's text and the last outcome under them. */
+.pc-mods-page { flex-direction: column; }
+.pc-mods-filter { margin: 0 12px 10px 0; min-height: 38px; flex-shrink: 0; }
+.pc-mods-filter .unity-base-text-field__input { background-color: #1c414b; border-color: #4c777a; color: #f4f5ec; font-size: 18px; padding-left: 10px; }
+.pc-mods-filter:focus .unity-base-text-field__input { border-color: #f3c787; }
+.pc-mods-scroll { flex-basis: 0; }
+.pc-mods-description { min-height: 22px; margin-top: 8px; color: #ace0d4; white-space: normal; flex-shrink: 0; }
+.pc-mods-note { margin-top: 4px; color: #f1e9cd; white-space: normal; flex-shrink: 0; }

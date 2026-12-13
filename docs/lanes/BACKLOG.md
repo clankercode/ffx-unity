@@ -2337,7 +2337,12 @@ and room). Grouped by cause; started lanes first.
 - **Mod-loader garbage:** total frame GC rises ~0.9 -> 2.0 KB/frame whenever any extra Lua mod runs, even when the
   mod itself allocates 0 B (B291 and B270 cost runs). Find and remove the per-mod per-frame allocation.
 - **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
-  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
+  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods"). **Landed
+  5db202f89** (cb3b44d67; Opus review: land with follow-ups, fixes 59e7db291 refuse on the save screen/save write,
+  8781c8d97 pending tickets never forgotten, refuse at 32, 8aeb0a3a1 docs API 13); POSTLAND OK (native clippy,
+  build, install, tests, compile, filtered EditMode). Owner check 274. Follow-ups: an explicit cutscene/event-worker
+  refusal for grant_ap (map jump's gate) if wanted stricter; the grant-ap mod refreshes action names after a load;
+  a one-time warning toast when cheat mods are allowed; an Api12 test for a menu action past the event budget.
 - **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
   lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
 - **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): lane B304
@@ -3173,6 +3178,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   bounds-checked. New `docs/start-vectors.json` (sha256 51b70cd8…). Full spec:
   `/data/ff33-wt/notes/mp-followups/notice-b26-merge.md`. For FFXU's battle-sync lane, when it starts.
 
+- **Batch 37: overkill pacing only after a Victory** (ffx-multiplayer, 2026-12-14, mod main 5b1f440; host-side
+  only, no wire change). A battle's end is read from `g_BtlEndForced` (0x0112c9f1), else `g_BtlEndKind` (0x0112a8e3):
+  1 Defeat, 2/4 Victory, 3/5 Escape. Nothing for FFXU unless it runs the fiend sim.
+
 ## Build tools (2026-12-14)
 
 - **Cargo lock held through tests:** `tools/native.sh` holds the shared Cargo target lock through the whole test run
@@ -3184,3 +3193,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   that puts the setting back, and a test lock the C smoke test takes too; both `read()` mutants fail it. Without the
   lock the test pair failed 271 of 2000 runs, with it 0. Nit: smoke.c can leave the setting on only if it already
   fails mid-toggle.
+- **x-boss hold starves the release** (release 164, 2026-12-14 05:43-06:1x). While ffx-multiplayer HOLDS,
+  `tools/xleft.sh`'s one-player rule polls `flock -n -x` every 10 s, so whichever waiter polls first wins, not the
+  oldest. Release 164's walk check waited about 30 min behind lane players. Fix: a FIFO ticket queue (a numbered
+  ticket dir; the lowest live ticket goes next) with release.sh players first. Small tools lane; tests on scratch
+  lock files.
