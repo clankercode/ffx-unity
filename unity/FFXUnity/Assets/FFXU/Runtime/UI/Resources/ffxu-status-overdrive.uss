@@ -668,6 +668,11 @@ Button.so-tab-btn {
     border-bottom-color: #2f535a;
     border-radius: 4px 4px 0 0;
     white-space: nowrap;
+    /* B293 review: the row is nowrap, so a long translated label must shrink and ellipsize, not spill out. */
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .so-compact Button.so-tab-btn { padding: 2px 10px; font-size: 13px; }
