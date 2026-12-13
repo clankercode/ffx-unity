@@ -79,6 +79,61 @@ namespace FFXU.Tests
             Assert.That(ActorFadeDepth.SizeMatches(1279, 720, 1280, 720), Is.False, "width mismatch rejected");
         }
 
+        /// <summary>Lane B269 (B262 follow-up a): Prepare allocates at full resolution, skips rebuild when unchanged,
+        /// rebuilds at the new full resolution on a size change, and retires/releases the old target.</summary>
+        [Test]
+        public void PrepareRebuildsFullResolutionTargetOnSizeChangeAndRetiresOldOne()
+        {
+            var camGo = new GameObject("ActorFadeDepthTests camera");
+            _keep.Add(camGo);
+            var cam = camGo.AddComponent<Camera>();
+            int slot = -1;
+            try
+            {
+                ActorFadeDepth.ResetForTest();
+                ActorFadeDepth.SupportedForTest = true;
+                slot = ActorFadeDepth.Take(System.Array.Empty<ActorFadeDepth.Draw>());
+                Assert.That(slot, Is.GreaterThanOrEqualTo(0), "slot acquired");
+
+                int v0 = ActorFadeDepth.Version;
+                ActorFadeDepth.NoteSizeForTest(1280, 720);
+                ActorFadeDepth.Prepare(cam);
+                var first = ActorFadeDepth.Texture(slot);
+                Assert.That(first, Is.Not.Null, "initial target created");
+                Assert.That(first.width, Is.EqualTo(1280), "initial width is full resolution");
+                Assert.That(first.height, Is.EqualTo(720), "initial height is full resolution");
+                Assert.That(ActorFadeDepth.Version, Is.EqualTo(v0 + 1), "version increments on initial allocation");
+                Assert.That(ActorFadeDepth.RetiredCountForTest, Is.EqualTo(0), "nothing retired on initial allocation");
+
+                // Unchanged size must keep the existing target and retire nothing.
+                ActorFadeDepth.Prepare(cam);
+                Assert.That(ActorFadeDepth.Texture(slot), Is.SameAs(first), "unchanged size keeps existing target");
+                Assert.That(ActorFadeDepth.Version, Is.EqualTo(v0 + 1), "unchanged size keeps version");
+                Assert.That(ActorFadeDepth.RetiredCountForTest, Is.EqualTo(0), "unchanged size retires nothing");
+
+                // Size change must allocate a new full-resolution target and retire the old one.
+                ActorFadeDepth.NoteSizeForTest(1920, 1080);
+                ActorFadeDepth.Prepare(cam);
+                var resized = ActorFadeDepth.Texture(slot);
+                Assert.That(resized, Is.Not.Null, "resized target created");
+                Assert.That(resized, Is.Not.SameAs(first), "size change allocates a new target");
+                Assert.That(resized.width, Is.EqualTo(1920), "resized width matches new full resolution");
+                Assert.That(resized.height, Is.EqualTo(1080), "resized height matches new full resolution");
+                Assert.That(ActorFadeDepth.Version, Is.EqualTo(v0 + 2), "version increments on size change");
+                Assert.That(ActorFadeDepth.RetiredCountForTest, Is.EqualTo(1), "old target queued for retirement");
+
+                // After RetireFrames (4) further Prepare calls, the retired target is released and destroyed.
+                for (int i = 0; i < 4; i++) ActorFadeDepth.Prepare(cam);
+                Assert.That(ActorFadeDepth.RetiredCountForTest, Is.EqualTo(0), "retired target drained after RetireFrames");
+                Assert.That(first == null, Is.True, "old RenderTexture destroyed once retired");
+            }
+            finally
+            {
+                if (slot >= 0) ActorFadeDepth.Release(slot);
+                ActorFadeDepth.ResetForTest();
+            }
+        }
+
         /// <summary>Review (B249): the front-surface rule is the Remastered look's; Classic reads no depth (F7 live).</summary>
         [Test]
         public void OnlyTheRemasteredLookReadsTheFadeDepth()

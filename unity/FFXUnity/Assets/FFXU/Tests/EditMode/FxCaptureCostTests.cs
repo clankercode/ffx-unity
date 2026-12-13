@@ -889,4 +889,173 @@ public sealed class FxCaptureCostTests
         int ui2d202 = EffectDrawView.AppendPrimitives(f, f.Draws[1], ui2dIdx, 0);
         Assert.AreEqual(12, ui2d202, "Ui2dOverlay path draws both quads one update later");
     }
+
+    private static WireDraw FlameDraw(ulong key, string tex, Vector3[] quads, Color[] cols, uint flags = 0xA, byte pass = 0)
+    {
+        // each entry in quads is (minX, minY, sizeX) with height = 5f
+        int qn = quads.Length;
+        var pos = new Vector3[4 * qn];
+        var col = new Color[4 * qn];
+        var uvs = new Vector2[4 * qn];
+        var idx = new ushort[6 * qn];
+        for (int q = 0; q < qn; q++)
+        {
+            float x0 = quads[q].x, y0 = quads[q].y, w = quads[q].z, h = 5f;
+            pos[4 * q + 0] = new Vector3(x0, y0, 0f);
+            pos[4 * q + 1] = new Vector3(x0 + w, y0, 0f);
+            pos[4 * q + 2] = new Vector3(x0, y0 + h, 0f);
+            pos[4 * q + 3] = new Vector3(x0 + w, y0 + h, 0f);
+            for (int k = 0; k < 4; k++)
+            {
+                col[4 * q + k] = cols[q];
+                uvs[4 * q + k] = new Vector2(k & 1, k >> 1);
+            }
+            ushort b = (ushort)(4 * q);
+            idx[6 * q + 0] = b; idx[6 * q + 1] = (ushort)(b + 1); idx[6 * q + 2] = (ushort)(b + 2);
+            idx[6 * q + 3] = (ushort)(b + 1); idx[6 * q + 4] = (ushort)(b + 3); idx[6 * q + 5] = (ushort)(b + 2);
+        }
+        return new WireDraw { Key = key, Flags = flags, Texture = tex, Pass = pass, Positions = pos, Colours = col, Uvs = uvs, Indices = idx };
+    }
+
+    [Test]
+    public void FireDetectorIgnoresHeldGrowthTail()
+    {
+        // lane B267 (B261 follow-up a): FireDetector reads d.VisibleVertices so a held growth tail cannot skew
+        // MeasureEffect, MeasureCataloguedFire or DetectExtraFires.
+        var warm = new Color(0.85f, 0.45f, 0.10f, 0.70f);
+        var hold = new GrowthHold();
+        var f = new EffectDrawView.Frame();
+
+        var b300 = Wire(300, FlameDraw(21, "flame", new[] { new Vector3(10f, 0f, 3f) }, new[] { warm }));
+        Assert.IsTrue(f.Decode(b300, b300.Length));
+        hold.Apply(f);
+        Assert.AreEqual(0, hold.Held);
+
+        // update 301: grows 4 -> 8; tail quad sits far away at (90..93, 60..65) which would both stretch bounds and
+        // exceed DetectExtraFires' MaxFlameHoriz if read.
+        var b301 = Wire(301, FlameDraw(21, "flame",
+            new[] { new Vector3(10f, 0f, 3f), new Vector3(90f, 60f, 3f) },
+            new[] { warm, warm }));
+        Assert.IsTrue(f.Decode(b301, b301.Length));
+        hold.Apply(f);
+        Assert.AreEqual(1, hold.Held);
+        Assert.AreEqual(4, f.Draws[0].VisibleVertices);
+
+        string FireId(int _) => "klyt03-fp1";
+        Assert.IsTrue(FFXU.Runtime.Looks.Fire.FireDetector.MeasureEffect(f, FireId, "klyt03-fp1", out var obs));
+        Assert.Less(obs.CenterY, 10f, "MeasureEffect excludes the held tail at y=60..65");
+        Assert.Greater(obs.Base.x, -20f, "MeasureEffect excludes the held tail at x=-93..-90");
+
+        Assert.IsTrue(FFXU.Runtime.Looks.Fire.FireDetector.MeasureCataloguedFire(
+            f, FireId, "klyt03-fp1", new Vector3(-11.5f, 0f, 0f), out var measured));
+        Assert.Less(measured.RawSpanY, 10f, "MeasureCataloguedFire excludes the held tail at y=60..65");
+        Assert.Less(measured.RawSpanX, 10f, "MeasureCataloguedFire horizontal span is not stretched by the held tail");
+
+        var extra = new System.Collections.Generic.List<FFXU.Runtime.Looks.Fire.FireSource>();
+        var extraIds = new System.Collections.Generic.List<string>();
+        var extraObs = new System.Collections.Generic.List<FFXU.Runtime.Looks.Fire.FireObservation>();
+        FFXU.Runtime.Looks.Fire.FireDetector.DetectExtraFires(f, FireId, extra, extraIds, null, extraObs);
+        Assert.AreEqual(1, extra.Count, "DetectExtraFires keeps the flame when the oversized tail is held");
+        Assert.Less(extraObs[0].CenterY, 10f, "DetectExtraFires observation excludes the held tail");
+    }
+
+    [Test]
+    public void FallingWaterPlaceIgnoresHeldGrowthTail()
+    {
+        // lane B267 (B261 follow-up a): FallingWaterPlace.Falls reads d.VisibleVertices so a held growth tail cannot
+        // stretch the waterfall bounding box.
+        var view = new EffectDrawView();
+        var tex = new Texture2D(1, 1);
+        uint[] fallOwners = { 0x01000004u }; // bsil05-fp4 (FallingWaterRules.Part.Sheet)
+        try
+        {
+            var w300 = Wire(300, FlameDraw(22, "fall", new[] { new Vector3(10f, 0f, 3f) }, new[] { Color.white }));
+            Assert.IsTrue(view.Capture.Decode(w300, w300.Length));
+            view.AtOneTakeForTest("/map/bsil/bsil05/", fallOwners, 300, tex);
+
+            var w301 = Wire(301, FlameDraw(22, "fall",
+                new[] { new Vector3(10f, 0f, 3f), new Vector3(90f, 60f, 3f) },
+                new[] { Color.white, Color.white }));
+            Assert.IsTrue(view.Capture.Decode(w301, w301.Length));
+            view.AtOneTakeForTest("/map/bsil/bsil05/", fallOwners, 301, tex);
+            Assert.AreEqual(4, view.Capture.Draws[0].VisibleVertices);
+
+            var fallBox = FFXU.Runtime.Looks.FallingWater.FallingWaterPlace.Falls(view, sheetsOnly: true);
+            Assert.IsTrue(fallBox.HasValue);
+            Assert.Less(fallBox!.Value.max.y, 10f, "FallingWaterPlace.Falls excludes held tail vertices at y=60..65");
+            Assert.Less(fallBox.Value.size.x, 10f, "FallingWaterPlace.Falls bounds are not stretched by held tail");
+        }
+        finally
+        {
+            view.DisposeForTest();
+            UnityEngine.Object.DestroyImmediate(tex);
+        }
+    }
+
+    [Test]
+    public void ScreenFadeViewIgnoresHeldGrowthTail()
+    {
+        // lane B267 (B261 follow-up a): ScreenFadeView reads d.VisibleVertices so a held PassUi2d tail cannot trigger
+        // full-screen black cover detection or alpha early.
+        var uiHold = new GrowthHold();
+        var uiFrame = new EffectDrawView.Frame();
+        var fade = new ScreenFadeView();
+        var smallQuad = new WireDraw
+        {
+            Key = 23, Flags = 0x2, Texture = "NoTexture", Pass = ScreenFadeView.PassUi2d,
+            Positions = new[]
+            {
+                new Vector3(0f, 0f, 0f), new Vector3(100f, 0f, 0f),
+                new Vector3(0f, 100f, 0f), new Vector3(100f, 100f, 0f),
+            },
+            Colours = new[]
+            {
+                new Color(0, 0, 0, 0.1f), new Color(0, 0, 0, 0.1f),
+                new Color(0, 0, 0, 0.1f), new Color(0, 0, 0, 0.1f),
+            },
+            Uvs = new[] { Vector2.zero, Vector2.zero, Vector2.zero, Vector2.zero },
+            Indices = new ushort[] { 0, 1, 2, 1, 3, 2 },
+        };
+        var grownWithCover = new WireDraw
+        {
+            Key = 23, Flags = 0x2, Texture = "NoTexture", Pass = ScreenFadeView.PassUi2d,
+            Positions = new[]
+            {
+                new Vector3(0f, 0f, 0f), new Vector3(100f, 0f, 0f),
+                new Vector3(0f, 100f, 0f), new Vector3(100f, 100f, 0f),
+                new Vector3(-960f, -540f, 0f), new Vector3(960f, -540f, 0f),
+                new Vector3(-960f, 540f, 0f), new Vector3(960f, 540f, 0f),
+            },
+            Colours = new[]
+            {
+                new Color(0, 0, 0, 0.1f), new Color(0, 0, 0, 0.1f),
+                new Color(0, 0, 0, 0.1f), new Color(0, 0, 0, 0.1f),
+                new Color(0, 0, 0, 0.5f), new Color(0, 0, 0, 0.5f),
+                new Color(0, 0, 0, 0.5f), new Color(0, 0, 0, 0.5f),
+            },
+            Uvs = new Vector2[8],
+            Indices = new ushort[] { 0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6 },
+        };
+        var u400 = Wire(400, smallQuad);
+        Assert.IsTrue(uiFrame.Decode(u400, u400.Length));
+        uiHold.Apply(uiFrame);
+
+        var u401 = Wire(401, grownWithCover);
+        Assert.IsTrue(uiFrame.Decode(u401, u401.Length));
+        uiHold.Apply(uiFrame);
+        Assert.AreEqual(4, uiFrame.Draws[0].VisibleVertices);
+        Assert.IsFalse(ScreenFadeView.IsFullScreenBlackCover(uiFrame, uiFrame.Draws[0]),
+            "ScreenFadeView ignores held full-screen tail quad");
+        fade.Tick(uiFrame);
+        Assert.AreEqual(0f, fade.OverlayBlackAlpha, 1e-5f, "held full-screen tail does not report black cover alpha");
+
+        var u402 = Wire(402, grownWithCover);
+        Assert.IsTrue(uiFrame.Decode(u402, u402.Length));
+        uiHold.Apply(uiFrame);
+        Assert.AreEqual(8, uiFrame.Draws[0].VisibleVertices);
+        Assert.IsTrue(ScreenFadeView.IsFullScreenBlackCover(uiFrame, uiFrame.Draws[0]),
+            "one update later the unheld full-screen cover is detected");
+        fade.Tick(uiFrame);
+        Assert.AreEqual(1f, fade.OverlayBlackAlpha, 1e-5f);
+    }
 }
