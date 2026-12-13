@@ -1,40 +1,23 @@
-ready cacbec364
+ready ce31e9537
 
-# B257 small-followups
+# B269 small-followups
 
-1. **Non-UTF-8 args panic (`native/`).**
-   - *Cause:* `std::env::args()` panics on invalid UTF-8 at `msg_skip.rs:139`, `message_text.rs:194`, `ffx-import/src/main.rs:35`. Census of `native/`: all other callers (`hook_census.rs`, `game.rs`, `message_text.rs:975`, `ffxu-cli`) already use `args_os()`; zero `env::args()` remain.
-   - *Fix:* Pure `OsStr`-iterator parsers `trace_arg_present` (`msg_skip.rs:136`), `parse_albhed_test_override` (`message_text.rs:187`), `parse_cli_args` (`ffx-import/src/main.rs:41`) over `args_os()`. `ffx-import` accepts non-UTF-8 paths and reports bad UTF-8 subcommands on stderr.
-   - *Tests:* `trace_arg_present_handles_non_utf8_os_args`, `albhed_test_override_handles_non_utf8_os_args`, `parse_cli_args_handles_non_utf8_paths_and_reports_bad_utf8_arg`; panic without fix.
+1. **Boot glyphs over updates (B263 a).** `PauseView` queues `WarmGlyphs` + active `LanguageGlyphs` (and language switches) and warms up to `WarmGlyphSliceSize = 2` uncached Lato glyphs (`HasCharacter`) per `_warmStep` after step 0, holding `_warm` until done; `GlyphWarmupSelfTest` logs `bootWarmMaxMs`, `bootWarmSteps`, and `stepsMs`.
+   - *Test:* `UiWarmGlyphsTests.BootAndLanguageGlyphWarmUpSpreadsAcrossMultipleUpdates` passes; mutating `WarmUp` back to one synchronous `TryAddCharacters` fails (`HasPendingGlyphWarm` expected `True`, was `False`).
+   - *Live (`devsave=109`, `x-boss --headless`, `--selftest-glyph-warmup --no-picker-3d`):*
+     - `de`: before `5.882 ms` (1 update, `before-glyph-de.log`) → after 17 glyph updates (20 warm frames, `after-glyph-de.log`): step 0 `3.46 ms` (one-time Mono JIT of `TryAddCharacters`; 0 in IL2CPP), steps 1–16 mean `0.43 ms` / median `0.39 ms` (`0.26–0.67 ms`); all 6 opens `chars=+0`, PASS.
+     - `es`: before `6.236 ms` (1 update, `before-glyph-es.log`) → after 19 glyph updates (21 warm frames, `after-glyph-es.log`): step 0 `3.40 ms` (Mono JIT), steps 1–18 mean `0.41 ms` / median `0.41 ms` (`0.23–0.60 ms`); all 6 opens `chars=+0`, PASS.
 
-2. **Stale battle camera bar bound (`BattleCameraBar.DrawnBound`).**
-   - *Cause:* Static `DrawnBound` (`BattleCameraBar.cs:60`) was not cleared on HUD dispose/cover, so `ModWindows.cs:501` could avoid a stale rect after battle. Census of `Runtime/UI/Battle/` and `Battle*.cs`: no other stale static drawn rects (`BattleHudView.Current`, `OverdriveScreens.Current` already cleared on `Dispose`).
-   - *Fix:* Owner tracking (`_boundOwner`); cleared in `BattleCameraBar.Dispose()` (`:82`, called from `BattleHudView.Dispose()` `:483`) and `BattleHudView.Cover(true)` (`:479`).
-   - *Test:* `BattleCamerasTests.DisposingTheBattleHudResetsTheCameraBarDrawnBound`; without fix, `DrawnBound` stays `(800, 12, 220, 36)` after `Cover(true)`/`Dispose()`.
+2. **ActorFadeDepth sizing test (B262 a).** Added `Prepare(Camera?)` + test seams in `ActorFadeDepth` and `ActorFadeDepthTests.PrepareRebuildsFullResolutionTargetOnSizeChangeAndRetiresOldOne`: verifies initial `1280×720` target, unchanged-size no-op, resize rebuild to `1920×1080`, retirement queue, and destroy after 4 `Prepare` calls. Mutating `Prepare` to keep the old size fails (`not same as RenderTexture`).
 
-3. **Main-thread archive read (`FfxGame.ClassicModelBases`).**
-   - *Cause:* `PartyPickerStage.StageGear` called `ClassicModelBases` synchronously on main thread per gear piece (14 calls, 2.032 ms, 27,520 B on devsave 109).
-   - *Fix:* `LoadModelBasesAsync` (`PartyPickerStage.cs:969`) reads on `FrameWorkers.Run` in parallel with `g.Load`, deduplicates in-flight reads, caches per model (cap 256); `Advance` (`:1054`) awaits `BasesLoad` before `StageGear` (`:1136`).
-   - *Test:* `PartyPickerTests.ModelBasesLoadRunsOffTheMainThreadAndCachesPerModel`; without fix, main-thread reads fail off-main-thread and single-read assertions.
+3. **Far-fly warmth vs fade (B262 b).** Aligned `PyreSmokeMath.FarWarmthFloorPx` to `FarGlowFloorPx` (`13f`, matching `PlacedGlow`). Removes warmth on unfaded 13–20 px flies while `ikai06` far flies (`devsave=51`, warp `193`, Remastered, `x-boss --headless`) keep their golden-green match at `dcam ~ 224` (`42.9°–45.4°` vs `cards` `48.3°–59.7°`, vs `--no-far-fly-fade` `56.7°–77.8°`; `ikai06-far-{before,after,cards}.png`, `ikai06-mid-{before,after}.png`).
+   - *Test:* `PyreFarFlyTests.AFarFlyWarmsTowardTheGamesHueWhileANearOneStaysExact` covers near (`z=86`), 13–20 px mid (`z=147`), far (`z=340`), far death burst, and `--no-far-fly-fade` in Jobs and Managed; mutating `FarWarmthFloorPx` to `20f` fails.
 
-4. **Failed hair job retry & dead code (`ClassicLibrary.Hair.cs`).**
-   - *Cause:* `FailHairJob` cached plain on one worker exception without retry.
-   - *Fix:* `_hairFailures` (`HairMaxFailures = 2`, `:32,:961`) logs once, drops job for one retry, clears on `FinishHairJob`, caches plain on failure 2. Removed `HairSurface.PinContacts`, `CastSplit`, unused `HairPrepared` timings (`ShapesMs`, `MaterialsMs`, `SlowReadMs`, `SlowWriteMs`, `SlowRead`, `SlowWrite`), `HairJob.Token`. Kept (read by `HairColdPrepTests`): `CaptureMs`, `UploadMs`, `SolveMs`, `BuildMs`, `LastHairPrepared`, `HairJobsAsked`, `HairJobsStarted`. Alloc counter and `--hair-gc-watch` untouched.
-   - *Tests:* `HairColdPrepTests.AFailedHairJobRetriesOnceAndRecovers`, `ATwiceFailedHairJobCachesPlainAndLogsOnce`; without fix, failure 1 caches plain (`HairJobsStarted == 1`, `HairDraws == null`).
+4. **Docs (B262 d).** Updated `docs/dev-tools.md` (`--farplane-cam` from/look-at world points, not Euler angles; `--selftest-glyph-warmup` new fields) and `Runtime/UI/README.md`.
 
-5. **Msg-skip self-test args.**
-   - Recorded `--selftest-msg-skip --devsave=27 --msg-skip-warp=77,0 --msg-skip-worker=12 --msg-skip-double-ms=50 --language=en --assume-focus` in `docs/dev-tools.md:1764`, `MsgSkipTest.cs:23`, `Runtime/UI/README.md:667`.
-
-## Checks (`cacbec364`)
-
-- Native: `clippy` 0 warnings; `test`: `msg_skip` 8/8, `message_text` 33/33, `parse_cli_args` 1/1; `build linux` + `install-unity linux` OK.
-- Unity: `check` OK; EditMode `BattleCamerasTests|PartyPickerTests|HairColdPrepTests|ClothListTests` (`FFXU_HD_CENSUS_DIR`): 86/86 pass.
-- Picker first open (devsave 109, `x-left --exclusive`):
-  - Before (`2a241052f`): gear bases 14 calls / 2.032 ms / 27,520 B; triangle worst 87.49 / mean 17.07 ms, gc 64,968,441 B; first open worst 35.34 / mean 13.86 ms, gc 93,056 B (`others 9.2%/10.6%, 800/500-875 MHz, CPU 66%/73%`).
-  - After (`cacbec364`): gear bases 0 calls / 0 ms / 0 B; triangle worst 86.64 / mean 15.21 ms, gc 64,970,345 B; first open worst 36.17 / mean 13.53 ms, gc 51,248 B (`others 9.9%/15.4%, 800-805/500-875 MHz, CPU 54%/58%`); PASS (`gearReady 7`).
-- Hair (devsave 52, `x-boss --headless`, `--selftest-hair-cost=3`): PASS default (7 actors, maxDisp 0.170, 0 B) & HD (6 actors, maxDisp 0.304, 0 B; drape + sheets).
-- Msg-skip (devsave 27, warp 77,0, worker 12, `x-boss --headless`): PASS (Line 2 held 603 ms).
-- Sweep `7 15 27` (`x-left`): 3/3 PASS, 3 exact map/update matches, mean RGB 9.434 / 6.918 / 6.683 (median 6.918, worst 9.434).
-- Lua: stayed in Rust/C# (CLI parsing, HUD/asset lifecycle, worker scheduling, docs).
-- Left in `.scratch/small-followups/`: `PROMPT.md`, `STATE.md`, `REPORT.md`, cited logs (`picker-{before,after}.{log,gpu-others.txt}`, `hair-devsave52{,-hd}.log`, `msg-skip-devsave27.log`).
-- Owner check: none visible in normal play.
+## Checks & cleanup
+- `tools/unity.sh check`: ok (`0 Error(s)`).
+- `tools/unity.sh test EditMode "UiWarmGlyphs|ActorFadeDepth|PyreFarFly|PyreSmoke|FieldPyreflies|PcMenuTests"`: **129 passed, 0 failed, 2 skipped** (Null-device R32F). Mutation run: **3/3 failed**.
+- `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/small-followups tools/xleft.sh sweep 7 15 27` (`ce31e9537`): **3/3 PASS**, 3 exact matches, mean RGB `9.224 / 6.888 / 6.681` (median `6.888`, worst `9.224`).
+- Privacy clean (`tools/check-privacy.py`). Lua-first: stayed in C#/docs (TextCore atlas, URP RenderTexture lifecycle, Burst math, docs).
+- Boxes cleaned (`x-boss`, `x-left` `clean --all`). Left in `.scratch/small-followups/`: `PROMPT.md`, `STATE.md`, `REPORT.md`, `REVIEW.md` (B257), `measure_flies.py`, cited logs (`{before,after}-glyph-{de,es}.log`) and pictures (`ikai06-{far,mid}-{before,after}.png`, `ikai06-far-cards.png`).
