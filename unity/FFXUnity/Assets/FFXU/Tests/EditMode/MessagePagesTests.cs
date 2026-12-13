@@ -71,5 +71,16 @@ namespace FFXU.Tests
             Assert.IsFalse(MessageView.HasMorePages("Page one.{01}Page two."), "the break is not the last code");
             Assert.IsFalse(MessageView.HasMorePages("Page one."));
         }
+
+        [Test]
+        public void MessageViewHasNoLinesOver120Characters()
+        {
+            string path = System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/UI/MessageView.cs");
+            string[] lines = System.IO.File.ReadAllLines(path);
+            var over = new System.Collections.Generic.List<string>();
+            for (int i = 0; i < lines.Length; i++)
+                if (lines[i].Length > 120) over.Add($"L{i + 1} ({lines[i].Length})");
+            Assert.That(over, Is.Empty, "MessageView.cs lines over 120 chars: " + string.Join(", ", over));
+        }
     }
 }

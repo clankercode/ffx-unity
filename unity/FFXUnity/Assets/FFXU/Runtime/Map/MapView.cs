@@ -583,11 +583,12 @@ namespace FFXU.Runtime.RoomMap
                 return;
             }
             // asked four times a second: it changes only as the player crosses from one place into the next
+            // (a language change refreshes immediately so the pill never lags behind s.World.Language).
             double now = Time.realtimeSinceStartupAsDouble;
-            if (_place != int.MinValue && now < _nextPlace) return;
+            string language = UI.MessageView.LanguageCode(s.World.Language);
+            if (_place != int.MinValue && language == _placeLanguage && now < _nextPlace) return;
             _nextPlace = now + .25;
             int place = game.SavePlace;
-            string language = UI.MessageView.LanguageCode(s.World.Language);
             if (place == _place && language == _placeLanguage) return;
             if (language != _placeLanguage) { _placeNames.Clear(); _placeLanguage = language; }
             _place = place;

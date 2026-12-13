@@ -73,7 +73,9 @@ namespace FFXU.Runtime.UI
         private readonly byte[] _panelRecord = new byte[SphereGridPanel.Bytes];
         private readonly byte[] _boardRecord = new byte[SphereGridBoard.Bytes];
 
-        // Top HUD bar
+        // Top HUD column (_topBar + _dockArea in flex flow so docks never overlap the stats row)
+        private readonly VisualElement _hudColumn;
+        private readonly VisualElement _dockArea;
         private readonly VisualElement _topBar;
         private readonly VisualElement _heroAccent;
         private readonly Label _heroName;
@@ -277,10 +279,16 @@ namespace FFXU.Runtime.UI
                 _chrTags[c] = new ChrTag(_labelLayer, () => OnCharacterClicked(chrId));
             }
 
-            // 3. Top HUD bar
+            // 3. Top HUD column: _topBar and _dockArea in flex flow so right/left docks ([V] status hint,
+            //    command/item/confirm/status panels, inspector, sweep banner) always sit below _topBar's real
+            //    height on Frame 0 and at every aspect ratio (4:3, 16:9, 21:9) with zero hardcoded offsets.
+            _hudColumn = new VisualElement { name = "sphere-hud-column", pickingMode = PickingMode.Ignore };
+            _hudColumn.AddToClassList("sg-hud-column");
+            _root.Add(_hudColumn);
+
             _topBar = new VisualElement { name = "sphere-topbar", pickingMode = PickingMode.Position };
             _topBar.AddToClassList("sg-topbar");
-            _root.Add(_topBar);
+            _hudColumn.Add(_topBar);
 
             var header = new VisualElement { pickingMode = PickingMode.Ignore };
             header.AddToClassList("sg-topbar-header");
@@ -345,6 +353,10 @@ namespace FFXU.Runtime.UI
             }
             Ui.Show(_stats, false);
 
+            _dockArea = new VisualElement { name = "sphere-dock-area", pickingMode = PickingMode.Ignore };
+            _dockArea.AddToClassList("sg-dock-area");
+            _hudColumn.Add(_dockArea);
+
             // 4. Sweep progress banner (top-center, shown only while driving a Move/Sweep/Use)
             _sweepBanner = new VisualElement { pickingMode = PickingMode.Ignore };
             _sweepBanner.AddToClassList("sg-sweep-banner");
@@ -358,7 +370,7 @@ namespace FFXU.Runtime.UI
             sweepPill.Add(stopBtn);
             _sweepBanner.Add(sweepPill);
             Ui.Show(_sweepBanner, false);
-            _root.Add(_sweepBanner);
+            _dockArea.Add(_sweepBanner);
 
             // 5. Transient notice toast
             _toastHost = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -370,12 +382,12 @@ namespace FFXU.Runtime.UI
             toastCard.Add(_toastText);
             _toastHost.Add(toastCard);
             Ui.Show(_toastHost, false);
-            _root.Add(_toastHost);
+            _dockArea.Add(_toastHost);
 
             // 6. Left dock: Node Inspector & Route / Sweep Preview card
             _inspectorBox = new VisualElement { name = "sphere-inspector", pickingMode = PickingMode.Position };
             _inspectorBox.AddToClassList("sg-inspector");
-            _root.Add(_inspectorBox);
+            _dockArea.Add(_inspectorBox);
 
             var inspHead = new VisualElement { pickingMode = PickingMode.Ignore };
             inspHead.AddToClassList("sg-insp-head");
@@ -451,7 +463,7 @@ namespace FFXU.Runtime.UI
             _panelRowsHost.AddToClassList("sg-panel-rows");
             _panelBox.Add(_panelRowsHost);
             Ui.Show(_panelBox, false);
-            _root.Add(_panelBox);
+            _dockArea.Add(_panelBox);
 
             // 8. Lightweight hover tooltip
             _hoverBox = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -1003,22 +1015,24 @@ namespace FFXU.Runtime.UI
         private bool SyncDockLayout(Rect area)
         {
             if (area.height <= 100f) return false;
-            float topBottom = _topBar.layout.yMax;
-            if (float.IsNaN(topBottom) || topBottom < 40f) topBottom = 56f;
-            float dockTop = Mathf.Round(topBottom + 10f);
+            float colTop = float.IsNaN(_hudColumn.layout.y) ? 14f : _hudColumn.layout.y;
+            float dockRel = _dockArea.layout.y;
+            float dockTop;
+            if (!float.IsNaN(dockRel) && dockRel > 1f)
+            {
+                dockTop = Mathf.Round(colTop + dockRel);
+            }
+            else
+            {
+                float topBottom = _topBar.layout.yMax;
+                if (float.IsNaN(topBottom) || topBottom < 40f) topBottom = 56f;
+                dockTop = Mathf.Round(colTop + topBottom + 10f);
+            }
             if (Mathf.Abs(dockTop - _lastDockTop) <= 1f && Mathf.Abs(area.height - _lastMaxHeightArea) <= 2f)
                 return false;
 
             _lastDockTop = dockTop;
             _lastMaxHeightArea = area.height;
-            _inspectorBox.style.top = dockTop;
-            _panelBox.style.top = dockTop;
-            _sweepBanner.style.top = dockTop;
-            _toastHost.style.top = dockTop;
-
-            float maxH = Mathf.Max(160f, area.height - dockTop - 114f);
-            _panelBox.style.maxHeight = maxH;
-            _inspectorBox.style.maxHeight = maxH;
             return true;
         }
 
@@ -1344,6 +1358,12 @@ namespace FFXU.Runtime.UI
             Ui.Show(_inspectorBox, true);
         }
 
+        /// <summary>
+        /// Renders the selected character's effective (equipment-adjusted) max HP/MP and eight stats from
+        /// <c>s.Save.Members[activeChr]</c> (<c>ply_save +0x24/+0x28/+0x2f..+0x36</c>, written by
+        /// <c>MsSetSaveParam</c> <c>0x007860f0</c> and read by the game's own Sphere Grid status panel
+        /// <c>AbmapPadEntryDrawStat</c> <c>0x00a4fa30</c>).
+        /// </summary>
         private void RenderStats(Snapshot s, int activeChr)
         {
             bool valid = s.Save.Valid && (uint)activeChr < (uint)s.Save.Members.Count;
