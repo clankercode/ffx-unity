@@ -164,6 +164,7 @@ namespace FFXU.Runtime.SelfTests
             if (uiScale >= 30 && uiScale <= 400) _uiScale = uiScale / 100f; // lane B273: 30%-400%
             // lane B180: walk the half-time team menus with the game's cursor and check the match's cards and arrows
             _menus = GameSettings.Flag("blitz-menus");
+            _markAll = GameSettings.Flag("blitz-mark-all"); // lane B283
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
             {
@@ -406,6 +407,8 @@ namespace FFXU.Runtime.SelfTests
                             lastChange = Time.realtimeSinceStartupAsDouble;
                         }
                     }
+                    if (tour == 0 && _markAll && ui != null && s.World.Map == HalftimeRoom && _halftimeVisits == 1)
+                        tour = MarkAllKey(s, ui);
                     bool pickedDrill = false;
                     int scan = tour == Hold ? 0 : tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, out pickedDrill);
                     if (pickedDrill) { _drillPicked = true; Log($"tutorial: topic {_drill} picked"); }
