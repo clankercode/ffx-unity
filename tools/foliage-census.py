@@ -170,7 +170,7 @@ def texture_measures(image, cutoff):
                     edge += 1
                     break
     ragged = edge / math.sqrt(max(1, len(kept)))
-    green = yellow = veg_green = cyan = 0
+    green = yellow = veg_green = cyan = sand = 0
     mean = [0.0, 0.0, 0.0]
     for r, g, b, _ in kept:
         h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
@@ -184,6 +184,9 @@ def texture_measures(image, cutoff):
                 veg_green += 1
             elif 120 <= hue < 180:
                 cyan += 1
+        # Lane B295: sand/desert colour (FoliageRules.SandHueMin/Max and the same saturation/value window)
+        if 25 <= hue < 56 and .12 < s < .75 and v > .30:
+            sand += 1
         mean[0] += r
         mean[1] += g
         mean[2] += b
@@ -303,6 +306,8 @@ def texture_measures(image, cutoff):
         "yellow_green_share": round((green + yellow) / n, 3),
         "veg_green_share": round(veg_green / n, 3),
         "cyan_share": round(cyan / n, 3),
+        "sand_share": round(sand / n, 3),
+        "mean_lum": round(mean_lum / 255, 3),
         "dark_crevice_share": round(dark_crevice_share, 3),
         "deep_dark_share": round(deep_dark_share, 3),
         "dark_tail_ratio": round(dark_tail_ratio, 3),
@@ -319,6 +324,7 @@ def mesh_measures(doc, blob, uses):
     tris = 0
     upright = 0.0
     area_sum = 0.0
+    up_area = 0.0
     lo = [math.inf] * 3
     hi = [-math.inf] * 3
     for mesh_index, prim in uses:
@@ -339,9 +345,12 @@ def mesh_measures(doc, blob, uses):
             tris += 1
             area_sum += area
             upright += area * (1 - abs(n[1]) / area)  # glTF is y-up: an upright face has a level normal
+            if abs(n[1]) / area > .7:
+                up_area += area / 2  # a floor-like face (either winding): ground the room is made of
     return {
         "triangles": tris,
         "upright_share": round(upright / area_sum, 3) if area_sum else 0,
+        "floor_area": round(up_area, 1),
         "bounds": [[round(x, 1) for x in lo], [round(x, 1) for x in hi]] if tris else None,
     }
 

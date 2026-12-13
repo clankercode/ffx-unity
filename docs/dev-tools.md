@@ -1117,6 +1117,12 @@ The cover is the game's room fade (screen filter slot 4); a room the game entere
 shows the room and its foliage is ready. `--foliage-distance-ab=S` compares the 1x and 2x fade distances in each room:
 `dist-1x`/`dist-2x` pictures (also per `--foliage-cam` view) and S s of each, two rounds, with main-thread work,
 render thread and GPU (mean, p95, p99). `--foliage-distance-scale=F` runs at another scale.
+Lane B295: each room line also gives `moss Nm (K sand refused)`, `desert yes/no (sand F)` (the share of level floor
+that is sand) and `sea allowed/refused` (the seabed flora gate). `--flora-legacy-b295` (dev builds) turns the sand,
+desert, sea-flora and camera-view-fade rules off, so one player gives the before and after pictures.
+`--foliage-any-state` lets the self-test settle without player control, for rooms the game enters in a cutscene
+(Via Purifico); the pictures then come from the game's own camera or `--foliage-cam` views.
+The census measures each texture's `sand_share` and `mean_lum` and each material's level `floor_area` for the same rules.
 
 ## Build speed and the build locks
 
@@ -1911,6 +1917,12 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 
 - `--selftest-msg-skip --language=en --assume-focus [--msg-skip-warp=MAP,ENT] --msg-skip-worker=W [--msg-skip-talks=N] [--msg-skip-first-ms=MS] [--msg-skip-press-ms=MS] [--msg-skip-hold-ms=MS] [--msg-skip-double-ms=MS] [--msg-skip-double-talk=K] [--msg-skip-clip=DIR] [--message-skip=fast|classic] [--msg-trace]` (`Runtime/SelfTests/MsgSkipTest.cs`): verifies unvoiced field dialogue dismiss timing and the 50 ms double-press hold across two consecutive lines.
 - Working two-line double-press run (B255 review): `--selftest-msg-skip --devsave=27 --msg-skip-warp=77,0 --msg-skip-worker=12 --msg-skip-double-ms=50 --language=en --assume-focus`. Without `--msg-skip-warp=77,0` (Luca `lchb18`), devsave 27 lands on map 123 where worker 12 has only one line and fails with "Line 2 never appeared"; worker 12 on map 77 opens a two-line talk whose Line 1 dismisses fast and whose Line 2 is held ~606 ms after the second Confirm press.
+
+## Message page timing self-test (`--selftest-msg-pages`, lane B294)
+
+- `--selftest-msg-pages --devsave=N --language=en --assume-focus [--pages-talk=W1,W2,...|all [--pages-talk-max=64]] [--pages-read-ms=1500] [--pages-min-ms=1000] [--pages-seconds=180] [--msg-trace]` (`Runtime/SelfTests/MsgPagesTest.cs`): plays from the save (with `--pages-talk` it talks to each listed worker in turn, `all` for 0..63) and logs every `{01}` page the message view draws: `ffx msg-pages: OPEN`, each Confirm it sends once a page has been up `--pages-read-ms` (`PRESS`), and `PAGE w= n= shown=..s upd= presses= byPress= more= end=...` with the real seconds and game updates the page stayed up. A page opened by our Confirm that went away in under `--pages-min-ms` without a press of ours is `FAST`; a page with another after it (`{01}`) that went away because the window closed is `SKIPPED`; the run fails on either. Use with `--speed=1|2|4`. On devsave 82 (Calm Lands) workers 11, 13 and 14 open multi-page unvoiced boxes; 3, 4 and 5 voiced party chat; 20 starts the chocobo race (its timer window counts as FAST pages, leave it out).
+- With `--msg-trace` the native side adds `PAGE` (a new page's own lock), `PAGE_TURN` (Confirm on a finished page with another after it: the game turns one page) and `HOLD_LOCK` lines.
+- Voiced lines: the game closes one when its voice ends (`SndGetStreamState` 0), after the same game updates at any speed. Above ×1 `msg_skip` keeps reading the voice as playing until the line has been up as long as at ×1 (its updates over 30, at most 4 s) or Confirm is pressed while the line is up, during its voice too, so one press closes one line (`VOICE_HOLD` trace line); at ×1 nothing changes.
 
 ## Character rename and glyph warm-up checks (lane B263)
 
