@@ -191,6 +191,7 @@ public sealed class RealDataIsolation
         SaveLibrary.StepForTest = null;
         SphereGridBackgroundRules.ResetForTest();
         AutosaveChocobo.ResetForTest();
+        SubtitleScale.ResetForTest();
         GameInput.SuppressGameMouse = false;
         ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
         BattleCameraBar.ResetForTest();
