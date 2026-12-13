@@ -15,8 +15,8 @@ own shader.
   interiors open up. The place's name hangs just under the circle.
 - **Markers:** the player (gold arrow showing facing), the party, people, creatures (field monsters/aeons),
   the red destination arrow (story objective from `AtelGetGuideMapActorInfo` flag `0x2000`), save spheres, treasure
-  chests (closed and opened) and exits. Save spheres, unopened chests, exits and the red destination arrow beyond the
-  circle's edge are pinned to the rim; every marker kind drawn on the map appears in the room map's legend.
+  chests (closed and opened), untaken Al Bhed primers (a pink book) and exits. Save spheres, unopened chests, untaken
+  primers, exits and the red destination arrow beyond the circle's edge are pinned to the rim; every marker kind drawn on the map appears in the room map's legend.
 - **The room map** (`M`, or the pad's right stick button): the minimap grows into a centred panel in about a third
   of a second while its camera pulls out to frame the whole room in the part of the panel that the title and the
   legend leave free: the floor and the walls the map draws around it, but the floor never fills less than about
@@ -37,6 +37,10 @@ own shader.
 
 The minimap is hidden in battles, events and cutscenes (whenever the player is not in control), in menus, while a
 map loads, and in every automated run that takes pictures (`--shot`, `--selftest*`, `--bench`, `-batchmode`).
+Whether it may show is asked again of every frame's snapshot (`MapView.FieldAllows`), so nothing hidden carries into
+the next room. A save, load or compilation-sphere screen hides it, but the save machine's idle states do not: the
+compilation sphere leaves it at `0x14` (merge done, no screen) until the next save or load, and before lane B297
+any nonzero state hid the map in every room after it (`SaveLoadView.MachineShowsScreen`).
 
 ## Settings
 
@@ -60,7 +64,7 @@ can also be set for one run:
 | `MapBackdrop.cs` | Full-screen backdrop blur behind the room map (`CausticGlass` / `MaskedBlurPass` via `LookPasses`). |
 | `MapView.cs` | The component: loads the room, reads input, holds the pause, places the UI. |
 | `native/ffx-unity-core/src/abi/map.rs` | `ffxu_save_place`: the place the game's save screen names this spot (header `ffx_unity_map.h`, binding `Interop/FfxGame.Map.cs`). `ffxu_walk_kind_map` (B167): what the walk mesh's switch kinds 0x30..0x3f stand for now, for click-to-move. `ffxu_map_destinations` (B183): active field minimap destination markers (`AtelGetGuideMapActorInfo`, flag `0x2000`). |
-| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
+| `MapSelfTest.cs` | The player checks (`--map-shots`, `--map-bench`, `--map-chest-check`, `--map-primer-check`), and the walk to another room (`MapRoute` in `MapData.cs`). |
 
 The picture is made in two steps, so the costly one need not run every frame:
 
@@ -179,6 +183,14 @@ Markers come only from the game's live state and the room's own script. Nothing 
   `Actor.Motion` (even for distance-culled chests). Closed chests stay solid gold and pinned to the minimap rim;
   opened chests (`0x50021002`, or while playing the opening motion `0x50021000` / `0x50021003`) are drawn as a dimmer
   hollow outline and are not pinned to the rim.
+- **Al Bhed primers** (lane B297): actors with the model `f011` in the stand motion `0x500b1000`. Every primer's
+  script sets that motion, reads its own bit of the game's primer flags (`Native_010e`) on room load and hides the
+  model with the event hide bit (`Native_ChrHide 1`) once it was taken, and again as it is picked up; so a present
+  primer is an untaken one and a taken one is left out like any actor hidden by an event. The census
+  (`native/ffx-unity-core/src/primers.rs`, run with the game) holds the rule over every event script: 30 primer workers
+  in 27 rooms on 25 flag bits, exactly bits 0-25 but 7; Primer VIII (bit 7) is never placed, Rin gives it in Mi'ihen's
+  agency (`mihn0300`). The only other `f011` actors, two props in the Thunder Plains agency (`kami0100`), never get the
+  stand motion and are not marked.
 - **Exits:** the room script's triggers that change the map and have a line or a point in the script's constants.
   Triggers with no place are left out. The label is the destination's place name from the map catalogue; an exit
   whose destination has no name gets a marker and no label.
@@ -230,11 +242,14 @@ Player checks need the game folder (`FFX_GAME_DIR`), `FFX_NO_STEAM=1` and a priv
 # until the player is under the compass
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-shots=<dir>
 # another room first (decimal or 0x): --map-jump=MAP,ENTRANCE
-# or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP
+# or on foot, through this room's exit to that map (for rooms no developer save starts in): --map-walk=MAP (or MAP/MAP/..., one room after another: in and back out)
 # the room as the first version drew it (no blended layers, two-sided parts cut everywhere), for a before-and-after pair: --map-layers=off
 # a name shown in place of the place's (a long one, to see that it fits): --map-name=TEXT
 # opened-chest check (lane B58): opens a chest on Besaid beach, saves and reloads, and captures before/after/reload pictures
 FFXUnity.x86_64 --devsave=6 --language=en --assume-focus --mute --data-dir=<scratch> --map-chest-check=<dir>
+# primer check (lane B297): on Bikanel (devsave 64, bika02) walks to the untaken primer, takes it, saves and reloads;
+# the primer is marked before and left out after and after the reload; before/after/reload pictures of both maps
+FFXUnity.x86_64 --devsave=64 --language=en --assume-focus --mute --data-dir=<scratch> --map-primer-check=<dir>
 # the cost on the GPU and the main thread, as JSON (run on a real GPU, not Xvfb): the minimap standing and
 # walking, the room map, each beside a baseline without the map
 FFXUnity.x86_64 --devsave=7 --language=en --assume-focus --mute --data-dir=<scratch> --map-bench=<file.json>
