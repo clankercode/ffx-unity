@@ -824,6 +824,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   Rename rows + B250 (e) glyph scan → **lane B263 `ui-leftovers`** (agy Neon, 2026-12-13 16:1x).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
+  **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
+  ead516a13/8f5c0b273). An F7 that keeps the variant no longer leaves every stage syncing each frame (stamp on the
+  early return); the garment no-change cache key includes the drape. Load GC flat vs 151; picker first open
+  29.9-38.6 vs 32.5-39.4 ms; 331/331, look-switch 36/0 bad, sweep 3/3. Follow-ups: (a) whole-load upload sum
+  ~3 ms higher (noise?); (b) synthetic red test for the drape key; (c) `PlayerLayoutCensus…` sometimes
+  Inconclusive.
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
