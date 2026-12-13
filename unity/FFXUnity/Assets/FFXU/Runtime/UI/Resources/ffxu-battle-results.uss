@@ -51,8 +51,8 @@
 }
 .br-more { font-size: 15px; color: #ffe1aa; -unity-font-style: bold; margin-left: 4px; }
 .br-next { width: 138px; min-width: 138px; flex-shrink: 0; font-size: 15px; color: #9fbfb8; -unity-text-align: middle-right; white-space: nowrap; }
-/* wide enough for six digits; fixed width prevents horizontal shuffling during count-up */
-.br-ap-cell { width: 152px; min-width: 152px; flex-shrink: 0; align-items: flex-end; justify-content: center; }
+/* wide enough for six digits; min-width prevents horizontal shuffling while still letting 7-digit AP grow */
+.br-ap-cell { min-width: 152px; flex-shrink: 0; align-items: flex-end; justify-content: center; }
 
 /* "+N AP" and "+N gil": a dim copy and a bright one clipped to the count's progress */
 .br-amount { flex-direction: row; align-self: flex-start; flex-shrink: 0; }
@@ -129,8 +129,9 @@
 .br-more-rows:hover { background-color: #27535b; color: #ffe1aa; }
 
 /* the exchange call-out and the controls */
-.br-full-box { overflow: hidden; flex-shrink: 0; }
+.br-full-box { position: relative; overflow: hidden; flex-shrink: 0; }
 .br-full {
+    position: absolute; left: 0; right: 0; top: 0;
     margin: 0; padding: 5px 10px 6px 10px; font-size: 16px; color: #ffe1aa; white-space: normal;
     background-color: rgba(243, 199, 135, 0.14); border-left-width: 3px; border-left-color: #f3c787;
 }
