@@ -51,6 +51,7 @@ namespace FFXU.Runtime.UI
         internal int DamageNumbers => _hud.VisibleNumbers;
         private PanelSettings _settings;
         private FontAsset _textFont;
+        internal FontAsset TextFontForTest => _textFont;
         private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
         // lane B184 (subtitle-look): the semibold face with its own CJK fallbacks (bold faces first, then the regular
@@ -112,6 +113,7 @@ namespace FFXU.Runtime.UI
 
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
+        private static readonly bool NoWarmGameGlyphs = GameSettings.Flag("no-warm-game-glyphs");
         private bool _menuSaves, _menuRename, _loadAfterSave, _quitAfterSave;
         private uint _renameCatalogSeq;
         private CharRenameCatalog? _renameCatalog;
@@ -545,7 +547,13 @@ namespace FFXU.Runtime.UI
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
-                Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
+                if (!Pause.Warm)
+                {
+                    string startLang = NoWarmGameGlyphs ? ""
+                        : host.View.Current != null ? MessageView.LanguageCode(host.View.Current.World.Language)
+                        : UserSettings.Effective().TextLanguage;
+                    Pause.WarmUp(_textFont, startLang); // once, the first frame the game runs (Ui built at scene load or deferred)
+                }
                 if (Pause.Warm) _field?.Picker?.WarmUpTick();
                 if (host.StartupPackPending || host.View.Current is not { } s)
                 {
@@ -562,7 +570,9 @@ namespace FFXU.Runtime.UI
                 // until the game is played
                 _progress.Tick(s.Update, s.Save.Valid ? s.Save.PlayTime : -1,
                     s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange);
-                LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
+                string langCode = MessageView.LanguageCode(s.World.Language);
+                LoadCjkFonts(langCode);
+                if (!NoWarmGameGlyphs) Pause.WarmLanguageGlyphs(_textFont, langCode);
                 _text.Bind(game, s.World.Language);
                 long messageCost = 0;
                 if (_decoded != host.View.Decoded)
