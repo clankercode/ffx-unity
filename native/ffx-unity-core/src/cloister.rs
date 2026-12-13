@@ -166,6 +166,10 @@ pub struct Trial {
     pub id: u8,
     pub room: u16,
     pub name: &'static str,
+    /// Lowest story value at which the trial is really unsolved: the room's own completion entry
+    /// runs only from here. Below it the room is passed through already solved (Macalania's way in
+    /// at 1530, before Seymour), so there is nothing to skip.
+    pub unsolved_from: u16,
     pub done_story: u16,
     pub steps: &'static [Step],
     pub chest: Option<Chest>,
@@ -195,6 +199,10 @@ const DJOSE_STEPS: [Step; 2] = [
         done_story: None,
     },
 ];
+// After Seymour the party comes back in from the antechamber (80, entrance 1) and leaves forward through the
+// Great Hall door: w44 e4 -> MapChange(106, 1), where the escape goes on (mcyt0200 w35 e11 writes 1557 -> road
+// 153). w45 e4 is the antechamber door the party came in by (-> 80, entrance 0): B38 used it, which finished the
+// trial but put the party back where it started (the owner's save 290: room 80, story 1550).
 const MACALANIA_STEPS: [Step; 2] = [
     Step {
         worker: 35,
@@ -202,7 +210,7 @@ const MACALANIA_STEPS: [Step; 2] = [
         done_story: Some(1550),
     },
     Step {
-        worker: 45,
+        worker: 44,
         entry: 4,
         done_story: None,
     },
@@ -231,6 +239,7 @@ pub const TRIALS: [Trial; 6] = [
         id: TRIAL_BESAID,
         room: 122,
         name: "Besaid",
+        unsolved_from: 0,
         done_story: 164,
         steps: &BESAID_STEPS,
         chest: Some(Chest {
@@ -258,6 +267,7 @@ pub const TRIALS: [Trial; 6] = [
         id: TRIAL_KILIKA,
         room: 108,
         name: "Kilika",
+        unsolved_from: 0,
         done_story: 344,
         steps: &KILIKA_STEPS,
         // klyt1000 w7 e2: takara #19 (Red Armlet); writes save+0x2b8 |= 0x20 (room load)
@@ -277,6 +287,7 @@ pub const TRIALS: [Trial; 6] = [
         id: TRIAL_DJOSE,
         room: 214,
         name: "Djose",
+        unsolved_from: 0,
         done_story: 998,
         steps: &DJOSE_STEPS,
         // djyt0600 w24 e2: takara #484 (Magic Sphere); writes save+0xc5c |= 0x04 BEFORE 0x015b
@@ -296,6 +307,9 @@ pub const TRIALS: [Trial; 6] = [
         id: TRIAL_MACALANIA,
         room: 239,
         name: "Macalania",
+        // mcyt0500 w32 e1 lays out the unsolved pieces and w35 e4 (the completion) runs only while
+        // 1542 <= story < 1550; the way in (Great Hall -> here at 1530) shows the room solved.
+        unsolved_from: 1542,
         done_story: 1550,
         steps: &MACALANIA_STEPS,
         // mcyt0500 w19 e2: takara #485 (Luck Sphere); starts with a y < 75 lower-floor guard
@@ -316,6 +330,7 @@ pub const TRIALS: [Trial; 6] = [
         id: TRIAL_BEVELLE,
         room: 306,
         name: "Bevelle",
+        unsolved_from: 0,
         done_story: 2145,
         steps: &BEVELLE_STEPS,
         chest: Some(Chest {
@@ -333,6 +348,7 @@ pub const TRIALS: [Trial; 6] = [
         id: TRIAL_ZANARKAND,
         room: 320,
         name: "Zanarkand",
+        unsolved_from: 0,
         done_story: 2775,
         steps: &ZANARKAND_STEPS,
         chest: Some(Chest {
@@ -356,6 +372,14 @@ pub const TRIALS: [Trial; 6] = [
         }),
     },
 ];
+
+impl Trial {
+    /// Whether `story` lies in this trial's unsolved window.
+    #[must_use]
+    pub fn unsolved(&self, story: u16) -> bool {
+        (self.unsolved_from..self.done_story).contains(&story)
+    }
+}
 
 #[must_use]
 pub fn trial_for_room(room: u16) -> Option<&'static Trial> {
@@ -415,12 +439,14 @@ impl LiveState {
             && &self.event_name == event_name
     }
 
-    /// Unfinished trial room: room is in [`TRIALS`], `g_CurrentMapNo` agrees, and
-    /// story progress is below the trial's done value.
+    /// Unfinished trial room: room is in [`TRIALS`], `g_CurrentMapNo` agrees, and story progress
+    /// is in the trial's unsolved window (`unsolved_from <= story < done_story`), the same window in
+    /// which the room's own completion entry runs. One rule for every cloister: the offer, the
+    /// start check and the record all use it.
     #[must_use]
     pub fn unfinished_trial(&self) -> Option<&'static Trial> {
         let t = trial_for_room(self.room)?;
-        (self.map == t.room && self.story < t.done_story).then_some(t)
+        (self.map == t.room && t.unsolved(self.story)).then_some(t)
     }
 }
 
@@ -1732,7 +1758,8 @@ mod tests {
 
         let mac = trial_for_room(239).expect("Macalania");
         assert_eq!(mac.done_story, 1550);
-        assert_eq!(mac.steps, &[Step { worker: 35, entry: 4, done_story: Some(1550) }, Step { worker: 45, entry: 4, done_story: None }]);
+        assert_eq!(mac.steps, &[Step { worker: 35, entry: 4, done_story: Some(1550) }, Step { worker: 44, entry: 4, done_story: None }]);
+        assert_eq!(mac.unsolved_from, 1542);
         assert_eq!(
             mac.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag, c.entry_pc_override)),
             Some((19, 2, 8, Some((0x480, 1)), Some((0xd13b, 0xd159))))
@@ -2051,6 +2078,72 @@ mod tests {
         f.u16(SAVE_DATA + STORY_OFF, 160);
         f.u16(CURRENT_MAP, 103);
         assert!(read_live(&f, 3, false).unfinished_trial().is_none(), "map mismatch");
+    }
+
+    #[test]
+    fn macalania_way_in_is_not_unfinished_and_way_out_is() {
+        // The way in (Great Hall -> 239 at 1530, before Seymour): the room is shown solved and
+        // its completion entry would not run, so there is nothing to skip.
+        let f = safe_room(239, 1530, b"mc/mcyt0500\0");
+        assert!(read_live(&f, 1, false).unfinished_trial().is_none(), "way in, 1530");
+        f.u16(SAVE_DATA + STORY_OFF, 1541);
+        assert!(read_live(&f, 2, false).unfinished_trial().is_none(), "just below 1542");
+        // The way out (antechamber -> 239 after Seymour, 1545): unsolved until 1550.
+        f.u16(SAVE_DATA + STORY_OFF, 1542);
+        assert!(read_live(&f, 3, false).unfinished_trial().is_some(), "1542");
+        f.u16(SAVE_DATA + STORY_OFF, 1545);
+        assert!(read_live(&f, 4, false).unfinished_trial().is_some(), "1545");
+        f.u16(SAVE_DATA + STORY_OFF, 1550);
+        assert!(read_live(&f, 5, false).unfinished_trial().is_none(), "done");
+    }
+
+    #[test]
+    fn every_trial_offers_exactly_in_its_unsolved_window() {
+        // One rule for all six: unsolved_from <= story < done_story. Only Macalania has a
+        // pre-solved pass (its completion entry's lower guard); the others' entries have none.
+        for t in &TRIALS {
+            let want_from = if t.room == 239 { 1542 } else { 0 };
+            assert_eq!(t.unsolved_from, want_from, "{}", t.name);
+            assert!(t.unsolved_from < t.done_story, "{}", t.name);
+            let f = safe_room(t.room, t.unsolved_from, b"xx/xxxx0000\0");
+            assert!(read_live(&f, 1, false).unfinished_trial().is_some(), "{} at from", t.name);
+            f.u16(SAVE_DATA + STORY_OFF, t.done_story - 1);
+            assert!(read_live(&f, 2, false).unfinished_trial().is_some(), "{} below done", t.name);
+            f.u16(SAVE_DATA + STORY_OFF, t.done_story);
+            assert!(read_live(&f, 3, false).unfinished_trial().is_none(), "{} done", t.name);
+            if t.unsolved_from > 0 {
+                f.u16(SAVE_DATA + STORY_OFF, t.unsolved_from - 1);
+                assert!(read_live(&f, 4, false).unfinished_trial().is_none(), "{} pre-solved", t.name);
+            }
+        }
+    }
+
+    #[test]
+    fn macalania_way_in_refuses_a_skip_and_leaves_no_record() {
+        // Choice 1 on the way in must not open the chest (the Luck Sphere) or start anything.
+        let f = safe_room(239, 1530, b"mc/mcyt0500\0");
+        let mut m = Machine::new();
+        let live = read_live(&f, 1, false);
+        assert_eq!(m.start(&live, true, 1000), Err(STOP_UNSAFE));
+        assert!(!m.is_active());
+        assert!(m.tick(&live, 1016).is_none(), "no chest or step request");
+        assert!(!m.record().unfinished);
+
+        // The way out, after the antechamber: a new visit, offered and skippable with both choices.
+        f.u16(SAVE_DATA, 80);
+        f.u16(CURRENT_MAP, 80);
+        assert!(m.tick(&read_live(&f, 2, false), 2000).is_none());
+        let way_in_visit = m.visit();
+        f.u16(SAVE_DATA, 239);
+        f.u16(CURRENT_MAP, 239);
+        f.u16(SAVE_DATA + STORY_OFF, 1545);
+        let out = read_live(&f, 3, false);
+        assert!(m.tick(&out, 3000).is_none());
+        assert!(m.visit() > way_in_visit);
+        assert!(m.record().unfinished);
+        assert_eq!(m.start(&out, true, 3000), Ok(()));
+        let chest = m.tick(&read_live(&f, 4, false), 3016).expect("chest on the way out");
+        assert!(matches!(chest, Action::Chest { room: 239, .. }));
     }
 
     #[test]

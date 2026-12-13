@@ -18,7 +18,8 @@ namespace FFXU.Runtime.UI.Cloister
     /// <c>--selftest-cloister=prize|skip|manual|none|probe|reach</c>, optional
     /// <c>--cloister-walk=MAP[,MAP...]</c> (walk through exits before running),
     /// <c>--cloister-savepack=PATH</c> (save a 0x6900-byte pack once in the room),
-    /// <c>--cloister-shots=DIR</c> (panel.png, end.png) and <c>--cloister-clip=DIR</c> (60 fps frames).
+    /// <c>--cloister-shots=DIR</c> (panel.png, end.png), <c>--cloister-clip=DIR</c> (60 fps frames) and
+    /// <c>--cloister-linger=S</c> (after a passing skip, play on S seconds and log room/story changes).
     /// Fails promptly if progress stalls (no game updates for 5 s).
     /// </summary>
     internal sealed class CloisterSelfTest : MonoBehaviour
@@ -142,7 +143,8 @@ namespace FFXU.Runtime.UI.Cloister
         }
 
         private int TimeoutSeconds() =>
-            GameSettings.Int("selftest-timeout", _mode == "reach" || _walkTargets.Count > 0 ? 150 : 90);
+            GameSettings.Int("selftest-timeout", _mode == "reach" || _walkTargets.Count > 0 ? 150 : 90)
+            + Math.Max(0, GameSettings.Int("cloister-linger", 0));
 
         private void LateUpdate()
         {
@@ -160,7 +162,7 @@ namespace FFXU.Runtime.UI.Cloister
                 return;
             }
             if (s.Update != _lastUpdate) { _lastUpdate = s.Update; _lastUpdateAt = now; }
-            else if (now - _lastUpdateAt > StallSeconds)
+            else if (now - _lastUpdateAt > StallSeconds && _lingerUntil < 0)
             {
                 Finish(false, $"game stalled at update {s.Update} in phase {_phase}");
                 return;
@@ -168,6 +170,11 @@ namespace FFXU.Runtime.UI.Cloister
 
             var cl = ui.Cloister;
             var st = cl.State;
+            if (_lingerUntil >= 0)
+            {
+                if (_lingerUntil < double.MaxValue) TickLinger(game, s, st, now);
+                return;
+            }
 
             if (_mode == "reach" || (_walkTargets.Count > 0 && !_walkDone))
             {
@@ -391,7 +398,8 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 1 result missing prize text: '{cl.LastResult}'");
                     return;
                 }
-                Finish(true, $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}");
+                string prizeOk = $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
+                if (!StartLinger(prizeOk, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, prizeOk);
             }
             else if (_mode == "skip")
             {
@@ -405,7 +413,8 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 2 unexpected result: '{cl.LastResult}'");
                     return;
                 }
-                Finish(true, $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}");
+                string skipOk = $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
+                if (!StartLinger(skipOk, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, skipOk);
             }
         }
 
@@ -791,6 +800,53 @@ namespace FFXU.Runtime.UI.Cloister
                 }
                 Finish(true, $"reached unfinished {cst.TrialName} room={cst.Room} story={cst.Story} rawPos=({rawPos.x:F1},{rawPos.y:F1},{rawPos.z:F1}) chestBits=0x{cst.ChestBits:x2}");
             }
+        }
+
+        // --cloister-linger=S (lane B268 review): after a passing skip, keep playing for S seconds, confirming plain
+        // messages, and log every room or story change, so a run shows what the game does after the trial's exit
+        // (Macalania: the Great Hall and the escape). Pictures linger-<room>.png on each room change and linger-end.png.
+        private double _lingerUntil = -1;
+        private string _lingerPass = "";
+        private ushort _lingerRoom, _lingerStory;
+
+        private bool StartLinger(string passDetail, double now, ushort room, ushort story)
+        {
+            int secs = GameSettings.Int("cloister-linger", 0);
+            if (secs <= 0 || _lingerUntil >= 0) return false;
+            _lingerPass = passDetail;
+            _lingerUntil = now + secs;
+            _lingerRoom = room;
+            _lingerStory = story;
+            Debug.Log($"ffx selftest-cloister linger: {secs}s from room {room} story {story}");
+            return true;
+        }
+
+        private void TickLinger(FfxGame game, Snapshot s, CloisterState st, double now)
+        {
+            if (!st.PlayerControl && !CutsceneSkip.HasChoice(s))
+            {
+                uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+                _introConfirmer.Tick(s, hidden, _tapConfirm);
+            }
+            if (st.Room != _lingerRoom || st.Story != _lingerStory)
+            {
+                Debug.Log($"ffx selftest-cloister linger: room {_lingerRoom}->{st.Room} story {_lingerStory}->{st.Story} ctrl={st.PlayerControl}");
+                if (_shotsDir != null && st.Room != _lingerRoom)
+                    ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, $"linger-{st.Room}.png"));
+                _lingerRoom = st.Room;
+                _lingerStory = st.Story;
+            }
+            if (now < _lingerUntil) return;
+            if (_shotsDir != null) ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "linger-end.png"));
+            _lingerUntil = double.MaxValue;
+            StartCoroutine(FinishNextFrame($"{_lingerPass}; after linger: room {st.Room} story {st.Story}"));
+        }
+
+        private IEnumerator FinishNextFrame(string detail)
+        {
+            yield return null;
+            yield return null;
+            Finish(true, detail);
         }
 
         private void Finish(bool pass, string detail)
