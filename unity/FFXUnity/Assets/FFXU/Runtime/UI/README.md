@@ -131,7 +131,10 @@ state. It is the same key the self-test's stall check uses (lane B213).
   active Western language glyphs in small slices (`WarmGlyphSliceSize`) over the
   existing `_warmStep` updates so no single update spikes, draws fallback
   symbols once, and runs one hidden backdrop capture. Escape opens the menu only
-  once it is warm.
+  once it is warm. A menu that opens while glyphs are still queued (the game's
+  own menus, a shop, a save screen or name entry in the ~20 updates after boot
+  or a language change, or Esc after a language change) warms the rest in one
+  call before its layout (`PauseView.FlushGlyphWarm`).
 - **Showing and hiding.** The menu's layers (the dim, the box, the cutscene
   pause) stay in the tree, displayed, and move on or off screen with a
   translate on `DynamicTransform` elements. `display:none` throws away a
