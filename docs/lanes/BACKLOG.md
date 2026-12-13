@@ -2310,6 +2310,19 @@ and room). Grouped by cause; started lanes first.
   Left: `OpsCamerasQuickTest` waits `Seconds(1)` after leaving Free instead of polling the update, as
   `OpsCamerasTest` does.
 
+## Owner requests 2026-12-14
+
+- **Monster Arena screens work and are visible:** lane B289 `arena-ui` (Opus, `docs/lanes/briefs/B289-arena-ui.md`).
+- **Capture helper mod** (x/10 per fiend in battle with a capture weapon on the first three; species x/y beside the
+  airship's destinations): lane B291 `capture-helper` (Opus, Mod API 13).
+- **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
+  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
+- **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): not started. First a
+  survey of which screens they open and which FFXU doesn't draw yet; queued after B289, which surveys Flash screens.
+- **B278 ragdoll-crash:** landed 0c6667299 (Opus-high review: land with follow-ups, fix 93e52dfd0; your save 284
+  7/7 + 1 Classic with no crash, was 2/7). Follow-ups: a native PhysX capture if a collideStep crash ever recurs;
+  drop the unused `RagdollGuard.Append`.
+
 ## Waiting for the owner to recheck
 
 Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.md`, the list they work through.
