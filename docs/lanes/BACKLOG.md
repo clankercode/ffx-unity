@@ -764,6 +764,14 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   **Done in B246** (2de672617): both loops carry the edit; census c107 acquired=6 hung=4, worker = sync path.
 - **Menu models** (kami04 0142 Rikku's arms and Tidus's sword in the party picker, kami00_a 0147 aeon previews small
   and unposed, plus a "Camera…" debug label over the battle) → **lane B252 `menu-models`** (Opus).
+  **Landed e1b214e41** (owner check 238; Opus lane, Opus high review: land with follow-ups, 3 drape fixes). Picker
+  gear sits as the game places it: root on the holder's element frame with no turn, rigid parts at their model's base
+  element (`ffxu_classic_model_bases`), a skinned weapon that repeats the holder's chain follows it (Rikku's claw),
+  cloth-only chains hang and drape over capsules fitted to the body (ribbons behind her, not through her chest).
+  Aeon previews play their battle idle, framed on the whole loop. Follow windows keep clear of the camera bar.
+  Picker own work 0.74 → 0.86 ms, 0 new GC; 178/178, native 615/0, sweep 3/3. Follow-ups: (a) Tidus's blade leaves
+  the screen at 16:9 as the first card (frame cells with gear bounds); (b) `BattleCameraBar.DrawnBound` not reset on
+  HUD dispose; (c) `ClassicModelBases` reads the archive on the main thread once per gear stage.
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long

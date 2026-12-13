@@ -244,6 +244,7 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
   share a bind position drawn apart). Distances in bind units. `--garment-old` draws a cloth surface that nothing
   moves with the weights the model came with and lets the low-poly cloth take a high-detail surface's own pins:
   the look before lane B247, for a before picture.
+- `--pose-gear` (lane B252): for each bound weapon or armour, logs its elements' frames in its holder's element frame, from the game's own matrices (`ffx pose: gear ...`), next to the rest frame the model's own data gives. It shows where the game puts gear, e.g. to check the party picker's placement.
 - `--pose-size` also measures each shown fiend's and aeon's size every 2 s: the spread of its posed bones in the game against the spread of the bones drawn (`ffx pose: size ... ratio R ... ok|DIFFERS`). The run fails if any ratio is more than 10% from 1, or if no fiend or aeon was measured. With `--pose-size`, the run also fails within 5 s if the game's update counter stops.
 - `--pose-spikes=S` (lane B160, `SpikeCensus`): in the battle, S seconds of every monster's bones, as the game holds
   them each update and as FFXU draws them each frame, fighting (Attack on the first target). It counts **game** faults

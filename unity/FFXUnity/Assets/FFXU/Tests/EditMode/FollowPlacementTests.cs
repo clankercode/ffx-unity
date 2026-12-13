@@ -109,5 +109,28 @@ namespace FFXU.Tests
             Assert.AreEqual(M, p.X, 0.01);
             Assert.AreEqual(M, Mid(960, 500, 160, 4000).Y, 0.01);
         }
+
+        // The owner, 2026-12-13 (Thunder Plains, a battle, Battle camera controls on): "Camera3053ato3600" at the top
+        // centre: the Iron Giant's HP label, pinned to the top edge while it was off the screen, lay over the camera
+        // toolbar's "Camera · auto". Before lane B252 the label kept y = Margin over the toolbar (this failed).
+        [Test]
+        public void ALabelPinnedToTheTopKeepsClearOfTheCameraToolbar()
+        {
+            var tool = new UnityEngine.Rect(900, 2, 120, 22);
+            var up = FollowPlacement.Place(true, 960, -200, 0.5f, -0.2f, 160, 24, W, H, tool);
+            Assert.IsTrue(up.Shown);
+            Assert.AreEqual(FollowPlacement.Up, up.Marker, "still marked as above the screen");
+            Assert.That(up.Y, Is.GreaterThanOrEqualTo(tool.yMax), "under the toolbar, not over it");
+            bool crosses = up.X < tool.xMax && up.X + 160 > tool.xMin && up.Y < tool.yMax && up.Y + 24 > tool.yMin;
+            Assert.IsFalse(crosses);
+
+            // a label away from the toolbar, or with no toolbar drawn, stays where it was
+            var aside = FollowPlacement.Place(true, 200, -200, 0.1f, -0.2f, 160, 24, W, H, tool);
+            Assert.AreEqual(M, aside.Y, 0.01, "nothing to keep clear of at the left");
+            var none = FollowPlacement.Place(true, 960, -200, 0.5f, -0.2f, 160, 24, W, H, default);
+            Assert.AreEqual(M, none.Y, 0.01, "no toolbar: the top edge");
+            var mid = FollowPlacement.Place(true, 960, 500, 0.5f, 0.5f, 160, 24, W, H, tool);
+            Assert.AreEqual(476, mid.Y, 0.01, "a label mid-screen is untouched");
+        }
     }
 }
