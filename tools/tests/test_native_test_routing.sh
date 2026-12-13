@@ -319,7 +319,7 @@ FFX_GAME_DIR="" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="t::one\n" STUB_CARGO_EX
 [[ "$out" == *"native test: 1 game-gated tests skipped: no game folder"* ]] || {
     echo "case 9b: summary missing on test failure: $out"; exit 1;
 }
-[[ "$err" == *"error: test failed, to rerun pass \`--lib\`"* ]] || {
+[[ "$err" == *"error: test failed, to rerun pass \`-p ffx-unity-core --lib\`"* ]] || {
     echo "case 9b: missing cargo-style failure line: $err"; exit 1;
 }
 [[ "$events" == *"build_lock_exit"* ]] || { echo "case 9b: build_lock_exit was clobbered"; exit 1; }
@@ -328,10 +328,10 @@ FFX_GAME_DIR="" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="t::one\n" STUB_CARGO_EX
 FFX_GAME_DIR="" STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="" STUB_CARGO_EXIT=0 STUB_TEST_EXIT=101 \
     STUB_TWO_TESTS=1 run_native test --no-fail-fast
 [[ $status -eq 101 ]] || { echo "case 9c: expected 101, got $status"; exit 1; }
-[[ "$err" == *"error: test failed, to rerun pass \`--lib\`"* ]] || {
+[[ "$err" == *"error: test failed, to rerun pass \`-p ffx-unity-core --lib\`"* ]] || {
     echo "case 9c: missing lib failure line: $err"; exit 1;
 }
-[[ "$err" == *"error: test failed, to rerun pass \`--test two\`"* ]] || {
+[[ "$err" == *"error: test failed, to rerun pass \`-p ffx-unity-core --test two\`"* ]] || {
     echo "case 9c: missing integration failure line: $err"; exit 1;
 }
 [[ "$err" == *"error: 2 targets failed:"* ]] || { echo "case 9c: missing summary: $err"; exit 1; }
@@ -361,6 +361,12 @@ STUB_CARGO_EXIT=0 run_native clippy
 STUB_BIN_ONLY=1 FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test -p ffxu-cli
 [[ $status -eq 0 ]] || { echo "case 12: status=$status err=$err"; exit 1; }
 [[ "$all_cargo_args" != *" --doc"* ]] || { echo "case 12: unexpectedly ran --doc for bin-only crate: $all_cargo_args"; exit 1; }
+
+# 12b. A positional TESTNAME filter before `--` skips `--doc`, matching Cargo.
+FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test -p ffx-unity-core sensor
+[[ $status -eq 0 ]] || { echo "case 12b: status=$status err=$err"; exit 1; }
+[[ "$all_cargo_args" != *" --doc"* ]] || { echo "case 12b: unexpectedly ran --doc for positional filter: $all_cargo_args"; exit 1; }
+[[ "$(cat "$STUB_TEST_ARGS_OUT")" == "sensor" ]] || { echo "case 12b: filter not forwarded: $(cat "$STUB_TEST_ARGS_OUT")"; exit 1; }
 
 # 13. -q / --quiet suppresses Running lines, forwards --quiet to libtest, and keeps deterministic order.
 STUB_TWO_TESTS=1 STUB_REVERSE_JSON=1 FFX_GAME_DIR="" STUB_CARGO_EXIT=0 run_native test -q
