@@ -1616,6 +1616,25 @@ boxes, choices, tutorials, shops and HUD keep their size. `--selftest-subtitle-s
 `--subtitle-battle=F,G,N`, `--subtitle-skip-movie`, `--subtitle-with-band`, `--subtitle-reveal-skip`) and measures
 steady-state frame work and GC allocation.
 
+Lane B283 (the owner: auto Tech Copy). Settings › Game › Blitzball › "Auto Tech Copy: Off / On" (off by default,
+`UserSettings.BlitzAutoTechCopy`; `--blitz-auto-techcopy=on|off`, or the bare flag for On, overrides it for one run
+and greys the row). The game's own rule (`bltz0000`; the module doc of `native/ffx-unity-core/src/blitz_techcopy.rs`
+has it with addresses): when an opponent uses a technique a candidate on our side can still learn, w24 e7 opens the
+window (v144 = 1, phase v219 = 1, the "Techcopy!" banner). w36 e6 moves it to phase 2 after 16 frames and closes it
+16 frames later. w33 e1 reads Confirm every tick (`PadIsHeld(5)`). A press in phase 2 rolls the copy against the
+levels (w24 e8); a press in phase 1 is a silent miss. With the setting on, the core holds the C key (Confirm) in the
+keyboard state the game polls, from the first phase-2 update until the window closes (at most 24 updates). It never
+writes the game's memory. It counts chances, presses, copies (a candidate's learned bit set) and misses into the match
+record (bytes 788..800), and the UI shows "Tech Copy: <technique>" or "Tech Copy missed" after FFXU's presses (the
+game's own message names the learner, not the technique). Off costs one atomic load per update and the game sees no
+key. `--blitz-techcopy-watch` (developer builds) logs the windows with the setting off too. The log lines are
+`ffxu blitz techcopy: uN chance (tech T)`, `press (second half)`, `press taken (ffxu|player)`,
+`press taken in the first half (too early)`, `copied: tech T by slot S (player P)` and `missed: tech T`.
+A window only opens for the swimmers who mark the technique's user: bltz0000 w2 e18 (asm line 24117 on) lists
+slot s in `v140` only when `v14[s]`, his mark, is the user. A match warped in with no marks never has one.
+`--blitz-mark-all` (with `--selftest-blitz`) marks opponent row p for each of our players p at the first half-time
+through the game's Set Mark menu, and the second half can then show Tech Copy windows.
+
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with
   Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
