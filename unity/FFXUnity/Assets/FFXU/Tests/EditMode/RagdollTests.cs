@@ -1049,7 +1049,20 @@ namespace FFXU.Tests
             var (other, _, _) = GuardRig(scene, false);
             other.Parts[1].Capsule.radius = 0;
             Assert.That(RagdollGuard.Scan(other, "m125#9"), Does.Contain("no size"));
+            Assert.That(RagdollGuard.Scan(other, "m125", 9, "pusher"), Does.StartWith("m125#9 (pusher) body 1").And.Contain("no size"));
             other.Destroy();
+        }
+
+        [Test]
+        public void TheVerifyScanOfASoundRigAllocatesNothing()
+        {
+            // lane B278: --ragdoll-verify scans every rig before each step; names are made only for a bad value
+            using var scene = new Scene();
+            var (rig, _, _) = GuardRig(scene, false);
+            string? found = null;
+            Allocations.None("a sound rig's scan", () => found = RagdollGuard.Scan(rig, "c003", 4, "KO'd"));
+            Assert.That(found, Is.Null);
+            rig.Destroy();
         }
 
         /// <summary>Whether a sphere at <paramref name="at"/> meets any of the rig's capsules in the physics scene now.</summary>

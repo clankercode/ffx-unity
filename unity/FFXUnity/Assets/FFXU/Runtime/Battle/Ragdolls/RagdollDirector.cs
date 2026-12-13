@@ -908,10 +908,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             _verified++;
             foreach (var body in _bodies)
-                if (body.Rig is { } rig && RagdollGuard.Scan(rig, $"{body.Model.Name}#{body.Slot} (KO'd)") is { } bad)
+                if (body.Rig is { } rig && RagdollGuard.Scan(rig, body.Model.Name, body.Slot, "KO'd") is { } bad)
                     RagdollGuard.Report($"update {update} step {k}: {bad}");
             foreach (var pair in _pushers)
-                if (pair.Value.Rig.Awake && RagdollGuard.Scan(pair.Value.Rig, $"{pair.Value.Model}#{pair.Key} (pusher)") is { } bad)
+                if (pair.Value.Rig.Awake && RagdollGuard.Scan(pair.Value.Rig, pair.Value.Model, pair.Key, "pusher") is { } bad)
                     RagdollGuard.Report($"update {update} step {k}: {bad}");
             if (RagdollGuard.ScanFloor(_floor, _terrainFloor) is { } floor) RagdollGuard.Report($"update {update} step {k}: {floor}");
         }
