@@ -478,8 +478,12 @@ mod tests {
         for _ in 0..10 {
             assert!(run(&mut t, true, closed(2)).1.is_empty());
         }
+        // a bit of a player who was not a candidate (slot 1) is not this copy
+        let mut other = closed(2);
+        other.learned = 0b010;
+        assert!(run(&mut t, true, other).1.is_empty(), "only a candidate's new bit is a copy");
         let mut s = closed(2);
-        s.learned = 0b100;
+        s.learned = 0b110;
         s.players[2] = 33;
         let (_, ev) = run(&mut t, true, s);
         assert_eq!(ev, vec![Event::Copied { tech: 17, slot: 2, player: 33 }]);
@@ -509,6 +513,7 @@ mod tests {
         let (h, ev) = run(&mut t, true, closed(1));
         assert!(!h);
         assert_eq!(ev, vec![Event::Early, Event::Missed { tech: 17 }]);
+        assert_eq!((t.counts.missed, t.counts.copied, t.counts.presses), (1, 0, 0), "a player's early press is a miss");
         // the next window starts in its first half again: no press carried over
         assert!(!run(&mut t, true, open(1)).0);
         assert_eq!(t.counts.chances, 2);
