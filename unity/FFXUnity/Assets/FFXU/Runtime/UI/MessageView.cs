@@ -1393,7 +1393,9 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal const string SpeakerMark = "{08:53}";
 
-        /// <summary>Lane B274: <paramref name="text"/> without its rich-text tags (a name drawn in its game colour).</summary>
+        /// <summary>
+        /// Lane B274: <paramref name="text"/> without its rich-text tags (a name drawn in its game colour).
+        /// </summary>
         internal static string StripTags(string text)
         {
             if (text.IndexOf('<') < 0) return text;
