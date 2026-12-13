@@ -27,7 +27,7 @@ game's units are ten times larger (`--selftest-water` logs the plane in those: t
 Luca's own rooms (`luca00`, `luca01`, `luca06`) hold no water: the harbour is `lchb02` and `lchb05`. It found no `CubeMapSampler`
 texture in any of them: the cube is the map's own `tex/reflection*.dds`, bound when the room loads.
 The rooms with water that the checks reached by room code: `ptkl01`, `bsil00`, `bsil01`, `lchb05`, `klyt00` (the game's
-mirrored land: 2 parts hidden while the mirror draws) and `mcyt00`.
+mirrored land: 2 parts, hidden while the mirror drew until lane B296) and `mcyt00`.
 
 | Place | Map | Water | Floor modelled | The game's own mirror |
 | --- | --- | --- | --- | --- |
@@ -144,7 +144,8 @@ Gallery, pictures, clips and cost: see `.scratch/water/REPORT.md` and the choice
 - the room's water materials and plane are found;
 - Classic leaves no Remastered keyword, no mirror, and the game's mirrored parts shown;
 - Clear sets the keyword;
-- Clear with reflections draws the mirror each frame and hides the game's mirrored parts;
+- Clear with reflections draws the mirror each frame and keeps the game's mirrored parts drawn (B296; `--water-hide-baked`
+  hides them as before);
 - F7's Classic gives everything back the next frame;
 - at ×1, ×2 and ×4 the mirror is drawn on every frame;
 - Classic looks the same after the mirror has drawn as before it. The first picture is taken while no mirror was ever
@@ -183,3 +184,13 @@ normal Settings row; no game setting reaches Lua on `ffxu-dev` today (`ffxu.sett
 has `state`, `ui`, `request.speed|pause|quick_save`). A mod that wants the look (for example Clear without the mirror in
 a room of its own) needs a setter there, such as `ffxu.request.water("clear")`: that belongs to the Lua API lane, which
 owns `ModHost`.
+
+## The game's baked reflection stays under the mirror (lane B296)
+
+Before B296, the planar mirror hid the game's own upside-down land (`WaterRules.IsBakedReflection`). From the game's
+steep cameras, the mirror is only about F0 strong (4%). It also cannot see what the artists painted in. At the bika00
+oasis, the ledge stands between the water and the palms, so the palms' reflection was lost.
+
+`WaterRules.HidesBakedReflection` now keeps the baked copy drawn under every look. The water fades it by its own
+reflection share, so at grazing views the mirror takes over without a double. `--water-hide-baked` keeps the old rule
+for A/B checks. `WaterRuntime.Sync` is the only place that hides the copy, and only through that rule.

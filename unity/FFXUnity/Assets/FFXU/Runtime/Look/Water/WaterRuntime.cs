@@ -408,6 +408,8 @@ namespace FFXU.Runtime.Looks.Water
         /// Lane B159 diagnostic A/B: <c>--missing-geo-legacy</c> restores the pre-B159 mirrored scan for matched before/after captures.
         /// </summary>
         internal static bool LegacyMirroredScan = GameSettings.Flag("missing-geo-legacy");
+        /// <summary>Lane B296 diagnostic A/B (dev only): <c>--water-hide-baked</c> hides the game's baked reflection under the planar mirror again.</summary>
+        internal static bool HideBaked = BuildFlavor.IsDev && GameSettings.Flag("water-hide-baked");
         /// <summary>Lane B204 diagnostic A/B (dev only): <c>--mirror-legacy-globals</c> skips <see cref="OffscreenCameraGlobals"/> in <see cref="MirrorPass"/>.</summary>
         internal static readonly bool LegacyMirrorGlobals = BuildFlavor.IsDev && GameSettings.Flag("mirror-legacy-globals");
 
@@ -508,8 +510,11 @@ namespace FFXU.Runtime.Looks.Water
             bool underwater = IsUnderwater;
             bool planar = look == WaterLook.ClearReflections && Method == WaterReflectionMethod.Planar
                 && _plane != null && !underwater && !MirrorHeld;
+            // lane B296: the game's baked reflection stays drawn under the mirror (WaterRules.HidesBakedReflection)
+            bool hideBaked = WaterRules.HidesBakedReflection(planar, HideBaked);
             if (planar && !_mirroredScanned) ScanMirrored(world);
-            if (planar) HideMirrored(); else { ShowMirrored(); _visWanted = false; }
+            if (hideBaked) HideMirrored(); else ShowMirrored();
+            if (!planar) _visWanted = false;
             bool needDepth = !LiveLook.Classic && look != WaterLook.Classic && _materials.Count > 0
                 && Media.MovieView.Instance is not { PictureVisible: true };
             SyncCameraDepth(needDepth);
