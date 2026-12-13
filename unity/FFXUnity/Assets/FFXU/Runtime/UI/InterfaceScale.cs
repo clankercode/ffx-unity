@@ -10,18 +10,25 @@ namespace FFXU.Runtime.UI
     /// One place that turns the saved <see cref="UserSettings.UiScale"/> (1 = "100%") into a panel scale. The owner
     /// (2026-12-13): the old 100% was too big, so the new 100% draws at <see cref="Base"/> (0.8×) of it. The setting
     /// keeps reading 100%, and a settings file saved before (UiScale 1) gets the smaller size with no migration.
-    /// The setting runs 30%-400% on a semi-logarithmic slider (100% near the middle). Every game-UI panel scales with
-    /// the screen (1280×720 reference, Expand), so its logical area is the same on every screen; a panel scale above
-    /// <see cref="MaxPanelScale"/> (the largest every view was checked at: the old 130%) would push menus off screen,
-    /// so the panel is drawn at most that size and the row says so ("400% (fits at 162%)").
+    /// The setting runs 30%-400% on a semi-logarithmic slider (100% near the middle).
+    /// <para>Fit (review of lane B273): every game-UI panel scales with the screen (<see cref="SafeArea.Reference"/>,
+    /// Expand), so a panel scale gives the same logical layout area on every window of one shape, whatever its pixel
+    /// size: 1280×720 and 3840×2160 lay out alike, a 21:9 window is as tall as 16:9 and wider, a 4:3 one as wide and
+    /// taller, a portrait one narrower. <see cref="FitPanel(int, int)"/> is the largest panel scale at which the window's
+    /// layout area still holds <see cref="MinLayoutWidth"/>×<see cref="MinLayoutHeight"/> (the area every view was
+    /// checked in: 1280×720 at panel scale 1.3, where the battle UI's party panel and CTB list nearly meet); a larger
+    /// setting is drawn at that size and the row says so ("400% (fits at 162%)").</para>
     /// </summary>
     public static class InterfaceScale
     {
         /// <summary>The panel scale of "100%": 0.8× of the size before lane B273.</summary>
         public const float Base = 0.8f;
         public const float Default = 1f, Min = 0.3f, Max = 4f;
-        /// <summary>The largest panel scale drawn (the old 130%: the shop, pause and stop screens were checked there).</summary>
+        /// <summary>The largest panel scale at 16:9 (the old 130%: the shop, pause, battle and stop screens were checked
+        /// there; above it the battle UI's party panel meets the CTB list).</summary>
         public const float MaxPanelScale = 1.3f;
+        /// <summary>The layout area (panel units) every view needs: 1280×720 at <see cref="MaxPanelScale"/>.</summary>
+        public const float MinLayoutWidth = 1280f / MaxPanelScale, MinLayoutHeight = 720f / MaxPanelScale;
 
         /// <summary>The slider's stops: 5% steps below 100%, 10% to 200%, 25% to 400%.</summary>
         public static readonly float[] Stops = MakeStops();
@@ -31,17 +38,37 @@ namespace FFXU.Runtime.UI
         public static float Clamp(float setting) =>
             float.IsNaN(setting) || float.IsInfinity(setting) || setting <= 0f ? Default : Mathf.Clamp(setting, Min, Max);
 
-        /// <summary>The panel scale for a setting: <see cref="Base"/> × the setting, at most <see cref="MaxPanelScale"/>.</summary>
-        public static float Panel(float setting) => Mathf.Min(Base * Clamp(setting), MaxPanelScale);
+        /// <summary>The largest panel scale that fits a <paramref name="width"/>×<paramref name="height"/> window (see the
+        /// class notes): <see cref="MaxPanelScale"/> at 16:9, 21:9 and 4:3, less in a portrait window.</summary>
+        public static float FitPanel(int width, int height)
+        {
+            if (width <= 0 || height <= 0) return MaxPanelScale;
+            var reference = SafeArea.Reference(width, height);
+            // ScaleWithScreenSize + Expand: the reference area grows along the window's longer side, never shrinks
+            float k = Mathf.Min(width / (float)reference.x, height / (float)reference.y);
+            return Mathf.Min(width / k / MinLayoutWidth, height / k / MinLayoutHeight);
+        }
+
+        /// <summary>The largest panel scale that fits the current window.</summary>
+        public static float FitPanel() => FitPanel(Screen.width, Screen.height);
+
+        /// <summary>The panel scale for a setting in a window: <see cref="Base"/> × the setting, at most what fits.</summary>
+        public static float Panel(float setting, int width, int height) => Mathf.Min(Base * Clamp(setting), FitPanel(width, height));
+
+        /// <summary>The panel scale for a setting in the current window.</summary>
+        public static float Panel(float setting) => Panel(setting, Screen.width, Screen.height);
 
         /// <summary>The panel scale for the saved setting (what every game-UI panel uses).</summary>
         public static float Current => Panel(UserSettings.Current.UiScale);
 
-        /// <summary>True when the setting is larger than what is drawn (<see cref="MaxPanelScale"/>).</summary>
-        public static bool Capped(float setting) => Base * Clamp(setting) > MaxPanelScale + 1e-4f;
+        /// <summary>True when the setting is larger than what fits the window.</summary>
+        public static bool Capped(float setting, int width, int height) => Base * Clamp(setting) > FitPanel(width, height) + 1e-4f;
 
-        /// <summary>The largest setting that is drawn as asked (160%).</summary>
-        public static float LargestShown => MaxPanelScale / Base;
+        /// <summary>True when the setting is larger than what fits the current window.</summary>
+        public static bool Capped(float setting) => Capped(setting, Screen.width, Screen.height);
+
+        /// <summary>The largest setting drawn as asked in a window (162% at 16:9), as a whole percent.</summary>
+        public static int LargestShownPercent(int width, int height) => Mathf.FloorToInt(FitPanel(width, height) / Base * 100f + 1e-3f);
 
         /// <summary>Slider position (0..1, log scale over 30%-400%) of a setting.</summary>
         public static float ToPosition(float setting) =>
