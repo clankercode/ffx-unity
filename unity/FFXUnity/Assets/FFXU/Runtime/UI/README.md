@@ -736,9 +736,10 @@ pushes the switch live to the native Sensor observer (`ffxu_set_always_sensor` i
 `native/ffx-unity-core/src/sensor.rs`). Display-only: nothing is written to game memory.
 When **Always on**, targeting a single fiend behaves as if a party member with Sensor is
 active (HP, elemental affinities, active statuses, and Sensor help show without a Sensor
-weapon, and Lua mods see enemies as `revealed`); fiends with the hidden-from-Sensor bit
-(`+0x5b8` bit 3) stay hidden until Scanned, and group targets, `LIBRA_AUTO`, the battle
-help toggle, and Scan are unchanged.
+weapon). In the battle aiming HUD, fiends with the hidden-from-Sensor bit (`+0x5b8` bit 3)
+stay hidden until Scanned, and group targets, `LIBRA_AUTO`, the battle help toggle, and
+Scan are unchanged. (Lua mods' `revealed` flag mirrors `PartySensor`, matching a real
+Sensor weapon.)
 
 ### Triangle-menu Formation page (`Formation/`, lane B117)
 

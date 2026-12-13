@@ -351,18 +351,26 @@ namespace FFXU.Tests
                 options.Show(null, null);
                 options.SetCategory(OptionsPanel.GamePage);
 
+                Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "AP share", out _), Is.True,
+                    "Settings › Game has AP share beside Sensor");
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string initial), Is.True,
                     "Settings › Game has the Sensor row");
                 Assert.That(initial, Does.Contain("Off"));
                 Assert.That(initial, Does.Not.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Sensor", out _, out bool initialGreyed), Is.True);
+                Assert.That(initialGreyed, Is.False, "unpinned Sensor row is not greyed");
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
                 Assert.That(UserSettings.Current.AlwaysSensor, Is.True, "stepping switches saved setting to Always on");
+                if (!AlwaysSensor.Forced.HasValue)
+                    Assert.That(AlwaysSensor.Active, Is.True, "AlwaysSensor.Active tracks UserSettings.Current live");
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string afterOn), Is.True);
                 Assert.That(afterOn, Does.Contain("Always on"));
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
                 Assert.That(UserSettings.Current.AlwaysSensor, Is.False, "stepping again switches back to Off");
+                if (!AlwaysSensor.Forced.HasValue)
+                    Assert.That(AlwaysSensor.Active, Is.False, "AlwaysSensor.Active tracks toggle back to Off live");
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string afterOff), Is.True);
                 Assert.That(afterOff, Does.Contain("Off"));
             }
@@ -394,6 +402,8 @@ namespace FFXU.Tests
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string initial), Is.True);
                 Assert.That(initial, Does.Contain("(command line)"));
                 Assert.That(initial, Does.Contain("Always on"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Sensor", out _, out bool cliGreyed), Is.True);
+                Assert.That(cliGreyed, Is.True, "--always-sensor=on greys the row");
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
                 Assert.That(UserSettings.Current.AlwaysSensor, Is.False,
@@ -429,6 +439,8 @@ namespace FFXU.Tests
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string flagText), Is.True);
                 Assert.That(flagText, Does.Contain("(command line)"));
                 Assert.That(flagText, Does.Contain("Always on"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Sensor", out _, out bool flagGreyed), Is.True);
+                Assert.That(flagGreyed, Is.True, "bare --always-sensor greys the row");
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
                 Assert.That(UserSettings.Current.AlwaysSensor, Is.False,
                     "bare --always-sensor flag keeps saved Off unchanged");
@@ -461,6 +473,8 @@ namespace FFXU.Tests
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Sensor", out string offText), Is.True);
                 Assert.That(offText, Does.Contain("(command line)"));
                 Assert.That(offText, Does.Contain("Off"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Sensor", out _, out bool offGreyed), Is.True);
+                Assert.That(offGreyed, Is.True, "--always-sensor=off greys the row");
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Sensor", 1), Is.True);
                 Assert.That(UserSettings.Current.AlwaysSensor, Is.True,
                     "--always-sensor=off keeps saved Always on unchanged");
