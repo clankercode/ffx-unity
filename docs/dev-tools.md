@@ -275,7 +275,9 @@ Pictures at every shape: `--selftest-aspects --assume-focus --aspect-scene=field
 - `--pose-clip=N` (lane B40, with `--pose-closeup` and `--pose-shots`): the first close-up also keeps N frames at 60 fps (`clip-NAME/NNNN.jpg`, read back without stalling the game, with `clip.csv` giving each frame's update and real time), the camera turning half way round the head; make a video with `ffmpeg -framerate 60`. Run it windowed on x-left (the GPU box). With `--pose-watch=S` (and `--pose-shots`, no `--pose-closeup`), `--pose-clip=N` keeps N frames at 60 fps of the scene itself (`watch-clip/NNNN.jpg` and `clip.csv`), and `--pose-watch-actor=MODEL` writes a per-update bone and cloth trace (`trace-MODEL.txt`).
 - `--pose-warp=MAP,ENT` (lane B227, with `--pose-watch=S`): once the developer save's own field is ready, jump to room `MAP`
   through entrance `ENT` and follow it there instead, so a developer save can stand in for a save in another room (the run
-  fails when the room gives no field control with its models posed within 60 s). A close-up (`--pose-closeup=MODEL`) waits
+  fails when the room gives no field control with its models posed within 60 s). `--pose-warp-scene` (lane B275) is for a
+  room that is a scene (a recorded sphere's own `??mm????` map plays with the game holding the control): the warp ends
+  once its models are posed, control or not. A close-up (`--pose-closeup=MODEL`) waits
   until nothing covers the screen (the game's own fade, the effects' fade, FFXU's loading screen), 20 s at most, and logs it
   (`ffx pose: close-up ... waits for the screen`, then `... the screen cleared after N s`): a clip taken under the game's
   own fade-in starts dark. If a cover outlasts `--pose-watch` before a close-up has been taken, the watch waits within the
@@ -791,7 +793,7 @@ tools/xleft.sh fetch <stamp>/data/ab1
   - any other enabled renderer (`r:<path>`).
 
   The summary gains a `movers:` part per kind: how many moved, how many step (still in over a third of their moving frames), and the worst. `DIR/LABEL-movers.csv` has one row per mover (moving and still frames, still share, path length, first and last frame). `DIR/LABEL-tracks.csv` has the drawn place frame by frame of the six movers of each kind that went furthest, plus every mover whose name starts with a prefix in `--frames-track=fx41b,fx41c`.
-- `--frames-forward=MS` holds the up arrow for MS milliseconds of the measurement while the player has the control (owner save 30: the walk to Baaj's falling rocks). `--frames-confirm` confirms a scene's lines.
+- `--frames-forward=MS` holds the up arrow for MS milliseconds of the measurement while the player has the control (owner save 30: the walk to Baaj's falling rocks). `--frames-confirm` confirms a scene's lines. `--frames-supercharge` (lane B265's review) has the battle's auto-battle turn on the game's F2 Supercharge booster too, so a party that would lose a long boss fight (owner save 284's Seymour) reaches its later phases.
 - Measure on x-left with the GPU shared, or `--exclusive` (at most 300 s) for a cost figure.
 - `--frames-ab=N` switches the drawing fixes off and on every N drawn frames of one measurement (one battle, one box load for both). The summary gives the effects' CPU time a frame for each, and `DIR/LABEL.csv` gains `ab_off`, `ab_first` (the frame after a switch, left out), `fx_blended` (effect draws blended) and `fx_ms`, to split the step measures and the cost by state. The effect geometry track reads the positions drawn (the blend's while blending).
 - What the run measures, above ×1 only (at ×1 and below, and paused, the newest update is drawn each frame as before and the cut and warp limits are the one-tick ones): effects and texture animations step through the updates one a drawn frame, at most one behind the newest; the camera's turn and field-of-view limits and the warp limits scale with the game ticks an update folds (at most 9). The camera's distance limit (100 units) does not: a cut moves it further than it moves in 9 ticks.
@@ -1265,7 +1267,7 @@ the pane's columns with the game's text and with + and − marks worked out from
 their power and crit, its size, its placement, and its overlap with the help line, the window, the CTB bar and the party
 panel; pictures `gear-<kind>-<worn|cellN>-<look>-<W>x<H>[-uiP].png` go to the data folder. It fails when no other piece
 has an auto-ability, so the selected column's rows were never checked (`--gear-allow-plain` accepts that).
-`--gear-ui-scale=P` (80 to 130) sets the Interface scale for the run, to check the placement at a large one.
+`--gear-ui-scale=P` (30 to 400, the Settings percentage) sets the Interface scale for the run, to check the placement at a large one.
 `--gear-cost` then holds the list open 4 s with the pane and 4 s with it switched off and logs `COST` lines: main-thread
 work less its waits, the render thread and the GPU (mean and p95) both ways, and the pane's own code per frame. It needs
 a character with two pieces of the kind: developer save 7 gives Tidus one weapon (the check says so), and 7's `8,0,4` is
@@ -1576,7 +1578,7 @@ band and without the gap. Nothing in the message view listens to F7 any more.
   bare line (band included) at the game's subtitle point once the room is in control, for the contrast check in
   rooms where the developer save speaks no line (the snow and ice saves 54-61, 80-81, 90-96, 103 all open at a sphere).
   Each bare picture logs `picture PATH bare ID:x,y,w,h;...` (the text boxes in pixels) for a contrast measure.
-  Lane B200: `--blitz-ui-scale=P` (80..130) sets the Interface scale for the run's pictures (not saved).
+  Lane B200: `--blitz-ui-scale=P` (30..400) sets the Interface scale for the run's pictures (not saved).
   Lane B184: `--blitz-battle=F,G,FM` asks for that battle once the field is in control, so the bare pictures catch
   the battle's own subtitles (`--devsave=7 --blitz-battle=8,0,4`: the Garuda tutorial). `--old-battle-subtitle`
   draws battle subtitles in the plate as before B184, for before and after pictures from one build. With
@@ -1772,7 +1774,7 @@ disabled (`SelfTestInput.DevicesIgnoreFocus` sets `IgnoreFocus` once for a run w
 
 - **Settings › Interface › Autosave indicator**: `Chocobo` (default, original procedural 10-frame chibi running chocobo sprite sheet), `Text` (`"Autosaving…"`), or `Off`. Command-line override for one run: `--autosave-indicator=chocobo|text|off` (pins the row; an unknown value is ignored). The sheet's pixels are drawn on a worker thread from start-up (~80 ms off the main thread) and the texture (mipmapped, trilinear) is made the first time the chocobo shows.
 - **`--selftest-autosave-chocobo[=verify|clip|cost]`** (`Runtime/SelfTests/AutosaveChocoboSelfTest.cs`):
-  - `verify` (default): checks size (48–64 px at 1080p, scaled with UI scale), animation progress, Chocobo / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
+  - `verify` (default): checks size (48–64 px at 1080p at panel scale 1, the size before B273; divided by the Interface scale's panel scale), animation progress, Chocobo / Text / Off stills (`--autosave-shots=DIR`, `--autosave-tag=TAG`), optional map jump (`--autosave-warp=MAP,ENT`), optional Esc menu draw-order + Settings › Interface capture (`--autosave-check-menu`), and optional real room-change autosave verification (`--autosave-check-real`).
   - `clip`: records a 60 fps clip (`FrameClip`, `frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`) of a full 3.0 s autosave lifecycle (fade-in, running cycle, fade-out).
   - `cost`: measures uncapped A-B-A `hidden_before` / `shown_chocobo` / `hidden_after` main-thread work (minus present/FPS waits), render-thread time, and GPU frame time (mean + p95) for `--autosave-cost-s=S` seconds per phase.
 - Tests: `tools/unity.sh test EditMode "Autosave|OpeningView|UiSelfTest|GameSettings"`.

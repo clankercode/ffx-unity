@@ -757,6 +757,14 @@ Read-only copies in `.scratch/owner-2026-12-13c/`.
 - **Crash during Anima's overdrive** (mcyt06, Seymour; urgent): unported `MSVCR110.dll!_CIcos` stub 0x030003fc from
   `op_rot_point` <- `opus_camera_limit` <- `magic_0154.dll`. → **lane B265 `anima-crash`** (Opus high; brief
   `docs/lanes/briefs/B265-anima-crash.md`).
+  **Landed 62d05ebad** (lane f641146cf; Opus-high review: land with follow-ups, fixes 3d7b32c3c crt_math fallback
+  logged once + all 11 `_libm_sse2` tested, ef03a4bc8 `--frames-supercharge`). Cause: `rcAngle2D` is a 4-word call,
+  call_float capped at 3 words → NaN → `_CIcos(NaN)`; carried patch `docs/upstream/ffx-rust-float-calls.patch`.
+  Native 643/0, sweep 3/3. Overdrive (magic 154) not reached live: party KO'd first. Follow-ups:
+  (a) **hard crash in `Physics.Simulate` from `RagdollDirector.After`** when a 3rd party member falls to Anima's Pain
+  (Remastered ×4) → **lane B278 `ragdoll-crash`** (urgent; brief `docs/lanes/briefs/B278-ragdoll-crash.md`);
+  (b) a dev hook to make the overdrive live-checkable; (c) the segment test should assert its outputs;
+  (d) compare the `_CI*` fallbacks with the real DLL once a Unicorn build exists.
 - **Stop screen unreadable at 16:9** (headline is the whole chain, buttons under the hints and off the panel).
   → **lane B266 `stop-screen`** (Opus medium; brief `docs/lanes/briefs/B266-stop-screen.md`).
   **B266 landed 856c6e67e** (head 48705f8f4; Opus-medium review: land with follow-ups, 2 fixes: the load-failure
@@ -789,6 +797,11 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
     medium, 2026-12-13 17:4x; brief `docs/lanes/briefs/B273-ui-scale.md`).
+    **Landed dd79bbcb6** (Opus medium review: land with follow-ups; fix 179e6d25e makes the cap a window fit,
+    `InterfaceScale.FitPanel`: 162% on landscape windows, 121% portrait; owner check 247). Follow-ups: (a) owner
+    decided 2026-12-13: no bigger than the fit; a much better scaler that goes way smaller; (b) live size while
+    dragging; (c) Esc-box threshold in portrait. All three → **lane B280 `ui-scale-2`** (Opus high; brief
+    `docs/lanes/briefs/B280-ui-scale-2.md`).
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
     names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
     `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
@@ -796,6 +809,9 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
     sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,
     2026-12-13 18:2x; brief `docs/lanes/briefs/B275-sphere-playback.md`; no earlier Jecht fix found in git).
+    **Landed 0ea467332** (own Opus medium review: land with follow-ups, no must-fix). The flicker's cause was
+    already fixed by B261 effect-hold (in 153); this lane pins it with a test of sphere sheets' unused UVs, adds
+    `--pose-warp-scene` and fixes the probe and warp self-tests. Owner check 248.
   - **Auron's sword flame** (kami00_a 1358, build 150 has B253): looks much better, but doesn't stick to the sword and
     overreacts to small movements; needs a 60 fps clip. → B276 `flame-stick` (B253's follow-ups).
   - **Party table bars** (idea, maca04 1716): Triangle party table, bars behind or in the HP and MP values (full or
@@ -2852,6 +2868,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Batch 33: late per-turn hash compare follows the host's battle** (ffx-multiplayer, 2026-12-13, mod main e2f0857;
+  no wire change). A guest's late compare waits ≤180 s with no host End, closes 60 s after End, caps at 240 s, and
+  stops on host change; the overworld fiend flee/overkill toast waits for results to close. Only once FFXU hashes.
+- **Batch 34: start-rules HashNoCues** (ffx-multiplayer, 2026-12-13, mod main 8f8a5fe; hash change, vectors
+  `docs/hash-no-cues-vectors.json` sha256 23c7ddb1…). Start-rules bit 0x80: the save hash leaves out the cue byte.
+  Pose caps2 bit 0x40 says a client's hash honours 0x80; a Unity client sets 0x40 only once its hash does. FFXU has no
+  hash or wire code yet, so nothing to port; read caps2 with mask 0x7F when it does.
 - **Batch 29: fiend rules gated on Pose caps2** (ffx-multiplayer, 2026-12-13, mod main bb382a5; WIRE change, relay
   `docs/protocol.md` §3 at 74f87a1; notice `/data/ff33-wt/notes/mp-followups/notice-b29.md`). caps2 (Pose byte 39)
   gains 0x10 FIEND_MASTER and 0x20 OVERWORLD_FIENDS; read it with mask 0x3F. Desktops always send caps2 (≥ 0x38), so
