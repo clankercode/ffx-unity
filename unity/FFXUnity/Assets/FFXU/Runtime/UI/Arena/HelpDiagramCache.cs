@@ -196,11 +196,18 @@ namespace FFXU.Runtime.UI.Arena
             return tex;
         }
 
-        public void Dispose()
+        /// <summary>Number of cached entries (textures and remembered misses); for tests.</summary>
+        internal int CountForTest => _cache.Count;
+
+        /// <summary>
+        /// Frees every cached texture and forgets any in-flight load, but stays usable: the page calls this when it
+        /// closes (menu shut, room change, battle, F7 reload), so a closed Sphere Monitor or Help screen holds no
+        /// diagram memory. A late result of a dropped load completes into nothing.
+        /// </summary>
+        internal void Clear()
         {
-            if (_disposed) return;
-            _disposed = true;
             _pendingTask = null;
+            _pendingStage = 0;
             foreach (var kv in _cache)
             {
                 if (kv.Value == null) continue;
@@ -208,6 +215,16 @@ namespace FFXU.Runtime.UI.Arena
                 else UnityEngine.Object.DestroyImmediate(kv.Value);
             }
             _cache.Clear();
+        }
+
+        /// <summary>Test seam: stores <paramref name="texture"/> as if it had been loaded for the key.</summary>
+        internal void PutForTest(int language, int picId, Texture2D? texture) => _cache[(language, picId)] = texture;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Clear();
         }
     }
 }
