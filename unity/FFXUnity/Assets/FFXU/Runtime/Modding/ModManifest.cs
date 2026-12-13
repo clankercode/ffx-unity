@@ -25,6 +25,9 @@ namespace FFXU.Modding
         public bool ExplicitEntry;
         /// <summary>API 2 (lane B91): ffxu.store is saved beside the user settings and read at the next start.</summary>
         public bool KeepStore;
+        /// <summary>API 12 (lane B290): the mod asks for game-changing actions (<c>ffxu.cheats</c>). They still run only while
+        /// Settings › Mods › "Allow cheat mods" is on.</summary>
+        public bool Cheats;
         public Dictionary<string, object> Settings = new Dictionary<string, object>(StringComparer.Ordinal);
 
         /// <summary>Whether <paramref name="id"/> is a valid mod id (lowercase letters, digits, - and _; 64 at most).</summary>
@@ -63,6 +66,11 @@ namespace FFXU.Modding
             {
                 if (keep is not bool keepOn) { error = "mod.toml: 'keep_store' must be true or false"; return null; }
                 m.KeepStore = keepOn;
+            }
+            if (toml.TryGetValue("cheats", out var cheats))
+            {
+                if (cheats is not bool cheatsOn) { error = "mod.toml: 'cheats' must be true or false"; return null; }
+                m.Cheats = cheatsOn;
             }
             if (toml.TryGetValue("settings", out var settings))
             {

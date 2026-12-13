@@ -25,7 +25,7 @@ namespace FFXU.Modding
     /// Mods page's switch; automated runs have it off unless they ask (<see cref="UserSettings.ModsForRun"/>).
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
-    public sealed class ModRuntime : MonoBehaviour, IModServices
+    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -45,7 +45,7 @@ namespace FFXU.Modding
         private double _nextPoll;
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
-        private int _lastMap = -1, _pageVersion = -1;
+        private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1;
         private bool _wasBattle, _readFirst;
         private double _battleStarted;
         private string _mapNameLanguage = "";
@@ -176,6 +176,8 @@ namespace FFXU.Modding
         private void Tick()
         {
             if (_pageVersion != _host.Version) PublishPage();
+            if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version) PublishActions(); // lane B290
+            _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             bool wanted = Wanted();
             if (!wanted) { if (_on) TurnOff(); return; }
             if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s) return;
@@ -539,7 +541,8 @@ namespace FFXU.Modding
         private int _lastTurn = -1;
 
         /// <summary>The battlers taking part (lanes B91 and B92): the battle view's list (the active party, aeons
-        /// included, and every foe, minions whose STAT_EXIST_FLAG +0xdd2 is clear among them), each with its name and
+        /// included, and every foe, minions whose STAT_EXIST_FLAG +0xdd2 is clear among them, but never one the game
+        /// won't let anyone aim at: lane B292, <see cref="BattlerInfo.NotTarget"/>), each with its name and
         /// letter, whether the open command can aim at it, its turn counter and statuses from the view, and its HP and MP
         /// from the snapshot; an enemy's HP only once Sensor or Scan has shown it. How the battle ends is read from the
         /// snapshot's existing battlers (<see cref="BattleOutcome"/>).</summary>
@@ -569,7 +572,7 @@ namespace FFXU.Modding
                 for (int i = 0; i < v.BattlerCount; i++)
                 {
                     var info = v.Battlers[i];
-                    if (!info.Monster && !info.Shown) continue;
+                    if (!info.Listed) continue;
                     var mb = n < list.Count ? list[n] : default;
                     Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead);
                     mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
@@ -579,7 +582,7 @@ namespace FFXU.Modding
                     mb.Letter = data.Letter(info.Index);
                     mb.Targetable = v.BattleActive && (target.Open
                         ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
-                        : !info.Dead && (info.Monster || info.Shown));
+                        : !info.Dead);
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
                 }
@@ -1026,6 +1029,8 @@ namespace FFXU.Modding
             if (Toasts.Count > 64) Toasts.RemoveAt(0);
             if (Ui.Instance?.Pickups is { } feed)
                 feed.Add(error ? (byte)10 : (byte)1, 0, 1, text, Time.realtimeSinceStartupAsDouble);
+            // lane B290: the Esc menu covers the toasts; its Mods page shows the last one under its list
+            if (Ui.Instance is { Pause: { Blocking: true } }) ModActions.SetNote(text);
         }
 
         public void SetPanel(string modId, string title, IReadOnlyList<string> lines)
@@ -1329,6 +1334,73 @@ namespace FFXU.Modding
             if (reason.Length != 0) return reason;
             ui.SaveHere(game);
             return null;
+        }
+
+        // ---- API 12: Mods-page actions and cheats (lane B290) -------------------------------------------------------
+
+        private readonly List<ModHost.Mod> _actionMods = new List<ModHost.Mod>();
+        private readonly List<ModMember> _members = new List<ModMember>();
+
+        /// <summary>Hands the running mods' actions to the Esc menu's Mods page (<see cref="ModActions"/>); only when
+        /// they changed.</summary>
+        private void PublishActions()
+        {
+            _actionsVersion = _host.ActionsVersion;
+            _actionsHostVersion = _host.Version;
+            _host.ActionMods(_actionMods);
+            var groups = new List<ModActionGroup>(_actionMods.Count);
+            foreach (var m in _actionMods)
+            {
+                var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
+                foreach (var a in m.Actions)
+                {
+                    string modId = m.Id, actionId = a.Id;
+                    g.Actions.Add(new ModAction { Id = a.Id, Label = a.Label, Description = a.Description, Run = () => _host.RunAction(modId, actionId) });
+                }
+                groups.Add(g);
+            }
+            ModActions.Set(groups);
+        }
+
+        /// <summary>Settings › Mods › Allow cheat mods, or <c>--allow-cheat-mods</c> for this run.</summary>
+        public bool CheatsAllowed => UserSettings.Current.AllowCheatMods || GameSettings.Flag("allow-cheat-mods");
+
+        public long GrantAp(uint mask, uint amount, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.GrantAp(mask, amount);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int GrantApResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.GrantApResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
+        }
+
+        public IReadOnlyList<ModMember> Members()
+        {
+            _members.Clear();
+            if (GameHost.Instance is not { Started: true, Game: { } game } host || host.View.Current is not { } s || !s.Save.Valid) return _members;
+            int n = Math.Min(7, s.Save.Members.Count);
+            for (int i = 0; i < n; i++)
+            {
+                var p = s.Save.Members[i];
+                _members.Add(new ModMember
+                {
+                    Index = i, Name = MemberName(game, i, p.Name), Joined = p.Joined,
+                    SphereLevel = p.SphereLevels, Ap = p.Ap, TotalAp = p.TotalAp,
+                });
+            }
+            return _members;
         }
 
         // ---- the Mods page -----------------------------------------------------------------------------------------

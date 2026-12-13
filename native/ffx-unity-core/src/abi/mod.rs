@@ -4,6 +4,7 @@ mod arena; // lane B289 (arena-ui)
 mod atel; // lane B68 (atel-view)
 mod battle;
 mod battle_cameras; // lane B52 (battle-cameras)
+mod cheats; // lane B290 (mod-actions): grant AP for mods and menus
 mod classic;
 mod cloister; // lane B33 (cloister-skip)
 mod core;

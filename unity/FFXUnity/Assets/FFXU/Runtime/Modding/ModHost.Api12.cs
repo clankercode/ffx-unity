@@ -1,0 +1,338 @@
+// FFXU (lane B290, mod-actions): mod API 12, actions on the Esc menu's Mods page (ffxu.menu) and vetted
+// game-changing actions (ffxu.cheats), the first of them grant_ap.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using MoonSharp.Interpreter;
+using Newtonsoft.Json.Linq;
+
+namespace FFXU.Modding
+{
+    /// <summary>One party member as <c>ffxu.cheats.members()</c> lists it (lane B290, API 12).</summary>
+    public struct ModMember
+    {
+        /// <summary>The save's member index (0 Tidus .. 6 Rikku).</summary>
+        public int Index;
+        public string Name;
+        public bool Joined;
+        public int SphereLevel;
+        public long Ap, TotalAp;
+    }
+
+    /// <summary>
+    /// Lane B290 (API 12): what <c>ffxu.cheats</c> asks of FFXU. Kept apart from <see cref="IModServices"/> so a host
+    /// without it (the older tests' fakes) simply has no cheats. Main thread only.
+    /// </summary>
+    public interface IModCheats
+    {
+        /// <summary>Settings › Mods › "Allow cheat mods" (or <c>--allow-cheat-mods</c> for one run).</summary>
+        bool CheatsAllowed { get; }
+        /// <summary>Queues AP for the members in <paramref name="mask"/> (bit 0 Tidus .. bit 6 Rikku; amount 0 = enough
+        /// for each one's next sphere level). A ticket (&gt; 0), or 0 with <paramref name="error"/>.</summary>
+        long GrantAp(uint mask, uint amount, out string error);
+        /// <summary>The ticket's answer: 0 pending, 1 done (<paramref name="json"/> is the native result), -1 unknown.</summary>
+        int GrantApResult(long ticket, out string json);
+        /// <summary>The seven party members as the save holds them now (empty with no game).</summary>
+        IReadOnlyList<ModMember> Members();
+    }
+
+    /// <summary>One action a mod added with <c>ffxu.menu.action</c>.</summary>
+    public sealed class ModMenuAction
+    {
+        public string Id = "", Label = "", Description = "";
+        internal DynValue Fn;
+    }
+
+    public sealed partial class ModHost
+    {
+        /// <summary>The most actions one mod may add, and the most grants it may have waiting.</summary>
+        public const int MaxActions = 32, MaxPendingGrants = 8;
+        public const int ActionIdLength = 64, ActionLabelLength = 64, ActionDescriptionLength = 160;
+        /// <summary>The most AP one grant may give a member (FfxGame.GrantApMax; the native side checks it again).</summary>
+        public const uint GrantApMax = 99_999_999;
+        private const uint AllMembers = 0x7f;
+        public const string CheatsNotAsked = "this mod's mod.toml does not ask for cheats (cheats = true)";
+        public const string CheatsOff = "cheat mods are off (Settings › Mods › Allow cheat mods)";
+        public const string CheatsMissing = "cheats are not available in this FFXU";
+
+        public sealed partial class Mod
+        {
+            /// <summary>API 12: its Mods-page actions, in the order added.</summary>
+            internal readonly List<ModMenuAction> MenuActions = new List<ModMenuAction>();
+            public IReadOnlyList<ModMenuAction> Actions => MenuActions;
+        }
+
+        private sealed class PendingGrant
+        {
+            internal Mod Mod;
+            internal long Ticket;
+            internal DynValue Done;
+        }
+
+        private readonly List<PendingGrant> _grants = new List<PendingGrant>();
+        /// <summary>Goes up whenever any mod's actions change (the Mods page republishes).</summary>
+        public int ActionsVersion { get; private set; }
+        /// <summary>Grants waiting for the game thread (for the tests).</summary>
+        public int PendingGrants => _grants.Count;
+
+        private void Api12(Mod m, Table ffxu)
+        {
+            var script = m.Script;
+            var menu = new Table(script);
+            menu.Set("action", DynValue.NewCallback((c, a) => MenuAction(m, a), "action"));
+            menu.Set("remove", DynValue.NewCallback((c, a) => MenuRemove(m, a), "remove"));
+            ffxu.Set("menu", ReadOnly(m, menu, "ffxu.menu"));
+
+            var cheats = new Table(script);
+            cheats.Set("allowed", DynValue.NewCallback((c, a) => Answer(CheatGate(m)), "allowed"));
+            cheats.Set("grant_ap", DynValue.NewCallback((c, a) => GrantAp(m, a), "grant_ap"));
+            cheats.Set("members", DynValue.NewCallback((c, a) => Members(m), "members"));
+            ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
+        }
+
+        private void StopApi12(Mod m)
+        {
+            if (m.MenuActions.Count > 0) { m.MenuActions.Clear(); ActionsVersion++; }
+            for (int i = _grants.Count - 1; i >= 0; i--)
+                if (_grants[i].Mod == m) _grants[i].Done = null; // the answer still logs; no call into a stopped script
+        }
+
+        // ---- ffxu.menu ----------------------------------------------------------------------------------------------
+
+        private DynValue MenuAction(Mod m, CallbackArguments a)
+        {
+            string id = a.AsType(0, "action", DataType.String).String;
+            string label = a.AsType(1, "action", DataType.String).String;
+            var fn = a[2];
+            if (fn.Type != DataType.Function && fn.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException("ffxu.menu.action: the handler must be a function");
+            string description = a.Count > 3 && !a[3].IsNil() ? a.AsType(3, "action", DataType.String).String : "";
+            if (id.Length == 0 || id.Length > ActionIdLength) throw new ScriptRuntimeException($"ffxu.menu.action: the id must be 1 to {ActionIdLength} characters");
+            if (label.Trim().Length == 0) throw new ScriptRuntimeException("ffxu.menu.action: the label is empty");
+            label = Clip(OneLine(label), ActionLabelLength);
+            description = Clip(OneLine(description), ActionDescriptionLength);
+            foreach (var old in m.MenuActions)
+                if (old.Id == id)
+                {
+                    old.Label = label; old.Description = description; old.Fn = fn;
+                    ActionsVersion++;
+                    return DynValue.True;
+                }
+            if (m.MenuActions.Count >= MaxActions) throw new ScriptRuntimeException($"ffxu.menu.action: a mod may add {MaxActions} actions at most");
+            m.MenuActions.Add(new ModMenuAction { Id = id, Label = label, Description = description, Fn = fn });
+            ActionsVersion++;
+            return DynValue.True;
+        }
+
+        private DynValue MenuRemove(Mod m, CallbackArguments a)
+        {
+            string id = a.AsType(0, "remove", DataType.String).String;
+            for (int i = 0; i < m.MenuActions.Count; i++)
+                if (m.MenuActions[i].Id == id) { m.MenuActions.RemoveAt(i); ActionsVersion++; return DynValue.True; }
+            return DynValue.False;
+        }
+
+        private static string OneLine(string s) => s.IndexOf('\n') < 0 && s.IndexOf('\r') < 0 ? s : s.Replace('\r', ' ').Replace('\n', ' ');
+
+        /// <summary>
+        /// Runs mod <paramref name="modId"/>'s action <paramref name="actionId"/> now (the Mods page's confirm), under the
+        /// event budget. Null when it ran, else why not (a mod that fails in it stops, as in any handler).
+        /// </summary>
+        public string RunAction(string modId, string actionId)
+        {
+            var m = Find(modId);
+            if (m == null || !m.Running) return "the mod is not running";
+            ModMenuAction action = null;
+            foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
+            if (action == null) return "the mod no longer has that action";
+            Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
+            return m.Running ? null : m.Error;
+        }
+
+        // ---- ffxu.cheats --------------------------------------------------------------------------------------------
+
+        /// <summary>Why <paramref name="m"/> may not use a cheat now, or null: its mod.toml must ask (<c>cheats = true</c>)
+        /// and the player must allow cheat mods.</summary>
+        internal string CheatGate(Mod m)
+        {
+            if (!m.Manifest.Cheats) return CheatsNotAsked;
+            if (_services is not IModCheats cheats) return CheatsMissing;
+            return cheats.CheatsAllowed ? null : CheatsOff;
+        }
+
+        private DynValue GrantAp(Mod m, CallbackArguments a)
+        {
+            uint mask = WhoMask(a[0]);
+            uint amount = Amount(a[1]);
+            var done = a.Count > 2 ? a[2] : DynValue.Nil;
+            if (!done.IsNil() && done.Type != DataType.Function && done.Type != DataType.ClrFunction)
+                throw new ScriptRuntimeException("ffxu.cheats.grant_ap: the third argument must be a function (called with the result)");
+            string what = GrantText(mask, amount);
+            string refused = CheatGate(m);
+            if (refused == null)
+            {
+                int waiting = 0;
+                foreach (var g in _grants) if (g.Mod == m) waiting++;
+                if (waiting >= MaxPendingGrants) refused = $"{MaxPendingGrants} grants are already waiting for the game";
+            }
+            long ticket = 0;
+            if (refused == null)
+            {
+                ticket = ((IModCheats)_services).GrantAp(mask, amount, out string error);
+                if (ticket <= 0) refused = string.IsNullOrEmpty(error) ? "the game refused" : error;
+            }
+            if (refused != null)
+            {
+                _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
+                _services.Toast(m.Id, Clip($"{m.Name}: {what} refused: {refused}", ToastLength), true);
+                return Answer(refused);
+            }
+            _grants.Add(new PendingGrant { Mod = m, Ticket = ticket, Done = done.IsNil() ? null : done });
+            return DynValue.True;
+        }
+
+        private static uint WhoMask(DynValue who)
+        {
+            if (who.Type == DataType.String && who.String == "all") return AllMembers;
+            if (who.Type == DataType.Number)
+            {
+                double n = who.Number;
+                if (n >= 0 && n <= 6 && Math.Floor(n) == n) return 1u << (int)n;
+            }
+            throw new ScriptRuntimeException("ffxu.cheats.grant_ap: who must be a member index 0 to 6 or \"all\"");
+        }
+
+        private static uint Amount(DynValue amount)
+        {
+            if (amount.Type == DataType.String && amount.String == "next") return 0;
+            if (amount.Type == DataType.Number)
+            {
+                double n = amount.Number;
+                if (n >= 1 && n <= GrantApMax && Math.Floor(n) == n) return (uint)n;
+            }
+            throw new ScriptRuntimeException($"ffxu.cheats.grant_ap: the amount must be a whole number 1 to {GrantApMax:N0} or \"next\"");
+        }
+
+        private string GrantText(uint mask, uint amount)
+        {
+            string ap = amount == 0 ? "AP for the next S.Lv" : amount.ToString("N0", CultureInfo.InvariantCulture) + " AP";
+            string to = mask == AllMembers ? "the party" : MemberName(MaskIndex(mask));
+            return $"grant {ap} to {to}";
+        }
+
+        private static int MaskIndex(uint mask)
+        {
+            for (int i = 0; i < 7; i++) if (mask == 1u << i) return i;
+            return -1;
+        }
+
+        private string MemberName(int index)
+        {
+            if (_services is IModCheats cheats)
+                foreach (var member in cheats.Members())
+                    if (member.Index == index && !string.IsNullOrEmpty(member.Name)) return member.Name;
+            return "member " + index;
+        }
+
+        private DynValue Members(Mod m)
+        {
+            var list = new Table(m.Script);
+            if (_services is IModCheats cheats)
+            {
+                int n = 0;
+                foreach (var member in cheats.Members())
+                {
+                    var t = new Table(m.Script);
+                    t.Set("index", DynValue.NewNumber(member.Index));
+                    t.Set("name", DynValue.NewString(member.Name ?? ""));
+                    t.Set("joined", DynValue.NewBoolean(member.Joined));
+                    t.Set("s_lv", DynValue.NewNumber(member.SphereLevel));
+                    t.Set("ap", DynValue.NewNumber(member.Ap));
+                    t.Set("total_ap", DynValue.NewNumber(member.TotalAp));
+                    list.Set(++n, DynValue.NewTable(t));
+                }
+            }
+            return DynValue.NewTable(list);
+        }
+
+        /// <summary>
+        /// Picks up the grants the game thread has answered: one log line and one toast each, and the mod's callback
+        /// with the result. Nothing to do (one count check) while no grant waits.
+        /// </summary>
+        public void PollCheats()
+        {
+            if (_grants.Count == 0 || _services is not IModCheats cheats) return;
+            for (int i = 0; i < _grants.Count; i++)
+            {
+                var g = _grants[i];
+                int state = cheats.GrantApResult(g.Ticket, out string json);
+                if (state == 0) continue;
+                _grants.RemoveAt(i--);
+                Answered(g, state > 0 ? json : null);
+            }
+        }
+
+        private void Answered(PendingGrant g, string json)
+        {
+            var m = g.Mod;
+            JObject result = null;
+            try { if (json != null) result = JObject.Parse(json); }
+            catch (Newtonsoft.Json.JsonException) { result = null; }
+            bool ok = result != null && (bool?)result["ok"] == true;
+            string error = result == null ? "the game dropped the request" : (string)result["error"] ?? "";
+            string summary = ok ? Summary(result) : "refused: " + error;
+            _services.Log(m.Id, "cheat grant AP: " + summary, !ok);
+            _services.Toast(m.Id, Clip($"{m.Name}: grant AP {summary}", ToastLength), !ok);
+            if (g.Done == null || !m.Running) return;
+            var t = new Table(m.Script);
+            t.Set("ok", DynValue.NewBoolean(ok));
+            if (!ok) t.Set("error", DynValue.NewString(error));
+            var members = new Table(m.Script);
+            if (result?["members"] is JArray rows)
+            {
+                int n = 0;
+                foreach (var row in rows)
+                {
+                    var r = new Table(m.Script);
+                    r.Set("index", DynValue.NewNumber((int?)row["chr"] ?? -1));
+                    if (row["error"] != null) r.Set("error", DynValue.NewString((string)row["error"]));
+                    foreach (var key in ResultKeys)
+                        if (row[key] != null) r.Set(key, DynValue.NewNumber((double)row[key]));
+                    members.Set(++n, DynValue.NewTable(r));
+                }
+            }
+            t.Set("members", DynValue.NewTable(members));
+            m.Args1[0] = DynValue.NewTable(t);
+            Invoke(m, g.Done, m.Args1, EventBudgetMs, "grant_ap callback");
+        }
+
+        private static readonly string[] ResultKeys = { "added", "dropped", "level_before", "level_after", "ap_before", "ap_after" };
+
+        /// <summary>"Tidus S.Lv 3 → 5 (+1,000 AP); Yuna: not in the party".</summary>
+        private string Summary(JObject result)
+        {
+            var b = new StringBuilder();
+            if (result["members"] is JArray rows)
+                foreach (var row in rows)
+                {
+                    if (b.Length > 0) b.Append("; ");
+                    b.Append(MemberName((int?)row["chr"] ?? -1));
+                    if (row["error"] != null) { b.Append(": ").Append((string)row["error"]); continue; }
+                    long added = (long?)row["added"] ?? 0, dropped = (long?)row["dropped"] ?? 0;
+                    b.Append(" S.Lv ").Append((int?)row["level_before"] ?? 0).Append(" → ").Append((int?)row["level_after"] ?? 0)
+                        .Append(" (+").Append(added.ToString("N0", CultureInfo.InvariantCulture)).Append(" AP");
+                    if (dropped > 0) b.Append(", ").Append(dropped.ToString("N0", CultureInfo.InvariantCulture)).Append(" past S.Lv 99 dropped");
+                    b.Append(')');
+                }
+            return b.ToString();
+        }
+
+        /// <summary>The running mods that have actions, for the Mods page (in load order).</summary>
+        public void ActionMods(List<Mod> into)
+        {
+            into.Clear();
+            foreach (var m in _mods) if (m.Running && m.MenuActions.Count > 0) into.Add(m);
+        }
+    }
+}

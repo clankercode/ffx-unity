@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 10; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 13; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -256,7 +256,10 @@ ffxu.store.battles = (ffxu.store.battles or 0) + 1   -- counts on across every r
 
 Every mod (API 1 and 2) has it. In a battle, each battler taking part: the active party (an aeon during a summon, the
 swapped-in member after a swap) and every enemy, minions that the game keeps out of its own "exists" flag (Sinscales)
-included. Out of battle the list is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
+included. Never an actor the game won't let anyone aim at (its cursor flag is 0: props and parts such as the
+airship's Cid and Magic Urn, Fire Rifles that die with their holder) or a monster slot left from an earlier battle;
+the game's own target rule, so a label drawn from this list only ever sits over a real target. Out of battle the list
+is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 
 | Field | What |
 | --- | --- |
@@ -619,9 +622,65 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 12
+
+`api = 12` in `mod.toml` (lane B290). Everything in API 1 to 11 stays; API 1 to 11 mods see none of this.
+
+### `ffxu.menu`: actions in Esc › Mods
+
+A mod adds actions that the player runs from the Esc menu's **Mods** row, or from Settings › Mods › Mod actions; both
+open the same page. The page lists the mods that have actions, by name, with their counts; a mod opens its list, and
+Enter (a click, the pad's A) runs one. With more than 12 actions in all, a filter box shows (Tab or the pad's Y puts the
+keys in it): it lists every action whose mod name, label, description or id holds every word typed. Each list scrolls.
+A mod without actions is not listed, and the Mods row is greyed while no mod has one.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.menu.action(id, label, fn[, description])` | Adds an action, or replaces the one with the same `id` (1 to 64 characters). `label` (64 at most) is its row; `description` (160 at most) shows under the list while it is selected. `fn()` runs on the main thread when the player confirms it, under the event budget; a mod that fails in it stops, and the page shows why. 32 actions a mod. |
+| `ffxu.menu.remove(id)` | Removes it; true when it was there. |
+
+A mod's actions go when it stops or reloads (its script adds them again).
+
+### `ffxu.cheats`: vetted game changes
+
+Cheats change the game through FFXU's own native code, never by a mod writing memory. A mod may use them only if its
+`mod.toml` says `cheats = true` **and** the player has turned on Settings › Mods › **Allow cheat mods** (off by default;
+`--allow-cheat-mods` turns it on for one run). Otherwise a call returns `false, reason` at once. Every use (granted or
+refused) writes one log line and shows one toast.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.allowed()` | `true`, or `false, reason` (the same gate as below). |
+| `ffxu.cheats.grant_ap(who, amount[, done])` | Grants AP to `who` (a member index 0 Tidus .. 6 Rikku, or `"all"`: every member who has joined). `amount` is 1 to 99,999,999, or `"next"`: what each member's next sphere level needs. Returns `true` (queued) or `false, reason`. 8 grants a mod may have waiting. |
+| `ffxu.cheats.members()` | The seven members as the save holds them: `{index, name, joined, s_lv, ap, total_ap}`. A read: needs no permission. |
+
+`grant_ap` runs on the game thread at the next frame boundary, even while the Esc menu holds the game. It pays AP the
+way the battle results do (the results' count-up through the game's `MsSaveAddAP`): each step pays at most what the
+member's next level still needs, so every level's own price counts, and nothing past S.Lv 99 is kept. It refuses, with
+the reason, when no save is loaded, in battle (the results pay AP there), with a game menu (name entry included), the
+sphere grid or the save screen open, while a save is written, or during a room change; FFXU refuses a new grant while
+32 already wait for the game. `done(result)` is called once the game answers: `{ok, error?, members = {{index, added, dropped,
+level_before, level_after, ap_before, ap_after} or {index, error}, ...}}`.
+
+```lua
+-- mod.toml: api = 12, cheats = true
+ffxu.menu.action("yuna-1000", "Yuna: 1,000 AP", function()
+  local ok, why = ffxu.cheats.grant_ap(1, 1000, function(r)
+    if r.ok then ffxu.log("Yuna is S.Lv " .. r.members[1].level_after) end
+  end)
+  if not ok then ffxu.log("not now: " .. why) end
+end, "Gives Yuna 1,000 AP, paid as battle AP")
+```
+
+### The bundled mod: Grant AP
+
+`StreamingAssets/mods/grant-ap` (`cheats = true`, off by default) adds 24 actions to Esc › Mods: 100 AP, 1,000 AP or
+the AP for the next S.Lv, for the whole party or for one member. It refuses in battle before asking; FFXU refuses the
+rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
+
 ## API version 13
 
-`api = 13` in `mod.toml` (lane B291, capture-helper). Everything in API 1 to 11 stays; API 12 is lane B290's. API 1 to
+`api = 13` in `mod.toml` (lane B291, capture-helper). Everything in API 1 to 12 stays (API 12 is lane B290's). API 1 to
 12 mods see none of this. Lane B289 (the arena's own screens) reads the same state.
 
 - `ffxu.state.arena`: the monster arena as the game counts it, read-only.
@@ -703,6 +762,15 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (API 12, `ModdingApi12Tests.cs`): `ffxu.menu.action` (add, replace, run, its argument checks
+  and its cap), `ffxu.menu.remove`, a failing action, `ffxu.cheats.grant_ap` refused without `cheats = true`, refused
+  with Allow cheat mods off (one log line, one toast, nothing sent), queued with both and answered (callback, log, toast),
+  `who`/`amount`/waiting checks, the game's own refusal, `ffxu.cheats.members()`, the `cheats` manifest key, and the
+  Mods page's list (grouping, order, filter); `ModActionsViewTests`: the Esc Mods row (before Quit, off without actions),
+  one mod straight to its actions, 30 mods × 10 actions grouped with wrapping and Back, the filter across mods, a
+  republish while open, Settings › Mods' two rows and its way to the same page, and the shut page doing nothing.
+- Native `cheats` tests (`tools/native.sh test cheats`): the AP rule (a step pays at most the next level, the cut at 98,
+  the rest dropped at 99, "next"), the gate's refusals and the result JSON.
 - EditMode `BattleInfoTests`: API 11's `statuses`, `limit_bar`, `limit` and `limit_max` (read-only, absent from API 10
   mods, no more allocations a frame than an API 10 mod while the heads move), the encounters mod's Overdrive-only
   window and its HP bars hidden off screen.

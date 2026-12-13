@@ -2268,6 +2268,8 @@ and room). Grouped by cause; started lanes first.
      0 pauses once in a full EditMode run (passed 08:21, 11:21 and on the rerun). Likely cause: the Lowest-priority
      spinner reads its first `GC.CollectionCount` after the test's collect on a busy box. Fix: Start waits until the
      spinner has taken its first count (or the test waits on a ready flag), plus a test that fails without it.
+     **Flaked again (release 164, 2026-12-14 05:31, load 16):** 0 seen after the test's fixed 50 ms; 3/3 alone.
+     **Fixed (lead, 296255821):** the test waits up to 2 s for the spinner's count after the collect.
      **Fixed (lead, 2026-12-12):** `Start` waits (at most 2 s) for the spinner's first count; test
      `StartWaitsForTheSpinnersFirstCount` delays that count 300 ms and fails without the wait (1 failed
      with it removed, 11/11 with it).
@@ -2335,7 +2337,12 @@ and room). Grouped by cause; started lanes first.
 - **Mod-loader garbage:** total frame GC rises ~0.9 -> 2.0 KB/frame whenever any extra Lua mod runs, even when the
   mod itself allocates 0 B (B291 and B270 cost runs). Find and remove the per-mod per-frame allocation.
 - **Grant AP debug mod in the pause/F10 menu, a mod menu that scales to many mods:** lane B290 `mod-actions` (Opus,
-  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods").
+  Mod API 12; cheat actions only with `cheats = true` and Settings › Mods › "Allow cheat mods"). **Landed
+  5db202f89** (cb3b44d67; Opus review: land with follow-ups, fixes 59e7db291 refuse on the save screen/save write,
+  8781c8d97 pending tickets never forgotten, refuse at 32, 8aeb0a3a1 docs API 13); POSTLAND OK (native clippy,
+  build, install, tests, compile, filtered EditMode). Owner check 274. Follow-ups: an explicit cutscene/event-worker
+  refusal for grant_ap (map jump's gate) if wanted stricter; the grant-ap mod refreshes action names after a load;
+  a one-time warning toast when cheat mods are allowed; an Api12 test for a menu action past the event budget.
 - **FFX-2 models for Yuna and/or Rikku** (option to swap in their FFX-2 models from the owner's `FFX2_Data.vbf`):
   lane B302 `x2-models` (agy Neon), feasibility first (formats, skeletons, one dev-only test), then the option.
 - **Tutorial helper machines' UI** (the machines/consoles around the world that give tutorials): lane B304
@@ -2350,7 +2357,9 @@ and room). Grouped by cause; started lanes first.
   runs every frame (0.033 ms); up to 24 unused models kept hidden per battle.
 - **B287 load-followups:** landed a065dc3c8 (agy Neon lane, self-checked, no independent review): LoadingScreen
   clears on GameStopped (fde2dea29); ResultsLoadFlashTest waits for the foliage reveal's done signal, capped at
-  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Follow-up: an independent review when a slot is free.
+  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Independent review (Opus medium, after the fact): land,
+  1 fix 11fb2ddc6 (a reveal wait that hits its 6 s cap now fails the self-test instead of passing); GameStopped clear
+  confirmed correct; 114/114, x-boss PASS. Landed 3f0aac1f8.
 
 ## Build tooling
 
@@ -2376,19 +2385,40 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
 
 - **HP labels over non-targets** (bika00_a 1739 "??? 1/1", hiku15 1952 Magic Urn and Cid, stbv00 2100 Magic Urn,
   bvyt00_a 1958 Fire Rifles) → **lane B292 `battle-bars`** (Opus high).
+  Reviewed (Opus high): land with follow-ups at 16bd2c343; landed 1c0d4ee28. Follow-ups: (a) make the `ModRuntime.Battlers`
+  filter an internal static so a test covers the call site; (b) modding docs: a party member a script takes out of
+  the fight also leaves `ffxu.state.battlers`. Owner check 270.
 - **Triangle menu headers wrap on wide windows** (bika01 1750/1751, stbv01 2124) **and Overdrive page arrow keys**
   (bika01 1745) → **lane B293 `menu-lines`** (agy Neon).
+  Reviewed (Opus high): land with follow-ups at d824631ee; landed 1f688ccca. Follow-ups: (a) the Overdrive cost sample's `gc_bytes`
+  counts the whole frame (upper bound); (b) the header census covers 30-200%, only one test goes to 27%;
+  (c) held-arrow repeat on the Overdrive grid not tried on a physical pad. Owner check 271.
 - **Second message page closes after ~200 ms** (nagi00 2214, at 2×) → **lane B294 `dialogue-pages`** (Opus high).
+  Landed 15bab781f. Reviewed (Opus high): land with follow-ups, 1 fix 39a95668a (the voice hold no longer slows the
+  cutscene skip); per-page lock 9/9 pages at ×1/×2; native 696/0, EditMode 145/145, sweep 3/3. Follow-ups: (a) the
+  voice hold isn't limited to eligible dialogue (menus/tutorials too, bounded); (b) MsgPagesTest flags the game's own
+  short voiced lines as FAST; (c) ×2 voiced scenes run ~2 s longer (by design; owner call). Owner check 273.
 - Queued (briefs to write when a slot frees, in this order):
   - **B295 `flora-wrong-places`**: greenery on Oasis sand (bika00 1741), flora in Via Purifico and blocking the
     Two Fates view (bvyt10 2017/2018); Remastered only. Fix the class (natural-room/sand/stone rules, census).
+    Landed 4a9323e6d (Opus lane; Opus-high review: land with follow-ups, README fix 275050a00; 22 census rooms
+    change, all right; 228/228, sweep 3/3, bika00 GPU −0.22/−0.49 ms). Follow-ups: (a) census sea column uses
+    offline indoor factors; (b) R12 indoor factor wobbles on mcyt02; (c) sand test also passes pale planks/paving;
+    (d) no shader-math test for the near-camera fade's .40/.70. Owner check 272.
   - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
     waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
-    small primer room (azit03 1915).
+    small primer room (azit03 1915). **Landed 12f893c9b** (3af2cc3c5; Opus review: land with follow-ups, fixes
+    89c398da8: census pins the 25 placed primers (Primer VIII is given by Rin in mihn0300, never placed), kami0100
+    named the Thunder Plains agency, marker counts sized from the enum); POSTLAND OK. Owner check 275. Nits left:
+    `hides_when_taken` accepts any later `ChrHide 1` in e0; `--map-shots` taps F3 first (booster toast fade).
   - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
-    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
+    pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924). **Landed 4f8cd05c6** (43b17de11; Opus medium
+    review: land with follow-ups, fix 23f10b071 clip rigid parts resolve their base once); POSTLAND OK. Owner check
+    276. Braids/tassels physics → B305. Follow-ups: Jecht in znkd03 has no live picture (no devsave reaches story
+    1630); a faded actor now draws over another character's hair cards in front of it (watch story fades with two
+    characters close together).
   - **B299 `blitz-setup-2`**: set-up screen players wrongly coloured as selected, alignment (bltz02 2221, 2219
     subtitles); the mark comparison table to the bottom-right quadrant, "Set Mark" text aligned (bltz02 2225).
   - **B300 `battle-fx-2`**: YKT-63 Thrust Kick doesn't animate the removal (bvyt00_a 2000); Rikku's flame weapon
@@ -3155,6 +3185,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   bounds-checked. New `docs/start-vectors.json` (sha256 51b70cd8…). Full spec:
   `/data/ff33-wt/notes/mp-followups/notice-b26-merge.md`. For FFXU's battle-sync lane, when it starts.
 
+- **Batch 37: overkill pacing only after a Victory** (ffx-multiplayer, 2026-12-14, mod main 5b1f440; host-side
+  only, no wire change). A battle's end is read from `g_BtlEndForced` (0x0112c9f1), else `g_BtlEndKind` (0x0112a8e3):
+  1 Defeat, 2/4 Victory, 3/5 Escape. Nothing for FFXU unless it runs the fiend sim.
+
 ## Build tools (2026-12-14)
 
 - **Cargo lock held through tests:** `tools/native.sh` holds the shared Cargo target lock through the whole test run
@@ -3166,3 +3200,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   that puts the setting back, and a test lock the C smoke test takes too; both `read()` mutants fail it. Without the
   lock the test pair failed 271 of 2000 runs, with it 0. Nit: smoke.c can leave the setting on only if it already
   fails mid-toggle.
+- **x-boss hold starves the release** (release 164, 2026-12-14 05:43-06:1x). While ffx-multiplayer HOLDS,
+  `tools/xleft.sh`'s one-player rule polls `flock -n -x` every 10 s, so whichever waiter polls first wins, not the
+  oldest. Release 164's walk check waited about 30 min behind lane players. Fix: a FIFO ticket queue (a numbered
+  ticket dir; the lowest live ticket goes next) with release.sh players first. Small tools lane; tests on scratch
+  lock files.
