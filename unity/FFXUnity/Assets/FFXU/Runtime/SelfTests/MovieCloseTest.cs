@@ -844,7 +844,7 @@ namespace FFXU.Runtime
                 {
                     double now = Time.realtimeSinceStartupAsDouble;
                     if (now > deadline) { Finish(false, "no movie opened"); yield break; }
-                    if (_tap > 0 && now - lastTap >= _tap) { lastTap = now; host.TapUpdates(Confirm, 2); }
+                    if (_tap > 0 && now - lastTap >= _tap && SelfTestInput.TapIfIdle(host, Confirm, 2)) lastTap = now;
                     yield return null;
                 }
                 if (HasControl(host) && MovieView.Instance is not { IsActive: true }) yield break;
@@ -866,7 +866,7 @@ namespace FFXU.Runtime
                     Say($"talk {talk}: the scene gave the control back {now - began:F1} s in at {Where(host)}, event frame {s?.World.EventFrame}");
                     yield break;
                 }
-                if (_tap > 0 && now - lastTap >= _tap) { lastTap = now; host.TapUpdates(Confirm, 2); }
+                if (_tap > 0 && now - lastTap >= _tap && SelfTestInput.TapIfIdle(host, Confirm, 2)) lastTap = now;
                 if (_stall.Check(now, "movie-close talk", s.World.EventFrame, 30, "the talking to go on"))
                 { Finish(false, _stall.Message); yield break; }
                 if (now >= nextLog)
@@ -911,7 +911,7 @@ namespace FFXU.Runtime
             while (Time.realtimeSinceStartupAsDouble - began < seconds && HasControl(host) && MovieView.Instance is not { IsActive: true })
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (_tap > 0 && now - lastTap >= _tap) { lastTap = now; host.TapUpdates(Confirm, 2); }
+                if (_tap > 0 && now - lastTap >= _tap && SelfTestInput.TapIfIdle(host, Confirm, 2)) lastTap = now;
                 yield return null;
             }
         }
@@ -1012,7 +1012,7 @@ namespace FFXU.Runtime
                 if (Vector2.Distance(new Vector2(fa.x, fa.z), start) > 4) { start = new Vector2(fa.x, fa.z); movedAt = now; }
                 else if (now - movedAt >= .7 && held >= 0) { bad = held; badUntil = now + 1; movedAt = now; }
                 if (now - began > 3.5 && now - movedAt > 3) { how = "stuck"; break; }
-                if (_tap > 0 && now - lastTap >= _tap) { lastTap = now; host.TapUpdates(Confirm, 2); }
+                if (_tap > 0 && now - lastTap >= _tap && SelfTestInput.TapIfIdle(host, Confirm, 2)) lastTap = now;
                 if (_stall.Check(now, $"movie-close walk to {model}", host.View.Current?.Update ?? 0, 5, "the walk to go on"))
                 { Release(); Finish(false, _stall.Message); yield break; }
                 yield return null;

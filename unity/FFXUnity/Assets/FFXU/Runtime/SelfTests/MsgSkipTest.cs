@@ -398,10 +398,9 @@ namespace FFXU.Runtime.SelfTests
                         _phaseAt = now;
                         return;
                     }
-                    if (now >= _nextPressAt)
+                    if (now >= _nextPressAt && SelfTestInput.TapIfIdle(host, ConfirmScan, DoublePressHoldUpdates))
                     {
                         _presses++;
-                        host.TapUpdates(ConfirmScan, DoublePressHoldUpdates);
                         _nextPressAt = now + 0.25;
                     }
                     return;
