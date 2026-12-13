@@ -234,4 +234,182 @@ namespace FFXU.Runtime.UI.FieldMenu
             _onSeekLine(line);
         }
     }
+
+    /// <summary>Cardinal direction for layout-driven menu navigation (lane B293).</summary>
+    public enum MenuNavDirection : byte
+    {
+        None = 0,
+        Up = 1,
+        Down = 2,
+        Left = 3,
+        Right = 4,
+    }
+
+    /// <summary>
+    /// One selectable entry in an FFXU-drawn menu layout whose visual 2D position differs from the game's native
+    /// list or grid order (for example Overdrive Set Mode's 17-mode grid over the game's packed learned-only
+    /// <c>LIMIT_WINDOW2</c>, or PartyPicker's multi-row card grid over the game's 1-column member list).
+    /// </summary>
+    public readonly struct MenuNavSlot
+    {
+        public readonly int GameIndex;
+        public readonly float X;
+        public readonly float Y;
+
+        public MenuNavSlot(int gameIndex, float x, float y)
+        {
+            GameIndex = gameIndex;
+            X = x;
+            Y = y;
+        }
+    }
+
+    /// <summary>Key-repeat pacing state for layout-driven directional presses (value type, zero allocation).</summary>
+    public struct MenuNavRepeat
+    {
+        public const double InitialDelay = 0.30;
+        public const double RepeatInterval = 0.11;
+
+        public MenuNavDirection Held;
+        public double NextAt;
+
+        public void Reset()
+        {
+            Held = MenuNavDirection.None;
+            NextAt = 0.0;
+        }
+    }
+
+    /// <summary>
+    /// Shared directional navigation helper for every FFXU list that redraws a game grid or list in another shape
+    /// (lane B293). Given the drawn 2D coordinates of each selectable entry, picks the nearest entry in the pressed
+    /// direction: aligned entries in the same lane (column for Up/Down, row for Left/Right) take priority over
+    /// cross-lane entries so vertical traversal stays in its column and horizontal presses hop cleanly to the
+    /// nearest selectable entry in the adjacent column.
+    /// </summary>
+    public static class MenuLayoutNav
+    {
+        private const float DirectionEpsilon = 0.01f;
+        private const float SameLaneThreshold = 0.25f;
+        private const float CrossAxisWeight = 2f;
+
+        /// <summary>
+        /// Returns the <see cref="MenuNavSlot.GameIndex"/> of the selectable entry in <paramref name="direction"/>
+        /// from <paramref name="currentGameIndex"/>, or <c>-1</c> if no selectable entry lies in that direction.
+        /// </summary>
+        public static int FindTarget(ReadOnlySpan<MenuNavSlot> slots, int currentGameIndex, MenuNavDirection direction)
+        {
+            if (direction == MenuNavDirection.None || slots.Length < 2) return -1;
+
+            int curIdx = -1;
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (slots[i].GameIndex == currentGameIndex) { curIdx = i; break; }
+            }
+            if (curIdx < 0) return -1;
+
+            float cx = slots[curIdx].X;
+            float cy = slots[curIdx].Y;
+
+            // Pass 1: same-lane candidates (cross <= SameLaneThreshold) — smallest primary distance wins.
+            int sameLaneBest = -1;
+            float sameLanePrimary = float.MaxValue;
+            float sameLaneCross = float.MaxValue;
+
+            // Pass 2: cross-lane fallback when no same-lane candidate exists — smallest (primary + 2 * cross) wins.
+            int fallbackBest = -1;
+            float fallbackScore = float.MaxValue;
+            float fallbackCross = float.MaxValue;
+            float fallbackPrimary = float.MaxValue;
+
+            for (int i = 0; i < slots.Length; i++)
+            {
+                if (i == curIdx) continue;
+                var s = slots[i];
+                if (s.GameIndex == currentGameIndex) continue;
+
+                float primary, cross;
+                switch (direction)
+                {
+                    case MenuNavDirection.Up:
+                        primary = cy - s.Y;
+                        cross = Math.Abs(s.X - cx);
+                        break;
+                    case MenuNavDirection.Down:
+                        primary = s.Y - cy;
+                        cross = Math.Abs(s.X - cx);
+                        break;
+                    case MenuNavDirection.Left:
+                        primary = cx - s.X;
+                        cross = Math.Abs(s.Y - cy);
+                        break;
+                    case MenuNavDirection.Right:
+                        primary = s.X - cx;
+                        cross = Math.Abs(s.Y - cy);
+                        break;
+                    default:
+                        return -1;
+                }
+
+                if (primary <= DirectionEpsilon) continue;
+
+                if (cross <= SameLaneThreshold)
+                {
+                    if (primary < sameLanePrimary - 1e-4f
+                        || (Math.Abs(primary - sameLanePrimary) <= 1e-4f && cross < sameLaneCross - 1e-4f)
+                        || (Math.Abs(primary - sameLanePrimary) <= 1e-4f && Math.Abs(cross - sameLaneCross) <= 1e-4f
+                            && (sameLaneBest < 0 || s.GameIndex < sameLaneBest)))
+                    {
+                        sameLaneBest = s.GameIndex;
+                        sameLanePrimary = primary;
+                        sameLaneCross = cross;
+                    }
+                }
+                else
+                {
+                    float score = primary + cross * CrossAxisWeight;
+                    if (score < fallbackScore - 1e-4f
+                        || (Math.Abs(score - fallbackScore) <= 1e-4f && cross < fallbackCross - 1e-4f)
+                        || (Math.Abs(score - fallbackScore) <= 1e-4f && Math.Abs(cross - fallbackCross) <= 1e-4f
+                            && primary < fallbackPrimary - 1e-4f)
+                        || (Math.Abs(score - fallbackScore) <= 1e-4f && Math.Abs(cross - fallbackCross) <= 1e-4f
+                            && Math.Abs(primary - fallbackPrimary) <= 1e-4f
+                            && (fallbackBest < 0 || s.GameIndex < fallbackBest)))
+                    {
+                        fallbackBest = s.GameIndex;
+                        fallbackScore = score;
+                        fallbackCross = cross;
+                        fallbackPrimary = primary;
+                    }
+                }
+            }
+
+            return sameLaneBest >= 0 ? sameLaneBest : fallbackBest;
+        }
+
+        /// <summary>
+        /// Steps key-repeat state for a held direction: fires immediately on initial press or direction change, then
+        /// after <see cref="MenuNavRepeat.InitialDelay"/> every <see cref="MenuNavRepeat.RepeatInterval"/> seconds.
+        /// </summary>
+        public static MenuNavDirection StepRepeat(ref MenuNavRepeat state, MenuNavDirection held, double now)
+        {
+            if (held == MenuNavDirection.None)
+            {
+                state.Reset();
+                return MenuNavDirection.None;
+            }
+            if (held != state.Held)
+            {
+                state.Held = held;
+                state.NextAt = now + MenuNavRepeat.InitialDelay;
+                return held;
+            }
+            if (now >= state.NextAt)
+            {
+                state.NextAt = now + MenuNavRepeat.RepeatInterval;
+                return held;
+            }
+            return MenuNavDirection.None;
+        }
+    }
 }

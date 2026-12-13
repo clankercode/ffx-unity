@@ -35,6 +35,8 @@ Shader "Hidden/FFXU/Look/FloraUnderwater"
         // keep drifting motes and tall kelp ribbons from blocking the camera's near plane
         if (b.kind > 2.5) fade *= smoothstep(6.0, 22.0, far);
         else if (b.kind > .5 && b.kind < 1.5) fade *= smoothstep(8.0, 22.0, far);
+        // lane B295: no sea grass clump, kelp ribbon or coral fan fills the camera's view (cutscene cameras included)
+        if (b.kind < 2.5) fade *= FloraViewFade(b.position, b.scale.y);
 
         float ang = b.seed * 6.2831853 + (b.kind > 2.5 ? t * (280 * FOLIAGE_W) : 0);
         float ca = cos(ang), sa = sin(ang);
