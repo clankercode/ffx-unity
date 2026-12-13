@@ -39,7 +39,7 @@ typedef struct ffxu_buf ffxu_buf;
  *      2 u16 monster_id (kernel/battle monster ID, 1..318)
  *      4 u16 species_id (1001..1015 species conquest group, 1000 none)
  *      6 u16 area_id (2..14 area, 100 Original, 101 Species, 102 Area Conquest)
- *      8 u8 captured (0..10)     9 u8[3] reserved
+ *      8 u8 captured (0..10, clamped) 9 u8[3] reserved
  */
 int32_t ffxu_arena_captures(ffxu_game *g, uint8_t *out, uint32_t cap);
 
@@ -80,9 +80,10 @@ int32_t ffxu_arena_captures(ffxu_game *g, uint8_t *out, uint32_t cap);
  */
 int32_t ffxu_arena_state(ffxu_game *g, ffxu_buf *out);
 
-/* Self-checks only (`--selftest-arena`): seeds Monster Arena unlock flags and
- * sample captures on a developer save so unlocked screens can be exercised
- * without owner saves. Refused outside `--selftest-arena`. */
+/* Self-checks only (`--selftest-arena`, development builds only): seeds Monster
+ * Arena unlock flags and sample captures on a developer save so unlocked
+ * screens can be exercised without owner saves. Compiled out of C# in release
+ * builds and refused by native outside `--selftest-arena`. */
 int32_t ffxu_arena_seed_for_self_check(ffxu_game *g, int32_t unlocked);
 
 #ifdef __cplusplus

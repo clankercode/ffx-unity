@@ -36,6 +36,7 @@ namespace FFXU.Runtime.SelfTests
     {
         private const int ArenaMap = 307;
         private const int KeeperActorId = 8241;
+        private const int TriangleScan = 0x2f; // V
         private const int TalkScan = 0x2e;    // C
         private const int ConfirmScan = 0x1c; // Enter
         private const int CancelScan = 0x2d;  // X
@@ -58,6 +59,7 @@ namespace FFXU.Runtime.SelfTests
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
+            if (!BuildFlavor.IsDev) return;
             if (GameSettings.Flag("selftest-arena") || GameSettings.Arg("selftest-arena") != null)
                 new GameObject("Arena self-check").AddComponent<ArenaSelfTest>();
         }
@@ -121,6 +123,12 @@ namespace FFXU.Runtime.SelfTests
 
             var game = host.Game!;
             var snap = host.View.Current!;
+
+            if (_mode == "help")
+            {
+                yield return RunHelp(host, ui);
+                yield break;
+            }
 
             // Seed BEFORE warping into nagi07 so the room's ATEL init reads the seeded flags cleanly.
             bool seedUnlocked = _mode == "unlocked" || (_mode == "probe" && _probeUnlocked) || _mode == "shops";
@@ -477,6 +485,75 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
 
             Finish(true, "Monster Arena weapon & item shops verified in both looks");
+        }
+
+        private IEnumerator RunHelp(GameHost host, Ui ui)
+        {
+            // Open Triangle main menu and select Help (shared MainMask bit 11, SA_MENU_SBIN == 5, non-arena sa_menu).
+            host.TapUpdates(TriangleScan, 2);
+            yield return WaitUntil(() => host.View.Current is { } cs
+                && (cs.Menus.MainMask & 2u) != 0 && cs.Menus.MainOptionList.Count > 0, "Triangle menu open");
+            if (_done) yield break;
+            yield return WaitSeconds(0.25);
+
+            var snap = host.View.Current!;
+            var choices = ui.Field.Choices;
+            int helpIdx = -1;
+            var opts = new StringBuilder();
+            for (int i = 0; i < snap.Menus.MainOptionList.Count; i++)
+            {
+                var o = snap.Menus.MainOptionList[i];
+                string label = i < choices.ShownRows ? choices.RowText(i) : "";
+                opts.Append($" [{i}:id={o.Id} en={o.Enabled} '{label}']");
+                if (o.Enabled && (string.Equals(label, "Help", StringComparison.OrdinalIgnoreCase) || o.Id == 9))
+                    helpIdx = i;
+            }
+            Debug.Log($"ffx selftest arena: Triangle options:{opts}");
+            if (helpIdx < 0)
+            { Finish(false, "could not find enabled Help option in Triangle menu"); yield break; }
+
+            double start = Time.realtimeSinceStartupAsDouble;
+            double nextTap = 0;
+            while ((host.View.Current?.Menus.MainMask & ArenaState.MenuMask) == 0)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now - start > 10.0)
+                { Finish(false, $"Help screen did not open (mask=0x{host.View.Current?.Menus.MainMask:x})"); yield break; }
+                var cur = host.View.Current!;
+                if (now >= nextTap)
+                {
+                    if (cur.Menus.MainCursor < helpIdx) { host.TapUpdates(DownScan, 2); nextTap = now + 0.2; }
+                    else if (cur.Menus.MainCursor > helpIdx) { host.TapUpdates(UpScan, 2); nextTap = now + 0.2; }
+                    else { host.TapUpdates(ConfirmScan, 2); nextTap = now + 0.4; }
+                }
+                yield return null;
+            }
+
+            var arena = ui.Field.Arena;
+            yield return WaitUntil(() => arena.Open && arena.Model.Ready, "Help sa_menu ready", 8.0);
+            if (_done) yield break;
+            yield return WaitSeconds(0.3);
+
+            Debug.Log($"ffx selftest arena: Help open sbin={arena.State.Sbin} page={arena.State.Page}/{arena.State.PageCount} kind={arena.Model.Kind} title='{arena.Model.Title}' rows={arena.Model.GenericRows.Count} dialog={arena.Model.Dialog.Open} prev={arena.Model.HasPrevPage} next={arena.Model.HasNextPage}");
+            for (int i = 0; i < Math.Min(arena.Model.GenericRows.Count, 12); i++)
+            {
+                var r = arena.Model.GenericRows[i];
+                Debug.Log($"ffx selftest arena:   help[{i}] rec={r.RecIndex} foc={r.Focusable} sel={r.Selected} text='{r.Text}'");
+            }
+            if (arena.State.Sbin != ArenaState.SbinHelp)
+            { Finish(false, $"expected SbinHelp (5), got sbin={arena.State.Sbin}"); yield break; }
+            if (arena.Model.Kind != ArenaScreenKind.Generic)
+            { Finish(false, $"expected Generic kind for Help, got {arena.Model.Kind}"); yield break; }
+            if (arena.Model.GenericRows.Count == 0 && arena.Model.Title.Length == 0)
+            { Finish(false, "Help generic sa_menu rendered no rows or title"); yield break; }
+
+            if (_shotsDir != null)
+                yield return CaptureBothLooks(ui, "help-sbin5");
+
+            // Close Help back to Triangle menu cleanly
+            yield return CloseArenaCleanly(host, ui);
+            if (_done) yield break;
+            Finish(true, $"non-arena sa_menu Help (sbin=5) verified (rows={arena.Model.GenericRows.Count}, title='{arena.Model.Title}')");
         }
 
         private IEnumerator WaitForKeeperChoices(GameHost host, Ui ui)

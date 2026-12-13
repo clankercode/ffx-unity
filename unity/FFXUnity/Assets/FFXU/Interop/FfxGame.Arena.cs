@@ -15,12 +15,16 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_arena_state(IntPtr g, out NativeMethods.Buffer state);
 
+#if !FFXU_RELEASE || UNITY_EDITOR
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_arena_seed_for_self_check(IntPtr g, int unlocked);
+#endif
 
         private bool _noArenaCaptures;
         private bool _noArenaState;
+#if !FFXU_RELEASE || UNITY_EDITOR
         private bool _noArenaSeed;
+#endif
 
         /// <summary>Fixed byte size of the <c>"FXAC"</c> v1 capture table (16 + 139 * 12 = 1684).</summary>
         public const int ArenaCapturesBytes = 1684;
@@ -64,11 +68,16 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// Self-checks only (<c>--selftest-arena</c>): queues seeding Monster Arena unlock flags and sample captures
-        /// on a developer save. Refused outside <c>--selftest-arena</c>.
+        /// Self-checks only (<c>--selftest-arena</c>, development builds only): queues seeding Monster Arena unlock
+        /// flags and sample captures on a developer save. Compiled out in release builds and refused by native outside
+        /// <c>--selftest-arena</c>.
         /// </summary>
         public bool SelfCheckSeedArena(bool unlocked)
         {
+#if FFXU_RELEASE && !UNITY_EDITOR
+            _ = unlocked;
+            return false;
+#else
             if (_game == IntPtr.Zero || _noArenaSeed) return false;
             try
             {
@@ -79,6 +88,7 @@ namespace FFXU.Interop
                 _noArenaSeed = true;
                 return false;
             }
+#endif
         }
     }
 }

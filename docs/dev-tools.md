@@ -1430,7 +1430,8 @@ The Monster Arena screens (pre-unlock capture list, unlocked area selector, per-
 - `--selftest-arena=probe --devsave=82 --assume-focus [--arena-unlocked=0|1] [--arena-shots=DIR]`: seeds unlocked or pre-unlock Monster Arena flags on a developer save, warps to `nagi07` (map 307), walks to the Arena Keeper (`n049`, actor 8241), and logs the dialogue choices.
 - `--selftest-arena=preunlock --devsave=82 --assume-focus [--arena-capture-choice=N] [--arena-shots=DIR]`: verifies the pre-unlock capture list (`mon_boku` pages 18-19), paging Prev/Next by mouse driver, both looks (Remastered & Classic), and closing via Back.
 - `--selftest-arena=unlocked --devsave=82 --assume-focus [--arena-fight-choice=N] [--arena-shots=DIR]`: verifies `ffxu_arena_captures`, Area Select, Besaid Fiend List, "not caught" notice modal, Fight Confirm Yes/No modal (Fee & Remaining Gil), Cancel back, Area Conquest creations, and launching a live training battle in both looks.
-- `--selftest-arena=shops --devsave=82 --assume-focus [--arena-weapon-choice=N] [--arena-item-choice=N] [--arena-shots=DIR]`: verifies the Monster Arena's Weapon Shop and Item Shop in both looks. Every wait enforces a 5 s stall fail guard.
+- `--selftest-arena=shops --devsave=82 --assume-focus [--arena-weapon-choice=N] [--arena-item-choice=N] [--arena-shots=DIR]`: verifies the Monster Arena's Weapon Shop and Item Shop in both looks.
+- `--selftest-arena=help --devsave=82 --assume-focus [--arena-shots=DIR]`: opens Triangle › Help (non-arena `sa_menu`, `SA_MENU_SBIN == 5`, shared `MainMask` bit 11), verifies the generic fallback in both looks, and closes cleanly. Every wait enforces a 5 s stall fail guard.
 
 ## Formation (lane B117)
 

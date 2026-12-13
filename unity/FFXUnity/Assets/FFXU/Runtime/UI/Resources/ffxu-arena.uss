@@ -345,6 +345,10 @@ Button.arena-page-btn:hover {
     -unity-font-style: bold;
 }
 
+.arena-generic-dimmed {
+    color: #7c9798;
+}
+
 /* ---- footer ---- */
 .arena-footer {
     flex-direction: row;
@@ -533,7 +537,8 @@ Button.arena-modal-btn-selected {
 }
 
 .arena-classic Button.arena-area-cell-dimmed,
-.arena-classic .arena-fiend-row-dimmed {
+.arena-classic .arena-fiend-row-dimmed,
+.arena-classic .arena-generic-dimmed {
     color: #7c81a6;
     background-color: rgba(12, 15, 38, 0.78);
     border-color: #3a3f6b;
