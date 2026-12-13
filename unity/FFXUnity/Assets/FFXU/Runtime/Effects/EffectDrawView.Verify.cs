@@ -91,10 +91,10 @@ namespace FFXU.Runtime.Effects
         }
 
         /// <summary>A draw's primitives: the old per-corner checks on the same draw, compared with what the flags gave.</summary>
-        private void VerifyPrimitives(Draw d, int first, int used)
+        private void VerifyPrimitives(Draw d, int first, int used, bool checkUv)
         {
             Grow(ref _verifyIndices, first + d.IndexCount + 3);
-            int old = AppendPrimitives(Capture, d, _verifyIndices, first);
+            int old = AppendPrimitives(Capture, d, _verifyIndices, first, checkUv);
             if (old != used || !_indices.AsSpan(first, used - first).SequenceEqual(_verifyIndices.AsSpan(first, old - first)))
                 VerifyFail($"capture {Capture.Update}: primitives of draw at {d.First} differ ({used - first} vs {old - first} indices)");
         }
