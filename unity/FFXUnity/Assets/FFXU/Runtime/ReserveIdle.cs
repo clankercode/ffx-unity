@@ -107,6 +107,7 @@ namespace FFXU.Runtime
         /// <summary>A model name's character id (<c>kind &lt;&lt; 12 | number</c>): c001 is 1, m009 0x1009; -1 unknown.</summary>
         internal static int CharacterId(string model)
         {
+            if (model.StartsWith("x2_", StringComparison.OrdinalIgnoreCase)) model = model.Substring(3);
             if (model.Length != 4) return -1;
             int kind = model[0] switch { 'c' => 0, 'm' => 1, 'n' => 2, 's' => 3, 'w' => 4, 'f' => 5, 'k' => 6, _ => -1 };
             if (kind < 0 || !int.TryParse(model.AsSpan(1), out int number)) return -1;

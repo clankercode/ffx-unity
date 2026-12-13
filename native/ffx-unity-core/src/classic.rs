@@ -1053,6 +1053,15 @@ impl Classic {
         Some(serde_json::Value::Array(list).to_string())
     }
 
+    /// Lane B302: whether sibling `data/FFX2_Data.vbf` is present beside `FFX_Data.vbf`.
+    #[must_use]
+    pub fn has_x2_archive(&self) -> bool {
+        let Some(o) = lock(&self.open).clone() else {
+            return false;
+        };
+        o.importer.has_x2_archive()
+    }
+
     /// Lane B208: model `name`'s per-strand PS2 cloth parameters as JSON
     /// (`ffx_import::Importer::character_cloth_params`). `None` without the archive.
     #[must_use]

@@ -71,5 +71,7 @@ int ffxu_c_smoke(void) {
     if (ffxu_char_rename_apply(NULL, 0, "Tidus", buf, sizeof buf) >= 0 || !*buf) return 31;
     /* review B208: cloth params take the game handle first (as the header says); a NULL name is refused */
     if (ffxu_classic_cloth_params(NULL, NULL, buf, sizeof buf) >= 0 || !*buf) return 32;
+    /* lane B302: no archive opened in smoke test, so FFX2_Data.vbf check returns 0 cleanly */
+    if (ffxu_classic_has_x2_archive() != 0) return 33;
     return 0;
 }
