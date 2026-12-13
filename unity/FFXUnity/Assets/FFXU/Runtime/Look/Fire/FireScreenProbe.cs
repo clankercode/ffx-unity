@@ -205,7 +205,8 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass > EffectDrawView.PassDtt || d.LineList || d.Vertices == 0 || d.IndexCount < 3 || d.First < 0 || d.IndexFirst < 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass > EffectDrawView.PassDtt || d.LineList || visible == 0 || d.IndexCount < 3 || d.First < 0 || d.IndexFirst < 0) continue;
                 string? did = idOf(i);
                 if (!FireDetector.MatchesAnyId(did, id, mirroredId, extraId1, extraId2))
                     continue;
@@ -214,10 +215,10 @@ namespace FFXU.Runtime.Looks.Fire
                 if (look.Textured && (string.IsNullOrEmpty(d.Texture) || d.Texture == "NoTexture")) continue;
                 var material = view.ProbeMaterial(i);
                 if (material == null) { Rewind(v0, i0, p0); return false; } // its texture is still loading
-                if (_partCount >= MaxParts || _vertexCount + d.Vertices > MaxVertices) { Rewind(v0, i0, p0); return false; }
+                if (_partCount >= MaxParts || _vertexCount + visible > MaxVertices) { Rewind(v0, i0, p0); return false; }
                 int first = _indexCount;
                 int baseV = _vertexCount;
-                int end = Math.Min(d.First + d.Vertices, vertLimit);
+                int end = Math.Min(d.First + visible, vertLimit);
                 for (int v = d.First; v < end; v++)
                 {
                     int o = baseV + (v - d.First);
@@ -232,12 +233,12 @@ namespace FFXU.Runtime.Looks.Fire
                 for (int k = d.IndexFirst; k + 2 < idxEnd; k += 3)
                 {
                     int a = frame.Indices[k], b = frame.Indices[k + 1], c = frame.Indices[k + 2];
-                    if (a >= d.Vertices || b >= d.Vertices || c >= d.Vertices || a == b || b == c || a == c) continue;
+                    if (a >= visible || b >= visible || c >= visible || a == b || b == c || a == c) continue;
                     int va = d.First + a, vb = d.First + b, vc = d.First + c;
                     if (va >= end || vb >= end || vc >= end) continue;
-                    if (!EffectDrawView.Blendable(frame.Positions[va], frame.Colours[va])
-                        || !EffectDrawView.Blendable(frame.Positions[vb], frame.Colours[vb])
-                        || !EffectDrawView.Blendable(frame.Positions[vc], frame.Colours[vc]))
+                    if (!EffectDrawView.ValidVertex(frame, va, look.Textured)
+                        || !EffectDrawView.ValidVertex(frame, vb, look.Textured)
+                        || !EffectDrawView.ValidVertex(frame, vc, look.Textured))
                         continue;
                     if (_indexCount + 3 > MaxIndices) { Rewind(v0, i0, p0); return false; }
                     // the same winding the Classic look draws (X mirror reverses it)
