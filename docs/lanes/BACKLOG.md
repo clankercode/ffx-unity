@@ -816,6 +816,12 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
   `ModdingTests.NativeCapsStopPatternDos` tripping the shared "a test changed the machine's real settings files"
   guard (settings.json hash changed mid-run), not its own assertion. Follow-up: find what writes the real
   settings.json during EditMode runs (another Unity job or player on this machine?) and make the guard name it.
+  → **lane B286 `settings-guard`** (agy Neon). **Landed 9c90a547a** (bb94e5e97; Opus medium review: land with
+  follow-ups, 1 fix dcc18c402: no /proc scan without the user's own UID, the scan can't throw; dead helpers cut).
+  Cause: the owner's own FFXU player on the real data folder saves `settings.json` and `mod-stores/` without a
+  `Player.log` line. The guard now names each changed file (size, time), finds a live player of this user on the
+  real folder through `/proc`, and turns that into Inconclusive with its PID; a test write still fails hard.
+  Owner tip: play with `--data-dir=...` while EditMode runs are going.
 - Queued, to brief when a slot frees:
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
