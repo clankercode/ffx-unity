@@ -156,40 +156,60 @@ state. It is the same key the self-test's stall check uses (lane B213).
   allocations minus reclaimed) from cumulative bytes allocated. `--pc-menu-alloc-trace` adds per-system growth and
   the slow systems around each open, to find allocators.
 
-### Interface scale (lane B273)
+### Interface scale (lanes B273, B280)
 
-- **Settings › Interface › Interface scale** is a slider from 30% to 400%,
-  logarithmic so 100% sits near the middle. It snaps to round stops: 5% steps
-  below 100%, 10% to 200%, 25% above. Left/Right, the pad and the mouse wheel
-  step one stop and apply at once; a mouse drag shows the value as it moves
-  and applies it when the button is let go.
-- **The new 100% is 0.8× the size before** (owner, 2026-12-13). The setting
-  (`UserSettings.UiScale`, 1 = 100%) is unchanged: an old settings file reads
-  100% and gets the smaller size, with no migration.
+- **Settings › Interface › Interface scale** is a logarithmic slider over the
+  current window's own range, with a "100%" button that resets it. Left/Right,
+  the pad and the mouse wheel step one stop; confirm (Enter, the pad's South)
+  resets to 100%. Keys, pad and wheel apply each stop at once. A held drag
+  shows each stop it reaches (knob and value) and applies it when the drag
+  rests on it for 0.2 s or ends: a new size is a relayout of the whole panel
+  (about 34 ms at 1080p, 50 ms with the Esc menu up, measured on x-left), so
+  applying every stop the pointer passes was a hitch per stop. The row reads
+  the pointer itself against the track's place on the screen (re-read after
+  each mid-drag apply), so a new size never moves the stop under the pointer.
+  A move within a stop costs nothing. `PcMenuScaleRow`.
+- **The range is the window's** (lane B280, `InterfaceScale`):
+  - top: what fits, `FitPanel(w, h) / 0.8`. The panel scales with the screen
+    (Expand), so every landscape window has the same layout area and stops at
+    162%; a 9:16 window stops at 121%.
+  - floor: body text (22 panel units, `.ui-game`) at 7 physical pixels, so a
+    bigger window goes smaller: 40% at 1280×720, 27% at 1920×1080, 20% at
+    3440×1440, 14% at 3840×2160, 36% at 1080×1920.
+  - stops: 1% below 20%, 2% to 50%, 5% to 100%, 10% above (each 4-10% of the
+    size), with the window's floor and top as the ends.
+  - stored: `UserSettings.UiScale` is clamped once on load to 5%-162% and kept
+    inside it as the user's choice; a window draws it held to its own range
+    (`InterfaceScale.Shown`) and the row shows what is drawn. B273's 400% loads
+    as 162%.
+- **The new 100% is 0.8× the size before** (owner, 2026-12-13): an old
+  settings file reads 100% and gets the smaller size, with no migration.
 - **One function gives the panel scale**: `InterfaceScale.Panel(setting)` =
-  0.8 × setting, at most `InterfaceScale.FitPanel()`: the largest panel scale
-  at which the window's layout area still holds the area every view was
-  checked in (1280×720 at 1.3, where the battle party panel and CTB list
-  nearly meet). The panel scales with the screen (Expand), so every landscape
-  window (1280×720, 1920×1080, 3440×1440, 3840×2160, 4:3) has that same room
-  and stops at 162%; a portrait window fits less. Larger settings are kept and
-  shown as "400% (fits at 162%)". `Ui` re-applies the scale each frame, so a
-  resized window gets what fits. `Ui.SetScale(setting)`, `Ui.Awake`, `SkipFmvButton` and
-  `SkipTutorialButton` read it; the bug report writes both the setting and the
-  panel scale. Self-test flags that take a UI scale (`--gear-ui-scale`,
-  `--blitz-ui-scale`, `--tutorial-ui-scale`, `--portrait-ui-scale`) take the
-  setting, 30 to 400. `--ui-scale=P` (`150`, `150%` or `1.5`) sets it for a
-  run, for checks and pictures (with `--selftest-ux --ux-shots=DIR`: the Esc
-  menu, every Settings page and a dialogue choice; `--selftest-battle`: a
-  battle). Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
-- **The Esc menu and Settings box** is sized in screen percent while its
-  rows grow with the scale, so above 106% (panel scale 0.85) it takes nearly
-  the whole window (`pc-shell-large`, `PauseView.FitShell`, checked each open
-  frame so a slider change while open applies at once). At 125% the old
-  compact box cut off "Quit to desktop" at 16:9.
-- Not scaled by it: the developer overlays (F9, F12: `DevPanelScale`), the
-  loading screen, the setup flow and the mods' panels, which keep their own
-  sizes as before.
+  0.8 × the setting the window shows. `Ui` re-applies it each frame, so a
+  resized window gets its own range. `Ui`, `SkipFmvButton`,
+  `SkipTutorialButton`, the loading screen and the save-page preview read it;
+  the bug report writes both the setting and the panel scale. The loading
+  screen follows it down but stops at panel scale 1 (`LoadingView.MaxPanelScale`):
+  its list fills 484 of 504 units there and would clip above.
+- **Boxes sized in window percent follow the scale** (`ScaledBox`, lane B280):
+  below 100% a box keeps its 100% size in panel units, so the whole view
+  shrinks as one and lays out as it does at 100%; above 100% it grows with its
+  rows up to ~96% of the window. Users: the Esc menu's shell
+  (`PauseView.FitShell`, each open frame; it replaces B273's fixed
+  `LargeShellAbove` 0.85, which did not know a portrait window), the
+  Operations, debug launcher and test helper boxes, the battle's status line
+  and the dialogue box's 68% width cap (below 100% only). Sizes in panel units
+  (the Triangle pages' `max-width: 1120px`, rows, fonts) scale already.
+- **Not scaled by it, on purpose**: the developer overlays (F9, F12, FPS:
+  `DevPanelScale`, their own setting), the state overlay, the movie view (a
+  picture, not UI), the setup flow (first run, before settings exist) and the
+  mods' panels (mods place them in their own units).
+- Self-test flags that take a UI scale (`--ui-scale`, `--gear-ui-scale`,
+  `--blitz-ui-scale`, `--tutorial-ui-scale`, `--portrait-ui-scale`) take a
+  percent (`150`, `150%`), a factor (`1.5`) or `min`/`max` (the window's floor
+  or top). With `--selftest-ux --ux-shots=DIR`: the Esc menu, every Settings
+  page and a dialogue choice; `--selftest-battle`: a battle; `--selftest-menu`:
+  the Triangle menu. Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
 
 ### Subtitle size (lane B282)
 

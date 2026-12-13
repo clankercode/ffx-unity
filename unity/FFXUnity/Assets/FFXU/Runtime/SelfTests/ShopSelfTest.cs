@@ -272,7 +272,8 @@ namespace FFXU.Runtime.SelfTests
             // Optional 130% UI scale check: verify panel bounds stay inside screen.
             if (_scaleShot || _shotsDir != null)
             {
-                // lane B273: the largest Interface scale (400%; drawn at InterfaceScale.MaxPanelScale, the old 130%)
+                // lane B273/B280: the largest Interface scale (162%; drawn at InterfaceScale.MaxPanelScale, the old
+                // 130%)
                 ui.SetScale(InterfaceScale.Max);
                 yield return WaitSeconds(0.25);
                 var bounds = shop.PanelBounds;

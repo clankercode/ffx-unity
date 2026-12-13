@@ -79,6 +79,14 @@ namespace FFXU.Runtime.UI.Blitz
         public readonly byte[] Player = new byte[Slots], Mark = new byte[Slots];
         public readonly short[] Setup = new short[SetupStats * Slots];
         public readonly byte[] WindowMessage = new byte[Windows];
+        // lane B283 (auto Tech Copy): this run's counts and the window now (bytes 788..800)
+        public ushort TechCopyChances, TechCopyPresses, TechCopyCopied, TechCopyMissed;
+        /// <summary>The last result's technique (dictionary 27, 0 none) and learner (dictionary 26, 0xff none).</summary>
+        public byte TechCopyLastTech, TechCopyLastPlayer = 0xff;
+        /// <summary>0x01 the window is open, 0x02 FFXU holds Confirm, 0x04 auto Tech Copy is on.</summary>
+        public byte TechCopyFlags;
+        /// <summary>The window's half (1 first, 2 second: the only one a press can work in, 3 over).</summary>
+        public byte TechCopyPhase;
 
         public BlitzState() { Clear(); }
 
@@ -120,6 +128,8 @@ namespace FFXU.Runtime.UI.Blitz
             for (int i = 0; i < Slots; i++) { Player[i] = 0xff; Mark[i] = 0xff; }
             Array.Clear(Setup, 0, Setup.Length);
             for (int i = 0; i < Windows; i++) WindowMessage[i] = 0xff;
+            TechCopyChances = TechCopyPresses = TechCopyCopied = TechCopyMissed = 0;
+            TechCopyLastTech = 0; TechCopyLastPlayer = 0xff; TechCopyFlags = 0; TechCopyPhase = 0;
         }
 
         /// <summary>
@@ -186,6 +196,14 @@ namespace FFXU.Runtime.UI.Blitz
             for (int s = 0; s < Slots; s++) { Player[s] = b[492 + s]; Mark[s] = b[508 + s]; }
             for (int i = 0; i < Setup.Length; i++) Setup[i] = BinaryPrimitives.ReadInt16LittleEndian(b.Slice(524 + 2 * i));
             for (int w = 0; w < Windows; w++) WindowMessage[w] = b[780 + w];
+            TechCopyChances = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(788));
+            TechCopyPresses = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(790));
+            TechCopyCopied = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(792));
+            TechCopyMissed = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(794));
+            TechCopyLastTech = b[796];
+            TechCopyLastPlayer = b[797];
+            TechCopyFlags = b[798];
+            TechCopyPhase = b[799];
             return true;
         }
 

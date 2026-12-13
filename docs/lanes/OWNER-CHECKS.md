@@ -1960,6 +1960,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      load's time limit.
      Result:
 
+264. **Summon effects hold steady** (B271 summon-looks, 2349abd0c). Summon Shiva: the cold air at her feet no longer
+     flickers, and the ice shards and her face look right (not reproduced on our head). Summon Anima from the
+     overhead arrival camera: is the dark smudge or junk on the floor tiles still there? (Not checked at that camera.)
+     Result:
+265. **Interface scale slider** (B280 ui-scale-2, 67ee16c87). Settings › Interface › Interface scale: drag the
+     slider (the menu resizes when you pause or let go, never jumps), Esc mid-drag keeps the stop you were on;
+     Left/Right, pad and wheel step once. Top 162% (121% portrait), floor 27% at 1080p, 14% at 4K: is it readable?
+     **Question:** should Enter or the pad's South on Interface scale / Subtitle size reset them to 100%, or do nothing?
+     Result:
+266. **Auto Tech Copy in blitzball** (B283 blitz-techcopy, b25a6206e). At half-time Set Mark an opponent with a
+     technique your swimmer lacks, turn on Settings › Game › Blitzball › Auto Tech Copy (or `--blitz-auto-techcopy`).
+     When the "Techcopy!" banner slides in, FFXU presses Confirm in its second half; you see "learns"/"failed" and a
+     toast. Try ×1 and ×4; with it Off nothing is pressed for you.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
