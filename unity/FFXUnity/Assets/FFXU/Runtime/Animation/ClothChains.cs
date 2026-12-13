@@ -144,6 +144,11 @@ namespace FFXU.Runtime.Animation
         private readonly Transform? _headBone, _chestBone, _hipsBone, _leftArmBone, _rightArmBone;
         private readonly Transform? _leftUpperLeg, _leftLowerLeg, _leftFoot;
         private readonly Transform? _rightUpperLeg, _rightLowerLeg, _rightFoot;
+        // review (B302): the body bones (chest, hips, legs, head) are read once per Tick into these, not once per link
+        // per capsule: a draped link did ~20 Transform.position reads (each a native call walking the hierarchy).
+        // Chain bones are leaves under these, so nothing in the tick moves them and the values are exact.
+        private bool _hasDrape;
+        private Vector3 _pHead, _pChest, _pHips, _pLUpper, _pLLower, _pLFoot, _pRUpper, _pRLower, _pRFoot;
         /// <summary>For diagnostics and tests: largest angular deflection from rest (degrees) in the last tick.</summary>
         public float LastMaxAngleDeg { get; private set; }
         /// <summary>Number of chains managed by this driver.</summary>
@@ -168,6 +173,8 @@ namespace FFXU.Runtime.Animation
             _rightUpperLeg = rightUpperLeg;
             _rightLowerLeg = rightLowerLeg;
             _rightFoot = rightFoot;
+            foreach (var c in chains)
+                if (c.Spec.DrapeWithGravity) _hasDrape = true;
         }
 
         /// <summary>
@@ -356,6 +363,7 @@ namespace FFXU.Runtime.Animation
         {
             LastMaxAngleDeg = 0f;
             float stepDt = Mathf.Clamp(dt, 0f, 0.05f);
+            if (_hasDrape) SnapshotBody();
             ClothMode? globalOverride = ClothModes.Override;
 
             for (int c = 0; c < _chains.Length; c++)
@@ -460,7 +468,7 @@ namespace FFXU.Runtime.Animation
                 {
                     Vector3 outward = ComputeOutwardHorizontal(st, origin, st.Transforms[0].position);
                     float bias = spec.OutwardBias;
-                    if (_chestBone != null && st.Transforms[0].position.y > _chestBone.position.y)
+                    if (_chestBone != null && st.Transforms[0].position.y > _pChest.y)
                         bias = Mathf.Max(bias, 0.24f);
                     targetDir = (Vector3.down + outward * bias).normalized;
                 }
@@ -578,7 +586,7 @@ namespace FFXU.Runtime.Animation
         {
             // For neck/head-mounted chains (e.g. back braid or front scarf), the root link's own rest direction
             // tells which side of the torso it belongs on even when the character leans sharply forward running.
-            if (_chestBone != null && chainRoot.y > _chestBone.position.y && st.LinkCount > 0 && st.Transforms[0].parent != null)
+            if (_chestBone != null && chainRoot.y > _pChest.y && st.LinkCount > 0 && st.Transforms[0].parent != null)
             {
                 Vector3 rootRest = st.Transforms[0].parent.rotation * (st.RestLocalRot[0] * st.RestLocalDir[0]);
                 rootRest.y = 0f;
@@ -588,14 +596,14 @@ namespace FFXU.Runtime.Animation
             Vector3 axisPoint;
             if (_chestBone != null && _hipsBone != null)
             {
-                Vector3 a = _hipsBone.position, b = _chestBone.position;
+                Vector3 a = _pHips, b = _pChest;
                 Vector3 ab = b - a;
                 float ab2 = ab.sqrMagnitude;
                 float t = ab2 > 1e-8f ? Mathf.Clamp01(Vector3.Dot(chainRoot - a, ab) / ab2) : 0.5f;
                 axisPoint = a + ab * t;
             }
-            else if (_chestBone != null) axisPoint = _chestBone.position;
-            else if (_hipsBone != null) axisPoint = _hipsBone.position;
+            else if (_chestBone != null) axisPoint = _pChest;
+            else if (_hipsBone != null) axisPoint = _pHips;
             else return Vector3.zero;
 
             Vector3 delta = chainRoot - axisPoint;
@@ -608,41 +616,54 @@ namespace FFXU.Runtime.Animation
             return delta.sqrMagnitude > 1e-6f ? delta.normalized : Vector3.zero;
         }
 
+        private void SnapshotBody()
+        {
+            if (_headBone != null) _pHead = _headBone.position;
+            if (_chestBone != null) _pChest = _chestBone.position;
+            if (_hipsBone != null) _pHips = _hipsBone.position;
+            if (_leftUpperLeg != null) _pLUpper = _leftUpperLeg.position;
+            if (_leftLowerLeg != null) _pLLower = _leftLowerLeg.position;
+            if (_leftFoot != null) _pLFoot = _leftFoot.position;
+            if (_rightUpperLeg != null) _pRUpper = _rightUpperLeg.position;
+            if (_rightLowerLeg != null) _pRLower = _rightLowerLeg.position;
+            if (_rightFoot != null) _pRFoot = _rightFoot.position;
+        }
+
         private bool ResolveBodyCapsules(ref Vector3 tip, Vector3 origin, float worldScale)
         {
             bool pushed = false;
             float torsoLen = _chestBone != null && _hipsBone != null
-                ? Vector3.Distance(_chestBone.position, _hipsBone.position)
+                ? Vector3.Distance(_pChest, _pHips)
                 : 3.5f * worldScale;
             if (_chestBone != null && _hipsBone != null)
             {
                 float torsoR = Mathf.Clamp(torsoLen * 0.32f, 0.08f * worldScale, 1.45f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, _hipsBone.position, _chestBone.position, torsoR);
+                pushed |= PushOutCapsule(ref tip, origin, _pHips, _pChest, torsoR);
                 if (_headBone != null)
                 {
-                    Vector3 neckTop = Vector3.Lerp(_chestBone.position, _headBone.position, 0.65f);
-                    pushed |= PushOutCapsule(ref tip, origin, _chestBone.position, neckTop, torsoR * 0.85f);
+                    Vector3 neckTop = Vector3.Lerp(_pChest, _pHead, 0.65f);
+                    pushed |= PushOutCapsule(ref tip, origin, _pChest, neckTop, torsoR * 0.85f);
                 }
             }
             if (_leftUpperLeg != null && _leftLowerLeg != null)
             {
-                float thighR = Mathf.Clamp(Vector3.Distance(_leftUpperLeg.position, _leftLowerLeg.position) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, _leftUpperLeg.position, _leftLowerLeg.position, thighR);
+                float thighR = Mathf.Clamp(Vector3.Distance(_pLUpper, _pLLower) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
+                pushed |= PushOutCapsule(ref tip, origin, _pLUpper, _pLLower, thighR);
             }
             if (_rightUpperLeg != null && _rightLowerLeg != null)
             {
-                float thighR = Mathf.Clamp(Vector3.Distance(_rightUpperLeg.position, _rightLowerLeg.position) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, _rightUpperLeg.position, _rightLowerLeg.position, thighR);
+                float thighR = Mathf.Clamp(Vector3.Distance(_pRUpper, _pRLower) * 0.33f, 0.08f * worldScale, 1.35f * worldScale);
+                pushed |= PushOutCapsule(ref tip, origin, _pRUpper, _pRLower, thighR);
             }
             if (_leftLowerLeg != null && _leftFoot != null)
             {
-                float shinR = Mathf.Clamp(Vector3.Distance(_leftLowerLeg.position, _leftFoot.position) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, _leftLowerLeg.position, _leftFoot.position, shinR);
+                float shinR = Mathf.Clamp(Vector3.Distance(_pLLower, _pLFoot) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
+                pushed |= PushOutCapsule(ref tip, origin, _pLLower, _pLFoot, shinR);
             }
             if (_rightLowerLeg != null && _rightFoot != null)
             {
-                float shinR = Mathf.Clamp(Vector3.Distance(_rightLowerLeg.position, _rightFoot.position) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
-                pushed |= PushOutCapsule(ref tip, origin, _rightLowerLeg.position, _rightFoot.position, shinR);
+                float shinR = Mathf.Clamp(Vector3.Distance(_pRLower, _pRFoot) * 0.20f, 0.05f * worldScale, 0.85f * worldScale);
+                pushed |= PushOutCapsule(ref tip, origin, _pRLower, _pRFoot, shinR);
             }
             return pushed;
         }
