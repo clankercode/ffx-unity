@@ -20,8 +20,9 @@ namespace FFXU.Runtime.SelfTests
     /// <c>ffx msg-pages: PAGE w=1 n=2 shown=0.183s upd=11 presses=0 byPress=True more=False speed=2.00 ...</c>.
     /// It presses Confirm once a page has been up <c>--pages-read-ms</c> (1500) real milliseconds, as a reader does.
     /// A page that was opened by our Confirm and went away in under <c>--pages-min-ms</c> (1000) with no press of ours
-    /// is a FAST page: the run fails on any. Ends after <c>--pages-seconds</c> (180) or 8 s of player control after
-    /// the last talk; fails after 30 s without a page change or a talk.
+    /// is a FAST page; a page with another after it (<c>{01}</c>) that went away because the window closed is SKIPPED
+    /// (the pages after it were never shown). The run fails on either. Ends after <c>--pages-seconds</c> (180) or 8 s
+    /// of player control after the last talk; fails after 30 s without a page change or a talk.
     /// </summary>
     internal sealed class MsgPagesTest : MonoBehaviour
     {
@@ -43,10 +44,10 @@ namespace FFXU.Runtime.SelfTests
         private readonly SelfTestProgress _stall = new("MsgPages", 30.0);
         private double _readSeconds = 1.5, _minSeconds = 1.0, _endAt, _lastPress = -1, _controlSince = -1, _bootDeadline;
         private readonly List<int> _talks = new();
-        private int _talkIdx, _pages, _fast, _progress, _talkPages;
+        private int _talkIdx, _pages, _fast, _skipped, _progress, _talkPages;
         private double _talkAt = -1, _lastActivity;
         private bool _done, _ready;
-        private string _fastList = "";
+        private string _fastList = "", _skippedList = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -91,7 +92,7 @@ namespace FFXU.Runtime.SelfTests
             }
             if (_stall.Check(now, "pages", _progress, "the next message page"))
             { Finish(false, _stall.Message); return; }
-            if (now > _endAt) { Finish(_fast == 0 && _pages > 0, _pages == 0 ? "no message page was seen" : Summary()); return; }
+            if (now > _endAt) { Finish(_fast == 0 && _skipped == 0 && _pages > 0, _pages == 0 ? "no message page was seen" : Summary()); return; }
 
             string lang = MessageView.LanguageCode(s.World.Language);
             var seen = new HashSet<uint>();
@@ -158,7 +159,7 @@ namespace FFXU.Runtime.SelfTests
                     return;
                 }
                 bool talksDone = _talkIdx >= _talks.Count && (_talkAt < 0 || now - _talkAt > 4.0);
-                if (talksDone && _pages > 0 && now - _controlSince > 8.0) { Finish(_fast == 0, Summary()); return; }
+                if (talksDone && _pages > 0 && now - _controlSince > 8.0) { Finish(_fast == 0 && _skipped == 0, Summary()); return; }
                 if (talksDone && _pages == 0 && now - _controlSince > 25.0) { Finish(false, "player control and no message page in 25 s"); return; }
             }
             else _controlSince = -1;
@@ -171,6 +172,13 @@ namespace FFXU.Runtime.SelfTests
             _lastActivity = now;
             double shown = now - page.OpenedAt;
             bool fast = page.OpenedByPress && page.Presses == 0 && shown < _minSeconds;
+            // a page that says another follows ({01}) but the window closed: the pages after it were never shown
+            bool skipped = page.More && why == "window closed";
+            if (skipped)
+            {
+                _skipped++;
+                _skippedList += string.Format(CultureInfo.InvariantCulture, " w{0}#{1}", window, page.Index);
+            }
             if (fast)
             {
                 _fast++;
@@ -179,11 +187,11 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
                 "ffx msg-pages: PAGE w={0} n={1} shown={2:F3}s upd={3} presses={4} byPress={5} more={6} speed={7:F2} end={8}{9} text=\"{10}\"",
                 window, page.Index, shown, update - page.OpenedUpdate, page.Presses, page.OpenedByPress, page.More, speed, why,
-                fast ? " FAST" : "", Preview(page.Text)));
+                (fast ? " FAST" : "") + (skipped ? " SKIPPED" : ""), Preview(page.Text)));
         }
 
-        private string Summary() => string.Format(CultureInfo.InvariantCulture, "{0} pages, {1} fast{2}", _pages, _fast,
-            _fast > 0 ? ":" + _fastList : "");
+        private string Summary() => string.Format(CultureInfo.InvariantCulture, "{0} pages, {1} fast{2}, {3} skipped{4}", _pages,
+            _fast, _fast > 0 ? ":" + _fastList : "", _skipped, _skipped > 0 ? ":" + _skippedList : "");
 
         private static string Preview(string text)
         {

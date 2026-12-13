@@ -113,6 +113,10 @@ const ESTIMATED_MACRO_CHARS: u32 = 4;
 pub const FAST_LOCK_DIVISOR: u32 = 10;
 /// Real-time floor in milliseconds so an instant double press cannot skip two lines.
 pub const FLOOR_MS: u64 = 150;
+/// Lane B294: the game's updates per second at ×1 (a voiced line's ×1 time on screen is its updates over this).
+pub const X1_UPDATES_PER_SECOND: u64 = 30;
+/// Lane B294: the longest a voice's end is held back above ×1 (real milliseconds).
+pub const VOICE_HOLD_CAP_MS: u64 = 4000;
 
 static START: OnceLock<Instant> = OnceLock::new();
 static TRACE: OnceLock<bool> = OnceLock::new();
@@ -436,6 +440,12 @@ pub struct Slot {
     /// Lane B294: the page the lock belongs to (`+0x94`, its first byte); a
     /// new value is a new page with its own lock.
     pub page_ptr: u32,
+    /// Lane B294: `SndGetStreamState` said the line's voice plays (its end can be held).
+    pub voice_heard: bool,
+    /// Lane B294: when (wall ms) a held voice end is let through; 0 until the voice first ends.
+    pub voice_hold_until_ms: u64,
+    /// Lane B294: Confirm was pressed while the voice end was held: let it through now.
+    pub voice_released: bool,
 }
 
 impl Slot {
@@ -488,6 +498,22 @@ impl Slot {
         self.classic_ticks = classic_ticks;
         self.fast_ticks = compute_fast_lock_ticks(classic_ticks);
     }
+
+    /// Lane B294: whether the end of this line's voice must still read as playing. The game closes a voiced line
+    /// when its voice ends, after the same game updates at any speed; above ×1 that is less real time (×2 half,
+    /// ×4 a quarter: "Yeah!" 0.60 s at ×1, 0.15 s at ×4). So above ×1, from the first time the voice reads as
+    /// ended, the end is held until the line has been up as long as at ×1 (its updates so far over
+    /// [`X1_UPDATES_PER_SECOND`], at most [`VOICE_HOLD_CAP_MS`]) or Confirm releases it. At ×1 never.
+    pub fn hold_voice_end(&mut self, now_ms: u64, speed: f64) -> bool {
+        if !self.active || !self.voice_heard || self.voice_released || speed <= 1.01 {
+            return false;
+        }
+        if self.voice_hold_until_ms == 0 {
+            let x1_ms = u64::from(self.ticks_open) * 1000 / X1_UPDATES_PER_SECOND;
+            self.voice_hold_until_ms = self.opened_ms.saturating_add(x1_ms.min(VOICE_HOLD_CAP_MS)).max(1);
+        }
+        now_ms < self.voice_hold_until_ms
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -528,6 +554,9 @@ impl Tracker {
                 classic_ticks: 0,
                 fast_ticks: 0,
                 page_ptr: 0,
+                voice_heard: false,
+                voice_hold_until_ms: 0,
+                voice_released: false,
             }; 8],
             pass_id: 0,
             force_busy: None,
@@ -665,10 +694,46 @@ fn any_window_open(e: &Exec) -> bool {
 
 fn on_snd_get_stream_state(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(e, args);
-    if e.is_main() && ret.eax != 0 {
-        lock().mark_all_voiced();
+    if !e.is_main() {
+        return ret;
     }
-    ret
+    if ret.eax != 0 {
+        let mut t = lock();
+        t.mark_all_voiced();
+        for s in &mut t.slots {
+            if s.active {
+                s.voice_heard = true;
+            }
+        }
+        return ret;
+    }
+    // Lane B294: above ×1 a voiced field line stays up as long as at ×1 (see `Slot::hold_voice_end`).
+    if e.mem().read::<u8>(BTL_STATUS) != 0 {
+        return ret;
+    }
+    let speed = crate::media::requested_speed();
+    let now_ms = wall_ms();
+    let mut held = None;
+    {
+        let mut t = lock();
+        for (i, s) in t.slots.iter_mut().enumerate() {
+            let first = s.voice_hold_until_ms == 0;
+            if s.hold_voice_end(now_ms, speed) {
+                held = Some((i, first, s.ticks_open, s.voice_hold_until_ms.saturating_sub(s.opened_ms)));
+                break;
+            }
+        }
+    }
+    let Some((w, first, ticks, x1_ms)) = held else {
+        return ret;
+    };
+    if first && trace_enabled() {
+        let (tick, upd) = tick_and_update(e);
+        eprintln!(
+            "ffxu msg-trace: VOICE_HOLD tick={tick} upd={upd} ms={now_ms} w={w} ticks_open={ticks} x1_ms={x1_ms} speed={speed:.2}"
+        );
+    }
+    Ret::eax(1)
 }
 
 /// Lane B294: the game's crawl lock (in game ticks) of the page message record `mw` shows now:
@@ -744,6 +809,7 @@ fn on_open_window_and_message(e: &mut Exec, args: &Args, next: Next) -> Ret {
         classic_ticks,
         fast_ticks,
         page_ptr,
+        ..Slot::default()
     };
     lock().slots[win as usize] = slot;
 
@@ -1131,6 +1197,14 @@ fn on_control_message_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
         t.block_pad_mask = 0;
         if voice {
             t.mark_all_voiced();
+        }
+        // Lane B294: Confirm lets a held voice end through (as a press during the voice does at ×1).
+        if mem.read::<u16>(TO_PAD_TRIG) & 0x20 != 0 {
+            for s in &mut t.slots {
+                if s.voice_hold_until_ms != 0 {
+                    s.voice_released = true;
+                }
+            }
         }
         for (i, slot) in t.slots.iter_mut().enumerate() {
             if !slot.active {
@@ -1540,6 +1614,7 @@ mod tests {
             classic_ticks: 85,
             fast_ticks: 9,
             page_ptr: 0,
+            ..Slot::default()
         };
         // Press inside tick lock and floor: finish crawl and hold.
         assert_eq!(
@@ -1583,6 +1658,7 @@ mod tests {
             classic_ticks: 30,
             fast_ticks: 3,
             page_ptr: 0,
+            ..Slot::default()
         };
         assert_eq!(
             line2.decide_press(5200, 2, 3, 0, ATEL_MODE_WAITING),
@@ -1610,6 +1686,7 @@ mod tests {
             classic_ticks: 39,
             fast_ticks: 4,
             page_ptr: 0x1234,
+            ..Slot::default()
         };
         // Page 1 of 2 (`[+0x98]` = 0x01), unlocked, still crawling: finish its crawl, hold.
         assert_eq!(
@@ -1692,6 +1769,7 @@ mod tests {
             classic_ticks: 100,
             fast_ticks: 10,
             page_ptr: 0,
+            ..Slot::default()
         };
 
         // TOGetMessageStatus holds status at 2 while inside the lock.
@@ -1728,5 +1806,42 @@ mod tests {
             bad,
             OsString::from("--msg-trace"),
         ]));
+    }
+
+    #[test]
+    fn a_voiced_line_stays_up_as_long_as_at_x1_above_x1() {
+        // "Tidus: Yeah!" (nagi00): the game closes it when the voice ends, 18 updates after it opened.
+        let mut s = Slot {
+            active: true,
+            voice_heard: true,
+            ticks_open: 18,
+            opened_ms: 10_000,
+            ..Slot::default()
+        };
+        // ×1: never held (the game's own timing).
+        let mut x1 = s;
+        assert!(!x1.hold_voice_end(10_600, 1.0));
+        // ×2: the voice ends after 0.3 s real; held until 0.6 s (18 updates at ×1), then let through.
+        assert!(s.hold_voice_end(10_300, 2.0));
+        assert_eq!(s.voice_hold_until_ms, 10_600);
+        assert!(s.hold_voice_end(10_599, 2.0));
+        assert!(!s.hold_voice_end(10_600, 2.0));
+        // ×4 likewise; Confirm releases it at once.
+        let mut q = Slot {
+            active: true,
+            voice_heard: true,
+            ticks_open: 16,
+            opened_ms: 0,
+            ..Slot::default()
+        };
+        assert!(q.hold_voice_end(150, 4.0));
+        q.voice_released = true;
+        assert!(!q.hold_voice_end(160, 4.0));
+        // An unvoiced line, or one long past the cap, is never held past the cap.
+        let mut u = Slot { active: true, ticks_open: 90, ..Slot::default() };
+        assert!(!u.hold_voice_end(100, 2.0));
+        let mut long = Slot { active: true, voice_heard: true, ticks_open: 600, ..Slot::default() };
+        assert!(long.hold_voice_end(3999, 4.0));
+        assert!(!long.hold_voice_end(VOICE_HOLD_CAP_MS, 4.0));
     }
 }
