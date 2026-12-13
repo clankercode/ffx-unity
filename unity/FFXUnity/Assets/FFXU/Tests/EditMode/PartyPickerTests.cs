@@ -860,5 +860,100 @@ namespace FFXU.Tests
                 PartyPickerStage.ResetModelBasesCacheForTest();
             }
         }
+
+        [Test]
+        public void GearCrossingScreenEdgeIsBroughtInsideWhileUnclippedMembersKeepTodaysFraming()
+        {
+            const float stageAspect = PartyPickerStage.StageAspect;
+            var card = new Rect(0f, 0f, 165f, 350f); // halfH = 175, cardCenterX = 82.5
+            float halfH = 0.5f * card.height;
+            float cardCenterX = card.x + 0.5f * card.width;
+
+            // 1. A member whose gear does not cross the cell or screen edge keeps exactly today's framing (zero shift, body centred).
+            var (midShift, midScale) = PickerFraming.FitCellHorizontal(-0.55f, 0.55f, stageAspect);
+            Assert.That(midShift, Is.EqualTo(0f));
+            Assert.That(midScale, Is.EqualTo(1f));
+            var midQuad = PickerFraming.PlaceOverflowQuad(card, stageAspect, -0.55f, 0.55f, midShift, safeLeft: -250f, safeRight: 950f);
+            Assert.That(midQuad.height, Is.EqualTo(card.height).Within(1e-4f));
+            Assert.That(midQuad.center.x, Is.EqualTo(cardCenterX).Within(1e-4f));
+
+            // 2. A member with wide left-pointing gear (Tidus's sword) in a middle slot: off-axis frustum captures the sword
+            //    with zero body shrink (scale = 1), and PlaceOverflowQuad cancels camShift so the body stays at cardCenterX.
+            var (wideShift, wideScale) = PickerFraming.FitCellHorizontal(-1.35f, 0.60f, stageAspect, margin: 0.04f);
+            Assert.That(wideScale, Is.EqualTo(1f), "wide sword fits in stage cell without shrinking body");
+            Assert.That(wideShift, Is.LessThan(0f), "frustum shifts left to include the blade tip");
+            var midWideQuad = PickerFraming.PlaceOverflowQuad(card, stageAspect, -1.35f, 0.60f, wideShift, safeLeft: -350f, safeRight: 950f);
+            float bodyU = 0.5f - 0.5f * wideShift / stageAspect;
+            float bodyScreenX = midWideQuad.xMin + bodyU * midWideQuad.width;
+            Assert.That(bodyScreenX, Is.EqualTo(cardCenterX).Within(1e-3f), "unclamped body keeps exact card centre");
+
+            // 3. The same wide-gear member on the leftmost card (safeLeft = -30): shifted right just enough to keep the blade tip inside safeLeft.
+            const float safeLeft = -30f;
+            var leftClamped = PickerFraming.PlaceOverflowQuad(card, stageAspect, -1.35f, 0.60f, wideShift, safeLeft: safeLeft, safeRight: 1100f);
+            Assert.That(leftClamped.height, Is.EqualTo(card.height).Within(1e-4f), "body is never shrunk");
+            float tipU = 0.5f + 0.5f * (-1.35f - wideShift) / stageAspect;
+            Assert.That(tipU, Is.GreaterThan(0f).And.LessThan(1f), "blade tip stays inside the offscreen cell");
+            float tipScreenX = leftClamped.xMin + tipU * leftClamped.width;
+            Assert.That(tipScreenX, Is.EqualTo(safeLeft).Within(1e-3f), "blade tip lands cleanly inside the left safe screen edge");
+
+            // 4. A member with wide right-pointing gear (Auron's greatsword) on the rightmost card (safeRight = 195): brought inside safeRight.
+            var (rightShift, rightScale) = PickerFraming.FitCellHorizontal(-0.50f, 1.15f, stageAspect, margin: 0.04f);
+            Assert.That(rightScale, Is.EqualTo(1f));
+            const float safeRight = 195f;
+            var rightClamped = PickerFraming.PlaceOverflowQuad(card, stageAspect, -0.50f, 1.15f, rightShift, safeLeft: -1000f, safeRight: safeRight);
+            Assert.That(rightClamped.height, Is.EqualTo(card.height).Within(1e-4f));
+            float swordTipU = 0.5f + 0.5f * (1.15f - rightShift) / stageAspect;
+            float swordTipScreenX = rightClamped.xMin + swordTipU * rightClamped.width;
+            Assert.That(swordTipScreenX, Is.EqualTo(safeRight).Within(1e-3f), "greatsword tip lands cleanly inside the right safe screen edge");
+            // And the same member with plenty of room (21:9) is not shifted at all.
+            var rightWide = PickerFraming.PlaceOverflowQuad(card, stageAspect, -0.50f, 1.15f, rightShift, safeLeft: -1000f, safeRight: cardCenterX + 1.15f * halfH + 40f);
+            float rightBodyU = 0.5f - 0.5f * rightShift / stageAspect;
+            Assert.That(rightWide.xMin + rightBodyU * rightWide.width, Is.EqualTo(cardCenterX).Within(1e-3f));
+        }
+
+        [Test]
+        public void OffAxisPerspectiveMapsShiftedFrustumExactlyToCellUv()
+        {
+            const float fov = 18f, aspect = PartyPickerStage.StageAspect, near = 1f, far = 20f;
+            // Zero shift matches Matrix4x4.Perspective bit-for-bit.
+            var sym = PickerFraming.OffAxisPerspective(fov, aspect, 0f, near, far);
+            var std = UnityEngine.Matrix4x4.Perspective(fov, aspect, near, far);
+            for (int i = 0; i < 16; i++)
+                Assert.That(sym[i], Is.EqualTo(std[i]).Within(1e-6f));
+
+            // Non-zero camShift shifts NDC x by -camShift / aspect at any depth.
+            const float camShift = -0.25f;
+            var proj = PickerFraming.OffAxisPerspective(fov, aspect, camShift, near, far);
+            float tanHalf = UnityEngine.Mathf.Tan(fov * 0.5f * UnityEngine.Mathf.Deg2Rad);
+            foreach (float depth in new[] { 3.5f, 8.0f })
+            {
+                foreach (float p in new[] { camShift - aspect, 0f, camShift + aspect })
+                {
+                    var camPt = new UnityEngine.Vector4(p * depth * tanHalf, 0f, -depth, 1f);
+                    var clip = proj * camPt;
+                    float ndcX = clip.x / clip.w;
+                    float expected = (p - camShift) / aspect;
+                    Assert.That(ndcX, Is.EqualTo(expected).Within(1e-5f), $"depth={depth} p={p}");
+                }
+            }
+
+            // Ultra-wide gear exceeding 2 * (stageAspect - margin) falls back to scaling so nothing clips.
+            var (ultraShift, ultraScale) = PickerFraming.FitCellHorizontal(-2.0f, 1.6f, aspect, margin: 0.04f);
+            Assert.That(ultraScale, Is.GreaterThan(1f));
+            Assert.That((-2.0f / ultraScale) - ultraShift, Is.GreaterThanOrEqualTo(-(aspect - 0.04f) - 1e-4f));
+            Assert.That((1.6f / ultraScale) - ultraShift, Is.LessThanOrEqualTo((aspect - 0.04f) + 1e-4f));
+
+            // ScreenOverflow & FitScreenExtent: zero overflow and scale 1 whenever gear fits within clean plinth shift.
+            Assert.That(PickerFraming.ScreenOverflow(-0.6f, 0.6f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0f));
+            Assert.That(PickerFraming.FitScreenExtent(-0.6f, 0.6f, -0.7f, 5.0f, 0.2f), Is.EqualTo(1f));
+            // Within clean plinth shift (-0.85 >= -0.7 - 0.2): still zero overflow and scale 1.
+            Assert.That(PickerFraming.ScreenOverflow(-0.85f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0f));
+            Assert.That(PickerFraming.FitScreenExtent(-0.85f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(1f));
+            // Past clean plinth shift (-1.35 < -0.9): reports positive overflow and minimal pull-back scale to fit within -0.9.
+            Assert.That(PickerFraming.ScreenOverflow(-1.35f, 0.5f, -0.7f, 5.0f, 0.2f), Is.EqualTo(0.45f).Within(1e-4f));
+            float sc = PickerFraming.FitScreenExtent(-1.35f, 0.5f, -0.7f, 5.0f, 0.2f);
+            Assert.That(sc, Is.EqualTo(1.5f).Within(1e-4f));
+            Assert.That(-1.35f / sc, Is.EqualTo(-0.9f).Within(1e-4f));
+        }
     }
 }
