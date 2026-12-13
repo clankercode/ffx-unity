@@ -48,6 +48,7 @@ namespace FFXU.Runtime.UI.Battle
         private string _p2IdleNote = "";
         private long _p2Plays;
         private int _p2Frames;
+        private int _reopenClicks; // lane B284: Party clicks made for the reopen step
         private Vector2 _p1Point;
         private int _lockCureParty, _lockCureEnemy, _lockAttackEnemy, _lockAttackParty, _lockDriftPassed;
         private int _lockSub, _lockChooser = -1, _lockWantActor = -1, _lockSweepStep;
@@ -1028,6 +1029,7 @@ namespace FFXU.Runtime.UI.Battle
                     return;
                 }
                 _mouse!.Click(view, view.PartyButton.worldBound.center);
+                _reopenClicks++;
                 Go(45, now);
                 return;
             }
@@ -1037,7 +1039,9 @@ namespace FFXU.Runtime.UI.Battle
             {
                 if (!view.ReserveOpen || list.Window != BattleMenuView.ChangeWindow || view.ReserveRowCount == 0)
                 {
-                    if (now - _phaseAt > Stall) Finish(false, "part2-swap reopen: 0xa did not open again");
+                    // the button can show a moment before the game takes input on the new turn: click again
+                    if (now - _phaseAt > 2.5 && _reopenClicks < 8) { Go(44, now); return; }
+                    if (now - _phaseAt > Stall) Finish(false, $"part2-swap reopen: 0xa did not open again ({_reopenClicks} clicks)");
                     return;
                 }
                 var portraits = BattleHudView.Current?.Portraits;
