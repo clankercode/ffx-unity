@@ -807,6 +807,11 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
 - **Battle info** (mcyt06 1602 Protect/Shell/Nul* visible while aiming, 1607 Anima's overdrive gauge shown when the
   game shows one, kami00_a 1401 weapons on the party-switch portraits, maca02 1703 Encounters mod HP bars drawn for
   enemies out of view) → **lane B272 `battle-info`** (agy Neon; brief `docs/lanes/briefs/B272-battle-info.md`).
+  **Landed 4f5896f9c** (Opus high review: land with follow-ups, 4 fixes: limit fields pushed on change only (0 B/frame),
+  self-test aim race, an honest reserve check, fields moved to Lua API 11). Statuses while aiming, enemy Overdrive
+  gauges and the encounters mod's on-screen HP bars work; native 669/0/4, 294/294, sweep 3/3. Owner checks 256-258.
+  Not fixed: weapons on the switch portraits for members who start in reserve (the game never loads their weapon
+  actors) → **lane B284 `reserve-weapons`** (brief `docs/lanes/briefs/B284-reserve-weapons.md`; queued for a slot).
 - Queued, to brief when a slot frees:
   - **UI scale** (kami00_a 1355): 100% is too big; default to 0.8× of today's size, and a semi-logarithmic slider from
     30% to 400% with 100% near the middle (today `UiScale` is clamped 0.8-1.3). → **lane B273 `ui-scale`** (Opus
