@@ -862,6 +862,8 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (b) census the 0.05 head-spread rule in other pyrefly rooms;
   - (c) far-fly hue slightly cool;
   - (d) the ffx-rust scene-maps doc says blended layers write no depth: fix it upstream.
+  (a)-(c) → **lane B262 `farplane-polish`** (agy Neon, 2026-12-13 16:0x; brief
+  `docs/lanes/briefs/B262-farplane-polish.md`).
 - **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
   table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
