@@ -408,10 +408,10 @@ Button.arena-page-btn:hover {
 }
 
 .arena-article-side-by-side .arena-article-text-col {
-    flex-grow: 1;
+    flex-grow: 0;
     align-self: flex-start;
     min-width: 0;
-    max-width: 520px;
+    max-width: 500px;
 }
 
 .arena-article-block {

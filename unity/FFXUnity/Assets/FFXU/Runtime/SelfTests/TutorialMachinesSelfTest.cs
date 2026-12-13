@@ -116,9 +116,9 @@ namespace FFXU.Runtime.SelfTests
             yield return WalkAndOpenMonitor(host, ui, monitorWorker: workerHint);
             if (_done) yield break;
 
-            // 1. Main menu (Page 13: Tutorials, Fiend Info, Basic Controls, Basic Terms)
+            // 1. Main menu (Page 13: Tutorials, Fiend Info, Basic Terms on PC HD Remaster; + Basic Controls on console)
             if (arena.State.Sbin != ArenaState.SbinSphereMonitor || arena.Model.Kind != ArenaScreenKind.Generic
-                || arena.Model.GenericRows.Count < 4)
+                || arena.Model.GenericRows.Count < 3)
             {
                 Finish(false, $"unexpected Sphere Monitor root (sbin={arena.State.Sbin}, page={arena.State.Page}, kind={arena.Model.Kind}, rows={arena.Model.GenericRows.Count})");
                 yield break;
@@ -126,50 +126,29 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log($"ffx selftest tutorial-machines: root sbin={arena.State.Sbin} page={arena.State.Page} title='{arena.Model.Title}' rows={arena.Model.GenericRows.Count} exit={arena.Model.IsExitBack}");
             yield return CaptureBothLooks("01-smonitor-main");
 
-            // 1b. Tutorials submenu (row 0 -> Pages 10..12 depending on StoryProgress)
+            // 2. Tutorials submenu (row 0 -> Pages 10..12 depending on StoryProgress)
             int tutIdx = FindGenericIndex(arena.Model, "Tutorial");
             if (tutIdx < 0) tutIdx = 0;
             yield return ClickGenericAndWaitAnyPage(arena, tutIdx, 13, "Tutorials");
             if (_done) yield break;
             Debug.Log($"ffx selftest tutorial-machines: tutorials page={arena.State.Page} rows={arena.Model.GenericRows.Count} first='{(arena.Model.GenericRows.Count > 0 ? arena.Model.GenericRows[0].Text : "")}' back='{arena.BackButtonForTest.text}'");
-            yield return CaptureBothLooks("09-smonitor-tutorials");
+            yield return CaptureBothLooks("02-smonitor-tutorials");
             yield return BackAndWaitPage(arena, 13, "return from Tutorials");
             if (_done) yield break;
 
-            // 2. Fiend Info (row 1): B85 focus then confirm -> local Fiend Info page (e.g. Page 9 in Calm Lands, Page 4 in Kami)
+            // 3. Fiend Info: B85 focus then confirm -> local Fiend Info page (e.g. Page 9 in Calm Lands)
             int fiendIdx = FindGenericIndex(arena.Model, "Fiend");
             if (fiendIdx < 0) fiendIdx = 1;
             yield return ClickGenericAndWaitAnyPage(arena, fiendIdx, 13, "Fiend Info");
             if (_done) yield break;
             Debug.Log($"ffx selftest tutorial-machines: fiend-info page={arena.State.Page} rows={arena.Model.GenericRows.Count} first='{(arena.Model.GenericRows.Count > 0 ? arena.Model.GenericRows[0].Text : "")}' back='{arena.BackButtonForTest.text}'");
-            yield return CaptureBothLooks("02-smonitor-fiend-info");
+            yield return CaptureBothLooks("03-smonitor-fiend-info");
             yield return BackAndWaitPage(arena, 13, "return from Fiend Info");
-            if (_done) yield break;
-
-            // 3. Basic Controls -> Page 17 -> Normal Mode (row 0) -> Page 19 (help5 diagram-only)
-            int ctrlIdx = FindGenericIndex(arena.Model, "Basic Controls");
-            if (ctrlIdx < 0) ctrlIdx = 2;
-            yield return ClickGenericAndWaitPage(arena, ctrlIdx, 17, "Basic Controls");
-            if (_done) yield break;
-            yield return ClickGenericAndWaitPage(arena, 0, 19, "Basic Controls Normal Mode");
-            if (_done) yield break;
-            if (arena.Model.Kind != ArenaScreenKind.HelpArticle || !arena.Model.Article.HasPicture || arena.Model.Article.PictureId != 5)
-            {
-                Finish(false, $"Basic Controls Normal Mode expected HelpArticle pic=5, got kind={arena.Model.Kind} pic={arena.Model.Article.PictureId}");
-                yield break;
-            }
-            yield return WaitUntil(() => arena.ArticleDiagramForTest.image != null, "help5 diagram texture upload", 8.0);
-            if (_done) yield break;
-            Debug.Log($"ffx selftest tutorial-machines: controls diagram loaded {arena.ArticleDiagramForTest.image.width}x{arena.ArticleDiagramForTest.image.height} back='{arena.BackButtonForTest.text}'");
-            yield return CaptureBothLooks("03-smonitor-controls-diagram");
-            yield return BackAndWaitPage(arena, 17, "back to Basic Controls");
-            if (_done) yield break;
-            yield return BackAndWaitPage(arena, 13, "back to Sphere Monitor root");
             if (_done) yield break;
 
             // 4. Basic Terms -> Page 18 (2-column grid of 12 topics, NO leaked SFX label!)
             int termsIdx = FindGenericIndex(arena.Model, "Basic Terms");
-            if (termsIdx < 0) termsIdx = 3;
+            if (termsIdx < 0) termsIdx = arena.Model.GenericRows.Count - 1;
             yield return ClickGenericAndWaitPage(arena, termsIdx, 18, "Basic Terms");
             if (_done) yield break;
             if (arena.Model.Kind != ArenaScreenKind.AreaSelect || arena.Model.Areas.Count != 12)
@@ -200,7 +179,7 @@ namespace FFXU.Runtime.SelfTests
             yield return BackAndWaitPage(arena, 18, "back from Battle Mode");
             if (_done) yield break;
 
-            // 6. CTB Window (area 2, left col row 1) -> Page 23 (help7 side-by-side)
+            // 6. CTB Window -> Page 23 (help7 side-by-side)
             int ctbIdx = FindAreaIndex(arena.Model, "CTB");
             if (ctbIdx < 0) { Finish(false, "CTB Window cell not found in Basic Terms"); yield break; }
             yield return ClickAreaAndWaitPage(arena, ctbIdx, 23, "CTB Window");
@@ -212,12 +191,35 @@ namespace FFXU.Runtime.SelfTests
             }
             yield return WaitUntil(() => arena.ArticleDiagramForTest.image != null, "help7 diagram texture upload", 8.0);
             if (_done) yield break;
-            Debug.Log($"ffx selftest tutorial-machines: ctb diagram {arena.ArticleDiagramForTest.image.width}x{arena.ArticleDiagramForTest.image.height}");
+            string ctbLast = arena.Model.Article.BodyBlocks[arena.Model.Article.BodyBlocks.Count - 1];
+            if (!ctbLast.EndsWith(".", StringComparison.Ordinal))
+            {
+                Finish(false, $"CTB Window article appears truncated: '{ctbLast.Substring(Math.Max(0, ctbLast.Length - 40))}'");
+                yield break;
+            }
+            Debug.Log($"ffx selftest tutorial-machines: ctb diagram {arena.ArticleDiagramForTest.image.width}x{arena.ArticleDiagramForTest.image.height} len={ctbLast.Length}");
             yield return CaptureBothLooks("06-smonitor-ctb-sidebyside");
             yield return BackAndWaitPage(arena, 18, "back from CTB");
             if (_done) yield break;
 
-            // 7. Elements (prose-only article) -> Page 32
+            // 7. Overdrives -> Page 25 (help9 stacked diagram + prose)
+            int odIdx = FindAreaIndex(arena.Model, "Overdrive");
+            if (odIdx < 0) { Finish(false, "Overdrives cell not found in Basic Terms"); yield break; }
+            yield return ClickAreaAndWaitPage(arena, odIdx, 25, "Overdrives");
+            if (_done) yield break;
+            if (arena.Model.Kind != ArenaScreenKind.HelpArticle || arena.Model.Article.PictureId != 9)
+            {
+                Finish(false, $"Overdrives expected pic=9, got kind={arena.Model.Kind} pic={arena.Model.Article.PictureId}");
+                yield break;
+            }
+            yield return WaitUntil(() => arena.ArticleDiagramForTest.image != null, "help9 diagram texture upload", 8.0);
+            if (_done) yield break;
+            Debug.Log($"ffx selftest tutorial-machines: overdrives diagram {arena.ArticleDiagramForTest.image.width}x{arena.ArticleDiagramForTest.image.height}");
+            yield return CaptureBothLooks("07-smonitor-overdrives");
+            yield return BackAndWaitPage(arena, 18, "back from Overdrives");
+            if (_done) yield break;
+
+            // 8. Elements (prose-only article) -> Page 32
             int elemIdx = FindAreaIndex(arena.Model, "Elements");
             if (elemIdx < 0) { Finish(false, "Elements cell not found in Basic Terms"); yield break; }
             yield return ClickAreaAndWaitPage(arena, elemIdx, 32, "Elements");
@@ -227,16 +229,23 @@ namespace FFXU.Runtime.SelfTests
                 Finish(false, $"Elements expected prose HelpArticle, got kind={arena.Model.Kind} blocks={arena.Model.Article.BodyBlocks.Count}");
                 yield break;
             }
-            yield return CaptureBothLooks("07-smonitor-elements");
+            string elemLast = arena.Model.Article.BodyBlocks[arena.Model.Article.BodyBlocks.Count - 1];
+            if (!elemLast.EndsWith(".", StringComparison.Ordinal))
+            {
+                Finish(false, $"Elements article appears truncated: '{elemLast.Substring(Math.Max(0, elemLast.Length - 40))}'");
+                yield break;
+            }
+            Debug.Log($"ffx selftest tutorial-machines: elements len={elemLast.Length}");
+            yield return CaptureBothLooks("08-smonitor-elements");
             yield return BackAndWaitPage(arena, 18, "back from Elements");
             if (_done) yield break;
             yield return BackAndWaitPage(arena, 13, "back to Sphere Monitor root");
             if (_done) yield break;
 
-            // 8. Exit cleanly back to field control with no stuck taps
+            // 9. Exit cleanly back to field control with no stuck taps
             yield return CloseMonitorCleanly(host, ui);
             if (_done) yield break;
-            Finish(true, $"{host.View.Current?.World.Level} Sphere Monitor verified (main, tutorials, fiend-info, diagram, 2-col grid, callouts, side-by-side, prose, both looks, clean exit)");
+            Finish(true, $"{host.View.Current?.World.Level} Sphere Monitor verified (main, tutorials, fiend-info, 2-col grid, callouts, side-by-side, stacked, prose, both looks, clean exit)");
         }
 
         private IEnumerator RunKilika(GameHost host, Ui ui)
@@ -257,13 +266,15 @@ namespace FFXU.Runtime.SelfTests
                 rowNames.Append(arena.Model.GenericRows[i].Text);
             }
             Debug.Log($"ffx selftest tutorial-machines: kilika page={arena.State.Page} rows={arena.Model.GenericRows.Count} items=[{rowNames}]");
-            yield return CaptureBothLooks("08-kilika-smonitor-main");
+            yield return CaptureBothLooks("09-kilika-smonitor-main");
 
-            // Open Basic Controls (always present on Page 14) -> Page 17 -> Back
-            int ctrlIdx = FindGenericIndex(arena.Model, "Basic Controls");
-            if (ctrlIdx < 0) ctrlIdx = 0;
-            yield return ClickGenericAndWaitPage(arena, ctrlIdx, 17, "Kilika Basic Controls");
+            // Open Tutorials (Page 10..12 depending on StoryProgress) -> Back
+            int tutIdx = FindGenericIndex(arena.Model, "Tutorial");
+            if (tutIdx < 0) tutIdx = 0;
+            yield return ClickGenericAndWaitAnyPage(arena, tutIdx, 14, "Kilika Tutorials");
             if (_done) yield break;
+            Debug.Log($"ffx selftest tutorial-machines: kilika tutorials page={arena.State.Page} rows={arena.Model.GenericRows.Count} first='{(arena.Model.GenericRows.Count > 0 ? arena.Model.GenericRows[0].Text : "")}'");
+            yield return CaptureBothLooks("10-kilika-tutorials");
             yield return BackAndWaitPage(arena, 14, "back to Kilika root");
             if (_done) yield break;
             yield return CloseMonitorCleanly(host, ui);
@@ -318,7 +329,7 @@ namespace FFXU.Runtime.SelfTests
             yield return WaitUntil(() => arena.ArticleDiagramForTest.image != null, "help9 diagram upload", 8.0);
             if (_done) yield break;
             Debug.Log($"ffx selftest tutorial-machines: help overdrives diagram {arena.ArticleDiagramForTest.image.width}x{arena.ArticleDiagramForTest.image.height}");
-            yield return CaptureBothLooks("10-help-overdrives");
+            yield return CaptureBothLooks("11-help-overdrives");
 
             // Back -> Basic Terms -> Help root -> Triangle -> Field
             yield return BackAndWaitPage(arena, 3, "back to Help Basic Terms");
