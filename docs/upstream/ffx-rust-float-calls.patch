@@ -1,0 +1,249 @@
+diff --git a/crates/ffx-hook/src/ported/chara.rs b/crates/ffx-hook/src/ported/chara.rs
+index 61663d1..5e022f6 100644
+--- a/crates/ffx-hook/src/ported/chara.rs
++++ b/crates/ffx-hook/src/ported/chara.rs
+@@ -57,7 +57,8 @@ fn st0_cdecl(f: u32, args: &[u32]) -> f64 {
+         [a] => ffx_bridge::route::cdecl(f, &[a]),
+         [a, b] => ffx_bridge::route::cdecl(f, &[a, b]),
+         [a, b, c] => ffx_bridge::route::cdecl(f, &[a, b, c]),
+-        _ => f64::NAN,
++        // none or more words: up to 12, `ST0` at the x87's precision
++        _ => super::call_cdecl_f64(f, args),
+     }
+ }
+ 
+diff --git a/crates/ffx-hook/src/ported/map.rs b/crates/ffx-hook/src/ported/map.rs
+index de5b095..109b30e 100644
+--- a/crates/ffx-hook/src/ported/map.rs
++++ b/crates/ffx-hook/src/ported/map.rs
+@@ -5084,10 +5084,11 @@ fn call_float(f: u32, args: camera::FArgs<'_>) -> f64 {
+         camera::FArgs::Stack(&[a, b, c]) => {
+             f64::from(ffx_bridge::route::cdecl::<f32>(f, &[a, b, c]))
+         }
+-        camera::FArgs::Stack(a) => {
+-            crate::log::log(&format!("map: no float call of {} words", a.len()));
+-            f64::NAN
+-        }
++        // wider cdecl functions returning a float (`rcAngle2D`, four
++        // words, from `op_circle_cross_007e6e50`): up to 12 words, `ST0`
++        // popped at the x87's precision (a NaN here once reached
++        // `_CIcos` and stopped the game in Anima's overdrive)
++        camera::FArgs::Stack(a) => super::call_cdecl_f64(f, a),
+     }
+ }
+ 
+diff --git a/crates/ffx-hook/src/ported/system.rs b/crates/ffx-hook/src/ported/system.rs
+index 7db05c1..8c211b5 100644
+--- a/crates/ffx-hook/src/ported/system.rs
++++ b/crates/ffx-hook/src/ported/system.rs
+@@ -63,10 +63,8 @@ fn fcall<M>(_mem: &mut M, sym: u32, args: &[u32]) -> f64 {
+         [a, b, c, d] => ffx_bridge::route::cdecl(f, &[a, b, c, d]),
+         [a, b, c, d, e] => ffx_bridge::route::cdecl(f, &[a, b, c, d, e]),
+         [a, b, c, d, e, g] => ffx_bridge::route::cdecl(f, &[a, b, c, d, e, g]),
+-        _ => {
+-            crate::log::log(&format!("system: no float call of {} words", args.len()));
+-            f64::NAN
+-        }
++        // wider ones: up to 12 words, `ST0` at the x87's precision
++        _ => super::call_cdecl_f64(f, args),
+     }
+ }
+ 
+diff --git a/crates/ffx-host/src/crt_math.rs b/crates/ffx-host/src/crt_math.rs
+index b0bee60..ad1a2e7 100644
+--- a/crates/ffx-host/src/crt_math.rs
++++ b/crates/ffx-host/src/crt_math.rs
+@@ -2293,29 +2293,37 @@ pub type SseFn = fn(&Exec, f64) -> Option<f64>;
+ /// The same for the two-operand ones (`xmm0`, `xmm1`).
+ pub type Sse2Fn = fn(&Exec, f64, f64) -> Option<f64>;
+ 
+-/// The two-operand SSE2 functions with a Rust side (`Exec::call_sse2`).
++/// The two-operand SSE2 functions with a Rust side (`Exec::call_sse2`);
++/// without the DLL every case has a result (as [`intrinsic`]).
+ #[must_use]
+ pub fn sse2_function(name: &str) -> Option<Sse2Fn> {
+     match name.strip_prefix("MSVCR110.dll!")? {
+-        "_libm_sse2_pow_precise" => Some(pow_precise),
++        "_libm_sse2_pow_precise" => Some(|e, x, y| {
++            pow_precise(e, x, y).or_else(|| fallback(e, 13).then(|| ieee2(x, y, f64::powf)))
++        }),
+         _ => None,
+     }
+ }
+ 
+-/// The SSE2 functions with a Rust side (`Exec::call_sse`), by import.
++/// The SSE2 functions with a Rust side (`Exec::call_sse`), by import;
++/// without the DLL every case has a result (as [`intrinsic`]).
+ #[must_use]
+ pub fn sse_function(name: &str) -> Option<SseFn> {
+     match name.strip_prefix("MSVCR110.dll!")? {
+-        "_libm_sse2_sin_precise" => Some(|e, x| sin_cos_precise(e, &SIN_PRECISE, x)),
+-        "_libm_sse2_cos_precise" => Some(|e, x| sin_cos_precise(e, &COS_PRECISE, x)),
+-        "_libm_sse2_tan_precise" => Some(tan_precise),
+-        "_libm_sse2_sqrt_precise" => Some(sqrt_precise),
+-        "_libm_sse2_atan_precise" => Some(atan_precise),
+-        "_libm_sse2_acos_precise" => Some(acos_precise),
+-        "_libm_sse2_asin_precise" => Some(asin_precise),
+-        "_libm_sse2_log_precise" => Some(log_precise),
+-        "_libm_sse2_exp_precise" => Some(exp_precise),
+-        "_libm_sse2_log10_precise" => Some(log10_precise),
++        "_libm_sse2_sin_precise" => Some(|e, x| {
++            sin_cos_precise(e, &SIN_PRECISE, x).or_else(|| ieee_sse(e, x, 14, f64::sin))
++        }),
++        "_libm_sse2_cos_precise" => Some(|e, x| {
++            sin_cos_precise(e, &COS_PRECISE, x).or_else(|| ieee_sse(e, x, 15, f64::cos))
++        }),
++        "_libm_sse2_tan_precise" => Some(|e, x| tan_precise(e, x).or_else(|| ieee_sse(e, x, 16, f64::tan))),
++        "_libm_sse2_sqrt_precise" => Some(|e, x| sqrt_precise(e, x).or_else(|| ieee_sse(e, x, 17, f64::sqrt))),
++        "_libm_sse2_atan_precise" => Some(|e, x| atan_precise(e, x).or_else(|| ieee_sse(e, x, 18, f64::atan))),
++        "_libm_sse2_acos_precise" => Some(|e, x| acos_precise(e, x).or_else(|| ieee_sse(e, x, 19, f64::acos))),
++        "_libm_sse2_asin_precise" => Some(|e, x| asin_precise(e, x).or_else(|| ieee_sse(e, x, 20, f64::asin))),
++        "_libm_sse2_log_precise" => Some(|e, x| log_precise(e, x).or_else(|| ieee_sse(e, x, 21, f64::ln))),
++        "_libm_sse2_exp_precise" => Some(|e, x| exp_precise(e, x).or_else(|| ieee_sse(e, x, 22, f64::exp))),
++        "_libm_sse2_log10_precise" => Some(|e, x| log10_precise(e, x).or_else(|| ieee_sse(e, x, 23, f64::log10))),
+         _ => None,
+     }
+ }
+@@ -2386,26 +2394,129 @@ pub fn operands(name: &str) -> usize {
+ }
+ 
+ /// The Rust side of the x87 intrinsic `name` (`MSVCR110.dll!_CIcos`, ...).
++///
++/// Without the DLL (always so without Unicorn) a case the exact port hands
++/// on (a NaN or an infinity, a domain error, an overflow, another control
++/// word, an unknown DLL build) has no export to run and would stop the
++/// game at the import's stub (`_CIcos` of a NaN in Anima's overdrive,
++/// FFXU lane B265): [`ieee_x87`] gives the IEEE result there instead,
++/// a NaN operand quieted and a domain error the indefinite NaN, as the
++/// DLL's handler leaves them. With the DLL nothing changes.
+ #[must_use]
+ pub fn intrinsic(name: &str) -> Option<X87Fn> {
+     match name.strip_prefix("MSVCR110.dll!")? {
+-        "_CIsin" => Some(|e, st| sin_cos(e, &SIN, st)),
+-        "_CIcos" => Some(|e, st| sin_cos(e, &COS, st)),
+-        "_CIsqrt" => Some(sqrt),
+-        "_CItan" => Some(tan),
+-        "_CIatan" => Some(atan),
+-        "_CIacos" => Some(acos),
+-        "_CIasin" => Some(asin),
+-        "_CIpow" => Some(pow),
+-        "_CIsinh" => Some(|e, st| hyperbolic(e, st, Hyp::Sinh)),
+-        "_CIcosh" => Some(|e, st| hyperbolic(e, st, Hyp::Cosh)),
+-        "_CItanh" => Some(|e, st| hyperbolic(e, st, Hyp::Tanh)),
+-        "_CIatan2" => Some(atan2),
+-        "_CIfmod" => Some(fmod),
++        "_CIsin" => Some(|e, st| sin_cos(e, &SIN, st).or_else(|| ieee_x87(e, st, 0, f64::sin))),
++        "_CIcos" => Some(|e, st| sin_cos(e, &COS, st).or_else(|| ieee_x87(e, st, 1, f64::cos))),
++        "_CIsqrt" => Some(|e, st| sqrt(e, st).or_else(|| ieee_x87(e, st, 2, f64::sqrt))),
++        "_CItan" => Some(|e, st| tan(e, st).or_else(|| ieee_x87(e, st, 3, f64::tan))),
++        "_CIatan" => Some(|e, st| atan(e, st).or_else(|| ieee_x87(e, st, 4, f64::atan))),
++        "_CIacos" => Some(|e, st| acos(e, st).or_else(|| ieee_x87(e, st, 5, f64::acos))),
++        "_CIasin" => Some(|e, st| asin(e, st).or_else(|| ieee_x87(e, st, 6, f64::asin))),
++        // st = [x, y]: x^y
++        "_CIpow" => Some(|e, st| pow(e, st).or_else(|| ieee_x87_2(e, st, 7, f64::powf))),
++        "_CIsinh" => Some(|e, st| {
++            hyperbolic(e, st, Hyp::Sinh).or_else(|| ieee_x87(e, st, 8, f64::sinh))
++        }),
++        "_CIcosh" => Some(|e, st| {
++            hyperbolic(e, st, Hyp::Cosh).or_else(|| ieee_x87(e, st, 9, f64::cosh))
++        }),
++        "_CItanh" => Some(|e, st| {
++            hyperbolic(e, st, Hyp::Tanh).or_else(|| ieee_x87(e, st, 10, f64::tanh))
++        }),
++        // st = [y, x]: atan2(y, x)
++        "_CIatan2" => Some(|e, st| atan2(e, st).or_else(|| ieee_x87_2(e, st, 11, f64::atan2))),
++        // st = [x, y]: the remainder of x / y (Rust's `%` is C's fmod)
++        "_CIfmod" => Some(|e, st| fmod(e, st).or_else(|| ieee_x87_2(e, st, 12, |x, y| x % y))),
+         _ => None,
+     }
+ }
+ 
++/// Whether the player's `MSVCR110.dll` is mapped (Unicorn builds that
++/// load it): its export takes the cases the Rust side hands on.
++fn with_dll(e: &Exec) -> bool {
++    e.shared().dll(CRT_FILE).is_some()
++}
++
++/// The indefinite NaN (`0xfff8...`): the x87's and the DLL's result for a
++/// domain error.
++const INDEFINITE_F64: f64 = f64::from_bits(0xfff8_0000_0000_0000);
++
++/// `f(x)` by IEEE rules, for [`intrinsic`] and [`sse_function`] without
++/// the DLL: a NaN operand quieted, a NaN result (a domain error) the
++/// indefinite NaN.
++fn ieee1(x: f64, f: fn(f64) -> f64) -> f64 {
++    if x.is_nan() {
++        return f64::from_bits(x.to_bits() | (1 << 51));
++    }
++    let r = f(x);
++    if r.is_nan() { INDEFINITE_F64 } else { r }
++}
++
++/// [`ieee1`] for two operands: a NaN operand (the first, as the x87's
++/// order puts them) quieted.
++fn ieee2(a: f64, b: f64, f: fn(f64, f64) -> f64) -> f64 {
++    if a.is_nan() || b.is_nan() {
++        return ext_to_f64(through_handler(nan_of(ext_of(a), ext_of(b))));
++    }
++    let r = f(a, b);
++    if r.is_nan() { INDEFINITE_F64 } else { r }
++}
++
++/// The imports [`fallback`] counts, by its `which`: the 13 `_CI*`
++/// intrinsics, then the 11 `_libm_sse2_*_precise` functions.
++const FALLBACK_NAMES: [&str; 24] = [
++    "_CIsin", "_CIcos", "_CIsqrt", "_CItan", "_CIatan", "_CIacos", "_CIasin", "_CIpow",
++    "_CIsinh", "_CIcosh", "_CItanh", "_CIatan2", "_CIfmod",
++    "_libm_sse2_pow_precise", "_libm_sse2_sin_precise", "_libm_sse2_cos_precise",
++    "_libm_sse2_tan_precise", "_libm_sse2_sqrt_precise", "_libm_sse2_atan_precise",
++    "_libm_sse2_acos_precise", "_libm_sse2_asin_precise", "_libm_sse2_log_precise",
++    "_libm_sse2_exp_precise", "_libm_sse2_log10_precise",
++];
++
++/// Which imports have taken [`fallback`] in this process (bit `which`).
++static FALLBACK_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++
++/// Whether import `which` ([`FALLBACK_NAMES`]) takes the IEEE result: only
++/// without the DLL. The first time each import does, a line names it
++/// (a note and stderr, the player's log), so a fallback that hides a bug
++/// elsewhere (a NaN from a call that went wrong) still shows once.
++fn fallback(e: &Exec, which: usize) -> bool {
++    if with_dll(e) {
++        return false;
++    }
++    let bit = 1u32 << which;
++    let seen = FALLBACK_SEEN.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
++    if seen & bit == 0 {
++        let line = format!(
++            "crt_math: {} without MSVCR110.dll: a case the exact port hands on \
++             (NaN, infinity, domain error, other control word) took the IEEE result \
++             (first time; later ones are not logged)",
++            FALLBACK_NAMES.get(which).copied().unwrap_or("?")
++        );
++        eprintln!("ffx-host: {line}");
++        crate::log::note(&line);
++    }
++    true
++}
++
++/// An x87 intrinsic of one operand without the DLL: [`ieee1`]; `None`
++/// with the DLL (its export runs) or another operand count.
++fn ieee_x87(e: &Exec, st: &[f64], which: usize, f: fn(f64) -> f64) -> Option<Ext> {
++    let &[x] = st else { return None };
++    fallback(e, which).then(|| ext_of(ieee1(x, f)))
++}
++
++/// [`ieee_x87`] for the two-operand intrinsics: `st` is `[ST1, ST0]`.
++fn ieee_x87_2(e: &Exec, st: &[f64], which: usize, f: fn(f64, f64) -> f64) -> Option<Ext> {
++    let &[a, b] = st else { return None };
++    fallback(e, which).then(|| ext_of(ieee2(a, b, f)))
++}
++
++/// An SSE2 function without the DLL: [`ieee1`] (as [`ieee_x87`]).
++fn ieee_sse(e: &Exec, x: f64, which: usize, f: fn(f64) -> f64) -> Option<f64> {
++    fallback(e, which).then(|| ieee1(x, f))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
