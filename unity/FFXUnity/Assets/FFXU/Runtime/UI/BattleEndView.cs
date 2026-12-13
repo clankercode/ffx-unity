@@ -112,7 +112,7 @@ namespace FFXU.Runtime.UI
         private ResultsSizeAnimator _doneOpacityAnim, _backOpacityAnim;
         private bool _firstOpenRender, _apHeightLocked, _spoilsHeightLocked;
         private int _apColsTarget = 1, _apColsShown = 1;
-        private bool _apCompactSwapped, _lastExchangeForAnim, _lastHeldForAnim, _lastGearFull, _trayWantEmpty = true;
+        private bool _apCompactSwapped, _apWaitingSync, _lastExchangeForAnim, _lastHeldForAnim, _lastGearFull, _trayWantEmpty = true;
         private bool _lastFrameAnimating;
         private float _lastFrameCurveStep;
         private float _lastPanelStep, _lastApStep, _lastSpoilsStep, _lastItemsStep, _lastGilStep, _lastGearStep, _lastExchangeWStep, _lastTrayStep, _lastFullStep;
@@ -621,6 +621,7 @@ namespace FFXU.Runtime.UI
                 _apSection.EnableInClassList("br-dense", _apColsShown > 1 ? _apColsShown == 3 : tight);
                 _apHeightLocked = false;
                 _apCompactSwapped = true;
+                _apWaitingSync = false;
                 _apHeightAnim.Snap(ComputeApTargetHeight(compact, _count));
                 _apFadeT = 1f;
                 _apFadeActive = false;
@@ -639,6 +640,7 @@ namespace FFXU.Runtime.UI
                     bool alreadyShowingTarget = _apColsShown == _apColsTarget;
                     _apFadeT = ReverseApFadePhase(_apFadeT, _apCompactSwapped);
                     _apCompactSwapped = alreadyShowingTarget;
+                    _apWaitingSync = false;
                     _apFadeActive = true;
                 }
                 else
@@ -648,6 +650,7 @@ namespace FFXU.Runtime.UI
                     _apHeightAnim.SetTarget(tgtApH);
                     _apHeightLocked = true;
                     _apCompactSwapped = false;
+                    _apWaitingSync = false;
                     _apFadeT = 0f;
                     _apFadeActive = true;
                 }
@@ -665,7 +668,8 @@ namespace FFXU.Runtime.UI
             float memberRowH = (compactShown || tight) ? DenseMemberH : NormalMemberH;
             if (!holdMemberStructure)
             {
-                bool swapJustHappened = _apHeightLocked && _apCompactSwapped && _apFadeT < 0.52f;
+                bool swapJustHappened = _apHeightLocked && _apCompactSwapped && (_apWaitingSync || _apFadeT <= 0.42f);
+                _apWaitingSync = false;
                 Array.Clear(_rowSeen, 0, _rowSeen.Length);
                 for (int i = 0; i < _count; i++)
                 {
@@ -1276,10 +1280,33 @@ namespace FFXU.Runtime.UI
             bool layoutChanged = false;
             layoutChanged |= _headMarginAnim.Step(stepDt);
             layoutChanged |= _apHeightAnim.Step(stepDt);
-            if (_apFadeActive)
+            if (_apFadeActive && !_apWaitingSync)
             {
-                _apFadeT = Mathf.Min(1f, _apFadeT + stepDt / ResultsSizeAnimator.DefaultDuration);
-                if (_apFadeT >= 1f) _apFadeActive = false;
+                float nextT = Mathf.Min(1f, _apFadeT + stepDt / ResultsSizeAnimator.DefaultDuration);
+                // Hold at exactly 0.40 (opacity 0) for one Render pass when crossing the midpoint so member
+                // joins/leaves/reordering finish while completely invisible before fading back in.
+                if (_apHeightLocked && !_apCompactSwapped && nextT >= 0.4f)
+                {
+                    _apFadeT = 0.4f;
+                    _apCompactSwapped = true;
+                    _apWaitingSync = true;
+                    _apColsShown = _apColsTarget;
+                    bool compactShown = _apColsShown > 1;
+                    _apSection.EnableInClassList("br-compact", compactShown);
+                    _apSection.EnableInClassList("br-dense", compactShown ? _apColsShown == 3 : _count > 4);
+                    float newRowH = (compactShown || _count > 4) ? DenseMemberH : NormalMemberH;
+                    for (int i = 0; i < _rows.Length; i++)
+                    {
+                        if (!_rows[i].IsShown) continue;
+                        if (_rows[i].IsLeaving) _rows[i].HideImmediate();
+                        else _rows[i].SwapCompact(compactShown, newRowH);
+                    }
+                }
+                else
+                {
+                    _apFadeT = nextT;
+                    if (_apFadeT >= 1f) _apFadeActive = false;
+                }
                 layoutChanged = true;
             }
             layoutChanged |= _countedHeightAnim.Step(stepDt);
@@ -1303,25 +1330,6 @@ namespace FFXU.Runtime.UI
             layoutChanged |= _fullOpacityAnim.Step(stepDt);
             layoutChanged |= _doneOpacityAnim.Step(stepDt);
             layoutChanged |= _backOpacityAnim.Step(stepDt);
-
-            // Midpoint of AP column-count cross-fade: flip layout classes while _apRows opacity is 0, and
-            // finish any rows that were still leaving or growing so none linger into 2/3-column compact mode.
-            if (_apHeightLocked && !_apCompactSwapped && _apFadeT >= 0.4f)
-            {
-                _apCompactSwapped = true;
-                _apColsShown = _apColsTarget;
-                bool compactShown = _apColsShown > 1;
-                _apSection.EnableInClassList("br-compact", compactShown);
-                _apSection.EnableInClassList("br-dense", compactShown ? _apColsShown == 3 : _count > 4);
-                float newRowH = (compactShown || _count > 4) ? DenseMemberH : NormalMemberH;
-                for (int i = 0; i < _rows.Length; i++)
-                {
-                    if (!_rows[i].IsShown) continue;
-                    if (_rows[i].IsLeaving) _rows[i].HideImmediate();
-                    else _rows[i].SwapCompact(compactShown, newRowH);
-                }
-                layoutChanged = true;
-            }
 
             if (layoutChanged) ApplyAnimatedStyles();
 
@@ -1689,6 +1697,7 @@ namespace FFXU.Runtime.UI
             _apColsTarget = _apColsShown = 1;
             _apHeightLocked = _spoilsHeightLocked = false;
             _apCompactSwapped = true;
+            _apWaitingSync = false;
             _lastExchangeForAnim = _lastHeldForAnim = _lastGearFull = false;
             _lastFrameAnimating = false;
             _lastFrameCurveStep = 0f;
