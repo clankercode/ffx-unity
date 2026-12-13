@@ -823,7 +823,8 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
     dictionary section table at the wrong offset (the lane's fixture shared the mistake), now codes 0x19/0x1a from
     base −0x4c with untracked reads and a regression test; shadow checkpoint no longer flags marked lines; a long
     line wrapped; a game name removed). Native 661/0, GameUi|MessageView|MessagePages|Shadow 133/133, sweep 3/3,
-    live devsave 28 EN/DE Tinted split, Legacy inline. Owner check 252. Follow-ups: (a) a word before or after the
+    live devsave 28: a non-party speaker splits in EN Tinted
+    (DE Tinted: only party lines seen), Legacy inline. Owner check 252. Follow-ups: (a) a word before or after the
     name macro is not split (DE 7 lines, CH 6, KR 12); (b) the plain-text path is proven by tests only (mcfr01,
     stbv01 not reached live).
   - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
