@@ -1,0 +1,41 @@
+   Compiling ffx-unity-core v0.1.0 (/data/projects/ffx-unity-wt/sensor-forward-test/native/ffx-unity-core)
+    Finished `release` profile [optimized] target(s) in 47.79s
+     Running unittests src/lib.rs (/data/projects/ffx-unity/.build/cargo-target/release/build/ffx-unity-core/56dac917f91e3086/out/ffx_unity_core-56dac917f91e3086)
+
+running 16 tests
+test sensor::tests::always_sensor_respects_group_target_help_toggle_libra_auto_and_depth ... ok
+test sensor::tests::always_sensor_keeps_hidden_fiends_hidden_until_scanned ... ok
+test sensor::tests::always_sensor_reveals_fiend_without_sensor_holder_and_never_mutates_memory ... ok
+test sensor::tests::always_sensor_setting_guard_puts_the_setting_back ... ok
+test sensor::tests::fiend_hidden_from_sensor_hides_hp_until_scanned ... ok
+test sensor::tests::group_target_and_help_toggle_and_libra_auto_are_respected ... ok
+test sensor::tests::info_needs_a_target_pick_at_the_current_depth ... ok
+test sensor::tests::menu_look_forces_sensor_and_overrides_the_hidden_bit ... ok
+test sensor::tests::ko_or_incapacitated_sensor_holder_disables_sensor ... ok
+test sensor::tests::only_fiend_slots_are_targets ... ok
+test sensor::tests::nothing_outside_battle_or_for_a_bad_scan_actor ... ok
+test sensor::tests::scan_popup_reads_full_stats_immunities_and_help_and_roundtrips ... ok
+test sensor::tests::sensor_holders_are_party_slots_with_bit_zero ... ok
+test sensor::tests::with_sensor_reveals_hp_elements_statuses_and_help ... ok
+test sensor::tests::without_sensor_nothing_is_revealed ... ok
+test sensor::tests::read_forwards_the_always_sensor_setting ... FAILED
+
+failures:
+
+---- sensor::tests::read_forwards_the_always_sensor_setting stdout ----
+
+thread 'sensor::tests::read_forwards_the_always_sensor_setting' (483924) panicked at ffx-unity-core/src/sensor.rs:983:9:
+assertion `left == right` failed: setting on: the always-on read
+  left: State { update: 80, in_battle: true, party_sensor: false, show_info: false, show_help: false, target_scanned: false, target_hidden: false, help_enabled: true, target_actor: 20, target_hp: 0, target_max_hp: 0, target_elements: Elements { weak: 0, absorb: 0, immune: 0, half: 0 }, target_help: [], target_statuses: [], scan_open: false, scan_actor: 255, scan_state: 0, scan_hp: 0, scan_max_hp: 0, scan_str: 0, scan_mag: 0, scan_elements: Elements { weak: 0, absorb: 0, immune: 0, half: 0 }, scan_name: [], scan_help: [], scan_immunities: [] }
+ right: State { update: 80, in_battle: true, party_sensor: true, show_info: true, show_help: true, target_scanned: false, target_hidden: false, help_enabled: true, target_actor: 20, target_hp: 1400, target_max_hp: 1800, target_elements: Elements { weak: 3, absorb: 4, immune: 8, half: 0 }, target_help: [97, 98, 99], target_statuses: [[80, 81], [82, 83, 84]], scan_open: false, scan_actor: 255, scan_state: 0, scan_hp: 0, scan_max_hp: 0, scan_str: 0, scan_mag: 0, scan_elements: Elements { weak: 0, absorb: 0, immune: 0, half: 0 }, scan_name: [], scan_help: [], scan_immunities: [] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    sensor::tests::read_forwards_the_always_sensor_setting
+
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 568 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p ffx-unity-core --lib`
+native test: 0 game-gated tests skipped (game folder present)
+exit 101
