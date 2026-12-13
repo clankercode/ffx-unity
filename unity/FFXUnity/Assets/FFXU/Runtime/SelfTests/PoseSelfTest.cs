@@ -73,6 +73,7 @@ namespace FFXU.Runtime
         private string? _closeUp, _watchActor;
         private int _clipFrames, _clipPending;
         private bool _watchClipping;
+        private bool _fightClipped;
         private double _closeUpWait = -1;
         private bool _closeUpUnderCover;
         private int _closeUpFrame = -1;
@@ -365,6 +366,12 @@ namespace FFXU.Runtime
                 case 10:
                     _census.Sample(world, s, host.View.Alpha, _spikesAll);
                     TraceWatchActor(host, world, s); // lane B300: --pose-watch-actor in the fight too (an ejected member)
+                    // lane B300: --pose-clip=N records the fight too (N frames at 60 fps from the fight's start)
+                    if (_clipFrames > 0 && _shotDir != null && !_watchClipping && !_fightClipped)
+                    {
+                        _watchClipping = _fightClipped = true;
+                        StartCoroutine(WatchClip(host, _clipFrames));
+                    }
                     if (!_idle && s.World.Battle && now >= _nextTap) FightOn(host, s, now);
                     if (_closing) break;
                     if ((now - _spikesFrom >= _spikes || !s.World.Battle && now - _spikesFrom > 3) && _battles.Count > 0)
@@ -1021,7 +1028,7 @@ namespace FFXU.Runtime
                 var drawnRoot = world.ActorRoot(a.Slot);
                 sb.Append($"a={a.Alpha:F2} f2=0x{a.Flags2:x} ffxu={(drawnRoot == null ? "-" : drawnRoot.gameObject.activeInHierarchy ? "on" : "off")}");
                 if (drawnRoot != null) sb.Append($":L{drawnRoot.gameObject.layer}@{drawnRoot.position:F1}");
-                sb.Append(' ');
+                sb.Append(' ').Append(world.VfxTrace(a.Slot)).Append(' ');
                 sb.Append("mdls=[");
                 for (int i = 0; i < a.Models.Count; i++) sb.Append(i == 0 ? "" : ",").Append($"{i}:b{a.Models[i].Base}:{(a.Models[i].Skinned ? "S" : "R")}");
                 sb.Append("] bones=[");
