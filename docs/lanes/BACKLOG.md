@@ -751,6 +751,15 @@ Kimahri/Yuna/Rikku checks; the rest need a lane.
   camera's and the operations menu's Pause row's too. The game then runs under the free camera, which takes no input
   to it and won't notice. Move both onto `HoldPause` with their own owners.
 
+## Owner bug reports 2026-12-13 16:3x (build 150)
+
+Read-only copies in `.scratch/owner-2026-12-13c/`.
+- **Crash during Anima's overdrive** (mcyt06, Seymour; urgent): unported `MSVCR110.dll!_CIcos` stub 0x030003fc from
+  `op_rot_point` <- `opus_camera_limit` <- `magic_0154.dll`. → **lane B265 `anima-crash`** (Opus high; brief
+  `docs/lanes/briefs/B265-anima-crash.md`).
+- **Stop screen unreadable at 16:9** (headline is the whole chain, buttons under the hints and off the panel).
+  → **lane B266 `stop-screen`** (Opus medium; brief `docs/lanes/briefs/B266-stop-screen.md`).
+
 ## Owner bug reports 2026-12-13 01:39-02:01 (build 143, triaged 2026-12-13 06:0x)
 
 Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-13b/reports/`.
@@ -775,6 +784,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
   B260 ready bbc292c6a (report 5de288f7f): only cards whose gear crosses the safe edge turn inward (≤72°), middle
   members unchanged; 39/39, sweep 3/3 → Opus-high review `review-picker-framing`.
+  **B260 landed 95ee80cb9** (owner check 242; agy Neon lane, Opus-high review: land with follow-ups, 1 fix 416defb0f:
+  no outward turn, leftovers go to the card shift; B258 merged, both sides). Off-axis shift, stage aspect 1.24, gear
+  hull and idle sampling all needed; inward turn 72°/66°/60° at 4:3/16:9/21:9; first open 2.62 → 2.65 ms, open
+  0.881 → 0.888 ms, GPU +0.15 ms (wider cells). Follow-ups: (a) rule for gear that can't fit at 72° (clip or
+  shrink); (b) time the framing work done while the picker is shut; (c) tests for the turn search and the screen
+  budgets; (d) GPU +0.15 ms (widen edge cells only); (e) live resize with the picker open not run.
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
@@ -824,6 +839,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   Rename rows + B250 (e) glyph scan → **lane B263 `ui-leftovers`** (agy Neon, 2026-12-13 16:1x).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
+  **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
+  ead516a13/8f5c0b273). An F7 that keeps the variant no longer leaves every stage syncing each frame (stamp on the
+  early return); the garment no-change cache key includes the drape. Load GC flat vs 151; picker first open
+  29.9-38.6 vs 32.5-39.4 ms; 331/331, look-switch 36/0 bad, sweep 3/3. Follow-ups: (a) whole-load upload sum
+  ~3 ms higher (noise?); (b) synthetic red test for the drape key; (c) `PlayerLayoutCensus…` sometimes
+  Inconclusive.
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 

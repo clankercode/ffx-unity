@@ -523,7 +523,12 @@ player logs once per prepared variant `ffx hair prep: done <model> <variant>: ca
 materials=.. ms; worker solve=.. ms, build=.. ms` (the main thread's steps first, the worker's time apart), and an
 `ffx hair prep: frame` line for each frame that spent 0.25 ms or more of its main thread on hair. `--hair-sync` (dev
 builds) takes the old synchronous path instead: the reference `HairColdPrepTests` compares the worker path with, on the
-real models (`FFXU_HD_CENSUS_DIR`).
+real models (`FFXU_HD_CENSUS_DIR`). Lane B258 moves garment rebinding (`GarmentSkin.Hang`) off the main thread for models
+without a hair profile too (`ClassicLibrary.Asset.EnsureGarmentAsync`), caches "nothing to change" per source mesh so
+models such as `c005`/`c105`–`c107` skip subsequent passes, drops staging arrays (`HairSource`, `SubdividedMeshData`,
+expanded blend shapes, UV2/4/5 and instance `ClothView.Binding[]`) from `HairPrepared` once uploaded, and syncs all
+staged `ClassicLibrary.Instance` views (`PartyPickerStage`, `LoadingView`, `SpoilsModelStage`, `EnemyModelPreview`,
+`StateView3D`) through one shared helper (`StageDetailSync`).
 
 ### The wipe view (designed, not built)
 

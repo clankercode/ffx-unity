@@ -600,5 +600,178 @@ namespace FFXU.Tests.EditMode
             Assert.Greater(beyondAsTheyCame["c004"], 0, "Kimahri's loincloth follows the legs deeper than its pins as the model came");
             Assert.AreEqual(0, beyondAfter, "in the Remastered look no free cloth vertex follows a leg deeper than its pin");
         }
+
+        [UnityTest]
+        public IEnumerator NonHairModelGarmentRunsOffTheMainThreadAndMatchesSync()
+        {
+            // Lane B258: models without a PartyHairProfile (c008 Seymour) previously ran GetOrCreateGarment
+            // synchronously on the main thread inside ApplyBaseMeshes. It must now run on the worker and cache.
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache chr folder holding c008");
+            string path = Path.Combine(dir!, "c008.glb");
+            if (!File.Exists(path)) Assert.Ignore($"missing {path}");
+
+            var root = new GameObject("GarmentWorkerTest");
+            try
+            {
+                LiveLook.ResetForTest(classic: false, pinned: false);
+                var load = ClassicLibrary.LoadForTestAsync(path, "chr", "c008", CancellationToken.None);
+                while (!load.IsCompleted) yield return null;
+                Assert.IsNull(load.Exception);
+                using var asset = load.Result!;
+                Assert.IsNotNull(asset);
+
+                FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
+                ClassicLibrary.Asset.ForceSyncHairForTest = false;
+                var make1 = asset.Instantiate(root.transform, CancellationToken.None);
+                while (!make1.IsCompleted) yield return null;
+                var workerInst = make1.Result!;
+                Assert.IsNotNull(workerInst);
+                try
+                {
+                    Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.SessionMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
+                        "c008 garment hang must not solve on the main thread");
+                    Assert.Greater(FFXU.Runtime.Looks.Hair.HairPrepCost.WorkerMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 0.0,
+                        "c008 garment hang must run on a worker");
+                    Assert.GreaterOrEqual(asset.GarmentCachedCount, 1, "garment result cached per source mesh");
+
+                    // Second instance reuses the cache: neither main thread nor worker runs Hang again.
+                    FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
+                    var make2 = asset.Instantiate(root.transform, CancellationToken.None);
+                    while (!make2.IsCompleted) yield return null;
+                    var cachedInst = make2.Result!;
+                    try
+                    {
+                        Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.SessionMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6);
+                        Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.WorkerMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
+                            "cached garment mesh must skip the worker pass");
+                    }
+                    finally
+                    {
+                        cachedInst.DisposeCloth();
+                        UnityEngine.Object.DestroyImmediate(cachedInst.Root);
+                    }
+
+                    // Fresh asset on the synchronous path must produce identical boneWeights.
+                    var loadSync = ClassicLibrary.LoadForTestAsync(path, "chr", "c008", CancellationToken.None);
+                    while (!loadSync.IsCompleted) yield return null;
+                    using var syncAsset = loadSync.Result!;
+                    ClassicLibrary.Asset.ForceSyncHairForTest = true;
+                    var makeSync = syncAsset.Instantiate(root.transform, CancellationToken.None);
+                    while (!makeSync.IsCompleted) yield return null;
+                    ClassicLibrary.Asset.ForceSyncHairForTest = false;
+                    var syncInst = makeSync.Result!;
+                    try
+                    {
+                        Assert.AreEqual(workerInst.Parts.Count, syncInst.Parts.Count);
+                        for (int i = 0; i < workerInst.Parts.Count; i++)
+                        {
+                            if (workerInst.Parts[i].Renderer is not SkinnedMeshRenderer a
+                                || syncInst.Parts[i].Renderer is not SkinnedMeshRenderer b) continue;
+                            var wa = a.sharedMesh.boneWeights;
+                            var wb = b.sharedMesh.boneWeights;
+                            Assert.AreEqual(wa.Length, wb.Length, $"c008 part {i} boneWeight count");
+                            for (int v = 0; v < wa.Length; v++)
+                                Assert.IsTrue(Same(wa[v], wb[v]), $"c008 part {i} vertex {v} differs between worker and sync");
+                        }
+                    }
+                    finally
+                    {
+                        syncInst.DisposeCloth();
+                        UnityEngine.Object.DestroyImmediate(syncInst.Root);
+                    }
+                }
+                finally
+                {
+                    ClassicLibrary.Asset.ForceSyncHairForTest = false;
+                    FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
+                    workerInst.DisposeCloth();
+                    UnityEngine.Object.DestroyImmediate(workerInst.Root);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator NothingToChangeModelsCacheNoOpAndSkipSubsequentPasses()
+        {
+            // Lane B258: c005 / c105 have no free garment vertices to rebind. After the first pass discovers nothing to
+            // change, later variants that hang the same input must skip the garment pass completely. Review B258: the
+            // drape turns strips before the hang reads them, so a draped variant runs its own pass (on the worker,
+            // never the main thread) and only a later variant with the same drape skips it.
+            string? dir = Environment.GetEnvironmentVariable("FFXU_HD_CENSUS_DIR");
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                Assert.Ignore("set FFXU_HD_CENSUS_DIR to an import cache chr folder holding c005 and c105");
+
+            var root = new GameObject("GarmentNoChangeTest");
+            try
+            {
+                foreach (string id in new[] { "c005", "c105" })
+                {
+                    string path = Path.Combine(dir!, id + ".glb");
+                    Assert.IsTrue(File.Exists(path), $"missing {path}");
+                    LiveLook.ResetForTest(classic: false, pinned: false);
+                    FFXU.Runtime.Looks.Hair.PartyHairSettings.SetTestOverride(true);
+                    var load = ClassicLibrary.LoadForTestAsync(path, "chr", id, CancellationToken.None);
+                    while (!load.IsCompleted) yield return null;
+                    using var asset = load.Result!;
+                    var make = asset.Instantiate(root.transform, CancellationToken.None);
+                    while (!make.IsCompleted) yield return null;
+                    var inst = make.Result!;
+                    try
+                    {
+                        Assert.GreaterOrEqual(asset.GarmentNoChangeCount, 1, $"{id}: no-change cached after first variant");
+
+                        // A draped variant of the same source mesh: its own pass, all of it on the worker.
+                        FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
+                        var make2 = asset.Instantiate(root.transform, CancellationToken.None, drapeCloth: true);
+                        while (!make2.IsCompleted) yield return null;
+                        var inst2 = make2.Result!;
+                        try
+                        {
+                            Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.SessionMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
+                                $"{id}: main thread must do no garment work on the draped variant");
+                            int drapedNoChange = asset.GarmentNoChangeCount;
+
+                            // Another draped variant (sheets off): the same hang input, so a cached "nothing to change"
+                            // skips the pass.
+                            FFXU.Runtime.Looks.Hair.PartyHairSettings.SetTestOverride(false);
+                            FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
+                            bool smooth = FFXU.Runtime.Looks.ModelDetail.ModelDetailSettings.SmoothHandsEnabled;
+                            for (int guard = 0; !inst2.SyncDetailMeshes(smooth); guard++)
+                            {
+                                if (guard > 20000) Assert.Fail($"{id}: the sheets-off variant was never ready");
+                                yield return null;
+                            }
+                            Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.SessionMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
+                                $"{id}: main thread must do no garment work on the second draped variant");
+                            Assert.GreaterOrEqual(drapedNoChange, 1, $"{id}: the draped hang changed nothing either");
+                            Assert.Less(FFXU.Runtime.Looks.Hair.HairPrepCost.WorkerMs(FFXU.Runtime.Looks.Hair.HairPrepCost.Garment), 1e-6,
+                                $"{id}: cached no-change draped mesh must skip the garment pass on the second draped variant");
+                        }
+                        finally
+                        {
+                            inst2.DisposeCloth();
+                            UnityEngine.Object.DestroyImmediate(inst2.Root);
+                        }
+                    }
+                    finally
+                    {
+                        FFXU.Runtime.Looks.Hair.PartyHairSettings.ResetForTest();
+                        FFXU.Runtime.Looks.Hair.HairPrepCost.ResetForTest();
+                        inst.DisposeCloth();
+                        UnityEngine.Object.DestroyImmediate(inst.Root);
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
     }
 }
