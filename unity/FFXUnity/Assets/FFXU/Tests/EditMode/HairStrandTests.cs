@@ -312,6 +312,9 @@ namespace FFXU.Tests.EditMode
             HairStrandSolver.Step(st, Vector3.right, None, float.NegativeInfinity, 0f, snap: false);
             Assert.Less((st.Pos[K - 1] - st.Pos[0] - shape).magnitude, 1e-3f, "same shape");
             Assert.Less((st.Pos[0] - st.Rest[0]).magnitude, 1e-4f, "carried by its root");
+            // Review (B305): resuming after the body moved during the pause is not a jump (no kick from the old place).
+            HairStrandSolver.Step(st, Vector3.right, None, float.NegativeInfinity, 1f / 60f, snap: false);
+            Assert.Less((st.Pos[K - 1] - st.Pos[0] - shape).magnitude, .05f, "the first step after a pause does not kick");
         }
 
         [Test]
@@ -338,6 +341,66 @@ namespace FFXU.Tests.EditMode
             {
                 float allowed = Mathf.Min(.9f, (st.Rest[k] - head.HeadCenter).magnitude * .98f);
                 Assert.GreaterOrEqual((st.Pos[k] - head.HeadCenter).magnitude, allowed - 1e-3f, $"node {k} outside the head");
+            }
+        }
+
+        [Test]
+        public void WalkingAtASteadySpeedKeepsTheAuthoredShape()
+        {
+            // Review (B305): the spring damps velocity against its moving target, not against the world. A character
+            // walking or running at a steady speed carries the braid with it; damping world velocity made the strand
+            // trail behind by (damping / stiffness) x speed for as long as it moved (a steady wind).
+            foreach (float fps in new[] { 30f, 60f, 240f })
+            {
+                var st = new HairStrandState(1);
+                Vector3 velocity = new Vector3(6f, 0f, 0f);
+                void Lay(float t) { for (int k = 0; k < K; k++) st.Rest[k] = velocity * t + new Vector3(0, 10f - .6f * k, .05f * k * k); }
+                Lay(0f);
+                HairStrandSolver.Step(st, Vector3.down, None, float.NegativeInfinity, 0f, snap: true);
+                float dt = 1f / fps;
+                for (int i = 1; i <= Mathf.CeilToInt(3f * fps); i++)
+                {
+                    Lay(i * dt);
+                    HairStrandSolver.Step(st, Vector3.down, None, float.NegativeInfinity, dt, snap: false);
+                }
+                Assert.Less(st.LastMaxOffset, .02f, $"at {fps} fps a steady walk keeps the authored shape (largest offset)");
+            }
+        }
+
+        [Test]
+        public void AHangingSegmentTurnsItsNormalsWithIt()
+        {
+            // Review (B305): a vertex on a re-hung segment is lit by a normal turned the same way (ClassicSurface.hlsl
+            // turns o.normal and o.tangent with the strand rows, as ApplyDir does).
+            var st = Strand(new Vector3(0, 1, 0), Vector3.right);
+            Run(st, Vector3.right, 3f, 60f);
+            HairStrandSolver.WriteRows(st);
+            Vector3 n = Vector3.up;
+            Vector3 turned = HairStrandSolver.ApplyDir(st.Rows, 0, .9f, n);
+            Vector3 seg = (st.Pos[K - 1] - st.Pos[K - 2]).normalized;
+            Assert.Less(Mathf.Abs(Vector3.Dot(turned.normalized, seg)), .2f, "the normal stays across the hanging segment");
+            Assert.Less(Vector3.Dot(turned.normalized, n), .5f, "the normal turned with the segment");
+            Assert.AreEqual(n, HairStrandSolver.ApplyDir(st.Rows, 0, 0f, n), "the root's normal does not turn");
+
+            string shader = System.IO.File.ReadAllText(System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "Shaders", "ClassicSurface.hlsl"));
+            int branch = shader.IndexOf("strand < (int)_FfxuStrandCount", StringComparison.Ordinal);
+            Assert.That(branch, Is.GreaterThanOrEqualTo(0), "the strand branch");
+            string body = shader.Substring(branch, shader.IndexOf("else if (_FfxuHairActive", branch, StringComparison.Ordinal) - branch);
+            Assert.That(body, Does.Contain("nW = lerp(").And.Contain("tW = lerp("), "the strand branch turns normal and tangent");
+            Assert.That(shader, Does.Contain("o.normal=nW; o.tangent=tW;"), "the varyings take the turned normal and tangent");
+        }
+
+        [Test]
+        public void TheCharacterShadersStillCompile()
+        {
+            foreach (var name in new[] { "ClassicCharacter", "ClassicCloth" })
+            {
+                var shader = Resources.Load<Shader>(name);
+                Assert.That(shader, Is.Not.Null, name);
+                foreach (var msg in UnityEditor.ShaderUtil.GetShaderMessages(shader))
+                    Assert.That(msg.severity, Is.Not.EqualTo(UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error),
+                        $"{name}: {msg.message} ({msg.file}:{msg.line})");
+                Assert.That(UnityEditor.ShaderUtil.ShaderHasError(shader), Is.False, name);
             }
         }
 

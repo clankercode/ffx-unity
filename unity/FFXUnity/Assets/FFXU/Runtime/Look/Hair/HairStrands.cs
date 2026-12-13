@@ -498,16 +498,19 @@ namespace FFXU.Runtime.Looks.Hair
                     for (int k = 0; k < K; k++) st.Pos[b + k] += carry;
                     KeepLengths(st, b);
                 }
+                // Review (B305): the next step starts from here, not from where the targets were before the pause.
+                Array.Copy(st.Target, st.PrevTarget, st.Target.Length);
                 Measure(st);
                 return;
             }
 
             int steps = Mathf.Clamp(Mathf.CeilToInt(dt / MaxSubstep), 1, MaxSubsteps);
             float h = dt / steps;
+            float invDt = 1f / dt;
             for (int i = 0; i < steps; i++)
             {
                 // The targets move from last frame's to this frame's across the substeps: smooth at any game speed.
-                float a = (i + 1f) / steps;
+                float a = (i + 1f) / steps, a0 = i / (float)steps;
                 for (int s = 0; s < st.Count; s++)
                 {
                     int b = s * K;
@@ -519,9 +522,14 @@ namespace FFXU.Runtime.Looks.Hair
                         float t = k / (K - 1f);
                         float stiff = Mathf.Lerp(StiffRoot, StiffTip, t);
                         float damp = 2f * Damping * Mathf.Sqrt(stiff);
-                        Vector3 target = Vector3.Lerp(st.PrevTarget[n], st.Target[n], a);
+                        // Review (B305): the spring pulls towards the target where this substep starts (the node's own
+                        // time; the end's put the strand a substep ahead of a moving body, more at low frame rates),
+                        // and damping acts on the velocity against the target's own (the body carrying the strand),
+                        // or a steady walk or run is a steady wind that trails the strand behind.
+                        Vector3 target = Vector3.Lerp(st.PrevTarget[n], st.Target[n], a0);
+                        Vector3 targetVel = (st.Target[n] - st.PrevTarget[n]) * invDt;
                         st.Old[n] = st.Pos[n];
-                        st.Vel[n] += ((target - st.Pos[n]) * stiff - st.Vel[n] * damp) * h;
+                        st.Vel[n] += ((target - st.Pos[n]) * stiff - (st.Vel[n] - targetVel) * damp) * h;
                         st.Pos[n] += st.Vel[n] * h;
                     }
                     Constrain(st, b, colliders, floorY);
@@ -678,6 +686,26 @@ namespace FFXU.Runtime.Looks.Hair
             if (c < 0f) return Vector3.Lerp(p, a, Mathf.Clamp01(1f + 2f * c));
             return Vector3.Lerp(a, Row(rows, (s * S + k1) * 3, p), Mathf.Clamp01(c - k0));
         }
+
+        /// <summary>
+        /// Review (B305): a direction (normal, tangent) at arc fraction <paramref name="u"/> turned as
+        /// <see cref="Apply"/> moves the point (rotation part only, the same blend; ClassicSurface.hlsl FfxuStrandDir).
+        /// </summary>
+        internal static Vector3 ApplyDir(Vector4[] rows, int s, float u, Vector3 v)
+        {
+            int S = HairStrandSet.Segments;
+            float c = Mathf.Clamp01(u) * S - .5f;
+            int k0 = Mathf.Clamp(Mathf.FloorToInt(c), 0, S - 1);
+            int k1 = Mathf.Min(k0 + 1, S - 1);
+            Vector3 a = Dir(rows, (s * S + k0) * 3, v);
+            if (c < 0f) return Vector3.Lerp(v, a, Mathf.Clamp01(1f + 2f * c));
+            return Vector3.Lerp(a, Dir(rows, (s * S + k1) * 3, v), Mathf.Clamp01(c - k0));
+        }
+
+        private static Vector3 Dir(Vector4[] rows, int r, Vector3 v) =>
+            new Vector3(rows[r].x * v.x + rows[r].y * v.y + rows[r].z * v.z,
+                rows[r + 1].x * v.x + rows[r + 1].y * v.y + rows[r + 1].z * v.z,
+                rows[r + 2].x * v.x + rows[r + 2].y * v.y + rows[r + 2].z * v.z);
 
         private static Vector3 Row(Vector4[] rows, int r, Vector3 p)
         {

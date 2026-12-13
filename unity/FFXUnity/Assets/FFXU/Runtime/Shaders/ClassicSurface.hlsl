@@ -55,6 +55,8 @@ CBUFFER_END
 float4 _FfxuStrand[FFXU_STRAND_ROWS];
 float _FfxuStrandCount;
 float3 FfxuStrandRow(int r, float3 p) { float4 p4=float4(p,1); return float3(dot(_FfxuStrand[r],p4),dot(_FfxuStrand[r+1],p4),dot(_FfxuStrand[r+2],p4)); }
+// review (B305): a direction (normal, tangent) turns with the segment's rotation only
+float3 FfxuStrandDir(int r, float3 v) { return float3(dot(_FfxuStrand[r].xyz,v),dot(_FfxuStrand[r+1].xyz,v),dot(_FfxuStrand[r+2].xyz,v)); }
 #endif
 #if FFX_CLOTH
 TEXTURE2D(_ffx_cloth);
@@ -97,6 +99,7 @@ float2 Scroll(float2 v) { return frac(v * _ffx_time); }
 Varyings Vert(Attributes i) {
     Varyings o;
     o.world=TransformObjectToWorld(i.p);
+    float3 nW=TransformObjectToWorldNormal(i.n), tW=TransformObjectToWorldDir(i.tangent.xyz);
 #if FFX_CLOTH
     o.cloth=0;
     if (_ClothBase.y > .5) {
@@ -124,11 +127,18 @@ Varyings Vert(Attributes i) {
         float c = saturate(i.uv4.w) * FFXU_STRAND_SEGMENTS - .5;
         int k0 = clamp((int)floor(c), 0, FFXU_STRAND_SEGMENTS - 1);
         int k1 = min(k0 + 1, FFXU_STRAND_SEGMENTS - 1);
-        int r = strand * FFXU_STRAND_SEGMENTS * 3;
-        float3 a = FfxuStrandRow(r + k0 * 3, o.world);
+        int ra = strand * FFXU_STRAND_SEGMENTS * 3 + k0 * 3, rb = ra + (k1 - k0) * 3;
+        float3 a = FfxuStrandRow(ra, o.world), na = FfxuStrandDir(ra, nW), ta = FfxuStrandDir(ra, tW);
         // The root (u = 0) stays on the skin: from it to the first segment's centre, ease in from no move.
-        o.world = c < 0 ? lerp(o.world, a, saturate(1 + 2 * c))
-                        : lerp(a, FfxuStrandRow(r + k1 * 3, o.world), saturate(c - k0));
+        // review (B305): the normal and tangent turn with the hair (lighting, shadow bias, SSAO normals)
+        if (c < 0) {
+            float w = saturate(1 + 2 * c);
+            o.world = lerp(o.world, a, w); nW = lerp(nW, na, w); tW = lerp(tW, ta, w);
+        } else {
+            float w = saturate(c - k0);
+            o.world = lerp(a, FfxuStrandRow(rb, o.world), w);
+            nW = lerp(na, FfxuStrandDir(rb, nW), w); tW = lerp(ta, FfxuStrandDir(rb, tW), w);
+        }
     }
     else if (_FfxuHairActive > .5) {
         float4 hw = float4(i.uv4.x, i.uv4.y, i.uv5.x, i.uv5.y);
@@ -154,7 +164,7 @@ Varyings Vert(Attributes i) {
     }
 #endif
     o.clip=TransformWorldToHClip(o.world);
-    o.normal=TransformObjectToWorldNormal(i.n); o.tangent=TransformObjectToWorldDir(i.tangent.xyz);
+    o.normal=nW; o.tangent=tW;
     o.uv=float4(i.uv,i.uv1); o.colour=i.colour;
 #if FFX_CHARACTER
     o.stonePos=i.p;
