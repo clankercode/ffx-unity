@@ -17,7 +17,8 @@ namespace FFXU.Runtime.RoomMap
     /// <c>--map-bench=FILE</c> measures what the map costs on the GPU and the main thread. Both end the player.
     /// <c>--map-jump=MAP,ENTRANCE</c> moves to another room first (decimal or 0x numbers).
     /// <c>--map-walk=MAP</c> walks the player through the room's exit to that map first (the arrow keys, steered
-    /// over the walk mesh), for rooms no developer save starts in. <c>--map-layers=off</c> draws the room without
+    /// over the walk mesh), for rooms no developer save starts in; <c>MAP/MAP/...</c> walks room after room (into a
+    /// room and back out). Every check but the bench turns random encounters off first. <c>--map-layers=off</c> draws the room without
     /// its blended layers, for a before-and-after pair. <c>--map-name=TEXT</c> shows that name as the place's
     /// (a long one, to see that the caption and the title hold it).
     /// </summary>
@@ -51,6 +52,18 @@ namespace FFXU.Runtime.RoomMap
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             // the developer save, then the room and the player's control
             while (!Late() && (host.View.Current is not { } s || !s.World.PlayerControl || !s.World.Level.StartsWith("/map/", StringComparison.Ordinal))) yield return null;
+            // a random battle would end a walk and unload the room (bika02 and azit03 have them): tap F3, the encounter
+            // booster, until it reads none, as the sphere-load check does; the bench stands still, so it keeps them
+            if (_bench == null)
+            {
+                for (int tries = 0; tries < 6 && host.View.Current is { } b && b.Boosters.Encounters != 0; tries++)
+                {
+                    host.TapUpdates(0x3d, 3);
+                    double until = Time.realtimeSinceStartupAsDouble + .6;
+                    while (Time.realtimeSinceStartupAsDouble < until) yield return null;
+                }
+                if (host.View.Current is { } e && e.Boosters.Encounters != 0) { Finish(false, $"the encounter booster stayed at {e.Boosters.Encounters}"); yield break; }
+            }
             if (GameSettings.Arg("map-jump") is { } jump && !Late())
             {
                 var parts = jump.Split(',');
@@ -544,15 +557,6 @@ namespace FFXU.Runtime.RoomMap
                 return null;
             }
 
-            // a random battle would end the walk and unload the room (bika02 has them): tap F3, the encounter booster,
-            // until it reads none, as the sphere-load check does
-            for (int tries = 0; tries < 6 && host.View.Current is { } b && b.Boosters.Encounters != 0; tries++)
-            {
-                host.TapUpdates(0x3d, 3);
-                double until = Time.realtimeSinceStartupAsDouble + .6;
-                while (Time.realtimeSinceStartupAsDouble < until) yield return null;
-            }
-            if (host.View.Current is { } e && e.Boosters.Encounters != 0) { Finish(false, $"the encounter booster stayed at {e.Boosters.Encounters}"); yield break; }
             if (FirstPrimer() is { } at) yield return WalkNear(map, host, late, at, 40f);
             int before = CountPrimers("before");
             if (before < 1) { Finish(false, "no untaken primer marked before taking it"); yield break; }
