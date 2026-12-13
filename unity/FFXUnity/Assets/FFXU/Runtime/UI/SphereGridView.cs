@@ -26,6 +26,8 @@ namespace FFXU.Runtime.UI
         internal const float BaseScale = 2.4f;
         internal const float MinScale = 0.18f;
         internal const float MaxScale = 3.20f;
+        /// <summary>Minimum zoom scale at which the floating keyboard/pad cursor card is shown (hidden at Fit zoom since the footer already shows it).</summary>
+        internal const float CursorCardMinScale = 0.55f;
         /// <summary>Seconds of the view's ease toward the cursor and the zoom level.</summary>
         internal const float EaseTime = 0.075f;
 
@@ -188,6 +190,10 @@ namespace FFXU.Runtime.UI
         private int _footerCursor = int.MinValue;
         private int _footerMode = int.MinValue;
         private int _footerActMask = int.MinValue;
+        private string _footerLang = "";
+        private bool _hoverVisible;
+        private float _lastHoverTx = float.NaN;
+        private float _lastHoverTy = float.NaN;
         private int _shownRows;
         private int _firstRow;
         private int _rowCursor = int.MinValue;
@@ -674,7 +680,7 @@ namespace FFXU.Runtime.UI
             }
             else
             {
-                Ui.Show(_hoverBox, false);
+                HideHoverBox();
             }
             _canvasEl.MarkDirtyRepaint();
         }
@@ -949,6 +955,7 @@ namespace FFXU.Runtime.UI
                     _freePan = false;
                     _dragging = false;
                     _pointerDown = false;
+                    _pointerInside = false;
                     _hoveredNode = -1;
                     _inspectedNode = -1;
                     _previewNode = -1;
@@ -960,7 +967,9 @@ namespace FFXU.Runtime.UI
                     _chrNamesLoaded = false;
                     _helpShownLength = -1;
                     _footerMember = _footerKind = _footerCursor = _footerMode = _footerActMask = int.MinValue;
+                    _footerLang = "";
                     _hoverKey = null;
+                    HideHoverBox();
                     _lastGameZoom = -1;
                     _lastGameCursor = -1;
                     _lastGameMember = -1;
@@ -978,7 +987,7 @@ namespace FFXU.Runtime.UI
                     }
                     Ui.Show(_panelBox, false);
                     Ui.Show(_inspectorBox, false);
-                    Ui.Show(_hoverBox, false);
+                    HideHoverBox();
                     Ui.Show(_sweepBanner, false);
                     Ui.Show(_toastHost, false);
                 }
@@ -1029,7 +1038,7 @@ namespace FFXU.Runtime.UI
                 for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
                 {
                     string nm = text.Member(s, c);
-                    if (!string.IsNullOrEmpty(nm)) _chrNames[c] = nm;
+                    _chrNames[c] = !string.IsNullOrEmpty(nm) && nm[0] != '#' ? nm : DefaultChrNames[c];
                 }
             }
 
@@ -1531,14 +1540,16 @@ namespace FFXU.Runtime.UI
             var node = cursorNode >= 0 && cursorNode < _board.NodeCount ? _board.Nodes[cursorNode] : default;
             int kind = cursorNode >= 0 && cursorNode < _board.NodeCount ? node.Kind : 0xffff;
             int actMask = cursorNode >= 0 && cursorNode < _board.NodeCount ? node.ActMask : 0;
+            string lang = text.Language ?? "";
             if (activeChr != _footerMember || kind != _footerKind || cursorNode != _footerCursor
-                || (int)_mode != _footerMode || actMask != _footerActMask)
+                || (int)_mode != _footerMode || actMask != _footerActMask || lang != _footerLang)
             {
                 _footerMember = activeChr;
                 _footerKind = kind;
                 _footerCursor = cursorNode;
                 _footerMode = (int)_mode;
                 _footerActMask = actMask;
+                _footerLang = lang;
 
                 bool hasKind = _board.TryGetKind((ushort)kind, out var bkind);
                 string named = NodeDisplayName(text, (ushort)kind, hasKind, bkind);
@@ -1768,11 +1779,19 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        private void HideHoverBox()
+        {
+            _hoverVisible = false;
+            _lastHoverTx = float.NaN;
+            _lastHoverTy = float.NaN;
+            Ui.Show(_hoverBox, false);
+        }
+
         private void UpdateHoverTooltip(UiText text, int activeChr)
         {
             if (_dragging)
             {
-                Ui.Show(_hoverBox, false);
+                HideHoverBox();
                 return;
             }
 
@@ -1789,7 +1808,7 @@ namespace FFXU.Runtime.UI
                 targetNode = _hoveredNode;
                 fromCursor = false;
             }
-            else if (!_driver.Active && _mode != SphereGridMode.QuitConfirm)
+            else if (!_driver.Active && _mode != SphereGridMode.QuitConfirm && _scale >= CursorCardMinScale)
             {
                 int cursorNode = _board.CursorNode;
                 if (cursorNode >= 0 && cursorNode < _board.NodeCount && cursorNode != _inspectedNode)
@@ -1819,12 +1838,12 @@ namespace FFXU.Runtime.UI
 
             if (targetNode < 0 || targetNode >= _board.NodeCount)
             {
-                Ui.Show(_hoverBox, false);
+                HideHoverBox();
                 return;
             }
 
             var node = _board.Nodes[targetNode];
-            if (!node.Valid) { Ui.Show(_hoverBox, false); return; }
+            if (!node.Valid) { HideHoverBox(); return; }
 
             // Hashing node and kind with XOR first made (0, 0) and (1, 1) identical.
             var key = (targetNode, node.Kind, activeChr, node.ActMask, text.Language, fromCursor);
@@ -1864,11 +1883,23 @@ namespace FFXU.Runtime.UI
             }
             else
             {
-                tx = Mathf.Clamp(anchorPos.x + 18f, 12f, Mathf.Max(12f, area.width - cardW - 12f));
+                tx = anchorPos.x + 18f;
+                if (hasLayout && tx + cardW > area.width - 12f)
+                    tx = anchorPos.x - 18f - cardW;
+                tx = Mathf.Clamp(tx, 12f, Mathf.Max(12f, area.width - cardW - 12f));
                 ty = Mathf.Clamp(anchorPos.y - 12f, topSafe, Mathf.Max(topSafe, area.height - cardH - 14f));
             }
-            _hoverBox.style.translate = new Translate(tx, ty);
-            Ui.Show(_hoverBox, true);
+            if (!_hoverVisible || Mathf.Abs(tx - _lastHoverTx) > 0.25f || Mathf.Abs(ty - _lastHoverTy) > 0.25f)
+            {
+                _lastHoverTx = tx;
+                _lastHoverTy = ty;
+                _hoverBox.style.translate = new Translate(tx, ty);
+            }
+            if (!_hoverVisible)
+            {
+                _hoverVisible = true;
+                Ui.Show(_hoverBox, true);
+            }
         }
 
         private void PopulateUnlockedRow(VisualElement wrap, Label label, VisualElement chipsHost,
@@ -1957,7 +1988,7 @@ namespace FFXU.Runtime.UI
                     _dragging = true;
                     _freePan = true;
                     _hoveredNode = -1;
-                    Ui.Show(_hoverBox, false);
+                    HideHoverBox();
                 }
                 if (_dragging)
                 {
@@ -2024,7 +2055,15 @@ namespace FFXU.Runtime.UI
             if (_hoveredNode != -1)
             {
                 _hoveredNode = -1;
-                Ui.Show(_hoverBox, false);
+                if (_lastText != null)
+                {
+                    int chr = _board.CurrentChr < SphereGridBoard.MaxCharacters ? _board.CurrentChr : 0;
+                    UpdateHoverTooltip(_lastText, chr);
+                }
+                else
+                {
+                    HideHoverBox();
+                }
                 _canvasEl.MarkDirtyRepaint();
             }
         }
@@ -2506,6 +2545,8 @@ namespace FFXU.Runtime.UI
             private readonly VisualElement _dot;
             private readonly Label _name;
             private string _lastName = "";
+            private Color _lastColor;
+            private bool _hasColor;
             private bool _lastActive;
 
             internal UnlockChip(VisualElement parent, string name)
@@ -2527,7 +2568,12 @@ namespace FFXU.Runtime.UI
 
             internal void Set(string chrName, Color color, bool active)
             {
-                _dot.style.backgroundColor = color;
+                if (!_hasColor || color != _lastColor)
+                {
+                    _hasColor = true;
+                    _lastColor = color;
+                    _dot.style.backgroundColor = color;
+                }
                 if (chrName != _lastName)
                 {
                     _lastName = chrName;
