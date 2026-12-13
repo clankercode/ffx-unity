@@ -54,6 +54,7 @@ namespace FFXU.Runtime.Looks.FallingWater
             yield return Probe(host);
             int trace = GameSettings.Int("falling-water-probe-trace", 0);
             if (trace > 0) yield return Trace(host, trace);
+            if (GameSettings.Int("falling-water-probe-clip", 0) is int clip && clip > 0) yield return Clips(host, clip);
             Finish(true, "probed");
         }
 
@@ -159,7 +160,7 @@ namespace FFXU.Runtime.Looks.FallingWater
                 for (int i = 0; i < c.Draws.Count; i++)
                 {
                     string? id = draw.IdOf(i);
-                    if (!FallingWaterRules.Effect(id)) continue;
+                    if (!Traced(id)) continue;
                     var d = c.Draws[i];
                     int visible = d.VisibleVertices;
                     if (visible <= 0) continue;
@@ -182,6 +183,69 @@ namespace FFXU.Runtime.Looks.FallingWater
                         $"    {kv.Key}: {a.Draws}d {a.V}v uv {a.Uv.x / v:F3},{a.Uv.y / v:F3} [{a.Lo.x:F2}..{a.Hi.x:F2}, {a.Lo.y:F2}..{a.Hi.y:F2}] p {(a.P / v).x:F1},{(a.P / v).y:F1},{(a.P / v).z:F1} col {a.Col.r / v:F2},{a.Col.g / v:F2},{a.Col.b / v:F2},{a.Col.a / v:F2} {a.Tex}"));
                 }
             }
+        }
+
+        /// <summary>
+        /// Lane B296: <c>--falling-water-probe-ids=ID,...</c> names the effects to trace and frame (any id, listed or
+        /// not; a trailing <c>*</c> takes every id starting so); without it the trace takes the listed falls.
+        /// </summary>
+        private static readonly string[] Ids = (GameSettings.Arg("falling-water-probe-ids") ?? "")
+            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+
+        private static bool Traced(string? id)
+        {
+            if (id == null) return false;
+            if (Ids.Length == 0) return FallingWaterRules.Effect(id);
+            foreach (var want in Ids)
+                if (want.EndsWith("*", StringComparison.Ordinal) ? id.StartsWith(want.Substring(0, want.Length - 1), StringComparison.Ordinal)
+                        : id == want) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Lane B296: <c>--falling-water-probe-clip=S</c> keeps S seconds of 60 fps frames of the traced effects
+        /// (framed on their box; the game's camera when <c>--falling-water-probe-view=game</c>) at each speed of
+        /// <c>--falling-water-probe-speeds=1,2</c>, in each look of <c>--falling-water-probe-looks=remastered,classic</c>:
+        /// <c>DIR/&lt;look&gt;-x&lt;speed&gt;/0000.jpg</c>.
+        /// </summary>
+        private IEnumerator Clips(GameHost host, int seconds)
+        {
+            var world = StateView3D.Instance!;
+            var draw = EffectsRuntime.Instance?.Draw;
+            if (GameSettings.Arg("falling-water-probe-view") != "game" && draw != null)
+            {
+                var c = draw.Capture;
+                Bounds box = default; bool any = false;
+                for (int i = 0; i < c.Draws.Count; i++)
+                {
+                    if (!Traced(draw.IdOf(i))) continue;
+                    var d = c.Draws[i];
+                    for (int k = d.First; k < d.First + d.VisibleVertices && k < c.VertexCount; k++)
+                        if (Valid(c.Positions[k])) { if (!any) { box = new Bounds(c.Positions[k], Vector3.zero); any = true; } else box.Encapsulate(c.Positions[k]); }
+                }
+                if (any) FallingWaterPlace.Frame(world, box);
+            }
+            foreach (var d in FindObjectsByType<UnityEngine.UIElements.UIDocument>(FindObjectsSortMode.None)) d.enabled = false;
+            foreach (var cv in FindObjectsByType<Canvas>(FindObjectsSortMode.None)) cv.enabled = false;
+            var recorder = new FallingWaterClip();
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (var look in (GameSettings.Arg("falling-water-probe-looks") ?? "remastered").Split(','))
+            {
+                LiveLook.Set(look == "classic", "falling-water probe");
+                foreach (var sp in (GameSettings.Arg("falling-water-probe-speeds") ?? "1").Split(','))
+                {
+                    if (!double.TryParse(sp, System.Globalization.NumberStyles.Float, inv, out double speed)) continue;
+                    host.Game?.SetSpeed(speed);
+                    double settle = Time.realtimeSinceStartupAsDouble + 1;
+                    while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+                    string name = FormattableString.Invariant($"{look}-x{speed:0.#}");
+                    yield return recorder.Record(Path.Combine(_dir, name), seconds, _ => { });
+                    _report.AppendLine(FormattableString.Invariant(
+                        $"  clip {name}: {recorder.Kept} frames, frame gap median {recorder.Median:F1} ms, p95 {recorder.P95:F1} ms"));
+                }
+            }
+            host.Game?.SetSpeed(1);
+            world.CloseUp = null;
         }
 
         private IEnumerator Shot(string name)
