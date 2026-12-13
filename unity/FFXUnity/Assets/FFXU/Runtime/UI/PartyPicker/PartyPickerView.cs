@@ -802,9 +802,9 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>Matches <c>.picker-card-cursor</c> CSS <c>scale: 1.035 1.035</c> so clamped gear stays inside both focused and unfocused.</summary>
         internal const float CursorScale = 1.035f;
         /// <summary>Panel-pixel inset from the safe screen edges so weapon tips and rim outlines stay cleanly on screen.</summary>
-        internal const float ScreenEdgePad = 4f;
+        internal const float ScreenEdgePad = 6f;
         /// <summary>Maximum horizontal shift (as a share of card width) that keeps a character squarely over their own plinth.</summary>
-        internal const float MaxCleanShiftShare = 0.25f;
+        internal const float MaxCleanShiftShare = 0.34f;
 
         private readonly PartyPickerStage _stage;
         private readonly bool _allowHorizontalOverflow;
