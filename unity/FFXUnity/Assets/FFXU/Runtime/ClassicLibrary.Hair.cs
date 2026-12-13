@@ -28,14 +28,19 @@ namespace FFXU.Runtime
         internal sealed partial class Asset
         {
             private const int HairMaxVariants = 8;
+            /// <summary>Lane B257: allow one retry after a worker exception before caching the variant plain for the session.</summary>
+            private const int HairMaxFailures = 2;
             /// <summary>How long an instance being made waits for its hair before it is shown without it.</summary>
             private const double HairWaitSeconds = 10;
 
             /// <summary>Tests, and a dev player's <c>hair-sync</c> flag: the synchronous path of lane B245, the reference the worker path is checked against.</summary>
             internal static bool ForceSyncHairForTest;
+            /// <summary>Tests: invoked on the hair worker before each solve/build pass so retry/fallback paths can inject failures.</summary>
+            internal static Action<HairVariant, bool>? HairWorkerHookForTest;
             private static bool SyncHairPath => ForceSyncHairForTest || (BuildFlavor.IsDev && GameSettings.Flag("hair-sync"));
 
             private readonly Dictionary<HairVariant, HairPrepared> _hairPrepared = new();
+            private readonly Dictionary<HairVariant, int> _hairFailures = new();
             /// <summary>Jobs waiting for the one running: at most two, the newest asked last.</summary>
             private readonly List<HairJob> _hairQueue = new();
             private HairJob? _hairJob;
@@ -106,10 +111,8 @@ namespace FFXU.Runtime
                 internal readonly int Serial;
                 /// <summary>Instances drawing it now.</summary>
                 internal int Uses;
-                /// <summary>What its job took: the main thread's steps and the worker's passes (the log line, tests).</summary>
-                internal double CaptureMs, ShapesMs, UploadMs, MaterialsMs, SolveMs, BuildMs;
-                internal double SlowReadMs, SlowWriteMs;
-                internal string SlowRead = "", SlowWrite = "";
+                /// <summary>What its job took: the main thread's steps and the worker's passes (read by HairColdPrepTests).</summary>
+                internal double CaptureMs, UploadMs, SolveMs, BuildMs;
 
                 internal HairPrepared(HairVariant variant, Mesh?[] baseMeshes, Mesh?[] meshes,
                     int[]?[] hairSubmeshes, PartyHairMeshInfo? primaryInfo, PreparedSurface[] surfaces, int primary, int serial)
@@ -131,7 +134,6 @@ namespace FFXU.Runtime
                 internal const int Capture = 0, Solving = 1, Shapes = 2, Building = 3, Upload = 4, Materials = 5;
                 internal readonly HairVariant Variant;
                 internal readonly HairSource Source;
-                internal readonly CancellationToken Token;
                 /// <summary>Instances that asked and still draw something else.</summary>
                 internal readonly List<Instance> Waiting = new();
                 /// <summary>Nobody is waiting (a prewarm): a smaller share of each frame, and it gives way.</summary>
@@ -187,11 +189,10 @@ namespace FFXU.Runtime
                         queued >= 0 && mark.QueuedNs >= 0 ? ((queued - mark.QueuedNs) / 1e6).ToString("F2", CultureInfo.InvariantCulture) + " ms" : "?");
                 }
 
-                internal HairJob(HairVariant variant, HairSource source, CancellationToken token, bool background)
+                internal HairJob(HairVariant variant, HairSource source, bool background)
                 {
                     Variant = variant;
                     Source = source;
-                    Token = token;
                     Background = background;
                 }
             }
@@ -353,7 +354,6 @@ namespace FFXU.Runtime
                 }
                 meshMs = HairPrepCost.MsSince(mark.At);
                 long casting = HairPrepCost.Mark();
-                Array.Clear(CastSplit, 0, CastSplit.Length);
                 if (anyHair) ApplyHairCasting(instance.Parts, partHairSubs);
                 castMs = HairPrepCost.MsSince(casting);
                 if (prepared.Surfaces.Length > 0) AttachHairSurfaces(instance, prepared);
@@ -368,10 +368,9 @@ namespace FFXU.Runtime
                 HairPrepCost.Add(HairPrepCost.Apply, apply);
                 if (HairPrepCost.Logging)
                     Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                        "ffx hair prep: applied {0} {1}: {2:F2} ms{3}: meshes {4:F2} ms (slowest {5} {6:F2} ms), casting {7:F2} ms (get {9:F2}, mark {10:F2}, rule {11:F2}, set {12:F2}), sheets {8:F2} ms",
+                        "ffx hair prep: applied {0} {1}: {2:F2} ms{3}: meshes {4:F2} ms (slowest {5} {6:F2} ms), casting {7:F2} ms, sheets {8:F2} ms",
                         _name, prepared.Variant, HairPrepCost.MsSince(apply), Collected(mark) ? " (a collection began inside)" : "",
-                        meshMs, slowPart, slowMs, castMs, sheetMs,
-                        CastSplit[0], CastSplit[1], CastSplit[2], CastSplit[3]));
+                        meshMs, slowPart, slowMs, castMs, sheetMs));
             }
 
             /// <summary>Main thread: the rebuilt sheets on their renderers; their cloth bindings stop simulating.</summary>
@@ -415,7 +414,7 @@ namespace FFXU.Runtime
                 if (HairJobFor(variant) == null)
                 {
                     // It waits its turn (<see cref="PollHair"/> begins it: the smoothed meshes it starts from are found there).
-                    var job = new HairJob(variant, CaptureHairSource(instance, variant), _assetCancel.Token, instance.BackgroundHair);
+                    var job = new HairJob(variant, CaptureHairSource(instance, variant), instance.BackgroundHair);
                     HairJobsAsked++;
                     while (_hairQueue.Count >= 2)
                     {
@@ -846,13 +845,14 @@ namespace FFXU.Runtime
                         try
                         {
                         var clock = Stopwatch.StartNew();
+                        HairWorkerHookForTest?.Invoke(job.Variant, solve);
                         if (solve)
                             return (Solved: source.Solve(data, () => job.Cancelled), Built: Array.Empty<HairSource.Surface>(), Ms: clock.Elapsed.TotalMilliseconds, Steps: HairPrepCost.TakeWorker());
                         var built = source.Build(data, plan, primary, () => { if (job.Cancelled) throw new OperationCanceledException(); });
                         return (Solved: plan, Built: built, Ms: clock.Elapsed.TotalMilliseconds, Steps: HairPrepCost.TakeWorker());
                         }
                         finally { Interlocked.Decrement(ref HairWorkersBusy); }
-                    }, job.Token);
+                    }, _assetCancel.Token);
                     if (_disposed || job.Cancelled || (_hairJob != job && !_hairQueue.Contains(job))) return;
                     HairPrepCost.AddWorker(result.Steps);
                     job.Plan = result.Solved;
@@ -955,15 +955,10 @@ namespace FFXU.Runtime
                 var prepared = new HairPrepared(job.Variant, bases, job.Meshes, hairSubmeshes, primaryInfo, surfaces, job.Primary, ++_hairSerial);
                 foreach (var mesh in job.Meshes) if (mesh != null) prepared.Owned.Add(mesh);
                 prepared.CaptureMs = job.CaptureMs;
-                prepared.ShapesMs = job.ShapesMs;
                 prepared.UploadMs = job.UploadMs;
-                prepared.MaterialsMs = job.MaterialsMs;
                 prepared.SolveMs = job.SolveMs;
                 prepared.BuildMs = job.BuildMs;
-                prepared.SlowReadMs = job.SlowReadMs;
-                prepared.SlowRead = job.SlowRead;
-                prepared.SlowWriteMs = job.SlowWriteMs;
-                prepared.SlowWrite = job.SlowWrite;
+                _hairFailures.Remove(job.Variant);
                 CacheHairPrepared(prepared);
                 LastHairPrepared = prepared;
                 if (_hairJob == job) _hairJob = null;
@@ -1007,16 +1002,23 @@ namespace FFXU.Runtime
                     GC.CollectionCount(0) + GC.CollectionCount(1) + GC.CollectionCount(2) != mark.Gc;
 
 
-            /// <summary>A job that failed leaves the variant plain (the meshes it started with), so that nobody waits for it for ever.</summary>
+            /// <summary>
+            /// Lane B257: a failed job logs the exception once and retries once on the next request; only after
+            /// <see cref="HairMaxFailures"/> failures does it cache the variant plain for the session so nobody waits forever.
+            /// </summary>
             private void FailHairJob(HairJob job, Exception e)
             {
                 if (_disposed) return;
-                Debug.LogWarning($"ffx hair prep: {_name} {job.Variant} failed ({e.Message}); the model keeps its plain meshes");
+                int failures = _hairFailures.TryGetValue(job.Variant, out int n) ? n + 1 : 1;
+                _hairFailures[job.Variant] = failures;
+                if (failures == 1)
+                    Debug.LogWarning($"ffx hair prep: {_name} {job.Variant} failed ({e.Message}); will retry once before keeping plain meshes");
+                DropHairJob(job);
+                if (_hairJob == job) _hairJob = null;
+                if (failures < HairMaxFailures) return;
                 int count = job.Source.Parts.Length;
                 var bases = new Mesh?[count];
                 for (int i = 0; i < count; i++) bases[i] = job.Source.Parts[i].Base;
-                DropHairJob(job);
-                if (_hairJob == job) _hairJob = null;
                 var plain = new HairPrepared(job.Variant, bases, new Mesh?[count], new int[]?[count], null, Array.Empty<PreparedSurface>(), -1, ++_hairSerial);
                 CacheHairPrepared(plain);
                 LastHairPrepared = plain;
@@ -1040,6 +1042,7 @@ namespace FFXU.Runtime
             private void DisposeHair()
             {
                 DropHairJobs();
+                _hairFailures.Clear();
                 foreach (var prepared in _hairPrepared.Values)
                     foreach (var mesh in prepared.Owned) CoreUtils.Destroy(mesh);
                 _hairPrepared.Clear();

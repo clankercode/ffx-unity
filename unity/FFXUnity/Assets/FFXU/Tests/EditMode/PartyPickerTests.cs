@@ -785,5 +785,80 @@ namespace FFXU.Tests
                 UnityEngine.Object.DestroyImmediate(root.gameObject);
             }
         }
+
+        [Test]
+        public void AFailedModelBasesReadIsNotCached()
+        {
+            // Review B257: an empty read (archive closed, read failed) must not stay cached for the session.
+            PartyPickerStage.ResetModelBasesCacheForTest();
+            int calls = 0;
+            try
+            {
+                PartyPickerStage.ModelBasesReaderForTest = model =>
+                {
+                    if (System.Threading.Interlocked.Increment(ref calls) == 1) throw new InvalidOperationException("archive closed");
+                    return new ushort[] { 2, 3 };
+                };
+                var failed = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(failed.Wait(5000), Is.True);
+                Assert.That(failed.Result, Is.Empty, "a failed read gives no bases");
+                var again = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(again.Wait(5000), Is.True);
+                Assert.That(again.Result, Is.EqualTo(new ushort[] { 2, 3 }), "the next ask reads again");
+                Assert.That(calls, Is.EqualTo(2));
+                var cached = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(cached.IsCompleted, Is.True, "a good read is cached");
+                Assert.That(calls, Is.EqualTo(2));
+            }
+            finally { PartyPickerStage.ResetModelBasesCacheForTest(); }
+        }
+
+        [Test]
+        public void ModelBasesLoadRunsOffTheMainThreadAndCachesPerModel()
+        {
+            PartyPickerStage.ResetModelBasesCacheForTest();
+            int mainThread = Environment.CurrentManagedThreadId;
+            int calls = 0;
+            var threads = new System.Collections.Concurrent.ConcurrentBag<int>();
+            using var gate = new System.Threading.ManualResetEventSlim(false);
+            try
+            {
+                PartyPickerStage.ModelBasesReaderForTest = model =>
+                {
+                    int n = System.Threading.Interlocked.Increment(ref calls);
+                    threads.Add(Environment.CurrentManagedThreadId);
+                    if (n == 1) gate.Wait(2000);
+                    return model == "w002" ? new ushort[] { 2, 3 } : new ushort[] { 5 };
+                };
+
+                // Concurrent requests for the same model share one worker read off the main thread.
+                var t1 = PartyPickerStage.LoadModelBasesAsync("w002");
+                var t2 = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(ReferenceEquals(t1, t2), Is.True, "in-flight requests share one task");
+                gate.Set();
+                Assert.That(t1.Wait(5000), Is.True, "first load finishes");
+                Assert.That(t1.Result, Is.EqualTo(new ushort[] { 2, 3 }));
+
+                // Subsequent request for the same model returns the cached array immediately with no extra read.
+                var t3 = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(t3.IsCompleted, Is.True, "cached hit is already completed");
+                Assert.That(ReferenceEquals(t1.Result, t3.Result), Is.True, "same cached array, zero allocation");
+
+                // Another model reads once on a worker thread.
+                var t4 = PartyPickerStage.LoadModelBasesAsync("w045");
+                Assert.That(t4.Wait(5000), Is.True, "second model load finishes");
+                Assert.That(t4.Result, Is.EqualTo(new ushort[] { 5 }));
+
+                Assert.That(calls, Is.EqualTo(2), "one read per distinct model");
+                Assert.That(threads.Count, Is.EqualTo(2));
+                foreach (int tid in threads)
+                    Assert.That(tid, Is.Not.EqualTo(mainThread), "archive read must run off the main thread");
+            }
+            finally
+            {
+                gate.Set();
+                PartyPickerStage.ResetModelBasesCacheForTest();
+            }
+        }
     }
 }

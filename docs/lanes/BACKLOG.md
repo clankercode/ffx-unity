@@ -803,6 +803,14 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `docs/upstream/ffx-rust-hook-table-bypass.md` (owner).
   (b), (c) with B246 (d, f) and B252 (b, c) → **lane B257 `small-followups`** (agy Neon, 2026-12-13 11:54; brief
   `docs/lanes/briefs/B257-small-followups.md`).
+  **B257 landed 11f34dc6e** (agy Neon lane, Opus medium review: land with follow-ups, 2 fixes f364bb53d). No
+  `env::args()` left in native (pure `OsStr` parsers, tests); the camera bar's bound resets on HUD dispose and is
+  republished on uncover; the picker reads model bases on a worker with a per-model cache (14 reads / 2.0 ms on the
+  main thread → 0; failed reads not cached); a failed hair job retries once, then plain; dead hair code removed;
+  msg-skip self-test args in dev-tools.md. Native 639/0/4, 87/87, sweep 3/3. Small notes only: the bases cache
+  clears whole at 256; ffx-import rejects a non-UTF-8 subcommand with an error.
+- `ffxu-sphere-grid.uss:132` `align-items: baseline` (B250) is not a USS value: Unity warns on import and ignores it.
+  Use `flex-end` or `center` (seen in release 149's log).
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
@@ -862,6 +870,8 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   already equipment-adjusted (tests added); MessageView.cs wrapped to 120. 178/178, sweep 3/3. Follow-ups: (a) the
   docks lost their 160 px minimum height (very short windows); (b) dead fallback branch in `SyncDockLayout`;
   (c) the default "explore" grid self-test stalled walking to an NPC on devsave 109 (likely older).
+- B247 follow-up (a) garment load cost and B246 (b) kept arrays, (c) stages without `SyncDetailMeshes` → **lane B258
+  `detail-load`** (agy Neon, 2026-12-13 12:18; brief `docs/lanes/briefs/B258-detail-load.md`).
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
   **B246 landed 2de672617** (owner check 237; Opus-high review: land with follow-ups, 7 fix commits). Hair is

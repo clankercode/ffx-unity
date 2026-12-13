@@ -20,7 +20,8 @@ namespace FFXU.Runtime.SelfTests
     /// boots a save, optionally warps to <c>MAP,ENT</c>, triggers talk on worker <c>W</c>, taps Confirm at the
     /// configured cadence, and logs exact open-to-close wall time and game updates for each line. When
     /// <c>--msg-skip-double-ms=50</c> is set for talk <c>K</c> (a talk opening two consecutive lines, e.g.
-    /// Besaid Beach worker 7 talk 2), sends two Confirm presses 50 ms apart once Line 1 is dismissable and asserts
+    /// <c>--devsave=27 --msg-skip-warp=77,0 --msg-skip-worker=12 --msg-skip-double-ms=50</c>, Luca <c>lchb18</c>
+    /// worker 12), sends two Confirm presses 50 ms apart once Line 1 is dismissable and asserts
     /// that Line 1 closes while Line 2 stays open for at least 0.6 s before a third press closes it cleanly.
     /// </summary>
     internal sealed class MsgSkipTest : MonoBehaviour

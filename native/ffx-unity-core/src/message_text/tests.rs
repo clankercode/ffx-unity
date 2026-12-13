@@ -1172,3 +1172,34 @@ fn number_entry_marks_the_selected_digit_and_updates_when_the_cursor_moves() {
     kind.set(1);
     assert_eq!(&*cache.resolve(&mut mem, 0, 0, 0x7000, 64), b"0001500");
 }
+
+#[test]
+fn albhed_test_override_handles_non_utf8_os_args() {
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    let bad = <OsString as std::os::unix::ffi::OsStringExt>::from_vec(vec![b'x', 0xff, b'y']);
+    #[cfg(windows)]
+    let bad = <OsString as std::os::windows::ffi::OsStringExt>::from_wide(&[0xd800]);
+    assert_eq!(
+        super::parse_albhed_test_override([OsString::from("ffxu"), bad.clone()]),
+        None
+    );
+    assert_eq!(
+        super::parse_albhed_test_override([
+            OsString::from("ffxu"),
+            bad.clone(),
+            OsString::from("--albhed-test-mask=0x3"),
+        ]),
+        None
+    );
+    assert_eq!(
+        super::parse_albhed_test_override([
+            OsString::from("ffxu"),
+            bad,
+            OsString::from("--selftest-albhed"),
+            OsString::from("--albhed-test-mask=0x3"),
+            OsString::from("--albhed-test-switch=1"),
+        ]),
+        Some((Some(0x3), Some(1)))
+    );
+}
