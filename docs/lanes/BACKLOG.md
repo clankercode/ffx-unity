@@ -803,6 +803,14 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `docs/upstream/ffx-rust-hook-table-bypass.md` (owner).
   (b), (c) with B246 (d, f) and B252 (b, c) → **lane B257 `small-followups`** (agy Neon, 2026-12-13 11:54; brief
   `docs/lanes/briefs/B257-small-followups.md`).
+  **B257 landed 11f34dc6e** (agy Neon lane, Opus medium review: land with follow-ups, 2 fixes f364bb53d). No
+  `env::args()` left in native (pure `OsStr` parsers, tests); the camera bar's bound resets on HUD dispose and is
+  republished on uncover; the picker reads model bases on a worker with a per-model cache (14 reads / 2.0 ms on the
+  main thread → 0; failed reads not cached); a failed hair job retries once, then plain; dead hair code removed;
+  msg-skip self-test args in dev-tools.md. Native 639/0/4, 87/87, sweep 3/3. Small notes only: the bases cache
+  clears whole at 256; ffx-import rejects a non-UTF-8 subcommand with an error.
+- `ffxu-sphere-grid.uss:132` `align-items: baseline` (B250) is not a USS value: Unity warns on import and ignores it.
+  Use `flex-end` or `center` (seen in release 149's log).
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
