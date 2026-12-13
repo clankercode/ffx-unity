@@ -220,7 +220,9 @@ namespace FFXU.Modding
         }
 
         private double _aimOpenedAt = -1;
-        private void Go(int phase, double now) { _phase = phase; _phaseAt = now; _aimOpenedAt = -1; }
+        private int _aimTarget = -1;
+        private double _aimTargetAt;
+        private void Go(int phase, double now) { _phase = phase; _phaseAt = now; _aimOpenedAt = -1; _aimTarget = -1; }
 
         // ---- Mode 1: all-dev (reserve weapons + statuses while aiming + ordinary enemy has no OD) ------------------
 
@@ -266,10 +268,17 @@ namespace FFXU.Modding
                             if (portraits.HeldDrawCount(c) > 0) reserveWithGear++;
                             else missing += " " + c;
                         }
-                        if (reserve == 0 || reserveWithGear < reserve)
+                        // review B272: the game loads weapon actors only for the active party, so a reserve member
+                        // usually has none to draw (the open follow-up); only gear the game did load must be drawn
+                        int gearActors = StateView3D.Instance?.ReserveGearActorCount(s.Actors) ?? 0;
+                        if (reserve > 0 && gearActors == 0 && now - _phaseAt >= 5.0)
+                            Debug.Log($"ffx battle-info: reserve gear not loaded by the game (0 held actors for {reserve} reserve "
+                                + $"portraits); nothing to draw :: {StateView3D.Instance?.DescribeReserveGear(s.Actors)}");
+                        else if (reserve == 0 || reserveWithGear < reserve)
                         {
                             if (now - _phaseAt < 5.0) return;
-                            Finish(false, $"reserve portraits without held weapon draws: {reserveWithGear}/{reserve} (slots{missing}) :: {portraits.Describe()}");
+                            Finish(false, $"reserve portraits without held weapon draws: {reserveWithGear}/{reserve} (slots{missing}) :: "
+                                + $"{StateView3D.Instance?.DescribeReserveGear(s.Actors)} :: {portraits.Describe()}");
                             return;
                         }
                         Debug.Log($"ffx battle-info: reserve portraits ready, reserve cells with held weapons {reserveWithGear}/{reserve} :: {portraits.Describe()}");
@@ -459,9 +468,12 @@ namespace FFXU.Modding
                                 luaStatuses = $"mask=0x{mb.StatusMask:x}";
                     }
                     Debug.Log($"ffx battle-info: aimed target={m.BattleTarget.Character} mask=0x{targetInfo!.StatusMask:x} sensorMask=0x{shownMask:x} rowMask=0x{rowMask:x} mod={luaStatuses}");
+                    // review B272: the UI needs frames to draw a newly aimed target; the search above may use up the
+                    // 4 s, so the grace counts from the last time the aimed target changed
+                    if (m.BattleTarget.Character != _aimTarget) { _aimTarget = m.BattleTarget.Character; _aimTargetAt = now; }
                     if (shownMask == 0 || rowMask == 0)
                     {
-                        if (now - _aimOpenedAt < 4.0) return;
+                        if (now - _aimOpenedAt < 4.0 || now - _aimTargetAt < 2.0) return;
                         Finish(false, $"status UI not shown while aiming: sensor=0x{shownMask:x} row=0x{rowMask:x}");
                         return;
                     }
