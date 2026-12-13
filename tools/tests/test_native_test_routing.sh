@@ -120,6 +120,10 @@ elif [[ " $* " == *" --no-run "* ]]; then
 #!/usr/bin/env bash
 printf '%s\n' "$@" > "$STUB_TEST_ARGS_OUT"
 pwd > "$STUB_TEST_CWD_OUT"
+printf '%s\n' "${CARGO_MANIFEST_DIR-<UNSET>}" > "$STUB_TEST_MANIFEST_OUT"
+if [[ -n "${STUB_BIN_WRITE_SKIPS:-}" && -n "${FFXU_TEST_SKIPS:-}" ]]; then
+    printf '%b' "$STUB_BIN_WRITE_SKIPS" >> "$FFXU_TEST_SKIPS"
+fi
 printf '%s\n' "$(basename "$0")" >> "$STUB_RUN_ORDER"
 if flock -n "$CARGO_TARGET_DIR/.ffxu-target.lock" -c true; then
     printf 'unlocked\n' > "$STUB_TARGET_UNLOCKED"
@@ -156,6 +160,7 @@ export STUB_GAME_SEEN="$tmp/game.seen"
 export STUB_SKIPS_PATH="$tmp/skips.path"
 export STUB_TEST_ARGS_OUT="$tmp/test.args"
 export STUB_TEST_CWD_OUT="$tmp/test.cwd"
+export STUB_TEST_MANIFEST_OUT="$tmp/test.manifest"
 export STUB_TARGET_UNLOCKED="$tmp/target.unlocked"
 export STUB_RUN_ORDER="$tmp/run.order"
 
@@ -166,6 +171,7 @@ run_native() {
     : > "$STUB_SKIPS_PATH"
     : > "$STUB_TEST_ARGS_OUT"
     : > "$STUB_TEST_CWD_OUT"
+    : > "$STUB_TEST_MANIFEST_OUT"
     : > "$STUB_TARGET_UNLOCKED"
     : > "$STUB_RUN_ORDER"
     status=0
@@ -190,6 +196,9 @@ STUB_FIND_GAME="$game" STUB_WRITE_SKIPS="" STUB_CARGO_EXIT=0 run_native test
 }
 [[ "$(cat "$STUB_TEST_CWD_OUT")" == "$fake/native/ffx-unity-core" ]] || {
     echo "case 1: wrong test working directory: $(cat "$STUB_TEST_CWD_OUT")"; exit 1;
+}
+[[ "$(cat "$STUB_TEST_MANIFEST_OUT")" == "$fake/native/ffx-unity-core" ]] || {
+    echo "case 1: wrong CARGO_MANIFEST_DIR in test binary: $(cat "$STUB_TEST_MANIFEST_OUT")"; exit 1;
 }
 [[ "$out" != *"Executable unittests"* && "$err" != *"Executable unittests"* && "$err" == *"     Running unittests src/lib.rs"* ]] || {
     echo "case 1: cargo's Executable lines were not replaced by Running on stderr: out=$out err=$err"; exit 1;
@@ -415,5 +424,13 @@ TMPDIR="$compile_tmp" STUB_COMPILE_ERR="error[E0425]: cannot find value \`missin
 [[ "$err" == *"error[E0425]: cannot find value"* ]] || { echo "case 17: compile error missing on stderr: err=$err out=$out"; exit 1; }
 [[ "$events" == *"build_lock_exit"* ]] || { echo "case 17: build lock not released"; exit 1; }
 [[ -z "$(ls -A "$compile_tmp")" ]] || { echo "case 17: temp dir leaked: $(ls -A "$compile_tmp")"; exit 1; }
+
+# 18. Copied test binary itself inherits FFXU_TEST_SKIPS and its writes appear in the final skip summary.
+FFX_GAME_DIR="" STUB_BIN_WRITE_SKIPS="bin::skip_a\nbin::skip_b\nbin::skip_a\n" STUB_CARGO_EXIT=0 \
+    run_native test -p ffx-unity-core --lib
+[[ $status -eq 0 ]] || { echo "case 18: status=$status err=$err"; exit 1; }
+[[ "$out" == *"  skipped (no game): bin::skip_a"* && "$out" == *"native test: 2 game-gated tests skipped: no game folder"* ]] || {
+    echo "case 18: test binary skips not summarized: $out"; exit 1;
+}
 
 printf 'native.sh test routing: PASS\n'
