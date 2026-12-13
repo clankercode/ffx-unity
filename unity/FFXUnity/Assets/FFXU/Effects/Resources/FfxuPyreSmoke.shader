@@ -38,6 +38,14 @@ Shader "FFXU/Remaster/PyreSmoke"
             return SAMPLE_TEXTURE2D_LOD(_PyrePalTex, sampler_PyrePalTex, float2(u, 0.5), 0).rgb;
         }
 
+        // lane B262: far placed pyreflies warm toward the game's golden-green pyrefly hue at matching luminance;
+        // near flies and death bursts pass warm = 0 and keep Pal(t) unchanged.
+        float3 PalFar(float t, float warm)
+        {
+            float3 p = Pal(t);
+            return warm > 0.0 ? lerp(p, float3(0.76, 0.72, 0.24), warm) : p;
+        }
+
         // Soft-clipped per primitive so piled light adds up without a hard clip in the 8-bit classic target.
         float4 FinishCol(float3 col)
         {
@@ -66,7 +74,7 @@ Shader "FFXU/Remaster/PyreSmoke"
             // Review of B210: fade's pow(1 - share, 0.95) and spread's pow(share, 0.6) stay per pixel, as before; made
             // per vertex they were interpolated linearly across a segment and moved the strands (up to ~200/255 at a
             // strand's core near the light).
-            struct VOutSmoke { float4 cs : SV_POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float2 fp : TEXCOORD2; };
+            struct VOutSmoke { float4 cs : SV_POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float3 fp : TEXCOORD2; };
 
             VOutSmoke VertSmoke(VIn v)
             {
@@ -76,7 +84,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 // world units a pixel spans at this depth
                 // abs: on Vulkan/D3D an intermediate target's projection is flipped and m11 is negative (ClassicSurface.hlsl:69)
                 float wpp = 2.0 * o.cs.w / (abs(UNITY_MATRIX_P[1][1]) * _ScreenParams.y);
-                o.fp = float2(3.1 * v.c.x * wpp, 1.6 * wpp / max(v.b.w, 1e-4));
+                o.fp = float3(3.1 * v.c.x * wpp, 1.6 * wpp / max(v.b.w, 1e-4), v.c.y);
                 return o;
             }
 
@@ -126,7 +134,7 @@ Shader "FFXU/Remaster/PyreSmoke"
             }
 
             void EvalStrand(int j, float seed713, float made, float share, float acrossWarp, float spread08,
-                float spread08InvFa, float invFa, float fm, float wpx, float norm, float palBase,
+                float spread08InvFa, float invFa, float fm, float wpx, float norm, float palBase, float farWarm,
                 float cut, float add, float fe, inout float3 col)
             {
                 float sj = frac(seed713 + j * 0.618034);
@@ -151,7 +159,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float dw3 = d / (wj * 2.5 + 2.0);
                     if (dw3 < 2.6) strand += 0.08 * exp2(-1.44269504 * dw3 * dw3);
                     if (strand > 0.004)
-                        col += Pal(palBase + 0.17 * j) * (strand * norm * facing);
+                        col += PalFar(palBase + 0.17 * j, farWarm) * (strand * norm * facing);
                 }
             }
 
@@ -177,7 +185,8 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float fe = fade * edges;
                 if (fe < 0.004) return 0;
 
-                float2 fpv = i.fp;
+                float2 fpv = i.fp.xy;
+                float farWarm = i.fp.z;
                 float spread = 0.6 * pow(share, 0.6);
                 float fa = max(fpv.y * (1.0 / 1.6), 1e-4), fm = max(fpv.x * (1.0 / 3.1), 1e-6);
                 float invFa = 1.0 / fa;
@@ -206,10 +215,10 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float norm = 1.0 / (0.5 + 0.5 * wpx);
                     float palBase = hue + share * 1.1 + t * 0.05 + w.y * 0.45;
                     float seed713 = seed * 7.13;
-                    EvalStrand(0, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
-                    EvalStrand(1, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
-                    EvalStrand(2, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
-                    EvalStrand(3, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, cut, add, fe, col);
+                    EvalStrand(0, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, farWarm, cut, add, fe, col);
+                    EvalStrand(1, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, farWarm, cut, add, fe, col);
+                    EvalStrand(2, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, farWarm, cut, add, fe, col);
+                    EvalStrand(3, seed713, made, share, acrossWarp, spread08, spread08InvFa, invFa, fm, wpx, norm, palBase, farWarm, cut, add, fe, col);
                     float sw = 0.5 + 0.5 * sin(6.2832 * (share * 2.2 - t * 0.9) + seed * 20.0);
                     col *= 0.75 * (0.7 + 0.6 * (sw * sw * sw));
                 }
@@ -234,7 +243,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                             float d1 = (n - 0.35) * (invSig * (1.0 / 1.3));
                             float fil = (exp2(-1.44269504 * d0 * d0) + 0.45 * exp2(-1.44269504 * d1 * d1)) * body * sharp;
                             float haze = lerp(smoothstep(0.4, 0.9, n), smoothstep(0.15, 0.85, n), 1.0 - sharp) * body * (0.22 + 1.0 * (1.0 - sharp));
-                            col += Pal(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6) * ((fil * 8.0 + haze * 3.0) * sheet);
+                            col += PalFar(hue + n * 1.1 + share * 0.45 + across * 0.25 + t * 0.06 + w.x * 0.6, farWarm) * ((fil * 8.0 + haze * 3.0) * sheet);
                         }
                     }
                 }
@@ -256,7 +265,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                         {
                             float tws = saturate(sin(t * (3.0 + 5.0 * hr) + hr * 60.0));
                             float tw = (tws * tws * tws) * saturate(share * 4.0);
-                            col += exp2(-0.9016844 * d2) * tw * 2.2 * lerp(Pal(hue + hr), 1.0, 0.5);
+                            col += exp2(-0.9016844 * d2) * tw * 2.2 * lerp(PalFar(hue + hr, farWarm), 1.0, 0.5);
                         }
                     }
                 }
@@ -268,7 +277,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float aw = across / max(0.12, fa * 1.2);
                     float wake = exp2(-1.44269504 * aw * aw - 20.1977306 * share) * lit;
                     [branch] if (wake > 0.002)
-                        outCol += wake * 0.8 * lerp(Pal(hue + t * 0.05), 1.0, 0.5);
+                        outCol += wake * 0.8 * lerp(PalFar(hue + t * 0.05, farWarm), 1.0, 0.5);
                 }
                 if (dot(outCol, 1.0) <= 1e-4) return 0;
                 return FinishCol(outCol);
@@ -291,13 +300,13 @@ Shader "FFXU/Remaster/PyreSmoke"
             #pragma fragment FragLight
             #pragma target 3.5
 
-            struct VOutQuad { float4 cs : SV_POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; };
+            struct VOutQuad { float4 cs : SV_POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float warm : TEXCOORD2; };
 
             VOutQuad VertQuad(VIn v)
             {
                 VOutQuad o;
                 o.cs = TransformWorldToHClip(v.pos);
-                o.a = v.a; o.b = v.b;
+                o.a = v.a; o.b = v.b; o.warm = v.c.y;
                 return o;
             }
 
@@ -320,7 +329,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                 float pulse = 0.7 + 0.3 * breath + 0.06 * sin(t * 13.7 + seed * 13.0);
                 float2 px = xy * extent;
                 float r = rn * extent / (0.85 + 0.25 * breath);
-                float3 tint = Pal(hue + 0.1 * sin(t * 0.7 + seed * 9.0));
+                float3 tint = PalFar(hue + 0.1 * sin(t * 0.7 + seed * 9.0), i.warm);
                 float3 col = 0.0;
                 col += exp2(-0.6411978 * r * r) * 3.2 * lerp(tint, 1.0, 0.6);
                 col += exp2(-0.0712442 * r * r) * 1.6 * tint;
@@ -335,7 +344,7 @@ Shader "FFXU/Remaster/PyreSmoke"
                     float ang = atan2(px.y, px.x + 1e-5);
                     float arcs = saturate(0.5 + 0.8 * sin(ang * 3.0 + seed * 30.0 + t * 0.7));
                     float a2 = arcs * arcs;
-                    col += ring * (a2 * a2 * a2) * 0.02 * Pal(ang * 0.16 + hue);
+                    col += ring * (a2 * a2 * a2) * 0.02 * PalFar(ang * 0.16 + hue, i.warm);
                 }
                 return FinishCol(col * (lit * pulse * window / (1.0 + lp)));
             }
