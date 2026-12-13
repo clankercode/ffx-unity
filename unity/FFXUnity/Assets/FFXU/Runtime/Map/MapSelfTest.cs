@@ -26,7 +26,7 @@ namespace FFXU.Runtime.RoomMap
         private static readonly float[] OpeningSteps = { 0, .14f, .28f, .42f, .56f, .7f, .85f, 1 };
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
         private readonly bool[] _arrows = new bool[4];
-        private string? _shots, _bench, _chestCheck, _walkError;
+        private string? _shots, _bench, _chestCheck, _primerCheck, _walkError;
         private bool _started;
 
         private void Awake()
@@ -34,6 +34,7 @@ namespace FFXU.Runtime.RoomMap
             _shots = GameSettings.Arg("map-shots");
             _bench = GameSettings.Arg("map-bench");
             _chestCheck = GameSettings.Arg("map-chest-check");
+            _primerCheck = GameSettings.Arg("map-primer-check");
             MapRenderer.SkipLayers = GameSettings.Arg("map-layers") == "off";
         }
 
@@ -77,6 +78,7 @@ namespace FFXU.Runtime.RoomMap
             while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
             if (_bench != null) yield return Bench(map, host, _bench);
             else if (_chestCheck != null) yield return ChestCheck(map, host, _chestCheck, Late);
+            else if (_primerCheck != null) yield return PrimerCheck(map, host, _primerCheck, Late);
             else yield return Shots(map, host, _shots!);
         }
 
@@ -289,24 +291,6 @@ namespace FFXU.Runtime.RoomMap
                 Debug.Log(sb.ToString());
             }
 
-            IEnumerator CapturePair(string prefix)
-            {
-                map.ForcedProgress = null;
-                if (map.State.Active) map.State.Close();
-                int wait = 0;
-                while (map.State.Active && wait++ < 120) yield return null;
-                for (int k = 0; k < 5; k++) yield return null;
-                yield return Shot(dir, prefix + "-minimap");
-                map.ForcedProgress = 1f;
-                for (int k = 0; k < 6; k++) yield return null;
-                yield return Shot(dir, prefix + "-room");
-                map.ForcedProgress = null;
-                map.State.Close();
-                wait = 0;
-                while (map.State.Active && wait++ < 120) yield return null;
-                for (int k = 0; k < 4; k++) yield return null;
-            }
-
             (int Closed, int Opened) CountLiveChests()
             {
                 int closed = 0, opened = 0;
@@ -320,57 +304,6 @@ namespace FFXU.Runtime.RoomMap
                     else if (kind == MarkerKind.OpenedChest) opened++;
                 }
                 return (closed, opened);
-            }
-
-            IEnumerator WalkNear(Vector3 target, float stopDist)
-            {
-                if (Flat(target - map.PlayerAt).magnitude <= stopDist) yield break;
-                var walkMesh = map.RoomData?.Walk;
-                if (walkMesh == null) yield break;
-                var way = MapRoute.Find(walkMesh, map.PlayerAt, target);
-                if (way.Count == 0) yield break;
-                host.Capture(this, true);
-                float side = 1, best = float.MaxValue, dodge = 0;
-                double start = Time.realtimeSinceStartupAsDouble, progressed = start, moved = start, dodgeUntil = 0;
-                var last = map.PlayerAt;
-                int flips = 0, dodges = 0;
-                while (!late() && Flat(target - map.PlayerAt).magnitude > stopDist)
-                {
-                    double now = Time.realtimeSinceStartupAsDouble;
-                    var s = host.View.Current;
-                    if (s == null || !s.World.PlayerControl) { Steer(host, Vector3.zero, side); progressed = moved = now; yield return null; continue; }
-                    var p = map.PlayerAt;
-                    int near = 0;
-                    float nearest = float.MaxValue;
-                    for (int i = 0; i < way.Count; i++)
-                    {
-                        float d = Flat(way[i] - p).sqrMagnitude;
-                        if (d < nearest) { nearest = d; near = i; }
-                    }
-                    int aim = Mathf.Min(near + 1, way.Count - 1);
-                    while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
-                    var towards = Flat(way[aim] - p);
-                    float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
-                    if (left < best - 1) { best = left; progressed = now; flips = 0; }
-                    if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
-                    if (now >= dodgeUntil && now - moved > .7)
-                    {
-                        dodges++;
-                        dodge = (dodges % 2 == 1 ? 1 : -1) * Mathf.Min(55 + 10 * (dodges / 2), 110);
-                        dodgeUntil = now + .5 + .15 * (dodges / 2);
-                        moved = now;
-                    }
-                    else if (now - progressed > 5)
-                    {
-                        if (++flips > 2) { Debug.LogWarning($"ffx map chest: WalkNear stopped stuck at {p:F1} (dist {Flat(target - p).magnitude:F1} to {target:F1})"); break; }
-                        side = -side; best = float.MaxValue; progressed = now;
-                    }
-                    Steer(host, now < dodgeUntil ? Quaternion.Euler(0, dodge, 0) * towards : towards, side);
-                    yield return null;
-                }
-                Steer(host, Vector3.zero, side);
-                host.Capture(this, false);
-                for (int k = 0; k < 8; k++) yield return null;
             }
 
             Vector3? FindChestPos(int index)
@@ -388,12 +321,12 @@ namespace FFXU.Runtime.RoomMap
 
             // Walk near the target chest (slot 12 = index 1 on Besaid beach for worker 16) so it is inside the minimap circle.
             int chestIndex = GameSettings.Int("map-chest-index", 1);
-            if (FindChestPos(chestIndex) is { } targetPos) yield return WalkNear(targetPos, 55f);
+            if (FindChestPos(chestIndex) is { } targetPos) yield return WalkNear(map, host, late, targetPos, 55f);
 
             LogChests("before");
             var before = CountLiveChests();
             if (before.Closed < 1) { Finish(false, $"no closed chest before opening (closed={before.Closed}, opened={before.Opened})"); yield break; }
-            yield return CapturePair("before");
+            yield return CapturePair(map, dir, "before");
 
             // Open the chest through its talk trigger (same path as PickupSelfTest).
             if (!game.PickupTestTalk(worker)) { Finish(false, $"talk request to worker {worker} refused: {game.LastError}"); yield break; }
@@ -438,7 +371,7 @@ namespace FFXU.Runtime.RoomMap
                 Finish(false, $"after open expected closed={before.Closed - 1} opened={before.Opened + 1}, got closed={after.Closed} opened={after.Opened}");
                 yield break;
             }
-            yield return CapturePair("after");
+            yield return CapturePair(map, dir, "after");
 
             // Quick-save in the isolated run directory, then reload it and confirm the chest stays opened.
             double waitSave = Time.realtimeSinceStartupAsDouble;
@@ -475,7 +408,7 @@ namespace FFXU.Runtime.RoomMap
             if (late()) { Finish(false, "timed out waiting for save reload"); yield break; }
             double reloadSettle = Time.realtimeSinceStartupAsDouble + 4.0;
             while (Time.realtimeSinceStartupAsDouble < reloadSettle) yield return null;
-            if (FindChestPos(chestIndex) is { } reloadTarget) yield return WalkNear(reloadTarget, 55f);
+            if (FindChestPos(chestIndex) is { } reloadTarget) yield return WalkNear(map, host, late, reloadTarget, 55f);
 
             LogChests("reload");
             var reloaded = CountLiveChests();
@@ -484,8 +417,215 @@ namespace FFXU.Runtime.RoomMap
                 Finish(false, $"after reload expected closed={after.Closed} opened={after.Opened}, got closed={reloaded.Closed} opened={reloaded.Opened}");
                 yield break;
             }
-            yield return CapturePair("reload");
+            yield return CapturePair(map, dir, "reload");
             Finish(true, $"before closed={before.Closed} opened={before.Opened}; after closed={after.Closed} opened={after.Opened}; reload closed={reloaded.Closed} opened={reloaded.Opened}; pictures in {dir}");
+        }
+
+        /// <summary>The minimap, then the room map, as two pictures in <paramref name="dir"/> (lanes B58, B297).</summary>
+        private static IEnumerator CapturePair(MapView map, string dir, string prefix)
+        {
+            map.ForcedProgress = null;
+            if (map.State.Active) map.State.Close();
+            int wait = 0;
+            while (map.State.Active && wait++ < 120) yield return null;
+            for (int k = 0; k < 5; k++) yield return null;
+            yield return Shot(dir, prefix + "-minimap");
+            map.ForcedProgress = 1f;
+            for (int k = 0; k < 6; k++) yield return null;
+            yield return Shot(dir, prefix + "-room");
+            map.ForcedProgress = null;
+            map.State.Close();
+            wait = 0;
+            while (map.State.Active && wait++ < 120) yield return null;
+            for (int k = 0; k < 4; k++) yield return null;
+        }
+
+        /// <summary>Steers the leader over the walk mesh until within <paramref name="stopDist"/> of the target.</summary>
+        private IEnumerator WalkNear(MapView map, GameHost host, Func<bool> late, Vector3 target, float stopDist)
+        {
+            if (Flat(target - map.PlayerAt).magnitude <= stopDist) yield break;
+            var walkMesh = map.RoomData?.Walk;
+            if (walkMesh == null) yield break;
+            var way = MapRoute.Find(walkMesh, map.PlayerAt, target);
+            if (way.Count == 0) yield break;
+            host.Capture(this, true);
+            float side = 1, best = float.MaxValue, dodge = 0;
+            double start = Time.realtimeSinceStartupAsDouble, progressed = start, moved = start, dodgeUntil = 0;
+            var last = map.PlayerAt;
+            int flips = 0, dodges = 0;
+            while (!late() && Flat(target - map.PlayerAt).magnitude > stopDist)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                var s = host.View.Current;
+                if (s == null || !s.World.PlayerControl) { Steer(host, Vector3.zero, side); progressed = moved = now; yield return null; continue; }
+                var p = map.PlayerAt;
+                int near = 0;
+                float nearest = float.MaxValue;
+                for (int i = 0; i < way.Count; i++)
+                {
+                    float d = Flat(way[i] - p).sqrMagnitude;
+                    if (d < nearest) { nearest = d; near = i; }
+                }
+                int aim = Mathf.Min(near + 1, way.Count - 1);
+                while (aim < way.Count - 1 && Flat(way[aim] - p).sqrMagnitude < 36) aim++;
+                var towards = Flat(way[aim] - p);
+                float left = towards.magnitude + (way.Count - 1 - aim) * 1000f;
+                if (left < best - 1) { best = left; progressed = now; flips = 0; }
+                if (Flat(p - last).sqrMagnitude > 1) { last = p; moved = now; }
+                if (now >= dodgeUntil && now - moved > .7)
+                {
+                    dodges++;
+                    dodge = (dodges % 2 == 1 ? 1 : -1) * Mathf.Min(55 + 10 * (dodges / 2), 110);
+                    dodgeUntil = now + .5 + .15 * (dodges / 2);
+                    moved = now;
+                }
+                else if (now - progressed > 5)
+                {
+                    if (++flips > 2) { Debug.LogWarning($"ffx map: WalkNear stopped stuck at {p:F1} (dist {Flat(target - p).magnitude:F1} to {target:F1})"); break; }
+                    side = -side; best = float.MaxValue; progressed = now;
+                }
+                Steer(host, now < dodgeUntil ? Quaternion.Euler(0, dodge, 0) * towards : towards, side);
+                yield return null;
+            }
+            Steer(host, Vector3.zero, side);
+            host.Capture(this, false);
+            for (int k = 0; k < 8; k++) yield return null;
+        }
+
+        /// <summary>
+        /// Lane B297 (minimap-fixes): <c>--map-primer-check=DIR [--map-primer-worker=14]</c> on a developer save in a
+        /// primer's room (devsave 64, bika02). Walks to the untaken primer, captures the minimap and room map, takes the
+        /// primer through its talk trigger, captures both again, quick-saves and reloads, and captures both a third time.
+        /// Passes when the primer is marked before, and left out after taking it and after the reload: the game hides
+        /// a taken primer with the event hide bit, from its own primer flag on every room load.
+        /// </summary>
+        private IEnumerator PrimerCheck(MapView map, GameHost host, string dir, Func<bool> late)
+        {
+            if (!Path.IsPathRooted(dir)) dir = Path.Combine(Paths.Data, dir);
+            dir = Path.GetFullPath(dir);
+            Directory.CreateDirectory(dir);
+            int worker = GameSettings.Int("map-primer-worker", 14);
+            var game = host.Game!;
+            var ui = UI.Ui.Instance;
+            if (ui == null) { Finish(false, "no UI host for primer check"); yield break; }
+
+            int CountPrimers(string stage)
+            {
+                var actors = host.View.Actors();
+                var sb = new StringBuilder($"ffx map primer ({stage}): player={map.PlayerAt:F1}, summary=[{map.Summary}]");
+                int marked = 0;
+                for (int i = 0; i < actors.Count; i++)
+                {
+                    var a = actors[i].Actor;
+                    if (a.Kind != 5 || a.Model != MapMarkers.PrimerModel) continue;
+                    var kind = MapMarkers.Classify(a.Kind, a.Model, a.Player, a.Motion);
+                    bool present = MapMarkers.Present(a);
+                    if (present && kind == MarkerKind.Primer) marked++;
+                    sb.Append($" | slot={a.Slot} motion=0x{a.Motion:x8} kind={kind} hidden=0x{a.Hidden:x} present={present} pos={actors[i].Root.Origin:F1}");
+                }
+                Debug.Log(sb.Append($" => marked={marked}").ToString());
+                return marked;
+            }
+
+            Vector3? FirstPrimer()
+            {
+                var actors = host.View.Actors();
+                for (int i = 0; i < actors.Count; i++)
+                {
+                    var a = actors[i].Actor;
+                    if (MapMarkers.Present(a) && MapMarkers.Classify(a.Kind, a.Model, a.Player, a.Motion) == MarkerKind.Primer) return actors[i].Root.Origin;
+                }
+                return null;
+            }
+
+            if (FirstPrimer() is { } at) yield return WalkNear(map, host, late, at, 40f);
+            int before = CountPrimers("before");
+            if (before < 1) { Finish(false, "no untaken primer marked before taking it"); yield break; }
+            yield return CapturePair(map, dir, "before");
+
+            if (!game.PickupTestTalk(worker)) { Finish(false, $"talk request to worker {worker} refused: {game.LastError}"); yield break; }
+            double started = Time.realtimeSinceStartupAsDouble, lastProgress = started;
+            uint lastUpdate = host.View.Current?.Update ?? 0, pressedAt = 0;
+            bool left = false, taken = false;
+            while (!late())
+            {
+                var s = host.View.Current;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (s != null && s.Update != lastUpdate) { lastUpdate = s.Update; lastProgress = now; }
+                else if (now - lastProgress > 5) { Finish(false, $"stalled taking primer worker {worker} at update {lastUpdate}"); yield break; }
+                if (s != null)
+                {
+                    for (int i = 0; i < s.Messages.Count; i++)
+                        if (s.Messages[i].State == 2 && (pressedAt == 0 || s.Update >= pressedAt + 10))
+                        {
+                            pressedAt = s.Update;
+                            host.TapUpdates(0x2e, 2);
+                            break;
+                        }
+                    bool free = s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Paused && s.Menus.MainMask == 0;
+                    if (!free) left = true;
+                    if (CountPrimersQuiet() < before) taken = true;
+                    if (taken && left && free && s.Messages.Count == 0) break;
+                }
+                if (now - started > 20) { Finish(false, $"timed out taking primer worker {worker} (taken={taken}, left control={left})"); yield break; }
+                yield return null;
+            }
+            if (late()) { Finish(false, "timed out after taking the primer"); yield break; }
+            double settle = Time.realtimeSinceStartupAsDouble + 1.5;
+            while (Time.realtimeSinceStartupAsDouble < settle) yield return null;
+            while (!late() && !map.Showing) yield return null;
+            if (late()) { Finish(false, "the minimap did not come back after the primer"); yield break; }
+            int after = CountPrimers("after");
+            if (after != before - 1) { Finish(false, $"after taking it expected {before - 1} primer(s) marked, got {after}"); yield break; }
+            yield return CapturePair(map, dir, "after");
+
+            double waitSave = Time.realtimeSinceStartupAsDouble;
+            while (!late() && (game.SaveAvailability != 1 || ui.SaveBusy))
+            {
+                if (Time.realtimeSinceStartupAsDouble - waitSave > 5) { Finish(false, $"save not available (avail={game.SaveAvailability}, busy={ui.SaveBusy})"); yield break; }
+                yield return null;
+            }
+            ui.SaveHere(game);
+            if (!ui.SaveBusy) { Finish(false, $"quick save did not start: {game.LastError}"); yield break; }
+            double savingSince = Time.realtimeSinceStartupAsDouble;
+            while (!late() && ui.SaveBusy)
+            {
+                if (Time.realtimeSinceStartupAsDouble - savingSince > 15) { Finish(false, "quick save timed out"); yield break; }
+                yield return null;
+            }
+            var entry = ui.SaveLibrary.Read().Find(e => !e.Stock);
+            if (entry == null || !ui.LoadSave(entry)) { Finish(false, "quick save not listed or load refused"); yield break; }
+            double loadSince = Time.realtimeSinceStartupAsDouble;
+            bool leftControl = false;
+            while (!late())
+            {
+                var s = host.View.Current;
+                double now = Time.realtimeSinceStartupAsDouble;
+                bool free = s != null && s.World.PlayerControl && !s.World.Battle && !s.World.MapLoading && !s.World.Paused && !s.World.MapChange && !ui.SaveBusy;
+                if (!free) leftControl = true;
+                if (free && map.Showing && (leftControl || now - loadSince > 3.0)) break;
+                if (now - loadSince > 30) { Finish(false, $"reload timed out (free={free}, showing={map.Showing})"); yield break; }
+                yield return null;
+            }
+            if (late()) { Finish(false, "timed out waiting for the reload"); yield break; }
+            double reloadSettle = Time.realtimeSinceStartupAsDouble + 4.0;
+            while (Time.realtimeSinceStartupAsDouble < reloadSettle) yield return null;
+            int reloaded = CountPrimers("reload");
+            if (reloaded != after) { Finish(false, $"after the reload expected {after} primer(s) marked, got {reloaded}"); yield break; }
+            yield return CapturePair(map, dir, "reload");
+            Finish(true, $"primers marked before={before} after={after} reload={reloaded}; pictures in {dir}");
+
+            int CountPrimersQuiet()
+            {
+                int n = 0;
+                var actors = host.View.Actors();
+                for (int i = 0; i < actors.Count; i++)
+                {
+                    var a = actors[i].Actor;
+                    if (MapMarkers.Present(a) && MapMarkers.Classify(a.Kind, a.Model, a.Player, a.Motion) == MarkerKind.Primer) n++;
+                }
+                return n;
+            }
         }
 
         private static IEnumerator Shot(string dir, string name)
