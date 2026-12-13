@@ -455,7 +455,7 @@ namespace FFXU.Runtime
 
         private void FillDragStops()
         {
-            float at = InterfaceScale.Shown(0f);
+            float floor = InterfaceScale.Shown(InterfaceScale.Min), at = floor; // the window's floor (0 reads as 100%)
             _dragStopCount = 0;
             while (_dragStopCount < MaxDragStops)
             {
@@ -465,7 +465,7 @@ namespace FFXU.Runtime
                 at = next;
             }
             Debug.Log(string.Format(CultureInfo.InvariantCulture, "ffx pc-menu drag: {0} stops, {1} to {2}",
-                _dragStopCount, InterfaceScale.Percent(InterfaceScale.Shown(0f)), InterfaceScale.Percent(at)));
+                _dragStopCount, InterfaceScale.Percent(floor), InterfaceScale.Percent(at)));
         }
 
         private void SampleDrag(PcMenuMeasurements m)
