@@ -964,12 +964,18 @@ namespace FFXU.Runtime
                     yield return null;
                 }
                 yield return WaitFrames(12);
-                // Reopen Sphere Grid from field menu (cursor is still on Sphere Grid).
-                edgeHost.TapUpdates(Enter, 3);
+                // Reopen Sphere Grid from field menu (cursor is still on Sphere Grid; second Enter confirms character picker).
                 double reopenWait = Time.realtimeSinceStartupAsDouble;
+                double nextReopenTap = reopenWait;
                 while (edgeHost.View.Current is not { } rs || !rs.SphereGrid.Open || !grid.Board.Open || grid.Board.NodeCount == 0 || grid.Board.Fading)
                 {
-                    if (Time.realtimeSinceStartupAsDouble - reopenWait > 15.0)
+                    double tNow = Time.realtimeSinceStartupAsDouble;
+                    if (tNow >= nextReopenTap && (edgeHost.View.Current is not { } cur || !cur.SphereGrid.Open))
+                    {
+                        edgeHost.TapUpdates(Enter, 3);
+                        nextReopenTap = tNow + 1.2;
+                    }
+                    if (tNow - reopenWait > 15.0)
                     {
                         Finish(false, "grid-lines edge: sphere grid did not reopen cleanly");
                         yield break;
