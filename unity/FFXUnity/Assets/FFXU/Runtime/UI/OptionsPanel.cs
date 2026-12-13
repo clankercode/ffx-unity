@@ -380,7 +380,8 @@ namespace FFXU.Runtime.UI
                 ? OnOff(clickForced) + " (this run)" : OnOff(_prefs.ClickToMove),
                 _ => _prefs.ClickToMove = !_prefs.ClickToMove, "click-to-move");
             BuildControlColumns();
-            ScaleRow(InterfacePage, "Interface scale"); // lane B273: a 30%-400% slider, 100% = 0.8x of the size before
+            // lane B273/B280: the window's range (InterfaceScale), 100% = 0.8x of the size before
+            ScaleRow(InterfacePage, "Interface scale");
             Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => _prefs.AutoHideCursor = !_prefs.AutoHideCursor);
             Choice(5, "Show FPS", () => OnOff(FpsHud.Visible), _ => { FpsHud.Visible = !FpsHud.Visible; _prefs.ShowFps = FpsHud.Visible; });
             // lane R3: the backdrop reads the mode each frame, so a change shows behind the menu at once.
@@ -568,20 +569,26 @@ namespace FFXU.Runtime.UI
             _rows[AudioPage].Add(row);
         }
 
-        /// <summary>Lane B273: the Interface scale slider row. Keys, the pad and the wheel step a stop and apply it; a
-        /// drag applies on release (<see cref="PcMenuScaleRow"/>). Saved after the change settles.</summary>
+        /// <summary>Lane B273, lane B280: the Interface scale slider row. Keys, the pad and the wheel apply each new stop
+        /// at once; a held drag applies its stop on a rest or the release; confirm (and the row's "100%" button)
+        /// resets to 100% (<see cref="PcMenuScaleRow"/>).
+        /// Saved after the change settles.</summary>
         private void ScaleRow(int page, string name)
         {
             var row = new Row { Name = name };
-            row.Scale = _scale = new PcMenuScaleRow(_pages[page], name, () => _prefs.UiScale, (v, apply) =>
+            row.Scale = _scale = new PcMenuScaleRow(_pages[page], name, () => _prefs.UiScale, v =>
             {
                 _prefs.UiScale = InterfaceScale.Clamp(v);
-                if (apply) { _ui.SetScale(_prefs.UiScale); _subtitleScale?.Refresh(); Persist(false); }
-                if (_rows[page].Contains(row)) FocusRow(page, row);
+                _ui.SetScale(_prefs.UiScale);
+                _subtitleScale?.Refresh(); // lane B282: its value reads on top of the new interface size
+                Persist(false);
+                if (_rows[page].Contains(row)
+                    && (!_inRows || _page != page || _row >= _rows[page].Count || _rows[page][_row] != row))
+                    FocusRow(page, row);
             });
             row.Element = row.Scale.Root;
             row.Element.usageHints |= UsageHints.DynamicColor;
-            row.Change = d => row.Scale.Step(d); // confirm (0) does nothing
+            row.Change = d => { if (d == 0) row.Scale.Reset(); else row.Scale.Step(d); }; // confirm: back to 100%
             foreach (var child in row.Element.Query<VisualElement>().ToList()) child.focusable = false;
             _rows[page].Add(row);
         }
@@ -870,7 +877,7 @@ namespace FFXU.Runtime.UI
             var row = rows[_row];
             if ((left || right) && row.Column >= 0) SwitchColumn(left ? -1 : 1);
             else if (left || right) Change(row, left ? -1 : 1);
-            else if (confirm) Change(row, row.Audio != null || row.Scale != null || row.SubtitleScale != null ? 0 : 1);
+            else if (confirm) Confirm(row);
         }
         internal bool Back()
         {
@@ -913,6 +920,23 @@ namespace FFXU.Runtime.UI
                 }
             enabled = false; greyed = false; return false;
         }
+        /// <summary>Enter or the pad's South on a row: a slider row's own confirm (mute, back to 100%), else a
+        /// step.</summary>
+        private void Confirm(Row row) => Change(row, row.Audio != null || row.Scale != null || row.SubtitleScale != null ? 0 : 1);
+
+        /// <summary>EditMode tests: focus a row by name and confirm on it, as Enter does.</summary>
+        internal bool ConfirmRowForTest(int page, string name)
+        {
+            foreach (var r in _rows[page])
+            {
+                if (r.Name != name) continue;
+                FocusRow(page, r);
+                Confirm(r);
+                return true;
+            }
+            return false;
+        }
+
         internal IReadOnlyList<(string Name, bool CommandLine, bool Greyed)> PageRowsForTest(int page)
         {
             var list = new List<(string, bool, bool)>(_rows[page].Count);
@@ -1642,10 +1666,21 @@ namespace FFXU.Runtime.UI
             if (open && (holdEnded || moved || modeChanged)) Refresh(DisplayPage, false);
             if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             if (open) RefreshModKeys(); // lane B91
-            if (open) _scale?.Tick(UnityEngine.InputSystem.Mouse.current is { } mouse && mouse.leftButton.isPressed); // lane B273
+            if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280
+            else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
             if (open) _subtitleScale?.Tick(); // lane B282
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
+        }
+
+        /// <summary>Lane B280: a press is still down on the mouse's left button, a touch or a pen, so a scale drag from
+        /// any of them ends on its own release (the Tick release is for a release the slider never saw).</summary>
+        private static bool PointerHeld()
+        {
+            if (UnityEngine.InputSystem.Mouse.current is { } mouse && mouse.leftButton.isPressed) return true;
+            if (UnityEngine.InputSystem.Touchscreen.current is { } touch && touch.primaryTouch.press.isPressed)
+                return true;
+            return UnityEngine.InputSystem.Pen.current is { } pen && pen.tip.isPressed;
         }
 
         /// <summary>Applies the levels at game start, once (later changes apply from the menu).</summary>
