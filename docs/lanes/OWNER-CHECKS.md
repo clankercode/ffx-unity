@@ -1974,6 +1974,25 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      When the "Techcopy!" banner slides in, FFXU presses Confirm in its second half; you see "learns"/"failed" and a
      toast. Try ×1 and ×4; with it Off nothing is pressed for you.
      Result:
+267. **Capture helper mod** (B291 capture-helper, e0fe98e15). Settings › Mods: turn on "capture-helper". Equip a
+     Capture weapon and fight arena fiends (Besaid piranhas will do): each fiend not yet at its cap shows
+     "Captured n/10" above it; capture one and its count goes up. No Capture weapon in the party: no labels. Bosses
+     never get one. Also: a mod window with a long bar label (Encounters on Gold Element) keeps a gap before the
+     numbers.
+     Result:
+268. **Monster Arena screens** (B289 arena-ui, ca13c078a). On a save with the Arena open (Calm Lands `nagi07` or the
+     airship), both looks: Triangle › Help first (it shares the arena's screen): text shows, pages, closes. At the
+     Arena Keeper: Weapon Shop and Item Shop still work; "Fight monsters." shows Area Select (areas + Area/Species
+     Conquest + Original), fiend lists with x/10, dimmed 0/10 rows, fees and paging that match your save. Confirm a
+     0/10 fiend (notice closes), then a caught one (fee + gil Yes/No; cancel once, then Yes starts the fight and takes
+     the gil). Mouse: first click focuses, second confirms, hover never moves the cursor. Esc, F7 and alt-tab while
+     in the lists leave no stuck keys.
+     Result:
+269. **Macalania cloister skip after Seymour** (B301 cloister-shiva, 1a4a3cd98). From a save before the Seymour fight
+     in Macalania Temple: win, name Shiva, walk out into the Cloister of Trials. The skip offer shows at the entrance
+     and again after the ice bridge breaks, and never on the way in before Seymour. "Skip it + Destruction Sphere"
+     gives the prize once and lands at the top of the Great Hall stairs with the Guado escape scene ready.
+     Result:
 
 ## Done
 
