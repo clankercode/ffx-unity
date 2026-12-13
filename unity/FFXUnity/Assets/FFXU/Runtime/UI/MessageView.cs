@@ -288,6 +288,7 @@ namespace FFXU.Runtime.UI
         public static string LanguageCode(byte language) => language switch
         { 0 => "jp", 2 => "fr", 3 => "sp", 4 => "de", 5 => "it", 9 => "kr", 10 => "ch", _ => "us" };
         public static string Clean(string text) => new Markup(false).Format(text);
+        public static string Rich(string text) => new Markup(true).Format(text);
 
         /// <summary>
         /// Lane B248: whether a window's text ends in a page break, i.e. another page of its message follows. The

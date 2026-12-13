@@ -337,6 +337,11 @@ Button.arena-page-btn:hover {
     border-radius: 3px;
 }
 
+.arena-generic-focusable:hover {
+    background-color: #204952;
+    border-color: #6ab6aa;
+}
+
 .arena-generic-selected {
     color: #ffe1aa;
     background-color: #27535b;
@@ -347,6 +352,100 @@ Button.arena-page-btn:hover {
 
 .arena-generic-dimmed {
     color: #7c9798;
+}
+
+/* ---- tutorial / help illustrated article view (lane B304) ---- */
+.arena-article-scroll {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+}
+
+.arena-article-layout {
+    flex-direction: column;
+    align-items: center;
+    padding: 6px 4px;
+}
+
+.arena-article-side-by-side {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: center;
+}
+
+.arena-article-diagram-wrap {
+    align-items: center;
+    justify-content: center;
+    margin: 0 0 12px 0;
+    padding: 8px;
+    background-color: rgba(8, 22, 28, 0.85);
+    border-width: 1px;
+    border-color: #345960;
+    border-radius: 4px;
+    flex-shrink: 0;
+}
+
+.arena-article-side-by-side .arena-article-diagram-wrap {
+    margin: 0 18px 0 0;
+}
+
+.arena-article-diagram-only .arena-article-diagram-wrap {
+    margin: 0;
+    padding: 10px;
+}
+
+.arena-article-diagram {
+    align-self: center;
+}
+
+.arena-article-text-col {
+    flex-direction: column;
+    flex-grow: 0;
+    flex-shrink: 1;
+    align-self: center;
+    min-width: 440px;
+    max-width: 740px;
+}
+
+.arena-article-side-by-side .arena-article-text-col {
+    flex-grow: 1;
+    align-self: flex-start;
+    min-width: 0;
+    max-width: 520px;
+}
+
+.arena-article-block {
+    margin: 0 0 10px 0;
+    padding: 12px 16px;
+    font-size: 16px;
+    color: #f4f5ec;
+    background-color: rgba(12, 30, 38, 0.82);
+    border-width: 1px;
+    border-color: #2c5158;
+    border-radius: 4px;
+    white-space: normal;
+}
+
+.arena-article-callouts {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 2px 4px 6px 4px;
+    width: 100%;
+}
+
+.arena-article-callout {
+    width: 48.5%;
+    margin: 0 0 8px 0;
+    padding: 9px 13px;
+    font-size: 15px;
+    color: #f4f5ec;
+    background-color: rgba(14, 36, 44, 0.88);
+    border-width: 1px 1px 1px 3px;
+    border-color: #2c5158;
+    border-left-color: #84c8ba;
+    border-radius: 3px;
+    white-space: normal;
 }
 
 /* ---- footer ---- */
@@ -518,7 +617,8 @@ Button.arena-modal-btn-selected {
 }
 
 .arena-classic Button.arena-area-cell:hover,
-.arena-classic .arena-fiend-row:hover {
+.arena-classic .arena-fiend-row:hover,
+.arena-classic .arena-generic-focusable:hover {
     background-color: rgba(38, 48, 114, 0.95);
     border-color: #c9cde8;
 }
@@ -564,4 +664,18 @@ Button.arena-modal-btn-selected {
     color: #fff27a;
     border-color: #fff27a;
     background-color: rgba(42, 54, 122, 0.96);
+}
+
+.arena-classic .arena-article-diagram-wrap,
+.arena-classic .arena-article-block {
+    border-radius: 0;
+    background-color: rgba(8, 12, 34, 0.90);
+    border-color: #5a5f88;
+}
+
+.arena-classic .arena-article-callout {
+    border-radius: 0;
+    background-color: rgba(14, 18, 52, 0.92);
+    border-color: #4a4f78;
+    border-left-color: #fff27a;
 }

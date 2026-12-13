@@ -57,14 +57,15 @@ const ML_SLOTS: u32 = 0x0112_a0a4;
 const DIGIT_MODE: u32 = 0x0112_a06c;
 const DIGIT_VALUE: u32 = 0x0112_a070;
 const DIGIT_COLOUR: u32 = 0x0112_a074;
-/// `SaveFields.StoryProgress` (`AtelGetScenarioFlag`, `ScriptStorage + 0x0a00`).
+/// `SaveFields.StoryProgress` (`AtelGetScenarioFlag`, `SAVE_DATA + 0x0bec`).
 const SAVE_SCENARIO: u32 = 0x0112_d67c;
+/// `SaveFields.SphereMonitor` (`AtelGetSphereMonitor`, `SAVE_DATA + 0x00ea`).
+const SAVE_SPHERE_MONITOR: u32 = 0x0112_cb7a;
 
 /// Known `SA_MENU_SBIN` screen identifiers.
 #[allow(dead_code)]
 pub const SBIN_HELP: u32 = 5;
 pub const SBIN_MONSTER_ARENA: u32 = 8;
-#[allow(dead_code)]
 pub const SBIN_SPHERE_MONITOR: u32 = 11;
 
 /// Size of one `sa_menu` record (`0x138` bytes).
@@ -76,6 +77,8 @@ const MAX_TEXT_BYTES: usize = 512;
 const SCRATCH_OUT: u32 = 0xffff_8000;
 const SCRATCH_FLAG: u32 = 0xffff_c000;
 const SCRATCH_EXPAND: u32 = 0xffff_c010;
+const SCRATCH_PIC_W: u32 = 0xffff_c040;
+const SCRATCH_PIC_H: u32 = 0xffff_c044;
 
 /// Wire constants (`native/include/ffx_unity_arena.h`).
 pub const MAGIC: [u8; 4] = *b"FXAR";
@@ -90,6 +93,10 @@ pub const FLAG_BUSY: u16 = 0x04;
 pub const FLAG_DIALOG_OPEN: u16 = 0x08;
 pub const FLAG_ARENA_UNLOCKED: u16 = 0x10;
 pub const FLAG_IS_MONSTER_ARENA: u16 = 0x20;
+pub const FLAG_TARGET_CAN_BACK: u16 = 0x40;
+pub const FLAG_TARGET_CAN_EXIT: u16 = 0x80;
+pub const FLAG_TARGET_HAS_PREV: u16 = 0x100;
+pub const FLAG_TARGET_HAS_NEXT: u16 = 0x200;
 
 /// Per-item flags (`ffx_unity_arena.h`).
 pub const REC_IS_TARGET: u8 = 0x01;
@@ -190,6 +197,8 @@ fn eval_getter<M: Mem>(mem: &mut M, func: u32, arg: u32, trace: &mut EvalTrace) 
         }),
         // [10] AtelGetScenarioFlag
         0x0077_26d0 => u32::from(mem.read::<u16>(mem.rebase(SAVE_SCENARIO))),
+        // [11] AtelGetSphereMonitor
+        0x0077_2730 => u32::from(mem.read::<u16>(mem.rebase(SAVE_SPHERE_MONITOR))),
         // [12] KernelMonsterCapture
         0x0077_2790 => {
             if let Ok(idx) = i16::try_from(arg) {
@@ -352,7 +361,11 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> ArenaState {
     }
     // On Monster Arena (`sbin == 8`), page 0 is a 1-frame branch page that
     // immediately jumps to page 18 (pre-unlock) or page 20 (unlocked).
-    if sbin == SBIN_MONSTER_ARENA && page == 0 {
+    // On Sphere Monitor (`sbin == 11`), pages 0, 15 (Fiend Jump) and 16 (Point
+    // Jump) are 1-frame branch pages.
+    if (sbin == SBIN_MONSTER_ARENA && page == 0)
+        || (sbin == SBIN_SPHERE_MONITOR && matches!(page, 0 | 15 | 16))
+    {
         return out;
     }
 
@@ -386,17 +399,91 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> ArenaState {
     // check (`out - MES_BUFFER < 0x4000`) always passes without touching guest.
     ov.write(ov.rebase(ML_OUT), SCRATCH_OUT);
 
+    let getters_table: u32 = mem.read(mem.rebase(sa_msg::SCRIPT_GETTERS));
+
+    // Evaluate navigation links on `ML_TARGET` even when `target` is an off-screen
+    // `Dummy` record (used by s_monitor / now_help article pages for Cancel -> Back).
+    if let Some(ti) = rec_index_of(target) {
+        let trec = first_rec.wrapping_add((ti as u32).wrapping_mul(RECORD_BYTES));
+        ov.write(ov.rebase(ML_IS_TARGET), 1u32);
+        let mut tnav = [NAV_NONE; 8];
+        for (d, slot_nav) in tnav.iter_mut().enumerate() {
+            let link = (d as u32) * 0xc;
+            let rel: u32 = mem.read(trec.wrapping_add(0x38 + link));
+            if rel != 0 {
+                let cond_idx = i32::from(mem.read::<i16>(trec.wrapping_add(0x30 + link)));
+                let passed = if cond_idx < 0 || getters_table == 0 {
+                    true
+                } else {
+                    let arg = i32::from(mem.read::<i16>(trec.wrapping_add(0x32 + link))).cast_unsigned();
+                    let f: u32 = mem.read(getters_table.wrapping_add((cond_idx as u32).wrapping_mul(4)));
+                    let mut link_trace = EvalTrace::new();
+                    let r = eval_getter(&mut ov, f, arg, &mut link_trace);
+                    let invert = mem.read::<u8>(trec.wrapping_add(0x34 + link)) != 0;
+                    (r != 0) != invert
+                };
+                if passed {
+                    let dest = rel.wrapping_add(base);
+                    *slot_nav = rec_index_of(dest).unwrap_or(NAV_OTHER_PAGE);
+                }
+            }
+        }
+        let t_pick: i8 = mem.read(trec.wrapping_add(0xfb));
+        if tnav[7] != NAV_NONE {
+            out.flags |= FLAG_TARGET_CAN_BACK;
+        } else if t_pick == 1 {
+            out.flags |= FLAG_TARGET_CAN_EXIT;
+        }
+        if tnav[2] == NAV_OTHER_PAGE {
+            out.flags |= FLAG_TARGET_HAS_PREV;
+        }
+        if tnav[3] == NAV_OTHER_PAGE {
+            out.flags |= FLAG_TARGET_HAS_NEXT;
+        }
+    }
+
+    // Track the last visible full-screen background sprite (`kind == 1`, >=500x400)
+    // so non-focusable pre-background utility stubs (like s_monitor page 18 r01
+    // "Directional Button SE" at y=13) painted over on PS2 are not emitted as text.
+    let mut bg_rec: Option<usize> = None;
+    for ri in 0..rec_count {
+        let rec = first_rec.wrapping_add((ri as u32).wrapping_mul(RECORD_BYTES));
+        if mem.read::<u8>(rec) != 1 {
+            continue;
+        }
+        let bx: i16 = mem.read(rec.wrapping_add(4));
+        let by: i16 = mem.read(rec.wrapping_add(6));
+        let bw: i16 = mem.read(rec.wrapping_add(8));
+        let bh: i16 = mem.read(rec.wrapping_add(0xa));
+        let ox: i16 = mem.read(rec.wrapping_add(0xc));
+        let oy: i16 = mem.read(rec.wrapping_add(0xe));
+        let dx = read_slot_i32(&mem, slots_base, mem.read::<i16>(rec.wrapping_add(0x26)));
+        let dy = read_slot_i32(&mem, slots_base, mem.read::<i16>(rec.wrapping_add(0x28)));
+        let sx = i32::from(bx).wrapping_add(i32::from(ox)).wrapping_add(dx);
+        let sy = i32::from(by).wrapping_add(i32::from(oy)).wrapping_add(dy);
+        if sx <= 4 && sy <= 4 && bw >= 500 && bh >= 400 {
+            ov.write(ov.rebase(ML_IS_TARGET), 0u32);
+            let mut bg_trace = EvalTrace::new();
+            if to::menu_record_condition(&mut ov, rec, |m, f, a| {
+                eval_getter(m, f, a, &mut bg_trace)
+            }) == 0
+            {
+                bg_rec = Some(ri);
+            }
+        }
+    }
+
     let mut dialog_open = false;
 
     for ri in 0..rec_count {
         let rec = first_rec.wrapping_add((ri as u32).wrapping_mul(RECORD_BYTES));
         let kind: u8 = mem.read(rec);
-        if kind != 0 && kind != 3 {
+        if kind != 0 && kind != 3 && kind != 6 {
             continue;
         }
 
-        let base_x: i16 = mem.read(rec.wrapping_add(4));
-        let base_y: i16 = mem.read(rec.wrapping_add(6));
+        let mut base_x: i16 = mem.read(rec.wrapping_add(4));
+        let mut base_y: i16 = mem.read(rec.wrapping_add(6));
         let off_x: i16 = mem.read(rec.wrapping_add(0xc));
         let off_y: i16 = mem.read(rec.wrapping_add(0xe));
         let dx_slot: i16 = mem.read(rec.wrapping_add(0x26));
@@ -430,37 +517,43 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> ArenaState {
         }
 
         // In mon_boku, every modal confirm/notice record sits at base_x >= 512 and slides left (-400).
-        let from_dialog = base_x >= 512;
+        let from_dialog = kind != 6 && base_x >= 512;
 
         // Decode 8-direction navigation links (U, D, L, R, Confirm/0x20, Sq, Tr, Cancel/0x40),
         // gating each link on its condition (+0x30 getter, +0x32 arg, +0x34 invert) like cursor_step.
-        let getters_table: u32 = mem.read(mem.rebase(sa_msg::SCRIPT_GETTERS));
         let mut nav = [NAV_NONE; 8];
         let mut any_link = false;
-        for (d, slot_nav) in nav.iter_mut().enumerate() {
-            let link = (d as u32) * 0xc;
-            let rel: u32 = mem.read(rec.wrapping_add(0x38 + link));
-            if rel != 0 {
-                let cond_idx = i32::from(mem.read::<i16>(rec.wrapping_add(0x30 + link)));
-                let passed = if cond_idx < 0 || getters_table == 0 {
-                    true
-                } else {
-                    let arg = i32::from(mem.read::<i16>(rec.wrapping_add(0x32 + link))).cast_unsigned();
-                    let f: u32 = mem.read(getters_table.wrapping_add((cond_idx as u32).wrapping_mul(4)));
-                    let mut link_trace = EvalTrace::new();
-                    let r = eval_getter(&mut ov, f, arg, &mut link_trace);
-                    let invert = mem.read::<u8>(rec.wrapping_add(0x34 + link)) != 0;
-                    (r != 0) != invert
-                };
-                if passed {
-                    any_link = true;
-                    let dest = rel.wrapping_add(base);
-                    *slot_nav = rec_index_of(dest).unwrap_or(NAV_OTHER_PAGE);
+        if kind != 6 {
+            for (d, slot_nav) in nav.iter_mut().enumerate() {
+                let link = (d as u32) * 0xc;
+                let rel: u32 = mem.read(rec.wrapping_add(0x38 + link));
+                if rel != 0 {
+                    let cond_idx = i32::from(mem.read::<i16>(rec.wrapping_add(0x30 + link)));
+                    let passed = if cond_idx < 0 || getters_table == 0 {
+                        true
+                    } else {
+                        let arg = i32::from(mem.read::<i16>(rec.wrapping_add(0x32 + link))).cast_unsigned();
+                        let f: u32 = mem.read(getters_table.wrapping_add((cond_idx as u32).wrapping_mul(4)));
+                        let mut link_trace = EvalTrace::new();
+                        let r = eval_getter(&mut ov, f, arg, &mut link_trace);
+                        let invert = mem.read::<u8>(rec.wrapping_add(0x34 + link)) != 0;
+                        (r != 0) != invert
+                    };
+                    if passed {
+                        any_link = true;
+                        let dest = rel.wrapping_add(base);
+                        *slot_nav = rec_index_of(dest).unwrap_or(NAV_OTHER_PAGE);
+                    }
                 }
             }
         }
         let pick_btn: i8 = mem.read(rec.wrapping_add(0xfb));
-        let focusable = is_target || any_link || pick_btn != 0;
+        let focusable = kind != 6 && (is_target || any_link || pick_btn != 0);
+
+        // Drop non-focusable kind-0 records drawn before a full-screen background sprite.
+        if kind == 0 && !focusable && bg_rec.is_some_and(|bg| ri < bg) {
+            continue;
+        }
 
         let mut trace = EvalTrace::new();
         let mut text = Vec::new();
@@ -469,7 +562,33 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> ArenaState {
         let mut digit_gold = false;
         let mut has_frame = false;
 
-        if kind == 0 {
+        if kind == 6 {
+            // Help / Sphere Monitor diagram picture (`help.rs` draw_picture):
+            // `picture = i16(+0x16) + slot(+0x18)`; special helpgra textures (`+0x14 == 0x30`)
+            // subtract 0xe (`14`) before formatting `help%d.dds.phyre` and sizing via `menu_picture_size`.
+            let raw_num = i32::from(mem.read::<i16>(rec.wrapping_add(0x16)))
+                .wrapping_add(read_slot_i32(&mem, slots_base, mem.read::<i16>(rec.wrapping_add(0x18))));
+            let table_id: u16 = mem.read(rec.wrapping_add(0x14));
+            let pic_id = if table_id == 0x30 {
+                raw_num.wrapping_sub(0xe)
+            } else {
+                raw_num
+            };
+            if pic_id <= 0 {
+                continue;
+            }
+            let rec_w: u16 = mem.read(rec.wrapping_add(8));
+            let rec_h: u16 = mem.read(rec.wrapping_add(0xa));
+            ov.write(SCRATCH_PIC_W, rec_w);
+            ov.write(SCRATCH_PIC_H, rec_h);
+            to::menu_picture_size(&mut ov, page, pic_id as u32, SCRATCH_PIC_W, SCRATCH_PIC_H);
+            let pw: u16 = ov.read(SCRATCH_PIC_W);
+            let ph: u16 = ov.read(SCRATCH_PIC_H);
+            base_x = i16::try_from(pw).unwrap_or(i16::MAX);
+            base_y = i16::try_from(ph).unwrap_or(i16::MAX);
+            digit_value = pic_id;
+            trace.capture_index = i16::try_from(pic_id).unwrap_or(-1);
+        } else if kind == 0 {
             let text_idx_base = i32::from(mem.read::<i16>(rec.wrapping_add(0x16)));
             let slot18 = read_slot_i32(&mem, slots_base, mem.read::<i16>(rec.wrapping_add(0x18)));
             let slot24 = read_slot_i32(&mem, slots_base, mem.read::<i16>(rec.wrapping_add(0x24)));
@@ -527,12 +646,12 @@ pub fn read_state<S: Source>(source: &S, update: u32) -> ArenaState {
             }
         }
 
-        // Skip records that produced neither text nor digits and are not focusable.
-        if text.is_empty() && digit_mode == 0 && !focusable {
+        // Skip records that produced neither text nor digits nor pictures and are not focusable.
+        if kind != 6 && text.is_empty() && digit_mode == 0 && !focusable {
             continue;
         }
         // Skip whitespace-only non-focusable script stubs (e.g. SFX/trigger hooks).
-        if !focusable && digit_mode == 0 && text.iter().all(|&b| b == 0x3a || b == 0x02 || b == 0x03) {
+        if kind != 6 && !focusable && digit_mode == 0 && text.iter().all(|&b| b == 0x3a || b == 0x02 || b == 0x03) {
             continue;
         }
 
@@ -889,7 +1008,12 @@ mod tests {
         let st = read_state(&mem, 99);
         assert_eq!(
             st.flags,
-            FLAG_OPEN | FLAG_READY | FLAG_DIALOG_OPEN | FLAG_ARENA_UNLOCKED | FLAG_IS_MONSTER_ARENA
+            FLAG_OPEN
+                | FLAG_READY
+                | FLAG_DIALOG_OPEN
+                | FLAG_ARENA_UNLOCKED
+                | FLAG_IS_MONSTER_ARENA
+                | FLAG_TARGET_CAN_BACK
         );
         assert_eq!(st.gil, 123_456);
         assert_eq!(st.page, 2);
@@ -925,5 +1049,132 @@ mod tests {
         assert_eq!(&wire[0..4], b"FXAR");
         assert_eq!(u16::from_le_bytes([wire[4], wire[5]]), VERSION);
         assert_eq!(u16::from_le_bytes([wire[30], wire[31]]), 3);
+    }
+
+    #[test]
+    fn reads_sphere_monitor_pictures_occluded_sfx_and_offscreen_dummy_back() {
+        let mut mem = FakeMem::new();
+        const BASE: u32 = 0x0500_0000;
+        const LISTS: u32 = 0x0501_0000;
+        const TEXTS: u32 = 0x0502_0000;
+        const TEXT_BASE: u32 = 0x0503_0000;
+        const SLOTS: u32 = 0x0504_0000;
+        const GETTERS: u32 = 0x00c4_0f30;
+
+        mem.w32(MENU_MAIN_MASK, HELP_MASK);
+        mem.w32(SA_MENU_SBIN, SBIN_SPHERE_MONITOR);
+        mem.w32(ML_LISTS, LISTS);
+        mem.w32(ML_COUNT, 34);
+        mem.w32(ML_BASE, BASE);
+        mem.w32(ML_TEXTS, TEXTS);
+        mem.w32(ML_TEXT_BASE, TEXT_BASE);
+        mem.w32(ML_SLOTS, SLOTS);
+        mem.w32(sa_msg::SCRIPT_GETTERS, GETTERS);
+        mem.w32(GETTERS + 11 * 4, 0x0077_2730);
+        mem.w16(SAVE_SPHERE_MONITOR, 7);
+
+        // Verify getter 11 (`AtelGetSphereMonitor`) returns 7 on a private overlay.
+        let mut ov = Overlay::new(&mem);
+        let mut tr = EvalTrace::new();
+        assert_eq!(eval_getter(&mut ov, 0x0077_2730, 0, &mut tr), 7);
+
+        // Jump pages (0, 15, 16) must not report FLAG_READY.
+        let rec_off = 0x100u32;
+        for jump_page in [0u32, 15, 16] {
+            mem.w32(ML_CURRENT, jump_page);
+            mem.w32(LISTS + jump_page * 8, rec_off);
+            mem.w16(LISTS + jump_page * 8 + 4, 1);
+            mem.w32(ML_TARGET, BASE + rec_off);
+            let js = read_state(&mem, 1);
+            assert_eq!(js.flags & FLAG_READY, 0, "jump page {jump_page} must not be ready");
+        }
+
+        // Page 19 (Basic Controls Normal Mode):
+        // [0] stray SFX stub at (75, 13) BEFORE full-screen bg -> must be occluded!
+        // [1] full-screen background sprite (kind=1, 0,0, 511x415)
+        // [2] off-screen Dummy target at (-31, -46) with Cancel -> other page
+        // [3] Title at (60, 40)
+        // [4] Picture kind=6 at (8, 72), table=0x30, idx=19 -> pic_id=5, sized 512x512 via menu_picture_size
+        mem.w32(ML_CURRENT, 19);
+        mem.w32(LISTS + 19 * 8, rec_off);
+        mem.w16(LISTS + 19 * 8 + 4, 5);
+        let rec_addr = |i: u32| BASE + rec_off + i * RECORD_BYTES;
+        mem.w32(ML_TARGET, rec_addr(2));
+
+        for i in 0..5u32 {
+            let r = rec_addr(i);
+            mem.w16(r + 0x18, 0xffff);
+            mem.w16(r + 0x20, 0xffff);
+            mem.w16(r + 0x24, 0xffff);
+            mem.w16(r + 0x26, 0xffff);
+            mem.w16(r + 0x28, 0xffff);
+            for d in 0..8u32 {
+                mem.w16(r + 0x30 + d * 0xc, 0xffff);
+            }
+        }
+
+        // [0] occluded SFX stub
+        mem.w8(rec_addr(0), 0);
+        mem.w16(rec_addr(0) + 4, 75);
+        mem.w16(rec_addr(0) + 6, 13);
+        mem.w16(rec_addr(0) + 0x16, 0);
+        mem.w32(TEXTS, 0x10);
+        mem.wbytes(TEXT_BASE + 0x10, &[0x62, 0x54, 0x00]); // "SE"
+
+        // [1] full-screen background sprite
+        mem.w8(rec_addr(1), 1);
+        mem.w16(rec_addr(1) + 4, 0);
+        mem.w16(rec_addr(1) + 6, 0);
+        mem.w16(rec_addr(1) + 8, 511);
+        mem.w16(rec_addr(1) + 0xa, 415);
+
+        // [2] off-screen Dummy target with Cancel link
+        mem.w8(rec_addr(2), 0);
+        mem.w16(rec_addr(2) + 4, (-31i16) as u16);
+        mem.w16(rec_addr(2) + 6, (-46i16) as u16);
+        mem.w16(rec_addr(2) + 0x16, 0);
+        mem.w32(rec_addr(2) + 0x38 + 7 * 0xc, 0x9000); // Cancel -> other page
+
+        // [3] visible Title
+        mem.w8(rec_addr(3), 0);
+        mem.w16(rec_addr(3) + 4, 60);
+        mem.w16(rec_addr(3) + 6, 40);
+        mem.w16(rec_addr(3) + 0x16, 1);
+        mem.w32(TEXTS + 4, 0x20);
+        mem.wbytes(TEXT_BASE + 0x20, &[0x51, 0x70, 0x82, 0x78, 0x72, 0x00]); // "Basic"
+
+        // [4] kind=6 picture (table 0x30, raw idx 19 -> help5, 512x512)
+        mem.w8(rec_addr(4), 6);
+        mem.w16(rec_addr(4) + 4, 8);
+        mem.w16(rec_addr(4) + 6, 72);
+        mem.w16(rec_addr(4) + 0x14, 0x30);
+        mem.w16(rec_addr(4) + 0x16, 19);
+
+        let st = read_state(&mem, 42);
+        assert_ne!(st.flags & FLAG_READY, 0);
+        assert_ne!(st.flags & FLAG_TARGET_CAN_BACK, 0);
+        assert_eq!(st.flags & FLAG_TARGET_CAN_EXIT, 0);
+        assert_eq!(st.items.len(), 2, "occluded r0 must be dropped; title + picture kept");
+        assert_eq!(st.items[0].rec_index, 3);
+        assert_eq!(st.items[0].kind, 0);
+        assert_eq!(st.items[1].rec_index, 4);
+        assert_eq!(st.items[1].kind, 6);
+        assert_eq!(st.items[1].digit_value, 5);
+        assert_eq!(st.items[1].base_x, 512);
+        assert_eq!(st.items[1].base_y, 512);
+
+        // Also verify Triangle > Help (`SBIN_HELP`, page 5) resolves the same help5 picture.
+        mem.w32(SA_MENU_SBIN, SBIN_HELP);
+        mem.w32(ML_CURRENT, 5);
+        mem.w32(LISTS + 5 * 8, rec_off);
+        mem.w16(LISTS + 5 * 8 + 4, 5);
+        let hst = read_state(&mem, 43);
+        assert_eq!(hst.sbin, SBIN_HELP);
+        assert_ne!(hst.flags & FLAG_READY, 0);
+        assert_eq!(hst.items.len(), 2);
+        assert_eq!(hst.items[1].kind, 6);
+        assert_eq!(hst.items[1].digit_value, 5);
+        assert_eq!(hst.items[1].base_x, 512);
+        assert_eq!(hst.items[1].base_y, 512);
     }
 }
