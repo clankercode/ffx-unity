@@ -891,6 +891,12 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `--selftest-glyph-warmup` now fail on what they check. Follow-up (a): the per-language boot glyphs cost
   0.67-1.0 ms (de/sp at the 1 ms limit; whole boot warm-up ~4.9 ms): spread them over `_warmStep`.
   (a) + B262 (a), (b), (d) → **lane B269 `small-followups`** (agy Neon, 2026-12-13 17:0x).
+  B269 `small-followups` **landed** da84725b2 (lane 555153074; agy Neon lane, Opus-medium review: land with
+  follow-ups, fix e35512a1c: a menu opened before the slices finish flushes the rest at once, self-test
+  `--glyph-early-open`; docs 2165fb7dd). Boot glyphs in 17 slices of 0.27-0.70 ms; an early open flushes 34 glyphs
+  in 4.94 ms, then +0 chars. ActorFadeDepth test drives the shipped path (mutation caught). Far flies 57.2° vs the
+  cards' 55.5° (B262's measure). EditMode 130/0/2, sweep 3/3. Follow-ups: (a) Spanish not rerun live after the
+  fix; (b) Mono step 1 still ~3 ms of JIT (IL2CPP not measured).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
   **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
