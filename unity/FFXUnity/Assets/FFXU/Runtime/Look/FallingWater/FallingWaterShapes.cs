@@ -86,16 +86,40 @@ namespace FFXU.Runtime.Looks.FallingWater
         internal bool AddToLoop(Shape kept, Shape staged)
         {
             if (kept.LoopFilled >= SettledAfter) return false;
-            var frame = Take();
-            frame.Positions.AddRange(staged.Positions); frame.Uvs.AddRange(staged.Uvs);
-            frame.Colours.AddRange(staged.Colours); frame.Triangles.AddRange(staged.Triangles);
-            if (kept.Loop.Count < LoopFrames) { kept.Loop.Add(frame); kept.LoopFilled++; return true; }
-            int at = kept.LoopFilled++ % LoopFrames;
-            Recycle(kept.Loop[at]);
-            kept.Loop[at] = frame;
+            bool filling = kept.Loop.Count < LoopFrames;
+            Shape frame;
+            if (filling)
+            {
+                frame = TakeLoop();
+                kept.Loop.Add(frame);
+            }
+            else
+            {
+                frame = kept.Loop[kept.LoopFilled % LoopFrames];
+                frame.Clear();
+            }
+            CopyGeometry(staged, frame);
+            kept.LoopFilled++;
             // the first frames may be the effect starting (or a capture between rooms): once the loop has turned over
             // a few times it is the effect's steady cycle, drawn from then on
-            return kept.LoopFilled == SettledAfter;
+            return filling || kept.LoopFilled == SettledAfter;
+        }
+
+        private static void CopyList<T>(List<T> src, List<T> dst)
+        {
+            int n = src.Count;
+            if (n == 0) return;
+            int need = dst.Count + n;
+            if (dst.Capacity < need) dst.Capacity = EffectDrawView.NextCapacity(dst.Capacity, need);
+            for (int i = 0; i < n; i++) dst.Add(src[i]);
+        }
+
+        private static void CopyGeometry(Shape src, Shape dst)
+        {
+            CopyList(src.Positions, dst.Positions);
+            CopyList(src.Uvs, dst.Uvs);
+            CopyList(src.Colours, dst.Colours);
+            CopyList(src.Triangles, dst.Triangles);
         }
 
         /// <summary>A vertex's colour must grow this much for the look to be rebuilt (it settles within a cycle).</summary>
@@ -136,16 +160,20 @@ namespace FFXU.Runtime.Looks.FallingWater
         internal const int MeasuresKept = 30;
 
         private static readonly Shape EmptyFrame = new Shape();
-        private readonly Dictionary<string, Shape> _shapes = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, Shape> _staging = new(StringComparer.Ordinal);
-        private readonly Stack<Shape> _pool = new();
+        private readonly Dictionary<string, Shape> _shapes = new(16, StringComparer.Ordinal);
+        private readonly Dictionary<string, Shape> _staging = new(16, StringComparer.Ordinal);
+        private readonly Stack<Shape> _pool = new(16);
+        private readonly Stack<Shape> _loopPool = new(64);
         // the raw UVs of each id over the last captures (update, uvs), for the scroll measure
-        private readonly Dictionary<string, List<(long Update, Vector2[] Uvs, int Count)>> _history = new(StringComparer.Ordinal);
-        private readonly List<float> _dx = new(), _dy = new();
-        private readonly Dictionary<string, List<Vector2>> _rawUvs = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> _nth = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<(long Update, Vector2[] Uvs, int Count)>> _history = new(16, StringComparer.Ordinal);
+        private readonly Stack<List<(long Update, Vector2[] Uvs, int Count)>> _historyPool = new(16);
+        private readonly Stack<Vector2[]> _uvPool = new(48);
+        private readonly List<float> _dx = new(256), _dy = new(256);
+        private readonly Dictionary<string, List<Vector2>> _rawUvs = new(16, StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _nth = new(16, StringComparer.Ordinal);
         // each effect's draw slot ids (effect#0, effect#1, ...), made once: no new string a draw an update
-        private readonly Dictionary<string, List<string>> _slotIds = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<string>> _slotIds = new(16, StringComparer.Ordinal);
+        private readonly List<string> _gone = new(16);
         private string? _level;
         private long _update = -1;
 
@@ -160,6 +188,12 @@ namespace FFXU.Runtime.Looks.FallingWater
             if (_shapes.Count != 0) Revision++;
             foreach (var s in _shapes.Values) Recycle(s);
             foreach (var s in _staging.Values) Recycle(s);
+            foreach (var h in _history.Values)
+            {
+                for (int i = 0; i < h.Count; i++) _uvPool.Push(h[i].Uvs);
+                h.Clear();
+                _historyPool.Push(h);
+            }
             _shapes.Clear(); _staging.Clear(); _history.Clear(); _rawUvs.Clear();
             _level = null;
             _update = -1;
@@ -167,11 +201,25 @@ namespace FFXU.Runtime.Looks.FallingWater
 
         private void Recycle(Shape s)
         {
-            foreach (var f in s.Loop) Recycle(f);
+            for (int i = 0; i < s.Loop.Count; i++) RecycleLoop(s.Loop[i]);
             s.Loop.Clear();
             s.Clear(); s.Seen = 0; s.Measures = 0; s.Velocity = default; _pool.Push(s);
         }
+        private void RecycleLoop(Shape f)
+        {
+            f.Clear(); f.Seen = 0; f.Measures = 0; f.Velocity = default; _loopPool.Push(f);
+        }
         private Shape Take() => _pool.Count > 0 ? _pool.Pop() : new Shape();
+        private Shape TakeLoop() => _loopPool.Count > 0 ? _loopPool.Pop() : new Shape();
+
+        private void RecycleHistory(string id)
+        {
+            if (!_history.TryGetValue(id, out var h)) return;
+            for (int i = 0; i < h.Count; i++) _uvPool.Push(h[i].Uvs);
+            h.Clear();
+            _historyPool.Push(h);
+            _history.Remove(id);
+        }
 
         /// <summary>A capture's draws are about to be gone through (<c>EffectDrawView.Build</c>; the same capture may come again).</summary>
         internal void Begin(string? level, long update)
@@ -267,19 +315,25 @@ namespace FFXU.Runtime.Looks.FallingWater
                 if (kept == null || staged.Triangles.Count > kept.Triangles.Count
                     || staged.Triangles.Count == kept.Triangles.Count && staged.Strength > kept.Strength * StrongerBy + .002f)
                 {
-                    var fresh = Take();
-                    fresh.Id = staged.Id; fresh.Effect = staged.Effect; fresh.Part = staged.Part; fresh.Texture = staged.Texture;
-                    fresh.TextureObject = staged.TextureObject != null ? staged.TextureObject : kept != null && kept.TextureObject != null ? kept.TextureObject : null;
-                    fresh.Blend = staged.Blend; fresh.Form = staged.Form; fresh.Strength = staged.Strength;
-                    fresh.AddressU = staged.AddressU; fresh.AddressV = staged.AddressV;
-                    fresh.Draws = staged.Draws; fresh.Offered = staged.Offered; fresh.OutOfRange = staged.OutOfRange; fresh.Unsound = staged.Unsound;
-                    fresh.Positions.AddRange(staged.Positions); fresh.Uvs.AddRange(staged.Uvs);
-                    fresh.Colours.AddRange(staged.Colours); fresh.Triangles.AddRange(staged.Triangles);
-                    if (kept != null) { fresh.Loop.AddRange(kept.Loop); fresh.LoopFilled = kept.LoopFilled; fresh.LastLoopUpdate = kept.LastLoopUpdate; kept.Loop.Clear(); }
-                    else if (fresh.Part != FallingWaterRules.Part.Sheet) { AddToLoop(fresh, staged); fresh.LastLoopUpdate = _update; }
-                    if (kept != null) { fresh.Seen = kept.Seen; fresh.Velocity = kept.Velocity; fresh.Measures = kept.Measures; Recycle(kept); }
-                    fresh.Box = Box(fresh);
-                    _shapes[kv.Key] = kept = fresh;
+                    bool isNew = kept == null;
+                    if (isNew)
+                    {
+                        kept = Take();
+                        kept.Id = staged.Id; kept.Effect = staged.Effect; kept.Part = staged.Part;
+                        _shapes[kv.Key] = kept;
+                    }
+                    else
+                    {
+                        kept!.Positions.Clear(); kept.Uvs.Clear(); kept.Colours.Clear(); kept.Triangles.Clear();
+                    }
+                    kept.Texture = staged.Texture;
+                    kept.TextureObject = staged.TextureObject != null ? staged.TextureObject : kept.TextureObject;
+                    kept.Blend = staged.Blend; kept.Form = staged.Form; kept.Strength = staged.Strength;
+                    kept.AddressU = staged.AddressU; kept.AddressV = staged.AddressV;
+                    kept.Draws = staged.Draws; kept.Offered = staged.Offered; kept.OutOfRange = staged.OutOfRange; kept.Unsound = staged.Unsound;
+                    CopyGeometry(staged, kept);
+                    if (isNew && kept.Part != FallingWaterRules.Part.Sheet) { AddToLoop(kept, staged); kept.LastLoopUpdate = _update; }
+                    kept.Box = Box(kept);
                     Revision++;
                 }
                 kept.Seen++;
@@ -297,11 +351,14 @@ namespace FFXU.Runtime.Looks.FallingWater
                 if (AddToLoop(kept, EmptyFrame)) Revision++;
             }
             // the game stopped drawing a fall (a script, a cut): it goes
-            List<string>? gone = null;
+            _gone.Clear();
             foreach (var kv in _shapes)
-                if (_update - kv.Value.LastSeen > DropAfter || _update < kv.Value.LastSeen) (gone ??= new List<string>()).Add(kv.Key);
-            if (gone != null)
-                foreach (var id in gone) { Recycle(_shapes[id]); _shapes.Remove(id); _history.Remove(id); Revision++; }
+                if (_update - kv.Value.LastSeen > DropAfter || _update < kv.Value.LastSeen) _gone.Add(kv.Key);
+            for (int i = 0; i < _gone.Count; i++)
+            {
+                string id = _gone[i];
+                Recycle(_shapes[id]); _shapes.Remove(id); RecycleHistory(id); Revision++;
+            }
         }
 
         private static Bounds Box(Shape s)
@@ -315,9 +372,10 @@ namespace FFXU.Runtime.Looks.FallingWater
         private void Measure(string id, Shape staged)
         {
             if (staged.Part != FallingWaterRules.Part.Sheet) return;
-            if (_shapes.TryGetValue(id, out var kept) && kept.Measures >= MeasuresKept) { _history.Remove(id); return; }
+            if (_shapes.TryGetValue(id, out var kept) && kept.Measures >= MeasuresKept) { RecycleHistory(id); return; }
             if (!_rawUvs.TryGetValue(id, out var raw) || raw.Count == 0) return;
-            if (!_history.TryGetValue(id, out var h)) _history[id] = h = new List<(long, Vector2[], int)>(3);
+            if (!_history.TryGetValue(id, out var h))
+                _history[id] = h = _historyPool.Count > 0 ? _historyPool.Pop() : new List<(long, Vector2[], int)>(3);
             if (h.Count > 0 && h[h.Count - 1].Update == _update) return;
             if (kept != null && kept.Measures < MeasuresKept)
                 foreach (var (u, uvs, n) in h)
@@ -329,11 +387,12 @@ namespace FFXU.Runtime.Looks.FallingWater
                         kept.Measures++;
                     }
                 }
-            if (kept != null && kept.Measures >= MeasuresKept) { _history.Remove(id); return; }
-            // keep the last three captures' UVs, reusing the oldest array
-            Vector2[] keep = h.Count >= 3 ? h[0].Uvs : new Vector2[raw.Count];
-            if (h.Count >= 3) h.RemoveAt(0);
-            if (keep.Length < raw.Count) keep = new Vector2[raw.Count];
+            if (kept != null && kept.Measures >= MeasuresKept) { RecycleHistory(id); return; }
+            // keep the last three captures' UVs, reusing the oldest array (or a pooled one)
+            Vector2[] keep;
+            if (h.Count >= 3) { keep = h[0].Uvs; h.RemoveAt(0); }
+            else keep = _uvPool.Count > 0 ? _uvPool.Pop() : new Vector2[EffectDrawView.NextCapacity(0, raw.Count)];
+            if (keep.Length < raw.Count) keep = new Vector2[EffectDrawView.NextCapacity(keep.Length, raw.Count)];
             raw.CopyTo(keep);
             h.Add((_update, keep, raw.Count));
         }
