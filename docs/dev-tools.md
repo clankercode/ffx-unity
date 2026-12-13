@@ -1323,6 +1323,13 @@ tools/xleft.sh run --timeout 300 -- --devsave=7 --language=en --assume-focus --m
   --selftest-mods="${box#*:}/samples-mods" --battle=8,0,4 --mods-battle-stay=25
 ```
 
+`--selftest-ronso-hint=teach|no-teach|unjoined|cost --devsave=N --battle=F,G,N [--party=HEX] --mods --assume-focus [--ronso-shots=DIR] [--ronso-cost=S]`
+(lane B270) isolates FFXU's bundled `ronso-hint` mod (API 10) and checks:
+- `teach`: a teaching enemy shows an icon (`before-lancet.png`), Kimahri uses Lancet on it, `rage_learnt` fires and the icon disappears (`after-lancet.png`);
+- `no-teach`: Kimahri joined in a battle with no teaching enemies shows 0 icons (`no-teach.png`);
+- `unjoined`: a save before Kimahri joins shows 0 icons even with a teaching enemy (`unjoined.png`);
+- `cost`: A/B/A/B main-thread work minus waits, render thread, GPU and GC alloc per frame in battle with `ronso-hint` off vs on while an icon is drawn.
+
 ### Followers on the drawn model (lane B146)
 
 `--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping

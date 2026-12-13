@@ -1,0 +1,7 @@
+# FFXU's own Lua mod (docs/modding.md, API 10): marks enemies in battle that can still teach Kimahri a Ronso Rage.
+# On by default; Settings › Mods turns it off. Edit main.lua while the game runs.
+id = "ronso-hint"
+name = "Ronso Rage hint"
+version = "1.0.0"
+api = 10
+enabled = true
