@@ -71,3 +71,19 @@ pub unsafe extern "C" fn ffxu_capture_record(
     unsafe { out.write(header) };
     1
 }
+
+/// Lane B291: Capture on the equipped weapons of the `len` characters in `chrs` (save indices), for the
+/// capture-helper self-check only (`--selftest-capture-helper`; refused otherwise). Queued for the next update, so
+/// it is in place for a battle requested after it; the lines come back in the request results.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_selfcheck_give_capture(g: *mut Game, chrs: *const u8, len: u32) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            if chrs.is_null() || len == 0 || len > 8 {
+                return i32::from(g.fail("expected one to eight characters"));
+            }
+            let list = std::slice::from_raw_parts(chrs, len as usize).iter().map(|&c| u32::from(c)).collect();
+            i32::from(g.give_capture_for_self_check(list))
+        })
+    }
+}

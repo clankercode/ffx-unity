@@ -1331,7 +1331,7 @@ end)", Toml("lt", 9));
             host.Fire(ModEvent.Update);
             var logs = _services.Logs("c13");
             Assert.That(logs, Does.Contain("true 139 3 10 3 1001 10"), "139 rows; captures, areas and species by row");
-            Assert.That(logs, Does.Contain("area 1/2 1/2 0/0"), "area 2: row 1 at 3 (row 2's 10 counts too), area 3: row 4 at 1");
+            Assert.That(logs, Does.Contain("area 2/2 1/2 0/0"), "area 2: row 1 at 3 and row 2 at 10, area 3: row 4 at 1");
             Assert.That(logs, Does.Contain("cap true 0 4 false false true"), "members by character, false for an empty slot");
             Assert.That(logs, Does.Contain("enemy 0 3 nil nil nil"), "an arena fiend's row and count; others nil");
             Assert.That(logs, Does.Contain("ro false false"), "arena and capture tables are read-only");
@@ -1406,6 +1406,7 @@ end)", Toml("lt", 9));
         {
             Write("ec", "ffxu.on('enemies_changed', function() ffxu.log('ec') end)", Toml("ec", 13));
             var host = Load();
+            _services.Calls.Clear();
             var tracker = new RonsoTracker();
             _state.Battle = true;
             _state.Battlers.Add(new ModBattler { Index = 20, Name = "E20", Enemy = true, ArenaId = 5, Captures = 2 });

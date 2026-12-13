@@ -56,6 +56,17 @@ namespace FFXU.Interop
             [Out] ushort[]? enemyArena,
             uint enemiesCap);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_selfcheck_give_capture(IntPtr g, [In] byte[] chrs, uint len);
+
+        /// <summary>
+        /// Self-checks only (lane B291, <c>--selftest-capture-helper</c>; the native side refuses otherwise): Capture
+        /// on the equipped weapons of characters <paramref name="chrs"/> (save indices), queued for the next update
+        /// so it is in place before a battle asked for after it. The lines come back in <see cref="RequestResults"/>.
+        /// </summary>
+        public bool SelfCheckGiveCapture(byte[] chrs) =>
+            _game != IntPtr.Zero && ffxu_selfcheck_give_capture(_game, chrs, (uint)chrs.Length) != 0;
+
         private bool _noCapture;
 
         /// <summary>

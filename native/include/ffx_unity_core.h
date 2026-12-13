@@ -204,6 +204,9 @@ uint32_t ffxu_capture_record(ffxu_game *g, ffxu_capture *out,
                              uint8_t *party, uint8_t *party_capture,
                              uint8_t *captures, uint8_t *areas, uint16_t *species, uint32_t rows_cap,
                              uint16_t *enemy_arena, uint32_t enemies_cap);
+/* Lane B291, self-checks only (--selftest-capture-helper; refused otherwise): Capture on the equipped weapons of the
+ * len (1..8) characters in chrs (save indices), queued for the next update. Returns 1 when queued. */
+int32_t ffxu_selfcheck_give_capture(ffxu_game *g, const uint8_t *chrs, uint32_t len);
 /* Seconds of the game's mix between the mixer and what is heard (the native
  * queue and the time-stretch, not Unity's buffer), and in rate (if not NULL)
  * the mix's stretch rate now: a stock movie's picture clock. */

@@ -730,3 +730,6 @@ end)
 - `--selftest-ronso-hint=teach|no-teach|unjoined|cost` (docs/dev-tools.md): the bundled Ronso Rage hint mod on live
   developer-save battles (icon over teaching enemy, Lancet learning removes it, non-teaching enemy and pre-Kimahri
   save show no icon, and battle A/B/A/B cost).
+- `--selftest-capture-helper=capture|no-capture` (docs/dev-tools.md): the bundled capture helper on live developer-save
+  battles (labels exactly over the arena fiends under 10 with a Capture weapon given for the check, none without one,
+  and battle A/B/A/B cost).
