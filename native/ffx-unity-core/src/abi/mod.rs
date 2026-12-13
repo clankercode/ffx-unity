@@ -37,6 +37,7 @@ mod media;
 mod minigame; // lane B163 (small-fixes)
 mod lightning; // lane B248 (thunder-plains)
 mod ronso; // lane B270 (ronso-hint)
+mod capture; // lane B291 (capture-helper)
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod sensor; // lane B48 (sensor)

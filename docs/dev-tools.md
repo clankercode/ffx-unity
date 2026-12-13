@@ -408,6 +408,9 @@ turn's Attack) pauses N times and writes `DIR/weapon-census.txt` (the game's wea
 unset vertices, every held weapon and whether it is shown, each Remastered flame base and its distance outside the
 weapon) and `DIR/shot-NN-remastered.png` / `shot-NN-classic.png` of the same held frame. `--weapon-fire=blade,gear`,
 `blade`, `gear`, `none` or `classic` picks which weapon kinds get the Remastered flame (default all).
+Lane B291 adds a second grant of the same kind: `ffxu_selfcheck_give_capture` (C# `SelfCheckGiveCapture`) puts
+Capture (0x807a) on characters' equipped weapons the same way, refused unless `--selftest-capture-helper` runs (its
+`--give-capture=CHR[,CHR]`, below). Both grants write only the save's ability words, so the game itself applies them.
 Lane B253: `--blade-fire-style=sheet|plumes` picks how a blade burns: `sheet` (the default) is one fire along the whole
 blade, rising from its edge and trailing the swing; `plumes` is lane B178's row of up to 4 upright plumes. A sheet's census
 line adds `sheet half=` (world units from its middle to each end) and `lean=` (the tops' trail), and its
@@ -1368,6 +1371,19 @@ tools/test-box.sh (not published) run --timeout 300 -- --devsave=7 --language=en
   (only this mod is turned off and on, the loader stays on; the UI panel phase is logged too; with `--pc-menu-alloc-trace` each player-loop
   system's time a frame is logged per window, which names the system a difference lives in);
 - `shot`: takes one still with the icon shown (for aspect / UI scale checks).
+
+`--selftest-capture-helper=capture|no-capture --devsave=N --battle=F,G,N --mods --assume-focus [--give-capture=CHR[,CHR...]]
+[--capture-shots=DIR] [--capture-shot-tag=NAME] [--capture-cost=S]` (lane B291) isolates FFXU's bundled `capture-helper`
+mod (API 13, copied with `enabled = true`). In the field it checks that the arena list was read; a plug-in without
+`ffxu_capture_record` or `ffxu_selfcheck_give_capture` fails it with "native plug-in lacks ...: rebuild with
+tools/native.sh install-unity" (the player also logs that warning once per run). Then:
+- `capture`: puts Capture on the equipped weapons of `--give-capture` (save indices, default 0) before the battle (no
+  developer save has a Capture weapon; the native side allows the grant only while this check runs, as B178's
+  Firestrike), and passes when the first three read ready and exactly the living enemies that are arena fiends under 10
+  captures show a label (picture `TAG.png`, default `capture.png`);
+- `no-capture`: no grant; the first three must read not ready and no window is shown (`no-capture.png`);
+- `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
+  the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
 
 ### Followers on the drawn model (lane B146)
 

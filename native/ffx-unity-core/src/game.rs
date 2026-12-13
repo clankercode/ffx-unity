@@ -38,6 +38,9 @@ enum Job {
     /// Lane B289 (self-checks only): seed Monster Arena unlock flags & captures
     /// (`crate::arena_captures::seed_for_self_check`).
     SeedArena(bool),
+    /// Lane B291 (self-checks only): Capture on these characters' weapons
+    /// (`crate::battle::give_capture_for_self_check`), before a battle.
+    Capture(Vec<u32>),
 }
 
 type Inbox = Arc<Mutex<Vec<Job>>>;
@@ -814,6 +817,16 @@ impl Game {
         }
         self.enqueue(Job::Firestrike(chrs))
     }
+
+    /// Lane B291: queues Capture on characters `chrs`' equipped weapons;
+    /// refused at once outside the capture-helper self-check.
+    pub(crate) fn give_capture_for_self_check(&mut self, chrs: Vec<u32>) -> bool {
+        if !crate::battle::capture_check_running(std::env::args_os()) {
+            eprintln!("ffx: Capture refused: no capture-helper self-check is running");
+            return self.fail("Capture refused: no capture-helper self-check is running");
+        }
+        self.enqueue(Job::Capture(chrs))
+    }
 }
 
 /// A self-check that may fill an Overdrive gauge runs: the battle UI's (lane
@@ -909,6 +922,20 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                     for chr in chrs {
                         let line = crate::battle::give_firestrike_for_self_check(&mut mem, running, chr)
                             .unwrap_or_else(|e| e);
+                        eprintln!("ffx: {line}");
+                        if let Ok(mut v) = results.lock() {
+                            v.push(line);
+                        }
+                    }
+                }
+                Job::Capture(chrs) => {
+                    let mut mem = ffx_host::arena::ArenaMem {
+                        arena: Arc::clone(shared.arena()),
+                    };
+                    let running = crate::battle::capture_check_running(std::env::args_os());
+                    for chr in chrs {
+                        let line =
+                            crate::battle::give_capture_for_self_check(&mut mem, running, chr).unwrap_or_else(|e| e);
                         eprintln!("ffx: {line}");
                         if let Ok(mut v) = results.lock() {
                             v.push(line);
