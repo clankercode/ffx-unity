@@ -772,6 +772,7 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   Picker own work 0.74 → 0.86 ms, 0 new GC; 178/178, native 615/0, sweep 3/3. Follow-ups: (a) Tidus's blade leaves
   the screen at 16:9 as the first card (frame cells with gear bounds); (b) `BattleCameraBar.DrawnBound` not reset on
   HUD dispose; (c) `ClassicModelBases` reads the archive on the main thread once per gear stage.
+  (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
@@ -812,6 +813,10 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
 - `ffxu-sphere-grid.uss:132` `align-items: baseline` (B250) is not a USS value: Unity warns on import and ignores it.
   Use `flex-end` or `center` (seen in release 149's log).
   With B256 follow-ups (a)-(c) → **lane B259 `grid-tidy`** (agy Neon, 2026-12-13 13:09).
+  **B259 landed baa2722a2** (agy Neon lane, Opus medium review: land with follow-ups, 1 fix 3c287b2cd canary).
+  7 unsupported USS values in 5 files fixed (screens compared before/after: same); `UssStyleSheetTests` fails on any
+  import warning; grid docks floor at 160 px; `SyncDockLayout` simplified; the explore self-test no longer walks to a
+  parked party slot (devsave 109 PASS). Follow-up: the rename rows (`.char-rename-row-left`) were not seen live.
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
 

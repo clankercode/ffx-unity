@@ -16,6 +16,9 @@ namespace FFXU.Runtime
     /// Lane B32's sphere grid check on the owner's Al Bhed ship saves (or any save): <c>--selftest-sphere-grid=explore</c>
     /// talks, advances the tutorial's plain lines, and logs the grid's zoom, panels and help with a picture at each
     /// change. It is the evidence run for the view; it never writes the save (loadpack copies only).
+    /// Lane B259: the walk and talk needs the Al Bhed ship tutorial (map 71, Rikku); on any other save there is no
+    /// tutorial NPC, so <c>explore</c> opens the grid from the field menu instead (the log says so) and checks the
+    /// same zoom and panel steps. A battle during the walk fails at once.
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class SphereGridSelfTest : MonoBehaviour
@@ -125,7 +128,17 @@ namespace FFXU.Runtime
             {
                 if (!s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading) return;
                 LogState(s, game, ui);
-                if (!PlayerAt(s, out var p) || !TargetAt(s, out var target)) { Finish(false, "the player or the NPC is missing"); return; }
+                if (ShouldUseMenuExplore(_mode, s))
+                {
+                    Debug.Log($"ffx selftest sphere-grid: no tutorial NPC on map {s.World.Map}; exploring sphere grid via field menu");
+                    _normalRun = true;
+                    _tutorialTrace = false;
+                    _phase = 20;
+                    _phaseAt = now;
+                    _nextAction = now;
+                    return;
+                }
+                if (!PlayerAt(s, out var p) || !TargetAt(s, out var target)) { Finish(false, $"no tutorial NPC on map {s.World.Map}"); return; }
                 var data = MapData.Parse(game.ClassicMapGameData(s.World.Level), s.World.Map);
                 if (data?.Walk == null) { Finish(false, "no walk mesh for this map"); return; }
                 _way = Route(data.Walk, p, target);
@@ -143,6 +156,12 @@ namespace FFXU.Runtime
             }
             if (_phase == 1)
             {
+                if (s.World.Battle)
+                {
+                    StopWalk(host);
+                    Finish(false, "a battle interrupted the walk to the NPC");
+                    return;
+                }
                 if (!s.World.PlayerControl)
                 {
                     StopWalk(host);
@@ -904,16 +923,25 @@ namespace FFXU.Runtime
             return false;
         }
 
-        private static bool TargetAt(Snapshot s, out Vector3 position)
+        internal static bool TargetAt(Snapshot s, out Vector3 position)
         {
-            // Rikku is actor 41 on both owner saves; save 34 has another NPC nearer the player, so prefer her.
+            // Rikku is actor 41 on the Al Bhed ship tutorial saves (map 71); save 34 has another NPC nearer
+            // the player, so prefer her. Never target party slots (1..7) or off-map actors parked at (0,0,0).
             foreach (var a in s.Actors)
-                if (a.Kind == 0 && a.Id == 41) { position = GameStateView.FieldPoint(a.Position); return true; }
-            foreach (var a in s.Actors)
-                if (a.Kind == 0 && a.Id != 1) { position = GameStateView.FieldPoint(a.Position); return true; }
+                if (a.Kind == 0 && a.Id == 41 && a.Position.sqrMagnitude > 1e-4f)
+                { position = GameStateView.FieldPoint(a.Position); return true; }
+            if (s.World.Map == 71)
+            {
+                foreach (var a in s.Actors)
+                    if (a.Kind == 0 && a.Id > 7 && a.Position.sqrMagnitude > 1e-4f)
+                    { position = GameStateView.FieldPoint(a.Position); return true; }
+            }
             position = Vector3.zero;
             return false;
         }
+
+        internal static bool ShouldUseMenuExplore(string mode, Snapshot s)
+            => string.Equals(mode, "explore", StringComparison.OrdinalIgnoreCase) && !TargetAt(s, out _);
 
         private static Vector3 Flat(Vector3 v) => new(v.x, 0, v.z);
 

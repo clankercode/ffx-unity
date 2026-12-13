@@ -129,7 +129,7 @@
     border-top-color: rgba(132, 200, 186, 0.28);
 }
 
-.sg-stat-cell { flex-direction: row; align-items: baseline; margin-right: 12px; }
+.sg-stat-cell { flex-direction: row; align-items: flex-end; margin-right: 12px; }
 .sg-stat-name { margin: 0 4px 0 0; padding: 0; font-size: 12px; color: #a7c9c3; }
 .sg-stat-value { margin: 0; padding: 0; font-size: 14px; color: #fff0ce; -unity-font-style: bold; }
 .sg-classic .sg-stat-name { color: #c9cde8; }
@@ -147,7 +147,7 @@
 .sg-dock-area {
     position: relative;
     flex-grow: 1;
-    min-height: 0;
+    min-height: 160px;
     margin-top: 10px;
 }
 
