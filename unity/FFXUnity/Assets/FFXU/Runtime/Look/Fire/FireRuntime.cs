@@ -1132,7 +1132,7 @@ namespace FFXU.Runtime.Looks.Fire
                     for (int i = 0; i < capture.Draws.Count; i++)
                     {
                         var d = capture.Draws[i];
-                        if (d.Pass != EffectDrawView.PassMain || d.Vertices == 0) continue;
+                        if (d.Pass != EffectDrawView.PassMain || d.VisibleVertices == 0) continue;
                         string? pid = idOf(i);
                         if (pid != null) _presentIds.Add(pid);
                     }
