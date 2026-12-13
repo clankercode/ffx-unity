@@ -97,6 +97,8 @@ namespace FFXU.Tests
                     "Settings › Game has the Auto Tech Copy row");
                 Assert.That(initial, Does.Contain("Off"));
                 Assert.That(initial, Does.Not.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, Row, out _, out bool greyed), Is.True);
+                Assert.That(greyed, Is.False, "the saved setting's row is not greyed");
 
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, Row, 1), Is.True);
                 Assert.That(UserSettings.Current.BlitzAutoTechCopy, Is.True, "stepping saves On");
@@ -115,6 +117,8 @@ namespace FFXU.Tests
             {
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, Row, out string text), Is.True);
                 Assert.That(text, Does.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, Row, out _, out bool greyed), Is.True);
+                Assert.That(greyed, Is.True, "the command line greys the row");
                 Assert.That(text, Does.Contain("On"));
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, Row, 1), Is.True);
                 Assert.That(UserSettings.Current.BlitzAutoTechCopy, Is.False, "the override never writes the saved Off");
@@ -125,12 +129,16 @@ namespace FFXU.Tests
             {
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, Row, out string text), Is.True);
                 Assert.That(text, Does.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, Row, out _, out bool greyed), Is.True);
+                Assert.That(greyed, Is.True, "the command line greys the row");
                 Assert.That(text, Does.Contain("On"), "the bare flag shows On");
             });
             WithGamePage(true, "off", false, options =>
             {
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, Row, out string text), Is.True);
                 Assert.That(text, Does.Contain("(command line)"));
+                Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, Row, out _, out bool greyed), Is.True);
+                Assert.That(greyed, Is.True, "the command line greys the row");
                 Assert.That(text, Does.Contain("Off"));
                 Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, Row, 1), Is.True);
                 Assert.That(UserSettings.Current.BlitzAutoTechCopy, Is.True, "the override never writes the saved On");
