@@ -757,7 +757,8 @@ namespace FFXU.Runtime.Looks.Fire
             for (int i = 0; i < frame.Draws.Count; i++)
             {
                 var d = frame.Draws[i];
-                if (d.Pass != EffectDrawView.PassMain || d.LineList || d.Vertices < 4 || d.IndexCount < 6 || d.First < 0 || d.IndexFirst < 0) continue;
+                int visible = d.VisibleVertices;
+                if (d.Pass != EffectDrawView.PassMain || d.LineList || visible < 4 || d.IndexCount < 6 || d.First < 0 || d.IndexFirst < 0) continue;
                 string? id = draw.IdOf(i);
                 if (id == null || id.IndexOf("-fp", StringComparison.Ordinal) < 0) continue;
                 var look = EffectDrawView.LookOf(d, frame.Blends);
@@ -773,7 +774,7 @@ namespace FFXU.Runtime.Looks.Fire
                 {
                     int i0 = frame.Indices[k], i1 = frame.Indices[k + 1], i2 = frame.Indices[k + 2];
                     if (i0 == i1 || i1 == i2 || i0 == i2) continue;
-                    if ((uint)i0 >= (uint)d.Vertices || (uint)i1 >= (uint)d.Vertices || (uint)i2 >= (uint)d.Vertices) continue;
+                    if ((uint)i0 >= (uint)visible || (uint)i1 >= (uint)visible || (uint)i2 >= (uint)visible) continue;
                     int v0 = d.First + i0, v1 = d.First + i1, v2 = d.First + i2;
                     if ((uint)v0 >= (uint)vertLimit || (uint)v1 >= (uint)vertLimit || (uint)v2 >= (uint)vertLimit) continue;
                     var p0 = frame.Positions[v0]; var p1 = frame.Positions[v1]; var p2 = frame.Positions[v2];
@@ -835,7 +836,8 @@ namespace FFXU.Runtime.Looks.Fire
                 string? id = draw.IdOf(i);
                 var look = EffectDrawView.LookOf(d, frame.Blends);
                 bool additive = (d.Flags & 2) != 0 || (look.Dst == BlendMode.One && look.Op == BlendOp.Add);
-                int end = Math.Min(d.First + d.Vertices, frame.Positions.Length);
+                int visible = d.VisibleVertices;
+                int end = Math.Min(d.First + visible, frame.Positions.Length);
                 Vector3 dMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 dMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
                 float rSum = 0f, gSum = 0f, bSum = 0f, aSum = 0f;
@@ -861,7 +863,7 @@ namespace FFXU.Runtime.Looks.Fire
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                     "draw[{0}] id={1} key=0x{2:x16} pass={3} flags=0x{4:x} add={5} line={6} v={7}(ok={8}) idx={9} rgb=({10:F2},{11:F2},{12:F2},a={13:F2}) min=({14:F2},{15:F2},{16:F2}) max=({17:F2},{18:F2},{19:F2}) span=({20:F2},{21:F2},{22:F2}) asp={23:F2} tex={24}",
                     i, id ?? "(null)", d.Key, d.Pass, d.Flags, additive ? 1 : 0, d.LineList ? 1 : 0,
-                    d.Vertices, valid, d.IndexCount, r, g, b, a,
+                    visible, valid, d.IndexCount, r, g, b, a,
                     valid > 0 ? dMin.x : 0f, valid > 0 ? dMin.y : 0f, valid > 0 ? dMin.z : 0f,
                     valid > 0 ? dMax.x : 0f, valid > 0 ? dMax.y : 0f, valid > 0 ? dMax.z : 0f,
                     span.x, span.y, span.z, aspect, d.Texture ?? ""));
@@ -996,7 +998,8 @@ namespace FFXU.Runtime.Looks.Fire
                 if (owner >> 24 != EffectReplacements.KindWeaponFire) continue;
                 draws++;
                 var d = frame.Draws[i];
-                int end = Math.Min(d.First + d.Vertices, frame.Positions.Length);
+                int visible = d.VisibleVertices;
+                int end = Math.Min(d.First + visible, frame.Positions.Length);
                 int ok = 0, unset = 0, origin = 0;
                 Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), max = -min;
                 for (int v = d.First; v < end; v++)
@@ -1011,7 +1014,7 @@ namespace FFXU.Runtime.Looks.Fire
                 unsetTotal += unset + origin;
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                     "fire-draw[{0}] chr={1} serial={2} id={3} v={4} ok={5} unset={6} origin={7} min=({8:F2},{9:F2},{10:F2}) max=({11:F2},{12:F2},{13:F2})",
-                    i, owner & 0xff, (owner >> 8) & 0xffff, draw.IdOf(i) ?? "-", d.Vertices, ok, unset, origin,
+                    i, owner & 0xff, (owner >> 8) & 0xffff, draw.IdOf(i) ?? "-", visible, ok, unset, origin,
                     ok > 0 ? min.x : 0f, ok > 0 ? min.y : 0f, ok > 0 ? min.z : 0f, ok > 0 ? max.x : 0f, ok > 0 ? max.y : 0f, ok > 0 ? max.z : 0f));
             }
             return (draws, unsetTotal);
