@@ -32,8 +32,14 @@ namespace FFXU.Runtime.UI
             return at100 > 0f ? InterfaceScale.Panel(setting, width, height) / at100 : 1f;
         }
 
-        /// <summary>The saved setting's grow in the current window.</summary>
-        internal static float Grow() => Grow(UserSettings.Current.UiScale, InterfaceScale.Width, InterfaceScale.Height);
+        /// <summary>The grow of the setting the game UI is drawn at (<see cref="Setting"/>) in the current
+        /// window.</summary>
+        internal static float Grow() => Grow(Setting(Ui.Instance), InterfaceScale.Width, InterfaceScale.Height);
+
+        /// <summary>Review of lane B280: the setting <paramref name="ui"/> draws at (a self-test's
+        /// <see cref="Ui.SetScale"/> is not saved), the saved one without a UI. A box sized from the saved setting
+        /// alone would not match a panel a self-test scaled.</summary>
+        internal static float Setting(Ui? ui) => ui != null ? ui.ScaleSetting : UserSettings.Current.UiScale;
 
         /// <summary>A box at <paramref name="at100"/> (shares of its parent at 100%) at <paramref name="grow"/>: the
         /// same centre, its size × the grow, at most <paramref name="max"/> of the parent (and never past its

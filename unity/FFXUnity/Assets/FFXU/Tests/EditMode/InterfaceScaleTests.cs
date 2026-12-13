@@ -442,6 +442,30 @@ namespace FFXU.Tests
 
         // The Esc menu's box follows the setting on every open frame: at the smallest size it is its 100% size in panel
         // units (no huge box with tiny rows), at the top it fills the window.
+        // Review of lane B280: a self-test scales the panel with Ui.SetScale without saving; boxes follow what the
+        // panel draws, not the saved setting.
+        [Test]
+        public void BoxesFollowTheScaleTheUiDrawsNotOnlyTheSavedOne()
+        {
+            float saved = UserSettings.Current.UiScale;
+            var host = new GameObject("Interface scale draw test");
+            try
+            {
+                UserSettings.Current.UiScale = 1f;
+                var ui = host.AddComponent<Ui>();
+                Assert.That(ScaledBox.Setting(ui), Is.EqualTo(1f).Within(1e-6f), "unset: the saved setting");
+                ui.SetScale(0.5f);
+                Assert.That(ScaledBox.Setting(ui), Is.EqualTo(0.5f).Within(1e-6f), "the scale the panel is drawn at");
+                Assert.That(UserSettings.Current.UiScale, Is.EqualTo(1f).Within(1e-6f), "not saved");
+                Assert.That(ScaledBox.Setting(null), Is.EqualTo(1f).Within(1e-6f), "no UI: the saved setting");
+            }
+            finally
+            {
+                UserSettings.Current.UiScale = saved;
+                UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
         [Test]
         public void TheEscMenusBoxFollowsTheSetting()
         {
