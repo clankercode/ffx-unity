@@ -278,6 +278,12 @@ namespace FFXU.Tests
             Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1f).Within(1e-6f));
             Assert.That(row.ValueText, Is.EqualTo("100%"));
 
+            // confirm on the row (Enter, the pad's South) resets to 100% as well (lane B280's Confirm dispatch)
+            row.Dragged(1f);
+            Assert.That(options.ConfirmRowForTest(OptionsPanel.InterfacePage, "Subtitle size"), Is.True);
+            Assert.That(UserSettings.Current.SubtitleScale, Is.EqualTo(1f).Within(1e-6f), "confirm resets to 100%");
+            Assert.That(row.ValueText, Is.EqualTo("100%"));
+
             // Command-line override greys and locks the row and leaves saved setting untouched
             _pause.Dispose(); _pause = null;
             UserSettings.Current.SubtitleScale = 1f;
