@@ -47,6 +47,11 @@ const LEVEL_CAP: u8 = 99;
 
 /// `g_SphereGrid` running (`g_AbmapRunning`, 1 while the sphere grid screen runs).
 const SPHERE_GRID_RUNNING: u32 = 0x01a8_5f70;
+/// `g_SaveMachineState` (1..=6 a save being written, 0x15..=0x1b the Al Bhed merge) and `g_SaveScreenState` /
+/// `g_SaveScreenIsSave` (the game's save screen open): the same reads as load anywhere's refusal (`abi::saves`).
+const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
+const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
+const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
 
 /// What one member's grant did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -216,6 +221,13 @@ pub fn gate(src: &impl Source) -> Option<&'static str> {
     }
     if read_u32(src, SPHERE_GRID_RUNNING).is_some_and(|v| v != 0) {
         return Some("not while the sphere grid is open");
+    }
+    // a save sphere's screen, or a save on its way to disk: the save would be taken mid-change
+    if read_u32(src, SAVE_MACHINE_STATE).is_some_and(|v| matches!(v, 1..=6 | 0x15..=0x1b))
+        || (read_u32(src, SAVE_SCREEN_STATE).is_some_and(|v| v != 0)
+            && read_u32(src, SAVE_SCREEN_IS_SAVE).is_some_and(|v| v == 1))
+    {
+        return Some("not while the save screen is open or a save is written");
     }
     if read_u32(src, JUMP_REQUEST).is_some_and(|v| v != 0) {
         return Some("not during a room change");
@@ -518,9 +530,32 @@ mod tests {
         let mut f = Fake::field();
         f.put32(crate::map_jump::JUMP_REQUEST, 1);
         assert!(gate(&f).unwrap().contains("room"));
+        // name entry is a Triangle-menu slot (0x4000)
+        let mut f = Fake::field();
+        f.put32(crate::map_jump::MENU_ACTIVE_MASK, 0x4000);
+        assert!(gate(&f).unwrap().contains("menu"));
         let mut f = Fake::field();
         f.put32(crate::map_jump::CURRENT_MAP, 23);
         assert!(gate(&f).unwrap().contains("no game"));
+    }
+
+    #[test]
+    fn the_gate_refuses_the_save_screen_and_a_save_being_written() {
+        for state in [1u32, 6, 0x15, 0x1b] {
+            let mut f = Fake::field();
+            f.put32(SAVE_MACHINE_STATE, state);
+            assert!(gate(&f).unwrap().contains("save"), "save machine state {state:#x}");
+        }
+        let mut f = Fake::field();
+        f.put32(SAVE_MACHINE_STATE, 7);
+        assert_eq!(gate(&f), None, "a save machine at rest");
+        let mut f = Fake::field();
+        f.put32(SAVE_SCREEN_STATE, 1);
+        f.put32(SAVE_SCREEN_IS_SAVE, 1);
+        assert!(gate(&f).unwrap().contains("save screen"));
+        let mut f = Fake::field();
+        f.put32(SAVE_SCREEN_STATE, 1);
+        assert_eq!(gate(&f), None, "a load screen state with no save");
     }
 
     #[test]
