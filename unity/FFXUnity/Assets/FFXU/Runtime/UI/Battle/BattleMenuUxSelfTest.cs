@@ -1014,7 +1014,7 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 // lane B284: --battle-ux-swap-reopen opens the list again on a later turn: the member just swapped out
                 // (whose gear the game loaded) and those never active (whose gear it did not) all hold their weapons
-                if (GameSettings.Arg("battle-ux-swap-reopen") != null) { _shotSub = 0; Go(44, now); return; }
+                if (GameSettings.Flag("battle-ux-swap-reopen")) { _shotSub = 0; Go(44, now); return; }
                 Finish(true, $"part2-swap ({tag}): Party button opened 0xa ({_p2Rows} rows, {_p2PortraitsReady}/{_p2Rows} portraits ready, idles {_p2IdleNote}), clicking row swapped {_p2OldChooser} -> {_p2SwapIn} cleanly, 0 idle poses after it shut");
             }
 
