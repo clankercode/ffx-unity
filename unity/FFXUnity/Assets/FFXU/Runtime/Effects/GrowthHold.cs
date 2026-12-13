@@ -39,6 +39,9 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal const uint RecentlyWhole = 8;
 
+        /// <summary>Developer flag <c>--fx-hold-last-only</c>: the rule before B271 (compare with the update before only), for before/after runs.</summary>
+        internal static bool LastOnly = GameSettings.Flag("fx-hold-last-only");
+
         /// <summary>Out-of-range sentinel position (fails <see cref="EffectDrawView.ValidPoint"/>) for withheld blend slots.</summary>
         internal static readonly Vector3 NeverBlend = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
 
@@ -85,7 +88,7 @@ namespace FFXU.Runtime.Effects
                 return vertices;
             }
             // the most it was drawn whole with within RecentlyWhole updates (B271), else what it had at the update compared
-            bool recentWhole = was.High > 0 && _update - was.HighAt <= RecentlyWhole;
+            bool recentWhole = !LastOnly && was.High > 0 && _update - was.HighAt <= RecentlyWhole;
             int had = recentWhole && was.High > was.Vertices ? was.High : was.Vertices;
             int visible = vertices <= had || had == 0 ? vertices : had;
             if (visible < vertices) Held++;

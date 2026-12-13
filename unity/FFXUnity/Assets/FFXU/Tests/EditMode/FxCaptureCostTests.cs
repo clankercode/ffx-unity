@@ -663,6 +663,28 @@ public sealed class FxCaptureCostTests
     }
 
     [Test]
+    public void LastOnlyFlagHoldsEveryRegrowthAsBefore()
+    {
+        // lane B271: --fx-hold-last-only keeps the rule before the fix (compare with the update before only), for the
+        // before/after cost and flicker runs on one build
+        bool was = GrowthHold.LastOnly;
+        try
+        {
+            GrowthHold.LastOnly = true;
+            var g = new GrowthHold();
+            int[] sizes = { 4, 8, 8, 4, 8 };
+            int[] shown = { 4, 4, 8, 4, 4 };
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                g.Begin((uint)(300 + i));
+                Assert.AreEqual(shown[i], g.Visible(9, "cold", sizes[i]), $"update {300 + i}");
+                g.End();
+            }
+        }
+        finally { GrowthHold.LastOnly = was; }
+    }
+
+    [Test]
     public void HeldVerticesAreNotBlendedFromByTheNextCapture()
     {
         // lane B248 review (census 8): the held update was kept whole by the blend, so the next capture (the same size,

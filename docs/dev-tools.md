@@ -825,6 +825,18 @@ texture whose surface was re-made, reads each new 2D colour render texture back 
 with its share of strongly saturated pixels, and logs the same share for every finished field frame (frames over 0.2%
 saved). All in `DIR/census.csv`; costly, for diagnosis only.
 
+### Summon bench and effect diagnostics (lane B271)
+
+`--bench=summon` drives Yuna's Summon row. `--bench-aeon=N` picks the row (1 = first; it counts presses past the
+visible rows) and each press is logged as `summon press` with the list's rows, so check that line: a lost cursor
+press summons another aeon. `--bench-clip=DIR` saves the window's frames (60 fps) with `frames.csv` (frame, update,
+speed); `--bench-clip-frames=N` sets their count. `--bench-fx-census=FROM-TO` writes `fx-census.txt` for those clip
+frames: every shown effect draw (key, texture, look, colour ranges, held vertices), the screen distortion grid, the
+screen clips in force and the drawing camera; `--bench-fx-census-verts` lists every vertex and each draw's index list.
+Two switches take effect draws out of one run to find which one draws a fault: `--fx-skip=TEXT` leaves out every
+draw whose texture name contains TEXT (e.g. `--fx-skip=14112_19`), and `--fx-hold-last-only` holds every growth of
+a draw as before lane B271 (the "before" of a flicker or cost check; see `GrowthHold.RecentlyWhole`).
+
 ## Master and Background volume
 
 Settings > Audio's Master, and Background (the share kept while the window doesn't have the focus), act in two places
