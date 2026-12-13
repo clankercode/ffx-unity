@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(s1.header.rage_count, 1);
         assert_eq!(&s1.rages[..1], &[0x3068]);
 
-        // Enter battle: Kimahri in reserve (+0xdc8 = 0), enemy 20 teaches Fire Breath (0x3069),
+        // Enter battle: Kimahri in reserve (+0xdc8 = 0), enemy 20 teaches Rage 0x3069,
         // enemy 21 teaches nothing (0), enemy 22 has null loot pointer, enemy 23 inactive (+0xdc8 = 0).
         let top = 0x0500_0000u32;
         m.w32(CHR_TOP.sym, top);
@@ -220,7 +220,7 @@ mod tests {
         assert_eq!(s2.enemy_rages[2], 0);
         assert_eq!(s2.enemy_rages[3], 0);
 
-        // Swap Kimahri in (+0xdc8 = 1) and simulate Lancet learning Fire Breath (0x3069) + Nova (0x3073).
+        // Swap Kimahri in (+0xdc8 = 1) and simulate Lancet learning Rages 0x3069 + 0x3073.
         let k_actor = top + u32::from(KIMAHRI) * ACTOR_SIZE;
         m.w8(k_actor + 0xdc8, 1);
         m.w16(SHARED_COMMANDS.sym, (1u16 << 8) | (1u16 << 9)); // 0x3068, 0x3069
