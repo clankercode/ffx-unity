@@ -258,9 +258,7 @@ namespace FFXU.Runtime.RoomMap
             KeepStill(); // lane B111
             Place(game, s);
             UpdateRoomId();
-            bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
-                && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && !menu
-                && s.Menus.MainMask == 0 && s.Menus.SaveState == 0 && !s.SphereGrid.Open && !ForceOff;
+            bool field = _roomReady && FieldAllows(s, menu) && !ForceOff;
             // the game hides its own minimap whenever the player is not in control (events, talks, cutscenes)
             // the actors' places once a frame: the view works them out anew at every call
             var actors = field ? host.View.Actors() : null;
@@ -369,6 +367,22 @@ namespace FFXU.Runtime.RoomMap
             _pictureRect = rect;
             Chrome(rect, e, scale, pose.Yaw); // the title and legend ride the growing frame, never outside it
             Show(_shown, e, settings, menu);
+        }
+
+        /// <summary>
+        /// Whether this frame's state lets the map show (before the room is in and the player is found): a field room
+        /// (<c>/map/</c>), no battle, pause, room change, scene load, menu (<paramref name="menu"/>: FFXU's own blocking
+        /// ones or the Esc menu), game menu, save or load screen, or sphere grid. Read from the current frame alone, so
+        /// nothing a room before left behind can keep the map hidden. A save screen is the save machine in a state with a
+        /// screen (<see cref="UI.SaveLoadView.MachineShowsScreen"/>), not any state but 0: after the Al Bhed compilation
+        /// sphere (Home's primer room, among others) the machine rests at 0x14, with no screen, until the next save or
+        /// load, and the map stayed hidden in every room after it (lane B297).
+        /// </summary>
+        internal static bool FieldAllows(Snapshot s, bool menu)
+        {
+            var w = s.World;
+            return w.Level.StartsWith("/map/", StringComparison.Ordinal) && !w.Battle && !w.Paused && !w.MapChange && !w.SceneLoading
+                && !menu && s.Menus.MainMask == 0 && !UI.SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.SphereGrid.Open;
         }
 
         /// <summary>The room map's panel on a root of that size.</summary>
