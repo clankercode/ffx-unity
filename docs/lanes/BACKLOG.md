@@ -2350,7 +2350,9 @@ and room). Grouped by cause; started lanes first.
   runs every frame (0.033 ms); up to 24 unused models kept hidden per battle.
 - **B287 load-followups:** landed a065dc3c8 (agy Neon lane, self-checked, no independent review): LoadingScreen
   clears on GameStopped (fde2dea29); ResultsLoadFlashTest waits for the foliage reveal's done signal, capped at
-  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Follow-up: an independent review when a slot is free.
+  6 s (13c1790b1); 112/112, x-boss 2/2. Owner check 263. Independent review (Opus medium, after the fact): land,
+  1 fix 11fb2ddc6 (a reveal wait that hits its 6 s cap now fails the self-test instead of passing); GameStopped clear
+  confirmed correct; 114/114, x-boss PASS. Landed 3f0aac1f8.
 
 ## Build tooling
 
