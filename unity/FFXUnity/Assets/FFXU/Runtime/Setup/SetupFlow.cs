@@ -667,9 +667,11 @@ namespace FFXU.Runtime.Setup
             _card.style.opacity = 1;
             // lane B266: the copy line is short (a native error can carry a whole caller chain); the full error scrolls in
             // the body, and the buttons sit in the footer, which never shrinks, so they stay whole at any window shape
-            string shortError = GameStoppedRules.ShortReason(error);
+            string full = (error ?? "").Trim();
+            // only a native error with a caller chain is cut; plain setup errors stay whole in the copy line
+            string shortError = full.Contains(" called from ") || full.Contains(" <- ") ? GameStoppedRules.ShortReason(full) : full;
             Screen("Welcome back.", allowRetry ? shortError : "The game did not start. " + shortError + " Choose a folder and restart FFX Unity to try again.");
-            if (shortError != error.Trim()) Label(_body, "setup-detail", error.Trim());
+            if (shortError != full) Label(_body, "setup-detail", full);
             Button("Choose game folder", () => {
                 if (!allowRetry) _changing = true; // The pinned core installs process-global state once.
                 Picker(allowRetry ? "Choose a Steam copy of the game." : "Choose a copy to use the next time FFX Unity starts.", _candidate?.Path);
