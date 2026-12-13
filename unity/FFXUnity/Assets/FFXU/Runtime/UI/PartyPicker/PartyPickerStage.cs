@@ -411,6 +411,11 @@ namespace FFXU.Runtime.UI.PartyPicker
                 string name = _prefetchModels[i];
                 if (string.IsNullOrEmpty(name) || !_kept.TryGetValue(name, out var m)) continue;
                 if (!m.Framed || m.Draws.Count == 0 || m.Instance == null) continue;
+                if (SyncMemberDetail(m))
+                {
+                    m.WarmDrawn = false;
+                    if (ReferenceEquals(_atlasCellMember[i], m)) _atlasCellMember[i] = null;
+                }
                 Mark warmMark = i == 0 ? Mark.Cursor : Mark.None;
                 if (!_atlasNeedsClear && _atlasBackdrop == _backdrop && ReferenceEquals(_atlasCellMember[i], m) && _atlasCellMark[i] == warmMark)
                     continue;
@@ -556,7 +561,10 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _phase[i] = rows.Count > i ? rows[i].Character * 0.37f : 0f;
                 bool matchesAtlas = !gearChanged && !greyChanged && _atlas != null && !_atlasNeedsClear && _atlasBackdrop == _backdrop
                     && want != null && want.Framed && ReferenceEquals(_atlasCellMember[i], want)
-                    && _atlasCellMark[i] == _marks[i] && _atlasCellGreyed[i] == grey;
+                    && _atlasCellMark[i] == _marks[i] && _atlasCellGreyed[i] == grey
+                    && !StageDetailSync.NeedsSync(want.Instance)
+                    && !StageDetailSync.NeedsSync(want.Weapon?.Instance)
+                    && !StageDetailSync.NeedsSync(want.Armour?.Instance);
                 if (matchesAtlas)
                 {
                     _cellDrawn[i] = true;
@@ -673,6 +681,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             {
                 var m = _cells[i];
                 if (m == null || m.Instance == null || m.Bones == null || !m.ClipKnown) continue;
+                if (SyncMemberDetail(m))
+                {
+                    _cellCanvasDirty[i] = true;
+                    _cellAtlasDirty[i] = true;
+                    _cellDrawn[i] = false;
+                }
                 if (!m.Framed)
                 {
                     PlayPose(m, 0f);
@@ -1159,6 +1173,58 @@ namespace FFXU.Runtime.UI.PartyPicker
                 HideFromWorld();
             }
             finally { StageTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
+        }
+
+        /// <summary>Lane B258: swaps in detail meshes (hair, garments, smooth hands) that finished after staging.</summary>
+        private bool SyncMemberDetail(Member m)
+        {
+            bool changed = false;
+            if (m.Instance != null)
+            {
+                StageDetailSync.Sync(m.Instance, out bool swapped);
+                if (swapped)
+                {
+                    CollectDraws(m.Instance, m.Draws, m.Skins);
+                    m.SkinRecalcActive = false;
+                    changed = true;
+                }
+            }
+            if (m.Weapon?.Instance != null)
+            {
+                StageDetailSync.Sync(m.Weapon.Instance, out bool swapped);
+                if (swapped)
+                {
+                    CollectDraws(m.Weapon.Instance, m.Weapon.Draws, m.Weapon.Skins);
+                    m.Weapon.SkinRecalcActive = false;
+                    changed = true;
+                }
+            }
+            if (m.Armour?.Instance != null)
+            {
+                StageDetailSync.Sync(m.Armour.Instance, out bool swapped);
+                if (swapped)
+                {
+                    CollectDraws(m.Armour.Instance, m.Armour.Draws, m.Armour.Skins);
+                    m.Armour.SkinRecalcActive = false;
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
+        /// <summary>Tests (lane B258): stages a pre-instantiated member into cell 0 so Tick exercises detail sync.</summary>
+        internal void StageMemberForTest(string modelName, ClassicLibrary.Instance instance)
+        {
+            var m = Keep(modelName);
+            StageCore(m, instance);
+            m.ClipKnown = true;
+            m.Framed = true;
+            _cells[0] = m;
+            _cellCount = 1;
+            _open = true;
+            _cellCanvasDirty[0] = false;
+            _cellAtlasDirty[0] = false;
+            _cellDrawn[0] = true;
         }
 
         private void CollectDraws(ClassicLibrary.Instance model, List<DrawCall> draws, List<SkinnedMeshRenderer> skins)
