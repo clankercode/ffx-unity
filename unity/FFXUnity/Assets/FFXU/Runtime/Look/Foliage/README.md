@@ -176,6 +176,22 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     (`IndoorFactor >= 0.85`, e.g. `lchb13/14`, `guad00/06`, `bjyt10`, `dome03/07`) never grow outdoor ground
     grass, wildflower meadows, or room-wide outdoor moss. `tools/foliage-census.py` applies the matching texture
     rules offline.
+- Lane B295 (`flora-wrong-places`): no greenery on desert sand or in roofed stone tunnels, and no flora over the
+  camera. Every rule reads the room's own measures (no room lists):
+  - **Sand surface (`FoliageRules.IsSandSurface`):** at least 85% of texels sand-coloured (hue 25-56°, saturation
+    .12-.75, value > .30), mean luminance ≥ .44, saturation ≥ .22, crevice share < .03, dark tail ≥ .75. Sand
+    never takes room moss (`FloraMoss.IsCandidate`). The moss shader's own warm-sand guard reads the lit colour, so a
+    shaded dune passed it (the Oasis, `bika00`). Dirt paths (`mihn06`, lum .41) keep their moss.
+  - **Desert room (`FloraBiomeRules.IsDesertRoom`):** no ground-grass materials and ≥ 75% of the level opaque floor
+    area is sand. A desert is never a natural room, so its palms don't bring moss, tufts or meadows.
+  - **Sea flora gate (`FloraBiomeRules.AllowsSeaFlora`):** the seabed scatter (`FloraUnderwater`) grows only under
+    open water: `IndoorFactor < .85` and (a sky or wind > .05). Via Purifico (`bvyt09/10`), temple pools, Luca's
+    stadium pools, Gagazet caves and the Zanarkand dome get none.
+  - **View fade (`Foliage.hlsl` `FloraViewFade`):** an item that would cover > 40% of the drawing camera's view height
+    fades, gone at 70%, in every flora instance shader (grass, bushes, cover, detail, joint plants, sea plants). It
+    follows the camera's lens, so the game's narrow cutscene cameras are never blocked.
+  - Dev `--flora-legacy-b295` turns all four off (one player for before/after). The foliage log line and the
+    self-test report give `sand refused`, `desert`, `sand ground` and `sea flora refused/allowed`.
 
 ## Checks
 
