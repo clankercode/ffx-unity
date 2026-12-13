@@ -25,13 +25,25 @@ namespace FFXU.Runtime
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
-            if (!BuildFlavor.IsDev) return;
             int count = ParseCount(GameSettings.Flag("battle-win"), GameSettings.Arg("battle-win"));
             if (count <= 0) return;
+            if (RefusalLine(BuildFlavor.IsDev, count) is { } refused)
+            {
+                // Review B310: say so, so a release check sees the refusal instead of a silent no-op.
+                Debug.LogWarning(refused);
+                return;
+            }
             var go = new GameObject("Battle win shortcut");
             DontDestroyOnLoad(go);
             go.AddComponent<BattleWinShortcut>()._remaining = count;
         }
+
+        /// <summary>
+        /// The log line a release build writes when <c>--battle-win</c> is asked for (review B310), or null when the
+        /// shortcut may run (a development build) or was not asked for.
+        /// </summary>
+        internal static string? RefusalLine(bool isDev, int count)
+            => isDev || count <= 0 ? null : "ffx battle-win: refused: forced battle wins are for development builds only";
 
         /// <summary>
         /// Parses <c>--battle-win</c> (1) or <c>--battle-win=N</c> (<c>N</c>, clamped to 0..1000); 0 when absent or invalid.

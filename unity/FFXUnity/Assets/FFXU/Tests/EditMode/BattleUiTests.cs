@@ -1445,6 +1445,16 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void BattleWinShortcutLogsARefusalInReleaseBuildsOnly()
+        {
+            // Review B310: a release player asked for --battle-win says it refused instead of doing nothing silently.
+            Assert.That(FFXU.Runtime.BattleWinShortcut.RefusalLine(isDev: false, count: 1),
+                Does.StartWith("ffx battle-win: refused"));
+            Assert.That(FFXU.Runtime.BattleWinShortcut.RefusalLine(isDev: true, count: 1), Is.Null, "dev builds run it");
+            Assert.That(FFXU.Runtime.BattleWinShortcut.RefusalLine(isDev: false, count: 0), Is.Null, "not asked for");
+        }
+
+        [Test]
         public void BattleWinGateHasNoDirectImportOutsideInteropAndNoCallerInModding()
         {
             // Only FFXU.Interop.NativeMethods may P/Invoke ffxu_request_battle_win or ffxu_enable_dev_battle_win.
