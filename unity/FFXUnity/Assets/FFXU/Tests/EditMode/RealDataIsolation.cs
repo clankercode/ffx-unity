@@ -7,8 +7,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using FFXU.Runtime;
 using FFXU.Runtime.Battle.Ragdolls;
 using FFXU.Runtime.Cameras;
@@ -46,14 +49,14 @@ public sealed class RealDataIsolation
 {
     private static string _root = "";
     private static string _testDir = "";
-    private static Dictionary<string, string> _settingsBefore = new();
+    private static Dictionary<string, RealDataSnapshot.Entry> _settingsBefore = new();
     private static DateTime _testStartUtc;
 
-    /// <summary>When the run's baseline was taken (UTC), for <see cref="RealDataSnapshot.LivePlayerSince"/>.</summary>
+    /// <summary>When the run's baseline was taken (UTC), for <see cref="RealDataSnapshot.CheckLivePlayer"/>.</summary>
     internal static DateTime RunStartUtc { get; private set; }
 
     /// <summary>The real data folder as it was before the run (Unity's own files excluded).</summary>
-    internal static Dictionary<string, string> Baseline { get; private set; } = new();
+    internal static Dictionary<string, RealDataSnapshot.Entry> Baseline { get; private set; } = new();
     internal static string RootDirectory => _root;
 
     [OneTimeSetUp]
@@ -67,13 +70,13 @@ public sealed class RealDataIsolation
         _testDir = dir;
         Paths.SetDataForTest(dir);
         ResetRuntime();
-        _settingsBefore = RealDataSnapshot.Settings();
         _testStartUtc = DateTime.UtcNow;
+        _settingsBefore = RealDataSnapshot.Settings();
     }
 
     internal static void AfterTest()
     {
-        Dictionary<string, string> after = null;
+        Dictionary<string, RealDataSnapshot.Entry> after = null;
         string testDir = _testDir;
         _testDir = "";
         try
@@ -89,17 +92,13 @@ public sealed class RealDataIsolation
                 DeleteQuietly(testDir);
             }
         }
-        string[] now = RealDataSnapshot.Lines(after), before = RealDataSnapshot.Lines(_settingsBefore);
-        if (!Same(now, before) && RealDataSnapshot.LivePlayerSince(_testStartUtc) is { } live)
-            Assert.Inconclusive("the real settings changed while a live FFXU player was writing the real data folder ("
-                + live + "); the change cannot be told apart from the player's own save");
-        Assert.That(now, Is.EqualTo(before), "a test changed the machine's real settings files");
+        AssertUnchanged(TestHeadline, TestLiveHeadline, _settingsBefore, after, _testStartUtc);
     }
 
     [OneTimeTearDown]
     public void OneTimeTearDown()
     {
-        Dictionary<string, string> after = null;
+        Dictionary<string, RealDataSnapshot.Entry> after = null;
         string root = _root;
         string testDir = _testDir;
         try
@@ -119,18 +118,24 @@ public sealed class RealDataIsolation
                 DeleteQuietly(root);
             }
         }
-        string[] now = RealDataSnapshot.Lines(after), before = RealDataSnapshot.Lines(Baseline);
-        if (!Same(now, before) && RealDataSnapshot.LivePlayerSince(RunStartUtc) is { } live)
-            Assert.Inconclusive("the real data folder changed while a live FFXU player was writing it (" + live
-                + "); the change cannot be told apart from the player's own saves");
-        Assert.That(now, Is.EqualTo(before), "the EditMode run changed the machine's real data folder");
+        AssertUnchanged(RunHeadline, RunLiveHeadline, Baseline, after, RunStartUtc);
     }
 
-    internal static bool Same(string[] a, string[] b)
+    internal const string TestHeadline = "a test changed the machine's real settings files";
+    internal const string TestLiveHeadline = "the real settings changed while a live FFXU player was active on the real "
+        + "data folder; the change cannot be told apart from the player's own save";
+    internal const string RunHeadline = "the EditMode run changed the machine's real data folder";
+    internal const string RunLiveHeadline = "the real data folder changed while a live FFXU player was active on it; "
+        + "the change cannot be told apart from the player's own saves";
+
+    /// <summary>Fails when a snapshot changed with no live player on the real folder, else Inconclusive.</summary>
+    internal static void AssertUnchanged(string headline, string liveHeadline,
+        Dictionary<string, RealDataSnapshot.Entry> before, Dictionary<string, RealDataSnapshot.Entry> after,
+        DateTime sinceUtc)
     {
-        if (a.Length != b.Length) return false;
-        for (int i = 0; i < a.Length; i++) if (!string.Equals(a[i], b[i], StringComparison.Ordinal)) return false;
-        return true;
+        var verdict = RealDataSnapshot.EvaluateChange(headline, liveHeadline, before, after, sinceUtc);
+        if (verdict.Inconclusive) Assert.Inconclusive(verdict.Message);
+        if (verdict.Changed) Assert.Fail(verdict.Message);
     }
 
     private static void EnsureRun()
@@ -235,66 +240,504 @@ namespace FFXU.Tests
     /// <c>Player*.log</c>, <c>prefs</c> and <c>Unity/</c>) are excluded so sibling Unity checks, builds and tmc players
     /// sharing the box do not trip the guard. A concurrent non-isolated process writing directly to FFXU's own real data
     /// files (e.g. a pre-B125 lane) can still trip it. A live player on the default folder (the owner playing a
-    /// progress build while a release runs) writes its own saves and settings; when <c>Player.log</c> was written
-    /// during the window, a changed snapshot is reported Inconclusive with the reason instead of a false failure
-    /// (<see cref="LivePlayerSince"/>).</para>
+    /// progress build while a release runs) writes its own saves and settings — sometimes silently with no
+    /// <c>Player.log</c> line (e.g. <c>OptionsPanel.FlushSave</c>, <c>ModHost.KeepStore</c>); when a live FFXU player
+    /// process targeting the real data folder is running or <c>Player*.log</c> was written during the window, a changed
+    /// snapshot is reported Inconclusive with full file and player details instead of a false failure
+    /// (<see cref="CheckLivePlayer"/>).</para>
     /// </summary>
     internal static class RealDataSnapshot
     {
         private const long MaxHashBytes = 1024 * 1024;
+        private const int MaxListedChanges = 10;
+        private static readonly char[] Whitespace = { ' ', '\t' };
+        private static readonly DateTime UnixEpochUtc = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         // The settings a test could reach through Paths.Data. Hashed around every test (cheap).
         private static readonly string[] SettingsFiles =
-            { "settings.json", "ui-settings.json", "setup.json", "dev-autosave-copies.json" };
+        {
+            "settings.json",
+            "ui-settings.json",
+            "setup.json",
+            "dev-autosave-copies.json",
+            Path.Combine("documents", "Square Enix", "FINAL FANTASY X&X-2 HD Remaster", "GameSetting.ini"),
+        };
         // Unity's test framework, player logs and Unity-owned session prefs, not a test's writes.
         private static readonly string[] IgnoredTopLevel =
             { "TestResults.xml", "PerformanceTestResults.json", "Player.log", "Player-prev.log", "prefs" };
 
-        public static Dictionary<string, string> Settings()
+        internal readonly struct Entry : IEquatable<Entry>
         {
-            var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string name in SettingsFiles) Add(map, name);
+            public readonly bool Exists;
+            public readonly bool Unreadable;
+            public readonly long Length;
+            public readonly DateTime LastWriteUtc;
+            public readonly string Fingerprint;
+
+            public Entry(bool exists, bool unreadable, long length, DateTime lastWriteUtc, string fingerprint)
+            {
+                Exists = exists;
+                Unreadable = unreadable;
+                Length = length;
+                LastWriteUtc = lastWriteUtc;
+                Fingerprint = fingerprint ?? "";
+            }
+
+            public static Entry Missing => new Entry(false, false, 0, default, "<missing>");
+            public static Entry UnreadableEntry => new Entry(true, true, 0, default, "<unreadable>");
+
+            public bool Equals(Entry other) => string.Equals(Fingerprint, other.Fingerprint, StringComparison.Ordinal);
+            public override bool Equals(object obj) => obj is Entry other && Equals(other);
+            public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Fingerprint ?? "");
+
+            public string Describe()
+            {
+                if (!Exists) return "<missing>";
+                if (Unreadable) return "<unreadable>";
+                string time = LastWriteUtc == default
+                    ? "unknown time"
+                    : FormatUtcWithMs(LastWriteUtc);
+                string tag = Fingerprint.StartsWith("stat:", StringComparison.Ordinal)
+                    ? Fingerprint
+                    : "sha256:" + (Fingerprint.Length > 8 ? Fingerprint.Substring(0, 8) : Fingerprint);
+                return Length.ToString(CultureInfo.InvariantCulture) + " B, mtime " + time + ", " + tag;
+            }
+        }
+
+        internal readonly struct Change
+        {
+            public readonly string RelativePath;
+            public readonly Entry Before;
+            public readonly Entry After;
+
+            public Change(string relativePath, Entry before, Entry after)
+            {
+                RelativePath = relativePath;
+                Before = before;
+                After = after;
+            }
+
+            public string Describe() =>
+                RelativePath + " (was " + Before.Describe() + "; now " + After.Describe() + ")";
+        }
+
+        internal readonly struct LivePlayerProcess
+        {
+            public readonly int Pid;
+            public readonly string Name;
+            public readonly DateTime StartUtc;
+
+            public LivePlayerProcess(int pid, string name, DateTime startUtc)
+            {
+                Pid = pid;
+                Name = name ?? "";
+                StartUtc = startUtc;
+            }
+        }
+
+        internal readonly struct LivePlayerReport
+        {
+            public readonly bool Seen;
+            public readonly string Summary;
+
+            public LivePlayerReport(bool seen, string summary)
+            {
+                Seen = seen;
+                Summary = summary ?? "";
+            }
+        }
+
+        internal readonly struct ChangeVerdict
+        {
+            public readonly bool Changed;
+            public readonly bool Inconclusive;
+            public readonly string Message;
+
+            public ChangeVerdict(bool changed, bool inconclusive, string message)
+            {
+                Changed = changed;
+                Inconclusive = inconclusive;
+                Message = message ?? "";
+            }
+
+            public static ChangeVerdict Unchanged => default;
+        }
+
+        public static Dictionary<string, Entry> Settings() => Settings(Paths.RealData);
+
+        internal static Dictionary<string, Entry> Settings(string root)
+        {
+            var map = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            foreach (string name in SettingsFiles) Add(map, root, name);
             return map;
         }
 
-        public static Dictionary<string, string> All()
+        public static Dictionary<string, Entry> All() => All(Paths.RealData);
+
+        internal static Dictionary<string, Entry> All(string root)
         {
-            var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            string root = Paths.RealData;
-            if (!Directory.Exists(root)) return map;
+            var map = new Dictionary<string, Entry>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return map;
             foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
             {
                 string relative = file.Substring(root.Length)
                     .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 if (IsIgnored(relative)) continue;
-                Add(map, relative);
+                Add(map, root, relative);
             }
             return map;
         }
 
+        internal static List<Change> Diff(Dictionary<string, Entry> before, Dictionary<string, Entry> after)
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            if (before != null) foreach (string k in before.Keys) keys.Add(k);
+            if (after != null) foreach (string k in after.Keys) keys.Add(k);
+            var sorted = new List<string>(keys);
+            sorted.Sort(StringComparer.Ordinal);
+            var changes = new List<Change>();
+            for (int i = 0; i < sorted.Count; i++)
+            {
+                string key = sorted[i];
+                Entry b = before != null && before.TryGetValue(key, out Entry bv) ? bv : Entry.Missing;
+                Entry a = after != null && after.TryGetValue(key, out Entry av) ? av : Entry.Missing;
+                if (!b.Equals(a)) changes.Add(new Change(key, b, a));
+            }
+            return changes;
+        }
+
+        internal static string DescribeChanges(IReadOnlyList<Change> changes)
+        {
+            if (changes == null || changes.Count == 0) return "Changed files (0)";
+            var sb = new StringBuilder();
+            sb.Append("Changed files (").Append(changes.Count.ToString(CultureInfo.InvariantCulture)).Append("):");
+            int count = Math.Min(changes.Count, MaxListedChanges);
+            for (int i = 0; i < count; i++)
+                sb.Append('\n').Append("  - ").Append(changes[i].Describe());
+            if (changes.Count > MaxListedChanges)
+                sb.Append('\n').Append("  - ... (+")
+                    .Append((changes.Count - MaxListedChanges).ToString(CultureInfo.InvariantCulture))
+                    .Append(" more)");
+            return sb.ToString();
+        }
+
+        internal static ChangeVerdict EvaluateChange(
+            string failureHeadline,
+            string inconclusiveHeadline,
+            Dictionary<string, Entry> before,
+            Dictionary<string, Entry> after,
+            DateTime sinceUtc,
+            string dataRoot = null,
+            Func<string, IReadOnlyList<LivePlayerProcess>> processProbe = null,
+            DateTime? nowOverrideUtc = null)
+        {
+            var changes = Diff(before, after);
+            if (changes.Count == 0) return ChangeVerdict.Unchanged;
+            string root = string.IsNullOrEmpty(dataRoot) ? Paths.RealData : dataRoot;
+            var live = CheckLivePlayer(root, sinceUtc, changes, processProbe, nowOverrideUtc);
+            string headline = live.Seen ? inconclusiveHeadline : failureHeadline;
+            string playerLine = "Live player: " + (live.Seen ? "seen — " : "") + live.Summary;
+            string message = headline + "\n" + playerLine + "\n" + DescribeChanges(changes);
+            return new ChangeVerdict(true, live.Seen, message);
+        }
+
         /// <summary>
-        /// A short description of a live FFXU player using the real data folder since <paramref name="sinceUtc"/>
-        /// (its <c>Player.log</c> written in that window), or null. EditMode never writes <c>Player.log</c>.
+        /// Whether a live FFXU player used <paramref name="dataRoot"/> since <paramref name="sinceUtc"/>: a running player
+        /// process on that folder started no later than the earliest changed file, or a fresh <c>Player.log</c> or
+        /// <c>Player-prev.log</c>. EditMode never writes either log and never spawns a player on the real folder.
         /// </summary>
-        public static string LivePlayerSince(DateTime sinceUtc)
+        internal static LivePlayerReport CheckLivePlayer(
+            string dataRoot,
+            DateTime sinceUtc,
+            IReadOnlyList<Change> changes,
+            Func<string, IReadOnlyList<LivePlayerProcess>> processProbe = null,
+            DateTime? nowOverrideUtc = null)
+        {
+            DateTime nowUtc = nowOverrideUtc ?? DateTime.UtcNow;
+            DateTime? logWriteUtc = TryLastWriteUtc(Path.Combine(dataRoot, "Player.log"));
+            DateTime? prevLogWriteUtc = TryLastWriteUtc(Path.Combine(dataRoot, "Player-prev.log"));
+            string logInfo = FormatLogInfo(logWriteUtc);
+            if (sinceUtc == default || sinceUtc > nowUtc.AddSeconds(1))
+                return new LivePlayerReport(false, "none seen (" + logInfo + ")");
+
+            DateTime? earliestWriteUtc = EarliestChangeWriteUtc(changes);
+            DateTime referenceUtc = earliestWriteUtc ?? nowUtc;
+            IReadOnlyList<LivePlayerProcess> procs = processProbe != null
+                ? processProbe(dataRoot)
+                : FindRunningPlayers(dataRoot, nowUtc);
+            if (procs != null)
+            {
+                for (int i = 0; i < procs.Count; i++)
+                {
+                    var p = procs[i];
+                    if (p.StartUtc != default && p.StartUtc > referenceUtc.AddSeconds(1))
+                        continue;
+                    string started = p.StartUtc != default ? ", started " + FormatUtc(p.StartUtc) : "";
+                    string summary = "PID " + p.Pid.ToString(CultureInfo.InvariantCulture)
+                        + " (" + p.Name + started + "; " + logInfo + ")";
+                    return new LivePlayerReport(true, summary);
+                }
+            }
+
+            if (logWriteUtc is { } t && t >= sinceUtc.AddSeconds(-1))
+                return new LivePlayerReport(true, "Player.log written at " + FormatUtc(t));
+
+            if (prevLogWriteUtc is { } pt && pt >= sinceUtc.AddSeconds(-1))
+                return new LivePlayerReport(true,
+                    "Player-prev.log written at " + FormatUtc(pt) + " (" + logInfo + ")");
+
+            return new LivePlayerReport(false, "none seen (" + logInfo + ")");
+        }
+
+        internal static bool IsFfxuPlayerName(string name) =>
+            !string.IsNullOrEmpty(name) && name.StartsWith("FFXUnity", StringComparison.OrdinalIgnoreCase);
+
+        internal static IReadOnlyList<LivePlayerProcess> FindRunningPlayers(string targetDataDir, DateTime nowUtc)
+        {
+            int selfPid = CurrentPid();
+            if (Directory.Exists("/proc"))
+            {
+                string myUid = ReadRealUid("/proc/self/status");
+                long bootSeconds = ReadBootTimeSeconds("/proc/stat");
+                return FindRunningPlayersInProc("/proc", selfPid, myUid, bootSeconds, Paths.RealData, targetDataDir, nowUtc);
+            }
+            return FindRunningPlayersFallback(selfPid, Paths.RealData, targetDataDir);
+        }
+
+        /// <summary>
+        /// Scans a Linux <c>/proc</c>-shaped tree for FFXU player processes owned by <paramref name="myUid"/> whose
+        /// effective data folder (<c>--data-dir=</c>, else <c>FFXU_DATA_DIR</c>, else <paramref name="defaultDataDir"/>)
+        /// matches <paramref name="targetDataDir"/>. Non-FFXUnity processes are skipped after checking <c>comm</c>; other
+        /// users' processes are skipped after checking <c>Uid:</c> in <c>status</c>, without reading their <c>cmdline</c>
+        /// or <c>environ</c>.
+        /// </summary>
+        internal static List<LivePlayerProcess> FindRunningPlayersInProc(
+            string procRoot,
+            int selfPid,
+            string myUid,
+            long bootUnixSeconds,
+            string defaultDataDir,
+            string targetDataDir,
+            DateTime nowUtc)
+        {
+            var found = new List<LivePlayerProcess>();
+            // Without our own UID we can't tell whose processes these are: read nobody's cmdline or environ.
+            if (string.IsNullOrEmpty(procRoot) || !Directory.Exists(procRoot) || string.IsNullOrEmpty(targetDataDir)
+                || string.IsNullOrEmpty(myUid))
+                return found;
+            try
+            {
+                foreach (string dir in Directory.EnumerateDirectories(procRoot))
+                {
+                    string leaf = Path.GetFileName(dir);
+                    if (!int.TryParse(leaf, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) || pid == selfPid)
+                        continue;
+                    try
+                    {
+                        string comm = ReadTrimmedText(Path.Combine(dir, "comm"));
+                        if (!IsFfxuPlayerName(comm)) continue;
+
+                        string uid = ReadRealUid(Path.Combine(dir, "status"));
+                        if (!string.Equals(uid, myUid, StringComparison.Ordinal)) continue;
+
+                        string[] args = ReadNullSeparated(Path.Combine(dir, "cmdline"));
+                        if (args == null || args.Length == 0) continue; // kernel thread or zombie
+
+                        string explicitDir = FindLastArg(args, "data-dir");
+                        if (string.IsNullOrEmpty(explicitDir))
+                            explicitDir = ReadEnvVar(Path.Combine(dir, "environ"), "FFXU_DATA_DIR");
+
+                        string effectiveDir;
+                        if (!string.IsNullOrEmpty(explicitDir))
+                        {
+                            if (!Path.IsPathRooted(explicitDir)) continue;
+                            effectiveDir = Path.GetFullPath(explicitDir);
+                        }
+                        else
+                        {
+                            effectiveDir = defaultDataDir;
+                        }
+                        if (string.IsNullOrEmpty(effectiveDir) || !Paths.SameDirectory(effectiveDir, targetDataDir))
+                            continue;
+
+                        DateTime startUtc = ReadProcStartUtc(Path.Combine(dir, "stat"), bootUnixSeconds, nowUtc);
+                        found.Add(new LivePlayerProcess(pid, comm, startUtc));
+                    }
+                    catch (Exception)
+                    {
+                        // Process exited or became inaccessible mid-scan; the guard itself must never throw.
+                    }
+                }
+            }
+            catch (Exception) { /* /proc unreadable: fall back to the Player.log checks */ }
+            return found;
+        }
+
+        private static List<LivePlayerProcess> FindRunningPlayersFallback(int selfPid, string defaultDataDir, string targetDataDir)
+        {
+            var found = new List<LivePlayerProcess>();
+            if (string.IsNullOrEmpty(defaultDataDir) || !Paths.SameDirectory(defaultDataDir, targetDataDir))
+                return found;
+            Process[] all;
+            try { all = Process.GetProcesses(); }
+            catch (Exception) { return found; }
+            for (int i = 0; i < all.Length; i++)
+            {
+                using (var p = all[i])
+                {
+                    try
+                    {
+                        if (p.Id == selfPid) continue;
+                        string name = p.ProcessName;
+                        if (!IsFfxuPlayerName(name)) continue;
+                        DateTime startUtc = default;
+                        try { startUtc = p.StartTime.ToUniversalTime(); } catch (Exception) { }
+                        found.Add(new LivePlayerProcess(p.Id, name, startUtc));
+                    }
+                    catch (Exception) { }
+                }
+            }
+            return found;
+        }
+
+        private static int CurrentPid()
+        {
+            try { using var p = Process.GetCurrentProcess(); return p.Id; }
+            catch (Exception) { return -1; }
+        }
+
+        private static string ReadTrimmedText(string path)
+        {
+            if (!File.Exists(path)) return null;
+            return File.ReadAllText(path, Encoding.UTF8).Trim();
+        }
+
+        private static string ReadRealUid(string statusPath)
+        {
+            if (!File.Exists(statusPath)) return null;
+            foreach (string line in File.ReadLines(statusPath))
+            {
+                if (!line.StartsWith("Uid:", StringComparison.Ordinal)) continue;
+                string[] parts = line.Substring(4).Split(Whitespace, StringSplitOptions.RemoveEmptyEntries);
+                return parts.Length > 0 ? parts[0] : null;
+            }
+            return null;
+        }
+
+        private static long ReadBootTimeSeconds(string procStatPath)
         {
             try
             {
-                var log = new FileInfo(Path.Combine(Paths.RealData, "Player.log"));
-                if (!log.Exists || sinceUtc == default) return null;
-                return log.LastWriteTimeUtc >= sinceUtc.AddSeconds(-1)
-                    ? "Player.log written at " + log.LastWriteTimeUtc.ToString("HH:mm:ss") + " UTC"
-                    : null;
+                if (!File.Exists(procStatPath)) return 0;
+                foreach (string line in File.ReadLines(procStatPath))
+                {
+                    if (!line.StartsWith("btime ", StringComparison.Ordinal)) continue;
+                    string rest = line.Substring(6).Trim();
+                    return long.TryParse(rest, NumberStyles.Integer, CultureInfo.InvariantCulture, out long btime) ? btime : 0;
+                }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return 0;
         }
 
-        public static string[] Lines(Dictionary<string, string> map)
+        private static string[] ReadNullSeparated(string path)
         {
-            var lines = new List<string>(map.Count);
-            foreach (var entry in map) lines.Add(entry.Key + "=" + entry.Value);
-            lines.Sort(StringComparer.Ordinal);
-            return lines.ToArray();
+            if (!File.Exists(path)) return null;
+            byte[] bytes = File.ReadAllBytes(path);
+            if (bytes.Length == 0) return Array.Empty<string>();
+            var list = new List<string>();
+            int start = 0;
+            for (int i = 0; i <= bytes.Length; i++)
+            {
+                if (i < bytes.Length && bytes[i] != 0) continue;
+                int len = i - start;
+                if (len > 0) list.Add(Encoding.UTF8.GetString(bytes, start, len));
+                start = i + 1;
+            }
+            return list.ToArray();
         }
+
+        private static string FindLastArg(string[] args, string name)
+        {
+            string prefix = "--" + name + "=";
+            for (int i = args.Length - 1; i >= 1; i--)
+            {
+                if (args[i].StartsWith(prefix, StringComparison.Ordinal))
+                    return args[i].Substring(prefix.Length);
+            }
+            return null;
+        }
+
+        private static string ReadEnvVar(string environPath, string key)
+        {
+            try
+            {
+                string[] entries = ReadNullSeparated(environPath);
+                if (entries == null) return null;
+                string prefix = key + "=";
+                for (int i = 0; i < entries.Length; i++)
+                {
+                    if (entries[i].StartsWith(prefix, StringComparison.Ordinal))
+                        return entries[i].Substring(prefix.Length);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return null;
+        }
+
+        private static DateTime ReadProcStartUtc(string statPath, long bootUnixSeconds, DateTime nowUtc)
+        {
+            if (bootUnixSeconds <= 0) return default;
+            try
+            {
+                if (!File.Exists(statPath)) return default;
+                string stat = File.ReadAllText(statPath, Encoding.UTF8);
+                int close = stat.LastIndexOf(')');
+                if (close < 0 || close + 2 >= stat.Length) return default;
+                string[] fields = stat.Substring(close + 2).Split(Whitespace, StringSplitOptions.RemoveEmptyEntries);
+                // Field 3 (state) is index 0; field 22 (starttime in clock ticks since boot) is index 19.
+                if (fields.Length <= 19) return default;
+                if (!long.TryParse(fields[19], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ticks) || ticks < 0)
+                    return default;
+                DateTime startUtc = UnixEpochUtc.AddSeconds(bootUnixSeconds + ticks / 100.0);
+                return startUtc <= nowUtc.AddMinutes(5) ? startUtc : default;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException)
+            {
+                return default;
+            }
+        }
+
+        private static DateTime? EarliestChangeWriteUtc(IReadOnlyList<Change> changes)
+        {
+            if (changes == null || changes.Count == 0) return null;
+            DateTime? earliest = null;
+            for (int i = 0; i < changes.Count; i++)
+            {
+                var after = changes[i].After;
+                if (!after.Exists || after.Unreadable || after.LastWriteUtc == default) continue;
+                if (earliest == null || after.LastWriteUtc < earliest.Value) earliest = after.LastWriteUtc;
+            }
+            return earliest;
+        }
+
+        private static DateTime? TryLastWriteUtc(string path)
+        {
+            try
+            {
+                var info = new FileInfo(path);
+                return info.Exists ? info.LastWriteTimeUtc : (DateTime?)null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+        }
+
+        private static string FormatLogInfo(DateTime? logWriteUtc) =>
+            logWriteUtc is { } t ? "Player.log last written " + FormatUtc(t) : "Player.log missing";
+
+        internal static string FormatUtc(DateTime utc) =>
+            utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC";
+
+        internal static string FormatUtcWithMs(DateTime utc) =>
+            utc.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " UTC";
 
         internal static bool IsIgnored(string relative)
         {
@@ -308,26 +751,30 @@ namespace FFXU.Tests
                 && relative.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static void Add(Dictionary<string, string> map, string relative)
+        private static void Add(Dictionary<string, Entry> map, string root, string relative)
         {
-            string path = Path.Combine(Paths.RealData, relative);
+            string path = Path.Combine(root, relative);
             try
             {
                 var info = new FileInfo(path);
-                if (!info.Exists) { map[relative] = "<missing>"; return; }
-                if (info.Length > MaxHashBytes)
+                if (!info.Exists) { map[relative] = Entry.Missing; return; }
+                DateTime mtimeUtc = info.LastWriteTimeUtc;
+                long length = info.Length;
+                if (length > MaxHashBytes)
                 {
-                    map[relative] = "stat:" + info.Length + ":" + info.LastWriteTimeUtc.Ticks;
+                    map[relative] = new Entry(true, false, length, mtimeUtc, "stat:" + length + ":" + mtimeUtc.Ticks);
                     return;
                 }
                 using var sha = SHA256.Create();
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete);
-                map[relative] = Convert.ToBase64String(sha.ComputeHash(stream));
+                long hashedLength = stream.Length;
+                string hash = Convert.ToBase64String(sha.ComputeHash(stream));
+                map[relative] = new Entry(true, false, hashedLength, mtimeUtc, hash);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                map[relative] = "<unreadable>";
+                map[relative] = Entry.UnreadableEntry;
             }
         }
     }
@@ -421,23 +868,273 @@ namespace FFXU.Tests
         [Test]
         public void TheRealDataFolderIsUnchangedByTheRun()
         {
-            string[] now = RealDataSnapshot.Lines(RealDataSnapshot.All());
-            string[] before = RealDataSnapshot.Lines(RealDataIsolation.Baseline);
-            if (!RealDataIsolation.Same(now, before)
-                && RealDataSnapshot.LivePlayerSince(RealDataIsolation.RunStartUtc) is { } live)
-                Assert.Inconclusive("the real data folder changed while a live FFXU player was writing it (" + live
-                    + "); the change cannot be told apart from the player's own saves");
-            Assert.That(now, Is.EqualTo(before));
+            RealDataIsolation.AssertUnchanged(RealDataIsolation.RunHeadline, RealDataIsolation.RunLiveHeadline,
+                RealDataIsolation.Baseline, RealDataSnapshot.All(), RealDataIsolation.RunStartUtc);
         }
 
         [Test]
         public void NoLivePlayerIsSeenBeforeTheEpochOrInTheFarFuture()
         {
-            Assert.That(RealDataSnapshot.LivePlayerSince(default), Is.Null);
-            Assert.That(RealDataSnapshot.LivePlayerSince(DateTime.UtcNow.AddYears(1)), Is.Null);
-            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "a" }), Is.True);
-            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "b" }), Is.False);
-            Assert.That(RealDataIsolation.Same(new[] { "a" }, new[] { "a", "b" }), Is.False);
+            Assert.That(RealDataSnapshot.CheckLivePlayer(Paths.RealData, default, null).Seen, Is.False);
+            Assert.That(RealDataSnapshot.CheckLivePlayer(Paths.RealData, DateTime.UtcNow.AddYears(1), null).Seen,
+                Is.False);
+        }
+
+        [Test]
+        public void FailureMessageNamesFileOldAndNewSizeMtimeAndLivePlayerStatus()
+        {
+            string fakeDir = Path.Combine(Path.GetTempPath(), "ffxu-guard-msg-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(fakeDir);
+            try
+            {
+                DateTime now = new DateTime(2026, 12, 13, 12, 10, 0, DateTimeKind.Utc);
+                DateTime since = now.AddSeconds(-2);
+                DateTime oldMtime = new DateTime(2026, 12, 13, 11, 50, 12, DateTimeKind.Utc);
+                DateTime newMtime = new DateTime(2026, 12, 13, 12, 9, 59, DateTimeKind.Utc);
+                DateTime staleLogMtime = new DateTime(2026, 12, 13, 11, 55, 30, DateTimeKind.Utc);
+
+                string settingsPath = Path.Combine(fakeDir, "settings.json");
+                string logPath = Path.Combine(fakeDir, "Player.log");
+                File.WriteAllText(logPath, "old log\n");
+                File.SetLastWriteTimeUtc(logPath, staleLogMtime);
+                File.WriteAllText(settingsPath, "{\"Speed\":1}");
+                File.SetLastWriteTimeUtc(settingsPath, oldMtime);
+
+                var before = RealDataSnapshot.Settings(fakeDir);
+
+                File.WriteAllText(settingsPath, "{\"Speed\":2,\"ShowFps\":true}");
+                File.SetLastWriteTimeUtc(settingsPath, newMtime);
+
+                var after = RealDataSnapshot.Settings(fakeDir);
+
+                var verdict = RealDataSnapshot.EvaluateChange(
+                    "a test changed the machine's real settings files",
+                    "the real settings changed while a live FFXU player was active on the real data folder",
+                    before, after, since, fakeDir,
+                    _ => Array.Empty<RealDataSnapshot.LivePlayerProcess>(), now);
+
+                Assert.That(verdict.Changed, Is.True);
+                Assert.That(verdict.Inconclusive, Is.False, "must stay a hard failure when no live player is active");
+                Assert.That(verdict.Message, Does.Contain("settings.json"));
+                Assert.That(verdict.Message, Does.Contain("11 B"));
+                Assert.That(verdict.Message, Does.Contain("26 B"));
+                Assert.That(verdict.Message, Does.Contain("11:50:12"));
+                Assert.That(verdict.Message, Does.Contain("12:09:59"));
+                Assert.That(verdict.Message, Does.Contain("none seen"));
+                Assert.That(verdict.Message, Does.Contain("11:55:30"));
+            }
+            finally
+            {
+                if (Directory.Exists(fakeDir)) Directory.Delete(fakeDir, true);
+            }
+        }
+
+        [Test]
+        public void LivePlayerWritingSettingsWithoutFreshLogLineIsDetected()
+        {
+            string fakeRoot = Path.Combine(Path.GetTempPath(), "ffxu-guard-live-" + Guid.NewGuid().ToString("N"));
+            string fakeData = Path.Combine(fakeRoot, "data");
+            string fakeProc = Path.Combine(fakeRoot, "proc");
+            Directory.CreateDirectory(fakeData);
+            Directory.CreateDirectory(fakeProc);
+            try
+            {
+                DateTime bootUtc = new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc);
+                long bootSec = (long)(bootUtc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                DateTime playerStart = new DateTime(2026, 12, 13, 11, 30, 0, DateTimeKind.Utc);
+                DateTime staleLogMtime = new DateTime(2026, 12, 13, 11, 50, 0, DateTimeKind.Utc);
+                DateTime oldMtime = new DateTime(2026, 12, 13, 11, 45, 0, DateTimeKind.Utc);
+                DateTime newMtime = new DateTime(2026, 12, 13, 12, 4, 18, DateTimeKind.Utc);
+                DateTime since = new DateTime(2026, 12, 13, 12, 4, 17, DateTimeKind.Utc);
+                DateTime now = new DateTime(2026, 12, 13, 12, 4, 19, DateTimeKind.Utc);
+
+                string settingsPath = Path.Combine(fakeData, "settings.json");
+                string logPath = Path.Combine(fakeData, "Player.log");
+                File.WriteAllText(logPath, "old startup line\n");
+                File.SetLastWriteTimeUtc(logPath, staleLogMtime);
+                File.WriteAllText(settingsPath, "{\"Speed\":1}");
+                File.SetLastWriteTimeUtc(settingsPath, oldMtime);
+
+                var before = RealDataSnapshot.Settings(fakeData);
+
+                // Silent settings write (like OptionsPanel.FlushSave): settings.json changes, Player.log stays old.
+                File.WriteAllText(settingsPath, "{\"Speed\":4,\"SettingsPage\":2}");
+                File.SetLastWriteTimeUtc(settingsPath, newMtime);
+
+                var after = RealDataSnapshot.Settings(fakeData);
+
+                WriteFakeProcEntry(fakeProc, 42420, "FFXUnity.x86_64", "1000",
+                    new[] { "./linux64/FFXUnity.x86_64", "--language=en" }, null,
+                    (long)((playerStart - bootUtc).TotalSeconds * 100));
+
+                var verdict = RealDataSnapshot.EvaluateChange(
+                    "a test changed the machine's real settings files",
+                    "the real settings changed while a live FFXU player was active on the real data folder",
+                    before, after, since, fakeData,
+                    dir => RealDataSnapshot.FindRunningPlayersInProc(fakeProc, 99999, "1000", bootSec, fakeData, dir, now),
+                    now);
+
+                Assert.That(verdict.Changed, Is.True);
+                Assert.That(verdict.Inconclusive, Is.True,
+                    "a live FFXU player targeting this data folder must turn a silent settings write into Inconclusive");
+                Assert.That(verdict.Message, Does.Contain("settings.json"));
+                Assert.That(verdict.Message, Does.Contain("11 B"));
+                Assert.That(verdict.Message, Does.Contain("28 B"));
+                Assert.That(verdict.Message, Does.Contain("11:45:00"));
+                Assert.That(verdict.Message, Does.Contain("12:04:18"));
+                Assert.That(verdict.Message, Does.Contain("PID 42420"));
+                Assert.That(verdict.Message, Does.Contain("FFXUnity.x86_64"));
+                Assert.That(verdict.Message, Does.Contain("11:30:00"));
+                Assert.That(verdict.Message, Does.Contain("11:50:00"));
+            }
+            finally
+            {
+                if (Directory.Exists(fakeRoot)) Directory.Delete(fakeRoot, true);
+            }
+        }
+
+        [Test]
+        public void IsolatedOtherUserOrLaterStartedPlayerDoesNotMaskRealSettingsWrite()
+        {
+            string fakeRoot = Path.Combine(Path.GetTempPath(), "ffxu-guard-neg-" + Guid.NewGuid().ToString("N"));
+            string fakeData = Path.Combine(fakeRoot, "data");
+            string otherData = Path.Combine(fakeRoot, "isolated-run");
+            string fakeProc = Path.Combine(fakeRoot, "proc");
+            Directory.CreateDirectory(fakeData);
+            Directory.CreateDirectory(otherData);
+            Directory.CreateDirectory(fakeProc);
+            try
+            {
+                DateTime bootUtc = new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc);
+                long bootSec = (long)(bootUtc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                DateTime oldStart = new DateTime(2026, 12, 13, 11, 30, 0, DateTimeKind.Utc);
+                DateTime staleLogMtime = new DateTime(2026, 12, 13, 11, 50, 0, DateTimeKind.Utc);
+                DateTime oldMtime = new DateTime(2026, 12, 13, 11, 45, 0, DateTimeKind.Utc);
+                DateTime newMtime = new DateTime(2026, 12, 13, 12, 4, 18, DateTimeKind.Utc);
+                DateTime laterStart = new DateTime(2026, 12, 13, 12, 4, 25, DateTimeKind.Utc);
+                DateTime since = new DateTime(2026, 12, 13, 12, 4, 17, DateTimeKind.Utc);
+                DateTime now = new DateTime(2026, 12, 13, 12, 4, 26, DateTimeKind.Utc);
+
+                string settingsPath = Path.Combine(fakeData, "settings.json");
+                string logPath = Path.Combine(fakeData, "Player.log");
+                File.WriteAllText(logPath, "old log\n");
+                File.SetLastWriteTimeUtc(logPath, staleLogMtime);
+                File.WriteAllText(settingsPath, "{\"Speed\":1}");
+                File.SetLastWriteTimeUtc(settingsPath, oldMtime);
+
+                var before = RealDataSnapshot.Settings(fakeData);
+
+                File.WriteAllText(settingsPath, "{\"Speed\":8}");
+                File.SetLastWriteTimeUtc(settingsPath, newMtime);
+
+                var after = RealDataSnapshot.Settings(fakeData);
+
+                // 1) Isolated tmc/xleft player with --data-dir pointing elsewhere.
+                WriteFakeProcEntry(fakeProc, 1001, "FFXUnity.x86_64", "1000",
+                    new[] { "./FFXUnity.x86_64", "--data-dir=" + otherData }, null,
+                    (long)((oldStart - bootUtc).TotalSeconds * 100));
+                // 2) Isolated player with FFXU_DATA_DIR in environ pointing elsewhere.
+                WriteFakeProcEntry(fakeProc, 1002, "FFXUnity.x86_64", "1000",
+                    new[] { "./FFXUnity.x86_64" }, new[] { "FFXU_DATA_DIR=" + otherData },
+                    (long)((oldStart - bootUtc).TotalSeconds * 100));
+                // 3) Another user's FFXUnity process (different UID: skipped before cmdline/environ).
+                WriteFakeProcEntry(fakeProc, 1003, "FFXUnity.x86_64", "2000",
+                    new[] { "./FFXUnity.x86_64" }, null,
+                    (long)((oldStart - bootUtc).TotalSeconds * 100));
+                // 4) Unity Editor (not FFXUnity).
+                WriteFakeProcEntry(fakeProc, 1004, "Unity", "1000",
+                    new[] { "/opt/Unity", "-batchmode" }, null,
+                    (long)((oldStart - bootUtc).TotalSeconds * 100));
+                // 5) FFXUnity targeting fakeData, but started AFTER settings.json was written.
+                WriteFakeProcEntry(fakeProc, 1005, "FFXUnity.x86_64", "1000",
+                    new[] { "./FFXUnity.x86_64" }, null,
+                    (long)((laterStart - bootUtc).TotalSeconds * 100));
+
+                var matchedProcs = RealDataSnapshot.FindRunningPlayersInProc(fakeProc, 99999, "1000", bootSec, fakeData, fakeData, now);
+                Assert.That(matchedProcs.Count, Is.EqualTo(1),
+                    "only PID 1005 targets fakeData; isolated, other-user, and editor processes must be excluded");
+                Assert.That(matchedProcs[0].Pid, Is.EqualTo(1005));
+
+                var verdict = RealDataSnapshot.EvaluateChange(
+                    "a test changed the machine's real settings files",
+                    "the real settings changed while a live FFXU player was active on the real data folder",
+                    before, after, since, fakeData,
+                    _ => matchedProcs,
+                    now);
+
+                Assert.That(verdict.Changed, Is.True);
+                Assert.That(verdict.Inconclusive, Is.False,
+                    "isolated, other-user, editor, or later-started processes must not mask a real settings write");
+                Assert.That(verdict.Message, Does.Contain("none seen"));
+            }
+            finally
+            {
+                if (Directory.Exists(fakeRoot)) Directory.Delete(fakeRoot, true);
+            }
+        }
+
+        [Test]
+        public void RotatedPlayerPrevLogInWindowIsDetectedAsLivePlayer()
+        {
+            string fakeDir = Path.Combine(Path.GetTempPath(), "ffxu-guard-prevlog-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(fakeDir);
+            try
+            {
+                DateTime since = new DateTime(2026, 12, 13, 12, 47, 3, DateTimeKind.Utc);
+                DateTime prevLogMtime = new DateTime(2026, 12, 13, 12, 47, 4, DateTimeKind.Utc);
+                DateTime now = new DateTime(2026, 12, 13, 12, 47, 9, DateTimeKind.Utc);
+
+                string storeDir = Path.Combine(fakeDir, "mod-stores");
+                Directory.CreateDirectory(storeDir);
+                var before = RealDataSnapshot.All(fakeDir);
+
+                File.WriteAllText(Path.Combine(storeDir, "demo.json"), "{\"k\":1}");
+                File.WriteAllText(Path.Combine(fakeDir, "Player-prev.log"), "shutdown\n");
+                File.SetLastWriteTimeUtc(Path.Combine(fakeDir, "Player-prev.log"), prevLogMtime);
+
+                var after = RealDataSnapshot.All(fakeDir);
+                var verdict = RealDataSnapshot.EvaluateChange(
+                    "the EditMode run changed the machine's real data folder",
+                    "the real data folder changed while a live FFXU player was active on it",
+                    before, after, since, fakeDir,
+                    _ => Array.Empty<RealDataSnapshot.LivePlayerProcess>(), now);
+
+                Assert.That(verdict.Changed, Is.True);
+                Assert.That(verdict.Inconclusive, Is.True);
+                Assert.That(verdict.Message, Does.Contain("Player-prev.log written at"));
+                Assert.That(verdict.Message, Does.Contain("12:47:04"));
+                Assert.That(verdict.Message, Does.Contain("demo.json"));
+                Assert.That(verdict.Message, Does.Contain("7 B"));
+            }
+            finally
+            {
+                if (Directory.Exists(fakeDir)) Directory.Delete(fakeDir, true);
+            }
+        }
+
+        private static void WriteFakeProcEntry(
+            string procRoot, int pid, string comm, string uid, string[] cmdline, string[] environ, long startTicks)
+        {
+            string dir = Path.Combine(procRoot, pid.ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "comm"), comm + "\n", Encoding.UTF8);
+            File.WriteAllText(Path.Combine(dir, "status"), "Name:\t" + comm + "\nUid:\t" + uid + "\t" + uid + "\t" + uid + "\t" + uid + "\n", Encoding.UTF8);
+            if (cmdline != null)
+            {
+                string joined = string.Join("\0", cmdline) + "\0";
+                File.WriteAllBytes(Path.Combine(dir, "cmdline"), Encoding.UTF8.GetBytes(joined));
+            }
+            if (environ != null)
+            {
+                string joined = string.Join("\0", environ) + "\0";
+                File.WriteAllBytes(Path.Combine(dir, "environ"), Encoding.UTF8.GetBytes(joined));
+            }
+            // /proc/<pid>/stat: pid (comm) state f4..f21 starttime (field 22 = index 19 after ') ')
+            var stat = new StringBuilder();
+            stat.Append(pid.ToString(CultureInfo.InvariantCulture)).Append(" (").Append(comm).Append(") S");
+            for (int f = 4; f <= 21; f++) stat.Append(" 0");
+            stat.Append(' ').Append(startTicks.ToString(CultureInfo.InvariantCulture)).Append(" 0\n");
+            File.WriteAllText(Path.Combine(dir, "stat"), stat.ToString(), Encoding.UTF8);
         }
 
         [Test]
