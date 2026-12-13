@@ -9,10 +9,10 @@ using NUnit.Framework;
 
 namespace FFXU.Tests
 {
-    public sealed class ModdingTests
+    public sealed partial class ModdingTests
     {
         /// <summary>Records what the mods asked for, in order.</summary>
-        private sealed class Services : IModServices
+        private class Services : IModServices
         {
             public readonly List<string> Calls = new List<string>();
             public readonly List<string> Errors = new List<string>();
@@ -1290,7 +1290,7 @@ end)", Toml("lt", 9));
             Assert.That(logs[1], Is.EqualTo("false"), "an API 1 mod can't take API 2 events");
             Assert.That(logs, Does.Contain("end 1 9.5"), "API 1 battle_end receives only seconds");
             Assert.That(_services.Panels["old"], Is.EqualTo("Old|still here"));
-            Assert.That(ModManifest.CurrentApi, Is.EqualTo(11));
+            Assert.That(ModManifest.CurrentApi, Is.EqualTo(12));
         }
 
         [Test]
