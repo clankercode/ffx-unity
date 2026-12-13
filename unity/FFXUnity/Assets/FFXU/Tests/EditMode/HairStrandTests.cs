@@ -213,6 +213,13 @@ namespace FFXU.Tests.EditMode
             var nod = Quaternion.AngleAxis(8f, Vector3.right) * Vector3.down;
             Run(st, nod, 3f, 60f);
             Assert.Less(st.LastMaxOffset, 1e-3f, "a small nod keeps the authored shape");
+            // A battle stance leans the head 30-35 degrees (Yuna, Kimahri live): still standing, still authored.
+            var stance = Quaternion.AngleAxis(35f, Vector3.right) * Vector3.down;
+            Assert.AreEqual(0f, HairStrandSolver.HangAmount(stance), 1e-4f, "a battle stance is standing");
+            Run(st, stance, 3f, 60f);
+            Assert.Less(st.LastMaxOffset, 1e-3f, "a battle stance keeps the authored shape");
+            // Lying on the back (90 degrees) hangs fully.
+            Assert.AreEqual(1f, HairStrandSolver.HangAmount(Vector3.right), 1e-4f, "lying down hangs fully");
             // And the shader's blend leaves a vertex where it was.
             HairStrandSolver.WriteRows(st);
             var p = st.Rest[3] + new Vector3(.05f, 0, 0);

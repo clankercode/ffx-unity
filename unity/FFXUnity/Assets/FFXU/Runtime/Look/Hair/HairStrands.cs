@@ -434,9 +434,10 @@ namespace FFXU.Runtime.Looks.Hair
         internal const float SnapLengths = 3f;
         /// <summary>
         /// Head tilt (degrees from upright) over which the strands go from the authored shape to hanging: an idle sway or
-        /// a nod keeps the authored shape; lying down or hanging upside down hangs them fully.
+        /// a nod or a battle stance (the head leans 30-35 degrees, Yuna and Kimahri live) keeps the authored shape;
+        /// lying down or hanging upside down hangs them fully.
         /// </summary>
-        internal const float TiltStart = 12f, TiltFull = 60f;
+        internal const float TiltStart = 40f, TiltFull = 80f;
 
         /// <summary>How far the strands re-hang for a head whose authored down is <paramref name="authoredDown"/> (0..1).</summary>
         internal static float HangAmount(Vector3 authoredDown)
