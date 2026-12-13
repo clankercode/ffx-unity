@@ -198,6 +198,7 @@ namespace FFXU.Runtime.UI.Arena
             // 3. Generic sa_menu list (scrollable for Triangle > Help / Sphere Monitor)
             _genericList = new ScrollView(ScrollViewMode.Vertical) { name = "arena-generic-list" };
             _genericList.AddToClassList("arena-generic-list");
+            FfxuKeys.DisableFocusRecursive(_genericList);
             _body.Add(_genericList);
             for (int i = 0; i < MaxGenericSlots; i++)
             {
