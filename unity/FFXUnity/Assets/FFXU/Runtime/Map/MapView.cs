@@ -47,19 +47,19 @@ namespace FFXU.Runtime.RoomMap
         {
             MarkerKind.Player, MarkerKind.Party, MarkerKind.Person, MarkerKind.Creature,
             MarkerKind.Destination, MarkerKind.SaveSphere, MarkerKind.Chest, MarkerKind.OpenedChest,
-            MarkerKind.Exit, MarkerKind.Ping
+            MarkerKind.Exit, MarkerKind.Ping, MarkerKind.Primer
         };
         internal static readonly string[] LegendNames =
         {
             "You", "Party", "People", "Creatures",
             "Objective", "Save sphere", "Treasure", "Opened",
-            "Exit", "Ping"
+            "Exit", "Ping", "Primer"
         };
         internal static readonly bool[] LegendAlways =
         {
             true, true, true, true,
             true, true, true, true,
-            true, false
+            true, false, false
         };
 
         private readonly MapOpenState _state = new();
@@ -149,7 +149,8 @@ namespace FFXU.Runtime.RoomMap
         private RenderTexture? _icons;
         private Rect _pictureRect, _chromeRect, _captionRect;
         private float _compassShown = -1, _dimShown = -1, _chromeShown = -1, _pinsShown = -1, _captionShown = -1, _pictureShown = -1, _cornerSize = -1;
-        private readonly int[] _counts = new int[(int)MarkerKind.Destination + 1];
+        private readonly int[] _counts = new int[MarkerKinds];
+        private static readonly int MarkerKinds = Enum.GetValues(typeof(MarkerKind)).Length;
         internal int DestinationCount => _counts[(int)MarkerKind.Destination];
 
         internal MapOpenState State => _state;
@@ -176,7 +177,7 @@ namespace FFXU.Runtime.RoomMap
         internal string Summary => _renderer == null ? "" :
             $"{_level} (map 0x{_map:x}, place {_place} '{_placeName}'): {_renderer.RoomParts} room part(s) with {_renderer.RoomLayers} blended layer(s), {_renderer.FloorTriangles} floor triangle(s), {_walk?.BorderEdges ?? 0} rim edge(s), "
             + $"{_data?.Exits.Length ?? 0} exit(s) ({_labelCount} named), markers: {_counts[(int)MarkerKind.Party]} party, {_counts[(int)MarkerKind.Person]} people, "
-            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Destination]} destination(s)";
+            + $"{_counts[(int)MarkerKind.Creature]} creature(s), {_counts[(int)MarkerKind.SaveSphere]} save sphere(s), {_counts[(int)MarkerKind.Chest]} chest(s), {_counts[(int)MarkerKind.OpenedChest]} opened chest(s), {_counts[(int)MarkerKind.Primer]} primer(s), {_counts[(int)MarkerKind.Destination]} destination(s)";
         /// <summary>How far the room map opened turned from the minimap's heading (degrees, clockwise from above).</summary>
         internal float Turned => Mathf.DeltaAngle(_yaw, _openYaw);
         internal void Orbit(float yaw, float pitch, float zoom) { _userYaw = yaw; _userPitch = pitch; _zoom = _zoomTarget = zoom; }
@@ -197,7 +198,8 @@ namespace FFXU.Runtime.RoomMap
         {
             Instance = this;
             var args = Environment.GetCommandLineArgs();
-            bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null;
+            bool mapSelfTest = GameSettings.Arg("map-shots") != null || GameSettings.Arg("map-bench") != null || GameSettings.Arg("map-chest-check") != null
+                || GameSettings.Arg("map-primer-check") != null;
             bool own = mapSelfTest || GameSettings.Flag("selftest-hotkey-capture") || GameSettings.Flag("selftest-bug-report-overlays");
             // the checks' and the sweep's pictures stay as they are: no map unless a run asks for it
             _automated = FpsHud.IsAutomated(args) && !own && !GameSettings.Flag("selftest-cloister-manual") && GameSettings.Arg("minimap") != "on";
@@ -258,9 +260,7 @@ namespace FFXU.Runtime.RoomMap
             KeepStill(); // lane B111
             Place(game, s);
             UpdateRoomId();
-            bool field = _roomReady && MapPrefetch.IsMapLevel(s.World.Level) && s.World.Level.StartsWith("/map/", StringComparison.Ordinal)
-                && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading && !menu
-                && s.Menus.MainMask == 0 && s.Menus.SaveState == 0 && !s.SphereGrid.Open && !ForceOff;
+            bool field = _roomReady && FieldAllows(s, menu) && !ForceOff;
             // the game hides its own minimap whenever the player is not in control (events, talks, cutscenes)
             // the actors' places once a frame: the view works them out anew at every call
             var actors = field ? host.View.Actors() : null;
@@ -369,6 +369,22 @@ namespace FFXU.Runtime.RoomMap
             _pictureRect = rect;
             Chrome(rect, e, scale, pose.Yaw); // the title and legend ride the growing frame, never outside it
             Show(_shown, e, settings, menu);
+        }
+
+        /// <summary>
+        /// Whether this frame's state lets the map show (before the room is in and the player is found): a field room
+        /// (<c>/map/</c>), no battle, pause, room change, scene load, menu (<paramref name="menu"/>: FFXU's own blocking
+        /// ones or the Esc menu), game menu, save or load screen, or sphere grid. Read from the current frame alone, so
+        /// nothing a room before left behind can keep the map hidden. A save screen is the save machine in a state with a
+        /// screen (<see cref="UI.SaveLoadView.MachineShowsScreen"/>), not any state but 0: after the Al Bhed compilation
+        /// sphere (Home's primer room, among others) the machine rests at 0x14, with no screen, until the next save or
+        /// load, and the map stayed hidden in every room after it (lane B297).
+        /// </summary>
+        internal static bool FieldAllows(Snapshot s, bool menu)
+        {
+            var w = s.World;
+            return w.Level.StartsWith("/map/", StringComparison.Ordinal) && !w.Battle && !w.Paused && !w.MapChange && !w.SceneLoading
+                && !menu && s.Menus.MainMask == 0 && !UI.SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.SphereGrid.Open;
         }
 
         /// <summary>The room map's panel on a root of that size.</summary>
