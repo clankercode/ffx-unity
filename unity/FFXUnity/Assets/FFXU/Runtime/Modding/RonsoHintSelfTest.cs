@@ -163,6 +163,49 @@ namespace FFXU.Modding
             if (!mod.Running) { Finish(false, $"ronso-hint failed: {mod.Error}"); yield break; }
             Debug.Log("ffx selftest ronso-hint: mod loaded and running");
 
+            // 1b. If --battle=F,G,N was requested, wait for field control, apply optional --party=HEX, and request it.
+            if (GameSettings.Arg("battle") is { Length: > 0 } battleArg)
+            {
+                string[] parts = battleArg.Split(',');
+                if (parts.Length != 3 || !int.TryParse(parts[0], out int f) || !int.TryParse(parts[1], out int g) || !int.TryParse(parts[2], out int n))
+                { Finish(false, $"bad --battle={battleArg}"); yield break; }
+                double readySince = -1;
+                double fieldWait = Time.realtimeSinceStartupAsDouble;
+                bool alreadyInBattle = false;
+                while (true)
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (now > deadline || now - fieldWait > 45)
+                    { Finish(false, "timed out waiting for field ready before RequestBattle: " + DescribeState(mods)); yield break; }
+                    if (host.View.Current is { } fs)
+                    {
+                        if (fs.World.Battle) { alreadyInBattle = true; break; }
+                        if (fs.World.Map != 0 && !fs.World.MapChange && fs.World.PlayerControl && !fs.Menus.EscMenu && fs.Messages.Count == 0)
+                        {
+                            if (readySince < 0) readySince = now;
+                            if (now - readySince > 1.2) break;
+                        }
+                        else
+                        {
+                            readySince = -1;
+                        }
+                    }
+                    yield return null;
+                }
+                if (!alreadyInBattle)
+                {
+                    if (GameSettings.Arg("party") is { Length: 16 } party)
+                    {
+                        var bytes = new byte[8];
+                        for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(party.Substring(2 * i, 2), 16);
+                        Debug.Log(host.Game.SetBattleParty(bytes) ? $"ffx selftest ronso-hint: set party {party}" : "ffx selftest ronso-hint: set party failed");
+                    }
+                    if (!host.Game.RequestBattle(f, g, n))
+                    { Finish(false, $"RequestBattle({f},{g},{n}) refused: {host.Game.LastError}"); yield break; }
+                    Debug.Log($"ffx selftest ronso-hint: requested battle {f},{g},{n}");
+                }
+            }
+
             // 2. Wait for battle to enter active combat and open its command window.
             double battleStart = Time.realtimeSinceStartupAsDouble;
             while (true)
@@ -308,6 +351,16 @@ namespace FFXU.Modding
             var m = s.Menus;
             var view = BattleData.Shared.View;
             var text = BattleData.Shared.Text;
+            if (s.Messages.Count > 0)
+            {
+                if (now >= _nextTap && unchecked(s.Update - _tapAt) >= 5)
+                {
+                    host.TapUpdates(Confirm, 1);
+                    _tapAt = s.Update;
+                    _nextTap = now + 0.35;
+                }
+                return;
+            }
             if (m.BattleWindow == 0 || view.ActingActor != BattleView.NoActor || text == null) return;
             if (now < _nextTap || unchecked(s.Update - _tapAt) < 5) return;
 
