@@ -7,9 +7,12 @@ a private directory and runs the copies with Cargo's package working directories
 arguments (`run`).  Another checkout may then build the shared target while the tests run.
 
     test_runner.py prepare BUILD_JSON EXECUTABLE_LOG PRIVATE_DIR > MANIFEST
+    test_runner.py has-doctests MANIFEST
+    test_runner.py filter-log LOG_PATH PREFIX
     test_runner.py run MANIFEST [-- ARG...]
+    test_runner.py summarize FAILURES_PATH
 
-The first command copies this build's test executables.  The second prints the same
+The first command copies this build's test executables.  The `run` command prints the same
 "Running ..." lines as Cargo (with the original target paths) and runs each copy in turn.
 """
 
@@ -18,15 +21,41 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 
 
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 EXECUTABLE_LINE = re.compile(r"^(\s*)Executable\s+(.+?)\s+\((.+)\)\s*$")
+KIND_ORDER = {
+    "lib": 0,
+    "rlib": 0,
+    "cdylib": 0,
+    "dylib": 0,
+    "staticlib": 0,
+    "proc-macro": 0,
+    "bin": 1,
+    "test": 2,
+    "example": 3,
+    "bench": 4,
+}
+
+
+def strip_ansi(text):
+    return ANSI_ESCAPE.sub("", text)
+
+
+def _target_has_doctests(target):
+    if "doctest" in target:
+        return bool(target["doctest"])
+    kinds = target.get("kind", [])
+    return any(kind in ("lib", "rlib", "proc-macro") for kind in kinds)
 
 
 def selected_test_artifacts(build_json):
-    """Cargo's test executables, in the order its JSON reports them."""
+    """Cargo's test executables (in JSON order) and whether any selected package has doctests."""
+    compiler_artifacts = []
     artifacts = []
     seen = set()
     try:
@@ -41,16 +70,21 @@ def selected_test_artifacts(build_json):
             continue
         if message.get("reason") != "compiler-artifact":
             continue
+        compiler_artifacts.append(message)
         if not message.get("profile", {}).get("test"):
-            continue
-        if not message.get("target", {}).get("test"):
             continue
         executable = message.get("executable")
         if not executable or executable in seen:
             continue
         seen.add(executable)
         artifacts.append(message)
-    return artifacts
+    selected_pkgs = {a.get("package_id") for a in artifacts if a.get("package_id")}
+    has_doctests = any(
+        _target_has_doctests(m.get("target", {}))
+        for m in compiler_artifacts
+        if (not selected_pkgs or m.get("package_id") in selected_pkgs)
+    )
+    return artifacts, has_doctests
 
 
 def executable_lines(executable_log):
@@ -61,12 +95,22 @@ def executable_lines(executable_log):
         return []
     found = []
     for position, line in enumerate(lines):
-        match = EXECUTABLE_LINE.match(line)
+        match = EXECUTABLE_LINE.match(strip_ansi(line))
         if match:
             # Cargo aligns its status verbs to 12 columns: `  Executable` and `     Running`.
             running = f"     Running {match.group(2)} ({match.group(3)})"
             found.append((position, os.path.basename(match.group(3)), running))
     return found
+
+
+def _fallback_sort_key(artifact):
+    """Deterministic Cargo-like execution order when `Executable` lines are absent (e.g. -q)."""
+    manifest_path = artifact.get("manifest_path", "")
+    pkg_name = Path(manifest_path).parent.name if manifest_path else artifact.get("package_id", "")
+    target = artifact.get("target", {})
+    kinds = target.get("kind", [])
+    rank = min((KIND_ORDER.get(kind, 5) for kind in kinds), default=5)
+    return (pkg_name, rank, target.get("name", ""), artifact.get("executable", ""))
 
 
 def order_and_display(artifacts, lines):
@@ -75,23 +119,28 @@ def order_and_display(artifacts, lines):
     for position, name, line in lines:
         by_name.setdefault(name, []).append((position, line))
     used = set()
-    ordered = []
-    for index, artifact in enumerate(artifacts):
+    matched = []
+    unmatched = []
+    for artifact in artifacts:
         name = os.path.basename(artifact["executable"])
         choice = next((item for item in by_name.get(name, []) if item[0] not in used), None)
         if choice is None:
-            # The human log was unavailable (e.g. another --message-format): keep JSON order.
-            ordered.append((len(lines) + index, artifact, f"     Running {artifact['executable']}"))
+            unmatched.append(
+                (_fallback_sort_key(artifact), artifact, f"     Running {artifact['executable']}")
+            )
         else:
             position, line = choice
             used.add(position)
-            ordered.append((position, artifact, line))
-    ordered.sort(key=lambda item: item[0])
-    return [(artifact, line) for _, artifact, line in ordered]
+            matched.append((position, artifact, line))
+    matched.sort(key=lambda item: item[0])
+    unmatched.sort(key=lambda item: item[0])
+    return [(artifact, line) for _, artifact, line in matched] + [
+        (artifact, line) for _, artifact, line in unmatched
+    ]
 
 
 def prepare(build_json, executable_log, private_dir):
-    artifacts = selected_test_artifacts(build_json)
+    artifacts, has_doctests = selected_test_artifacts(build_json)
     private = Path(private_dir).resolve()
     private.mkdir(parents=True, exist_ok=True)
     tests = []
@@ -124,8 +173,32 @@ def prepare(build_json, executable_log, private_dir):
                 "package_id": artifact.get("package_id", ""),
             }
         )
-    json.dump({"tests": tests}, sys.stdout)
+    json.dump({"tests": tests, "has_doctests": has_doctests}, sys.stdout)
     sys.stdout.write("\n")
+    return 0
+
+
+def has_doctests_cmd(manifest_path):
+    try:
+        manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"native test: cannot read the test manifest: {exc}", file=sys.stderr)
+        return 1
+    return 0 if manifest.get("has_doctests") else 1
+
+
+def filter_log(log_path, prefix):
+    """Print log lines except those whose ANSI-stripped form starts with `prefix`."""
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if strip_ansi(line).startswith(prefix):
+                    continue
+                sys.stdout.write(line)
+    except OSError as exc:
+        print(f"native test: cannot read log {log_path}: {exc}", file=sys.stderr)
+        return 1
+    sys.stdout.flush()
     return 0
 
 
@@ -169,10 +242,14 @@ def run(manifest_path, arguments):
         return 1
     tests = manifest.get("tests", [])
     no_fail_fast = os.environ.get("FFXU_NATIVE_NO_FAIL_FAST") == "1"
+    quiet = os.environ.get("FFXU_NATIVE_QUIET") == "1"
     failures_path = os.environ.get("FFXU_NATIVE_FAILURES")
     status = 0
     for test in tests:
-        print(test["running"], flush=True)
+        if not quiet:
+            print(test["running"], file=sys.stderr, flush=True)
+        sys.stdout.flush()
+        sys.stderr.flush()
         try:
             completed = subprocess.run(
                 [test["copy"], *arguments],
@@ -214,9 +291,13 @@ def summarize_failures(path):
 
 
 def main(argv):
-    if len(argv) >= 2 and argv[1] == "prepare" and len(argv) == 5:
+    if len(argv) == 5 and argv[1] == "prepare":
         return prepare(argv[2], argv[3], argv[4])
-    if len(argv) >= 3 and argv[1] == "run" and argv[3] == "--":
+    if len(argv) == 3 and argv[1] == "has-doctests":
+        return has_doctests_cmd(argv[2])
+    if len(argv) == 4 and argv[1] == "filter-log":
+        return filter_log(argv[2], argv[3])
+    if len(argv) >= 4 and argv[1] == "run" and argv[3] == "--":
         return run(argv[2], argv[4:])
     if len(argv) == 3 and argv[1] == "summarize":
         return summarize_failures(argv[2])
@@ -225,4 +306,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    try:
+        raise SystemExit(main(sys.argv))
+    except KeyboardInterrupt:
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGINT)
