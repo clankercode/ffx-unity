@@ -94,18 +94,34 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         /// <summary>
-        /// Where the set-up card sits in the panel: Set Mark (msg 37) in the empty right half; "Mark:" (msg 39) in the
-        /// empty bottom-left panel so it stays clear of the top-right "Mark:" choice window and the middle help text.
+        /// Where the set-up card sits in the panel: Set Mark (msg 37) by its top-left corner in the empty right half;
+        /// "Mark:" (msg 39), the Tech Copy comparison, by its bottom-right corner at the bottom right of the game's
+        /// frame (lane B299, the owner 2026-12-13 22:25: "in the bottom right quadrant so it doesn't overlap anything
+        /// important"), so it grows up and left at any Interface scale and stays clear of the player list (top left),
+        /// the "Mark:" window (top right) and the help text (bottom middle). The point is that corner.
         /// </summary>
         internal static Vector2 SetupOrigin(Vector2 panelSize, bool markMode)
         {
             var frame = MessageView.DesignFrame(panelSize);
             return markMode
-                ? new Vector2(frame.x + frame.width * 0.025f, frame.y + frame.height * 0.56f)
+                ? new Vector2(frame.xMax - frame.width * MarkInset, frame.yMax - frame.height * MarkInset)
                 : new Vector2(frame.x + frame.width * 0.60f, frame.y + frame.height * 0.28f);
         }
 
-        private void Place(Vector2 size)
+        /// <summary>The "Mark:" card's inset from the frame's bottom-right corner, a share of the frame.</summary>
+        internal const float MarkInset = 0.025f;
+
+        /// <summary>
+        /// The set-up card's box for a card of <paramref name="cardSize"/> (panel units): Set Mark's top-left corner at
+        /// its point, "Mark:"'s bottom-right corner at its point (<see cref="SetupOrigin"/>).
+        /// </summary>
+        internal static Rect SetupRect(Vector2 panelSize, bool markMode, Vector2 cardSize)
+        {
+            var at = SetupOrigin(panelSize, markMode);
+            return markMode ? new Rect(at - cardSize, cardSize) : new Rect(at, cardSize);
+        }
+
+        internal void Place(Vector2 size)
         {
             if (!(size.x > 0f) || !(size.y > 0f)) return;
             _size = size;
@@ -120,9 +136,22 @@ namespace FFXU.Runtime.UI.Blitz
         {
             if (!(_size.x > 0f) || !(_size.y > 0f)) return;
             var at = SetupOrigin(_size, _setupMark);
-            _setup.style.left = at.x;
-            _setup.style.top = at.y;
+            if (_setupMark)
+            {
+                // by its bottom-right corner: the card's own size (it grows with the Interface scale) never pushes it
+                // out of the quadrant or off the frame
+                _setup.style.left = StyleKeyword.Auto; _setup.style.top = StyleKeyword.Auto;
+                _setup.style.right = _size.x - at.x; _setup.style.bottom = _size.y - at.y;
+            }
+            else
+            {
+                _setup.style.right = StyleKeyword.Auto; _setup.style.bottom = StyleKeyword.Auto;
+                _setup.style.left = at.x; _setup.style.top = at.y;
+            }
         }
+
+        /// <summary>Tests: the set-up card shows "Mark:" (placed by its bottom-right corner) or Set Mark.</summary>
+        internal void SetMarkModeForTest(bool markMode) { _setupMark = markMode; PlaceSetup(); }
 
         /// <summary>Hides both (no match or team menu, a menu over the game, a battle).</summary>
         internal void Hide()

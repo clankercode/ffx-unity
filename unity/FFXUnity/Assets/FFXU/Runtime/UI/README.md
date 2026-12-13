@@ -886,14 +886,19 @@ shops (`0x2e` / `0x2d`) use `ShopView` (lane B102).
   fees, shifted modal dialogs, and 8-way navigation links purely read-only on a
   private copy-on-write `Overlay` (zero work while slot `0xb` is closed).
 - **UI**: `FieldMenuView` hosts `ArenaPage` on bit 11 (`ArenaState`,
-  `ArenaModel`, `ArenaDriver`, `ffxu-arena.uss`) in both Remastered and Classic
-  looks: 2-column Area Select, 1-column Fiend Lists (pre-unlock capture list,
-  per-area fiends with `x/10` counts and Gil fees, Area/Species Conquest and
-  Original creations), Prev/Next pager, Confirm Yes/No & Notice modal dialogs,
-  and a scrollable generic `sa_menu` fallback (with pager) for non-arena bit-11
-  screens (`sbin == 5` Help, `sbin == 11` Sphere Monitor). Mouse clicks walk the
-  page's live navigation graph via BFS and scan-code taps (B29/B85), never
-  mutating guest memory.
+  `ArenaModel`, `ArenaDriver`, `HelpDiagramCache`, `ffxu-arena.uss`) in both
+  Remastered and Classic looks: Monster Arena 2-column Area Select, 1-column
+  Fiend Lists (pre-unlock capture list, per-area fiends with `x/10` counts and
+  Gil fees, Area/Species Conquest and Original creations), Prev/Next pager,
+  Confirm Yes/No & Notice modal dialogs, plus full Sphere Monitor (`sbin == 11`,
+  all 12 world tutorial helper consoles) and Triangle › Help (`sbin == 5`)
+  support (lane B304): single-column menus, 2-column topic grids (`Basic Terms`,
+  `Overdrive Modes`), diagram-only pages (`Basic Controls`), side-by-side and
+  stacked illustrated articles with runtime-loaded localized `helpgra` diagrams
+  (`help5`–`help16`), 2×2 callout cards (`Battle Mode`), and rich-text prose.
+  Mouse clicks walk the page's live navigation graph via BFS and scan-code taps
+  (B29/B85), never mutating guest memory.
 
 Player check: `--selftest-arena=probe|preunlock|unlocked|shops|help --devsave=82
-[--arena-shots=DIR]`.
+[--arena-shots=DIR]` and `--selftest-tutorial-machines=calm|kilika|help
+--devsave=82 [--tutorial-machines-shots=DIR]`.
