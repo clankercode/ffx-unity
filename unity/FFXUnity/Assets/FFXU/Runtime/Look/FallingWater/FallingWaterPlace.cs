@@ -58,8 +58,10 @@ namespace FFXU.Runtime.Looks.FallingWater
                     while (!task.IsCompleted && !late()) yield return null;
                     if (!task.IsCompleted || task.IsFaulted) { Error = $"--falling-water-warp: no room graph for '{wp[0]}'"; yield break; }
                     map = -1;
+                    // a room's Code is its area (bvyt); the room is the level's last folder (/map/bvyt/bvyt10/)
+                    string folder = "/" + wp[0].Trim('/') + "/";
                     foreach (var r in task.Result.Model.Rooms)
-                        if (string.Equals(r.Code, wp[0], StringComparison.OrdinalIgnoreCase)) { map = r.Map; break; }
+                        if (r.Level.EndsWith(folder, StringComparison.OrdinalIgnoreCase)) { map = r.Map; break; }
                     if (map < 0) { Error = $"--falling-water-warp: no field room is named '{wp[0]}'"; yield break; }
                     Debug.Log($"ffx falling water: warp {wp[0]} is map {map}");
                 }
