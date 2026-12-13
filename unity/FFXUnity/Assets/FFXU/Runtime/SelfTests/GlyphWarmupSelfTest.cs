@@ -81,8 +81,10 @@ namespace FFXU.Runtime.SelfTests
             var s0 = host.View.Current!;
             string lang = MessageView.LanguageCode(s0.World.Language);
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx selftest glyph-warmup: ready lang={0} map={1} screen={2}x{3} bootWarmMs={4:F3} langWarmMs={5:F3} chars={6} atlases={7}",
-                lang, s0.World.Map, Screen.width, Screen.height, ui.Pause.WarmGlyphsMs, ui.Pause.WarmLanguageGlyphsMs,
+                "ffx selftest glyph-warmup: ready lang={0} map={1} screen={2}x{3} bootWarmMs={4:F3} bootWarmMaxMs={5:F3} bootWarmSteps={6} langWarmMs={7:F3} langWarmMaxMs={8:F3} chars={9} atlases={10}",
+                lang, s0.World.Map, Screen.width, Screen.height,
+                ui.Pause.WarmGlyphsMs, ui.Pause.WarmGlyphsMaxStepMs, ui.Pause.WarmGlyphsSteps,
+                ui.Pause.WarmLanguageGlyphsMs, ui.Pause.WarmLanguageGlyphsMaxStepMs,
                 font != null ? font.characterTable.Count : -1,
                 font != null ? font.atlasTextureCount : -1));
 
@@ -162,14 +164,16 @@ namespace FFXU.Runtime.SelfTests
             // Optional full audit of decoded game text across Western languages.
             if (_audit) RunAudit(game, host.View.Current!);
 
-            string boot = ui.Pause.WarmGlyphsMs.ToString("F3", CultureInfo.InvariantCulture);
+            string boot = string.Format(CultureInfo.InvariantCulture,
+                "bootWarmMs={0:F3} bootWarmMaxMs={1:F3} bootWarmSteps={2}",
+                ui.Pause.WarmGlyphsMs, ui.Pause.WarmGlyphsMaxStepMs, ui.Pause.WarmGlyphsSteps);
             // With the warm-up on, no menu's first open may add a glyph (review of B263: the check could not fail).
             if (_warmGameGlyphs && _grew.Count > 0)
             {
-                Finish(false, $"lang={lang} bootWarmMs={boot}: the Lato atlas grew on first open of {string.Join(", ", _grew)}");
+                Finish(false, $"lang={lang} {boot}: the Lato atlas grew on first open of {string.Join(", ", _grew)}");
                 yield break;
             }
-            Finish(true, $"lang={lang} bootWarmMs={boot}{(_warmGameGlyphs ? "" : " (warm-up off: growth reported only)")}");
+            Finish(true, $"lang={lang} {boot}{(_warmGameGlyphs ? "" : " (warm-up off: growth reported only)")}");
         }
 
         private IEnumerator OpenMemberPage(GameHost host, Ui ui, FontAsset? font, int optionId, int bit, string label)

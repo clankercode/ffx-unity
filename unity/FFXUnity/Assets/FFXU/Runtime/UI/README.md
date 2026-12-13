@@ -125,10 +125,12 @@ state. It is the same key the self-test's stall check uses (lane B213).
   `_PcBrightness`. At 1.0 (the default, also the shader property's default) that
   is an exact float identity, so the decode is bit-identical to the classic one.
 - **Warm-up.** `PauseView.WarmUp` runs from the first `Ui` frame after the game
-  starts, whether Ui was built at scene load or deferred after setup. It shows
-  each page at opacity 0.01 for a frame (an opacity-0 tree is skipped by the
-  renderer, so it would warm nothing), adds the menu's glyphs to the font atlas,
-  and runs one hidden backdrop capture. Escape opens the menu only once it is warm.
+  starts, whether Ui was built at scene load or deferred after setup. It warms
+  the menu's Lato glyphs (and active Western language glyphs) in small slices
+  (`WarmGlyphSliceSize`) over early updates so no single update spikes, then
+  shows each page at opacity 0.01 for a frame (an opacity-0 tree is skipped by
+  the renderer, so it would warm nothing), draws fallback symbols once, and runs
+  one hidden backdrop capture. Escape opens the menu only once it is warm.
 - **Showing and hiding.** The menu's layers (the dim, the box, the cutscene
   pause) stay in the tree, displayed, and move on or off screen with a
   translate on `DynamicTransform` elements. `display:none` throws away a
