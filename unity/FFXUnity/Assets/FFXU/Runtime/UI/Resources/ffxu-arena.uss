@@ -1,0 +1,562 @@
+/* FFXU (lane B289, arena-ui): Monster Arena screens (Remastered teal & Classic PS2 navy). */
+
+.arena-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    justify-content: center;
+    align-items: center;
+}
+
+.arena-panel {
+    position: relative;
+    width: 90%;
+    max-width: 960px;
+    max-height: 92%;
+    padding: 14px 20px 12px 20px;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* ---- top header ---- */
+.arena-header {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom-width: 1px;
+    border-bottom-color: #345960;
+}
+
+.arena-title-group {
+    flex-direction: column;
+    flex-shrink: 1;
+    margin-right: 14px;
+}
+
+.arena-title {
+    margin: 0;
+    padding: 0;
+    font-size: 20px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    white-space: nowrap;
+}
+
+.arena-subtitle {
+    margin: 2px 0 0 0;
+    padding: 0;
+    font-size: 14px;
+    color: #b1dccc;
+    white-space: normal;
+}
+
+.arena-header-right {
+    margin-left: auto;
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.arena-gil {
+    margin: 0 10px 0 0;
+    padding: 2px 10px;
+    font-size: 17px;
+    -unity-font-style: bold;
+    color: #ffe1aa;
+    background-color: rgba(9, 26, 33, 0.85);
+    border-width: 1px;
+    border-color: #5a8a86;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+Button.arena-back-btn {
+    margin: 0;
+    padding: 4px 14px;
+    font-size: 15px;
+    color: #f4f5ec;
+    background-color: #142e38;
+    border-width: 1px;
+    border-color: #426a70;
+    border-radius: 4px;
+    white-space: nowrap;
+}
+
+Button.arena-back-btn:hover {
+    color: #ffe1aa;
+    background-color: #27535b;
+    border-color: #84c8ba;
+}
+
+/* ---- body container ---- */
+.arena-body {
+    flex-direction: column;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* ---- 2-column area grid ---- */
+.arena-area-grid {
+    flex-direction: row;
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.arena-area-col {
+    flex-direction: column;
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+}
+
+.arena-area-col-left {
+    margin-right: 12px;
+}
+
+Button.arena-area-cell {
+    margin: 0 0 5px 0;
+    padding: 7px 14px;
+    font-size: 16px;
+    -unity-text-align: middle-left;
+    color: #f4f5ec;
+    background-color: rgba(14, 36, 44, 0.85);
+    border-width: 1px 1px 1px 4px;
+    border-color: #2c5158;
+    border-left-color: #345960;
+    border-radius: 3px;
+    white-space: nowrap;
+}
+
+Button.arena-area-cell:hover {
+    background-color: #21464d;
+    border-color: #6ab5aa;
+}
+
+Button.arena-area-cell-selected {
+    color: #ffe1aa;
+    background-color: #27535b;
+    border-color: #84c8ba;
+    border-left-color: #f3c787;
+    -unity-font-style: bold;
+}
+
+Button.arena-area-cell-dimmed {
+    color: #7c9798;
+    background-color: rgba(12, 26, 32, 0.72);
+    border-color: #254046;
+}
+
+Button.arena-area-cell-dimmed.arena-area-cell-selected {
+    color: #b7c8c6;
+    background-color: rgba(34, 54, 60, 0.88);
+    border-left-color: #8fb3ad;
+}
+
+/* ---- fiend list table ---- */
+.arena-fiend-pane {
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.arena-col-head {
+    flex-direction: row;
+    align-items: center;
+    padding: 4px 14px 6px 14px;
+    margin-bottom: 4px;
+    border-bottom-width: 1px;
+    border-bottom-color: #345960;
+}
+
+.arena-col-name {
+    flex-grow: 1;
+    font-size: 13px;
+    color: #8fb3ad;
+    -unity-font-style: bold;
+}
+
+.arena-col-count {
+    width: 120px;
+    font-size: 13px;
+    color: #8fb3ad;
+    -unity-font-style: bold;
+    -unity-text-align: middle-right;
+}
+
+.arena-col-fee {
+    width: 150px;
+    font-size: 13px;
+    color: #8fb3ad;
+    -unity-font-style: bold;
+    -unity-text-align: middle-right;
+}
+
+.arena-fiend-list {
+    flex-direction: column;
+    flex-grow: 1;
+}
+
+.arena-fiend-row {
+    flex-direction: row;
+    align-items: center;
+    margin: 0 0 4px 0;
+    padding: 7px 14px;
+    background-color: rgba(14, 36, 44, 0.85);
+    border-width: 1px 1px 1px 4px;
+    border-color: #2c5158;
+    border-left-color: #345960;
+    border-radius: 3px;
+}
+
+.arena-fiend-row:hover {
+    background-color: #21464d;
+    border-color: #6ab5aa;
+}
+
+.arena-fiend-row-selected {
+    background-color: #27535b;
+    border-color: #84c8ba;
+    border-left-color: #f3c787;
+}
+
+.arena-fiend-row-dimmed {
+    background-color: rgba(12, 26, 32, 0.72);
+    border-color: #254046;
+}
+
+.arena-fiend-row-dimmed.arena-fiend-row-selected {
+    background-color: rgba(34, 54, 60, 0.88);
+    border-left-color: #8fb3ad;
+}
+
+.arena-fiend-name {
+    flex-grow: 1;
+    margin: 0;
+    padding: 0;
+    font-size: 16px;
+    color: #f4f5ec;
+    white-space: nowrap;
+}
+
+.arena-fiend-row-selected .arena-fiend-name {
+    color: #ffe1aa;
+    -unity-font-style: bold;
+}
+
+.arena-fiend-row-dimmed .arena-fiend-name {
+    color: #7c9798;
+}
+
+.arena-fiend-row-dimmed.arena-fiend-row-selected .arena-fiend-name {
+    color: #b7c8c6;
+}
+
+.arena-fiend-count {
+    width: 120px;
+    margin: 0;
+    padding: 0;
+    font-size: 15px;
+    color: #b1dccc;
+    -unity-text-align: middle-right;
+    white-space: nowrap;
+}
+
+.arena-fiend-count-full {
+    color: #8fe8a8;
+    -unity-font-style: bold;
+}
+
+.arena-fiend-count-zero {
+    color: #6b8486;
+}
+
+.arena-fiend-fee {
+    width: 150px;
+    margin: 0;
+    padding: 0;
+    font-size: 15px;
+    color: #f3c787;
+    -unity-text-align: middle-right;
+    white-space: nowrap;
+}
+
+.arena-fiend-row-dimmed .arena-fiend-fee {
+    color: #877c66;
+}
+
+/* ---- pager bar ---- */
+.arena-pager {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 6px;
+    flex-shrink: 0;
+}
+
+Button.arena-page-btn {
+    margin: 0;
+    padding: 5px 14px;
+    font-size: 14px;
+    color: #b1dccc;
+    background-color: #142e38;
+    border-width: 1px;
+    border-color: #426a70;
+    border-radius: 4px;
+}
+
+Button.arena-page-btn:hover {
+    color: #ffe1aa;
+    background-color: #27535b;
+    border-color: #84c8ba;
+}
+
+/* ---- generic sa_menu fallback ---- */
+.arena-generic-list {
+    flex-direction: column;
+    flex-grow: 1;
+}
+
+.arena-generic-line {
+    margin: 0 0 4px 0;
+    padding: 6px 12px;
+    font-size: 15px;
+    color: #f4f5ec;
+    white-space: normal;
+}
+
+.arena-generic-focusable {
+    background-color: rgba(14, 36, 44, 0.85);
+    border-width: 1px 1px 1px 4px;
+    border-color: #2c5158;
+    border-radius: 3px;
+}
+
+.arena-generic-selected {
+    color: #ffe1aa;
+    background-color: #27535b;
+    border-color: #84c8ba;
+    border-left-color: #f3c787;
+    -unity-font-style: bold;
+}
+
+/* ---- footer ---- */
+.arena-footer {
+    flex-direction: row;
+    align-items: center;
+    flex-shrink: 0;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top-width: 1px;
+    border-top-color: #345960;
+}
+
+.arena-hint {
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+    color: #9dc2bc;
+    white-space: normal;
+}
+
+/* ---- modal confirm / notice overlay ---- */
+.arena-modal-scrim {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background-color: rgba(4, 10, 14, 0.68);
+    justify-content: center;
+    align-items: center;
+}
+
+.arena-modal-card {
+    position: relative;
+    min-width: 380px;
+    max-width: 520px;
+    padding: 18px 22px 16px 22px;
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.arena-modal-prompt {
+    margin: 0 0 12px 0;
+    padding: 0;
+    font-size: 17px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+    white-space: normal;
+}
+
+.arena-modal-costs {
+    flex-direction: column;
+    margin: 0 0 14px 0;
+    padding: 8px 12px;
+    background-color: rgba(9, 26, 33, 0.88);
+    border-width: 1px;
+    border-color: #345960;
+    border-radius: 3px;
+}
+
+.arena-modal-cost-row {
+    flex-direction: row;
+    justify-content: space-between;
+    margin: 2px 0;
+}
+
+.arena-modal-cost-label {
+    font-size: 14px;
+    color: #b1dccc;
+}
+
+.arena-modal-cost-val {
+    font-size: 15px;
+    color: #ffe1aa;
+    -unity-font-style: bold;
+}
+
+.arena-modal-buttons {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+Button.arena-modal-btn {
+    min-width: 108px;
+    margin: 3px 0;
+    padding: 7px 16px;
+    font-size: 16px;
+    color: #f4f5ec;
+    background-color: #142e38;
+    border-width: 1px;
+    border-color: #426a70;
+    border-radius: 4px;
+}
+
+Button.arena-modal-btn:hover {
+    background-color: #27535b;
+    border-color: #84c8ba;
+}
+
+Button.arena-modal-btn-selected {
+    color: #ffe1aa;
+    background-color: #2c5b63;
+    border-width: 2px;
+    border-color: #f3c787;
+    -unity-font-style: bold;
+}
+
+/* ---- Classic look (PS2 navy windows, square corners, yellow selection) ---- */
+.arena-classic .ui-panel {
+    background-color: rgba(10, 14, 40, 0.94);
+    border-color: #8a8fb8;
+    border-top-color: #c9cde8;
+    border-radius: 0;
+}
+
+.arena-classic .arena-header,
+.arena-classic .arena-col-head,
+.arena-classic .arena-footer {
+    border-color: #5a5f88;
+}
+
+.arena-classic .arena-title,
+.arena-classic .arena-gil,
+.arena-classic .arena-modal-prompt,
+.arena-classic .arena-modal-cost-val {
+    color: #fff27a;
+}
+
+.arena-classic .arena-subtitle,
+.arena-classic .arena-col-name,
+.arena-classic .arena-col-count,
+.arena-classic .arena-col-fee,
+.arena-classic .arena-hint,
+.arena-classic .arena-modal-cost-label {
+    color: #c9cde8;
+}
+
+.arena-classic .arena-gil,
+.arena-classic .arena-modal-costs {
+    border-radius: 0;
+    background-color: rgba(6, 8, 24, 0.88);
+    border-color: #5a5f88;
+}
+
+.arena-classic Button.arena-back-btn,
+.arena-classic Button.arena-page-btn,
+.arena-classic Button.arena-modal-btn {
+    border-radius: 0;
+    color: #ffffff;
+    background-color: rgba(24, 30, 78, 0.92);
+    border-color: #8a8fb8;
+}
+
+.arena-classic Button.arena-back-btn:hover,
+.arena-classic Button.arena-page-btn:hover,
+.arena-classic Button.arena-modal-btn:hover {
+    color: #fff27a;
+    background-color: rgba(48, 58, 128, 0.95);
+    border-color: #ffffff;
+}
+
+.arena-classic Button.arena-area-cell,
+.arena-classic .arena-fiend-row,
+.arena-classic .arena-generic-focusable {
+    border-radius: 0;
+    background-color: rgba(14, 18, 52, 0.90);
+    border-color: #4a4f78;
+}
+
+.arena-classic Button.arena-area-cell:hover,
+.arena-classic .arena-fiend-row:hover {
+    background-color: rgba(38, 48, 114, 0.95);
+    border-color: #c9cde8;
+}
+
+.arena-classic Button.arena-area-cell-selected,
+.arena-classic .arena-fiend-row-selected,
+.arena-classic .arena-generic-selected {
+    color: #fff27a;
+    background-color: rgba(34, 44, 104, 0.96);
+    border-color: #c9cde8;
+    border-left-color: #fff27a;
+}
+
+.arena-classic .arena-fiend-row-selected .arena-fiend-name {
+    color: #fff27a;
+}
+
+.arena-classic Button.arena-area-cell-dimmed,
+.arena-classic .arena-fiend-row-dimmed {
+    color: #7c81a6;
+    background-color: rgba(12, 15, 38, 0.78);
+    border-color: #3a3f6b;
+}
+
+.arena-classic .arena-fiend-row-dimmed .arena-fiend-name {
+    color: #7c81a6;
+}
+
+.arena-classic .arena-fiend-count {
+    color: #c9cde8;
+}
+
+.arena-classic .arena-fiend-count-full {
+    color: #9bf5a2;
+}
+
+.arena-classic .arena-fiend-fee {
+    color: #fff27a;
+}
+
+.arena-classic Button.arena-modal-btn-selected {
+    color: #fff27a;
+    border-color: #fff27a;
+    background-color: rgba(42, 54, 122, 0.96);
+}
