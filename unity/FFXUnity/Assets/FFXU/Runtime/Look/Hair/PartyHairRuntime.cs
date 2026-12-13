@@ -262,7 +262,8 @@ namespace FFXU.Runtime.Looks.Hair
 
                     if (st.Draws != null)
                     {
-                        float floorY = model.Root != null ? model.Root.transform.position.y : float.NegativeInfinity;
+                        float floorY = HairStrandSolver.FloorFor(
+                            model.Root != null ? model.Root.transform.position.y : float.NegativeInfinity, colliders);
                         Vector3 authoredDown = HairStrandSolver.AuthoredDown(bindToWorld);
                         for (int di = 0; di < st.Draws.Length; di++)
                         {
