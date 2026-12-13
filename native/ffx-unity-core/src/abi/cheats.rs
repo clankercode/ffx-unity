@@ -21,7 +21,10 @@ pub unsafe extern "C" fn ffxu_grant_ap(g: *mut Game, mask: u32, amount: u32) -> 
                 g.fail(&e);
                 return 0;
             }
-            let ticket = cheats::open_ticket();
+            let Some(ticket) = cheats::open_ticket() else {
+                g.fail("too many grants are waiting for the game");
+                return 0;
+            };
             let queued = g.enqueue_boundary_job(move |exec| {
                 let out = cheats::run(exec, mask, amount);
                 cheats::close_ticket(ticket, out.clone());

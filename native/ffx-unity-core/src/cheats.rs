@@ -308,16 +308,18 @@ fn tickets() -> std::sync::MutexGuard<'static, Tickets> {
     TICKETS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A new ticket, pending.
-pub(crate) fn open_ticket() -> i64 {
+/// A new ticket, pending; `None` while [`KEPT`] tickets are all still pending. Only an answered ticket is forgotten
+/// to make room: a pending one forgotten would be granted on the game thread and reported to its asker as unknown.
+pub(crate) fn open_ticket() -> Option<i64> {
     let mut t = tickets();
+    if t.done.len() >= KEPT {
+        let answered = t.done.iter().position(|(_, r)| r.is_some())?;
+        t.done.remove(answered);
+    }
     t.next = t.next.checked_add(1).unwrap_or(1);
     let id = t.next;
-    if t.done.len() >= KEPT {
-        t.done.pop_front();
-    }
     t.done.push_back((id, None));
-    id
+    Some(id)
 }
 
 /// The job's answer for `ticket`.
@@ -560,14 +562,28 @@ mod tests {
 
     #[test]
     fn tickets_answer_once_done_and_forget_old_ones() {
-        let t = open_ticket();
+        // the store is process-wide: this is the only test that opens tickets
+        let t = open_ticket().unwrap();
         assert_eq!(ticket_result(t), Some(None));
         close_ticket(t, "{\"ok\":true}".into());
         assert_eq!(ticket_result(t), Some(Some("{\"ok\":true}".into())));
-        let first = open_ticket();
+        // KEPT more answered tickets push the first answer out
         for _ in 0..KEPT {
-            open_ticket();
+            let n = open_ticket().unwrap();
+            close_ticket(n, "{}".into());
         }
-        assert_eq!(ticket_result(first), None);
+        assert_eq!(ticket_result(t), None);
+        // a pending ticket is never forgotten: with KEPT pending, a new one is refused until one is answered
+        let mut pending = Vec::new();
+        for _ in 0..KEPT {
+            pending.push(open_ticket().expect("room while answered tickets remain"));
+        }
+        assert_eq!(open_ticket(), None, "every kept ticket is pending");
+        for &p in &pending {
+            assert_eq!(ticket_result(p), Some(None), "ticket {p} still pending");
+        }
+        close_ticket(pending[0], "{}".into());
+        assert!(open_ticket().is_some(), "an answered ticket makes room");
+        assert_eq!(ticket_result(pending[1]), Some(None));
     }
 }
