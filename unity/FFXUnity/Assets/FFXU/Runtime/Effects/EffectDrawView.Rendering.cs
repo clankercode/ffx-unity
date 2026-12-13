@@ -128,7 +128,8 @@ namespace FFXU.Runtime.Effects
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
         private const MeshUpdateFlags UploadFlags = MeshUpdateFlags.DontRecalculateBounds | MeshUpdateFlags.DontValidateIndices;
 
-        private byte[] _topologies = Array.Empty<byte>();
+        private byte[] _topologies = new byte[256];
+        private static readonly int TexPropId = Shader.PropertyToID("_Tex");
 
         internal EffectDrawView() => _mesh.MarkDynamic();
 
@@ -902,7 +903,7 @@ namespace FFXU.Runtime.Effects
             if (blend < 0) return false;
             Texture texture = null;
             var material = MaterialFor(d.Texture, look, false, update, fetch);
-            if (material) texture = material.GetTexture("_Tex");
+            if (material) texture = material.GetTexture(TexPropId);
             falls.Note(id, part, Capture, d, texture, blend, look.Form);
             return true;
         }
