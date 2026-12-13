@@ -27,6 +27,32 @@ namespace FFXU.Runtime
         private bool _depthOn;
         private readonly List<Material> _tested = new();
 
+        /// <summary>
+        /// Lane B298 (znkd03, Jecht): the first queue of a faded character, after every blended room part
+        /// (<see cref="ClassicMaterials.RenderQueue"/>'s bands end at 3599) and before the post-effect parts (3790).
+        /// A faded body writes no depth (the game's fade shows its inner layers, lane B249), so whatever blended room part
+        /// draws after it paints over it: at 3000 the room's blended parts that write depth (3100-3599: znkd03's throne
+        /// sheet, MASK cards) covered Jecht's body wherever they stood behind him, and only his beard card, which writes
+        /// depth, was left. The game draws them before the faded character; this queue does too.
+        /// </summary>
+        internal const int FadedFirstQueue = 3600;
+        /// <summary>The last queue a faded character's part takes: under the post-effect parts.</summary>
+        internal const int FadedLastQueue = 3789;
+
+        /// <summary>
+        /// Lane B298: the queue of a faded character's part whose own queue is <paramref name="queue"/>. The whole
+        /// character moves together, so its own order holds: the opaque parts (2000) first, then its cards (3020-3099,
+        /// <see cref="ClassicMaterials.CardQueue"/>) in model order, then its lenses (3100).
+        /// </summary>
+        internal static int FadedQueue(int queue, bool opaque)
+        {
+            const int cardBase = 3000;
+            int shifted = opaque || queue < cardBase
+                ? FadedFirstQueue + Mathf.Clamp(queue - 2000, 0, 19)
+                : FadedFirstQueue + 20 + Mathf.Clamp(queue - cardBase - 20, 0, FadedLastQueue - FadedFirstQueue - 20);
+            return Mathf.Clamp(shifted, FadedFirstQueue, FadedLastQueue);
+        }
+
         /// <summary>Live cloned fade materials currently owned by this fader (for lifecycle checks).</summary>
         internal int CloneCount { get; private set; }
 
@@ -147,13 +173,14 @@ namespace FFXU.Runtime
                     var copy = new Material(material) { name = material.name + " (actor fade)", hideFlags = HideFlags.HideAndDontSave };
                     // A character's ordinary materials are opaque. A glass material is already blended; keep its
                     // blend and queue and only multiply its opacity.
-                    if (copy.GetFloat(DstBlendId) == 0f)
+                    bool opaque = copy.GetFloat(DstBlendId) == 0f;
+                    copy.renderQueue = FadedQueue(material.renderQueue, opaque);
+                    if (opaque)
                     {
                         copy.SetFloat(SrcBlendId, (float)BlendMode.SrcAlpha);
                         copy.SetFloat(DstBlendId, (float)BlendMode.OneMinusSrcAlpha);
                         copy.SetFloat(ZWriteId, 0f);
                         copy.SetFloat(AlphaToMaskId, 0f);
-                        copy.renderQueue = Mathf.Clamp(copy.renderQueue + 1000, 2501, 3999);
                         // lane B249: an opaque part goes to the actor's depth pre-pass; cards and lenses only read it
                         int depthPass = copy.FindPass(ActorFadeDepth.PassName);
                         if (depthPass >= 0) depth.Add(new ActorFadeDepth.Draw(_renderers[i], copy, j, depthPass));
