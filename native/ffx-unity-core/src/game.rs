@@ -3,6 +3,7 @@
 
 //! Game lifecycle and frame-boundary requests. Only the owner thread accesses Game.
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -17,6 +18,21 @@ use crate::platform::{Bridge, UnityPlatform};
 use crate::snapshots::Encoded;
 
 pub(crate) static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
+
+/// Lane B310: defaults false (fail-closed). Development Unity builds enable it
+/// via `ffxu_enable_dev_battle_win` right before `ffxu_start`; `Game::start`
+/// takes it (one-shot: it reads and clears it), so an enable is spent by the
+/// start that follows it and never carries over to a later start.
+static DEV_BATTLE_WIN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn enable_dev_battle_win() {
+    DEV_BATTLE_WIN.store(true, Ordering::SeqCst);
+}
+
+/// Reads and clears the development battle-win permission (review B310).
+fn take_dev_battle_win() -> bool {
+    DEV_BATTLE_WIN.swap(false, Ordering::SeqCst)
+}
 
 enum Job {
     Party([u8; 8]),
@@ -241,6 +257,7 @@ pub(crate) struct Game {
     outcome: Arc<Mutex<Option<String>>>,
     thread: Option<JoinHandle<()>>,
     started: Instant,
+    dev_battle_win: bool,
 }
 
 fn prepare_documents(game_dir: &Path, documents: &Path) -> Result<PathBuf, String> {
@@ -340,8 +357,9 @@ impl Game {
         let boundary = Arc::new(Boundary::default());
         let _ = FRAME_JOBS.set((Arc::clone(&boundary), Arc::clone(&results)));
         let boundary_thread = Arc::clone(&boundary);
-        let dispatcher = (Arc::clone(&inbox), Arc::clone(&results));
         let native_opening = crate::abi::native_opening();
+        let dev_battle_win = take_dev_battle_win();
+        let dispatcher = (Arc::clone(&inbox), Arc::clone(&results), dev_battle_win);
         let thread = thread::Builder::new()
             .name("ffx-game".into())
             .stack_size(64 << 20)
@@ -404,6 +422,7 @@ impl Game {
             inbox,
             boundary,
             results,
+            dev_battle_win,
         })
     }
 
@@ -798,9 +817,15 @@ impl Game {
         self.enqueue(Job::SeedArena(unlocked))
     }
 
-    /// Developer shortcut (lane B92): queues winning the active battle through
-    /// the game's own end-of-battle path (`crate::battle::win_battle`).
+    /// Developer shortcut (lane B92, gated by lane B310): queues winning the
+    /// active battle through the game's own end-of-battle path
+    /// (`crate::battle::win_battle`); refused unless development battle wins
+    /// were enabled at start (`ffxu_enable_dev_battle_win`).
     pub(crate) fn request_battle_win(&mut self) -> bool {
+        if let Err(reason) = crate::battle::check_win_battle_allowed(self.dev_battle_win) {
+            eprintln!("ffx: {reason}");
+            return self.fail(reason);
+        }
         self.enqueue(Job::WinBattle)
     }
 
@@ -870,7 +895,7 @@ const ENDED_NOTES: usize = 6;
 // The host invokes observers on the game main thread immediately before its
 // request queue. Dispatch both party and battle here so a request cannot slip
 // past its preceding party update between the observer and request processing.
-fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
+fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results, dev_battle_win: bool) {
     let weak = Arc::downgrade(shared);
     shared.observers.add(Arc::new(move |_| {
         let jobs = std::mem::take(
@@ -981,7 +1006,7 @@ fn install_dispatcher(shared: &Arc<Shared>, inbox: Inbox, results: Results) {
                     let mut mem = ffx_host::arena::ArenaMem {
                         arena: Arc::clone(shared.arena()),
                     };
-                    let line = match crate::battle::win_battle(&mut mem) {
+                    let line = match crate::battle::win_battle(&mut mem, dev_battle_win) {
                         Ok(ok) => ok,
                         Err(e) => format!("err {e}"),
                     };
@@ -1033,7 +1058,7 @@ fn run_game(
     native_opening: bool,
     shared: &Mutex<Option<Arc<Shared>>>,
     boot_speed: &Mutex<f64>,
-    dispatcher: (Inbox, Results),
+    dispatcher: (Inbox, Results, bool),
     boundary: Arc<Boundary>,
 ) -> String {
     let opts = ffx_host::Options {
@@ -1180,7 +1205,7 @@ fn run_game(
             boundary.wait_at_frame(&s);
         }
     }));
-    install_dispatcher(s, dispatcher.0, dispatcher.1);
+    install_dispatcher(s, dispatcher.0, dispatcher.1, dispatcher.2);
     // lane N3: last, so it hashes what every other observer published for the update
     if let Some(bridge) = BRIDGE.get() {
         crate::world_audit::observe(s, Arc::clone(bridge));
@@ -1245,6 +1270,7 @@ mod tests {
             inbox: Arc::default(),
             boundary: Arc::default(),
             results: Arc::default(),
+            dev_battle_win: false,
         });
         // Release even if a regression blocks stop indefinitely, so the test fails instead of hanging.
         let watchdog = thread::spawn(move || {
@@ -1263,6 +1289,75 @@ mod tests {
             elapsed < Duration::from_millis(250),
             "stop took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn dev_battle_win_permission_is_one_shot_and_off_by_default() {
+        // Review B310: nothing enabled means refused; an enable is spent by the next start and never carries over.
+        assert!(!take_dev_battle_win(), "fail-closed by default");
+        enable_dev_battle_win();
+        assert!(take_dev_battle_win(), "the start after an enable is allowed");
+        assert!(!take_dev_battle_win(), "a later start without its own enable is refused");
+    }
+
+    #[test]
+    fn request_battle_win_refused_unless_dev_enabled() {
+        let (release, hold) = std::sync::mpsc::channel::<()>();
+        let thread = thread::spawn(move || {
+            let _ = hold.recv();
+        });
+        let mut g = Game {
+            bridge: Arc::new(Bridge::default()),
+            shared: Arc::default(),
+            outcome: Arc::default(),
+            thread: Some(thread),
+            started: Instant::now(),
+            boot_speed: Arc::new(Mutex::new(1.0)),
+            error: String::new(),
+            held: Vec::new(),
+            texanim: Vec::new(),
+            layer_state: Vec::new(),
+            dream: Vec::new(),
+            shatter: Vec::new(),
+            parts: Vec::new(),
+            vfx_actors: Vec::new(),
+            actor_hsv: Vec::new(),
+            atel_workers: Vec::new(),
+            shop: Vec::new(),
+            arena: Vec::new(),
+            equipment: Vec::new(),
+            items: Vec::new(),
+            status_page: Vec::new(),
+            overdrive_menu: Vec::new(),
+            fx: Vec::new(),
+            fx_topologies: Arc::default(),
+            cloth: Vec::new(),
+            snapshots: None,
+            inbox: Arc::default(),
+            boundary: Arc::default(),
+            results: Arc::default(),
+            dev_battle_win: false,
+        };
+        assert!(!g.request_battle_win(), "refused when dev_battle_win is false");
+        assert!(g.error.contains("development builds only"), "{}", g.error);
+        assert!(g.inbox.lock().unwrap().is_empty(), "nothing queued when refused");
+
+        // With dev_battle_win enabled, request_battle_win clears the dev gate and
+        // reaches enqueue (which reports not-running on this synthetic Game without Shared).
+        g.dev_battle_win = true;
+        g.error.clear();
+        assert!(!g.request_battle_win());
+        assert!(
+            !g.error.contains("development builds only"),
+            "dev build must pass the dev gate: {}",
+            g.error
+        );
+        assert!(!g.error.is_empty(), "enqueue reported why it could not queue");
+
+        drop(release);
+        if let Some(t) = g.thread.take() {
+            let _ = t.join();
+        }
     }
 
     #[test]

@@ -22,7 +22,8 @@ namespace FFXU.Runtime.SelfTests
     /// Opens Status and Overdrive from the Triangle menu, verifies panel bounds (no clipping), Remastered and
     /// Classic looks (fixing B150 follow-up 3), member switching via L1/R1, Status sub-pages via Confirm/Back,
     /// Overdrive mode selection via click-driven game inputs (verifying live save/mode state changes), other
-    /// Triangle pages unaffected, and shut vs open main-thread cost. Enforces a 5 s stall guard on every step.
+    /// Triangle pages unaffected, and shut vs open main-thread cost. Enforces a 5 s no-progress stall check and a
+    /// 45 s stage limit on every step (matching <see cref="UI.Cloister.CloisterSelfTest"/>).
     /// </para>
     /// </summary>
     [DefaultExecutionOrder(200)]
@@ -38,12 +39,12 @@ namespace FFXU.Runtime.SelfTests
         private const int RightScan = 0xcd;
         private const int L1Scan = 0x1f;
         private const int R1Scan = 0x20;
-        private const double StallSeconds = 5.0;
+        internal const double StallSeconds = 5.0;
+        internal const double StageLimitSeconds = 45.0;
 
         private string? _shotsDir;
         private double _costSeconds;
         private bool _done;
-        private int _waitSerial;
         private readonly SelfTestProgress _stall = new("StatusPage");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -158,7 +159,7 @@ namespace FFXU.Runtime.SelfTests
             // Switch member via R1 if > 1 member.
             if (statusPage.State.MemberCount > 1)
             {
-                yield return WaitUntil("status input ready", () => statusPage.State.InputReady, StallSeconds);
+                yield return WaitUntil(host, "status input ready", () => statusPage.State.InputReady);
                 if (_done) yield break;
                 byte beforeChr = statusPage.State.ChrId;
                 yield return TapUntil(host, R1Scan, "status R1 switch", () => statusPage.State.ChrId != beforeChr);
@@ -233,7 +234,7 @@ namespace FFXU.Runtime.SelfTests
 
             // Switch to Tab 1 (Overdrive Modes) via click-driven input!
             overdrivePage.ClickTabForTest(1);
-            yield return WaitUntil("overdrive tab 1", () => overdrivePage.State.BarCursor == 1 || overdrivePage.State.Focus == OverdriveFocus.ModesList, StallSeconds);
+            yield return WaitUntil(host, "overdrive tab 1", () => overdrivePage.State.BarCursor == 1 || overdrivePage.State.Focus == OverdriveFocus.ModesList);
             if (_done) yield break;
             yield return WaitSeconds(0.25);
             CheckBounds("Overdrive-Modes", overdrivePage.PanelBounds, overdrivePage.BackButton.panel);
@@ -305,10 +306,10 @@ namespace FFXU.Runtime.SelfTests
                             Finish(false, "ClickModeForTest returned false for a learned mode");
                             yield break;
                         }
-                        yield return WaitUntil("mode change", () =>
+                        yield return WaitUntil(host, "mode change", () =>
                             overdrivePage.State.SelectedMode == targetMode
                             && host.View.Current != null && chr < host.View.Current.Save.Members.Count
-                            && host.View.Current.Save.Members[chr].OverdriveMode == targetMode, StallSeconds);
+                            && host.View.Current.Save.Members[chr].OverdriveMode == targetMode);
                         if (_done) yield break;
                         Debug.Log($"ffx selftest status-page: verified live game OverdriveMode changed {origMode} -> {targetMode} on chr={chr}");
                         testedModeSwitch = true;
@@ -318,7 +319,7 @@ namespace FFXU.Runtime.SelfTests
                         {
                             yield return WaitSeconds(0.2);
                             overdrivePage.ClickModeForTest(origListIdx, origMode);
-                            yield return WaitUntil("mode restore", () => overdrivePage.State.SelectedMode == origMode, StallSeconds);
+                            yield return WaitUntil(host, "mode restore", () => overdrivePage.State.SelectedMode == origMode);
                             if (_done) yield break;
                         }
                     }
@@ -326,7 +327,7 @@ namespace FFXU.Runtime.SelfTests
                 if (m + 1 < memberChecks)
                 {
                     byte prev = overdrivePage.State.ChrId;
-                    yield return TapUntil(host, R1Scan, "overdrive R1 switch", () => overdrivePage.State.ChrId != prev);
+                    yield return TapUntil(host, R1Scan, $"overdrive R1 switch ({m + 1}/{memberChecks})", () => overdrivePage.State.ChrId != prev);
                     if (_done) yield break;
                     yield return WaitSeconds(0.15);
                 }
@@ -365,8 +366,30 @@ namespace FFXU.Runtime.SelfTests
             if (((host.View.Current?.Menus.MainMask ?? 0) & 2u) == 0)
             {
                 host.TapUpdates(TriangleScan);
-                yield return WaitUntil("main menu open", () => ((host.View.Current?.Menus.MainMask ?? 0) & 2u) != 0
-                    && (host.View.Current?.Menus.MainOptionList.Count ?? 0) > 0, StallSeconds);
+                double menuStart = Time.realtimeSinceStartupAsDouble;
+                double lastTriangle = menuStart;
+                while (!_done)
+                {
+                    var ms = host.View.Current;
+                    if (ms != null && (ms.Menus.MainMask & 2u) != 0 && ms.Menus.MainOptionList.Count > 0)
+                        break;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (CheckStageWait(_stall, now, menuStart, "open Triangle menu", ms?.Update ?? 0,
+                        StallSeconds, StageLimitSeconds,
+                        () => $"Triangle menu open (mask=0x{host.View.Current?.Menus.MainMask:X} opts={host.View.Current?.Menus.MainOptionList.Count ?? 0})"))
+                    {
+                        Finish(false, _stall.Message);
+                        yield break;
+                    }
+                    // A re-tap only once the last one was played: on a slow box a second queued Triangle would shut
+                    // the menu the first one opened (review B310).
+                    if ((ms?.Menus.MainMask ?? 0) == 0 && now - lastTriangle > 1.5 && !host.IsScanTapBusy(TriangleScan))
+                    {
+                        host.TapUpdates(TriangleScan);
+                        lastTriangle = now;
+                    }
+                    yield return null;
+                }
                 if (_done) yield break;
                 yield return WaitSeconds(0.3);
             }
@@ -385,6 +408,7 @@ namespace FFXU.Runtime.SelfTests
             }
 
             double walkStart = Time.realtimeSinceStartupAsDouble;
+            string walkStage = $"walk Triangle cursor to {label}";
             while (!_done)
             {
                 var curSnap = host.View.Current;
@@ -395,9 +419,12 @@ namespace FFXU.Runtime.SelfTests
                 }
                 int cur = curSnap.Menus.MainCursor;
                 if (cur == targetRow) break;
-                if (Time.realtimeSinceStartupAsDouble - walkStart > StallSeconds)
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (CheckStageWait(_stall, now, walkStart, walkStage, curSnap.Update,
+                    StallSeconds, StageLimitSeconds,
+                    () => $"main cursor {cur} -> {targetRow} ({label})"))
                 {
-                    Finish(false, $"stalled walking main cursor from {cur} to {targetRow} ({label})");
+                    Finish(false, _stall.Message);
                     yield break;
                 }
                 int count = curSnap.Menus.MainOptionList.Count;
@@ -412,16 +439,21 @@ namespace FFXU.Runtime.SelfTests
             host.TapUpdates(ConfirmScan);
             double openStart = Time.realtimeSinceStartupAsDouble;
             double lastConfirm = openStart;
+            string openStage = $"open {label}";
             while (!_done)
             {
-                if (((host.View.Current?.Menus.MainMask ?? 0) & (1u << sectionBit)) != 0) break;
+                var openSnap = host.View.Current;
+                if (((openSnap?.Menus.MainMask ?? 0) & (1u << sectionBit)) != 0) break;
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now - openStart > StallSeconds * 2.0)
+                if (CheckStageWait(_stall, now, openStart, openStage, openSnap?.Update ?? 0,
+                    StallSeconds, StageLimitSeconds,
+                    () => $"{label} page open (mask=0x{host.View.Current?.Menus.MainMask:X} pickerOpen={ui.Field.PickerOpen})"))
                 {
-                    Finish(false, $"timed out opening {label} (mask=0x{host.View.Current?.Menus.MainMask:X} pickerOpen={ui.Field.PickerOpen})");
+                    Finish(false, _stall.Message);
                     yield break;
                 }
-                if (now - lastConfirm > 0.65 && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady))
+                if (now - lastConfirm > 0.65 && !host.IsScanTapBusy(ConfirmScan)
+                    && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady))
                 {
                     host.TapUpdates(ConfirmScan);
                     lastConfirm = now;
@@ -437,9 +469,11 @@ namespace FFXU.Runtime.SelfTests
             double start = Time.realtimeSinceStartupAsDouble;
             while (!_done && !done())
             {
-                if (Time.realtimeSinceStartupAsDouble - start > StallSeconds)
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (CheckStageWait(_stall, now, start, label, host.View.Current?.Update ?? 0,
+                    StallSeconds, StageLimitSeconds, () => label))
                 {
-                    Finish(false, $"stalled waiting for {label} after {StallSeconds:F1}s");
+                    Finish(false, _stall.Message);
                     yield break;
                 }
                 host.TapUpdates(scan);
@@ -450,10 +484,16 @@ namespace FFXU.Runtime.SelfTests
         private static IEnumerator WaitUpdates(GameHost host, uint delta)
         {
             uint start = host.View.Current?.Update ?? 0;
-            double deadline = Time.realtimeSinceStartupAsDouble + StallSeconds;
-            while (unchecked((host.View.Current?.Update ?? start) - start) < delta
-                && Time.realtimeSinceStartupAsDouble < deadline)
+            uint lastUpdate = start;
+            double lastProgress = Time.realtimeSinceStartupAsDouble;
+            while (unchecked((host.View.Current?.Update ?? start) - start) < delta)
+            {
+                uint cur = host.View.Current?.Update ?? start;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (cur != lastUpdate) { lastUpdate = cur; lastProgress = now; }
+                else if (now - lastProgress >= StallSeconds) yield break;
                 yield return null;
+            }
         }
 
         private void CheckBounds(string tag, Rect bounds, IPanel? panel)
@@ -561,19 +601,33 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log($"ffx selftest status-page: shot {filename}");
         }
 
-        private IEnumerator WaitUntil(string label, Func<bool> cond, double timeoutSeconds)
+        /// <summary>
+        /// Two-tier stage wait (lane B310, matching <see cref="UI.Cloister.CloisterSelfTest"/>): fails after
+        /// <paramref name="stallSeconds"/> without game-update progress, or after <paramref name="stageLimitSeconds"/>
+        /// total in the stage even while updates keep ticking. Both failures name <paramref name="stage"/>.
+        /// </summary>
+        internal static bool CheckStageWait(
+            SelfTestProgress progress,
+            double now,
+            double stageStart,
+            string stage,
+            long motion,
+            double stallSeconds,
+            double stageLimitSeconds,
+            Func<string> waiting)
         {
-            int serial = ++_waitSerial;
-            double deadline = Time.realtimeSinceStartupAsDouble + timeoutSeconds;
+            return progress.Check(now, stage, motion, stallSeconds, waiting)
+                || progress.CheckElapsed(now - stageStart, stage, stageLimitSeconds, waiting);
+        }
+
+        private IEnumerator WaitUntil(GameHost host, string label, Func<bool> cond)
+        {
+            double start = Time.realtimeSinceStartupAsDouble;
             while (!cond())
             {
                 double now = Time.realtimeSinceStartupAsDouble;
-                if (now > deadline)
-                {
-                    Finish(false, $"stalled waiting for {label} after {timeoutSeconds:F1}s");
-                    yield break;
-                }
-                if (_stall.Check(now, label, serial, timeoutSeconds, label))
+                if (CheckStageWait(_stall, now, start, label, host.View.Current?.Update ?? 0,
+                    StallSeconds, StageLimitSeconds, () => label))
                 {
                     Finish(false, _stall.Message);
                     yield break;
