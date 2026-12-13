@@ -152,10 +152,12 @@ All 32 hooks that stayed `0` in all three runs are scene/feature-unreached (0 sk
 | `0x008640f0` | `Msg_CloseWindow` | msg_skip.rs (trace) | yes | ffx-menu/src/tk.rs:12275 |
 | `0x008641c0` | `AtelDecodeCommand` | atel_shadow.rs (opt; added B255) | yes | ffx-battle/src/atel.rs:56 |
 | `0x008641e0` | `Script_Run` | atel_shadow.rs (opt) | **partly** | Table: helpers.rs:4626,6508,6510; skipped by helpers.rs:1066,1095 (fixed: chained `0x008641c0`, `0x008683e0`) |
-| `0x008653f0` | `AtelDecodeSignal` | atel_shadow.rs (opt) | **partly** | Table: helpers.rs:4634,6598,6607, atel.rs:54; skipped by helpers.rs:1073,4011,7521 & signal.rs:613 (fixed: chained `0x008683e0`, `0x0086e8d0`) |
+| `0x008653f0` | `AtelDecodeSignal` | atel_shadow.rs (opt) | **partly** | Table: helpers.rs:4634,6598,6607, atel.rs:54; skipped by helpers.rs:1073,4011,7521 & signal.rs:613 (fixed: chained `0x008683e0`, `0x0086e8d0` in B255; `0x0086cb00`, `0x00869350` in B264) |
 | `0x00867950` | `Atel_RunCtrlWorkers` | msg_skip.rs | yes | ffx-script/src/vm/bridge/helpers.rs:9238; live 171/165/669 |
 | `0x008683e0` | `Atel_CtrlStart` | atel_shadow.rs (opt; added B255) | yes | ffx-script/src/vm/bridge/helpers.rs:805 (ctrl `+0x50` callback) |
+| `0x00869350` | `AtelExecReturn2` | atel_shadow.rs (opt; added B264) | yes | ffx-battle/src/atel.rs:250, damage_end.rs:108 |
 | `0x0086c8b0` | `Atel_WindowsBusy` | msg_skip.rs | **partly** | Table: helpers.rs:6573, state.rs:1866; live 53/48/222; skipped by helpers.rs:4615 (event init only) |
+| `0x0086cb00` | `AtelInitBasicWork` | atel_shadow.rs (opt; added B264) | yes | ffx-script/src/vm/bridge/helpers.rs:8355,8746,8759,9742 |
 | `0x0086e8d0` | `Atel_RequestBattleEndEntries` | atel_shadow.rs (opt; added B255) | yes | ffx-script/src/vm/bridge/helpers.rs:6408 |
 | `0x008864b0` | `SndGetStreamState` | msg_skip.rs | yes | ffx-battle/src/m5_battle.rs:1746, native_btl2.rs:869; live 0/0/151 |
 | `0x008866b0` | `SndKickFoot` | fxevents.rs | yes | ffx-chara/src/attach.rs:351 |
