@@ -360,6 +360,13 @@ namespace FFXU.Runtime.UI
             // lane B248: the lightning dodge keeps the player's speed by default; x1 holds it like the other mini-games
             Choice(3, "Lightning dodge", () => _prefs.LightningDodgeAtOne ? "Speed x1" : "Player's speed",
                 _ => _prefs.LightningDodgeAtOne = !_prefs.LightningDodgeAtOne, "lightning-dodge-1x");
+            // lane B283 (blitz-techcopy): Blitzball section; auto Tech Copy (default Off)
+            SectionHeader(GamePage, "Blitzball");
+            Choice(GamePage, Blitz.BlitzAutoTechCopy.RowName, () => Blitz.BlitzAutoTechCopy.Label(BlitzAutoTechCopyEffective()),
+                _ => { if (BlitzAutoTechCopyOverridden) return; _prefs.BlitzAutoTechCopy = !_prefs.BlitzAutoTechCopy; },
+                commandLine: BlitzAutoTechCopyOverridden);
+            if (BlitzAutoTechCopyOverridden) _rows[GamePage][_rows[GamePage].Count - 1].Button.AddToClassList("pc-binding-fixed");
+            SettingNote(GamePage, Blitz.BlitzAutoTechCopy.Note);
             Choice(3, "Skip intro · next launch", () => OnOff(_prefs.SkipIntro), _ => _prefs.SkipIntro = !_prefs.SkipIntro, "skip-intro");
             // lane B14 (save-anywhere)
             Choice(3, "Save anywhere", () => _prefs.AnywhereSaves ? "On" : "Off · pure run", _ => _prefs.AnywhereSaves = !_prefs.AnywhereSaves);
@@ -504,6 +511,16 @@ namespace FFXU.Runtime.UI
             _prefs.AlwaysSensor,
             AlwaysSensorArgForTest ?? GameSettings.Arg("always-sensor"),
             AlwaysSensorFlagForTest || GameSettings.Flag("always-sensor"));
+
+        internal static string BlitzAutoTechCopyArgForTest;
+        internal static bool BlitzAutoTechCopyFlagForTest;
+        private static bool BlitzAutoTechCopyOverridden => Blitz.BlitzAutoTechCopy.ResolveOverride(
+            BlitzAutoTechCopyArgForTest ?? GameSettings.Arg(Blitz.BlitzAutoTechCopy.ArgName),
+            BlitzAutoTechCopyFlagForTest || GameSettings.Flag(Blitz.BlitzAutoTechCopy.ArgName)).HasValue;
+        private bool BlitzAutoTechCopyEffective() => Blitz.BlitzAutoTechCopy.IsEnabled(
+            _prefs.BlitzAutoTechCopy,
+            BlitzAutoTechCopyArgForTest ?? GameSettings.Arg(Blitz.BlitzAutoTechCopy.ArgName),
+            BlitzAutoTechCopyFlagForTest || GameSettings.Flag(Blitz.BlitzAutoTechCopy.ArgName));
 
         private string RenderScaleText()
         {
@@ -1620,6 +1637,7 @@ namespace FFXU.Runtime.UI
             game?.SetMessageSkip(MessageSkip.Active);
             game?.SetApShare(ApShare.Active);
             game?.SetAlwaysSensor(AlwaysSensor.Active);
+            game?.SetBlitzAutoTechCopy(Blitz.BlitzAutoTechCopy.Active);
         }
     }
 
