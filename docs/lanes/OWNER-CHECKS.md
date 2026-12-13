@@ -2022,6 +2022,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      then the page.
      Result:
 
+275. **Primers and the minimap** (B297 minimap-fixes, 12f893c9b). In Bikanel (bika02) the Al Bhed primer shows as a
+     pink book on the minimap and the room map; take it and it stays gone after you leave and come back. At Home,
+     use the small room's sphere and walk out: the minimap stays up, also after a battle, Esc, F7 and a load.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

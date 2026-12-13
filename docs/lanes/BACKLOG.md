@@ -2408,7 +2408,10 @@ Read-only copies in `.scratch/owner-2026-12-14/reports/<name>/` (the `last-save/
   - **B296 `water-looks`**: Oasis water should reflect the trees (bika00 1737); flashing water clouds/foam where
     waterfalls meet water (bvyt00 1957, bvyt10 2018_2).
   - **B297 `minimap-fixes`**: Al Bhed primers on the minimap (bika02 1816); minimap gone after leaving Home's
-    small primer room (azit03 1915).
+    small primer room (azit03 1915). **Landed 12f893c9b** (3af2cc3c5; Opus review: land with follow-ups, fixes
+    89c398da8: census pins the 25 placed primers (Primer VIII is given by Rin in mihn0300, never placed), kami0100
+    named the Thunder Plains agency, marker counts sized from the enum); POSTLAND OK. Owner check 275. Nits left:
+    `hides_when_taken` accepts any later `ChrHide 1` in e0; `--map-shots` taps F3 first (booster toast fade).
   - **B298 `model-looks`** (Opus high, started 2026-12-14): Rikku's braids/tassels without hair physics (maca04 1728, azit04 1925 picture; B251
     gave them pins, not physics); Jecht not fully drawn (znkd03 1735); Bahamut's wheel at his feet in his idle
     pose (nagi00 2309); azit04 walls drawn wrong (azit04 1924).
