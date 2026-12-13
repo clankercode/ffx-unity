@@ -84,6 +84,15 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c007", "c107", 1UL << 2));
             // Hiding ALL body parts of c003 hides all of c103.
             Assert.AreEqual(ulong.MaxValue, ModelDetailSettings.RemapHiddenPartsMask("c003", "c103", 0b10111UL));
+            // FFX-2 models (x2_*) ignore partial FFX arm/goggle toggles and hide only when all FFX body parts are hidden.
+            Assert.IsTrue(ModelDetailSettings.IsX2Model("x2_c026"));
+            Assert.IsTrue(ModelDetailSettings.IsX2Model("X2_C001"));
+            Assert.IsFalse(ModelDetailSettings.IsX2Model("c007"));
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c007", "x2_c026", 1UL << 1));
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c007", "x2_c026", 1UL << 2));
+            Assert.AreEqual(ulong.MaxValue, ModelDetailSettings.RemapHiddenPartsMask("c007", "x2_c026", 0b00111UL));
+            Assert.AreEqual(0UL, ModelDetailSettings.RemapHiddenPartsMask("c002", "x2_c001", 1UL << 2));
+            Assert.AreEqual(ulong.MaxValue, ModelDetailSettings.RemapHiddenPartsMask("c002", "x2_c001", 0b00101UL));
         }
 
         [Test]

@@ -812,6 +812,11 @@ namespace FFXU.Runtime
             // lane B168: the stand-in humanoid in place of a chosen character (dev switch, either look)
             if (Animation.StandInHumanoid.Wants(n.GameModel) && AttachStandIn(n)) return;
             bool swapped = !string.Equals(n.GameModel, n.Model, StringComparison.OrdinalIgnoreCase);
+            if (swapped && Looks.ModelDetail.ModelDetailSettings.IsX2Model(n.Model))
+            {
+                AttachX2Canonical(n, seed);
+                return;
+            }
             if (swapped)
             {
                 var skelMap = BuildModelRetarget(n.GameModel, n.Model);
@@ -846,6 +851,50 @@ namespace FFXU.Runtime
             n.MappedTried = WantsMappedView();
             n.MappedView = n.MappedTried ? CreateMappedView(n) : null;
             if (n.MappedTried) AttachIdentityRetarget(n);
+        }
+
+        /// <summary>
+        /// Lane B302 (Part 1 prototype): drives an FFX-2 character model (<c>x2_*</c>) from FFX's live skeleton via
+        /// canonical rig retargeting (<see cref="Animation.RetargetRig.Build"/>), using both models' <c>.rig.json</c> maps.
+        /// </summary>
+        private void AttachX2Canonical(ActorNode n, int seed)
+        {
+            var driver = new BoneDriver(n.Instance!);
+            var gameMap = _library != null ? Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true)) : null;
+            var shownMap = _library != null ? Animation.RigMaps.For(n.Model, _library.Path("chr", n.Model, quiet: true)) : null;
+            if (gameMap != null && shownMap != null && gameMap.Kind == Animation.RigKind.Person && shownMap.Kind == Animation.RigKind.Person)
+            {
+                var shownNames = new string?[driver.BoneCount];
+                for (int i = 0; i < driver.BoneCount; i++)
+                {
+                    int elem = driver.Descs[i].Element;
+                    if (elem >= 0)
+                    {
+                        string name = shownMap.BoneOn(elem);
+                        if (name.Length > 0) shownNames[i] = name;
+                    }
+                }
+                var rig = Animation.RetargetRig.Build(
+                    gameMap, shownNames, driver.Descs,
+                    n.Instance!.Root.transform.localRotation,
+                    1f, Vector3.zero, Animation.HipsScaling.LegLength);
+                driver.Retarget = new Animation.RetargetState(rig) { GameMap = gameMap };
+                driver.RetargetAlways = true;
+                Debug.Log($"ffx x2-models: retarget {n.GameModel} -> {n.Model} ({rig.Mapped} canonical bones, "
+                    + $"{rig.Elements.Length} game elements, hips x{rig.HipsScale:F4}, followers={rig.HelperFollowers}, cloth={n.Instance.Cloth.Count})");
+            }
+            else
+            {
+                Debug.LogWarning($"ffx x2-models: missing person RigMap for {n.GameModel} (has={gameMap != null}) or {n.Model} (has={shownMap != null})");
+            }
+            n.Bones = driver;
+            n.Blink = CreateBlink(n.Instance!, n.GameModel, n.Model, seed, shownMap);
+            n.RetargetView = null;
+            n.ClothChains = null;
+            n.MappedTried = true;
+            n.MappedView = gameMap != null && shownMap != null
+                ? Animation.RigMappedView.Create(n, gameMap, shownMap, n.Instance!.Root.transform)
+                : null;
         }
 
         /// <summary>Lane B168: <c>--rig-seam=identity</c> also poses the game's own skeleton through the retarget
@@ -1157,7 +1206,8 @@ namespace FFXU.Runtime
                 if (asset is { IsCompleted: true } && (asset.Result == null || !asset.IsCompletedSuccessfully))
                 { _unreadable.Add(pair.Key); continue; }
                 if (started >= 1 || !lowReady || asset is not { IsCompletedSuccessfully: true, Result: not null }) continue;
-                StartStage(pair.Key, asset.Result, swapped);
+                bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsX2Model(visual);
+                StartStage(pair.Key, asset.Result, drapeCloth);
                 started++;
             }
             // Hold a staged instance aside, not on the live slot. The reveal counts it as ready; if the pool
@@ -1251,7 +1301,9 @@ namespace FFXU.Runtime
 
         private Looks.ModelDetail.ClothRetargetMap? BuildClothRetarget(string gameModel, string visualModel)
         {
-            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase) || _library == null)
+            if (string.Equals(gameModel, visualModel, StringComparison.OrdinalIgnoreCase)
+                || Looks.ModelDetail.ModelDetailSettings.IsX2Model(visualModel)
+                || _library == null)
                 return null;
             var lowPath = _library.Path("chr", gameModel);
             var highPath = _library.Path("chr", visualModel);
@@ -1922,10 +1974,11 @@ namespace FFXU.Runtime
                     bool lowReady = !swapped || _library.Path("chr", a.Model) != null || _library.Failed("chr", a.Model);
                     if (lowReady && visualLoad?.IsCompletedSuccessfully == true && visualLoad.Result != null)
                     {
-                        var clothRetarget = swapped ? BuildClothRetarget(a.Model, visual) : null;
+                        bool drapeCloth = swapped && !Looks.ModelDetail.ModelDetailSettings.IsX2Model(visual);
+                        var clothRetarget = drapeCloth ? BuildClothRetarget(a.Model, visual) : null;
                         // Lane B246: a room not shown yet waits for its characters' hair under the cover; a character that
                         // arrives in play is shown on the plain meshes at once and takes its hair when it is ready.
-                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, swapped, clothRetarget,
+                        n.Loading = visualLoad.Result.Instantiate(n.Root.transform, _cancel.Token, drapeCloth, clothRetarget,
                             waitHair: _revealLevel != MapLevel);
                     }
                 }
@@ -2040,7 +2093,7 @@ namespace FFXU.Runtime
                 // lane B166: a prop the game holds is re-placed on its holder's socket after the poses (replacements only)
                 // review (B168): and on the stand-in, in either look (it is retargeted in both)
                 // lane B176: and on swapped high-detail field models (posed through the animation layer)
-                if ((mappedSeam || standIns || highDetail) && a.Parent >= 0 && over == null) _socketProps.Add(n);
+                if ((mappedSeam || standIns || highDetail || Looks.ModelDetail.ModelDetailSettings.HasX2Proto) && a.Parent >= 0 && over == null) _socketProps.Add(n);
                 // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
                 var size = RootScale(a.World);
                 if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);

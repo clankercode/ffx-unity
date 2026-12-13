@@ -20,9 +20,17 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private static bool _parsedCli;
         private static bool? _cliSmoothHands;
         private static bool? _cliHighDetailField;
+        private static Dictionary<string, string>? _cliX2Proto;
         private static bool? _testSmoothHands;
         private static bool? _testHighDetailField;
         private static int _revision;
+
+        /// <summary>True when <paramref name="model"/> names an FFX-2 character model (<c>x2_*</c>).</summary>
+        public static bool IsX2Model(string? model) =>
+            !string.IsNullOrEmpty(model) && model.StartsWith("x2_", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>True when the dev-only <c>--x2-proto=...</c> prototype override is active.</summary>
+        public static bool HasX2Proto { get { EnsureCli(); return _cliX2Proto != null && _cliX2Proto.Count > 0; } }
 
         /// <summary>
         /// Verified low-poly gameplay to high-poly cutscene character pairs in FFX_Data.vbf.
@@ -160,7 +168,12 @@ namespace FFXU.Runtime.Looks.ModelDetail
         /// <summary>Pure resolver used by runtime and EditMode tests.</summary>
         public static string ResolveModel(string gameModel, bool enabled, bool classic, bool inBattle)
         {
-            if (inBattle || !enabled || classic || string.IsNullOrEmpty(gameModel))
+            if (string.IsNullOrEmpty(gameModel))
+                return gameModel;
+            EnsureCli();
+            if (_cliX2Proto != null && _cliX2Proto.TryGetValue(gameModel, out var x2Model))
+                return x2Model;
+            if (inBattle || !enabled || classic)
                 return gameModel;
             return HighPolyMap.TryGetValue(gameModel, out var high) ? high : gameModel;
         }
@@ -216,8 +229,8 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 return ((lowMask & 1UL) << 1) | ((lowMask & 2UL) >> 1);
             }
 
-            // c102..c108 have eyeballs + one unified full-body model id (no separate arm/skirt/goggle sub-models).
-            // Only hide all parts of c10x if every body part of c00x is hidden at once.
+            // c102..c108 and FFX-2 models (x2_*) use different ffx_model_id layouts than FFX c00x.
+            // Only hide all parts if every body part of the game model is hidden at once.
             if (LowBodyPartMasks.TryGetValue(gameModel, out ulong allBody)
                 && allBody != 0UL
                 && (lowMask & allBody) == allBody)
@@ -261,6 +274,25 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 ?? ParseSwitch(GameSettings.Arg("high-poly-models"));
             if (!_cliHighDetailField.HasValue && (GameSettings.Flag("high-detail-field-models") || GameSettings.Flag("high-poly-models")))
                 _cliHighDetailField = true;
+
+            _cliX2Proto = BuildFlavor.IsDev ? ParseX2Proto(GameSettings.Arg("x2-proto")) : null;
+        }
+
+        private static Dictionary<string, string>? ParseX2Proto(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in raw.Split(','))
+            {
+                var trimmed = entry.Trim();
+                int sep = trimmed.IndexOf(':');
+                if (sep <= 0 || sep + 1 >= trimmed.Length) continue;
+                string from = trimmed.Substring(0, sep).Trim();
+                string to = trimmed.Substring(sep + 1).Trim();
+                if (from.Length > 0 && IsX2Model(to))
+                    map[from] = to.ToLowerInvariant();
+            }
+            return map.Count > 0 ? map : null;
         }
 
         /// <summary>For EditMode tests only: overrides preferences deterministically.</summary>
@@ -285,6 +317,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             _parsedCli = false;
             _cliSmoothHands = null;
             _cliHighDetailField = null;
+            _cliX2Proto = null;
             _testSmoothHands = null;
             _testHighDetailField = null;
             _revision++;
