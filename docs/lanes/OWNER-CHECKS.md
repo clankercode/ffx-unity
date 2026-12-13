@@ -1831,6 +1831,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      - Developer save 27, walk to Luca (map 77) and talk to the person with a two-line talk, pressing confirm fast:
        line 2 must not close on the same burst of presses.
      Result:
+240. **Place names in your language, sphere grid status hint** (B256 ui-followups, a79e4ee53).
+     - Settings › Text language "Game default", developer save 51 (Thunder Plains): the place-name pill reads
+       "Thunder Plains - South" in English, not Japanese. With Japanese text it reads 雷平原・南部.
+     - Developer save 109, open the Sphere Grid in a 4:3 window: the "[V]: Display Status" box sits below the stats
+       row, not over it. Try 16:9 and 21:9 too.
+     Result:
 
 ## Done
 

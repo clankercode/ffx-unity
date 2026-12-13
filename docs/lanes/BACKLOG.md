@@ -856,7 +856,12 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   (c) Luca/Besaid still 33/46 px left of their stops, text ~16 px low: compare with a real kami0000 capture;
   (d) a few MessageView.cs lines over 120 chars; (e) glyph scan misses Lua mod UI and run-time decoded text.
   (a), (b), (d) and B248's (f) place-name pill language → **lane B256 `ui-followups`** (agy Neon, 2026-12-13 11:1x).
-  B256 ready cd089006a (all four done; grid stats were already equipment-adjusted) → Opus-medium review.
+  **B256 landed a79e4ee53** (owner check 240; agy Neon lane, Opus medium review: land with follow-ups, no fixes).
+  A missing `Language=` in GameSetting.ini now gets FFXU's language (setup choice, else en), so the game and FFXU
+  agree; the grid docks sit in a flex column below the stats row at every aspect from frame 0; grid stats were
+  already equipment-adjusted (tests added); MessageView.cs wrapped to 120. 178/178, sweep 3/3. Follow-ups: (a) the
+  docks lost their 160 px minimum height (very short windows); (b) dead fallback branch in `SyncDockLayout`;
+  (c) the default "explore" grid self-test stalled walking to an NPC on devsave 109 (likely older).
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
   **B246 landed 2de672617** (owner check 237; Opus-high review: land with follow-ups, 7 fix commits). Hair is
