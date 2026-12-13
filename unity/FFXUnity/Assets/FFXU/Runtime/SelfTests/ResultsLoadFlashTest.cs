@@ -25,8 +25,9 @@ namespace FFXU.Runtime.SelfTests
     /// <item><c>--rlf-clip=DIR</c>: 60 fps <see cref="FrameClip"/> of battle #1's end through results and back to field.</item>
     /// <item><c>--rlf-log=FILE</c>: per-frame CSV around every battle end (default <c>results-load-flash.csv</c> in data dir).</item>
     /// <item><c>--rlf-allow-flash</c>: report flash counts without failing (for before-fix evidence).</item>
-    /// <item><c>--rlf-music-gaps</c> (lane B190): also fail when a battle's start (its request until 2 s after it drew)
-    /// paused the game's mix or the output ran dry; each battle line reports both either way.</item>
+    /// <item><c>--rlf-music-gaps</c> (lanes B190, B279): also fail when a battle start, battle end/results/field return
+    /// (<c>startPauses</c>, <c>endPauses</c>), or cold room change (<c>--rlf-mode=room</c>) paused the game's mix or the
+    /// output ran dry; each battle/room line reports both either way.</item>
     /// <item><c>--rlf-room-jump=MAP</c> or <c>--rlf-room-devsave=N</c>: target for <c>--rlf-mode=room</c>.</item>
     /// <item><c>--rlf-census=DIR</c> (lane B248 review): a texture census of each battle's end and the 3 s after it
     /// (<see cref="TextureCensus"/>): <c>census.csv</c>, new render textures' contents and saturated frames as JPEGs.</item>
@@ -44,10 +45,11 @@ namespace FFXU.Runtime.SelfTests
         private double[] _speeds = { 1.0, 4.0 };
         private string _always1xMode = "on";
         private bool _allowFlash;
-        /// <summary>Lane B190 (<c>--rlf-music-gaps</c>): fail when a battle's start paused the game's mix (a gap in
-        /// its intro music) or the output ran dry.</summary>
+        /// <summary>Lane B190/B279 (<c>--rlf-music-gaps</c>): fail when a battle's start, end or room return paused the
+        /// game's mix (a gap in the music) or the output ran dry.</summary>
         private bool _musicGaps;
         private int _totalStartPauses;
+        private int _totalEndPauses;
         private long _totalStartUnderruns;
         private string? _clipDir;
         /// <summary>Lane B248 review (<c>--rlf-census=DIR</c>): every texture new or re-made from the results until 3 s
@@ -221,8 +223,8 @@ namespace FFXU.Runtime.SelfTests
                     if (!inEndWindow && sawCleanBattle && (now - cleanBattleAt > 0.3)
                         && (end.Open || viewOpen || !battle || s.World.Level != battleLevel || fadeOut))
                     {
-                        // the start's window ends with the battle (a short won battle can end within 2 s; the field
-                        // room after it is another music start, with its own long hold that may pause the sound)
+                        // the start's window ends with the battle (a short won battle can end within 2 s; the end
+                        // window below separately counts pauses through results and the field return)
                         if (startPauses < 0)
                         {
                             startPauses = AudioPause.NativePauses - pauses0;
@@ -391,13 +393,16 @@ namespace FFXU.Runtime.SelfTests
                 }
 
                 if (startPauses < 0) { startPauses = AudioPause.NativePauses - pauses0; startUnderruns = host.Game.State.AudioUnderruns - underruns0; }
+                int totalPauses = AudioPause.NativePauses - pauses0;
+                int endPauses = Math.Max(0, totalPauses - startPauses);
                 _totalStartPauses += startPauses;
+                _totalEndPauses += endPauses;
                 _totalStartUnderruns += startUnderruns;
                 battlesDone++;
                 _totalShownFrames += shownFrames;
                 _totalFlashEvents += flashEvents;
                 if (maxAlpha > _overallMaxAlpha) _overallMaxAlpha = maxAlpha;
-                string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3},startPauses={startPauses},startUnderruns={startUnderruns}";
+                string line = $"#{b + 1}(x{speed:F0},a1x={(always1x ? 1 : 0)},res={(sawResults ? 1 : 0)}):waitF={waitingFrames},maxWait={maxWaitMs:F0}ms,shownF={shownFrames},flashes={flashEvents},maxA={maxAlpha:F3},startPauses={startPauses},endPauses={endPauses},startUnderruns={startUnderruns}";
                 perBattle.Add(line);
                 Debug.Log("ffx rlf: battle " + line);
 
@@ -417,13 +422,15 @@ namespace FFXU.Runtime.SelfTests
             AlwaysAtOne.Forced = null;
             host.Game?.SetSpeed(1.0);
             bool ok = battlesDone == _battleCount && (_allowFlash || _totalShownFrames == 0)
-                && (!_musicGaps || _totalStartPauses == 0 && _totalStartUnderruns == 0);
-            Finish(ok, $"{_mode}: {battlesDone}/{_battleCount} battles, totalShownFrames={_totalShownFrames}, flashEvents={_totalFlashEvents}, maxAlpha={_overallMaxAlpha:F3}, startPauses={_totalStartPauses}, startUnderruns={_totalStartUnderruns}; {string.Join("; ", perBattle)}");
+                && (!_musicGaps || _totalStartPauses == 0 && _totalEndPauses == 0 && _totalStartUnderruns == 0);
+            Finish(ok, $"{_mode}: {battlesDone}/{_battleCount} battles, totalShownFrames={_totalShownFrames}, flashEvents={_totalFlashEvents}, maxAlpha={_overallMaxAlpha:F3}, startPauses={_totalStartPauses}, endPauses={_totalEndPauses}, startUnderruns={_totalStartUnderruns}; {string.Join("; ", perBattle)}");
         }
 
         private IEnumerator RunRoomChange(GameHost host, LoadingScreen screen, Func<bool> late)
         {
             string fromLevel = host.View.Current!.World.Level;
+            int pauses0 = AudioPause.NativePauses;
+            long underruns0 = host.Game!.State.AudioUnderruns;
             int jumpMap = GameSettings.Int("rlf-room-jump", 0);
             int devSave = GameSettings.Int("rlf-room-devsave", 0);
             if (jumpMap > 0)
@@ -469,9 +476,13 @@ namespace FFXU.Runtime.SelfTests
             }
 
             if (!arrived) { Finish(false, $"room change from {fromLevel} never completed"); yield break; }
-            bool ok = shownFrames > 0;
-            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}");
-            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}");
+            for (double until = Time.realtimeSinceStartupAsDouble + 1.0; Time.realtimeSinceStartupAsDouble < until && !late();)
+                yield return new WaitForEndOfFrame();
+            int pauses = AudioPause.NativePauses - pauses0;
+            long underruns = host.Game!.State.AudioUnderruns - underruns0;
+            bool ok = shownFrames > 0 && (!_musicGaps || pauses == 0 && underruns == 0);
+            Debug.Log($"ffx rlf: room change {fromLevel} -> {toLevel}: wait={waitMs:F0}ms, waitingFrames={waitingFrames}, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
+            Finish(ok, $"room {fromLevel}->{toLevel}: wait={waitMs:F0}ms, shownFrames={shownFrames}, maxAlpha={maxAlpha:F3}, pauses={pauses}, underruns={underruns}");
         }
 
         private static bool CleanField(GameHost host) =>
