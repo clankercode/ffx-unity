@@ -47,6 +47,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private MenuNavRepeat _navRepeat;
         private bool _navActive;
         private bool _navWaitRelease;
+        private int _confirmTakenFrame = -1;
 
         private const byte TapUp = 1 << 0, TapDown = 1 << 1, TapLeft = 1 << 2, TapRight = 1 << 3;
         private const byte TapConfirm = 1 << 4, TapCancel = 1 << 5;
@@ -151,6 +152,15 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return false;
             }
 
+            // Review fix (B293): a layout move walks the game's cursor through the modes between (one tap per grid step,
+            // a few updates apart), so a raw Confirm in that window would equip a mode the player never saw lit. While a
+            // walk is in flight, Confirm is FFXU's: walk on to the drawn highlight, then confirm there.
+            if (_driver.FocusedModeTarget >= 0 && GameInput.ConfirmPressedThisFrame() && TakeConfirmDuringWalk(_navState, now))
+            {
+                GameInput.WithholdConfirmPress();
+                _confirmTakenFrame = Time.frameCount;
+            }
+
             var held = GameInput.ReadHeldDirection();
             if (!_navActive)
             {
@@ -168,6 +178,24 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (step != MenuNavDirection.None)
                 ApplyLayoutDirection(_navState, step, now);
             return true;
+        }
+
+        /// <summary>
+        /// Turns a Confirm pressed while a layout walk is in flight into "walk to the drawn highlight, then confirm"
+        /// (the driver's click-to-equip goal). False when no walk is in flight or the target mode is unknown.
+        /// </summary>
+        internal bool TakeConfirmDuringWalk(OverdriveMenuState st, double now)
+        {
+            int target = _driver.FocusedModeTarget;
+            if (target < 0 || !ShouldUseLayoutNav(st)) return false;
+            int total = Math.Min((int)st.ModeCount, OverdriveMenuState.MaxModes);
+            for (int i = 0; i < total; i++)
+            {
+                var r = st.Modes[i];
+                if (r.Learned && r.GameListIndex == target)
+                    return _driver.ClickMode(target, r.ModeId, st, now);
+            }
+            return false;
         }
 
         internal int StepLayoutDirectionForTest(MenuNavDirection direction, double now) =>
@@ -534,8 +562,10 @@ namespace FFXU.Runtime.UI.FieldMenu
                 && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
                 && !s.Menus.EscMenu && (s.Menus.MainMask & (1u << Bit)) != 0 && _state.Open && !_state.IsFallback;
             bool effectiveBlocked = blocked || host.Captured || RoomMap.MapView.Active || StateOverlay.FullOpen;
+            // The Confirm the layout walk took this frame (SyncLayoutNav) is the goal's own, not a player override.
+            bool confirmTaken = _confirmTakenFrame == Time.frameCount;
             bool playerActed = !effectiveBlocked && (_driver.Busy || _ownedTapMask != 0 || _inspectedModeId >= 0)
-                && (_navActive ? PlayerPressedNonDirectionalNavKey() : PlayerPressedNavKey());
+                && (_navActive ? PlayerPressedNonDirectionalNavKey(confirmTaken) : PlayerPressedNavKey());
             if (playerActed && _inspectedModeId >= 0)
             {
                 _inspectedModeId = -1;
@@ -672,16 +702,20 @@ namespace FFXU.Runtime.UI.FieldMenu
                 || (w > 0f && w <= StatusOverdriveTheme.CompactViewportWidth);
         }
 
-        private static bool PlayerPressedNonDirectionalNavKey()
+        private static bool PlayerPressedNonDirectionalNavKey(bool confirmTaken)
         {
             if (PcMenuRouting.MouseBack) return true;
             var kb = Keyboard.current;
-            if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
-                || kb.cKey.wasPressedThisFrame || kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame))
+            if (kb != null && (kb.xKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame))
+                return true;
+            if (!confirmTaken && kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame
+                || kb.cKey.wasPressedThisFrame))
                 return true;
             var pad = Gamepad.current;
-            if (pad != null && (pad.buttonSouth.wasPressedThisFrame || pad.buttonEast.wasPressedThisFrame
+            if (pad != null && (pad.buttonEast.wasPressedThisFrame
                 || pad.leftShoulder.wasPressedThisFrame || pad.rightShoulder.wasPressedThisFrame))
+                return true;
+            if (!confirmTaken && pad != null && pad.buttonSouth.wasPressedThisFrame)
                 return true;
             return false;
         }

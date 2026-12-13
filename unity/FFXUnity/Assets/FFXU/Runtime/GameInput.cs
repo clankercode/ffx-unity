@@ -94,6 +94,67 @@ namespace FFXU.Runtime
         private const int ArrowUp = 0xc8, ArrowDown = 0xd0, ArrowLeft = 0xcb, ArrowRight = 0xcd;
         private const int StickNavDeadzone = 6000;
 
+        /// <summary>The pad action the game takes as Confirm (the South button's bit).</summary>
+        internal const int PadConfirmAction = 0x1000;
+
+        /// <summary>Whether a keyboard action is one the game's menus take as Confirm (its Confirm key, C, or Enter, the
+        /// scan the menu drivers tap).</summary>
+        internal static bool IsConfirmKeyAction(int action) => action is ConfirmAction or 0x1c;
+
+        /// <summary>
+        /// Lane B293 review: whether the player pressed, this frame, a key or pad button the game would take as
+        /// Confirm (after the player's bindings and own-mode keys). Zero allocation.
+        /// </summary>
+        internal static bool ConfirmPressedThisFrame() => ScanConfirm(withhold: false);
+
+        /// <summary>
+        /// Keeps every Confirm control pressed this frame from the game until it is let go (a page that answers the
+        /// press itself, e.g. by walking the game's cursor to the drawn highlight first). Call before <see cref="Poll"/>.
+        /// </summary>
+        internal static void WithholdConfirmPress() => ScanConfirm(withhold: true);
+
+        private static bool ScanConfirm(bool withhold)
+        {
+            bool any = false;
+            var prefs = UserSettings.Current;
+            var kb = Keyboard.current;
+            if (kb != null && !SpeedChord(kb))
+            {
+                foreach (var key in kb.allKeys)
+                {
+                    if (!key.wasPressedThisFrame || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                    int action = own >= 0 ? own : ActionOf(prefs, source, false);
+                    if (!IsConfirmKeyAction(action)) continue;
+                    any = true;
+                    if (withhold) WithholdUntilReleased(source);
+                }
+            }
+            var pad = Gamepad.current;
+            if (pad != null)
+            {
+                for (int bit = 0; bit < PadCount; bit++)
+                {
+                    int source = 1 << bit;
+                    if (ActionOf(prefs, source, true) != PadConfirmAction) continue;
+                    if (PadButton(pad, source) is not { wasPressedThisFrame: true }) continue;
+                    any = true;
+                    if (withhold) WithholdPadButtonUntilReleased((ushort)source);
+                }
+            }
+            return any;
+        }
+
+        /// <summary>The pad control behind a raw pad bit (the mapping <see cref="ReadPad"/> uses), or null.</summary>
+        private static ButtonControl? PadButton(Gamepad p, int bit) => bit switch
+        {
+            0x1 => p.dpad.up, 0x2 => p.dpad.down, 0x4 => p.dpad.left, 0x8 => p.dpad.right,
+            0x10 => p.startButton, 0x20 => p.selectButton, 0x40 => p.leftStickButton, 0x80 => p.rightStickButton,
+            0x100 => p.leftShoulder, 0x200 => p.rightShoulder,
+            0x1000 => p.buttonSouth, 0x2000 => p.buttonEast, 0x4000 => p.buttonWest, 0x8000 => p.buttonNorth,
+            _ => null,
+        };
+
         /// <summary>Clears directional bits (D-pad 0..3) and left stick from a pad packet (lane B293).</summary>
         internal static void SuppressPadDirections(ref PadState state)
         {
