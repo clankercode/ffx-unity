@@ -459,6 +459,110 @@ namespace FFXU.Tests
             }
         }
 
+        /// <summary>
+        /// Review (B293): the census above uses short English labels, which fit on one line even with wrapping back on.
+        /// Translated labels run much longer, so this pass feeds German/French-length labels (invented, not game text) at
+        /// the slider's ends and checks each row stays one line, its children stay inside it (shrunk or ellipsized),
+        /// and the row itself stays inside the safe area (no spill off-screen).
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(3)]
+        public void HeadersWithLongTranslatedLabelsStayOneLineInsideTheScreen(int repeat)
+        {
+            // repeat 3 forces labels far past any row, so the shrink/ellipsis path (not spare room) keeps one line.
+            string L(string s) => repeat == 1 ? s : string.Concat(System.Linq.Enumerable.Repeat(s + " ", repeat)).Trim();
+            float[] scales = { 0.27f, 1.00f, 1.62f };
+            void Check(LayoutHost host, (string Name, VisualElement Element)[] rows)
+            {
+                foreach (var (vpName, w, h) in Viewports)
+                {
+                    foreach (float scale in scales)
+                    {
+                        host.LayoutAt(w, h, scale);
+                        Rect safe = host.Safe.worldBound;
+                        string tag = $"{vpName} ({w}x{h}) @{Mathf.RoundToInt(scale * 100)}% long labels";
+                        foreach (var (name, el) in rows)
+                        {
+                            AssertSingleLine(el, $"{name} {tag}");
+                            Rect r = el.worldBound;
+                            Assert.That(r.xMax, Is.LessThanOrEqualTo(safe.xMax + 1.5f),
+                                $"{name} {tag}: row spills past the safe area (row={r}, safe={safe})");
+                            Assert.That(r.xMin, Is.GreaterThanOrEqualTo(safe.xMin - 1.5f),
+                                $"{name} {tag}: row starts left of the safe area (row={r}, safe={safe})");
+                        }
+                    }
+                }
+            }
+
+            using (var host = new LayoutHost())
+            {
+                var items = new ItemsPage(host.Safe, null);
+                var st = new ItemsState
+                {
+                    Flags = ItemsState.FlagOpen | ItemsState.FlagInputReady | ItemsState.FlagKeyItemsEnabled,
+                    Focus = ItemsFocus.Bar,
+                    BarCount = 4,
+                    ListTotal = 20,
+                };
+                st.BarLabels[0] = Encoding.UTF8.GetBytes(L("Verwenden"));
+                st.BarLabels[1] = Encoding.UTF8.GetBytes(L("Automatisch sortieren"));
+                st.BarLabels[2] = Encoding.UTF8.GetBytes(L("Ausrüstungsgegenstände sortieren"));
+                st.BarLabels[3] = Encoding.UTF8.GetBytes(L("Objets importants et spéciaux"));
+                items.RenderStagedForTest(st, null, new FakeItemsText(), classic: false);
+                Check(host, new[]
+                {
+                    ("Items titleRow", host.Safe.Q<VisualElement>("items-title-row")),
+                    ("Items bar", host.Safe.Q<VisualElement>("items-bar")),
+                });
+            }
+
+            using (var host = new LayoutHost())
+            {
+                var od = new OverdrivePage(host.Safe, null);
+                var st = new OverdriveMenuState
+                {
+                    Flags = OverdriveMenuState.FlagOpen | OverdriveMenuState.FlagInputReady,
+                    Focus = OverdriveFocus.ModesList,
+                    ChrId = 3,
+                    BarCursor = 1,
+                    ModeCount = 17,
+                    LearnedModeCount = 3,
+                    LimitCharge = 55,
+                    LimitChargeMax = 100,
+                    CategoryName = Encoding.UTF8.GetBytes(L("Überschallgeschwindigkeitstechniken")),
+                };
+                st.BarLabels[0] = Encoding.UTF8.GetBytes(L("Techniques de dépassement"));
+                st.BarLabels[1] = Encoding.UTF8.GetBytes(L("Modes de dépassement actifs"));
+                od.RenderStagedForTest(st, null, new FakeSoText(), classic: false);
+                var header = host.Safe.Q<VisualElement>("overdrive-header");
+                Check(host, new[]
+                {
+                    ("Overdrive titleRow", header.Q(className: "so-title-row")),
+                    ("Overdrive gaugeRow", header.Q(className: "so-od-gauge-row")),
+                    ("Overdrive tabs", host.Safe.Q<VisualElement>("overdrive-tabs")),
+                });
+            }
+
+            using (var host = new LayoutHost())
+            {
+                var status = new StatusPage(host.Safe, null);
+                var st = new StatusPageState
+                {
+                    Flags = StatusPageState.FlagOpen | StatusPageState.FlagInputReady,
+                    ChrId = 3,
+                    SubPage = -1,
+                    SlvAvailable = 99,
+                    MemberCount = 7,
+                    ModeName = Encoding.UTF8.GetBytes(L("Kameradschaftlichkeitsmodus")),
+                };
+                status.RenderStagedForTest(st, null, new FakeSoText(), classic: false);
+                Check(host, new[]
+                {
+                    ("Status titleRow", host.Safe.Q<VisualElement>("status-header").Q(className: "so-title-row")),
+                });
+            }
+        }
+
         [Test]
         public void TriangleMenuHeaderStyleRulesForbidWrapping()
         {
