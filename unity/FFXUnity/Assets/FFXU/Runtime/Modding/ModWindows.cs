@@ -497,8 +497,11 @@ namespace FFXU.Modding
                 insetX = -_safe.layout.x; insetY = -_safe.layout.y;
             }
             if (v.Root.layout.width > 0f && v.Root.layout.height > 0f) { v.W = v.Root.layout.width; v.H = v.Root.layout.height; }
+            // Lane B252: FFXU's own battle HUD at the top centre (the camera toolbar) is kept clear
+            var keepOut = FFXU.Runtime.UI.Battle.BattleCameraBar.DrawnBound;
+            if (keepOut.width > 0f) keepOut = layer.WorldToLocal(keepOut);
             var p = FollowPlacement.Place(true, at.X * rootW + insetX + v.Window.X, at.Y * rootH + insetY + v.Window.Y,
-                at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height);
+                at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height, keepOut);
             if (!p.Shown) { HidePin(v); return false; }
             var st = v.Root.style;
             if (st.left.keyword != StyleKeyword.Undefined || st.left.value.value != p.X) st.left = p.X;
