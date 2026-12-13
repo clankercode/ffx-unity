@@ -543,6 +543,54 @@ namespace FFXU.Tests
             Assert.That((lx, ly), Is.EqualTo(((short)3000, (short)-2000)));
         }
 
+        [Test]
+        public void WrappedMultiRowPartyPickerUsesSharedLayoutNavAndFocusesWithoutConfirming()
+        {
+            // 7 members laid out in 2 rows (4 on row 0: 0,1,2,3; 3 on row 1: 4,5,6).
+            var state = State(Record(PickerMode.Select, PartyPickerState.FlagInputReady,
+                new byte[] { 0, 1, 2, 3, 4, 5, 6 }, 7, 0));
+
+            Assert.That(PartyPickerView.ShouldUseGridNav(state, perRow: 7), Is.False, "single row uses HorizontalListNav");
+            Assert.That(PartyPickerView.ShouldUseGridNav(state, perRow: 4), Is.True, "two rows use layout-driven grid nav");
+
+            // Row 0 -> Row 1 with Down; Row 1 -> Row 0 with Up; Left/Right along each row.
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 0, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(4));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 1, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(5));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 2, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(6));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 3, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(6),
+                "short second row falls back to nearest card below");
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 4, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Up), Is.EqualTo(0));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 5, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Right), Is.EqualTo(6));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 5, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Left), Is.EqualTo(4));
+
+            // Greyed-out (unselectable) cards in single-target mode are skipped cleanly.
+            var targetState = State(Record(PickerMode.Target,
+                (byte)(PartyPickerState.FlagInputReady | PartyPickerState.FlagSingle),
+                new byte[] { 0, 1, 2, 3, 4, 5, 6 }, 7, 0, mask: (1 << 0) | (1 << 2) | (1 << 4), ctrl: 5));
+            Assert.That(PartyPickerView.ResolveGridMove(targetState, 4, 0, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Right), Is.EqualTo(2),
+                "greyed row 1 is skipped when moving Right from 0");
+            Assert.That(PartyPickerView.ResolveGridMove(targetState, 4, 0, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(4),
+                "Down from 0 lands on row 4 directly below");
+
+            // Focus walks the game's vertical list cursor (wrap-aware: 0 -> 4 takes 3 Up taps) and stops without Confirm.
+            var driver = new PartyPickerDriver();
+            Assert.That(driver.Focus(4, state, 1.0), Is.True);
+            Assert.That(driver.FocusedTargetRow, Is.EqualTo(4));
+            Assert.That(driver.NextScan(state, true, false, false, 1.0), Is.EqualTo(PartyPickerDriver.ScanUp));
+            state.Update += PartyPickerDriver.SettleUpdates;
+            state.Cursor = 4;
+            Assert.That(driver.NextScan(state, true, false, false, 1.2), Is.EqualTo(0),
+                "Focus stops at target row without sending Confirm");
+            Assert.That(driver.Busy, Is.False);
+
+            // SuppressPadDirections strips D-pad and left stick while keeping face/shoulder buttons.
+            var pad = new FFXU.Interop.PadState { Buttons = 0x100f, ThumbLX = 20000, ThumbLY = -20000 };
+            GameInput.SuppressPadDirections(ref pad);
+            Assert.That(pad.Buttons, Is.EqualTo((ushort)0x1000));
+            Assert.That(pad.ThumbLX, Is.EqualTo((short)0));
+            Assert.That(pad.ThumbLY, Is.EqualTo((short)0));
+        }
+
         /// <summary>
         /// Lane B252: a weapon or armour model's root in the picker is the holder's element frame itself, moved by the
         /// point's offset in that frame. The game's matrices say so (<c>--pose-gear</c>: every party weapon's root in its

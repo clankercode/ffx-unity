@@ -449,5 +449,76 @@ namespace FFXU.Tests
             Assert.That(odDriver.RequestCancel(od, 5.0 + OverdriveDriver.CommitHoldSeconds + 0.01), Is.True);
             Assert.That(odDriver.NextScan(od, true, false, false, 6.1), Is.EqualTo(OverdriveDriver.ScanCancel));
         }
+
+        [Test]
+        public void OverdriveModesArrowNavigationFollowsSeventeenModeLayoutNotPackedGameGrid()
+        {
+            // Reproduces owner bug report 2026-12-13_1745_bika01:
+            // Full 17-mode layout (2 columns): Stoic at display 0 (row 0, col 0; game 0),
+            // Comrade at display 2 (row 1, col 0; game 1), Slayer at display 8 (row 4, col 0; game 2).
+            var st = new OverdriveMenuState
+            {
+                Update = 100,
+                Flags = OverdriveMenuState.FlagOpen | OverdriveMenuState.FlagInputReady,
+                Focus = OverdriveFocus.ModesList,
+                ChrId = 5,
+                BarCursor = 1,
+                SelectedMode = 2,
+                ListCursor = 0,
+                ListTotal = 3,
+                ModeCount = 17,
+                LearnedModeCount = 3,
+            };
+            byte[] order = { 2, 0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+            for (int i = 0; i < 17; i++)
+            {
+                sbyte gIdx = i == 0 ? (sbyte)0 : i == 2 ? (sbyte)1 : i == 8 ? (sbyte)2 : (sbyte)-1;
+                byte flags = gIdx >= 0 ? OverdriveModeRecord.FlagLearned : OverdriveModeRecord.FlagLearnable;
+                if (i == 0) flags |= OverdriveModeRecord.FlagSelected;
+                st.Modes[i] = new OverdriveModeRecord
+                {
+                    ModeId = order[i],
+                    Flags = flags,
+                    GameListIndex = gIdx,
+                    Required = 100,
+                    Remaining = gIdx >= 0 ? (ushort)0 : (ushort)50,
+                };
+            }
+
+            Assert.That(OverdrivePage.ShouldUseLayoutNav(st), Is.True);
+            // Only active on ModesList for non-Aeon, non-fallback state.
+            st.Focus = OverdriveFocus.Bar;
+            Assert.That(OverdrivePage.ShouldUseLayoutNav(st), Is.False);
+            st.Focus = OverdriveFocus.OverdrivesList;
+            Assert.That(OverdrivePage.ShouldUseLayoutNav(st), Is.False);
+            st.Focus = OverdriveFocus.ModesList;
+
+            // Down from Stoic (0) -> Comrade (1), NOT Slayer (2); Right -> none (-1).
+            Assert.That(OverdrivePage.ResolveLayoutMove(st, 0, MenuNavDirection.Down), Is.EqualTo(1));
+            Assert.That(OverdrivePage.ResolveLayoutMove(st, 0, MenuNavDirection.Right), Is.EqualTo(-1));
+            Assert.That(OverdrivePage.ResolveLayoutMove(st, 1, MenuNavDirection.Down), Is.EqualTo(2));
+            Assert.That(OverdrivePage.ResolveLayoutMove(st, 2, MenuNavDirection.Up), Is.EqualTo(1));
+            Assert.That(OverdrivePage.ResolveLayoutMove(st, 1, MenuNavDirection.Up), Is.EqualTo(0));
+
+            // FocusMode drives LIMIT_WINDOW2 (0 -> 1 via Right, 1 -> 2 via Down) WITHOUT pressing Confirm.
+            var root = new VisualElement();
+            var page = new OverdrivePage(root, null);
+            page.RenderStagedForTest(st, null, new FakeText(), classic: false);
+            Assert.That(page.StepLayoutDirectionForTest(st, MenuNavDirection.Down, 10.0), Is.EqualTo(1));
+            Assert.That(page.Driver.FocusedModeTarget, Is.EqualTo(1));
+            Assert.That(page.Driver.NextScan(st, true, false, false, 10.0), Is.EqualTo(OverdriveDriver.ScanRight),
+                "moving visually Down from Stoic to Comrade sends Right to LIMIT_WINDOW2");
+            st.Update += OverdriveDriver.SettleUpdates;
+            st.ListCursor = 1;
+            Assert.That(page.Driver.NextScan(st, true, false, false, 10.2), Is.EqualTo(0),
+                "FocusMode stops at Comrade without sending Confirm");
+            Assert.That(page.Driver.Busy, Is.False);
+
+            // Chained rapid Down+Down from Stoic (0) walks all the way to Slayer (2).
+            st.ListCursor = 0;
+            Assert.That(page.StepLayoutDirectionForTest(st, MenuNavDirection.Down, 11.0), Is.EqualTo(1));
+            Assert.That(page.StepLayoutDirectionForTest(st, MenuNavDirection.Down, 11.05), Is.EqualTo(2));
+            Assert.That(page.Driver.FocusedModeTarget, Is.EqualTo(2));
+        }
     }
 }

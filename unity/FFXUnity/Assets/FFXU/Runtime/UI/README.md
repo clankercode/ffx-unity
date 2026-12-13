@@ -837,3 +837,15 @@ with lane B150's member strip atop each page and compact responsive layout at
 
 Player check: `--selftest-status-page --devsave=N [--status-shots=DIR]
 [--status-cost=S]`.
+
+### Triangle menu single-line headers & layout-driven arrow navigation (lane B293)
+
+- **Single-line headers (`ffxu-sphere-grid.uss`, `SphereGridView.cs`, `ffxu-equipment.uss`, `EquipmentPage.cs`, `ffxu-items.uss`, `ffxu-abilities.uss`, `ffxu-status-overdrive.uss`, `ffxu-formation.uss`, `ffxu-party-picker.uss`)**:
+  Every Triangle menu header row, member tab strip, sphere-count strip, and stat bar sets `flex-wrap: nowrap` so fractional `scaledPixelsPerPoint` under `ScaleWithScreenSize + Expand + InterfaceScale.Panel` never spuriously wraps an auto-width flex row onto a second line on wide windows (21:9, 32:9, or arbitrary ultrawide aspect ratios). At narrow logical widths (4:3 or 16:9 at 162%–200% Interface scale, ~985 panel units), `SphereGridView` (`sg-topbar-compact` < 1140 px, `sg-topbar-tight` < 860 px) and `EquipmentPage` (`equip-header-compact` < 960 px) tighten font sizes, paddings, and margins before overflowing or wrapping. Verified in EditMode by `TriangleHeaderLayoutTests` (real Unity UI Toolkit Yoga layout across 4:3, 16:9, 21:9, 32:9 and owner window sizes at 30%–200% scale).
+- **Layout-driven arrow navigation (`MenuListWindow.cs`, `GameInput.cs`, `OverdrivePage.cs`, `OverdriveDriver.cs`, `PartyPickerView.cs`, `PartyPickerDriver.cs`)**:
+  Every FFXU list that redraws a game grid or list in another shape routes directional controls through one shared helper (`MenuLayoutNav.FindTarget` + `MenuNavRepeat`) while `GameInput.SuppressDirectionalInput` withholds raw directional keys/D-pad/stick from the game (keeping Confirm/Cancel/L1/R1 and driver taps active, with a release barrier on exit):
+  - **Overdrive › Set Mode**: FFXU draws all 17 modes (learned + unlearned progress cards) in 2 columns over FFX's packed learned-only `LIMIT_WINDOW2`; Up/Down/Left/Right move to the nearest learned mode in our drawn 2D grid and walk `LIMIT_WINDOW2` via `OverdriveDriver.FocusMode` without confirming.
+  - **PartyPicker (multi-row)**: when `PickerLayout.Fit` wraps party cards onto 2 rows (4:3 / narrow), Up/Down move between rows and Left/Right along each row via `PartyPickerDriver.Focus` without confirming (single-row keeps `GameInput.HorizontalListNav`).
+
+Player check: `--selftest-menu-lines --devsave=N [--menu-lines-shots=DIR]
+[--menu-lines-label=TAG] [--menu-lines-overdrive]`.
