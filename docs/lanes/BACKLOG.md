@@ -2268,6 +2268,8 @@ and room). Grouped by cause; started lanes first.
      0 pauses once in a full EditMode run (passed 08:21, 11:21 and on the rerun). Likely cause: the Lowest-priority
      spinner reads its first `GC.CollectionCount` after the test's collect on a busy box. Fix: Start waits until the
      spinner has taken its first count (or the test waits on a ready flag), plus a test that fails without it.
+     **Flaked again (release 164, 2026-12-14 05:31, load 16):** 0 seen after the test's fixed 50 ms; 3/3 alone.
+     **Fixed (lead, 296255821):** the test waits up to 2 s for the spinner's count after the collect.
      **Fixed (lead, 2026-12-12):** `Start` waits (at most 2 s) for the spinner's first count; test
      `StartWaitsForTheSpinnersFirstCount` delays that count 300 ms and fails without the wait (1 failed
      with it removed, 11/11 with it).
