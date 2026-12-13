@@ -3225,3 +3225,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   oldest. Release 164's walk check waited about 30 min behind lane players. Fix: a FIFO ticket queue (a numbered
   ticket dir; the lowest live ticket goes next) with release.sh players first. Small tools lane; tests on scratch
   lock files.
+
+- **B308 xboss-fifo landed ea028a9ae** (d65e9913b; agy lane, Opus-medium review: land with follow-ups, 2 fixes:
+  helper copy inside the best-effort rsync 919d95040, queue test drops inherited hold overrides 27d60b43e). Under an
+  ffx-multiplayer HOLDS, x-boss waiters queue first come first served (`~/.ffxu-mp-hold.q/`), release players first.
+  Follow-ups: the HOLDS path has run only in the unit test, so watch the first live HOLDS; shellcheck not installed;
+  `.counter` never resets (harmless).
