@@ -48,6 +48,11 @@ namespace FFXU.Runtime.UI.Battle
         private string _p2IdleNote = "";
         private long _p2Plays;
         private int _p2Frames;
+        private int _reopenClicks; // lane B284: Party clicks made for the reopen step
+        // review B284: live reserve gear pieces before leaving the battle, and the win request it sends
+        private long _reopenGearLive;
+        private bool _winSent;
+        private double _winAt;
         private Vector2 _p1Point;
         private int _lockCureParty, _lockCureEnemy, _lockAttackEnemy, _lockAttackParty, _lockDriftPassed;
         private int _lockSub, _lockChooser = -1, _lockWantActor = -1, _lockSweepStep;
@@ -1012,7 +1017,112 @@ namespace FFXU.Runtime.UI.Battle
                     Finish(false, $"part2-swap: {played} reserve idle pose(s) played in 30 frames after the swap screen shut");
                     return;
                 }
+                // lane B284: --battle-ux-swap-reopen opens the list again on a later turn: the member just swapped out
+                // (whose gear the game loaded) and those never active (whose gear it did not) all hold their weapons
+                if (GameSettings.Flag("battle-ux-swap-reopen")) { _shotSub = 0; Go(44, now); return; }
                 Finish(true, $"part2-swap ({tag}): Party button opened 0xa ({_p2Rows} rows, {_p2PortraitsReady}/{_p2Rows} portraits ready, idles {_p2IdleNote}), clicking row swapped {_p2OldChooser} -> {_p2SwapIn} cleanly, 0 idle poses after it shut");
+            }
+
+            // Phase 44 (lane B284): a later turn: open the Party list again
+            if (_phase == 44)
+            {
+                if (!view.PartyButtonShown || !view.PartyButtonEnabled || m.BattleDepth != 0 || now - _phaseAt < 1.2)
+                {
+                    if (now - _phaseAt > 60)
+                        Finish(false, $"part2-swap reopen: Party button not ready again (shown={view.PartyButtonShown}, enabled={view.PartyButtonEnabled}, depth={m.BattleDepth})");
+                    return;
+                }
+                _mouse!.Click(view, view.PartyButton.worldBound.center);
+                _reopenClicks++;
+                Go(45, now);
+                return;
+            }
+
+            // Phase 45 (lane B284): every reserve portrait, the swapped-out member's too, draws its weapon; both looks
+            if (_phase == 45)
+            {
+                if (!view.ReserveOpen || list.Window != BattleMenuView.ChangeWindow || view.ReserveRowCount == 0)
+                {
+                    // the button can show a moment before the game takes input on the new turn: click again
+                    if (now - _phaseAt > 2.5 && _reopenClicks < 8) { Go(44, now); return; }
+                    if (now - _phaseAt > Stall) Finish(false, $"part2-swap reopen: 0xa did not open again ({_reopenClicks} clicks)");
+                    return;
+                }
+                var portraits = BattleHudView.Current?.Portraits;
+                if (portraits == null) return;
+                if (_shotSub == 0)
+                {
+                    int reserve = 0, withGear = 0;
+                    bool swappedOutShown = false;
+                    string missing = "";
+                    for (int r = 0; r < view.ReserveRowCount; r++)
+                        if (view.ReserveRowActor(r) == _p2OldChooser) swappedOutShown = true;
+                    for (int c = 0; c < BattlePortraits.Cells; c++)
+                    {
+                        if (!portraits.IsReadyReserve(c)) continue;
+                        reserve++;
+                        if (portraits.HeldDrawCount(c) > 0) withGear++;
+                        else missing += " " + c;
+                    }
+                    if (!swappedOutShown || reserve < view.ReserveRowCount || withGear < reserve)
+                    {
+                        if (now - _phaseAt < 6.0) return;
+                        Finish(false, $"part2-swap reopen: swapped-out {_p2OldChooser} listed={swappedOutShown}, ready {reserve}/{view.ReserveRowCount}, "
+                            + $"with weapons {withGear}/{reserve} (cells{missing}) :: {StateView3D.Instance?.DescribeReserveGear()}");
+                        return;
+                    }
+                    _p2Rows = reserve;
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _pendingShot = $"part2-reopen-{tag}-remastered";
+                    _captureWait = 10; _shotSub = 1; return;
+                }
+                if (_shotSub == 1)
+                {
+                    LiveLook.Set(true, "selftest-battle-ux");
+                    _pendingShot = $"part2-reopen-{tag}-classic";
+                    _captureWait = 10; _shotSub = 2; return;
+                }
+                if (_shotSub == 2)
+                {
+                    LiveLook.Set(false, "selftest-battle-ux");
+                    _captureWait = 6; _shotSub = 3; return;
+                }
+                Debug.Log($"ffx battle-ux: part2-swap reopen {StateView3D.Instance?.DescribeReserveGear()}");
+                // review B284: leave the battle (win it) and check every reserve gear piece went with it
+                _reopenGearLive = ReserveGearStage.Made - ReserveGearStage.Destroyed;
+                _winSent = false;
+                Go(46, now);
+                return;
+            }
+
+            // Phase 46 (review B284): the battle won, back on the field: no reserve gear piece is left alive
+            if (_phase == 46)
+            {
+                if (s.World.Battle)
+                {
+                    if (!_winSent || (now - _phaseAt > 4 && data.View.BattleActive && now - _winAt > 4))
+                    {
+                        // the request waits for a settled turn; shut the Party list first so the win is not taken as a pick
+                        if (view.ReserveOpen) Tap(host, s, Cancel, now, 0.4);
+                        else if (host.Game is { } g && g.RequestBattleWin()) { _winSent = true; _winAt = now; }
+                    }
+                    if (now - _phaseAt > 60)
+                        Finish(false, $"part2-swap leave: the battle did not end ({StateView3D.Instance?.DescribeReserveGear()})");
+                    return;
+                }
+                if (now - _phaseAt < 1.0) return;
+                int left = StateView3D.Instance?.ReserveGear.Count ?? -1;
+                long live = ReserveGearStage.Made - ReserveGearStage.Destroyed;
+                if (left != 0 || live != 0)
+                {
+                    if (now - _phaseAt < 6.0) return;
+                    Finish(false, $"part2-swap leave: {left} reserve gear pieces kept, {live} live (made {ReserveGearStage.Made}, "
+                        + $"destroyed {ReserveGearStage.Destroyed}) after the battle :: {StateView3D.Instance?.DescribeReserveGear()}");
+                    return;
+                }
+                Finish(true, $"part2-swap ({tag}): swapped {_p2OldChooser} -> {_p2SwapIn}; reopened list: {_p2Rows}/{_p2Rows} reserve portraits "
+                    + $"hold their weapons, {_p2OldChooser} among them; left the battle: {_reopenGearLive} live gear pieces -> 0 "
+                    + $"(made {ReserveGearStage.Made} = destroyed {ReserveGearStage.Destroyed})");
             }
         }
 
@@ -1035,6 +1145,9 @@ namespace FFXU.Runtime.UI.Battle
             var sb = new StringBuilder();
             double offWork = 0, onWork = 0, offRender = 0, onRender = 0, offGpu = 0, onGpu = 0;
             int offCount = 0;
+            // lane B284: the reserve gear's per-frame work (placing the worn weapons/armour) is timed on its own
+            ReserveGearStage.Ticks = 0; ReserveGearStage.Bytes = 0; ReserveGearStage.Frames = 0;
+            ReserveGearStage.Measure = true;
             try
             {
                 foreach (var (name, on) in phases)
@@ -1073,6 +1186,7 @@ namespace FFXU.Runtime.UI.Battle
             finally
             {
                 StateView3D.ReserveIdleBenchOff = false;
+                ReserveGearStage.Measure = false;
                 QualitySettings.vSyncCount = prevVsync;
                 Application.targetFrameRate = prevFps;
                 if (rMain.Valid) rMain.Dispose();
@@ -1085,6 +1199,11 @@ namespace FFXU.Runtime.UI.Battle
             if (offCount > 0) { offWork /= offCount; offRender /= offCount; offGpu /= offCount; }
             string delta = FormattableString.Invariant(
                 $"delta (idle - held): mainWork {onWork - offWork:+0.000;-0.000;0.000} ms, render {onRender - offRender:+0.000;-0.000;0.000} ms, gpu {onGpu - offGpu:+0.000;-0.000;0.000} ms");
+            long gearFrames = Math.Max(1, ReserveGearStage.Frames);
+            string gearBytes = ReserveGearStage.Bytes < 0 ? "n/a"
+                : (ReserveGearStage.Bytes / (double)gearFrames).ToString("0.00", CultureInfo.InvariantCulture);
+            delta += FormattableString.Invariant(
+                $"; reserve gear {ReserveGearStage.Ticks * 1000.0 / Stopwatch.Frequency / gearFrames:0.0000} ms/frame, {gearBytes} B/frame over {ReserveGearStage.Frames} frames, {ReserveGearStage.Made - ReserveGearStage.Destroyed} pieces live");
             Debug.Log("ffx battle-ux reserve cost: " + delta);
             Finish(true, $"part2-swap reserve cost ({LiveLook.Label}, idles {_p2IdleNote}): {delta}");
         }

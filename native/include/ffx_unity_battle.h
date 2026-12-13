@@ -101,6 +101,15 @@ int32_t ffxu_battle_view(ffxu_game *g, ffxu_buf *out);
  * (0 outside a battle or without a game), -1 when out is null or cap is below 8. Kept out of
  * ffxu_battle_view's bytes so its header and tail stay other lanes'. */
 int32_t ffxu_battle_spoil_models(ffxu_game *g, uint16_t *out, uint32_t cap);
+/* ffxu_battle_reserve_gear (lane B284): the equipped weapon and armour model ids (0x4000 | n,
+ * chr/wep/wNNN; 0 none) of every reserve member eligible for Change, read as the party picker reads
+ * them (ply_save[c] +0x2d/+0x2e -> MsGetSaveWeapon record, model at +0xc). The game loads no gear
+ * actors for a member who starts a battle in reserve, so the switch portraits load these models.
+ * Writes 16 u16s to out (cap must be at least 16): out[2c] the weapon and out[2c + 1] the armour of
+ * character c (0..7), 0 for a character not in reserve. Returns how many reserve members (0 outside
+ * a battle or without a game), -1 when out is null or cap is below 16. Kept out of ffxu_battle_view's
+ * bytes. */
+int32_t ffxu_battle_reserve_gear(ffxu_game *g, uint16_t *out, uint32_t cap);
 /* ffxu_battle_aeons (lane B189): the aeons of the open Summon list (its cells battler indices 8..17
  * or 0x30ff for the Magus Sisters, expanded to 15..17; Summon and Grand Summon) with what FFXU's preview card shows, read from each aeon's battle actor
  * (MsSetRamChrData fills all 18 at the battle's start), its status window's command lists
