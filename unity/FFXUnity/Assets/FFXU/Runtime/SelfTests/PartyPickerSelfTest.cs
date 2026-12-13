@@ -8,12 +8,14 @@ using FFXU.Api;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.Formation;
 using FFXU.Runtime.UI.PartyPicker;
 using FFXU.Runtime.UI.SphereGrid;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
 {
@@ -50,6 +52,8 @@ namespace FFXU.Runtime.SelfTests
         private readonly List<string> _passed = new();
         private string? _garmentModels;
         private string? _closeUp;
+        private bool _hurtViaBattle;
+        private int _battleField = 3, _battleGroup = 0, _battleFormation = 0;
         private readonly List<Effects.GarmentAudit.Surface> _surfaces = new();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -69,6 +73,17 @@ namespace FFXU.Runtime.SelfTests
             // lane B247: --picker-garments[=MODELS] logs each staged model's cloth as the picker draws it
             _garmentModels = GameSettings.Flag("picker-garments") ? "all" : GameSettings.Arg("picker-garments");
             _closeUp = GameSettings.Arg("picker-closeup");
+            _hurtViaBattle = GameSettings.Flag("picker-hurt");
+            string? btl = GameSettings.Arg("picker-battle");
+            if (!string.IsNullOrEmpty(btl))
+            {
+                string[] parts = btl!.Split(',');
+                if (parts.Length == 3
+                    && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bf)
+                    && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bg)
+                    && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bn))
+                { _battleField = bf; _battleGroup = bg; _battleFormation = bn; }
+            }
         }
 
         private IEnumerator Start()
@@ -109,6 +124,11 @@ namespace FFXU.Runtime.SelfTests
                 { Finish(false, $"--party={_partyHex} refused"); yield break; }
                 yield return WaitUpdates(host, 6);
             }
+            if (_hurtViaBattle)
+            {
+                yield return HurtTwoMembersViaBattle(host!, ui!);
+                if (_done) yield break;
+            }
             var picker = ui!.Field.Picker;
             var stage = picker.Stage;
             Debug.Log($"ffx selftest picker: field ready map={host!.View.Current!.World.Map} screen={Screen.width}x{Screen.height}");
@@ -135,6 +155,19 @@ namespace FFXU.Runtime.SelfTests
             if (_done) yield break;
             yield return Pictures(picker, "status-select");
             if (_done) yield break;
+            if (_hurtViaBattle)
+            {
+                VerifyHurtHpClasses(picker);
+                if (_done) yield break;
+                picker.BackForTest();
+                yield return WaitUntil(() => picker.State.Mode == PickerMode.None, "Back closes hurt picker");
+                if (_done) yield break;
+                host.TapUpdates(CancelScan);
+                yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainMask == 0, "Triangle menu closes");
+                if (_done) yield break;
+                Finish(true, $"hurt picker verified (low + critical HP classes, both looks)");
+                yield break;
+            }
             yield return KeyboardMove(host, picker);
             if (_done) yield break;
             // the picker's Back is the game's cancel: the option list again
@@ -848,6 +881,169 @@ namespace FFXU.Runtime.SelfTests
         {
             double until = Time.realtimeSinceStartupAsDouble + seconds;
             while (Time.realtimeSinceStartupAsDouble < until) yield return null;
+        }
+
+        private IEnumerator HurtTwoMembersViaBattle(GameHost host, Ui ui)
+        {
+            Debug.Log($"ffx selftest picker: starting quick battle ({_battleField},{_battleGroup},{_battleFormation}) at 4x to get one <50% and one <=25% member");
+            host.Game!.SetSpeed(4.0);
+            host.Game.RequestBattle(_battleField, _battleGroup, _battleFormation);
+            double deadline = Time.realtimeSinceStartupAsDouble + 75.0;
+            double nextTap = 0, aimedAt = 0;
+            int victim = -1;
+            int hits = 0;
+            while (!_done)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > deadline) { host.Game.SetSpeed(1.0); Finish(false, "timed out hurting two allies in battle"); yield break; }
+                var cs = host.View.Current;
+                if (cs == null || !cs.World.Battle) { yield return null; continue; }
+                if (HasLowAndCriticalAllies(cs) && cs.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor)
+                    break;
+                if (cs.Messages.Count > 0)
+                {
+                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.15; }
+                    yield return null;
+                    continue;
+                }
+                var data = BattleData.Shared;
+                if (cs.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
+                {
+                    if (victim >= 0 && now - aimedAt > 0.35)
+                    {
+                        aimedAt = now;
+                        hits++;
+                        Debug.Log($"ffx selftest picker: hit #{hits} on ally battler {victim}");
+                        BattleData.Shared.PickTarget?.Invoke(victim, true);
+                    }
+                    yield return null;
+                    continue;
+                }
+                if (cs.Menus.BattleWindow != 0 && cs.Menus.BattleDepth == 0
+                    && data.View.ActingActor == BattleView.NoActor && ui.Battle.PanelOpen && now >= nextTap)
+                {
+                    int actor = data.View.List.Actor;
+                    victim = PickHurtAllyTarget(cs, actor);
+                    if (victim >= 0)
+                    {
+                        host.TapUpdates(ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan);
+                        nextTap = now + 0.15;
+                    }
+                }
+                yield return null;
+            }
+            if (_done) { host.Game.SetSpeed(1.0); yield break; }
+            yield return WaitSeconds(0.25);
+            host.Game.RequestBattleWin();
+            double returnDeadline = Time.realtimeSinceStartupAsDouble + 35.0;
+            double lastTap = 0;
+            while (!_done)
+            {
+                var cs = host.View.Current;
+                if (cs != null && !cs.World.Battle && cs.World.PlayerControl
+                    && !cs.World.MapLoading && !cs.World.Fading && cs.Menus.MainMask == 0)
+                    break;
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (now > returnDeadline) { host.Game.SetSpeed(1.0); Finish(false, "timed out returning to field after battle"); yield break; }
+                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.2)
+                {
+                    host.TapUpdates(ConfirmScan, 2);
+                    lastTap = now;
+                }
+                yield return null;
+            }
+            host.Game.SetSpeed(1.0);
+            yield return WaitSeconds(0.4);
+        }
+
+        private static bool HasLowAndCriticalAllies(Snapshot s)
+        {
+            bool hasLow = false, hasCrit = false;
+            foreach (var b in s.Battlers)
+            {
+                if (!b.Exists || b.Index >= BattleHudView.FirstMonster || b.Dead || b.MaxHp <= 0) continue;
+                var st = BattleHudView.ClassifyHp(b.Hp, b.MaxHp, b.Dead);
+                if (st == BattleHudView.HpState.Low) hasLow = true;
+                else if (st == BattleHudView.HpState.Critical) hasCrit = true;
+            }
+            return hasLow && hasCrit;
+        }
+
+        private static int PickHurtAllyTarget(Snapshot s, int actor)
+        {
+            bool hasCrit = false, hasLow = false;
+            foreach (var b in s.Battlers)
+            {
+                if (!b.Exists || b.Index >= BattleHudView.FirstMonster || b.Dead || b.MaxHp <= 0) continue;
+                var st = BattleHudView.ClassifyHp(b.Hp, b.MaxHp, b.Dead);
+                if (st == BattleHudView.HpState.Critical) hasCrit = true;
+                else if (st == BattleHudView.HpState.Low) hasLow = true;
+            }
+            int best = -1;
+            double bestRatio = double.MaxValue;
+            if (!hasCrit)
+            {
+                // Push an already-hurt (Low) or lowest-ratio non-Critical ally down into <=25% (prefer highest MaxHp if tied).
+                foreach (var b in s.Battlers)
+                {
+                    if (!b.Exists || b.Index >= BattleHudView.FirstMonster || b.Dead || b.MaxHp <= 0 || b.Index == actor) continue;
+                    var st = BattleHudView.ClassifyHp(b.Hp, b.MaxHp, b.Dead);
+                    if (st == BattleHudView.HpState.Critical) continue;
+                    double r = (double)b.Hp / b.MaxHp;
+                    if (r < bestRatio) { bestRatio = r; best = b.Index; }
+                }
+            }
+            else if (!hasLow)
+            {
+                // Push a Normal (>=50%) ally down into 26-49% (Low).
+                foreach (var b in s.Battlers)
+                {
+                    if (!b.Exists || b.Index >= BattleHudView.FirstMonster || b.Dead || b.MaxHp <= 0 || b.Index == actor) continue;
+                    var st = BattleHudView.ClassifyHp(b.Hp, b.MaxHp, b.Dead);
+                    if (st != BattleHudView.HpState.Normal) continue;
+                    double r = (double)b.Hp / b.MaxHp;
+                    if (r < bestRatio) { bestRatio = r; best = b.Index; }
+                }
+            }
+            if (best < 0)
+            {
+                // Fallback: pick any living non-actor ally so the actor can pass their turn without deadlocking.
+                foreach (var b in s.Battlers)
+                    if (b.Exists && b.Index < BattleHudView.FirstMonster && !b.Dead && b.MaxHp > 0 && b.Index != actor)
+                        return b.Index;
+            }
+            return best;
+        }
+
+        private void VerifyHurtHpClasses(PartyPickerView picker)
+        {
+            int lowCount = 0, critCount = 0;
+            for (int i = 0; i < picker.Model.Rows.Count; i++)
+            {
+                var r = picker.Model.Rows[i];
+                var card = picker.CardElement(i);
+                var bar = card?.Q(className: "picker-hp-bar");
+                var lbl = card?.Q<UnityEngine.UIElements.Label>(className: "picker-hp");
+                var expect = PartyBars.ClassifyHp(r.Hp, r.MaxHp, r.Ko);
+                bool barLow = bar != null && bar.ClassListContains(PartyPickerView.HpLowClass);
+                bool barCrit = bar != null && bar.ClassListContains(PartyPickerView.HpCriticalClass);
+                bool barKo = bar != null && bar.ClassListContains(PartyPickerView.HpKoClass);
+                bool lblLow = lbl != null && lbl.ClassListContains(PartyPickerView.HpLowClass);
+                bool lblCrit = lbl != null && lbl.ClassListContains(PartyPickerView.HpCriticalClass);
+                bool lblKo = lbl != null && lbl.ClassListContains(PartyPickerView.HpKoClass);
+                Debug.Log($"ffx selftest picker: hurt card {i} {r.Name} hp={r.Hp}/{r.MaxHp} state={expect} "
+                    + $"bar(low={barLow},crit={barCrit},ko={barKo}) lbl(low={lblLow},crit={lblCrit},ko={lblKo})");
+                if (barLow != (expect == BattleHudView.HpState.Low) || barCrit != (expect == BattleHudView.HpState.Critical)
+                    || barKo != (expect == BattleHudView.HpState.Ko) || lblLow != barLow || lblCrit != barCrit || lblKo != barKo)
+                {
+                    Finish(false, $"hurt card {i} ({r.Name} {r.Hp}/{r.MaxHp}) class mismatch for {expect}");
+                    return;
+                }
+                if (expect == BattleHudView.HpState.Low) lowCount++;
+                else if (expect == BattleHudView.HpState.Critical) critCount++;
+            }
+            if (lowCount == 0 || critCount == 0)
+                Finish(false, $"expected both Low (<50%) and Critical (<=25%) members in picker, got low={lowCount} crit={critCount}");
         }
 
         private static bool TryHex8(string hex, out byte[] bytes)
