@@ -36,8 +36,9 @@ namespace FFXU.Modding
         private const int Up = 0xc8, Down = 0xd0;
 
         private string _mode = "";
-        private string _folder = "", _bundled = "", _shots = "";
+        private string _folder = "", _bundled = "", _shots = "", _shotTag = "";
         private int _costSeconds = 5;
+        private float _uiScale;
         private bool _started, _finish;
         private double _lastProgress;
         private long _lastUpdate = -1;
@@ -63,6 +64,11 @@ namespace FFXU.Modding
                 ? Path.Combine(Paths.Data, "ronso-shots")
                 : Path.IsPathRooted(shotsArg) ? shotsArg : Path.Combine(Paths.Data, shotsArg);
             test._costSeconds = Math.Max(2, GameSettings.Int("ronso-cost", 5));
+            test._shotTag = GameSettings.Arg("ronso-shot-tag") ?? "";
+            if (GameSettings.Arg("ronso-ui-scale") is { Length: > 0 } scaleArg
+                && float.TryParse(scaleArg, NumberStyles.Float, CultureInfo.InvariantCulture, out float sc)
+                && sc >= 0.5f && sc <= 2.5f)
+                test._uiScale = sc;
             try { test.PrepareFolders(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -168,6 +174,11 @@ namespace FFXU.Modding
                 yield return null;
             }
             // Let follow windows settle on screen for 20 frames.
+            if (_uiScale > 0f && Ui.Instance is { } ui)
+            {
+                UserSettings.Current.UiScale = _uiScale;
+                ui.SetScale(_uiScale);
+            }
             for (int i = 0; i < 20; i++) yield return null;
             Debug.Log("ffx selftest ronso-hint: battle ready: " + DescribeState(mods));
 
@@ -227,6 +238,14 @@ namespace FFXU.Modding
             { Finish(false, $"missing window ronso{targetIdx}: {DescribeState(mods)}"); yield break; }
             if (mods.ScreenPoint(iconWin, 0, 0, out var iconPt))
                 Debug.Log($"ffx selftest ronso-hint: icon ronso{targetIdx} drawn at screen ({iconPt.x:F1}, {iconPt.y:F1}) on {Screen.width}x{Screen.height}");
+
+            if (_mode == "shot")
+            {
+                string tag = string.IsNullOrEmpty(_shotTag) ? $"shot-{Screen.width}x{Screen.height}" : _shotTag;
+                yield return Shot(tag);
+                Finish(true, $"shot ok ({tag}, {Screen.width}x{Screen.height}, uiScale={(_uiScale > 0f ? _uiScale : UserSettings.Current.UiScale):0.##}): {DescribeState(mods)}");
+                yield break;
+            }
 
             if (_mode == "cost")
             {
