@@ -482,7 +482,7 @@ namespace FFXU.Tests
         public void LuaApiExposesBattlerStatusesAndEnemyOverdriveAndEncountersHidesOffScreen()
         {
             // an API 11 mod reads statuses + limit fields; an API 10 mod (the one before, lane B270) does not see them
-            WriteMod("st11", ModManifest.CurrentApi, @"
+            WriteMod("st11", 11, @"
 ffxu.on('update', function()
   local b = ffxu.state.battlers[1]
   local e = ffxu.state.enemies[1]
@@ -491,7 +491,7 @@ ffxu.on('update', function()
   ffxu.log(table.concat(b.statuses, ',') .. '|' .. tostring(ro) .. '|' .. tostring(b.limit) .. '/' .. tostring(b.limit_max))
   ffxu.log(tostring(e.limit_bar) .. ':' .. tostring(e.limit) .. '/' .. tostring(e.limit_max) .. '|' .. tostring(o.limit_bar) .. ':' .. tostring(o.limit))
 end)");
-            WriteMod("st10", ModManifest.CurrentApi - 1, @"
+            WriteMod("st10", 10, @"
 ffxu.on('update', function()
   local b = ffxu.state.battlers[1]
   ffxu.log(tostring(b.statuses) .. '|' .. tostring(b.limit_bar) .. '|' .. tostring(b.limit))

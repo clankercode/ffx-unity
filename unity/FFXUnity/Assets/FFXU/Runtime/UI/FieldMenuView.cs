@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.UI.Arena;
 using FFXU.Runtime.UI.FieldMenu;
 using FFXU.Runtime.UI.Formation;
 using FFXU.Runtime.UI.PartyPicker;
@@ -32,6 +33,7 @@ namespace FFXU.Runtime.UI
         private readonly EquipmentPage _equipment;
         private readonly AeonsPage _aeons;
         private readonly CustomizePage _customize;
+        private readonly ArenaPage _arena;
         private readonly PartyPickerView _picker;
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
@@ -48,6 +50,8 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B211: the styled Aeons and Customize pages.</summary>
         internal AeonsPage Aeons => _aeons;
         internal CustomizePage Customize => _customize;
+        /// <summary>Lane B289: the Monster Arena &amp; sa_menu page (MainMask bit 11, slot 0xb).</summary>
+        internal ArenaPage Arena => _arena;
         /// <summary>Lane B150: the party picker (member select and "use on whom" cards, and the pages' member strip).</summary>
         internal PartyPickerView Picker => _picker;
         internal bool PickerOpen => _picker.CardsOpen;
@@ -114,10 +118,11 @@ namespace FFXU.Runtime.UI
             _equipment = new EquipmentPage(safe, ui);
             _aeons = new AeonsPage(safe, ui);
             _customize = new CustomizePage(safe, ui);
+            _arena = new ArenaPage(safe, ui);
             _pages = new IFieldMenuPage[]
             {
                 new ItemsPage(safe, ui), new AbilitiesPage(safe, ui), _equipment, new StatusPage(safe, ui),
-                new ConfigPage(safe, ui), new HelpPage(safe, ui), new OverdrivePage(safe, ui),
+                new ConfigPage(safe, ui), _arena, new OverdrivePage(safe, ui),
                 // lane B196: the Aeons and Customize sections (styled by lane B211) and the story tutorial's own frame
                 // (slot 0x16, under them)
                 _aeons, _customize, new TutorialPage(safe, ui),
