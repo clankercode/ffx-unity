@@ -1974,6 +1974,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      When the "Techcopy!" banner slides in, FFXU presses Confirm in its second half; you see "learns"/"failed" and a
      toast. Try ×1 and ×4; with it Off nothing is pressed for you.
      Result:
+267. **Capture helper mod** (B291 capture-helper, e0fe98e15). Settings › Mods: turn on "capture-helper". Equip a
+     Capture weapon and fight arena fiends (Besaid piranhas will do): each fiend not yet at its cap shows
+     "Captured n/10" above it; capture one and its count goes up. No Capture weapon in the party: no labels. Bosses
+     never get one. Also: a mod window with a long bar label (Encounters on Gold Element) keeps a gap before the
+     numbers.
+     Result:
 
 ## Done
 
