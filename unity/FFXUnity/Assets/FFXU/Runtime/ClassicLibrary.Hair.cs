@@ -396,6 +396,9 @@ namespace FFXU.Runtime
                     draws.Add(new HairSurface.Draw(skin, surface.Slots, surface.Strands));
                 }
                 if (draws.Count != 0) instance.HairDraws = draws.ToArray();
+                if (HairPrepCost.Logging)
+                    foreach (var d in draws)
+                        if (d.Strands != null) Debug.Log($"ffx hair strands: {d.Skin.name} {d.Strands.Describe()}");
             }
 
             /// <summary>The instance no longer draws a variant nor waits for one: its entry in the waiting lists goes, and its use of what it drew.</summary>
