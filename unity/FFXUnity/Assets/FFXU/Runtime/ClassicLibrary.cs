@@ -628,6 +628,26 @@ namespace FFXU.Runtime
                     }
                 }
                 if (_disposed || cancel.IsCancellationRequested || instance.Root == null) return;
+                // Lane B258: for models without a hair profile, run garment rebinding on a worker before applying
+                // (hair-profile models run garments inside HairSource.SolvePart on the hair worker).
+                if (!HasHairProfile && !SyncHairPath && GarmentsWanted())
+                {
+                    bool curSmooth = ModelDetailSettings.SmoothHandsEnabled;
+                    for (int i = 0; i < instance.Parts.Count; i++)
+                    {
+                        var part = instance.Parts[i];
+                        if (part.Mesh == null || part.ClothSubmeshes == null || part.Renderer is not SkinnedMeshRenderer skin) continue;
+                        Mesh baseMesh = part.Mesh;
+                        if (curSmooth && eligible && _smoothedMeshes.TryGetValue(part.Mesh, out var sm)) baseMesh = sm;
+                        bool wantSwappedMesh = drapeCloth && (part.ClothSubmeshes != null
+                            || (instance.ClothRetarget != null && instance.ClothRetarget.DisplacementTargets.Count > 0));
+                        Mesh target = wantSwappedMesh
+                            ? GetOrCreateDraped(baseMesh, part.ClothSubmeshes, part.MeshIndex, part.PrimitiveIndices, instance.ClothRetarget)
+                            : baseMesh;
+                        await EnsureGarmentAsync(target, skin, instance, cancel);
+                    }
+                }
+                if (_disposed || cancel.IsCancellationRequested || instance.Root == null) return;
                 // Re-read SmoothHandsEnabled after awaiting worker work so a live toggle or F7 mid-load is honored.
                 ApplyInstanceMeshes(instance, ModelDetailSettings.SmoothHandsEnabled, drapeCloth);
                 await WaitHairAsync(instance, ModelDetailSettings.SmoothHandsEnabled, drapeCloth, waitHair, cancel);
@@ -751,6 +771,8 @@ namespace FFXU.Runtime
                     ApplyHairSurfaces(instance, head, instance.HairRenderer, wantSmooth);
                 instance.AppliedSmooth = wantSmooth && allReady;
                 instance.AppliedHairSurfaceSetting = wantsHair && allReady;
+                instance.BaseDetailPending = !allReady;
+                instance.StampDetailState();
                 return allReady;
             }
 
@@ -1021,33 +1043,160 @@ namespace FFXU.Runtime
                 return draped;
             }
 
-            /// <summary>Lane B247: per mesh, the copy whose cloth hangs from its pins (the mesh itself when nothing changed).</summary>
+            /// <summary>Lane B247 / B258: per mesh, the copy whose cloth hangs from its pins (the mesh itself when nothing changed).</summary>
             private readonly Dictionary<Mesh, Mesh> _garmentMeshes = new();
+            private readonly Dictionary<Mesh, Task<Mesh?>> _garmentTasks = new();
+            /// <summary>
+            /// Lane B258: (mesh, draped, swapped UV2) proven to have no garment vertices to rebind. Review B258: the drape
+            /// is in the key because it turns the strips the hang reads.
+            /// </summary>
+            private readonly HashSet<(Mesh Mesh, bool Draped, bool Swapped)> _garmentNoChange = new();
             private readonly List<Effects.ClothView.Binding> _garmentBindings = new();
 
+            private bool _thighsChecked;
+            private int _thighLeft = -1, _thighRight = -1;
+
+            /// <summary>Tests: how many source meshes are cached in the garment table (including no-change hits).</summary>
+            internal int GarmentCachedCount => _garmentMeshes.Count;
+            /// <summary>Tests: how many (mesh, draped, swapped) keys are cached as nothing-to-change.</summary>
+            internal int GarmentNoChangeCount => _garmentNoChange.Count;
+
+            /// <summary>Main thread: caches the model's thigh bone elements from its rig map once per asset.</summary>
+            private bool TryGetThighs(out int left, out int right)
+            {
+                if (!_thighsChecked)
+                {
+                    _thighsChecked = true;
+                    if (GlbPath != null && System.IO.File.Exists(Animation.RigMaps.PathBeside(GlbPath)))
+                    {
+                        var map = Animation.RigMaps.For(_name, GlbPath);
+                        if (map != null && Effects.GarmentSkin.Thighs(map, out int l, out int r))
+                        {
+                            _thighLeft = l;
+                            _thighRight = r;
+                        }
+                    }
+                }
+                left = _thighLeft;
+                right = _thighRight;
+                return left >= 0 && right >= 0;
+            }
+
             /// <summary>
-            /// Lane B247: <paramref name="source"/> with its cloth's free vertices re-bound (<see cref="GarmentSkin.Hang"/>): the
-            /// legs' share of each goes to the pin it hangs from. The model's rig map names its thighs; without one (or with
-            /// nothing to change) the mesh is left as it is.
+            /// Lane B258: prepares the garment-rebinding mesh for <paramref name="source"/> on a worker thread, reading
+            /// only the required Unity mesh arrays on the main thread and caching both changed clones and no-change
+            /// meshes per source mesh.
+            /// </summary>
+            private Task<Mesh?> EnsureGarmentAsync(Mesh source, SkinnedMeshRenderer skin, Instance instance, CancellationToken cancel)
+            {
+                if (_disposed || cancel.IsCancellationRequested)
+                    return Task.FromResult<Mesh?>(null);
+                if (_garmentMeshes.TryGetValue(source, out var cached))
+                    return Task.FromResult<Mesh?>(cached);
+                if (!_garmentTasks.TryGetValue(source, out var inflight))
+                {
+                    if (!TryGetThighs(out int left, out int right))
+                    {
+                        _garmentMeshes[source] = source;
+                        _garmentNoChange.Add((source, false, false));
+                        return Task.FromResult<Mesh?>(source);
+                    }
+                    var bindings = Effects.GarmentSkin.SurfaceBindingsOf(instance.Cloth, skin);
+                    if (bindings.Length == 0)
+                    {
+                        _garmentMeshes[source] = source;
+                        _garmentNoChange.Add((source, false, false));
+                        return Task.FromResult<Mesh?>(source);
+                    }
+                    long capAt = HairPrepCost.Mark();
+                    var depth = Effects.GarmentSkin.LegDepth(skin.bones, left, right);
+                    var arrays = Effects.GarmentSkin.MeshArrays.Capture(source, bindings);
+                    HairPrepCost.Add(HairPrepCost.Capture, capAt);
+                    if (arrays == null)
+                    {
+                        _garmentMeshes[source] = source;
+                        _garmentNoChange.Add((source, false, false));
+                        return Task.FromResult<Mesh?>(source);
+                    }
+                    inflight = RunGarmentWorkerAsync(source, arrays, bindings, depth, _assetCancel.Token);
+                    if (!inflight.IsCompleted) _garmentTasks[source] = inflight;
+                }
+                return cancel.CanBeCanceled ? AwaitWithCancellation(inflight, cancel) : inflight;
+            }
+
+            private async Task<Mesh?> RunGarmentWorkerAsync(
+                Mesh source,
+                Effects.GarmentSkin.MeshArrays arrays,
+                Effects.GarmentSkin.SurfaceBinding[] bindings,
+                byte[] depth,
+                CancellationToken cancel)
+            {
+                try
+                {
+                    var result = await FrameWorkers.Run(() =>
+                    {
+                        long at = HairPrepCost.Mark();
+                        var weights = Effects.GarmentSkin.Hang(arrays, bindings, depth);
+                        HairPrepCost.Add(HairPrepCost.Garment, at);
+                        return (Weights: weights, Steps: HairPrepCost.TakeWorker());
+                    }, cancel);
+                    if (_disposed || cancel.IsCancellationRequested)
+                    {
+                        _garmentTasks.Remove(source);
+                        return null;
+                    }
+                    HairPrepCost.AddWorker(result.Steps);
+                    Mesh hung = source;
+                    if (result.Weights != null)
+                    {
+                        long upAt = HairPrepCost.Mark();
+                        hung = UnityEngine.Object.Instantiate(source);
+                        hung.name = source.name + " (Garment)";
+                        hung.boneWeights = result.Weights;
+                        HairPrepCost.Add(HairPrepCost.Upload, upAt);
+                    }
+                    else
+                    {
+                        _garmentNoChange.Add((source, false, false));
+                    }
+                    _garmentMeshes[source] = hung;
+                    _garmentTasks.Remove(source);
+                    return hung;
+                }
+                catch (OperationCanceledException)
+                {
+                    _garmentTasks.Remove(source);
+                    return null;
+                }
+                catch (Exception e)
+                {
+                    _garmentTasks.Remove(source);
+                    Debug.LogWarning($"ffx garment-hang: {_name} failed ({e.Message}); keeping original mesh");
+                    _garmentMeshes[source] = source;
+                    return source;
+                }
+            }
+
+            /// <summary>
+            /// Lane B247: synchronous garment rebinding, kept only for the <c>--hair-sync</c> reference path
+            /// (<see cref="ApplyInstanceMeshesSync"/>). Normal loads use <see cref="EnsureGarmentAsync"/> or the hair worker.
             /// </summary>
             private Mesh GetOrCreateGarment(Mesh source, SkinnedMeshRenderer skin, Instance instance)
             {
                 if (_garmentMeshes.TryGetValue(source, out var cached)) return cached;
                 Mesh hung = source;
-                if (GlbPath != null && System.IO.File.Exists(Animation.RigMaps.PathBeside(GlbPath)))
+                if (TryGetThighs(out int left, out int right))
                 {
-                    var map = Animation.RigMaps.For(_name, GlbPath);
-                    if (map != null && Effects.GarmentSkin.Thighs(map, out int left, out int right))
+                    _garmentBindings.Clear();
+                    foreach (var binding in instance.Cloth) if (binding.Renderer == skin) _garmentBindings.Add(binding);
+                    long at = HairPrepCost.Mark();
+                    var weights = Effects.GarmentSkin.Hang(source, _garmentBindings, Effects.GarmentSkin.LegDepth(skin.bones, left, right));
+                    HairPrepCost.Add(HairPrepCost.Garment, at);
+                    if (weights != null)
                     {
-                        _garmentBindings.Clear();
-                        foreach (var binding in instance.Cloth) if (binding.Renderer == skin) _garmentBindings.Add(binding);
-                        var weights = Effects.GarmentSkin.Hang(source, _garmentBindings, Effects.GarmentSkin.LegDepth(skin.bones, left, right));
-                        if (weights != null)
-                        {
-                            hung = UnityEngine.Object.Instantiate(source);
-                            hung.name = source.name + " (Garment)";
-                            hung.boneWeights = weights;
-                        }
+                        hung = UnityEngine.Object.Instantiate(source);
+                        hung.name = source.name + " (Garment)";
+                        hung.boneWeights = weights;
                     }
                 }
                 _garmentMeshes[source] = hung;
@@ -1291,6 +1440,8 @@ namespace FFXU.Runtime
                 _assetCancel.Dispose();
                 DisposeHair();
                 _smoothingTasks.Clear();
+                _garmentTasks.Clear();
+                _garmentNoChange.Clear();
                 foreach (var surfaces in _hairSurfaces.Values)
                     foreach (var surface in surfaces) CoreUtils.Destroy(surface.Mesh);
                 _hairSurfaces.Clear();
@@ -1324,8 +1475,21 @@ namespace FFXU.Runtime
             internal readonly bool DrapeCloth;
             internal readonly ClothRetargetMap? ClothRetarget;
             internal bool AppliedSmooth, AppliedHairSurfaceSetting;
+            // lane B258: tracks async smooth/garment work on non-hair-profile models and the look/settings state last applied
+            internal bool BaseDetailPending;
+            internal int DetailLookRev = int.MinValue, DetailSettingsRev = int.MinValue;
+            internal bool DetailHairEnabled, DetailClassic;
             // lane B246: the hair variant the instance draws and the one it waits for (null: none); a prewarm's hidden instance
             internal Looks.Hair.HairVariant? HairApplied, HairPending;
+            /// <summary>Lane B258: true while any async hair, smooth-hand or garment preparation for this instance is still pending.</summary>
+            internal bool DetailPending => HairPending != null || BaseDetailPending;
+            internal void StampDetailState()
+            {
+                DetailLookRev = Looks.LiveLook.Revision;
+                DetailSettingsRev = Looks.ModelDetail.ModelDetailSettings.Revision;
+                DetailHairEnabled = Looks.Hair.PartyHairSettings.Enabled;
+                DetailClassic = Looks.LiveLook.Classic;
+            }
             /// <summary>Lane B246: draws its plain meshes (no variant) while the one it asked for is prepared.</summary>
             internal bool HairPlain;
             internal bool BackgroundHair;

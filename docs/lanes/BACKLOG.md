@@ -773,6 +773,8 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   the screen at 16:9 as the first card (frame cells with gear bounds); (b) `BattleCameraBar.DrawnBound` not reset on
   HUD dispose; (c) `ClassicModelBases` reads the archive on the main thread once per gear stage.
   (b), (c) done in B257 (11f34dc6e). (a) → **lane B260 `picker-framing`** (agy Neon, 2026-12-13 13:43).
+  B260 ready bbc292c6a (report 5de288f7f): only cards whose gear crosses the safe edge turn inward (≤72°), middle
+  members unchanged; 39/39, sweep 3/3 → Opus-high review `review-picker-framing`.
 - **Weapon flames** (kami00_a 0144 Remastered fire on Auron's sword "kinda look garbage"; B178's follow-up) →
   **lane B253 `weapon-flames`** (Opus).
   **Landed ca3ce3353** (Opus lane, Opus high review in two rounds: land with follow-ups). The four plumes on a long
@@ -804,6 +806,8 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   `docs/upstream/ffx-rust-hook-table-bypass.md` (owner).
   (b), (c) with B246 (d, f) and B252 (b, c) → **lane B257 `small-followups`** (agy Neon, 2026-12-13 11:54; brief
   `docs/lanes/briefs/B257-small-followups.md`).
+  (a) with B254 (b) → **lane B264 `shadow-entrance`** (agy Neon, 2026-12-13 16:1x; brief
+  `docs/lanes/briefs/B264-shadow-entrance.md`).
   **B257 landed 11f34dc6e** (agy Neon lane, Opus medium review: land with follow-ups, 2 fixes f364bb53d). No
   `env::args()` left in native (pure `OsStr` parsers, tests); the camera bar's bound resets on HUD dispose and is
   republished on uncover; the picker reads model bases on a worker with a per-model cache (14 reads / 2.0 ms on the
@@ -817,8 +821,15 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   7 unsupported USS values in 5 files fixed (screens compared before/after: same); `UssStyleSheetTests` fails on any
   import warning; grid docks floor at 160 px; `SyncDockLayout` simplified; the explore self-test no longer walks to a
   parked party slot (devsave 109 PASS). Follow-up: the rename rows (`.char-rename-row-left`) were not seen live.
+  Rename rows + B250 (e) glyph scan → **lane B263 `ui-leftovers`** (agy Neon, 2026-12-13 16:1x).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
+  **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
+  ead516a13/8f5c0b273). An F7 that keeps the variant no longer leaves every stage syncing each frame (stamp on the
+  early return); the garment no-change cache key includes the drape. Load GC flat vs 151; picker first open
+  29.9-38.6 vs 32.5-39.4 ms; 331/331, look-switch 36/0 bad, sweep 3/3. Follow-ups: (a) whole-load upload sum
+  ~3 ms higher (noise?); (b) synthetic red test for the drape key; (c) `PlayerLayoutCensus…` sometimes
+  Inconclusive.
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
@@ -843,6 +854,7 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (d) the Agency counter's own paging is not seen live;
   - (e) the lightning dodge is not run live;
   - (f) the place-name pill showed Japanese (雷平原・南部) in the review's English run: check the language source.
+  (a), (b) → **lane B261 `effect-hold`** (agy Neon, 2026-12-13 15:0x; brief `docs/lanes/briefs/B261-effect-hold.md`).
 - **Farplane** (ikai06 2328 pyrefly inside Chappu + ghosts show inner geometry, ikai06 2330 far pyreflies too bright,
   ikai01 2338 Jyscal missing + no boundary effect) → **lane B249 `farplane-look`** (glm-5.4; brief
   `docs/lanes/briefs/B249-farplane-look.md`).
@@ -859,6 +871,8 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (b) census the 0.05 head-spread rule in other pyrefly rooms;
   - (c) far-fly hue slightly cool;
   - (d) the ffx-rust scene-maps doc says blended layers write no depth: fix it upstream.
+  (a)-(c) → **lane B262 `farplane-polish`** (agy Neon, 2026-12-13 16:0x; brief
+  `docs/lanes/briefs/B262-farplane-polish.md`).
 - **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
   table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
