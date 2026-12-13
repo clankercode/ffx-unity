@@ -1574,7 +1574,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>
         /// Review B252: a capsule that holds a chain's own root (the head a ribbon is tied to) would push the whole chain
         /// out of it; such a capsule shrinks to just short of the chain's rest joints, or drops out when that is below a
-        /// fifth of it (the cloth world view's rule). Called once at stage time, on the rest pose.
+        /// fifth of it (the cloth world view's rule). A capsule no chain can reach (farther from every root than twice
+        /// the chain's length) drops out too, so each frame tests only the few that matter. Stage time, rest pose.
         /// </summary>
         internal static BodyCapsule[] ClearOfChains(BodyCapsule[] body, Transform[][] chains)
         {
@@ -1586,14 +1587,24 @@ namespace FFXU.Runtime.UI.PartyPicker
                 float worldR = posed[k].Radius;
                 if (!(worldR > 0f)) continue;
                 float r = worldR;
+                bool reached = false;
                 foreach (var chain in chains)
+                {
+                    float length = 0f;
+                    for (int i = 0; i + 1 < chain.Length; i++)
+                        if (chain[i] != null && chain[i + 1] != null)
+                            length += Vector3.Distance(chain[i].position, chain[i + 1].position);
+                    if (chain.Length > 0 && chain[0] != null && length > 0f
+                        && Effects.ClothFallback.DistanceToSegment(chain[0].position, posed[k].A, posed[k].B) - worldR < 2f * length)
+                        reached = true;
                     foreach (var joint in chain)
                     {
                         if (joint == null) continue;
                         float d = Effects.ClothFallback.DistanceToSegment(joint.position, posed[k].A, posed[k].B);
                         if (d < r / 0.95f) r = Mathf.Min(r, 0.95f * d);
                     }
-                if (r < 0.2f * worldR) continue;
+                }
+                if (!reached || r < 0.2f * worldR) continue;
                 var cap = body[k];
                 kept.Add(new BodyCapsule(cap.Bone, cap.Bind, cap.A, cap.B, cap.Radius * (r / worldR)));
             }
