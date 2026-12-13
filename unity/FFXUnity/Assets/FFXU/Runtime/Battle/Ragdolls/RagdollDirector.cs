@@ -46,6 +46,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private readonly bool? _argument;
         private readonly List<RagdollBody> _bodies = new(4);
         private readonly Dictionary<ushort, Pusher> _pushers = new();
+        /// <summary>
+        /// Lane B278: actors (slot and id) whose rig PhysX could not take (a bad place, turn, size or speed): no ragdoll
+        /// and no pusher for them until they are KO'd anew (a fighter) or the battle ends; the game's own pose plays.
+        /// </summary>
+        private readonly HashSet<uint> _refused = new();
+        /// <summary>For the checks: rigs refused or dropped because PhysX could not take them, and the last reason.</summary>
+        public int Refusals;
+        public string LastRefusal = "";
         private readonly List<ushort> _drop = new();
         private readonly RagdollClock _clock = new();
         private readonly List<Transform> _bones = new(160);
@@ -317,6 +325,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (b.Index >= BattlerInfo.FirstMonster) continue;
                 var body = Find(b.Index);
                 bool ko = IsKo(b);
+                // a fighter up again may fall as a ragdoll the next time (a refusal lasts one KO)
+                if (!ko && _refused.Count != 0 && BattleHudView.ActorOf(s, b.Index) is { } up) _refused.Remove(Key(up.Slot, up.Id));
                 if (ko && body == null)
                 {
                     if (BattleHudView.ActorOf(s, b.Index) is { Kind: 0 } a && !world.IsSlotPetrified(a.Slot) && !world.StoneLook.WasPetrified(a.Slot) && Fall(world, view, s, a, b.Index)) _frameBuilt = true;
@@ -382,8 +392,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 foreach (var pusher in _pushers.Values) if (pusher.Rig.Awake) pusher.Rig.Follow(k == 1, (float)k / steps);
                 Bounds();
+                if (RagdollGuard.Verify) VerifyStep(s.Update, k);
                 long t1 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Physics.Simulate(RagdollClock.Step);
+                // what the step left must be fit for the next (lane B278): a rig that is not is dropped before it
+                foreach (var body in _bodies) body.Rig?.Validate();
                 if (Measure)
                 {
                     long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); _frameFollowTicks += t1 - t0; _frameStepTicks += t2 - t1; _frameSteps++;
@@ -394,6 +407,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (first && Measure)
                 Debug.Log($"ffx ragdolls: the first steps after the fall: {FirstStepMs[0]:F3} ms{(steps > 1 ? $" and {FirstStepMs[1]:F3} ms" : "")} "
                     + $"({_bodies.Count} body(ies), {PushersAwake} pusher(s) awake)");
+            if (steps > 0) DropBroken(world);
             if (steps > 0) foreach (var body in _bodies) body.Rig?.Stepped();
             else if (fresh) foreach (var body in _bodies) body.Rig?.Held();
             float alpha = view.Cut ? 1 : view.Alpha;
@@ -479,6 +493,17 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// </summary>
         private static float UpdateSeconds(Snapshot s, Snapshot prev) => Mathf.Max(1f / 30, (float)(s.GameTime - prev.GameTime));
 
+        private static uint Key(ushort slot, ushort id) => (uint)slot << 16 | id;
+
+        /// <summary>A rig PhysX can't take: no ragdoll (or pusher) for this actor until it is KO'd anew; logged once.</summary>
+        private void Refuse(ushort slot, ushort id, string model, string why)
+        {
+            if (!_refused.Add(Key(slot, id))) return;
+            Refusals++;
+            LastRefusal = $"{model}#{slot}: {why}";
+            Debug.LogWarning($"ffx ragdolls: {model}#{slot} left to the game's own pose: PhysX can't take its rig ({why})");
+        }
+
         private RagdollBody? Find(int battler)
         {
             foreach (var b in _bodies) if (b.Battler == battler) return b;
@@ -495,6 +520,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         private bool Fall(StateView3D world, GameStateView view, Snapshot s, Actor a, int battler)
         {
+            if (_refused.Contains(Key(a.Slot, a.Id))) return false;
             var model = RagdollModels.Of(world, a.Slot, a.Model, _bones, _parents, _elements, _rests);
             if (model?.Plan is not { } plan || world.ActorRoot(a.Slot) is not { } root) return false;
             // a fighter that is not drawn (off the field for an aeon) has no pose to fall from: it falls once shown
@@ -519,6 +545,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 Debug.Log($"ffx ragdolls: the party's models face {forward:F2} in their root's space");
             }
             var rig = new RagdollRig(plan, body.Bones, _world!.transform, false, BodyMass, _material);
+            if (rig.Broken != null) { Refuse(a.Slot, a.Id, a.Model, rig.Broken); rig.Destroy(); return false; }
             body.Rig = rig;
             // what the body was doing (the game's own motion of its root), and a stagger away from the fiends
             var velocity = Vector3.zero;
@@ -532,6 +559,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             const float moment = 1f / 30;
             for (int i = 0; i < plan.Bodies.Length; i++) _before[i] -= velocity * moment;
             rig.Pose(_before, _beforeTurn, moment, 3f * rig.Size);
+            if (rig.Broken != null) { Refuse(a.Slot, a.Id, a.Model, rig.Broken); rig.Destroy(); return false; }
             Physics.SyncTransforms();
             body.Over.RootPosition = new Vector3(root.position.x, body.Floor, root.position.z);
             body.Over.RootRotation = body.KoTurn;
@@ -590,6 +618,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             string level = world.MapLevel;
             var fallenPos = GameStateView.FieldPoint(fallen.Position);
+            // lane B278: a place PhysX can't take never moves the floor (the body itself is refused by its rig's checks)
+            if (RagdollGuard.On && !RagdollGuard.Place(fallenPos) && _floorSet) return;
             if (_floorSet && _bodies.Count > 0 && _floorLevel == level)
             {
                 // Keep existing floor while bodies lie, unless the newly falling fighter is outside the box or below it.
@@ -633,11 +663,20 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _arenaCentre = new Vector3(layout.Centre.x, _baseFloorY, layout.Centre.z);
             _arenaRadius = layout.Radius;
             var box = RagdollFloor.FloorBoxPose(_arenaCentre, _baseFloorY, _arenaRadius);
+            if (RagdollGuard.On && (!RagdollGuard.Place(box.Position) || !RagdollGuard.Finite(box.Size)))
+            {
+                Debug.LogWarning($"ffx ragdolls: the floor box at {box.Position} size {box.Size} can't be given to PhysX: kept at the party's feet");
+                box = RagdollFloor.FloorBoxPose(Vector3.zero, 0, RagdollFloor.MinFloorSpan * .25f);
+                _baseFloorY = 0; _arenaCentre = Vector3.zero; _arenaRadius = RagdollFloor.MinFloorSpan * .25f;
+            }
             _floor.transform.position = box.Position;
             _floor.size = box.Size;
             _floor.center = box.Center;
-            if (sample.Uneven && _terrainFloor != null)
+            if (sample.Uneven && _terrainFloor != null && (!RagdollGuard.On || RagdollGuard.FloorPoints(_floorVerts)))
             {
+                // the collider lets go of the mesh before it is emptied and filled again (lane B278)
+                _terrainFloor.enabled = false;
+                _terrainFloor.sharedMesh = null;
                 if (_terrainMesh == null) _terrainMesh = new Mesh { name = "R5 terrain floor" };
                 else _terrainMesh.Clear();
                 _terrainMesh.SetVertices(_floorVerts);
@@ -668,7 +707,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             foreach (var body in _bodies)
             {
-                if (body.Rig is not { } rig || body.Returning) continue;
+                if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
                 var hips = rig.Parts[0].Body.position;
                 var out_ = hips - _arenaCentre; out_.y = 0;
                 float d = out_.magnitude;
@@ -684,6 +723,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     }
                     // never sunk through: lifted back clear of the floor, still
                     float lift = RagdollFloor.RescueLift(floor, hips.y, rig.Lowest(), rig.Size);
+                    if (RagdollGuard.On && !(RagdollGuard.Finite(lift) && lift <= RagdollGuard.MostCoordinate)) continue;
                     foreach (var part in rig.Parts) { part.Body.position += Vector3.up * lift; part.Body.linearVelocity = Vector3.zero; part.Body.angularVelocity = Vector3.zero; }
                     Rescues++;
                     continue;
@@ -691,7 +731,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var pull = Vector3.zero;
                 if (d > _arenaRadius) pull += -out_ / d * ((d - _arenaRadius) * 40f);
                 if (hips.y > floor + 1.6f * rig.Size) pull += Vector3.down * Gravity;
-                if (pull == Vector3.zero) continue;
+                if (pull == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(pull, RagdollGuard.MostSpeed)) continue;
                 foreach (var part in rig.Parts)
                 {
                     float outward = d > _arenaRadius ? Vector3.Dot(part.Body.linearVelocity, out_ / d) : 0;
@@ -759,16 +799,19 @@ namespace FFXU.Runtime.Battle.Ragdolls
         /// <summary>Pushes the bodies within <paramref name="reach"/> of <paramref name="at"/> outward and a little up.</summary>
         internal void Blast(Vector3 at, float reach, float speed, string why)
         {
+            // lane B278: a push from a place, reach or speed PhysX can't take is not given (a NaN kick crashes the step)
+            if (RagdollGuard.On && (!RagdollGuard.Place(at) || !RagdollGuard.Finite(reach) || !RagdollGuard.Finite(speed) || reach <= 0)) return;
             bool any = false;
             foreach (var body in _bodies)
             {
-                if (body.Rig is not { } rig || body.Returning) continue;
+                if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
                 var d = rig.Parts[0].Body.position - at; d.y = 0;
                 float distance = d.magnitude;
                 if (distance > reach) continue;
                 var dir = distance > 1e-3f ? d / distance : Vector3.forward;
                 float falloff = 1 - .6f * distance / reach;
                 var kick = (dir + Vector3.up * .55f).normalized * (speed * falloff);
+                if (RagdollGuard.On && !RagdollGuard.Speed(kick, RagdollGuard.MostSpeed)) continue;
                 foreach (var part in rig.Parts) part.Body.AddForce(kick, ForceMode.VelocityChange);
                 // a tumble: the trunk spins about the axis across the push, and the joints carry the rest along
                 rig.Parts[0].Body.AddTorque(Vector3.Cross(Vector3.up, dir) * (5f * falloff), ForceMode.VelocityChange);
@@ -804,14 +847,15 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 foreach (var b in _bodies) if (b.Slot == a.Slot) { limp = true; break; }
                 bool near = !limp && GameStateView.Drawn(a) && Near(GameStateView.FieldPoint(a.Position), a.Kind == 3 ? 220f : 70f);
                 RagdollRig? pusher = _pushers.TryGetValue(a.Slot, out var known) ? known.Rig : null;
-                if (near && pusher == null && !built)
+                if (near && pusher == null && !built && !_refused.Contains(Key(a.Slot, a.Id)))
                 {
                     var model = RagdollModels.Of(world, a.Slot, a.Model, _bones, _parents, _elements, _rests);
                     if (model?.Plan is { } plan)
                     {
                         pusher = new RagdollRig(plan, _bones, _world!.transform, true, BodyMass);
-                        _pushers[a.Slot] = new Pusher(pusher, a.Id, a.Model);
                         built = true;
+                        if (pusher.Broken != null) { Refuse(a.Slot, a.Id, a.Model, "its pusher: " + pusher.Broken); pusher.Destroy(); pusher = null; }
+                        else _pushers[a.Slot] = new Pusher(pusher, a.Id, a.Model);
                     }
                 }
                 if (pusher == null) continue;
@@ -821,8 +865,52 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     pusher.Reach(false);
                 pusher.Reach(near);
             }
+            DropBroken(world);
             if (built) Physics.SyncTransforms();
             return built;
+        }
+
+        /// <summary>
+        /// Lane B278: every rig PhysX can't take any more (a pusher following a pose it can't take, a body thrown out of
+        /// all reason by a step) is dropped before the next step: a body goes back to the game's own pose, a pusher goes.
+        /// </summary>
+        private void DropBroken(StateView3D world)
+        {
+            _drop.Clear();
+            foreach (var pair in _pushers) if (pair.Value.Rig.Broken != null) _drop.Add(pair.Key);
+            foreach (var slot in _drop)
+            {
+                var p = _pushers[slot];
+                Refuse(slot, p.ActorId, p.Model, "its pusher: " + p.Rig.Broken);
+                p.Rig.Destroy();
+                _pushers.Remove(slot);
+            }
+            for (int i = _bodies.Count - 1; i >= 0; i--)
+            {
+                var body = _bodies[i];
+                if (body.Rig?.Broken is not { } why) continue;
+                Refuse(body.Slot, body.ActorId, body.Model.Name, why);
+                Release(world, body);
+            }
+        }
+
+        /// <summary>
+        /// <c>--ragdoll-verify</c>: before a physics step, every body, collider and joint the step will take; the first bad
+        /// value is logged with its owner (the character, the body and its bone, or the floor). Off: nothing runs.
+        /// </summary>
+        /// <summary>Steps the verify scan has checked this battle (for its summary at the battle's end).</summary>
+        private int _verified;
+
+        private void VerifyStep(uint update, int k)
+        {
+            _verified++;
+            foreach (var body in _bodies)
+                if (body.Rig is { } rig && RagdollGuard.Scan(rig, $"{body.Model.Name}#{body.Slot} (KO'd)") is { } bad)
+                    RagdollGuard.Report($"update {update} step {k}: {bad}");
+            foreach (var pair in _pushers)
+                if (pair.Value.Rig.Awake && RagdollGuard.Scan(pair.Value.Rig, $"{pair.Value.Model}#{pair.Key} (pusher)") is { } bad)
+                    RagdollGuard.Report($"update {update} step {k}: {bad}");
+            if (RagdollGuard.ScanFloor(_floor, _terrainFloor) is { } floor) RagdollGuard.Report($"update {update} step {k}: {floor}");
         }
 
         /// <summary>A character's kinematic capsules, and whose they are (a slot can be given to another actor).</summary>
@@ -1469,6 +1557,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             for (int i = _bodies.Count - 1; i >= 0; i--) Release(world, _bodies[i]);
             foreach (var pusher in _pushers.Values) pusher.Rig.Destroy();
             _pushers.Clear();
+            _refused.Clear();
             _aeons.Clear();
             _floorSet = false;
             _floorLevel = "";
@@ -1482,6 +1571,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             _clock.Reset();
             Debug.Log("ffx ragdolls: every body handed back (the battle ended, or ragdolls switched off)");
+            if (RagdollGuard.Verify)
+                Debug.Log($"ffx ragdolls: verify: {_verified} steps checked, {RagdollGuard.Reports} bad values, {Refusals} rigs refused");
+            _verified = 0;
         }
 
         // ---- the run cycle, from the game ------------------------------------------------------------------------------
