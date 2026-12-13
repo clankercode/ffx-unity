@@ -478,6 +478,7 @@ namespace FFXU.Runtime
             if (press == Confirm && !settled) return false;
             host.TapUpdates(press, 1);
             _tapAt = s.Update;
+            if (ClipDir != null) Debug.Log($"ffx bench: summon press {press} at {seen} (update {s.Update})");
             // the aeon list's confirm: its intro starts now (the clip's start without --bench-clip-model). Only the list
             // the Summon row opened counts: another fighter's target window is a confirm at depth 1 too (lane B271)
             if (press == Confirm && m.BattleDepth == 0) _summonOpened = !m.BattleTarget.Open && Row(m, "Summon") is >= 0 and var r && m.BattleCursor == r;
@@ -573,9 +574,9 @@ namespace FFXU.Runtime
             else if (s.Menus.BattleCursor >= 0) host.Tap(0x1c);
         }
 
-        /// <summary>Lane B271: <c>--bench-aeon=NAME</c> or <c>#ROW</c> (a save whose aeons the player renamed).</summary>
+        /// <summary>Lane B271: <c>--bench-aeon=NAME</c>, or a row number for a save whose aeons the player renamed.</summary>
         private static int AeonRow(Menus m, string aeon) =>
-            aeon.StartsWith("#", StringComparison.Ordinal) && int.TryParse(aeon.Substring(1), out int row) ? row : Row(m, aeon);
+            int.TryParse(aeon, NumberStyles.None, CultureInfo.InvariantCulture, out int row) ? row : Row(m, aeon);
 
         private static int Row(Menus m, string name)
         {
