@@ -80,6 +80,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             public bool Failed, SkinRecalcActive;
             public readonly List<DrawCall> Draws = new();
             public readonly List<SkinnedMeshRenderer> Skins = new();
+            /// <summary>Lane B252: the model's <c>SkeletonNode_N</c> transforms by element (a skinned weapon's joints).</summary>
+            public readonly Dictionary<int, Transform> Nodes = new();
             public int LastUsed;
         }
 
@@ -100,6 +102,14 @@ namespace FFXU.Runtime.UI.PartyPicker
             public readonly List<(Transform Target, int Element)> ExtraBones = new();
             public GearPiece? Weapon;
             public GearPiece? Armour;
+            /// <summary>Lane B252: the weapon whose joints <see cref="Follow"/> was matched for, and the pairs (gear joint, own element).</summary>
+            public GearPiece? FollowOf;
+            public readonly List<(Transform Gear, Transform Holder)> Follow = new();
+            /// <summary>Lane B252: bone chains only cloth is skinned to (ribbons, braids), root first; hung under gravity after each pose.</summary>
+            public Transform[][] Hang = Array.Empty<Transform[]>();
+            /// <summary>Review B252: the body's capsules (bind space, per bone) the hung chains drape around, and their posed copies.</summary>
+            public BodyCapsule[] Body = Array.Empty<BodyCapsule>();
+            public PosedCapsule[] BodyPosed = Array.Empty<PosedCapsule>();
             public string WantWeapon = "";
             public string WantArmour = "";
             public Vector3 Centre;
@@ -1050,6 +1060,11 @@ namespace FFXU.Runtime.UI.PartyPicker
             root.localScale = Vector3.one;
             m.Bones = new StateView3D.BoneDriver(model);
             IndexAllBones(m, root);
+            m.Hang = ClothOnlyChains(model, m.AllBones);
+            m.Body = m.Hang.Length > 0 ? ClearOfChains(BodyCapsules(model), m.Hang) : Array.Empty<BodyCapsule>();
+            m.BodyPosed = m.Body.Length > 0 ? new PosedCapsule[m.Body.Length] : Array.Empty<PosedCapsule>();
+            m.FollowOf = null;
+            m.Follow.Clear();
             m.ArmHidden = false;
             CollectDraws(model, m.Draws, m.Skins);
             m.SkinRecalcActive = false;
@@ -1068,6 +1083,8 @@ namespace FFXU.Runtime.UI.PartyPicker
             root.localPosition = Vector3.zero;
             root.localRotation = Quaternion.identity;
             root.localScale = Vector3.one;
+            IndexNodes(root, g.Nodes);
+            PlaceRigidParts(root, model.Parts, FFXU.Interop.FfxGame.ClassicModelBases(g.Model), g.Nodes);
             CollectDraws(model, g.Draws, g.Skins);
             g.SkinRecalcActive = false;
             if (g.Draws.Count == 0) g.Failed = true;
@@ -1206,11 +1223,402 @@ namespace FFXU.Runtime.UI.PartyPicker
         private void PoseGear(Member m)
         {
             if (m.Bones == null || m.Instance == null) return;
+            if (m.Hang.Length > 0)
+            {
+                PoseBody(m.Body, m.BodyPosed);
+                HangChains(m.Hang, m.BodyPosed);
+            }
             var pts = PointsOf(m.Model);
             bool hasWeapon = PositionGearPiece(m, m.Weapon, pts.Weapon);
             PositionGearPiece(m, m.Armour, pts.Armour);
+            if (hasWeapon) FollowHolder(m, m.Weapon!, pts.Weapon.Element);
             if (string.Equals(m.Model, "c007", StringComparison.OrdinalIgnoreCase))
                 ApplyRikkuArmHide(m, hasWeapon);
+        }
+
+        /// <summary>Lane B252: every <c>SkeletonNode_N</c> under <paramref name="root"/> by element.</summary>
+        private static void IndexNodes(Transform root, Dictionary<int, Transform> into)
+        {
+            into.Clear();
+            const string prefix = "SkeletonNode_";
+            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                if (t.name.StartsWith(prefix, StringComparison.Ordinal)
+                    && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && !into.ContainsKey(e))
+                    into.Add(e, t);
+        }
+
+        /// <summary>
+        /// Lane B252: puts each rigid part of a bound model where the game draws it: at its model's base element
+        /// (<c>.chr</c> model entry, <see cref="FFXU.Interop.FfxGame.ClassicModelBases"/>), as
+        /// <see cref="StateView3D.BoneDriver"/>'s <c>TickRigid</c> does in the world. A bound weapon plays no motion, so
+        /// its elements stay at the file's rest, which is the glTF <c>SkeletonNode_N</c> frame under the model's root
+        /// (checked against the game's matrices with <c>--pose-gear</c>). Without it every part was drawn at the root
+        /// (Tidus's Brotherhood hung down his leg instead of level from his hand). Extra primitives under a placed part
+        /// follow it, as in <c>BuildRigid</c>. Returns how many parts were placed.
+        /// </summary>
+        internal static int PlaceRigidParts(Transform root, IReadOnlyList<ClassicLibrary.Part> parts, ushort[] bases,
+            IReadOnlyDictionary<int, Transform> nodes)
+        {
+            if (bases.Length == 0) return 0;
+            var placed = new HashSet<Transform>();
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                if (p.Number == 0 && p.Renderer != null && p.Renderer is not SkinnedMeshRenderer) placed.Add(p.Renderer.transform);
+            }
+            int count = 0;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                var p = parts[i];
+                if (p.Renderer == null || p.Renderer is SkinnedMeshRenderer) continue;
+                var t = p.Renderer.transform;
+                if (p.Number > 0)
+                {
+                    bool under = false;
+                    for (var a = t.parent; a != null && a != root; a = a.parent)
+                        if (placed.Contains(a)) { under = true; break; }
+                    if (under) continue;
+                }
+                if (p.Meta.ModelId is not long id || id < 0 || id >= bases.Length) continue;
+                if (!nodes.TryGetValue(bases[id], out var node) || node == null) continue;
+                var local = (t.parent != null ? t.parent.worldToLocalMatrix : Matrix4x4.identity) * node.localToWorldMatrix;
+                var pose = StateView3D.Pose.FromBoneMatrix(local);
+                if (pose.Solid) { t.SetLocalPositionAndRotation(pose.Position, pose.Rotation); t.localScale = pose.Scale; }
+                else { t.localPosition = pose.Position; t.localScale = Vector3.one * 1e-4f; }
+                count++;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Lane B252: a skinned weapon whose joints repeat the holder's chain below the element it is bound to (Rikku's
+        /// claws <c>w062</c>: joints 1-4 over her forearm and hand, elements 9-12 below 8, the same bone lengths) is that
+        /// limb in the game: its joints take the holder's posed elements, and the holder's own forearm is hidden
+        /// (<c>MsHideArm</c>). The match is made once per weapon (<see cref="MatchFollow"/>); other weapons keep their rest.
+        /// </summary>
+        private static void FollowHolder(Member m, GearPiece g, int element)
+        {
+            if (!ReferenceEquals(m.FollowOf, g))
+            {
+                m.FollowOf = g;
+                m.Follow.Clear();
+                foreach (var (gear, holder) in MatchFollow(g.Nodes, m.AllBones, element)) m.Follow.Add((gear, holder));
+            }
+            for (int i = 0; i < m.Follow.Count; i++)
+            {
+                var (gear, holder) = m.Follow[i];
+                if (gear != null && holder != null) gear.SetPositionAndRotation(holder.position, holder.rotation);
+            }
+        }
+
+        /// <summary>Two bones are the same length when they differ by less than this (model units).</summary>
+        private const float FollowLengthTolerance = 0.05f;
+
+        /// <summary>
+        /// Lane B252: pairs a bound model's joints with the holder's elements below <paramref name="element"/> when the
+        /// model's chain from joint 1 (single children down to a leaf or a fork) repeats the holder's: joint <c>k</c>'s
+        /// parent is <c>k - 1</c> (joint 1's is the root 0), element <c>element + k</c>'s parent is
+        /// <c>element + k - 1</c>, every bone has the same length, and at least one is not zero long. Empty otherwise.
+        /// </summary>
+        internal static List<(Transform Gear, Transform Holder)> MatchFollow(IReadOnlyDictionary<int, Transform> gear,
+            IReadOnlyDictionary<int, Transform> holder, int element)
+        {
+            var pairs = new List<(Transform, Transform)>();
+            if (element < 0 || !gear.TryGetValue(0, out var gearRoot) || !holder.TryGetValue(element, out var hand)) return pairs;
+            bool anyLength = false;
+            Transform gearParent = gearRoot, holderParent = hand;
+            for (int k = 1; ; k++)
+            {
+                if (!gear.TryGetValue(k, out var gj) || gj == null || gj.parent != gearParent) break;
+                if (!holder.TryGetValue(element + k, out var hj) || hj == null || hj.parent != holderParent) { pairs.Clear(); return pairs; }
+                float gl = gj.localPosition.magnitude, hl = hj.localPosition.magnitude;
+                if (Mathf.Abs(gl - hl) > FollowLengthTolerance) { pairs.Clear(); return pairs; }
+                if (gl > FollowLengthTolerance) anyLength = true;
+                pairs.Add((gj, hj));
+                int kids = 0;
+                for (int c = 0; c < gj.childCount; c++)
+                    if (gj.GetChild(c).name.StartsWith("SkeletonNode_", StringComparison.Ordinal)) kids++;
+                if (kids != 1) break;
+                gearParent = gj;
+                holderParent = hj;
+            }
+            if (!anyLength) pairs.Clear();
+            return pairs;
+        }
+
+        /// <summary>
+        /// Lane B252: the bone chains of a character only its cloth is skinned to (Rikku's headband tails and braids,
+        /// Lulu's braids, Kimahri's two tassels), root first. The world view moves them with the game's cloth; the
+        /// picker has none, so their rest pose (straight out, the "sticks" over Rikku's head) is what showed.
+        /// </summary>
+        internal static Transform[][] ClothOnlyChains(ClassicLibrary.Instance model, IReadOnlyDictionary<int, Transform> nodes)
+        {
+            var cloth = new Dictionary<Transform, bool>();
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer smr || part.ClothSubmeshes == null) continue;
+                var mesh = smr.sharedMesh;
+                if (mesh == null || !mesh.isReadable) continue;
+                var bones = smr.bones;
+                var weights = mesh.boneWeights;
+                if (weights.Length != mesh.vertexCount) continue;
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    bool isCloth = s < part.ClothSubmeshes.Length && part.ClothSubmeshes[s];
+                    foreach (int v in mesh.GetTriangles(s))
+                    {
+                        var w = weights[v];
+                        Note(cloth, bones, w.boneIndex0, w.weight0, isCloth);
+                        Note(cloth, bones, w.boneIndex1, w.weight1, isCloth);
+                        Note(cloth, bones, w.boneIndex2, w.weight2, isCloth);
+                        Note(cloth, bones, w.boneIndex3, w.weight3, isCloth);
+                    }
+                }
+            }
+            return ChainsOf(cloth);
+        }
+
+        private static void Note(Dictionary<Transform, bool> cloth, Transform[] bones, int index, float weight, bool isCloth)
+        {
+            if (weight <= 0f || (uint)index >= (uint)bones.Length || bones[index] is not { } b) return;
+            cloth[b] = cloth.TryGetValue(b, out bool was) ? was && isCloth : isCloth;
+        }
+
+        /// <summary>Lane B252: chains (root first, single cloth-only children) of the bones marked only-cloth.</summary>
+        internal static Transform[][] ChainsOf(IReadOnlyDictionary<Transform, bool> clothOnly)
+        {
+            var chains = new List<Transform[]>();
+            var chain = new List<Transform>();
+            foreach (var kv in clothOnly)
+            {
+                var root = kv.Key;
+                if (!kv.Value || (root.parent != null && clothOnly.TryGetValue(root.parent, out bool up) && up)) continue;
+                chain.Clear();
+                for (var t = root; t != null;)
+                {
+                    chain.Add(t);
+                    Transform? next = null;
+                    int n = 0;
+                    for (int c = 0; c < t.childCount; c++)
+                        if (clothOnly.TryGetValue(t.GetChild(c), out bool only) && only) { next = t.GetChild(c); n++; }
+                    t = n == 1 ? next : null;
+                }
+                chains.Add(chain.ToArray());
+            }
+            return chains.ToArray();
+        }
+
+        /// <summary>
+        /// Lane B252: hangs each cloth-only chain under gravity after the pose: every bone, root first, turns so its
+        /// child lies straight below it (world down), keeping the bone's length. Stateless: the same pose always hangs
+        /// the same way, so an idle loop or a paused picker never drifts. A one-bone chain has no child and keeps its pose.
+        /// </summary>
+        internal static void HangChains(Transform[][] chains) => HangChains(chains, Array.Empty<PosedCapsule>());
+
+        /// <summary>
+        /// Review B252: as <see cref="HangChains(Transform[][])"/>, but a bone that would hang into the body
+        /// (<paramref name="body"/>, posed this frame) turns only as far as the body's surface: the chain drapes over a
+        /// leaning back or hip instead of passing through the chest. No allocation.
+        /// </summary>
+        internal static void HangChains(Transform[][] chains, PosedCapsule[] body)
+        {
+            for (int c = 0; c < chains.Length; c++)
+            {
+                var chain = chains[c];
+                for (int i = 0; i + 1 < chain.Length; i++)
+                {
+                    var joint = chain[i];
+                    var child = chain[i + 1];
+                    if (joint == null || child == null) break;
+                    var from = joint.position;
+                    var along = child.position - from;
+                    float length = along.magnitude;
+                    if (length < 1e-4f) continue;
+                    var dir = KeepOut(from, Vector3.down, length, body);
+                    joint.rotation = Quaternion.FromToRotation(along, dir) * joint.rotation;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Review B252: the direction nearest <paramref name="want"/> in which a bone of <paramref name="length"/> from
+        /// <paramref name="from"/> stays out of every capsule: each one it enters pushes its nearest point out along the
+        /// capsule's normal there, and the bone turns to follow (a few rounds, for the joint between chest and hip).
+        /// </summary>
+        internal static Vector3 KeepOut(Vector3 from, Vector3 want, float length, PosedCapsule[] body)
+        {
+            var end = from + want * length;
+            for (int round = 0; round < 4; round++)
+            {
+                bool moved = false;
+                for (int k = 0; k < body.Length; k++)
+                {
+                    var cap = body[k];
+                    if (!(cap.Radius > 0f)) continue;
+                    float near = length + cap.Reach;
+                    if ((cap.Centre - from).sqrMagnitude > near * near) continue;   // the bone can't reach it
+                    ClosestOnSegments(from, end, cap.A, cap.B, out float t, out var onBone, out var onAxis);
+                    var off = onBone - onAxis;
+                    float d = off.magnitude;
+                    if (d >= cap.Radius) continue;
+                    Vector3 n;
+                    if (d > 1e-5f) n = off / d;
+                    else
+                    {
+                        // on the axis: out the side the bone starts from
+                        var side = from - onAxis;
+                        var axis = cap.B - cap.A;
+                        if (axis.sqrMagnitude > 1e-10f) side -= axis * (Vector3.Dot(side, axis) / axis.sqrMagnitude);
+                        n = side.sqrMagnitude > 1e-10f ? side.normalized : Vector3.forward;
+                    }
+                    // move the end so the bone's nearest point reaches the surface, then keep the bone's length
+                    end += n * ((cap.Radius - d) / Mathf.Max(t, 0.25f));
+                    var dir = end - from;
+                    if (dir.sqrMagnitude < 1e-10f) return want;
+                    end = from + dir.normalized * length;
+                    moved = true;
+                }
+                if (!moved) break;
+            }
+            return (end - from) / length;
+        }
+
+        private static void ClosestOnSegments(Vector3 p0, Vector3 p1, Vector3 q0, Vector3 q1, out float s, out Vector3 onP, out Vector3 onQ)
+        {
+            var d1 = p1 - p0;
+            var d2 = q1 - q0;
+            var r = p0 - q0;
+            float a = d1.sqrMagnitude, e = d2.sqrMagnitude, f = Vector3.Dot(d2, r);
+            float t;
+            if (a <= 1e-10f && e <= 1e-10f) { s = 0f; t = 0f; }
+            else if (a <= 1e-10f) { s = 0f; t = Mathf.Clamp01(f / e); }
+            else
+            {
+                float c = Vector3.Dot(d1, r);
+                if (e <= 1e-10f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                else
+                {
+                    float b = Vector3.Dot(d1, d2), denom = a * e - b * b;
+                    s = denom > 1e-10f ? Mathf.Clamp01((b * f - c * e) / denom) : 0f;
+                    t = (b * s + f) / e;
+                    if (t < 0f) { t = 0f; s = Mathf.Clamp01(-c / a); }
+                    else if (t > 1f) { t = 1f; s = Mathf.Clamp01((b - c) / a); }
+                }
+            }
+            onP = p0 + d1 * s;
+            onQ = q0 + d2 * t;
+        }
+
+        /// <summary>Review B252: a body capsule in its mesh's bind space and the bone that carries it.</summary>
+        internal readonly struct BodyCapsule
+        {
+            public readonly Transform Bone;
+            public readonly Matrix4x4 Bind;
+            public readonly Vector3 A, B;
+            public readonly float Radius;
+            public BodyCapsule(Transform bone, Matrix4x4 bind, Vector3 a, Vector3 b, float radius)
+            { Bone = bone; Bind = bind; A = a; B = b; Radius = radius; }
+        }
+
+        /// <summary>Review B252: a body capsule in world space for this frame's pose.</summary>
+        internal struct PosedCapsule
+        {
+            public Vector3 A, B;
+            public float Radius;
+            /// <summary>The centre and the radius of a sphere holding the whole capsule, for a cheap first test.</summary>
+            public Vector3 Centre;
+            public float Reach;
+            public PosedCapsule(Vector3 a, Vector3 b, float radius)
+            {
+                A = a; B = b; Radius = radius;
+                Centre = 0.5f * (a + b);
+                Reach = 0.5f * Vector3.Distance(a, b) + radius;
+            }
+        }
+
+        /// <summary>
+        /// Review B252: capsules fitted to every skinned part's body (its non-cloth submeshes; the cloth world view's
+        /// <see cref="Effects.ClothFallback.FitBody"/>), each on the bone that carries it. Stage time only.
+        /// </summary>
+        private static BodyCapsule[] BodyCapsules(ClassicLibrary.Instance model)
+        {
+            var result = new List<BodyCapsule>();
+            var verts = new List<Vector3>();
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer is not SkinnedMeshRenderer smr) continue;
+                var mesh = smr.sharedMesh;
+                if (mesh == null || !mesh.isReadable) continue;
+                var bones = smr.bones;
+                var binds = mesh.bindposes;
+                var weights = mesh.boneWeights;
+                if (weights.Length != mesh.vertexCount || binds.Length == 0) continue;
+                verts.Clear();
+                mesh.GetVertices(verts);
+                var body = new bool[verts.Count];
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    if (part.ClothSubmeshes != null && s < part.ClothSubmeshes.Length && part.ClothSubmeshes[s]) continue;
+                    foreach (int v in mesh.GetTriangles(s)) if (v < body.Length) body[v] = true;
+                }
+                foreach (var cap in Effects.ClothFallback.FitBody(verts, weights, body, binds.Length))
+                    if (cap.Bone < bones.Length && bones[cap.Bone] != null)
+                        result.Add(new BodyCapsule(bones[cap.Bone], binds[cap.Bone], cap.A, cap.B, cap.Radius));
+            }
+            return result.ToArray();
+        }
+
+        /// <summary>Review B252: <paramref name="body"/> posed by its bones now (radius by the bone's scale). No allocation.</summary>
+        internal static void PoseBody(BodyCapsule[] body, PosedCapsule[] posed)
+        {
+            for (int k = 0; k < body.Length && k < posed.Length; k++)
+            {
+                var cap = body[k];
+                if (cap.Bone == null) { posed[k] = default; continue; }
+                var m = cap.Bone.localToWorldMatrix * cap.Bind;
+                float scale = m.MultiplyVector(Vector3.right).magnitude;
+                posed[k] = new PosedCapsule(m.MultiplyPoint3x4(cap.A), m.MultiplyPoint3x4(cap.B), cap.Radius * scale);
+            }
+        }
+
+        /// <summary>
+        /// Review B252: a capsule that holds a chain's own root (the head a ribbon is tied to) would push the whole chain
+        /// out of it; such a capsule shrinks to just short of the chain's rest joints, or drops out when that is below a
+        /// fifth of it (the cloth world view's rule). A capsule no chain can reach (farther from every root than twice
+        /// the chain's length) drops out too, so each frame tests only the few that matter. Stage time, rest pose.
+        /// </summary>
+        internal static BodyCapsule[] ClearOfChains(BodyCapsule[] body, Transform[][] chains)
+        {
+            var posed = new PosedCapsule[body.Length];
+            PoseBody(body, posed);
+            var kept = new List<BodyCapsule>(body.Length);
+            for (int k = 0; k < body.Length; k++)
+            {
+                float worldR = posed[k].Radius;
+                if (!(worldR > 0f)) continue;
+                float r = worldR;
+                bool reached = false;
+                foreach (var chain in chains)
+                {
+                    float length = 0f;
+                    for (int i = 0; i + 1 < chain.Length; i++)
+                        if (chain[i] != null && chain[i + 1] != null)
+                            length += Vector3.Distance(chain[i].position, chain[i + 1].position);
+                    if (chain.Length > 0 && chain[0] != null && length > 0f
+                        && Effects.ClothFallback.DistanceToSegment(chain[0].position, posed[k].A, posed[k].B) - worldR < 2f * length)
+                        reached = true;
+                    foreach (var joint in chain)
+                    {
+                        if (joint == null) continue;
+                        float d = Effects.ClothFallback.DistanceToSegment(joint.position, posed[k].A, posed[k].B);
+                        if (d < r / 0.95f) r = Mathf.Min(r, 0.95f * d);
+                    }
+                }
+                if (!reached || r < 0.2f * worldR) continue;
+                var cap = body[k];
+                kept.Add(new BodyCapsule(cap.Bone, cap.Bind, cap.A, cap.B, cap.Radius * (r / worldR)));
+            }
+            return kept.ToArray();
         }
 
         private static bool PositionGearPiece(Member m, GearPiece? g, AttachSpec spec)
@@ -1221,14 +1629,27 @@ namespace FFXU.Runtime.UI.PartyPicker
             if (bone == null) m.AllBones.TryGetValue(spec.Element, out bone);
             if (bone == null) return false;
             var pos = bone.position;
-            var rot = bone.rotation;
             if (!float.IsFinite(pos.x + pos.y + pos.z)) return false;
-            if (spec.LocalOffset.sqrMagnitude > 0f)
-                pos += rot * spec.LocalOffset;
+            GearRoot(pos, bone.rotation, spec.LocalOffset, out var at, out var turn);
             var t = g.Instance.Root.transform;
-            t.SetPositionAndRotation(pos, rot);
+            t.SetPositionAndRotation(at, turn);
             t.localScale = Vector3.one;
             return true;
+        }
+
+        /// <summary>
+        /// Lane B252: where a bound weapon or armour model's root goes, given the holder's posed element
+        /// (<paramref name="bonePos"/>/<paramref name="boneRot"/>). The game binds the model to the element's matrix
+        /// moved by the point's offset in that element's frame (<c>Ch_CalcElement</c>). In the world view the model's
+        /// root is its node turned by the exporter's FlipXY, and the node is where the game has the model, so the root is
+        /// the holder's element frame itself: <c>GameRoot(w) * Rz(180) == GameBone(holder, e)</c> with no turn, as
+        /// <c>--pose-gear</c> logs for every party weapon (root <c>r 0,0,0</c>). The parts then sit at their base
+        /// elements (<see cref="PlaceRigidParts"/>).
+        /// </summary>
+        internal static void GearRoot(Vector3 bonePos, Quaternion boneRot, Vector3 localOffset, out Vector3 at, out Quaternion turn)
+        {
+            at = localOffset.sqrMagnitude > 0f ? bonePos + boneRot * localOffset : bonePos;
+            turn = boneRot;
         }
 
         private void ApplyRikkuArmHide(Member m, bool hide)
@@ -1651,6 +2072,9 @@ namespace FFXU.Runtime.UI.PartyPicker
             m.Skins.Clear();
             m.AllBones.Clear();
             m.ExtraBones.Clear();
+            m.Hang = Array.Empty<Transform[]>();
+            m.Body = Array.Empty<BodyCapsule>();
+            m.BodyPosed = Array.Empty<PosedCapsule>();
         }
 
         private void DestroyGear(GearPiece g)

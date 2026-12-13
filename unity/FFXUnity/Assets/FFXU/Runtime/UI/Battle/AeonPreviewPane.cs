@@ -14,7 +14,7 @@ namespace FFXU.Runtime.UI.Battle
     /// overdrive, etc)"): a card beside the battle's command window while a Summon (or Grand Summon) list is open,
     /// for the aeon under the game's cursor or under the mouse. It shows what the game's own aeon status window shows,
     /// read from the game (<see cref="AeonPreviewModel"/>): the name, a portrait (the live one when the aeon is on the
-    /// field, else its model turning), HP and MP against their maxima, the Overdrive gauge, the eight stats under the
+    /// field, else its model in its battle idle), HP and MP against their maxima, the Overdrive gauge, the eight stats under the
     /// game's labels, and the two command lists under the game's captions. Placed like the gear pane
     /// (<see cref="GearPlacement.Fit"/>: never over the window, the help box, the party panel or the turn order;
     /// shrunk or hidden rather than covering one). Its size never changes as the cursor moves; its texts change only
@@ -76,6 +76,8 @@ namespace FFXU.Runtime.UI.Battle
         internal string StatText(int i) => _statNames[i].text + " " + _statValues[i].text;
         internal string CommandsText => _commands.text;
         internal string OverdrivesText => _overdrives.text;
+        /// <summary>For the checks (lane B252): the idle the model portrait plays ("0x1001"), "rest" without one.</summary>
+        internal string IdleText => _preview?.IdleClip is { } c ? "0x" + c.Motion.ToString("x4") : "rest";
         /// <summary>For the checks: "live", "model" or "initial", what the avatar shows.</summary>
         internal string PortraitKind { get; private set; } = "";
         /// <summary>How the card was last placed, for the checks: "beside", "raised", "above" (with " N%" when shrunk), or "none".</summary>
@@ -338,7 +340,7 @@ namespace FFXU.Runtime.UI.Battle
             return _sb.Length > 0 ? _sb.ToString() : "—";
         }
 
-        /// <summary>The live battle portrait when the aeon is on the field, else its model turning, else its initial.</summary>
+        /// <summary>The live battle portrait when the aeon is on the field, else its model idling (lane B252), else its initial.</summary>
         private void Avatar(AeonInfo a)
         {
             var portraits = BattleHudView.Current?.Portraits;
@@ -360,7 +362,7 @@ namespace FFXU.Runtime.UI.Battle
             _wantModel = !live;
             if (!live)
             {
-                _preview ??= new EnemyModelPreview(PortraitSize);
+                _preview ??= new EnemyModelPreview(PortraitSize, idle: true, round: true);
                 // set only when the aeon changes: SetModel makes a new string each call
                 if (a.Model != _modelId) { _modelId = a.Model; _preview.SetModel(PartyPickerState.ModelName(a.Model)); }
             }

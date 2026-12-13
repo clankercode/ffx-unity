@@ -265,5 +265,7 @@ namespace FFXU.Runtime
             MimeCt = Read("ffx_mime_ct"); DobjFlag = Read("ffx_dobj_flag"); ModelId = Read("ffx_model_id");
             RenderOrder = Read("ffx_render_order"); DobjKind = Read("ffx_dobj_kind");
         }
+        /// <summary>Lane B252 (tests): a mesh of game model <paramref name="modelId"/>.</summary>
+        internal static MeshExtras OfModel(long modelId) => new MeshExtras(new Newtonsoft.Json.Linq.JObject { ["ffx_model_id"] = modelId });
     }
 }
