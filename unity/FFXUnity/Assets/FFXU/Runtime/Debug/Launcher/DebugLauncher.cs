@@ -128,7 +128,8 @@ namespace FFXU.Runtime.DebugTools
             if (!_captured) { _captured = true; host.Capture(this, true); }
             UiOrder.Forward(_layer!); // over another panel opened since; nothing when already on top
             Ui.Show(_layer, true);
-            if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.88f); // lane B280: the box follows the Interface scale
+            // lane B280: the box follows the Interface scale
+            if (_box != null) UI.ScaledBox.FitCorner(_box, 0.36f, 0.88f);
             _version = -1; _repeatDir = 0; _said = "";
             Present();
             Debug.Log("ffx launcher: opened");

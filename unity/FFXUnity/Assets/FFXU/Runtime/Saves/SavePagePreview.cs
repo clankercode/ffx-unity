@@ -18,7 +18,8 @@ namespace FFXU.Runtime.Saves
             settings.referenceResolution = SafeArea.Reference(Screen.width, Screen.height);
             settings.screenMatchMode = PanelScreenMatchMode.Expand;
             // lane B280: drawn at the Interface scale as the game's own Load page (--ui-scale=P for pictures)
-            if (InterfaceScale.Parse(GameSettings.Arg("ui-scale")) is float runScale) UserSettings.Current.UiScale = runScale;
+            if (InterfaceScale.Parse(GameSettings.Arg("ui-scale")) is float runScale)
+                UserSettings.Current.UiScale = runScale;
             settings.scale = InterfaceScale.Current;
             settings.sortingOrder = 100;
             var doc = new GameObject("Save page preview").AddComponent<UIDocument>();

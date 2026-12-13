@@ -381,7 +381,8 @@ namespace FFXU.Runtime.UI
                 ? OnOff(clickForced) + " (this run)" : OnOff(_prefs.ClickToMove),
                 _ => _prefs.ClickToMove = !_prefs.ClickToMove, "click-to-move");
             BuildControlColumns();
-            ScaleRow(InterfacePage, "Interface scale"); // lane B273/B280: the window's range (InterfaceScale), 100% = 0.8x of the size before
+            // lane B273/B280: the window's range (InterfaceScale), 100% = 0.8x of the size before
+            ScaleRow(InterfacePage, "Interface scale");
             Choice(5, "Auto-hide cursor", () => OnOff(_prefs.AutoHideCursor), _ => _prefs.AutoHideCursor = !_prefs.AutoHideCursor);
             Choice(5, "Show FPS", () => OnOff(FpsHud.Visible), _ => { FpsHud.Visible = !FpsHud.Visible; _prefs.ShowFps = FpsHud.Visible; });
             // lane R3: the backdrop reads the mode each frame, so a change shows behind the menu at once.
@@ -579,7 +580,8 @@ namespace FFXU.Runtime.UI
                 _prefs.UiScale = InterfaceScale.Clamp(v);
                 _ui.SetScale(_prefs.UiScale);
                 Persist(false);
-                if (!_inRows || _page != page || _row >= _rows[page].Count || _rows[page][_row] != row) FocusRow(page, row);
+                if (!_inRows || _page != page || _row >= _rows[page].Count || _rows[page][_row] != row)
+                    FocusRow(page, row);
             });
             row.Element = row.Scale.Root;
             row.Element.usageHints |= UsageHints.DynamicColor;
@@ -888,7 +890,8 @@ namespace FFXU.Runtime.UI
                 }
             enabled = false; greyed = false; return false;
         }
-        /// <summary>Enter or the pad's South on a row: a slider row's own confirm (mute, back to 100%), else a step.</summary>
+        /// <summary>Enter or the pad's South on a row: a slider row's own confirm (mute, back to 100%), else a
+        /// step.</summary>
         private void Confirm(Row row) => Change(row, row.Audio != null || row.Scale != null ? 0 : 1);
 
         /// <summary>EditMode tests: focus a row by name and confirm on it, as Enter does.</summary>
@@ -1625,9 +1628,20 @@ namespace FFXU.Runtime.UI
             if (open && (holdEnded || moved || modeChanged)) Refresh(DisplayPage, false);
             if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
             if (open) RefreshModKeys(); // lane B91
-            if (open) _scale?.Tick(UnityEngine.InputSystem.Mouse.current is { } mouse && mouse.leftButton.isPressed); // lane B273
+            if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280
+            else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
             if (_dirtySave && now >= _saveAt) FlushSave();
             if (!_prefs.Glow) Shader.SetGlobalVector(Glow, Vector4.zero);
+        }
+
+        /// <summary>Lane B280: a press is still down on the mouse's left button, a touch or a pen, so a scale drag from
+        /// any of them ends on its own release (the Tick release is for a release the slider never saw).</summary>
+        private static bool PointerHeld()
+        {
+            if (UnityEngine.InputSystem.Mouse.current is { } mouse && mouse.leftButton.isPressed) return true;
+            if (UnityEngine.InputSystem.Touchscreen.current is { } touch && touch.primaryTouch.press.isPressed)
+                return true;
+            return UnityEngine.InputSystem.Pen.current is { } pen && pen.tip.isPressed;
         }
 
         /// <summary>Applies the levels at game start, once (later changes apply from the menu).</summary>
