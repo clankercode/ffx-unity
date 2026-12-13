@@ -1536,6 +1536,21 @@ mod tests {
         assert_eq!(&wire[0..4], &STATUS_MAGIC);
         assert_eq!(u16::from_le_bytes([wire[4], wire[5]]), STATUS_VERSION);
         assert_eq!(u16::from_le_bytes([wire[6], wire[7]]), STATUS_HEADER_BYTES as u16);
+
+        // B256 item 3: Snapshot.Save.Members[chr] (what SphereGridView.RenderStats displays) reads
+        // ply_save +0x24/+0x28/+0x2f..+0x36 — the MsSetSaveParam equipment-adjusted effective stats
+        // (matching the game's own Sphere Grid status panel AbmapPadEntryDrawStat 0x00a4fa30), NOT
+        // the unboosted base stats at +0x04/+0x08/+0x0c..+0x13.
+        let snap = ffx_state::read(&|addr, out: &mut [u8]| m.read(addr, out), 42, 0.0);
+        assert!(snap.save.valid);
+        let tidus = &snap.save.members[0];
+        assert_eq!(tidus.max_hp, st.max_hp);
+        assert_eq!(tidus.max_hp, 572);
+        assert_ne!(tidus.max_hp, st.base_max_hp);
+        assert_eq!(tidus.max_mp, st.max_mp);
+        assert_eq!(tidus.stats.as_slice(), &st.effective_stats);
+        assert_eq!(tidus.stats[0], 18);
+        assert_ne!(tidus.stats[0], st.base_stats[0]);
     }
 
     #[test]
