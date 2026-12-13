@@ -51,6 +51,7 @@ namespace FFXU.Runtime.UI
         internal int DamageNumbers => _hud.VisibleNumbers;
         private PanelSettings _settings;
         private FontAsset _textFont;
+        internal FontAsset TextFontForTest => _textFont;
         private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
         // lane B184 (subtitle-look): the semibold face with its own CJK fallbacks (bold faces first, then the regular
@@ -112,7 +113,8 @@ namespace FFXU.Runtime.UI
 
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
-        private bool _menuSaves, _menuRename, _loadAfterSave, _quitAfterSave;
+        private static readonly bool NoWarmGameGlyphs = GameSettings.Flag("no-warm-game-glyphs");
+        private bool _menuSaves, _menuRename, _loadAfterSave, _quitAfterSave, _warmUpStarted;
         private uint _renameCatalogSeq;
         private CharRenameCatalog? _renameCatalog;
         private int _pendingStatusRenameTarget = -1;
@@ -545,7 +547,15 @@ namespace FFXU.Runtime.UI
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
-                Pause.WarmUp(_textFont); // once, the first frame the game runs (Ui built at scene load or deferred)
+                if (!_warmUpStarted)
+                {
+                    // Pick the boot language once: the warm-up spans many frames, and UserSettings.Effective() allocates.
+                    _warmUpStarted = true;
+                    string startLang = NoWarmGameGlyphs ? ""
+                        : host.View.Current != null ? MessageView.LanguageCode(host.View.Current.World.Language)
+                        : UserSettings.Effective().TextLanguage;
+                    Pause.WarmUp(_textFont, startLang); // once, the first frame the game runs (Ui built at scene load or deferred)
+                }
                 if (Pause.Warm) _field?.Picker?.WarmUpTick();
                 if (host.StartupPackPending || host.View.Current is not { } s)
                 {
@@ -562,7 +572,9 @@ namespace FFXU.Runtime.UI
                 // until the game is played
                 _progress.Tick(s.Update, s.Save.Valid ? s.Save.PlayTime : -1,
                     s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange);
-                LoadCjkFonts(MessageView.LanguageCode(s.World.Language));
+                string langCode = MessageView.LanguageCode(s.World.Language);
+                LoadCjkFonts(langCode);
+                if (!NoWarmGameGlyphs) Pause.WarmLanguageGlyphs(_textFont, langCode);
                 _text.Bind(game, s.World.Language);
                 long messageCost = 0;
                 if (_decoded != host.View.Decoded)
@@ -1164,6 +1176,18 @@ namespace FFXU.Runtime.UI
             // Esc / View / Settings already went to Pause.ReadOpenInput; only directional/confirm act on Stopped.
             if (!stoppedKeys.Escape && !stoppedKeys.View && !stoppedKeys.Settings)
                 Stopped.HandleInput(stoppedKeys, playStation);
+            // lane B266: keyboard and pad scroll the report box (the mouse wheel already does)
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            var gp = UnityEngine.InputSystem.Gamepad.current;
+            float pages = 0f;
+            if (kb != null && kb.pageDownKey.wasPressedThisFrame) pages += 1f;
+            if (kb != null && kb.pageUpKey.wasPressedThisFrame) pages -= 1f;
+            if (gp != null)
+            {
+                float y = gp.rightStick.ReadValue().y;
+                if (Mathf.Abs(y) > 0.3f) pages -= y * Time.unscaledDeltaTime * 2.5f;
+            }
+            Stopped.ScrollReport(pages);
         }
 
         private static PauseView.MenuKeys ReadStoppedKeys(out bool playStation)
@@ -1247,7 +1271,7 @@ namespace FFXU.Runtime.UI
 
         internal void CopyStoppedReport()
         {
-            string report = GameHost.Instance is { StoppedReport: { Length: > 0 } r } ? r : Stopped.HeadlineText;
+            string report = GameHost.Instance is { StoppedReport: { Length: > 0 } r } ? r : GameStoppedRules.FormatHeadline(GameHost.Instance?.StoppedReason ?? "");
             GUIUtility.systemCopyBuffer = report;
             Stopped.SetStatus("Report copied to clipboard.");
         }
