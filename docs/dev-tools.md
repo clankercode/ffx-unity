@@ -414,6 +414,15 @@ line adds `sheet half=` (world units from its middle to each end) and `lean=` (t
 `--torch-bob-weapon-cost=S` then measures S seconds each of weapon fire off, on, off, on in the running battle
 (VSync off; attacks go on with `--torch-bob-attack`): main-thread work less present waits, render thread and GPU
 (mean/p50/p95/p99), as `cost weapon-fire=` lines in the census and the log.
+Lane B276: a weapon flame sits on the weapon's own mesh as drawn (a blade's sheet along the mesh's long axis, gear's plume
+on its centre; the game's sprites give only how far along the blade the fire runs) and its trail runs on game time, the
+same at every speed and frame rate. `--weapon-flame-legacy` keeps B253's sprite-measured place and frame-clock trail
+(for before clips). `--torch-bob-weapon-track=N` films it: N frames at each of `--torch-bob-speeds` (default 1,1.5,2;
+attacking with `--torch-bob-attack`, 60 fps JPEGs with `--torch-bob-clip` under `DIR/clip-weapon-xS/`), writing
+`DIR/weapon-track.jsonl` (per frame and weapon: the drawn grip and tip, the flame's ends, lean and height, each end's
+distance from the blade in units and pixels, the blade's and flame's speeds) and a per-speed summary
+`DIR/weapon-track.txt`. `--torch-bob-weapon-live` then checks it live: F7 to Classic and back (the flame is back on
+the blade within 2 frames) and a won battle re-entered (no lean carried in), writing `DIR/weapon-live.txt`.
 
 **Fires by source (lane B110).** Remastered replaces each live field-program fire one for one: the plug-in reads the
 room's field-program table (`g_FpData`, `ffxu_fx_fp_entries`) and `Look/Fire/FireCatalogue.cs` lists the fire programs
@@ -652,8 +661,9 @@ load's map jump would wait behind the open menu.
 
 Where the load leaves something, its prompt says so and promises no quick save ("Load Save 3? Leaves this cutscene;
 progress since your last save is lost."). The loading screen covers the whole route, from the press to the loaded
-room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the game's mix is faded out
-under it. The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
+room's first picture (`Saves/LoadCover.cs`), at once when a battle or a scene is left, and the abandoned battle or
+scene's mix is faded out only until the loaded room's map change begins (`LoadCoverRule.DuckAudio`, lane B279: normal
+title and field loads never duck sound). The Esc menu closes while a battle is left (the game's own updates end it). Mods have no load call, so the
 Lua API is unchanged.
 
 `--selftest-load-anywhere --devsave=7` (a fresh `--data-dir`, `--language=en --assume-focus`; `--battle=F,G,N` picks
@@ -810,17 +820,15 @@ The game's mix comes out one bus at a time: music, ambience (a `loop`-group even
 - `--media-whole-mix` turns the buses off: the whole mix is stretched as one (B18 slice 2's way), the A/B baseline.
 - `--audio-bus-dump=S` writes S seconds of each bus's input and the output to `bus-dump/<bus>.f32` and `out.f32` in the run's data folder (raw stereo float at 48 kHz), from the sample's start; with `--media-whole-mix`, `effects.f32` holds the whole mix as it came in. Fetch them with `tools/xleft.sh fetch STAMP/data/bus-dump`.
 
-### Short room holds keep the sound (lane B190)
+### Room holds keep the sound playing (lanes B190, B279)
 
-The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold hold the game's update boundary while FFXU finishes
-a room. They used to pause the whole mix at once too, and a battle's load engages the room-load hold again and again
-(the owner's build-104 log at ×2: six holds of 10-32 ms while `mihn00_b` loaded), so the battle's intro music faded out
-and in six times. Now each such hold pauses the sound only once it has lasted 0.25 s (`DeferredAudioHold`,
-`Runtime/AudioPause.cs`); the update hold alone keeps any new voice or scene from starting unseen. The Esc menu and
-"Pause while minimized" still pause the sound at once. `--load-hold-audio-delay=S` sets the delay for one run (0: the
-old way, the "before" of a check). `--selftest-results-load-flash --rlf-music-gaps` counts, for each battle, the mix's
-pauses and the output's underruns from the request until 2 s after the battle drew, or until it ends if sooner
-(`startPauses`, `startUnderruns` on each battle line), and fails on any.
+The room-load hold (B95, `RoomLoadHold`) and the foliage reveal hold (`FoliageRevealHold`) hold only the game's update
+boundary while FFXU finishes a room, so new cutscenes and voice lines never start unseen. They never pause the mix or
+Unity's `AudioListener` (`Runtime/AudioPause.cs` logs every actual holder and duration): music and ambience play on
+through loading screens and transitions, as in the base game. Only owner-initiated pauses (the Esc menu and "Pause while
+minimized") hold `AudioPause`. `--selftest-results-load-flash --rlf-music-gaps` counts the mix's pauses and underruns
+across battle start, battle end/results (`startPauses`, `endPauses`, `startUnderruns`) and cold room changes
+(`--rlf-mode=room`), and fails on any.
 `--rlf-census=DIR` (lane B248 review, the colour-bar flashes after battles) adds a texture census: from the battle's
 end until 3 s after the field is back it logs, each frame, every texture created since the end began and every render
 texture whose surface was re-made, reads each new 2D colour render texture back at the end of that frame and saves it
@@ -961,6 +969,8 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 
 - Default (`--selftest-sensor --devsave=10 --battle=6,0,0 --party=01000504ff020306 --language=en --assume-focus`): aims at a fiend without Sensor (fails if HP or help shows), then summons Valefor and aims again (fails unless HP/MaxHP and Sensor help show).
 - `--selftest-sensor=none --devsave=7 --battle=6,0,0`: aims without Sensor and verifies nothing shows.
+- `--selftest-sensor=on --always-sensor=on --devsave=7 --battle=6,0,0`: verifies Always-on Sensor (lane B281) reveals HP and Sensor help on a save with no Sensor weapon in the party (`--always-sensor=on|off` or bare `--always-sensor` overrides Settings › Game › Sensor).
+- `--selftest-sensor=always-toggle --devsave=7 --battle=6,0,0`: aims without Sensor (asserts hidden), cancels aim, opens Settings › Game, toggles the Sensor row from Off to Always on, resumes, and aims again (asserts HP and Sensor help show live without a restart).
 - `--selftest-sensor=on`: verifies Sensor on a battle that already has a Sensor weapon (e.g. `--devsave=12 --battle=34,0,0`) or a `--loadpack` save (e.g. save 51 `bsil05_50` Valefor vs Garuda, with `--sensor-walk`).
 - `--selftest-sensor=scan --devsave=52 --battle=34,0,0 --party=03010504ff000206`: casts Kimahri's Scan, checks the Scan popup window, closes it, and checks that aiming at the scanned fiend afterwards shows HP, affinities, active status and help.
 
@@ -1394,6 +1404,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 Triangle-menu Formation (option menu id 6; `MainMask & 2` with `TkMenuCtrlMain` states `0x0a..=0x18`) reads live menu state via `ffxu_formation_state` (`"FXFM"` v1, `native/include/ffx_unity_formation.h`), separates state/model/driver (`Runtime/UI/Formation/FormationState.cs`, `FormationModel.cs`, `FormationDriver.cs`) from UI Toolkit drawing (`FormationView.cs`, `Resources/ffxu-formation.uss`), and reorders the party strictly through the game's scan-code inputs.
 
 - `--selftest-formation --devsave=N [--party=HEX] [--formation-shots=DIR] [--formation-cost=S]`: opens Triangle › Formation, checks panel bounds and both looks (Remastered & Classic), swaps front↔reserve (when reserve exists) with keyboard and mouse click-pairs, swaps two front members by mouse, cancels a pending pick with Back then closes the page, verifies `Snapshot.Save.Frontline` matches the drawn active order after closing, checks Items opens unaffected, and optionally measures shut vs open main-thread work. Every wait enforces a 5 s stall fail guard.
+- `--selftest-party-bars --devsave=N [--party-bars-shots=DIR] [--party-bars-label=TAG] [--party-bars-cost=S] [--party-bars-hurt] [--party-bars-ui-scale=PCT] [--party-bars-formation]` (lane B277): opens the Triangle menu's party table, checks panel bounds, bar widths (HP, MP, S.Lv AP progress from `ffxu_party_ap_progress`), B94 HP warning classes, and both looks (Remastered & Classic). With `--party-bars-hurt`, runs a quick battle to hurt an ally below 50% HP, captures the hurt party, then uses a Potion in Items and verifies the party table's HP bar updates live on return. `--party-bars-formation` captures Formation with the same bars; `--party-bars-cost=S` measures open main-thread work and per-frame allocations. Every step enforces a 5 s stall guard.
 - `--selftest-abilities-page --devsave=N [--abilities-shots=DIR] [--abilities-cost=S] [--abilities-hurt-battle]`: opens Triangle › Abilities (lane B152), checks the panel fits and both looks, that the cursor row has the game's description, that tab clicks and the wheel walk the game's cursor, and visits every member with the L1/R1 taps a member click sends. A field spell is refused on a full-HP target and cast on a hurt one (with `--abilities-hurt-battle`: one ally Attack in a quick battle, then the game's own win); a field spell nobody needs is refused at the list. Back closes the page. `--abilities-cost=S` measures main-thread work, render thread and GPU shut and open. Every wait has a stall guard.
 - `--selftest-party-picker --devsave=N [--party=HEX] [--picker-shots=DIR] [--picker-cost=S] [--picker-cycles=N]` (lane B150): from field control opens the Triangle menu and, for each option that asks for a member (Abilities, Equipment, Status, Overdrive, Sphere Grid), checks the picker's cards (one per row the game draws, the game's cursor outlined, refused rows greyed and refusing clicks, a posed 3D model each, the panel on screen), moves the game's cursor with the keyboard, clicks a member and checks the page shows that member. On Status it checks the member strip and a strip click (the game's L1/R1). Also the picker's Back, Items › Use's "use on whom" window, N opens and closes (default 20) that grow nothing (kept models, live instances, render textures, GameObjects), the first open's main-thread work, and nothing posed or drawn while shut. `--picker-shots` saves both looks, two frames apart; `--picker-cost` measures the frame shut and open. `--no-picker-3d` turns the staged models off. Every step fails after 5 s without progress.
 - `--picker-garments[=MODELS]` (lane B247), with `--selftest-party-picker`: measures the cloth surfaces of the staged
@@ -1549,6 +1560,17 @@ the whole white glyph over it. Lane B216 (the owner, 2026-12-10: "the subtitles 
 as those for remastered view"): the same in both looks. The style, the band setting and B167's name-tag gap
 (`BareNameGap`, 6 points) take no look; before, Classic drew B184's semibold, outlined and shadowed text, without the
 band and without the gap. Nothing in the message view listens to F7 any more.
+Lane B274 (the owner: a story speaker's name was not split off like the party's): who speaks a subtitle comes from
+the game's own text. The game writes a speaker as a first line of its own, named by a macro: `{13:3x}` a party
+member, `{19:xx}`/`{1a:xx}` an entry of the name dictionaries (`g_MacroDic` sections 6 and 7, which every language
+loads from its own `macrodic.dcp`); two names joined by a short separator are two speakers at once. A plain-text
+first line is a speaker only when it equals an entry of those dictionaries or a party member's name. The core
+(`message_text.rs` `speaker_line`) checks the window's raw bytes before expansion and puts `{08:53}` (`SPEAKER_MARK`,
+a code that draws nothing and that no shipped table uses) at the end of the first line; `MessageView.HasSpeakerMark`
+splits a marked line in every `--subtitle-name-style` but Legacy, whoever it names, with or without a save. Battle
+help and the status line (slots 16-17) are never marked. Without the mark, only a first line equal to a saved party
+name splits (B250's rule). A line of words, a choice row, a pen-moved table, a number, or a name with nothing said
+after it is never split.
 
 - `--selftest-blitz [--blitz-warp=62,0 --blitz-warp-story=440] [--blitz-speed=N] [--blitz-seconds=S]
   [--blitz-shot-every=S] [--blitz-shots=DIR] [--blitz-probe] [--blitz-talk=MAP:WORKER,...]`: plays the match, answering each choice window with

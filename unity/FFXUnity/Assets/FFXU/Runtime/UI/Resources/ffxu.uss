@@ -7,9 +7,25 @@
 }
 .ui-title { color: #b1dccc; font-size: 19px; margin-bottom: 8px; -unity-font-style: bold; }
 .field-party-row, .field-party-footer { flex-direction: row; align-items: center; }
-.field-party-row { min-height: 26px; border-bottom-width: 1px; border-bottom-color: #345960; }
+.field-party-row { min-height: 33px; border-bottom-width: 1px; border-bottom-color: #345960; }
+.field-party-head { min-height: 26px; color: #b1dccc; -unity-font-style: bold; }
 .field-party-cell { font-size: 18px; margin: 0; padding: 2px 5px; white-space: nowrap; }
-.field-party-head { color: #b1dccc; -unity-font-style: bold; }
+.field-party-metered { flex-direction: column; align-items: stretch; justify-content: center; padding-top: 2px; padding-bottom: 4px; }
+.field-party-val { font-size: 18px; margin: 0; padding: 0; white-space: nowrap; -unity-text-align: middle-right; }
+.field-party-bar { height: 4px; margin-top: 2px; border-radius: 2px; background-color: #2a4a52; overflow: hidden; }
+.field-party-bar-fill { height: 100%; border-radius: 2px; min-width: 1px; }
+.field-party-bar-hp { background-color: #84c8ba; }
+.field-party-bar-mp { background-color: #7fb2e8; }
+.field-party-bar-slv { background-color: #b79ee6; }
+/* lane B277 + B94: below 50% HP both number and bar turn orange; at 25% or less, red-orange; KO wins */
+.field-party-hp.party-hp-low .field-party-val-hp { color: #ffb044; }
+.field-party-hp.party-hp-low .field-party-bar-hp { background-color: #ffb044; }
+.field-party-hp.party-hp-critical .field-party-val-hp { color: #ff9052; }
+.field-party-hp.party-hp-critical .field-party-bar-hp { background-color: #ff9052; }
+.field-party-hp.party-hp-ko .field-party-val-hp { color: #ff9d8a; }
+.field-party-hp.party-hp-ko .field-party-bar-hp { background-color: #ff9d8a; }
+.field-party-level.party-slv-max .field-party-bar-slv { background-color: #d4c4f7; }
+.field-party-classic .field-party-bar, .field-party-classic .field-party-bar-fill { border-radius: 0; }
 .field-party-name { flex-grow: 1; flex-basis: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .field-party-level { width: 54px; flex-shrink: 0; -unity-text-align: middle-right; }
 .field-party-vitals { width: 122px; flex-shrink: 0; -unity-text-align: middle-right; }

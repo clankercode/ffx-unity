@@ -728,6 +728,19 @@ and `g_BtlCountsBattle` (skipping Game Over and Soft Reset), so all party member
 on the results screen and receive AP through the game's own `MsBtlGetTerm` and
 `BtlEnd_CountApSteps` pipeline as if they had participated.
 
+### Always-on Sensor (`AlwaysSensor`, lane B281)
+
+**Settings › Game › Sensor** (`UserSettings.AlwaysSensor`, default **Off**; choices
+**Off** / **Always on**; command line `--always-sensor=on|off` or `--always-sensor`)
+pushes the switch live to the native Sensor observer (`ffxu_set_always_sensor` in
+`native/ffx-unity-core/src/sensor.rs`). Display-only: nothing is written to game memory.
+When **Always on**, targeting a single fiend behaves as if a party member with Sensor is
+active (HP, elemental affinities, active statuses, and Sensor help show without a Sensor
+weapon). In the battle aiming HUD, fiends with the hidden-from-Sensor bit (`+0x5b8` bit 3)
+stay hidden until Scanned, and group targets, `LIBRA_AUTO`, the battle help toggle, and
+Scan are unchanged. (Lua mods' `revealed` flag mirrors `PartySensor`, matching a real
+Sensor weapon.)
+
 ### Triangle-menu Formation page (`Formation/`, lane B117)
 
 FFX's Formation page (main menu option id 6) does not open a separate slot in
