@@ -801,6 +801,8 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   args (devsave 27, `--msg-skip-warp=77,0`, worker 12); (c) `env::args()` boot panic on non-UTF-8 args in
   msg_skip.rs:139 and message_text.rs:194 (use `args_os`); (d) upstream decision in
   `docs/upstream/ffx-rust-hook-table-bypass.md` (owner).
+  (b), (c) with B246 (d, f) and B252 (b, c) → **lane B257 `small-followups`** (agy Neon, 2026-12-13 11:54; brief
+  `docs/lanes/briefs/B257-small-followups.md`).
 
 ## Owner bug reports 2026-12-10/11 (build 126, triaged 2026-12-13)
 
@@ -854,6 +856,7 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   (c) Luca/Besaid still 33/46 px left of their stops, text ~16 px low: compare with a real kami0000 capture;
   (d) a few MessageView.cs lines over 120 chars; (e) glyph scan misses Lua mod UI and run-time decoded text.
   (a), (b), (d) and B248's (f) place-name pill language → **lane B256 `ui-followups`** (agy Neon, 2026-12-13 11:1x).
+  B256 ready cd089006a (all four done; grid stats were already equipment-adjusted) → Opus-medium review.
 - Cold hair prep and Yuna's dress / Kimahri's loincloth (B245 follow-ups a, d) → **lanes B246 `hair-cold-prep`** and
   **B247 `garment-pins`** (glm-5.4).
   **B246 landed 2de672617** (owner check 237; Opus-high review: land with follow-ups, 7 fix commits). Hair is
