@@ -819,6 +819,13 @@ Fifteen in-game reports; read-only copies in `.scratch/owner-2026-12-13e/reports
   - **Speaker names** (mcfr01 1504 Barthello, stbv01 1520 Jecht and others): subtitles don't mark these speakers'
     names as they do for other named characters. Fix the class: the name detection, all speakers. → **lane B274
     `speaker-names`** (Opus medium, 2026-12-13 18:0x; brief `docs/lanes/briefs/B274-speaker-names.md`).
+    **Landed e68017f18** (a178c8f6c; Opus review: land with follow-ups, 4 fixes: the plain-name lookup read the
+    dictionary section table at the wrong offset (the lane's fixture shared the mistake), now codes 0x19/0x1a from
+    base −0x4c with untracked reads and a regression test; shadow checkpoint no longer flags marked lines; a long
+    line wrapped; a game name removed). Native 661/0, GameUi|MessageView|MessagePages|Shadow 133/133, sweep 3/3,
+    live devsave 28 EN/DE Tinted split, Legacy inline. Owner check 252. Follow-ups: (a) a word before or after the
+    name macro is not split (DE 7 lines, CH 6, KR 12); (b) the plain-text path is proven by tests only (mcfr01,
+    stbv01 not reached live).
   - **Sphere playback** (maca00 1520: the later part of a recorded-sphere scene flickers with a watery effect over the
     camera; kami03 1552: Jyscal's sphere has the same issues "as the Jecht sphere before"). Find the earlier Jecht
     sphere fix and make it hold for every recorded sphere. → **lane B275 `sphere-playback`** (Opus high,

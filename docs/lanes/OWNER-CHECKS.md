@@ -1896,6 +1896,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      transition, with no cut-out and no stutter at battle start. Esc and minimize (with "Pause while minimized")
      still pause and resume sound.
      Result:
+252. **Speaker names on their own line** (B274 speaker-names, e68017f18). Subtitles style Tinted: the blitzball
+     locker room (team cheer), Barthello's scene (mcfr01) and Jecht's sphere (stbv01): each speaker's name sits on
+     its own line above the words like party members', in German too; Legacy keeps names inline. Known: lines with
+     a word before or after the name in DE/CH/KR are not split yet.
+     Result:
 
 ## Done
 
