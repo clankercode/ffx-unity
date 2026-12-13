@@ -20,7 +20,7 @@ namespace FFXU.Modding
     /// </summary>
     internal sealed class ModWindows
     {
-        private static readonly Color Back = new Color32(13, 36, 45, 235), Edge = new Color32(66, 106, 112, 255),
+        internal static readonly Color Back = new Color32(13, 36, 45, 235), Edge = new Color32(66, 106, 112, 255),
             Top = new Color32(132, 200, 186, 255), TitleColor = new Color32(177, 220, 204, 255),
             TextColor = new Color32(244, 245, 236, 255), Muted = new Color32(163, 173, 174, 255),
             BarBack = new Color32(42, 74, 82, 255), BarFill = new Color32(132, 200, 186, 255),
@@ -228,26 +228,7 @@ namespace FFXU.Modding
             }
             var hints = w.Follow >= 0 ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
-            st.width = w.Width > 0 ? new StyleLength(w.Width) : auto;
-            if (w.Bare)
-            {
-                v.Root.RemoveFromClassList("ui-panel");
-                st.backgroundColor = Color.clear;
-                st.paddingLeft = 0; st.paddingRight = 0; st.paddingTop = 0; st.paddingBottom = 0;
-                st.minWidth = auto;
-                // review B270: the ui-panel class's own limit, kept without the class
-                st.maxWidth = Length.Percent(92);
-                st.alignItems = Align.Center;
-            }
-            else
-            {
-                v.Root.AddToClassList("ui-panel");
-                st.backgroundColor = Back;
-                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
-                st.minWidth = w.Width > 0 ? auto : new StyleLength(160);
-                st.maxWidth = new StyleLength(StyleKeyword.Null);
-                st.alignItems = new StyleEnum<Align>(StyleKeyword.Auto);
-            }
+            ModWindowFrame.Apply(v.Root, w.Bare, w.Width);
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
             st.overflow = Overflow.Hidden;
             v.Title.text = w.Title;
@@ -658,6 +639,39 @@ namespace FFXU.Modding
             _images.Clear();
             _hover = null;
             ModKeys.PointerOverWindow = false;
+        }
+    }
+
+    /// <summary>The frame of a mod window (lane B291: public so EditMode can check it without a panel).</summary>
+    public static class ModWindowFrame
+    {
+        /// <summary>A window's frame: bare (no panel, its contents centred) or padded (the <c>ui-panel</c> look).</summary>
+        public static void Apply(VisualElement root, bool bare, float width)
+        {
+            var st = root.style;
+            var auto = new StyleLength(StyleKeyword.Auto);
+            st.width = width > 0 ? new StyleLength(width) : auto;
+            if (bare)
+            {
+                root.RemoveFromClassList("ui-panel");
+                st.backgroundColor = Color.clear;
+                st.paddingLeft = 0; st.paddingRight = 0; st.paddingTop = 0; st.paddingBottom = 0;
+                st.minWidth = auto;
+                // review B270: the ui-panel class's own limit, kept without the class
+                st.maxWidth = Length.Percent(92);
+                st.alignItems = Align.Center;
+            }
+            else
+            {
+                root.AddToClassList("ui-panel");
+                st.backgroundColor = ModWindows.Back;
+                st.paddingLeft = 14; st.paddingRight = 14; st.paddingTop = 8; st.paddingBottom = 10;
+                st.minWidth = width > 0 ? auto : new StyleLength(160);
+                st.maxWidth = new StyleLength(StyleKeyword.Null);
+                // lane B291: unset (the default stretch); Auto lays children out as flex-end, so a window wider than its
+                // contents (min-width 160) drew them against its right edge
+                st.alignItems = new StyleEnum<Align>(StyleKeyword.Null);
+            }
         }
     }
 }
