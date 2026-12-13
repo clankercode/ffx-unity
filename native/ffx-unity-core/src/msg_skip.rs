@@ -684,7 +684,13 @@ impl Tracker {
         }
     }
 
-    fn clear_last_closed(&mut self) {
+    /// Lane B311 + review: forgets every window of the room being left (a room change or a load).
+    /// `TkInitScene` closes all message windows itself (`TOAllCloseMessageWindow`), but a slot only
+    /// moves to `last_closed` on the next `TOControlMessageWindow` tick, which would carry the old
+    /// room's line past this clear; so the active slots go too. Dropping a slot can only end our hold
+    /// early (the game's own timing), never add one.
+    fn clear_room(&mut self) {
+        self.slots = [Self::empty_slot(); 8];
         self.last_closed = [Self::empty_slot(); 8];
     }
 }
@@ -821,14 +827,14 @@ fn any_window_open(e: &Exec) -> bool {
 
 fn on_init_scene(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if e.is_main() {
-        lock().clear_last_closed();
+        lock().clear_room();
     }
     next.call(e, args)
 }
 
 fn on_jump_to_loaded_scene(e: &mut Exec, args: &Args, next: Next) -> Ret {
     if e.is_main() {
-        lock().clear_last_closed();
+        lock().clear_room();
     }
     next.call(e, args)
 }
@@ -2476,5 +2482,36 @@ mod tests {
         exec.call_cdecl(TK_MENU_JUMP_TO_LOADED_SCENE, &[]).unwrap();
         assert_eq!(voice_x1_ms(0, true), -1);
         assert_eq!(voice_x1_ms(3, true), -1);
+    }
+
+    /// Review B311: `TkInitScene` closes every message window itself (`TOAllCloseMessageWindow`), but a
+    /// slot only moves to `last_closed` on the next `TOControlMessageWindow` tick. A voiced line still open
+    /// when the room changes must not land in `last_closed` after the clear and be read in the new room.
+    #[test]
+    fn voice_x1_ms_line_open_across_room_change_or_load_is_not_kept() {
+        let _guard = HookTestGuard::acquire();
+        for (at, args) in [(TK_INIT_SCENE, &[70u32][..]), (TK_MENU_JUMP_TO_LOADED_SCENE, &[][..])] {
+            let mut exec = setup_control_window_exec(2, None);
+            {
+                let mut t = lock();
+                let s = &mut t.slots[0];
+                s.eligible = false;
+                s.saw_voice = true;
+                s.voice_heard = true;
+                s.ticks_open = 18;
+                s.note_voice_end();
+            }
+            assert_eq!(voice_x1_ms(0, false), 600, "{at:#x}: the open voiced line reads 600 ms");
+            exec.call_cdecl(at, args).unwrap();
+            // The game closed the window during the scene change; the next control tick sees it closed.
+            {
+                let mut m = exec.mem();
+                m.write(ATEL_MSG_WINDOWS + 0x14, 0u16);
+                m.write(0x0200_0000u32, 0u16);
+            }
+            exec.call_cdecl(TO_CONTROL_MESSAGE_WINDOW, &[]).unwrap();
+            assert_eq!(voice_x1_ms(0, false), -1, "{at:#x}: no active slot after the change");
+            assert_eq!(voice_x1_ms(0, true), -1, "{at:#x}: the old room's line must not be kept");
+        }
     }
 }
