@@ -61,6 +61,10 @@ namespace FFXU.Modding
         public bool LimitBar;
         /// <summary>Lane B270 (API 10): the Ronso Rage command id this enemy teaches via Lancet (0 when none or party).</summary>
         public int RonsoRage;
+        /// <summary>Lane B291 (API 13): which arena fiend this enemy is (the arena list's row, 0-based), -1 when none or party.</summary>
+        public int ArenaId;
+        /// <summary>Lane B291 (API 13): how many times that fiend was captured (0..10; 0 when <see cref="ArenaId"/> is -1).</summary>
+        public int Captures;
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
@@ -69,7 +73,7 @@ namespace FFXU.Modding
             && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y && InFront == o.InFront
             && StatusMask == o.StatusMask && HasStatusMask == o.HasStatusMask
             && Limit == o.Limit && LimitMax == o.LimitMax && LimitBar == o.LimitBar
-            && RonsoRage == o.RonsoRage;
+            && RonsoRage == o.RonsoRage && ArenaId == o.ArenaId && Captures == o.Captures;
     }
 
     /// <summary>
@@ -126,6 +130,41 @@ namespace FFXU.Modding
         /// </summary>
         public bool KimahriJoined, KimahriInBattle;
         public readonly List<int> KimahriRages = new List<int>();
+
+        // ---- API 13 (lane B291) ----
+        /// <summary>
+        /// The monster arena as the game counts it (<see cref="FFXU.Interop.FfxGame.Capture"/>): <see cref="ArenaKnown"/>
+        /// once the list was read; per arena fiend (the list's row, 0-based) its capture count (0..10), the Area
+        /// Conquest area it lives in (2..14; 100..102 the arena's own) and its species group.
+        /// </summary>
+        public bool ArenaKnown;
+        public readonly int[] ArenaCaptures = new int[FFXU.Interop.FfxGame.CaptureRows];
+        public readonly int[] ArenaAreas = new int[FFXU.Interop.FfxGame.CaptureRows];
+        public readonly int[] ArenaSpecies = new int[FFXU.Interop.FfxGame.CaptureRows];
+        /// <summary>A capture count or the list changed since the last update (set by the runtime, read by the host).</summary>
+        public int ArenaVersion;
+        /// <summary>One of the first three party members (battle party in battle, front line outside it) has a Capture weapon.</summary>
+        public bool CaptureReady;
+        /// <summary>Each of those three: its character index (-1 empty) and whether its weapon has Capture.</summary>
+        public readonly int[] CaptureMembers = { -1, -1, -1 };
+        public readonly bool[] CaptureWeapons = new bool[FFXU.Interop.FfxGame.CaptureMembers];
+
+        /// <summary>
+        /// Lane B291: an area's Area Conquest progress, the game's own rule (<c>CheckCaptMonster(area, 1)</c>): the area's
+        /// arena fiends captured at least once, and how many the area has.
+        /// </summary>
+        public (int Done, int Total) AreaProgress(int area)
+        {
+            int done = 0, total = 0;
+            if (!ArenaKnown) return (0, 0);
+            for (int i = 0; i < ArenaAreas.Length; i++)
+            {
+                if (ArenaAreas[i] != area) continue;
+                total++;
+                if (ArenaCaptures[i] >= 1) done++;
+            }
+            return (done, total);
+        }
     }
 }
 
@@ -269,7 +308,7 @@ namespace FFXU.Modding
     {
         private struct EnemySig
         {
-            public int Index, RonsoRage;
+            public int Index, RonsoRage, ArenaId, Captures;
             public bool Dead;
         }
 
@@ -335,15 +374,89 @@ namespace FFXU.Modding
                 if (!changed && (enemyCount >= _prevEnemyCount
                     || _prevEnemies[enemyCount].Index != b.Index
                     || _prevEnemies[enemyCount].Dead != b.Dead
-                    || _prevEnemies[enemyCount].RonsoRage != b.RonsoRage))
+                    || _prevEnemies[enemyCount].RonsoRage != b.RonsoRage
+                    || _prevEnemies[enemyCount].ArenaId != b.ArenaId
+                    || _prevEnemies[enemyCount].Captures != b.Captures))
                     changed = true;
-                _prevEnemies[enemyCount++] = new EnemySig { Index = b.Index, Dead = b.Dead, RonsoRage = b.RonsoRage };
+                _prevEnemies[enemyCount++] = new EnemySig
+                {
+                    Index = b.Index, Dead = b.Dead, RonsoRage = b.RonsoRage, ArenaId = b.ArenaId, Captures = b.Captures,
+                };
             }
             if (enemyCount != _prevEnemyCount) changed = true;
             _prevEnemyCount = enemyCount;
             _prevJoined = state.KimahriJoined;
             if (changed) host.Fire(ModEvent.EnemiesChanged);
             return learnedCount;
+        }
+    }
+
+    /// <summary>
+    /// Lane B291 (API 13): copies <see cref="FFXU.Interop.FfxGame.Capture"/>'s buffers into <see cref="ModState"/> and
+    /// tells when a capture count, the list, the first three or their Capture weapons changed (no allocation).
+    /// </summary>
+    public sealed class CaptureTracker
+    {
+        private int _seenVersion = -1;
+        private bool _seenReady, _seeded;
+        private readonly int[] _seenMembers = new int[FFXU.Interop.FfxGame.CaptureMembers];
+        private readonly bool[] _seenWeapons = new bool[FFXU.Interop.FfxGame.CaptureMembers];
+
+        /// <summary>Copies one read into <paramref name="state"/>; bumps <see cref="ModState.ArenaVersion"/> when a count,
+        /// an area or a species differs.</summary>
+        public void Read(ModState state, in FFXU.Interop.FfxGame.CaptureRecord record, FFXU.Interop.FfxGame.CaptureBuffers b)
+        {
+            int rows = System.Math.Min((int)record.Rows, state.ArenaCaptures.Length);
+            bool changed = !state.ArenaKnown;
+            for (int i = 0; i < state.ArenaCaptures.Length; i++)
+            {
+                int c = i < rows ? b.Captures[i] : 0, a = i < rows ? b.Areas[i] : 0, sp = i < rows ? b.Species[i] : 0;
+                if (state.ArenaCaptures[i] == c && state.ArenaAreas[i] == a && state.ArenaSpecies[i] == sp) continue;
+                state.ArenaCaptures[i] = c; state.ArenaAreas[i] = a; state.ArenaSpecies[i] = sp;
+                changed = true;
+            }
+            state.ArenaKnown = true;
+            if (changed) state.ArenaVersion++;
+            state.CaptureReady = record.CaptureReady != 0;
+            for (int i = 0; i < state.CaptureMembers.Length; i++)
+            {
+                int chr = b.Party[i];
+                state.CaptureMembers[i] = chr == 0xff ? -1 : chr;
+                state.CaptureWeapons[i] = chr != 0xff && b.PartyCapture[i] != 0;
+            }
+        }
+
+        /// <summary>Nothing known (no game, or no mod asks for API 13).</summary>
+        public void Clear(ModState state)
+        {
+            if (!state.ArenaKnown && !state.CaptureReady) return;
+            state.ArenaKnown = false;
+            System.Array.Clear(state.ArenaCaptures, 0, state.ArenaCaptures.Length);
+            System.Array.Clear(state.ArenaAreas, 0, state.ArenaAreas.Length);
+            System.Array.Clear(state.ArenaSpecies, 0, state.ArenaSpecies.Length);
+            state.ArenaVersion++;
+            state.CaptureReady = false;
+            for (int i = 0; i < state.CaptureMembers.Length; i++) { state.CaptureMembers[i] = -1; state.CaptureWeapons[i] = false; }
+        }
+
+        public void Reset() { _seeded = false; _seenVersion = -1; }
+
+        /// <summary>True once per change of the arena (<see cref="ModState.ArenaVersion"/>), of
+        /// <see cref="ModState.CaptureReady"/>, or of the first three and their weapons; false on the first call.</summary>
+        public bool Changed(ModState state)
+        {
+            bool changed = state.ArenaVersion != _seenVersion || state.CaptureReady != _seenReady;
+            for (int i = 0; i < _seenMembers.Length; i++)
+            {
+                if (_seenMembers[i] != state.CaptureMembers[i] || _seenWeapons[i] != state.CaptureWeapons[i]) changed = true;
+                _seenMembers[i] = state.CaptureMembers[i];
+                _seenWeapons[i] = state.CaptureWeapons[i];
+            }
+            _seenVersion = state.ArenaVersion;
+            _seenReady = state.CaptureReady;
+            bool fire = changed && _seeded;
+            _seeded = true;
+            return fire;
         }
     }
 }

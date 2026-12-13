@@ -1,0 +1,82 @@
+#nullable enable
+using System;
+using System.Runtime.InteropServices;
+
+namespace FFXU.Interop
+{
+    // Lane B291 (capture-helper), shared with lane B289 (arena-ui): the monster arena's list and captures, the first
+    // three party members' Capture weapons and each enemy's arena fiend (native/include/ffx_unity_core.h,
+    // ffxu_capture_record).
+    public sealed partial class FfxGame
+    {
+        /// <summary>The arena list's rows (<c>NkzGetMonsterListNum</c>).</summary>
+        public const int CaptureRows = 139;
+        /// <summary>Most captures the arena keeps of one fiend.</summary>
+        public const int CaptureMax = 10;
+        /// <summary>The party members counted: the first three.</summary>
+        public const int CaptureMembers = 3;
+        public const int CaptureEnemies = 11;
+        /// <summary><see cref="CaptureEnemies"/> entry with no arena fiend.</summary>
+        public const ushort NoArenaFiend = 0xffff;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct CaptureRecord
+        {
+            /// <summary>1 when the arena list was read.</summary>
+            public uint Valid;
+            /// <summary>1 in battle: the party is the battle party (else the save's front line).</summary>
+            public uint InBattle;
+            /// <summary>1 when one of the first three party members has a Capture weapon equipped.</summary>
+            public uint CaptureReady;
+            /// <summary>Rows written into the captures/areas/species buffers.</summary>
+            public uint Rows;
+        }
+
+        /// <summary>Buffers for <see cref="Capture"/>; reuse one to read with no allocation.</summary>
+        public sealed class CaptureBuffers
+        {
+            public readonly byte[] Party = new byte[CaptureMembers];
+            public readonly byte[] PartyCapture = new byte[CaptureMembers];
+            public readonly byte[] Captures = new byte[CaptureRows];
+            public readonly byte[] Areas = new byte[CaptureRows];
+            public readonly ushort[] Species = new ushort[CaptureRows];
+            public readonly ushort[] EnemyArena = new ushort[CaptureEnemies];
+        }
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern uint ffxu_capture_record(
+            IntPtr g,
+            out CaptureRecord header,
+            [Out] byte[]? party,
+            [Out] byte[]? partyCapture,
+            [Out] byte[]? captures,
+            [Out] byte[]? areas,
+            [Out] ushort[]? species,
+            uint rowsCap,
+            [Out] ushort[]? enemyArena,
+            uint enemiesCap);
+
+        private bool _noCapture;
+
+        /// <summary>
+        /// Reads the arena list (area and species per fiend), capture counts, the first three party members and their
+        /// Capture weapons, and each enemy's arena fiend into <paramref name="b"/>. False without a game, before the
+        /// arena list is mapped, or with an older native library. No allocation.
+        /// </summary>
+        public bool Capture(out CaptureRecord record, CaptureBuffers b)
+        {
+            record = default;
+            if (_game == IntPtr.Zero || _noCapture) return false;
+            try
+            {
+                return ffxu_capture_record(_game, out record, b.Party, b.PartyCapture, b.Captures, b.Areas, b.Species,
+                           CaptureRows, b.EnemyArena, CaptureEnemies) != 0 && record.Valid != 0;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noCapture = true;
+                return false;
+            }
+        }
+    }
+}

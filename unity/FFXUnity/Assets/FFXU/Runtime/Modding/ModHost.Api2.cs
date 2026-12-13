@@ -515,7 +515,7 @@ namespace FFXU.Modding
             var s = _state;
             var was = m.PushedBattlers;
             bool battleInfo = m.Manifest.Api >= BattleInfoApi;
-            bool api10 = m.Manifest.Api >= 10;
+            int api = m.Manifest.Api;
             bool enemies = false;
             for (int i = 0; i < s.Battlers.Count; i++)
             {
@@ -533,7 +533,7 @@ namespace FFXU.Modding
                     m.BattlerStatusTables.Add(statuses);
                     was.Add(now);
                     m.Battlers.Set(i + 1, ReadOnly(m, data, "ffxu.state.battlers[" + (i + 1) + "]"));
-                    Battler(data, now, default, true, battleInfo, api10);
+                    Battler(data, now, default, true, battleInfo, api);
                     if (statuses != null) PushBattlerStatuses(statuses, now);
                     enemies = true;
                 }
@@ -542,7 +542,7 @@ namespace FFXU.Modding
                     var prev = was[i];
                     if (now.Index != prev.Index || now.Enemy != prev.Enemy) enemies = true;
                     was[i] = now;
-                    Battler(m.BattlerTables[i], now, prev, all, battleInfo, api10);
+                    Battler(m.BattlerTables[i], now, prev, all, battleInfo, api);
                     if (battleInfo && m.BattlerStatusTables[i] is { } st
                         && (all || EffectiveStatusMask(now) != EffectiveStatusMask(prev)))
                         PushBattlerStatuses(st, now);
@@ -590,7 +590,7 @@ namespace FFXU.Modding
             for (int k = statuses.Length; k > n; k--) statuses.Remove(k);
         }
 
-        private static void Battler(Table t, in ModBattler b, in ModBattler was, bool all, bool battleInfo, bool api10)
+        private static void Battler(Table t, in ModBattler b, in ModBattler was, bool all, bool battleInfo, int api)
         {
             bool hidden = b.Enemy && !b.Revealed;
             t.Set("index", DynValue.NewNumber(b.Index));
@@ -610,9 +610,10 @@ namespace FFXU.Modding
             t.Set("acting", DynValue.NewBoolean(b.Acting));
             t.Set("x", b.OnScreen ? DynValue.NewNumber(Math.Round(b.X, 4)) : DynValue.Nil);
             t.Set("y", b.OnScreen ? DynValue.NewNumber(Math.Round(b.Y, 4)) : DynValue.Nil);
-            if (api10)
+            if (api >= 10)
                 t.Set("ronso_rage", b.Enemy && b.RonsoRage > 0 ? DynValue.NewNumber(b.RonsoRage) : DynValue.Nil);
             if (battleInfo) BattlerLimit(t, b, was, all);
+            if (api >= 13) BattlerArena(t, b, was, all);
         }
 
         /// <summary>
