@@ -1252,7 +1252,7 @@ fn a_party_name_macro_line_is_a_speaker() {
 
 #[test]
 fn a_dictionary_name_macro_line_is_a_speaker_whoever_it_names() {
-    // `19` (story names, where Barthello is) and `1a` (blitzball players), with a colour code around them
+    // `19` (the story's speakers) and `1a` (blitzball players), with a colour code around them
     assert!(is_speaker(&[0x19, 0x36, 0x03, 0x50, 0x70]));
     assert!(is_speaker(&[0x0a, 0x43, 0x1a, 0x32, 0x0a, 0x41, 0x03, 0x50]));
 }
