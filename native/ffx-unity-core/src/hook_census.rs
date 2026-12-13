@@ -86,7 +86,7 @@ static TRAMPOLINES: [[HookFn; 16]; 16] = [
 #[must_use]
 pub fn enabled() -> bool {
     std::env::var_os("FFXU_HOOK_CENSUS").is_some_and(|v| v == "1")
-        || std::env::args().any(|a| a == "--hook-census" || a == "--selftest-hooks")
+        || std::env::args_os().any(|a| a == "--hook-census" || a == "--selftest-hooks")
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
