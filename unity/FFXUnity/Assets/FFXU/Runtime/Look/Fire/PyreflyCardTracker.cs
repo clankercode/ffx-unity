@@ -839,7 +839,9 @@ namespace FFXU.Runtime.Looks.Fire
             && c.b >= -0.01f && c.b <= 4f
             && c.a >= -0.01f && c.a <= 4f;
 
-        private static bool TryExtractQuad(
+        /// <summary>One quad of a draw: its centre, width and first colour (also the B262 census, so it measures the
+        /// tracker's own numbers).</summary>
+        internal static bool TryExtractQuad(
             EffectDrawView.Frame frame,
             in EffectDrawView.Draw d,
             int idxBase,

@@ -123,9 +123,17 @@ namespace FFXU.Runtime
             return true;
         }
 
+        /// <summary>Lane B262: full-resolution depth target matching the colour target (half-res left dark silhouette specks).</summary>
+        internal static Vector2Int TargetSize(int width, int height)
+            => new Vector2Int(Mathf.Max(1, width), Mathf.Max(1, height));
+
+        /// <summary>Lane B262: the pre-pass only draws when its texture matches the frame's colour target 1:1.</summary>
+        internal static bool SizeMatches(int texWidth, int texHeight, int colorWidth, int colorHeight)
+            => texWidth == colorWidth && texHeight == colorHeight;
+
         /// <summary>
-        /// Main thread, each frame a character fades: the slots' textures at half the frame's size (a depth per four
-        /// pixels is enough: the forward pass reads the nearest). A replaced texture is released a few frames later.
+        /// Main thread, each frame a character fades: the slots' textures at full frame size (pixel-for-pixel with the
+        /// forward pass so silhouette edges never sample a neighbouring texel). A replaced texture is released later.
         /// </summary>
         internal static void Prepare()
         {
@@ -149,8 +157,9 @@ namespace FFXU.Runtime
                 width = Mathf.Max(1, Mathf.RoundToInt(width * scale));
                 height = Mathf.Max(1, Mathf.RoundToInt(height * scale));
             }
-            width = Mathf.Max(1, width / 2);
-            height = Mathf.Max(1, height / 2);
+            var targetSize = TargetSize(width, height);
+            width = targetSize.x;
+            height = targetSize.y;
             for (int i = 0; i < _slots.Length; i++)
             {
                 var slot = _slots[i];
@@ -210,8 +219,11 @@ namespace FFXU.Runtime
             }
         }
 
-        private static void Clear(RasterCommandBuffer cmd) =>
-            cmd.DrawProcedural(Matrix4x4.identity, _clear!, 0, MeshTopology.Triangles, 3, 1);
+        private static void Clear(RasterCommandBuffer cmd)
+        {
+            if (_clear == null) return;
+            cmd.DrawProcedural(Matrix4x4.identity, _clear, 0, MeshTopology.Triangles, 3, 1);
+        }
 
         private static IEnumerable<RTHandle> Targets()
         {
@@ -233,7 +245,14 @@ namespace FFXU.Runtime
                 {
                     var slot = _slots[i];
                     if (!slot.Taken || slot.Draws == null || slot.Handle == null || slot.Texture == null) continue;
-                    if (slot.Texture.width * 2 < desc.width || slot.Texture.height * 2 < desc.height) continue;
+                    if (!SizeMatches(slot.Texture.width, slot.Texture.height, desc.width, desc.height))
+                    {
+                        using var clearBuilder = graph.AddRasterRenderPass<Data>("FFXU actor fade depth clear", out _);
+                        clearBuilder.SetRenderAttachment(graph.ImportTexture(slot.Handle), 0, AccessFlags.Write);
+                        clearBuilder.AllowPassCulling(false);
+                        clearBuilder.SetRenderFunc(static (Data p, RasterGraphContext ctx) => Clear(ctx.cmd));
+                        continue;
+                    }
                     using var builder = graph.AddRasterRenderPass<Data>("FFXU actor fade depth", out var pass);
                     pass.Draws = slot.Draws;
                     builder.SetRenderAttachment(graph.ImportTexture(slot.Handle), 0, AccessFlags.Write);

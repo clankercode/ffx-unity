@@ -1112,16 +1112,22 @@ namespace FFXU.Runtime.Effects.Remaster
                     ref readonly var s = ref _placed[i];
                     if (!s.Active) continue;
                     if (!PlacedInView(in s, i, eyeAt, forward, pxPerDist)) { culled++; continue; }
-                    BuildPlacedTrail(in s, i, eyeAt, forward, pxPerDist, minDepth);
-                    if (!(s.Light > 0.002f)) continue;
                     float depth = Vector3.Dot(s.Position - eyeAt, forward);
-                    if (!(depth > minDepth) || !IsFinite(s.Position)) continue;
                     float px = depth * pxPerDist;
-                    if (!(px > 1e-6f)) continue;
-                    float worldRadius = 0.5f * s.Scale * s.HeroBoost;
-                    float vanillaPx = worldRadius / px;
-                    PyreSmokeMath.PlacedGlow(vanillaPx * 4.4f * s.Size, s.Size, PyreSmoke.FarFlyFade, out float quadPx, out float extent);
-                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmoke.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent));
+                    bool headInFront = depth > minDepth && IsFinite(s.Position) && px > 1e-6f;
+                    float rawQuadPx = 0f;
+                    float farWarm = 0f;
+                    if (headInFront)
+                    {
+                        float worldRadius = 0.5f * s.Scale * s.HeroBoost;
+                        float vanillaPx = worldRadius / px;
+                        rawQuadPx = vanillaPx * 4.4f * s.Size;
+                        farWarm = PyreSmokeMath.FarWarmth(rawQuadPx / PyreSmokeMath.FarWarmthFloorPx, PyreSmoke.FarFlyFade);
+                    }
+                    BuildPlacedTrail(in s, i, eyeAt, forward, pxPerDist, minDepth, farWarm);
+                    if (!(s.Light > 0.002f) || !headInFront) continue;
+                    PyreSmokeMath.PlacedGlow(rawQuadPx, s.Size, PyreSmoke.FarFlyFade, out float quadPx, out float extent);
+                    Quad(s.Position, right, up, quadPx * px, new Vector4(0, 0, s.Age, PyreSmoke.PlacedKind), new Vector4(s.Hue, s.Seed, s.Light, extent), farWarm);
                     lights++;
                 }
                 PlacedCulledNow = culled;
@@ -1132,16 +1138,17 @@ namespace FFXU.Runtime.Effects.Remaster
             PlacedCulled = _placed != null && _placedActiveCount > 0 ? PlacedCulledNow : 0;
         }
 
-        private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b)
+        private void Quad(Vector3 at, Vector3 right, Vector3 up, float half, Vector4 a, Vector4 b, float farWarm = 0f)
         {
             if (_vertexCount + 4 > MaxVertices || _indexCount + 6 > MaxIndices) return;
             // a large light quad's height stops at 36 px of 540 (PyreSmokeMath.LightQuadYScale); corner y scaled with it
             float ys = PyreSmokeMath.LightQuadYScale(a.w, b.w);
             int v = _vertexCount;
+            var cc = new Vector2(0f, farWarm);
             for (int k = 0; k < 4; k++)
             {
                 float x = k == 0 || k == 3 ? -1 : 1, y = (k < 2 ? -1 : 1) * ys;
-                _vertices[v + k] = new Vertex { Position = at + half * (x * right + y * up), A = new Vector4(x, y, a.z, a.w), B = b };
+                _vertices[v + k] = new Vertex { Position = at + half * (x * right + y * up), A = new Vector4(x, y, a.z, a.w), B = b, C = cc };
             }
             if (a.w > 1.5f)
             {
@@ -1259,7 +1266,7 @@ namespace FFXU.Runtime.Effects.Remaster
             return pos + driftScale * since * new Vector3(0.12f * Mathf.Sin(a), 0.22f, 0.12f * Mathf.Cos(a));
         }
 
-        private void BuildPlacedTrail(in PlacedSlot s, int slotIdx, Vector3 eyeAt, Vector3 forward, float pxPerDist, float minDepth)
+        private void BuildPlacedTrail(in PlacedSlot s, int slotIdx, Vector3 eyeAt, Vector3 forward, float pxPerDist, float minDepth, float farWarm)
         {
             float newestAge = s.LightEndAge >= 0f ? s.LightEndAge : s.Age;
             float oldestAge = Mathf.Max(0f, s.Age - s.History);
@@ -1356,7 +1363,7 @@ namespace FFXU.Runtime.Effects.Remaster
 
             if (n < 2 || !anyInFront || !(maxLight > 1e-4f)) return;
             if (_vertexCount + 2 * n > MaxVertices || _indexCount + 6 * (n - 1) > MaxIndices) return;
-            EmitRibbon(n, s.Age, s.History, s.TrailScale, s.Hue, s.Seed, eyeAt, forward, pxPerDist, 1.6f, 4.2f, true);
+            EmitRibbon(n, s.Age, s.History, s.TrailScale, s.Hue, s.Seed, eyeAt, forward, pxPerDist, 1.6f, 4.2f, true, farWarm);
         }
 
         private void EmitRibbon(
@@ -1371,7 +1378,8 @@ namespace FFXU.Runtime.Effects.Remaster
             float pxPerDist,
             float minPxHead,
             float minPxTail,
-            bool attenuate)
+            bool attenuate,
+            float farWarm = 0f)
         {
             int first = _vertexCount;
             float invHistory = 1f / history;
@@ -1458,7 +1466,7 @@ namespace FFXU.Runtime.Effects.Remaster
                     ? (delta - view * (Vector3.Dot(delta, view) / viewSqr)).magnitude
                     : delta.magnitude;
                 float ageSpan = Mathf.Abs(_ages[i0] - _ages[i1]);
-                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), 0f);
+                var cc = new Vector2(ageSpan / Mathf.Max(span, 1e-4f * (1f + ageSpan)), farWarm);
                 _vertices[_vertexCount++] = new Vertex { Position = p - side * half, A = a, B = bb, C = cc };
                 a.x = half;
                 _vertices[_vertexCount++] = new Vertex { Position = p + side * half, A = a, B = bb, C = cc };
