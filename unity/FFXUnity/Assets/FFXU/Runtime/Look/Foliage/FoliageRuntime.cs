@@ -138,6 +138,12 @@ namespace FFXU.Runtime.Looks.Foliage
         private static readonly bool LegacyPlacement = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-placement");
         /// <summary>Lane B126, dev builds: <c>--flora-legacy-joints</c> bypasses the indoor/natural room gate for before/after timing checks.</summary>
         private static readonly bool LegacyJoints = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-joints");
+        /// <summary>
+        /// Lane B295, dev builds: <c>--flora-legacy-b295</c> turns off the sand, desert, enclosed-water and camera-view
+        /// rules (before/after pictures and cost from one player).
+        /// </summary>
+        private static readonly bool LegacyB295 = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-b295");
+        private static readonly int ViewFadeOffId = Shader.PropertyToID("_FloraViewFadeOff");
         /// <summary>Lane B179, dev builds: <c>--flora-legacy-visibility</c> disables the visibility wait &amp; reveal rebuild for before/after bug reproduction.</summary>
         private static readonly bool LegacyVisibility = BuildFlavor.IsDev && GameSettings.Flag("flora-legacy-visibility");
         /// <summary>Lane B179, dev builds: <c>--flora-legacy-biome</c> forces Forest biome everywhere for before/after checks.</summary>
@@ -178,6 +184,14 @@ namespace FFXU.Runtime.Looks.Foliage
         public float RoomCeilingCoverage { get; private set; }
         public float RoomIndoorFactor { get; private set; }
         public bool RoomHasSky { get; private set; }
+        /// <summary>Lane B295: the room is a desert (sand floor, no grassy ground): never natural, no generated land flora.</summary>
+        public bool RoomDesert { get; private set; }
+        /// <summary>Lane B295: the share of the room's level opaque ground that is sand.</summary>
+        public float RoomSandGroundShare { get; private set; }
+        /// <summary>Lane B295: sand materials kept from moss in this room.</summary>
+        public int SandMossRefused { get; private set; }
+        /// <summary>Lane B295: the room's water is enclosed and built (no sky or roofed), so no seabed plants grew.</summary>
+        public bool SeaFloraRefused { get; private set; }
         public double PathBakeMs => Ready ? (_pathDetail?.BakeMs ?? 0) : 0;
         public int VineCount => Ready ? (_vines?.Total ?? 0) : 0;
         public int HangingVineCount => Ready ? (_vines?.HangingCount ?? 0) : 0;
@@ -713,6 +727,7 @@ namespace FFXU.Runtime.Looks.Foliage
             Shader.SetGlobalVector(WindId, new Vector4(Mathf.Cos(rad), Mathf.Sin(rad), WindStrength, (float)_clock));
             float calm = 1f - Mathf.Clamp01(WindFlutter);
             Shader.SetGlobalVector(WindCalmId, new Vector4(calm, calm * .9f, 0f, 0f));
+            Shader.SetGlobalFloat(ViewFadeOffId, LegacyB295 ? 1f : 0f);
             Shader.SetGlobalVector(WaterId, WaterLevel is { } w ? new Vector4(w, 1, 1, 0) : Vector4.zero);
             Shader.SetGlobalVector(WaterAreaId, new Vector4(WaterArea.xMin, WaterArea.yMin, WaterArea.xMax, WaterArea.yMax));
             Shader.GetGlobalVectorArray("_ffx_light_dirs", _lightDirs);
@@ -894,6 +909,12 @@ namespace FFXU.Runtime.Looks.Foliage
             public FloraBiome Biome = FloraBiome.Field;
             public float CeilingCoverage;
             public float IndoorFactor;
+            // Lane B295: desert room (sand floor, no grassy ground), its sand share of level ground, sand materials
+            // refused moss, and whether the room's water was refused seabed plants (enclosed, built water)
+            public bool DesertRoom;
+            public float SandGroundShare;
+            public int SandMossRefused;
+            public bool SeaFloraRefused;
             public int NaturalPlantMats, NaturalPlantTris, GroundMatCount;
             public bool[]? RawVisible;
             public bool[]? RawRelevant;
@@ -1282,6 +1303,7 @@ namespace FFXU.Runtime.Looks.Foliage
             RoomHasSky = hasSky;
             RoomCeilingCoverage = 0f;
             RoomIndoorFactor = 0f;
+            RoomDesert = false; RoomSandGroundShare = 0f; SandMossRefused = 0; SeaFloraRefused = false;
             JointPlantsComputeMs = 0;
             var setup = new RoomSetup(_setupGen, _room, _applied, _appliedPathBuilt && _pathDetail.Supported, _appliedVinesBuilt,
                 WaterLevel, WaterArea, _moss.Supported, hasSky, skySet, AreaWind.Strength, seenVisible);
@@ -1838,6 +1860,7 @@ namespace FFXU.Runtime.Looks.Foliage
             int naturalPlantTris = 0, naturalPlantMats = 0, groundMatCount = 0;
             int totalPlantTris = 0, plantMatCount = 0, tallPlantMatCount = 0;
             int biomeLeafTris = 0, biomeGrassTris = 0, biomeGroundTris = 0, biomeTallLeafMats = 0, biomeTallLeafTris = 0;
+            float levelArea = 0f, sandLevelArea = 0f;
             var plantMatIndices = new HashSet<int>();
             var placementLogs = PlacementLog ? new List<string>() : null;
             for (int mi = 0; mi < matCount; mi++)
@@ -1866,6 +1889,14 @@ namespace FFXU.Runtime.Looks.Foliage
                 }
                 var kind = FoliageRules.Classify(x);
                 output.MatKinds[mi] = kind;
+                // Lane B295: the room's level opaque ground and how much of it is sand (desert rooms); sky domes and
+                // backdrop cylinders (taller than 700 units) and water are not ground
+                if (!LegacyB295 && kind == FoliageKind.None && matVisible[mi] && !x.Cut && !info.IsWater && info.DstBlend <= .5f
+                    && output.MatMaxY[mi] - output.MatMinY[mi] <= 700f)
+                {
+                    levelArea += x.LevelArea;
+                    if (FoliageRules.IsSandSurface(x)) sandLevelArea += x.LevelArea;
+                }
                 if (placementLogs != null && !x.Cut && x.YellowGreenShare > FoliageRules.GroundGreenish && x.GreenShare > FoliageRules.GroundGreen
                     && x.Saturation > FoliageRules.GroundSaturation && x.UprightShare < FoliageRules.GroundMaxUpright)
                 {
@@ -1949,10 +1980,14 @@ namespace FFXU.Runtime.Looks.Foliage
                 biomeGroundTris = 0;
             }
 
+            // Lane B295: a desert (level ground mostly sand, no grassy ground) is never natural, whatever palms it has
+            bool desertRoom = !LegacyPlacement && !LegacyB295 && FloraBiomeRules.IsDesertRoom(sandLevelArea, levelArea, groundMatCount);
             bool naturalRoom = LegacyPlacement
                 ? (naturalPlantTris >= 1500 || groundMatCount > 0)
-                : (!indoorRoom && FloraMoss.IsNaturalRoom(naturalPlantMats, naturalPlantTris, groundMatCount));
+                : (!indoorRoom && !desertRoom && FloraMoss.IsNaturalRoom(naturalPlantMats, naturalPlantTris, groundMatCount));
             output.NaturalRoom = naturalRoom;
+            output.DesertRoom = desertRoom;
+            output.SandGroundShare = levelArea > 0f ? sandLevelArea / levelArea : 0f;
             output.Biome = LegacyBiome
                 ? FloraBiome.Forest
                 : FloraBiomeRules.Classify(new FloraBiomeSignals
@@ -1978,8 +2013,13 @@ namespace FFXU.Runtime.Looks.Foliage
                 {
                     var info = setup.MatInfos[mi];
                     if (!info.IsClassicMap || output.MatKinds[mi] != FoliageKind.None) continue;
-                    if (FloraMoss.IsCandidate(output.MatMeasures[mi], info.DstBlend, info.ZWrite, info.Emissiveness, output.MatMaxY[mi] - output.MatMinY[mi]))
+                    // Lane B295: sand (dunes, beaches, sand paths) never takes moss, in shade or in sun
+                    bool refuseSand = !LegacyPlacement && !LegacyB295;
+                    float matHeight = output.MatMaxY[mi] - output.MatMinY[mi];
+                    if (FloraMoss.IsCandidate(output.MatMeasures[mi], info.DstBlend, info.ZWrite, info.Emissiveness, matHeight, refuseSand))
                         output.MatNeedsMossCopy[mi] = true;
+                    else if (refuseSand && FloraMoss.IsCandidate(output.MatMeasures[mi], info.DstBlend, info.ZWrite, info.Emissiveness, matHeight, false))
+                        output.SandMossRefused++;
                 }
             }
 
@@ -2070,7 +2110,11 @@ namespace FFXU.Runtime.Looks.Foliage
 
             // 3. Per-part plans, plant vertex bend weights + islands, ground sources, underwater, fallen-leaf, vine & path-joint inputs.
             var groundSources = new List<FoliageGrass.ExtractedGround>();
-            var seabedParts = setup.FoliageBuilt && setup.WaterLevel != null ? new List<FloraUnderwater.ExtractedSeabedPart>() : null;
+            // Lane B295: no seabed plants in water inside an enclosed, built place (Via Purifico, Baaj's halls)
+            bool seaFlora = LegacyPlacement || LegacyB295 || FloraBiomeRules.AllowsSeaFlora(setup.WindStrength, output.IndoorFactor, setup.HasSky);
+            output.SeaFloraRefused = setup.FoliageBuilt && setup.WaterLevel != null && !seaFlora;
+            var seabedParts = setup.FoliageBuilt && setup.WaterLevel != null && seaFlora
+                ? new List<FloraUnderwater.ExtractedSeabedPart>() : null;
             var leafParts = setup.FoliageBuilt && setup.High ? new List<FloraDetail.ExtractedLeafPart>() : null;
             var vineParts = setup.VinesBuilt ? new List<FloraVines.ExtractedVinePart>() : null;
             float jointDensityScale = LegacyJoints ? 1f : PathPavingRules.ComputeJointPlantDensityScale(naturalRoom, output.IndoorFactor);
@@ -2700,6 +2744,10 @@ namespace FFXU.Runtime.Looks.Foliage
             _lastVisPollFrame = Time.frameCount;
             RoomCeilingCoverage = output.CeilingCoverage;
             RoomIndoorFactor = output.IndoorFactor;
+            RoomDesert = output.DesertRoom;
+            RoomSandGroundShare = output.SandGroundShare;
+            SandMossRefused = output.SandMossRefused;
+            SeaFloraRefused = output.SeaFloraRefused;
             JointPlantsComputeMs = output.JointPlants?.ComputeMs ?? 0;
             _moss?.SetRoomWetness(WaterLevel != null, output.NaturalPlantMats, output.NaturalPlantTris, output.GroundMatCount);
             setup.AddMs("Reveal:commit", commitBegan);
@@ -2736,7 +2784,8 @@ namespace FFXU.Runtime.Looks.Foliage
                 + $"{_ground.Count} grassy ground part(s), {Blades} blade(s), "
                 + $"{(_cover?.Ferns ?? 0)} fern(s) + {(_cover?.TallTufts ?? 0)} tall-tuft(s) + {(_cover?.Clovers ?? 0)} clover(s), "
                 + $"{(_bushes?.BushCount ?? 0)} bush(es) + {(_bushes?.FernCount ?? 0)} bush-fern(s) + {(_bushes?.GrassClumpCount ?? 0)} bush-grass(es), "
-                + $"moss {(_moss?.MaterialCount ?? 0)} mat(s), "
+                + $"moss {(_moss?.MaterialCount ?? 0)} mat(s) ({SandMossRefused} sand refused), "
+                + $"desert {RoomDesert} (sand ground {RoomSandGroundShare:F2}), sea flora {(SeaFloraRefused ? "refused (enclosed water)" : "allowed")}, "
                 + $"path {PathMaterials} mat(s) ({PavedStoneMaterials} stone, {OvergrownPathMaterials} overgrown, {PathUniqueBaked} baked, scale mean {PathMeanReliefScale:F2} max {PathMaxReliefScale:F2}, indoor {RoomIndoorFactor:F2} [sky={RoomHasSky}, ceil={RoomCeilingCoverage:F2}], bake {PathBakeMs:F1} ms), "
                 + $"joints {JointPlantCount} ({JointTuftCount} tufts, {JointMossCount} moss, {JointFernCount} ferns, worker {JointPlantsComputeMs:F2} ms), "
                 + $"vines {VineCount} ({HangingVineCount} hang, {CatenaryVineCount} cat, {ClimbingVineCount} climb, {VineTriangles} tris), "
@@ -3045,6 +3094,7 @@ namespace FFXU.Runtime.Looks.Foliage
             RoomHasSky = false;
             RoomCeilingCoverage = 0f;
             RoomIndoorFactor = 0f;
+            RoomDesert = false; RoomSandGroundShare = 0f; SandMossRefused = 0; SeaFloraRefused = false;
             JointPlantsComputeMs = 0;
             Census = "";
             WaterLevel = null;

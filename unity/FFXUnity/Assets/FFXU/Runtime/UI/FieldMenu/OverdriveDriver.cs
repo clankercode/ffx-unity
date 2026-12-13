@@ -27,6 +27,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             SelectMode = 2,
             FocusTech = 3,
             Cancel = 4,
+            FocusMode = 5,
         }
 
         private GoalKind _goal;
@@ -49,6 +50,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private OverdriveFocus _commitFocus;
 
         public bool Busy => _goal != GoalKind.None;
+        public int FocusedModeTarget => _goal == GoalKind.FocusMode ? _target : -1;
         public int StallAborts { get; private set; }
 
         /// <summary>
@@ -122,6 +124,22 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (state == null || !state.Open || state.IsFallback || state.IsAeon) return false;
             if (gameListIndex < 0 || gameListIndex >= state.LearnedModeCount) return false;
             BeginGoal(GoalKind.SelectMode, gameListIndex, modeId, false, state, now);
+            return true;
+        }
+
+        /// <summary>
+        /// Walks the game's <c>LIMIT_WINDOW2</c> cursor to <paramref name="gameListIndex"/> without confirming, used
+        /// by layout-driven arrow navigation (lane B293) so pressing Up/Down/Left/Right follows FFXU's 17-mode grid.
+        /// </summary>
+        public bool FocusMode(int gameListIndex, OverdriveMenuState state, double now)
+        {
+            if (state == null || !state.Open || state.IsFallback || state.IsAeon) return false;
+            if (state.Focus != OverdriveFocus.ModesList) return false;
+            int total = Math.Max((int)state.ListTotal, (int)state.LearnedModeCount);
+            if (gameListIndex < 0 || gameListIndex >= total) return false;
+            if (_goal == GoalKind.FocusMode && _target == gameListIndex) return true;
+            if (state.ListCursor == gameListIndex) { Clear(); return true; }
+            BeginGoal(GoalKind.FocusMode, gameListIndex, 0, false, state, now);
             return true;
         }
 
@@ -333,6 +351,16 @@ namespace FFXU.Runtime.UI.FieldMenu
                         return ScanConfirm;
                     }
                     return 0;
+
+                case GoalKind.FocusMode:
+                    if (s.Focus != OverdriveFocus.ModesList) return 0;
+                    {
+                        int total = Math.Max((int)s.ListTotal, (int)s.LearnedModeCount);
+                        if (_target < 0 || _target >= total) return 0;
+                        int step = StepTwoColGrid(s.ListCursor, _target, total);
+                        distance = DistanceTwoColGrid(s.ListCursor, _target, total);
+                        return step;
+                    }
 
                 case GoalKind.FocusTech:
                     if (s.Focus == OverdriveFocus.ModesList)

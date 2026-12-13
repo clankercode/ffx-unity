@@ -52,6 +52,7 @@ Shader "Hidden/FFXU/Look/FloraDetail"
         float far = length(b.position - GetCameraPositionWS());
         float fade = saturate((_MaxDistance - far) / (.30 * _MaxDistance));
         fade *= fade * (3.0 - 2.0 * fade);
+        fade *= FloraViewFade(b.position, 4.0 * b.scale); // lane B295: never fills the camera's view (stems <= 3.9 tall)
 
         float sc = b.scale * fade * alive;
         float ang = b.seed * 6.2831853;

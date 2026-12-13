@@ -543,6 +543,82 @@ namespace FFXU.Tests
             Assert.That((lx, ly), Is.EqualTo(((short)3000, (short)-2000)));
         }
 
+        [Test]
+        public void WrappedMultiRowPartyPickerUsesSharedLayoutNavAndFocusesWithoutConfirming()
+        {
+            // 7 members laid out in 2 rows (4 on row 0: 0,1,2,3; 3 on row 1: 4,5,6).
+            var state = State(Record(PickerMode.Select, PartyPickerState.FlagInputReady,
+                new byte[] { 0, 1, 2, 3, 4, 5, 6 }, 7, 0));
+
+            Assert.That(PartyPickerView.ShouldUseGridNav(state, perRow: 7), Is.False, "single row uses HorizontalListNav");
+            Assert.That(PartyPickerView.ShouldUseGridNav(state, perRow: 4), Is.True, "two rows use layout-driven grid nav");
+
+            // Row 0 -> Row 1 with Down; Row 1 -> Row 0 with Up; Left/Right along each row.
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 0, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(4));
+            // Review fix (B293): the short second row is drawn centred (x 0.5, 1.5, 2.5 under columns 0-3), so each
+            // card of row 0 goes to the nearest drawn card below, not the one sharing its left-aligned column index.
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 1, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(4),
+                "card 1 sits midway over 4 and 5: the tie goes to the lower row");
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 2, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(5));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 3, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(6),
+                "short centred second row: nearest drawn card below");
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 6, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Up), Is.EqualTo(2),
+                "card 6 is drawn between 2 and 3, not under 2 alone");
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 4, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Up), Is.EqualTo(0));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 5, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Right), Is.EqualTo(6));
+            Assert.That(PartyPickerView.ResolveGridMove(state, 4, 5, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Left), Is.EqualTo(4));
+
+            // Greyed-out (unselectable) cards in single-target mode are skipped cleanly.
+            var targetState = State(Record(PickerMode.Target,
+                (byte)(PartyPickerState.FlagInputReady | PartyPickerState.FlagSingle),
+                new byte[] { 0, 1, 2, 3, 4, 5, 6 }, 7, 0, mask: (1 << 0) | (1 << 2) | (1 << 4), ctrl: 5));
+            Assert.That(PartyPickerView.ResolveGridMove(targetState, 4, 0, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Right), Is.EqualTo(2),
+                "greyed row 1 is skipped when moving Right from 0");
+            Assert.That(PartyPickerView.ResolveGridMove(targetState, 4, 0, FFXU.Runtime.UI.FieldMenu.MenuNavDirection.Down), Is.EqualTo(4),
+                "Down from 0 lands on row 4 directly below");
+
+            // Focus walks the game's vertical list cursor (wrap-aware: 0 -> 4 takes 3 Up taps) and stops without Confirm.
+            var driver = new PartyPickerDriver();
+            Assert.That(driver.Focus(4, state, 1.0), Is.True);
+            Assert.That(driver.FocusedTargetRow, Is.EqualTo(4));
+            Assert.That(driver.NextScan(state, true, false, false, 1.0), Is.EqualTo(PartyPickerDriver.ScanUp));
+            state.Update += PartyPickerDriver.SettleUpdates;
+            state.Cursor = 4;
+            Assert.That(driver.NextScan(state, true, false, false, 1.2), Is.EqualTo(0),
+                "Focus stops at target row without sending Confirm");
+            Assert.That(driver.Busy, Is.False);
+
+            // Review fix (B293): Confirm pressed mid-walk turns the focus walk into a pick of the drawn card, so the
+            // confirm lands on row 4 and never on a row the cursor passes through.
+            state.Cursor = 0;
+            Assert.That(driver.Focus(4, state, 2.0), Is.True);
+            Assert.That(driver.Click(driver.FocusedTargetRow, state, 2.0), Is.True);
+            Assert.That(driver.FocusedTargetRow, Is.EqualTo(-1));
+            Assert.That(driver.TargetRow, Is.EqualTo(4));
+            int confirms = 0;
+            for (int i = 0; i < 8 && driver.Busy; i++)
+            {
+                int scan = driver.NextScan(state, true, false, false, 2.0 + i * 0.2);
+                if (scan == PartyPickerDriver.ScanConfirm)
+                {
+                    Assert.That(state.Cursor, Is.EqualTo(4), "Confirm only on the drawn card");
+                    confirms++;
+                    break;
+                }
+                if (scan == PartyPickerDriver.ScanUp) state.Cursor = (state.Cursor + 6) % 7;
+                else if (scan == PartyPickerDriver.ScanDown) state.Cursor = (state.Cursor + 1) % 7;
+                state.Update += PartyPickerDriver.SettleUpdates;
+            }
+            Assert.That(confirms, Is.EqualTo(1));
+
+            // SuppressPadDirections strips D-pad and left stick while keeping face/shoulder buttons.
+            var pad = new FFXU.Interop.PadState { Buttons = 0x100f, ThumbLX = 20000, ThumbLY = -20000 };
+            GameInput.SuppressPadDirections(ref pad);
+            Assert.That(pad.Buttons, Is.EqualTo((ushort)0x1000));
+            Assert.That(pad.ThumbLX, Is.EqualTo((short)0));
+            Assert.That(pad.ThumbLY, Is.EqualTo((short)0));
+        }
+
         /// <summary>
         /// Lane B252: a weapon or armour model's root in the picker is the holder's element frame itself, moved by the
         /// point's offset in that frame. The game's matrices say so (<c>--pose-gear</c>: every party weapon's root in its

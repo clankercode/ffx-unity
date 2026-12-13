@@ -54,6 +54,19 @@ namespace FFXU.Runtime.UI.Battle
         public bool Stone => (Flags & 0x20) != 0;
         /// <summary>Lane B272: Enemy overdrive bar flag (<c>MsGetChrLimitBarFlag</c> gates, bit 0x40).</summary>
         public bool LimitBar => (Flags & 0x40) != 0;
+        /// <summary>
+        /// Lane B292: the game never lets anyone aim at this actor (native flag bit 0x80): its cursor flag <c>+0xdd9</c>
+        /// (<c>STAT_CURSOR</c>, the one <c>MsGetCursorTarget</c> reads) is 0, as scripts set it for props and parts that
+        /// die with their holder (the airship's Cid and Magic Urn, Fire Rifles, the Oasis "???"), or the monster slot is
+        /// empty in this formation and left from an earlier battle. Hidden parts that stay targets (Sinscales, Gate
+        /// Locks) keep it clear. Always clear from an older library.
+        /// </summary>
+        public bool NotTarget => (Flags & 0x80) != 0;
+        /// <summary>
+        /// Lane B292: whether FFXU lists this battler at all (HP labels, enemy gauges, Lua <c>ffxu.state.battlers</c>):
+        /// a real target. Party members FFXU lists only when shown (<see cref="Shown"/>).
+        /// </summary>
+        public bool Listed => !NotTarget && (Monster || Shown);
         /// <summary>Lane B272: 40-bit packed lasting status mask from actor <c>+0x606</c>, <c>+0x608..+0x614</c>, <c>+0x616</c>.</summary>
         public ulong StatusMask;
         /// <summary>Lane B272: true when this record came from a native view carrying <see cref="StatusMask"/> (<c>size >= 80</c>).</summary>
