@@ -184,29 +184,41 @@ const ALBHED_COLOR_KNOWN: [u8; 2] = [0x0a, 0x97];
 /// Optional self-check override (`--albhed-test-mask=HEX`, only active alongside
 /// `--selftest-albhed`): shadows `ALBHED_KNOWN` inside the read-only overlay so
 /// a live check can capture partial-primer colour runs without writing to guest memory.
+fn parse_albhed_test_override<I, S>(args: I) -> Option<(Option<u32>, Option<i32>)>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let mut selftest = false;
+    let mut mask = None;
+    let mut switch = None;
+    for arg in args {
+        let Some(arg) = arg.as_ref().to_str() else {
+            continue;
+        };
+        if arg == "--selftest-albhed" {
+            selftest = true;
+        } else if let Some(val) = arg.strip_prefix("--albhed-test-mask=") {
+            let hex = val
+                .strip_prefix("0x")
+                .or_else(|| val.strip_prefix("0X"))
+                .unwrap_or(val);
+            mask = u32::from_str_radix(hex, 16).ok().map(|m| m & ALL_LETTERS);
+        } else if let Some(val) = arg.strip_prefix("--albhed-test-switch=") {
+            switch = val.parse::<i32>().ok();
+        }
+    }
+    if selftest && (mask.is_some() || switch.is_some()) {
+        Some((mask, switch))
+    } else {
+        None
+    }
+}
+
 fn albhed_test_override() -> Option<(Option<u32>, Option<i32>)> {
     static OVERRIDE: std::sync::OnceLock<Option<(Option<u32>, Option<i32>)>> =
         std::sync::OnceLock::new();
-    *OVERRIDE.get_or_init(|| {
-        let mut selftest = false;
-        let mut mask = None;
-        let mut switch = None;
-        for arg in std::env::args() {
-            if arg == "--selftest-albhed" {
-                selftest = true;
-            } else if let Some(val) = arg.strip_prefix("--albhed-test-mask=") {
-                let hex = val.strip_prefix("0x").or_else(|| val.strip_prefix("0X")).unwrap_or(val);
-                mask = u32::from_str_radix(hex, 16).ok().map(|m| m & ALL_LETTERS);
-            } else if let Some(val) = arg.strip_prefix("--albhed-test-switch=") {
-                switch = val.parse::<i32>().ok();
-            }
-        }
-        if selftest && (mask.is_some() || switch.is_some()) {
-            Some((mask, switch))
-        } else {
-            None
-        }
-    })
+    *OVERRIDE.get_or_init(|| parse_albhed_test_override(std::env::args_os()))
 }
 
 /// An Al Bhed window's text as the game draws it (lane B29/B47): each character
