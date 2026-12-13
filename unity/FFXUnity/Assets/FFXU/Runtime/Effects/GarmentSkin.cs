@@ -93,6 +93,37 @@ namespace FFXU.Runtime.Effects
             || LegDepthOf(vertex, depth) > LegDepthOf(pin, depth) + 0.01f;
 
         /// <summary>
+        /// Lane B258: a cloth surface's submesh and surface layout without keeping a reference to any instance's
+        /// <see cref="ClothView.Binding"/> or <see cref="SkinnedMeshRenderer"/>.
+        /// </summary>
+        internal readonly struct SurfaceBinding
+        {
+            internal readonly int Submesh;
+            internal readonly ClothView.Surface Surface;
+
+            internal SurfaceBinding(int submesh, ClothView.Surface surface)
+            {
+                Submesh = submesh;
+                Surface = surface;
+            }
+        }
+
+        /// <summary>Collects the skinned cloth surface bindings belonging to <paramref name="skin"/>.</summary>
+        internal static SurfaceBinding[] SurfaceBindingsOf(IReadOnlyList<ClothView.Binding> cloth, SkinnedMeshRenderer skin)
+        {
+            int n = 0;
+            for (int i = 0; i < cloth.Count; i++)
+                if (cloth[i].Renderer == skin && cloth[i].Submesh >= 0) n++;
+            if (n == 0) return Array.Empty<SurfaceBinding>();
+            var result = new SurfaceBinding[n];
+            int k = 0;
+            for (int i = 0; i < cloth.Count; i++)
+                if (cloth[i].Renderer == skin && cloth[i].Submesh >= 0)
+                    result[k++] = new SurfaceBinding(cloth[i].Submesh, cloth[i].Surface);
+            return result;
+        }
+
+        /// <summary>
         /// The weights <paramref name="mesh"/>'s cloth surfaces (<paramref name="cloth"/>: the bindings of its renderer)
         /// are drawn by when nothing moves them: a free vertex that follows the legs deeper than the pin it hangs from
         /// (a pin the model marks, the nearest along the cloth as <see cref="ClothFallback"/> finds it) gives its leg
@@ -107,6 +138,23 @@ namespace FFXU.Runtime.Effects
         /// getters fill their lists, so the worker runs the one arithmetic.
         /// </summary>
         internal static BoneWeight[]? Hang(ISource mesh, IReadOnlyList<ClothView.Binding> cloth, byte[] depth)
+        {
+            int n = 0;
+            for (int i = 0; i < cloth.Count; i++)
+                if (cloth[i].Renderer is SkinnedMeshRenderer && cloth[i].Submesh >= 0) n++;
+            if (n == 0) return null;
+            var surfaces = new SurfaceBinding[n];
+            int k = 0;
+            for (int i = 0; i < cloth.Count; i++)
+                if (cloth[i].Renderer is SkinnedMeshRenderer && cloth[i].Submesh >= 0)
+                    surfaces[k++] = new SurfaceBinding(cloth[i].Submesh, cloth[i].Surface);
+            return Hang(mesh, surfaces, depth);
+        }
+
+        /// <summary>
+        /// Lane B258: worker-safe overload taking <see cref="SurfaceBinding"/>s directly (no renderer reference).
+        /// </summary>
+        internal static BoneWeight[]? Hang(ISource mesh, IReadOnlyList<SurfaceBinding> cloth, byte[] depth)
         {
             var source = mesh.Weights;
             int count = mesh.VertexCount;
@@ -127,6 +175,122 @@ namespace FFXU.Runtime.Effects
                 weights = moved;
             }
             return ReferenceEquals(weights, source) ? null : weights;
+        }
+
+        /// <summary>
+        /// Lane B258: the minimal arrays <see cref="Hang(ISource, IReadOnlyList{SurfaceBinding}, byte[])"/> reads of a
+        /// Unity <see cref="Mesh"/>, captured once on the main thread so the garment pass runs on a worker.
+        /// </summary>
+        internal sealed class MeshArrays : ISource
+        {
+            private static readonly List<Vector3> ScratchVertices = new(1 << 14);
+            private static readonly List<Color> ScratchColours = new(1 << 14);
+            private static readonly List<Vector4> ScratchUvs = new(1 << 14);
+
+            private readonly int _vertexCount;
+            private readonly int _submeshCount;
+            private readonly BoneWeight[] _weights;
+            private readonly Matrix4x4[] _bindposes;
+            private readonly Vector3[] _vertices;
+            private readonly float[] _red;
+            private readonly int[]?[] _triangles;
+            private readonly Vector4[]?[] _uvs;
+
+            private MeshArrays(
+                int vertexCount,
+                int submeshCount,
+                BoneWeight[] weights,
+                Matrix4x4[] bindposes,
+                Vector3[] vertices,
+                float[] red,
+                int[]?[] triangles,
+                Vector4[]?[] uvs)
+            {
+                _vertexCount = vertexCount;
+                _submeshCount = submeshCount;
+                _weights = weights;
+                _bindposes = bindposes;
+                _vertices = vertices;
+                _red = red;
+                _triangles = triangles;
+                _uvs = uvs;
+            }
+
+            /// <summary>Main thread: reads only the streams needed for <paramref name="cloth"/>. Null when nothing can change.</summary>
+            internal static MeshArrays? Capture(Mesh source, IReadOnlyList<SurfaceBinding> cloth)
+            {
+                if (source == null || !source.isReadable || cloth.Count == 0) return null;
+                int count = source.vertexCount;
+                int subCount = source.subMeshCount;
+                if (count == 0 || subCount == 0) return null;
+                ScratchColours.Clear();
+                source.GetColors(ScratchColours);
+                if (ScratchColours.Count != count) return null;
+                var weights = source.boneWeights;
+                if (weights.Length != count) return null;
+                var bindposes = source.bindposes;
+                ScratchVertices.Clear();
+                source.GetVertices(ScratchVertices);
+                if (ScratchVertices.Count != count) return null;
+                var vertices = new Vector3[count];
+                ScratchVertices.CopyTo(vertices);
+                var red = new float[count];
+                for (int i = 0; i < count; i++) red[i] = ScratchColours[i].r;
+                var triangles = new int[]?[subCount];
+                var uvs = new Vector4[]?[8];
+                bool anySurface = false;
+                for (int i = 0; i < cloth.Count; i++)
+                {
+                    var b = cloth[i];
+                    if ((uint)b.Submesh >= (uint)subCount) continue;
+                    int ch = b.Surface.UV;
+                    if ((uint)ch >= 8u) continue;
+                    if (uvs[ch] == null)
+                    {
+                        ScratchUvs.Clear();
+                        source.GetUVs(ch, ScratchUvs);
+                        if (ScratchUvs.Count == count) uvs[ch] = ScratchUvs.ToArray();
+                    }
+                    if (uvs[ch] == null) continue;
+                    if (triangles[b.Submesh] == null) triangles[b.Submesh] = source.GetTriangles(b.Submesh);
+                    anySurface = true;
+                }
+                if (!anySurface) return null;
+                return new MeshArrays(count, subCount, weights, bindposes, vertices, red, triangles, uvs);
+            }
+
+            public int VertexCount => _vertexCount;
+            public int SubmeshCount => _submeshCount;
+            public BoneWeight[] Weights => _weights;
+            public Matrix4x4[] Bindposes => _bindposes;
+
+            public void Vertices(List<Vector3> into)
+            {
+                into.Clear();
+                for (int i = 0; i < _vertices.Length; i++) into.Add(_vertices[i]);
+            }
+
+            public void Colours(List<Color> into)
+            {
+                into.Clear();
+                for (int i = 0; i < _red.Length; i++) into.Add(new Color(_red[i], 0f, 0f, 0f));
+            }
+
+            public void Uvs(int channel, List<Vector4> into)
+            {
+                into.Clear();
+                if ((uint)channel >= 8u || _uvs[channel] == null) return;
+                var src = _uvs[channel]!;
+                for (int i = 0; i < src.Length; i++) into.Add(src[i]);
+            }
+
+            public void Triangles(int submesh, List<int> into)
+            {
+                into.Clear();
+                if ((uint)submesh >= (uint)_triangles.Length || _triangles[submesh] == null) return;
+                var src = _triangles[submesh]!;
+                for (int i = 0; i < src.Length; i++) into.Add(src[i]);
+            }
         }
 
         /// <summary>
@@ -161,8 +325,8 @@ namespace FFXU.Runtime.Effects
             public void Triangles(int submesh, List<int> into) => _mesh.GetTriangles(into, submesh);
         }
 
-        /// <summary>One pass of <see cref="Hang"/> over every bound surface; null when it moved nothing.</summary>
-        private static BoneWeight[]? Pass(ISource mesh, IReadOnlyList<ClothView.Binding> cloth, byte[] depth, BoneWeight[] weights,
+        /// <summary>One pass of <see cref="Hang(ISource, IReadOnlyList{SurfaceBinding}, byte[])"/> over every bound surface; null when it moved nothing.</summary>
+        private static BoneWeight[]? Pass(ISource mesh, IReadOnlyList<SurfaceBinding> cloth, byte[] depth, BoneWeight[] weights,
             List<Vector3> vertices, List<Color> colours, Vector3[] origins)
         {
             int count = vertices.Count;
@@ -175,7 +339,7 @@ namespace FFXU.Runtime.Effects
             for (int c = 0; c < cloth.Count; c++)
             {
                 var binding = cloth[c];
-                if (binding.Renderer is not SkinnedMeshRenderer || binding.Submesh < 0 || binding.Submesh >= mesh.SubmeshCount) continue;
+                if (binding.Submesh < 0 || binding.Submesh >= mesh.SubmeshCount) continue;
                 uvs.Clear();
                 mesh.Uvs(binding.Surface.UV, uvs);
                 if (uvs.Count != count) continue;
