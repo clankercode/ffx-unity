@@ -20,13 +20,19 @@ namespace FFXU.Runtime.SelfTests
     /// <c>ffx msg-pages: PAGE w=1 n=2 shown=0.183s upd=11 presses=0 byPress=True more=False speed=2.00 ...</c>.
     /// It presses Confirm once a page has been up <c>--pages-read-ms</c> (1500) real milliseconds, as a reader does.
     /// A page that was opened by our Confirm and went away in under <c>--pages-min-ms</c> (1000) with no press of ours
-    /// is a FAST page; a page with another after it (<c>{01}</c>) that went away because the window closed is SKIPPED
-    /// (the pages after it were never shown). The run fails on either. Ends after <c>--pages-seconds</c> (180) or 8 s
-    /// of player control after the last talk; fails after 30 s without a page change or a talk.
+    /// is a FAST page; for a voiced line closed by its voice ending, the threshold is its ×1 voice time (updates/30,
+    /// capped at 4 s, minus <see cref="VoiceJitterSeconds"/>) instead of <c>--pages-min-ms</c> (lane B307). A page with
+    /// another after it (<c>{01}</c>) that went away because the window closed is SKIPPED (the pages after it were
+    /// never shown). The run fails on either. Ends after <c>--pages-seconds</c> (180) or 8 s of player control after
+    /// the last talk; fails after 30 s without a page change or a talk.
     /// </summary>
     internal sealed class MsgPagesTest : MonoBehaviour
     {
         private const int ConfirmScan = 0x1c;
+        /// <summary>
+        /// Tolerance between Unity's <c>LateUpdate</c> wall clock and native's voice-end hold clock (~2.5 updates at 30 Hz).
+        /// </summary>
+        internal const double VoiceJitterSeconds = 0.08;
 
         private sealed class Page
         {
@@ -37,6 +43,28 @@ namespace FFXU.Runtime.SelfTests
             public int Presses;
             public bool OpenedByPress;
             public bool More;
+            public double VoiceX1Seconds;
+        }
+
+        /// <summary>
+        /// Lane B307: judges whether a closed page went away too fast.
+        /// <list type="bullet">
+        /// <item>A page with a Confirm press of ours (<paramref name="presses"/> &gt; 0) is never FAST.</item>
+        /// <item>A voiced line closed by its voice ending (<paramref name="voiceX1Seconds"/> &gt; 0, from native's
+        /// <c>voice_end_ticks / 30</c>, capped at 4 s) is compared against its ×1 duration minus
+        /// <see cref="VoiceJitterSeconds"/> instead of <c>--pages-min-ms</c>, so short voiced lines ("Tidus: Yeah!",
+        /// 0.60 s at ×1) PASS when held to ×1 time and still FAIL as FAST if an unheld ×2/×4 line closes early.</item>
+        /// <item>An unvoiced page (<paramref name="voiceX1Seconds"/> &lt;= 0) keeps the B294 rule: FAST when opened by
+        /// our Confirm and closed in under <paramref name="minSeconds"/> with no press.</item>
+        /// </list>
+        /// </summary>
+        internal static bool IsFastPage(
+            bool openedByPress, int presses, double shownSeconds, double minSeconds, double voiceX1Seconds)
+        {
+            if (presses > 0) return false;
+            if (voiceX1Seconds > 0.0)
+                return shownSeconds < voiceX1Seconds - VoiceJitterSeconds;
+            return openedByPress && shownSeconds < minSeconds;
         }
 
         private readonly Dictionary<uint, Page> _open = new();
@@ -106,6 +134,11 @@ namespace FFXU.Runtime.SelfTests
                 _open.TryGetValue(m.Window, out var page);
                 if (page != null && page.Text == text)
                 {
+                    if (page.VoiceX1Seconds <= 0)
+                    {
+                        int vms = game.MessageVoiceX1Ms(m.Window, closed: false);
+                        if (vms > 0) page.VoiceX1Seconds = vms / 1000.0;
+                    }
                     // a reader's press once the page has been up long enough (and the window is open, not opening)
                     if (m.State == 2 && now - page.OpenedAt >= _readSeconds * (1 + page.Presses) && now - _lastPress > 0.3)
                     {
@@ -117,7 +150,7 @@ namespace FFXU.Runtime.SelfTests
                     }
                     continue;
                 }
-                if (page != null) Close(page, m.Window, now, s.Update, game.Speed, "next page");
+                if (page != null) Close(game, page, m.Window, now, s.Update, game.Speed, "next page");
                 _pageCount.TryGetValue(m.Window, out int n);
                 _pageCount[m.Window] = ++n;
                 _open[m.Window] = new Page
@@ -138,7 +171,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 var gone = new List<uint>();
                 foreach (var kv in _open) if (!seen.Contains(kv.Key)) gone.Add(kv.Key);
-                foreach (var w in gone) { Close(_open[w], w, now, s.Update, game.Speed, "window closed"); _open.Remove(w); }
+                foreach (var w in gone) { Close(game, _open[w], w, now, s.Update, game.Speed, "window closed"); _open.Remove(w); }
             }
 
             bool idle = s.World.PlayerControl && !s.World.Fading && _open.Count == 0;
@@ -165,13 +198,22 @@ namespace FFXU.Runtime.SelfTests
             else _controlSince = -1;
         }
 
-        private void Close(Page page, uint window, double now, uint update, double speed, string why)
+        private void Close(Interop.FfxGame game, Page page, uint window, double now, uint update, double speed, string why)
         {
             _pages++;
             _progress++;
             _lastActivity = now;
             double shown = now - page.OpenedAt;
-            bool fast = page.OpenedByPress && page.Presses == 0 && shown < _minSeconds;
+            double voiceX1 = page.VoiceX1Seconds;
+            if (voiceX1 <= 0)
+            {
+                // For "next page", the new page already replaced the active slot; for "window closed", native's slot
+                // is either still active (state 4 close animation) or already moved to last_closed (voice_x1_ms picks
+                // whichever holds this closing window).
+                int vms = game.MessageVoiceX1Ms(window, closed: why == "next page");
+                if (vms > 0) voiceX1 = vms / 1000.0;
+            }
+            bool fast = IsFastPage(page.OpenedByPress, page.Presses, shown, _minSeconds, voiceX1);
             // a page that says another follows ({01}) but the window closed: the pages after it were never shown
             bool skipped = page.More && why == "window closed";
             if (skipped)
@@ -184,9 +226,12 @@ namespace FFXU.Runtime.SelfTests
                 _fast++;
                 _fastList += string.Format(CultureInfo.InvariantCulture, " w{0}#{1}={2:F3}s", window, page.Index, shown);
             }
+            string voiceTag = voiceX1 > 0
+                ? string.Format(CultureInfo.InvariantCulture, " voiceX1={0:F3}s", voiceX1)
+                : "";
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx msg-pages: PAGE w={0} n={1} shown={2:F3}s upd={3} presses={4} byPress={5} more={6} speed={7:F2} end={8}{9} text=\"{10}\"",
-                window, page.Index, shown, update - page.OpenedUpdate, page.Presses, page.OpenedByPress, page.More, speed, why,
+                "ffx msg-pages: PAGE w={0} n={1} shown={2:F3}s upd={3} presses={4} byPress={5} more={6} speed={7:F2}{8} end={9}{10} text=\"{11}\"",
+                window, page.Index, shown, update - page.OpenedUpdate, page.Presses, page.OpenedByPress, page.More, speed, voiceTag, why,
                 (fast ? " FAST" : "") + (skipped ? " SKIPPED" : ""), Preview(page.Text)));
         }
 
