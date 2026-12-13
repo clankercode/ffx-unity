@@ -787,6 +787,33 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void AFailedModelBasesReadIsNotCached()
+        {
+            // Review B257: an empty read (archive closed, read failed) must not stay cached for the session.
+            PartyPickerStage.ResetModelBasesCacheForTest();
+            int calls = 0;
+            try
+            {
+                PartyPickerStage.ModelBasesReaderForTest = model =>
+                {
+                    if (System.Threading.Interlocked.Increment(ref calls) == 1) throw new InvalidOperationException("archive closed");
+                    return new ushort[] { 2, 3 };
+                };
+                var failed = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(failed.Wait(5000), Is.True);
+                Assert.That(failed.Result, Is.Empty, "a failed read gives no bases");
+                var again = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(again.Wait(5000), Is.True);
+                Assert.That(again.Result, Is.EqualTo(new ushort[] { 2, 3 }), "the next ask reads again");
+                Assert.That(calls, Is.EqualTo(2));
+                var cached = PartyPickerStage.LoadModelBasesAsync("w002");
+                Assert.That(cached.IsCompleted, Is.True, "a good read is cached");
+                Assert.That(calls, Is.EqualTo(2));
+            }
+            finally { PartyPickerStage.ResetModelBasesCacheForTest(); }
+        }
+
+        [Test]
         public void ModelBasesLoadRunsOffTheMainThreadAndCachesPerModel()
         {
             PartyPickerStage.ResetModelBasesCacheForTest();

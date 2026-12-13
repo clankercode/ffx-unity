@@ -988,8 +988,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             catch (Exception) { bases = Array.Empty<ushort>(); }
             lock (BasesSync)
             {
+                // Review B257: only this generation's read is the in-flight one (a reset may have started a newer read of
+                // the same model), and an empty result (archive closed, read failed, a model without the table) is not
+                // cached: the next stage asks again rather than placing rigid parts without bases for the session.
+                if (gen != _basesGeneration) return bases;
                 ModelBasesInFlight.Remove(model);
-                if (gen == _basesGeneration)
+                if (bases.Length > 0)
                 {
                     if (ModelBasesCache.Count >= MaxCachedBases && !ModelBasesCache.ContainsKey(model))
                         ModelBasesCache.Clear();
