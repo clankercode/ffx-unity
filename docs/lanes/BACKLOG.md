@@ -847,6 +847,7 @@ Seven reports from Thunder Plains; read-only copies in `.scratch/owner-2026-12-1
   the atlas (Items GC 3.11 → 0.30 MB, Abilities 2.95 → 0.14 MB). Self-tests `--selftest-char-rename` and
   `--selftest-glyph-warmup` now fail on what they check. Follow-up (a): the per-language boot glyphs cost
   0.67-1.0 ms (de/sp at the 1 ms limit; whole boot warm-up ~4.9 ms): spread them over `_warmStep`.
+  (a) + B262 (a), (b), (d) → **lane B269 `small-followups`** (agy Neon, 2026-12-13 17:0x).
 - B258 `detail-load` ready 7d4d093e5 (garment worker + no-change cache, hair arrays dropped after upload, shared
   `StageDetailSync`; heap −11 to −17 MB) → Opus-high review.
   **B258 landed a46b35712** (owner check 241; agy Neon lane, Opus-high review: land with follow-ups, 2 fixes
@@ -911,6 +912,13 @@ Sixteen reports from 2026-12-10 13:51 to 2026-12-11 00:19 were missed by triage 
   - (d) the ffx-rust scene-maps doc says blended layers write no depth: fix it upstream.
   (a)-(c) → **lane B262 `farplane-polish`** (agy Neon, 2026-12-13 16:0x; brief
   `docs/lanes/briefs/B262-farplane-polish.md`).
+  B262 **landed c98c9eabb** (head 7677cd1af; Opus-medium review: land with follow-ups, 1 fix: the census calls
+  the tracker's own quad reader). Full-res fade depth for every faded actor (+0.01 ms GPU); far-fly warmth in
+  `C.y` (Remastered 40° vs the game's 38°). Follow-ups:
+  - (a) test `ActorFadeDepth.Prepare`'s real sizing, not only the helpers;
+  - (b) warmth starts at 20 px, the fade at 13 px: align them or say why;
+  - (c) the hue match rests on 4 flies at one place: measure a second room or camera;
+  - (d) dev-tools.md: `--farplane-cam` takes a from-point and a look-at point, not euler angles.
 - **Menus and text** (guad01 1351 sphere-grid stats, guad01 1353 stale "empty node" hover, guad00 2347 party list
   table, kami00 2351 world-map text/map offset, ikai06 2335 subtitle speaker names with styles) → **lane B250
   `menu-polish`** (gpt-sol; brief `docs/lanes/briefs/B250-menu-polish.md`).
