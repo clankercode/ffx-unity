@@ -23,6 +23,7 @@ namespace FFXU.Runtime.UI
         private readonly Func<Rect> _partyRect;
         private readonly Func<Rect> _skipFmvRect;
         private float _lastSubMult = float.NaN, _lastSubPx = float.NaN;
+        private bool _lastSkipFmvVisible;
         private static readonly string[] TitleSettings = { "Settings" };
         internal MenuList Choices { get; private set; }
         internal MenuList TitleChoices => _titleRows;
@@ -267,12 +268,15 @@ namespace FFXU.Runtime.UI
             return r;
         }
 
-        private static Rect SkipFmvRect()
+        private Rect SkipFmvRect()
         {
             var skip = SkipFmvButton.Instance;
             if (skip == null || !skip.IsVisible || skip.ButtonElement is not { } btn) return default;
-            var r = btn.layout;
-            return float.IsFinite(r.x + r.y + r.width + r.height) && r.width > 0 && r.height > 0 ? r : default;
+            var r = btn.worldBound;
+            if (!float.IsFinite(r.x + r.y + r.width + r.height) || r.width <= 0 || r.height <= 0) return default;
+            var rb = _root.worldBound;
+            if (float.IsFinite(rb.x + rb.y)) { r.x -= rb.x; r.y -= rb.y; }
+            return r;
         }
 
         private void PlaceShown()
@@ -1818,6 +1822,8 @@ namespace FFXU.Runtime.UI
                 var (mult, px) = SubtitleScaleNow();
                 if (Mathf.Abs(mult - _lastSubMult) > 1e-4f || Mathf.Abs(px - _lastSubPx) > 1e-4f)
                     SyncSubtitleScale();
+                bool skipVis = SkipFmvButton.Instance is { IsVisible: true };
+                if (skipVis != _lastSkipFmvVisible) { _lastSkipFmvVisible = skipVis; PlaceShown(); }
             }
             foreach (var w in _windows.Values)
             {
