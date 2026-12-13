@@ -246,6 +246,11 @@ namespace FFXU.Runtime.UI.Battle
         {
             public int Index, Flags, Limit, LimitMax, Slot = -1, Hp, MaxHp, Mp, MaxMp;
             public readonly List<byte[]> Statuses = new List<byte[]>();
+            /// <summary>
+            /// Lane B284: the equipped weapon and armour model ids (<c>0x4000 | n</c>, 0 none), filled by
+            /// <see cref="BattleData"/> from <c>ffxu_battle_reserve_gear</c> (not part of the "FXBV" bytes).
+            /// </summary>
+            public ushort WeaponModel, ArmourModel;
             public bool Dead => (Flags & 1) != 0;
             public bool Stone => (Flags & 2) != 0;
             public bool Haste => (Flags & 4) != 0;
@@ -508,6 +513,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (r < MaxReserve)
                 {
                     var rm = Reserve[ReserveCount++];
+                    rm.WeaponModel = rm.ArmourModel = 0;
                     rm.Index = b[at]; rm.Flags = b[at + 1]; rm.Limit = b[at + 2]; rm.LimitMax = b[at + 3];
                     rm.Slot = (short)U16(b, at + 4);
                     rm.Hp = (int)U32(b, at + 8); rm.MaxHp = (int)U32(b, at + 12);

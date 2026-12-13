@@ -268,17 +268,13 @@ namespace FFXU.Modding
                             if (portraits.HeldDrawCount(c) > 0) reserveWithGear++;
                             else missing += " " + c;
                         }
-                        // review B272: the game loads weapon actors only for the active party, so a reserve member
-                        // usually has none to draw (the open follow-up); only gear the game did load must be drawn
-                        int gearActors = StateView3D.Instance?.ReserveGearActorCount(s.Actors) ?? 0;
-                        if (reserve > 0 && gearActors == 0 && now - _phaseAt >= 5.0)
-                            Debug.Log($"ffx battle-info: reserve gear not loaded by the game (0 held actors for {reserve} reserve "
-                                + $"portraits); nothing to draw :: {StateView3D.Instance?.DescribeReserveGear(s.Actors)}");
-                        else if (reserve == 0 || reserveWithGear < reserve)
+                        // lane B284: the game loads no weapon actors for reserve members, so FFXU loads their worn gear
+                        // (ReserveGearStage); every ready reserve portrait must draw it
+                        if (reserve == 0 || reserveWithGear < reserve)
                         {
                             if (now - _phaseAt < 5.0) return;
                             Finish(false, $"reserve portraits without held weapon draws: {reserveWithGear}/{reserve} (slots{missing}) :: "
-                                + $"{StateView3D.Instance?.DescribeReserveGear(s.Actors)} :: {portraits.Describe()}");
+                                + $"{StateView3D.Instance?.DescribeReserveGear()} :: {portraits.Describe()}");
                             return;
                         }
                         Debug.Log($"ffx battle-info: reserve portraits ready, reserve cells with held weapons {reserveWithGear}/{reserve} :: {portraits.Describe()}");
