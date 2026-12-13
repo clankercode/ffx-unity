@@ -30,7 +30,9 @@ use serde_json::{Value, json};
 
 /// `Phyre_PSerialization_PStreamFileWin32_openFile(file; path, mode, 3 unused)`.
 const OPEN_FILE: u32 = 0x0060_7f40;
-/// `CDfileSize_CD(number)`.
+/// `CDfileSize_CD(number)`: unported in `ffx-host` because PC runs with `HDD_MODE == 0` and
+/// uses `CDfileSize_PC` (`ffx-host/src/mods.rs:420`). Kept for the unit-test guard.
+#[cfg(test)]
 const CD_FILE_SIZE_CD: u32 = 0x0076_c320;
 /// `CDfileSize_PC(number)`.
 const CD_FILE_SIZE_PC: u32 = 0x00a4_28a0;
@@ -332,10 +334,17 @@ fn walk_mod_keys(m: &Mod) -> Vec<String> {
 }
 
 /// Chains the dynamic live-override hooks in front of any boot-time `ffx_host::mods` hooks.
+/// `CDfileSize_CD` (`0x0076c320`) is omitted: it has no entry in `ffx-host`'s table and PC
+/// always uses `CDfileSize_PC` (`ffx-host/src/mods.rs:420`, lane B255).
 pub fn register_live_overlay(table: &mut Table) {
-    let _ = table.chain(OPEN_FILE, Link::Rust(open_file));
-    let _ = table.chain(CD_FILE_SIZE_CD, Link::Rust(cd_file_size));
-    let _ = table.chain(CD_FILE_SIZE_PC, Link::Rust(cd_file_size));
+    assert!(
+        table.chain(OPEN_FILE, Link::Rust(open_file)),
+        "missing openFile port {OPEN_FILE:#x}"
+    );
+    assert!(
+        table.chain(CD_FILE_SIZE_PC, Link::Rust(cd_file_size)),
+        "missing CDfileSize_PC port {CD_FILE_SIZE_PC:#x}"
+    );
 }
 
 /// Validates and normalizes an archive path (relative, forward slashes, ASCII lowercase, no `..`,
@@ -657,7 +666,7 @@ mod tests {
 
     #[test]
     fn host_table_exposes_file_mod_hook_targets() {
-        let table = ffx_host::ports::table();
+        let mut table = ffx_host::ports::table();
         assert!(
             table.get(OPEN_FILE).is_some(),
             "OPEN_FILE must exist in ffx_host::ports::table()"
@@ -666,6 +675,21 @@ mod tests {
             table.get(CD_FILE_SIZE_PC).is_some(),
             "CD_FILE_SIZE_PC must exist in ffx_host::ports::table()"
         );
+        // CDfileSize_CD (0x0076c320) is unported in ffx-host (PC uses CDfileSize_PC);
+        // fail loudly here if upstream ever adds it so live_overlay can decide whether to hook it.
+        assert!(
+            table.get(CD_FILE_SIZE_CD).is_none(),
+            "CD_FILE_SIZE_CD is now in ffx_host::ports::table(); review register_live_overlay"
+        );
+        register_live_overlay(&mut table);
+        assert!(matches!(
+            table.get(OPEN_FILE).map(|e| e.port),
+            Some(ffx_host::table::Port::Chain(_))
+        ));
+        assert!(matches!(
+            table.get(CD_FILE_SIZE_PC).map(|e| e.port),
+            Some(ffx_host::table::Port::Chain(_))
+        ));
     }
 
     #[test]
