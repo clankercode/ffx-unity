@@ -239,6 +239,8 @@ namespace FFXU.Runtime
                 if (double.TryParse(word, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0) speeds.Add(v);
             if (speeds.Count == 0) speeds.Add(0);
             _rates.Clear();
+            _fallTakenFrames = 0;
+            _fallTakenDraws = 0;
             foreach (double speed in speeds)
                 foreach (var word in (GameSettings.Arg("room-anim-fps") ?? "30,144").Split(','))
                 {
@@ -305,6 +307,8 @@ namespace FFXU.Runtime
 
         // lane B43: per measurement at a speed, the always-1x effects' clock (ticks a wall second) and the game's
         private readonly List<(double Speed, int Fps, double Listed, double Game)> _rates = new();
+        // lane B267: listed always-1x draws taken by Remastered falling-water across measurements
+        private int _fallTakenFrames, _fallTakenDraws;
 
         /// <summary>
         /// Lane B43: the always-1x list's effects advance 30 game ticks a wall second at every speed (the game's own
@@ -313,8 +317,17 @@ namespace FFXU.Runtime
         /// </summary>
         private string? AlwaysAtOneRates(StringBuilder summary)
         {
-            if (_rates.Count == 0) return GameSettings.Arg("room-anim-speeds") != null && AlwaysAtOne.On
-                ? "no always-1x effect was drawn in any measurement (is the room's effect on the list?)" : null;
+            if (_rates.Count == 0)
+            {
+                if (_fallTakenFrames > 0)
+                {
+                    summary.Append(FormattableString.Invariant(
+                        $" always-1x: {_fallTakenDraws} listed draw(s) across {_fallTakenFrames} frame(s) taken by falling-water (use --falling-water=classic to test the always-1x clock);"));
+                    return null;
+                }
+                return GameSettings.Arg("room-anim-speeds") != null && AlwaysAtOne.On
+                    ? "no always-1x effect was drawn in any measurement (is the room's effect on the list?)" : null;
+            }
             var text = new StringBuilder(" always-1x:");
             string? error = null;
             foreach (var r in _rates)
@@ -410,7 +423,7 @@ namespace FFXU.Runtime
             // ticks they have advanced by, AlwaysAtOne)
             double firstTime = host.View.Current?.GameTime ?? 0, firstTicks = LastTicks(host);
             double lastLook = double.NaN, lastListed = double.NaN;
-            int lookChanges = 0, listedChanges = 0, listedFrames = 0;
+            int lookChanges = 0, listedChanges = 0, listedFrames = 0, fallTakenFrames = 0, fallTakenDraws = 0;
             double listedFrom = draw?.AtOneTicks ?? 0; long lastSource = draw?.AtOneSource ?? 0;
             int sourceChanges = 0, jumpsFrom = draw?.AtOneJumps ?? 0;
             // the source state's game ticks, played forward (steps of at most 10 ticks: a jump to the newest not counted)
@@ -462,6 +475,8 @@ namespace FFXU.Runtime
                 lastLook = look;
                 var (listedDraws, listedSum) = draw != null ? ListedSum(draw) : (0, 0.0);
                 if (listedDraws > 0) listedFrames++;
+                int fallTaken = draw != null ? draw.AtOneFallTaken() : 0;
+                if (fallTaken > 0) { fallTakenFrames++; fallTakenDraws += fallTaken; }
                 if (frames > 0 && listedSum != lastListed) listedChanges++;
                 lastListed = listedSum;
                 long source = draw?.AtOneSource ?? 0;
@@ -498,8 +513,13 @@ namespace FFXU.Runtime
             // the listed effects' clock: game ticks they advanced by per wall second (30 at 1x)
             double listedRate = sourceTicks / elapsed, headRate = listedTicks / elapsed;
             int jumps = (draw?.AtOneJumps ?? 0) - jumpsFrom;
+            _fallTakenFrames += fallTakenFrames;
+            _fallTakenDraws += fallTakenDraws;
             if (speed > 0 && listedFrames > frames / 2) _rates.Add((speed, fps, listedRate, gameSeconds * 30 / elapsed));
-            string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s), changed {listedChanges} time(s), {sourceChanges} source change(s), the source's game ticks {listedRate:F1} a second (head {headRate:F1}), {jumps} jump(s) to the newest;")
+            string takenNote = fallTakenFrames > 0
+                ? FormattableString.Invariant($" ({fallTakenDraws} draw(s) in {fallTakenFrames} frame(s) taken by falling-water)")
+                : "";
+            string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s){takenNote}, changed {listedChanges} time(s), {sourceChanges} source change(s), the source's game ticks {listedRate:F1} a second (head {headRate:F1}), {jumps} jump(s) to the newest;")
                 + $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
                 + $"{seen.Count} texture animation(s) (the most frames one showed: {most}; {changes} change(s) of a frame);";
             if (MapView.Instance is { Showing: true } map)
@@ -568,16 +588,17 @@ namespace FFXU.Runtime
                 string id = draw.IdOf(i) ?? "-";
                 if (!ids.TryGetValue(id, out var e)) e = (0, 0, new HashSet<string>());
                 e.Textures.Add(Path.GetFileName(capture.Draws[i].Texture ?? ""));
-                ids[id] = (e.Draws + 1, e.Vertices + capture.Draws[i].Vertices, e.Textures);
+                ids[id] = (e.Draws + 1, e.Vertices + capture.Draws[i].VisibleVertices, e.Textures);
             }
             foreach (var kv in ids)
                 text.Append($"\n  id {kv.Key}: {kv.Value.Draws} draw(s), {kv.Value.Vertices} vertices, on the always-1x list {AlwaysAtOne.Effect(kv.Key)}, textures {string.Join(" ", kv.Value.Textures)}");
             for (int i = 0; i < capture.Draws.Count && i < 80; i++)
             {
                 var d = capture.Draws[i];
+                int visible = d.VisibleVertices;
                 Vector2 low = new(float.MaxValue, float.MaxValue), high = new(float.MinValue, float.MinValue);
                 float alpha = 0;
-                for (int k = d.First; k < d.First + d.Vertices; k++)
+                for (int k = d.First; k < d.First + visible; k++)
                 {
                     alpha += capture.Colours[k].a;
                     if (camera == null) continue;
@@ -585,7 +606,7 @@ namespace FFXU.Runtime
                     if (p.z <= 0) continue;
                     low = Vector2.Min(low, new Vector2(p.x, Screen.height - p.y)); high = Vector2.Max(high, new Vector2(p.x, Screen.height - p.y));
                 }
-                text.Append($"\n  {i}: {draw.IdOf(i) ?? "-"} pass {d.Pass} flags 0x{d.Flags:x} {d.Vertices} vertices, mean alpha {(d.Vertices > 0 ? alpha / d.Vertices : 0):F3}, "
+                text.Append($"\n  {i}: {draw.IdOf(i) ?? "-"} pass {d.Pass} flags 0x{d.Flags:x} {visible} vertices, mean alpha {(visible > 0 ? alpha / visible : 0):F3}, "
                     + $"x {low.x:F0}..{high.x:F0} y {low.y:F0}..{high.y:F0}, {d.Texture}");
             }
             Debug.Log(text.ToString());

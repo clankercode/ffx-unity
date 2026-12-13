@@ -294,7 +294,7 @@ namespace FFXU.Runtime.Looks.Fire
                 tsv.Append(label).Append('\t').Append(s.World.Map).Append('\t').Append(level).Append('\t').Append(frame.Update)
                     .Append('\t').Append(id ?? "-").Append('\t').Append(i).Append('\t').Append(kind).Append('\t')
                     .Append(Path.GetFileName(d.Texture ?? "")).Append(" @").Append(Folder(d.Texture)).Append('\t')
-                    .Append(d.Vertices).Append('\t').Append(d.IndexCount / 6).Append('\t').Append(skip ? 1 : 0).Append('\n');
+                    .Append(d.VisibleVertices).Append('\t').Append(d.IndexCount / 6).Append('\t').Append(skip ? 1 : 0).Append('\n');
             }
             // each fly against its card: the fly is drawn between the card's last two places (the frame's share of the
             // update), so its distance is to that step, not to the newest place alone
