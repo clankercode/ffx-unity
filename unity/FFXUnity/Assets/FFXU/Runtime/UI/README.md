@@ -612,7 +612,11 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 - **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
   click or a tap skips it as in the game. Each character has the bar to the
   next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on
-  screen and fill as they are counted. Before the results open, `MsBattleProcess`
+  screen and fill as they are counted. Size, row, spoils-tray, and page
+  changes (member joins/leaves, dense/tight switches, gil counting, and the
+  gear exchange) animate smoothly in real time with `ResultsSizeAnimator` (one
+  cubic Hermite ease-in-out curve, C1 retargeting, frame-drop `dt` clamping,
+  fixed numeric widths, zero settled layout rebuilds). Before the results open, `MsBattleProcess`
   fades the battle to black (`Sg_FadeOut(10)`, held as an opaque black screen
   filter until `TkBtlEndCtrl` state 8 calls `Sg_FadeIn(15)`) and frees the
   battle (`MS_BATTLE_FREE`). While `TkBtlEnd` runs inside `TkMenuMainLoop`,

@@ -13,9 +13,9 @@ namespace FFXU.Runtime.UI.Battle
     internal struct ResultsSizeAnimator
     {
         /// <summary>Shared duration (seconds, real time) used across the results screen's size and layout transitions.</summary>
-        internal const float DefaultDuration = 0.28f;
-        /// <summary>Maximum real-time step per frame (1/30 s) so a frame-rate drop never causes a sudden jump.</summary>
-        internal const float MaxStepDt = 1f / 30f;
+        internal const float DefaultDuration = 0.30f;
+        /// <summary>Maximum real-time step per frame (1/45 s) so a frame-rate drop never leaps across the curve.</summary>
+        internal const float MaxStepDt = 1f / 45f;
         /// <summary>Tolerance within which a target or remaining distance is treated as settled.</summary>
         internal const float Epsilon = 0.01f;
         /// <summary>Upper bound on the normalised derivative h'(t) across [0, 1] for all k in [0, 1.5].</summary>

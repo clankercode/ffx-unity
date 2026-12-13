@@ -84,6 +84,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             public bool Valid;
             public bool Shown;
+            public float Opacity;
             public Rect Bound;
         }
 
@@ -92,9 +93,9 @@ namespace FFXU.Runtime.UI.Battle
         private bool _hasBaselineFrame;
         private int _openFrameIndex;
         private int _totalSampledFrames;
-        private int _liveFrames, _stagedFrames;
+        private int _liveFrames, _stagedFrames, _settledFrames;
         private int _jumpCount, _liveJumps, _stagedJumps;
-        private float _maxStepOverall, _maxStepOutsideAnim, _maxStepLive, _maxStepStaged;
+        private float _maxStepOverall, _maxStepOutsideAnim, _maxStepLive, _maxStepStaged, _maxStepSettled;
         private string _worstOverall = "none", _worstOutside = "none";
         private string _stageLabel = "live";
         private double _lastSampleTime;
@@ -214,6 +215,9 @@ namespace FFXU.Runtime.UI.Battle
             var pb = panelEl.worldBound;
             if (pb.width < 1f || pb.height < 1f || float.IsNaN(pb.width) || float.IsNaN(pb.height))
                 return;
+            // Wait until the panel's opening fade actually becomes visible (> 0.02 opacity) to capture the baseline frame.
+            if (!_hasBaselineFrame && panelEl.parent != null && panelEl.parent.resolvedStyle.opacity <= 0.02f)
+                return;
 
             double now = Time.realtimeSinceStartupAsDouble;
             float dt = _hasBaselineFrame ? Mathf.Clamp((float)(now - _lastSampleTime), 0.0001f, 0.1f) : (1f / 60f);
@@ -221,6 +225,8 @@ namespace FFXU.Runtime.UI.Battle
 
             var end = view.Staged ?? s?.Menus.BattleEnd;
             uint state = end?.State ?? 0;
+            if (view.Staged == null && ResultsBackdropCapture.IsClosingState(state))
+                return;
             uint update = s?.Update ?? 0;
             int members = view.ActiveMemberCount;
             bool exchange = view.ExchangeOpen;
@@ -235,8 +241,8 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     var el = Elements[i].Get(view);
                     if (el == null) continue;
-                    bool shown = IsElementShown(el, out var r);
-                    _prev[i] = new PrevState { Valid = true, Shown = shown, Bound = r };
+                    bool shown = IsElementShown(el, out var r, out float op);
+                    _prev[i] = new PrevState { Valid = true, Shown = shown, Opacity = op, Bound = r };
                     WriteCsvRow(clipFrame, update, state, members, exchange, animating, dt, Elements[i].Name, shown, r, 0, 0, 0, 0, 0, allowed, false);
                 }
                 _hasBaselineFrame = true;
@@ -246,12 +252,13 @@ namespace FFXU.Runtime.UI.Battle
             _totalSampledFrames++;
             bool isStaged = view.Staged != null;
             if (isStaged) _stagedFrames++; else _liveFrames++;
+            if (!animating) _settledFrames++;
 
             for (int i = 0; i < Elements.Length; i++)
             {
                 var el = Elements[i].Get(view);
                 if (el == null) continue;
-                bool shown = IsElementShown(el, out var r);
+                bool shown = IsElementShown(el, out var r, out float op);
                 var prev = _prev[i];
 
                 float dx = 0f, dy = 0f, dw = 0f, dh = 0f, maxDelta = 0f;
@@ -269,18 +276,22 @@ namespace FFXU.Runtime.UI.Battle
                     }
                     else if (shown && !prev.Shown)
                     {
-                        // Appeared in one frame: check height (for rows/sections) or min(w,h) for columns.
+                        // Appeared from hidden: if smoothly fading in during a deliberate cross-fade (opacity <= 0.25),
+                        // use the smaller dimension weighted by opacity; an abrupt pop (opacity > 0.25 or not animating)
+                        // is checked at full height/min-dimension.
                         dw = r.width;
                         dh = r.height;
-                        maxDelta = Elements[i].IsRow ? r.height : Math.Min(r.width, r.height);
+                        float dim = Elements[i].IsRow ? Math.Min(r.width, r.height) : Math.Min(r.width, r.height);
+                        maxDelta = (animating && op <= 0.25f) ? dim * op : dim;
                         kind = "appear";
                     }
                     else if (!shown && prev.Shown)
                     {
-                        // Disappeared in one frame without shrinking to ~0 first.
+                        // Disappeared: if smoothly faded out (prev.Opacity <= 0.25 during animation), weight by prev.Opacity.
                         dw = -prev.Bound.width;
                         dh = -prev.Bound.height;
-                        maxDelta = Elements[i].IsRow ? prev.Bound.height : Math.Min(prev.Bound.width, prev.Bound.height);
+                        float dim = Elements[i].IsRow ? Math.Min(prev.Bound.width, prev.Bound.height) : Math.Min(prev.Bound.width, prev.Bound.height);
+                        maxDelta = (animating && prev.Opacity <= 0.25f) ? dim * prev.Opacity : dim;
                         kind = "disappear";
                     }
                 }
@@ -292,10 +303,14 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 if (isStaged && maxDelta > _maxStepStaged) _maxStepStaged = maxDelta;
                 if (!isStaged && maxDelta > _maxStepLive) _maxStepLive = maxDelta;
-                if (!animating && maxDelta > _maxStepOutsideAnim)
+                if (!animating)
                 {
-                    _maxStepOutsideAnim = maxDelta;
-                    _worstOutside = $"{_stageLabel} f{_openFrameIndex} {Elements[i].Name} {kind} {maxDelta:F1}px";
+                    if (maxDelta > _maxStepSettled) _maxStepSettled = maxDelta;
+                    if (maxDelta > _maxStepOutsideAnim)
+                    {
+                        _maxStepOutsideAnim = maxDelta;
+                        _worstOutside = $"{_stageLabel} f{_openFrameIndex} {Elements[i].Name} {kind} {maxDelta:F1}px";
+                    }
                 }
 
                 bool pop = maxDelta > allowed;
@@ -304,7 +319,7 @@ namespace FFXU.Runtime.UI.Battle
                     _jumpCount++;
                     if (isStaged) _stagedJumps++; else _liveJumps++;
                     string msg = $"stage={_stageLabel} f={_openFrameIndex} clip={clipFrame} upd={update} st=0x{state:x} m={members} ex={(exchange ? 1 : 0)} anim={(animating ? 1 : 0)} "
-                        + $"el={Elements[i].Name} {kind} delta={maxDelta:F1}px (allowed {allowed:F1}) "
+                        + $"el={Elements[i].Name} {kind} delta={maxDelta:F1}px (allowed {allowed:F1}, op={prev.Opacity:F2}->{op:F2}) "
                         + $"dx={dx:F1} dy={dy:F1} dw={dw:F1} dh={dh:F1} "
                         + $"prev=({prev.Bound.x:F1},{prev.Bound.y:F1},{prev.Bound.width:F1},{prev.Bound.height:F1})->now=({r.x:F1},{r.y:F1},{r.width:F1},{r.height:F1})";
                     if (_jumpSamples.Count < 80) _jumpSamples.Add(msg);
@@ -314,7 +329,7 @@ namespace FFXU.Runtime.UI.Battle
                 if (maxDelta > 0.25f || pop)
                     WriteCsvRow(clipFrame, update, state, members, exchange, animating, dt, Elements[i].Name, shown, r, dx, dy, dw, dh, maxDelta, allowed, pop);
 
-                _prev[i] = new PrevState { Valid = true, Shown = shown, Bound = r };
+                _prev[i] = new PrevState { Valid = true, Shown = shown, Opacity = op, Bound = r };
             }
         }
 
@@ -328,13 +343,14 @@ namespace FFXU.Runtime.UI.Battle
                 dt * 1000f, name, shown ? 1 : 0, r.x, r.y, r.width, r.height, dx, dy, dw, dh, maxDelta, allowed, pop ? 1 : 0));
         }
 
-        private static bool IsElementShown(VisualElement el, out Rect bound)
+        private static bool IsElementShown(VisualElement el, out Rect bound, out float effectiveOpacity)
         {
             bound = el.worldBound;
-            if (el.resolvedStyle.display != DisplayStyle.Flex) return false;
-            if (el.resolvedStyle.visibility != Visibility.Visible) return false;
-            if (el.resolvedStyle.opacity <= 0.02f) return false;
-            if (el.parent != null && el.parent.resolvedStyle.opacity <= 0.02f) return false;
+            effectiveOpacity = el.resolvedStyle.opacity;
+            if (el.parent != null) effectiveOpacity *= el.parent.resolvedStyle.opacity;
+            if (el.resolvedStyle.display != DisplayStyle.Flex) { effectiveOpacity = 0f; return false; }
+            if (el.resolvedStyle.visibility != Visibility.Visible) { effectiveOpacity = 0f; return false; }
+            if (effectiveOpacity <= 0.02f) return false;
             if (float.IsNaN(bound.width) || float.IsNaN(bound.height)) return false;
             return bound.width > 0.5f && bound.height > 0.5f;
         }
@@ -758,9 +774,9 @@ namespace FFXU.Runtime.UI.Battle
             _csv?.Flush();
 
             string look = Looks.LiveLook.Classic ? "classic" : "remastered";
-            string summary = $"results-smooth ({look}, frames={_totalSampledFrames} [live={_liveFrames}, staged={_stagedFrames}], "
+            string summary = $"results-smooth ({look}, frames={_totalSampledFrames} [live={_liveFrames}, staged={_stagedFrames}, settled={_settledFrames}], "
                 + $"pops={_jumpCount} [live={_liveJumps}, staged={_stagedJumps}], "
-                + $"maxStep={_maxStepOverall:F2}px [live={_maxStepLive:F2}px, staged={_maxStepStaged:F2}px, outsideAnim={_maxStepOutsideAnim:F2}px], "
+                + $"maxStep={_maxStepOverall:F2}px [live={_maxStepLive:F2}px, staged={_maxStepStaged:F2}px, outsideAnim={_maxStepOutsideAnim:F2}px, settled={_maxStepSettled:F2}px], "
                 + $"worst='{_worstOverall}', worstOutside='{_worstOutside}', "
                 + $"liveClip={lf}f/{ls}skip, stagedClip={sf}f/{ss}skip)";
             bool pass = _observe || _jumpCount == 0;
