@@ -80,13 +80,15 @@ namespace FFXU.Runtime.SelfTests
             var font = ui!.TextFontForTest;
             var s0 = host.View.Current!;
             string lang = MessageView.LanguageCode(s0.World.Language);
+            string stepList = string.Join(",", ui.Pause.WarmGlyphsStepMs.Select(ms => ms.ToString("F2", CultureInfo.InvariantCulture)));
             Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                "ffx selftest glyph-warmup: ready lang={0} map={1} screen={2}x{3} bootWarmMs={4:F3} bootWarmMaxMs={5:F3} bootWarmSteps={6} langWarmMs={7:F3} langWarmMaxMs={8:F3} chars={9} atlases={10}",
+                "ffx selftest glyph-warmup: ready lang={0} map={1} screen={2}x{3} bootWarmMs={4:F3} bootWarmMaxMs={5:F3} bootWarmSteps={6} langWarmMs={7:F3} langWarmMaxMs={8:F3} chars={9} atlases={10} stepsMs=[{11}]",
                 lang, s0.World.Map, Screen.width, Screen.height,
                 ui.Pause.WarmGlyphsMs, ui.Pause.WarmGlyphsMaxStepMs, ui.Pause.WarmGlyphsSteps,
                 ui.Pause.WarmLanguageGlyphsMs, ui.Pause.WarmLanguageGlyphsMaxStepMs,
                 font != null ? font.characterTable.Count : -1,
-                font != null ? font.atlasTextureCount : -1));
+                font != null ? font.atlasTextureCount : -1,
+                stepList));
 
             // 1. Triangle main menu (party names, place name)
             yield return MeasureMenuOpen("triangle", font,
