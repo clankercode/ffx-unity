@@ -2136,6 +2136,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      them) and her tongue sits in her mouth.
      Result:
 
+291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
+     Cloister of Trials (`dome07`, from `dome01` at story 2767) and choose "Skip it" or "Skip it + Destruction Sphere":
+     you land in `dome02` (story 2775) and fight Spectral Keeper (Magistral Rod granted with "+ Destruction Sphere"),
+     not the Chamber of the Fayth. After the win the lift scene fades to black and the battle results appear: press
+     Confirm until they close, and the scene goes on to the Chamber of the Fayth without the skip offered again.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

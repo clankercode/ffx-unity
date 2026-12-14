@@ -100,7 +100,7 @@ namespace FFXU.Tests
             var rooms = new ushort[] { 122, 108, 214, 239, 306, 320 };
             var done = new ushort[] { 164, 344, 998, 1557, 2145, 2775 };
             var skipStory = new ushort[] { 164, 0, 998, 0, 0, 2775 };
-            var exits = new ushort[] { 103, 45, 90, 106, 226, 318 };
+            var exits = new ushort[] { 103, 45, 90, 106, 226, 317 };
             var from = new ushort[] { 0, 0, 0, 1542, 0, 0 };
             Assert.That(CloisterSite.All.Length, Is.EqualTo(6));
             for (int i = 0; i < 6; i++)
