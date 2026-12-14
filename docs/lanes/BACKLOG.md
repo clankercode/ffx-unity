@@ -3425,3 +3425,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   page per cloister; 162/162 citations, 55/55 links. Sent to ff33-chief and exe-wasm-conversion-ffx-test to check
   their skips against it. Follow-up: `docs/upstream/ffx-wasm-cloister-skip.md` table rows (lines 24-28) are over 120
   characters (older than this lane).
+- **B334 spectral-keeper landed d740bb7db** (agy Neon lane + agy Neon review: land, no follow-ups): not-a-target parts
+  (glyph circles) hidden from boss bars and HP labels live on 3 bosses; KO hits push ragdolls away from the attacker.
+  POSTLAND OK (native clippy/build/install/test, Unity check, EditMode
+  `BattleInfo|BossBar|Modding|Sensor|Encounter|Ragdoll|BattleHud`). Owner check 299. The trial floor block over the
+  battlefield is B341.
+- **B332 auto-input-unfocused landed 722087ebd** (glm54 review: land with follow-ups, 4 fixes). Lead resolved a
+  `docs/dev-tools.md` conflict with B335 (both sides). Follow-ups: (1) cloister-skip Confirm taps, auto Tech Copy, logo
+  skip and a load's way out of menus not proven live; (2) switch-off/come-back proven by EditMode only; (3) a per-frame
+  hold lease would close the tick-condition class; (4) click-walk's queued arrows pile up unfocused; (5) a sweep paused
+  while unfocused ends as "Action stalled" after 10 s. Owner check 300.
+- **B330 damage-number-linger landed ae80eab3e** (glm54 review: land with follow-ups). Follow-ups: same-text numbers
+  within one host frame at ×8 share a label; a hitch frame costs up to one `Step` (0.1 s) above ×1; an expired copy
+  stays listed at opacity 0 until the next game update; a label's first hide allocates 240 B once. Owner check 301.
+- **B333 double-input-speed landed 20786ae5e** (agy Neon review: land): native input clock + `TOGetPadStatus` hooks,
+  GameInput edge events. Follow-ups: the native PC save overlay's `SaveData_PollRepeatInput` still repeats by frame
+  count (unused by FFXU's own save flow); under extreme CPU starvation a 2-update tap can pass the 233 ms repeat delay
+  on `rep`. Owner check 302.
+- **Batch land 2** (B332 + B330 + B333, one combined check, Max 2026-12-14): POSTLAND OK (native
+  clippy/build/install/test, Unity check, one EditMode run with the union filter).

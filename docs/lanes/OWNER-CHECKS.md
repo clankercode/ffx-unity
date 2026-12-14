@@ -2179,6 +2179,30 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      NPCs and Save Spheres stay at ×4; no double draws or frame drops. Turn the setting off and the lights go back to ×4.
      Result:
 
+299. **Spectral Keeper fight: only the Keeper's bar, clean knock-backs** (B334 spectral-keeper, d740bb7db). Fight
+     Spectral Keeper (`dome02`) with the `boss-bars` and `encounters` mods on, in both looks (F7): only Spectral
+     Keeper's boss bar shows (no Circle A-F bars or HP labels, even after Glyph Mines join the CTB bar); Move still
+     targets the glyph circles; Glyph Mines glow in both looks; heavy physical KO hits knock party ragdolls back away
+     from the attacker. (The trial floor block over the battlefield is B341.)
+     Result:
+
+300. **Auto input goes on while the window is unfocused** (B332 auto-input-unfocused, 722087ebd). Start a Sphere Grid
+     Move & Sweep, a cloister skip or a cutscene skip, then click another window: it runs to the end; F12 names what
+     holds the input (for example `the Sphere Grid`) meanwhile. Auto Tech Copy and the logo skip go on too. Click back
+     in: your own keys work at once.
+     Result:
+
+301. **Damage numbers stay about a second at every speed** (B330 damage-number-linger, ae80eab3e). A battle at ×2, ×4
+     and ×8: damage numbers stay about a second, as at ×1, a new one stacking over the old; Esc holds them; they go at
+     the battle's end.
+     Result:
+
+302. **Menus take each press once at ×4 and ×8** (B333 double-input-speed, 20786ae5e). At ×4 and ×8 (for example
+     Gagazet's Mountain Cave, `mtgz06`), move through the battle menu with keyboard, pad, stick and mouse, then the
+     field menu and the Sphere Grid (its Sphere list, L1/R1): one press moves one row or one level, none dropped or
+     doubled, and holding Down repeats at the same real-time pace as at ×1.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
