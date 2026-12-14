@@ -216,5 +216,21 @@ namespace FFXU.Tests
             long after = GC.GetAllocatedBytesForCurrentThread();
             Assert.That(after - before, Is.EqualTo(0L), "in-place decode and marker colour must allocate 0 bytes");
         }
+
+        [Test]
+        public void ExhibitionKeySelectsExhibitionAndOpponentInSetupMenu()
+        {
+            // Disabled when team < 0
+            Assert.That(BlitzSelfTest.ExhibitionKey(0, 0, 7, -1), Is.EqualTo(0));
+            // Stadium menu (msg 0/1): move down to row 2 (Exhibition), confirm on row 2
+            Assert.That(BlitzSelfTest.ExhibitionKey(0, 0, 7, 2), Is.EqualTo(0xd0), "Down toward Exhibition");
+            Assert.That(BlitzSelfTest.ExhibitionKey(1, 2, 7, 2), Is.EqualTo(0x1c), "Confirm on Exhibition");
+            Assert.That(BlitzSelfTest.ExhibitionKey(1, 4, 7, 2), Is.EqualTo(0xc8), "Up toward Exhibition");
+            // Opponent list (msg 8): move to team 2 (Al Bhed Psyches), confirm on team 2
+            Assert.That(BlitzSelfTest.ExhibitionKey(8, 0, 5, 2), Is.EqualTo(0xd0), "Down toward Al Bhed Psyches");
+            Assert.That(BlitzSelfTest.ExhibitionKey(8, 2, 5, 2), Is.EqualTo(0x1c), "Confirm on Al Bhed Psyches");
+            // Unrelated menu message stays untouched
+            Assert.That(BlitzSelfTest.ExhibitionKey(20, 0, 7, 2), Is.EqualTo(0));
+        }
     }
 }
