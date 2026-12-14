@@ -3370,3 +3370,28 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `LocalizedAssets` picks the asset folder by `World.Language` and keeps the logical map level; the same class fixed
   for `menu*` icon sheets, `help*` diagrams and Chinese Overdrive slot textures. Census 71,979 VBF files. Owner
   check 293. Note: concurrent windowed players on x-left can steal focus during Save Sphere input in self-tests.
+- **B320 boss-bars landed f2f3749f0** (aa7ccee6a; owner request; agy Neon lane, agy Neon review + owner feedback
+  round 1: land, 8 fix commits: API 14 caps b5b1c57b6, native/C# wire tests 75f301550, float + live Overdrive
+  6790a156e, GC −45% bc87b9a7b, high-res SDF atlases + "A" crossbar + Herald styles 4c87fee7b, blade-clipped chip +
+  Cinzel fiend plates + frosted glass 0e519c05d, phase capture + Linear glass 31ed9abb7/2b6c83e7d, AddThreeStopPoly
+  aliasing 1ac429a44). Bundled Lua mod `boss-bars` on Mod API 14 (`ffxu.ui.claim`, `ffxu.ui.settings`, battler
+  `raw_hp`/`raw_max_hp`/`overkill`, native `extra_flags` in FXBV padding byte 11). Cost on vs off: main +0.28 ms,
+  GPU +0.17 ms, mods alloc +12.2 KB/frame. Native 733, sweep 3/3. Owner check 294; gallery round 2 at
+  `~/served-html/ffxu/boss-bars/`. Follow-ups: mods alloc 12 KB/frame (Lua proxies) toward 0; BFA's twin helper
+  names cut short in 220 px plates; epithet "MOTHER OF THE ETERNAL CALM"; owner's call on tier colours and the
+  mod's size/place; Yojimbo still uncaptured (no developer save). B328 lua-overkill builds on API 14.
+- **B322 subtitle-skip-focus landed 2a411c6f2** (045f75f91; owner bugs; glm54 lane, glm54 review: land with
+  follow-ups, 4 fixes: a failed/stopped host drops the auto-input hold 9368e713f, key gate in
+  `GameInput.KeyThisFrame` + Poll wiring test 3594ba732, "limit lifted" logged only when a lift is in force
+  9a3042006, README 96dbf63a4). Subtitles default to 140% (an old 100% moves once); a cutscene skip keeps going
+  while unfocused (`HoldAutoInput`), player input still gated. Whole EditMode 3667/0/38, 21/21 planted faults
+  caught, sweep 3/3, cost flat. Owner checks 213 and 259 updated. Follow-ups: devsave 7 `=choice` ends at Control
+  not Choice (self-test exits 1); `CloisterView` and Blitz Tech Copy's held key still wait for focus (same class as
+  bug 1321, the Sphere Grid sweep: use the hold); a failed host leaves the skip's speed raised (older).
+- **B326 zombie-pulse landed e9e5d87e2** (owner bug; agy Neon lane, agy Neon review: land, 4 fix commits: AHS2 ring 8 →
+  32 updates for ×8/×16 + guarded dev writes and exact FFI types 898df0c27, `ActorStoneLook` no-previous-update
+  blend, room change, F7 mesh swaps and reserve portraits 9661895d1, self-test ×8 and spells e5a3475d8, Berserk +
+  Zombie alternate as the game does d938ba6e4). The game's `Ch_DrawMain` shade colour (`Ch +0x330..+0x348` × `+0x360`)
+  now tints `ClassicSurface` characters in both looks: Zombie, Berserk, Curse and script/spell shades. Native ring
+  `actor_hsv.rs` (ABI `AHS2`). Cost flat (main −0.02 ms, GPU 0, 0 B/frame). Native 638, sweep 3/3. Owner check 295.
+  Follow-up: `ColorMask RGB` on subtractive `ClassicEffect.shader` passes (dark-smoke readback alpha).

@@ -45,6 +45,8 @@
  *      2 u8 CTB icon kind        3 u8 CTB icon number (the game's A, B, C)
  *      4 u16 id                  6 i16 field character slot (snapshot Actor.slot)
  *      8 u8 CTB                  9 u8 name bytes        10 u8 ticks per action rank
+ *     11 u8 extra flags (lane B320; 0 from an older library): bit 0 overkill flag (+0xf5f),
+ *        bit 1 overkill threshold spent (+0x5a4 > 0 && +0xf60 <= 0 && !NO_OVERKILL)
  *     12 u8[40] name, the game's encoding (ffxu_decode_text)
  *     52 u8 Overdrive gauge      53 u8 the gauge's full mark
  *     54 u8 MsCheckLeftWindow (party): 1 a Trigger Command on offer, 2 an Overdrive it can pay;
@@ -135,6 +137,8 @@ int32_t ffxu_battle_aeons(ffxu_game *g, ffxu_buf *out);
  * Read at each update boundary while the screen runs (g_TkMenuMainActiveMask bit 0x20000). Returns how many
  * records, 0 while the screen is closed or without a game, -1 when out is null or cap is below 20. */
 int32_t ffxu_battle_end_gear(ffxu_game *g, uint8_t *out, uint32_t cap);
+/* ffxu_battle_scene (lane B320): MsGetBattleScene (field << 16 | formation), 0 outside battle or without a game. */
+uint32_t ffxu_battle_scene(ffxu_game *g);
 /* A battler's name in the game's encoding, NUL-terminated (not UTF-8: decode
  * with ffxu_decode_text). Returns its byte length, 0 for none. */
 int32_t ffxu_battler_name(ffxu_game *g, int32_t index, char *buf, uint32_t cap);

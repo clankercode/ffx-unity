@@ -68,13 +68,38 @@ previous speed without overwriting saved settings; it stops before choices,
 name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
 A speed chosen by hand while it runs (the operations menu's Speed row, a
 mod's speed request, the developer panel's field) stays when the skip ends:
-those three tell the skip (`PauseView.NoteHandPickedSpeed`). While the window
-is unfocused the skip holds (lane B215): nothing reaches the game then (B34
-and B61 keep it running), so the player's speed stands in, the notice says
-the skip waits, and the skip's speed and its Confirm taps return with the
-focus.
+those three tell the skip (`PauseView.NoteHandPickedSpeed`). The skip does not
+depend on the window's focus (lane B322; lane B215 held it while unfocused).
+While it runs `PauseView` takes the host's auto-input hold
+(`GameHost.HoldAutoInput`) and gives it back the moment the skip ends, however
+it ends (a stop, the chord again, Esc, the PC menu, the game stopping, the view's
+end), so its speed and its Confirm taps go on in an unfocused window exactly as
+in a focused one. Two more ends are the host's own: when it fails it does not
+tick again, so `GameHost.Fail` drops every hold itself, and quitting drops it
+with the game (review of lane B322). Four things stood in the way: the skip's
+own focus check, `GameInput`'s (taps only while focused), the taps let go at a
+focus loss, and the native game, told its window is inactive, answering its
+DirectInput with "another application has priority" until the focus returns
+(`platform.rs`, `the_keyboard_reads_only_with_the_focus`). The hold tells the
+game its window is active while FFXU sends input; `GameInput.Gates` keeps the
+player's own keys, mouse and pads waiting for the real focus, and FFXU's hotkeys
+too (`GameHost.Focused` is not changed). The keys' decision for a frame is
+`GameInput.KeyThisFrame`, apart from the native game, so EditMode tests check
+that FFXU's tap goes and a player's key does not. `Poll` itself needs the native
+game, so its wiring (only the player's gate lets keys, WASD, mouse and pads go)
+is pinned by a test that reads `Poll`'s source, as `EffectsWireTests` reads the
+shaders'; the live runs show it working.
+The background frame limit (lane B61) is lifted for an unfocused window while
+FFXU sends input and is back after it (`BackgroundPolicy.Plan`'s `autoInput`):
+the game updates on its own thread and is not slowed by the cap, but the skip
+decides its taps once per Unity frame, so 30 frames a second would pace them.
+A minimized window keeps the rules of lanes B69 and B81. Lua: nothing is
+exposed; the hold is a host service another C# view may ask for
+(`CloisterView`'s own gate still reads `host.Focused`).
 The tutorial stall stop (10 s without a change in the tutorial's state) counts
-the running event's frame only while no window is open: the frame goes up every
+the game's running time only (lane B322: while the game stands still, no new
+update for a quarter of a second, as minimized with "Pause while minimized", the
+clock waits) and the running event's frame only while no window is open: the frame goes up every
 update an event runs, so with a window open only the state counts, and a
 tutorial line that never advances stops the skip (lane B215). The state is the
 map, the story, the running event's name, the menus, the grid, and every open
@@ -218,22 +243,35 @@ state. It is the same key the self-test's stall check uses (lane B213).
   page and a dialogue choice; `--selftest-battle`: a battle; `--selftest-menu`:
   the Triangle menu. Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
 
-### Subtitle size (lane B282)
+### Subtitle size (lane B282; default 140% since lane B322)
 
 - **Settings › Interface › Subtitle size** (beside Subtitle background and
   Subtitle speaker) is a semi-logarithmic slider from 50% to 200% (100% at the
   middle; 5% steps below 100%, 10% steps above) with a Reset button (and Confirm
-  resets to 100%). Saved as `UserSettings.SubtitleScale` (default 1 = 100%).
+  resets too). Saved as `UserSettings.SubtitleScale`. The default is 140%
+  (`SubtitleScale.Default`, the owner 2026-12-14; 100% before lane B322): new
+  settings start there, Reset and Confirm return to it, and a `settings.json`
+  saved before the change that still holds the old default 100% moves to 140%
+  once (`UserSettings.SubtitleScaleVersion`, as `MovieFrameGenVersion` does).
+  Any other saved value was the player's pick and stays, and 100% chosen after
+  the move stays too.
   `--subtitle-scale=N` (percent or factor) overrides it for one run and greys
-  and locks the row.
+  and locks the row (`--subtitle-scale=100` draws exactly as before B322). Its self-test takes
+  `--subtitle-window=WxH` for pictures in a window of that shape (4:3: `960x720`).
 - **One effective-size helper (`SubtitleScale`)**: multiplies the active
   `InterfaceScale` panel scale by `SubtitleScale` and clamps to what fits the
   window's safe area (`MaxCombinedScale = 2.0`, width-fit `MinCharsAcross = 24`,
-  and an 8 px physical readability floor). At 100% the multiplier is strictly
+  and an 8 px physical readability floor). At 100% (`SubtitleScale.Unscaled`, a
+  size of its own now that the default is another) the multiplier is strictly
   `1.0` and all inline overrides stay `StyleKeyword.Null` (identical to before
-  lane B282). At other sizes, body/speaker font sizes and panel coordinates snap
-  to whole physical pixels so smaller subtitles stay crisp without half-pixel
-  blur.
+  lane B282); that is the fast path (`IsUnscaled`). At other sizes, the default
+  included, body/speaker font sizes and panel coordinates snap to whole
+  physical pixels so smaller subtitles stay crisp without half-pixel blur. The
+  inline style is written when the size, the pixel scale or the speaker style
+  changes, never per frame; `MessageView.SubtitleScaleNow` (asked every frame)
+  works the pair out only when an input changes (the setting, the panel scale,
+  the window size, the UI layout) and compares otherwise, so the default costs
+  a frame what 100% did, when the helper returned before the fit clamp.
 - **Scope (`MessageView.IsSubtitleWindow`)**: scales only plateless subtitle
   windows (`IsBare`: kinds 1 and 2 with no choice rows), excluding blitzball
   2D-aligned stat-row name tags (`blitz && IsCornerAnchor`), pitched blitzball
@@ -388,7 +426,8 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
 - `--selftest-cutscene-skip [--devsave=N] [--skip-walk=MAP] [--skip-shot=PATH] [--skip-trace[=S]]
-  [--skip-plant-stall]`, `--selftest-cutscene-skip=natural`, `=movie` and `=choice`: cutscene skip
+  [--skip-plant-stall] [--skip-unfocused] [--skip-plant-hold] [--skip-plant-cap]`, `--selftest-cutscene-skip=natural`, `=movie` and
+  `=choice`: cutscene skip
   (`Ctrl+Shift+Right`) for movies and in-engine scenes, verifying the "Skipping…" notice, cancel/restore, and state
   equivalence against a natural run. With `--devsave=N` the scene is the save's own (`--devsave=6`, Besaid's arrival):
   the check waits for it past the title's map (and skips a movie that plays before it) and starts when the skip's own
@@ -401,6 +440,17 @@ isolated `--data-dir` under `.scratch/`. Player checks:
   Confirm tap (`GameInput.DroppedTapScan`, reset when the check ends), so the check must fail that way: its live
   proof is `--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-plant-stall` (worker 7's first
   line waits for Confirm; the check fails in 5 s with `CutsceneSkip stalled for 5 s in step choice skip phase 2`).
+  `--skip-unfocused` (lane B322; the plain mode and `=choice`): right after the skip starts the window loses the
+  focus as a window manager takes it (`GameHost.ForceFocusForTest(false)`: the desktop's own focus is never touched)
+  and stays unfocused for the whole skip. The skip must keep its speed, its notice and its input hold through the
+  cancel and the restart (plain mode) or up to the choice (`=choice`), end as it does focused, and give its hold
+  back; the PASS line says how long it was unfocused and how many Unity frames, game updates and taps that took. The
+  plain scenes of `--devsave=6` and `22` have no line that waits for Confirm (0 taps focused too): the tap proof is
+  `--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-unfocused`, where only the skip's tap brings
+  the choice up. With `--background=save` (which gives the run the background frame limit) the check also sees 1.5 s
+  after the skip that the limit lifted for it is back. `--skip-plant-hold` refuses the host's auto-input hold, as
+  before lane B322, so the check must fail that way. `--skip-plant-cap` leaves the unfocused frame limit on during
+  the skip, so the PASS line says how fast the game ran under it (next to the lifted run).
   `--skip-trace[=S]` logs the scene's state every S seconds (0.25). `=choice` needs a talk that shows a plain
   waiting line before its choice; on `--devsave=7` (Besaid Beach) no worker 0-79 does (lane B213: workers 3-7 give
   lines that end with control, 18 opens a choice at once, the rest do not talk), so there it only serves the

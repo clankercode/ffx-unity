@@ -301,7 +301,7 @@ namespace FFXU.Tests
             double speed = 1;
             Assert.That(skip.OnChord(s, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started));
             int key = -1;
-            skip.Tick(s, false, false, true, 0, v => speed = v, (k, _) => key = k, clock: () => 0);
+            skip.Tick(s, false, false, 0, v => speed = v, (k, _) => key = k, clock: () => 0);
             Assert.That(key, Is.EqualTo(PcMenuRouting.CancelScan));
             Assert.That(skip.Active, Is.True);
         }
@@ -426,7 +426,7 @@ namespace FFXU.Tests
                 after.Update = 205;
                 after.World.Map = 0x4b;
                 after.Messages.Add(new Message { Window = 1, State = 2, Mode = CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x31 } });
-                var stop = skip.Tick(after, false, false, true, 0, v => speed = v, (_, _) => taps++,
+                var stop = skip.Tick(after, false, false, 0, v => speed = v, (_, _) => taps++,
                     k => { if (k == PcMenuRouting.CancelScan) cancelClears++; }, currentSpeed: speed);
                 Assert.That(stop, Is.EqualTo(CutsceneSkip.StopReason.TutorialEnd));
                 Assert.That(skip.Active, Is.False);

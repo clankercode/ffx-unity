@@ -383,7 +383,8 @@ namespace FFXU.Runtime
         /// <summary>
         /// Steps one update-paced synthetic tap (<see cref="TapUpdates"/>) for <paramref name="scan"/> and returns
         /// whether the key should be held down on this frame. Pure state transition so EditMode tests can verify
-        /// hitch-safe hold/release pacing without a native game handle.
+        /// hitch-safe hold/release pacing without a native game handle. <paramref name="focused"/> says whether taps
+        /// may go to the game at all (<see cref="Gates"/>: the window's focus, or FFXU's own input).
         /// </summary>
         internal bool StepPacedTap(int scan, long update, double now, bool focused, bool paused)
         {
@@ -568,7 +569,23 @@ namespace FFXU.Runtime
             return KeyNames[control] = name;
         }
 
-        public void Poll(FfxGame game, bool focused, bool captured, long update, bool paused = false)
+        /// <summary>
+        /// Lane B322: what may reach the game this frame, as two separate answers. <c>Player</c>: the player's own
+        /// keys, mouse and pads, only while the window has the focus and nobody holds them (a capturing view, the PC
+        /// menu, the free camera). <c>Taps</c>: FFXU's own presses (<see cref="Tap"/>, <see cref="TapUpdates"/>: the
+        /// cutscene skip's Confirm), while the window has the focus or while FFXU itself is sending input
+        /// (<paramref name="ffxuInput"/>: <see cref="GameHost.AutoInputHeld"/>), so a skip goes on in the background
+        /// and the player's keys still wait for the window.
+        /// </summary>
+        internal static (bool Player, bool Taps) Gates(bool focused, bool captured, bool pcCaptured, bool holdAll, bool ffxuInput) =>
+            (focused && !captured && !pcCaptured && !holdAll, focused || ffxuInput);
+
+        /// <summary>
+        /// The frame's input turn. <paramref name="focused"/>: the player's window has the focus. <paramref name="captured"/>:
+        /// a view holds the player's input (its own taps still go). <paramref name="ffxuInput"/> (lane B322): FFXU itself is
+        /// sending input, which goes whether or not the window is focused (<see cref="Gates"/>).
+        /// </summary>
+        public void Poll(FfxGame game, bool focused, bool captured, long update, bool paused = false, bool ffxuInput = false)
         {
             var keyboard = Keyboard.current;
             if (_blockHeldPending) { _blockHeldPending = false; BlockHeld(); }
@@ -586,7 +603,8 @@ namespace FFXU.Runtime
                 _lastSuppressDirectionalInput = suppressDir;
                 if (exiting) BlockDirectionalHeld();
             }
-            bool canSend = focused && !captured && !_pcCaptured && !HoldAll;
+            var (player, taps) = Gates(focused, captured, _pcCaptured, HoldAll, ffxuInput);
+            bool canSend = player;
             double now = Time.realtimeSinceStartupAsDouble;
             // Track the union of real and synthetic downs, and release on device removal.
             Span<bool> down = stackalloc bool[256];
@@ -647,9 +665,9 @@ namespace FFXU.Runtime
             }
             for (int i = 1; i < down.Length; i++)
             {
-                // Gameplay views may send their own taps while capturing. The PC menu clears them.
-                bool paced = StepPacedTap(i, update, now, focused, paused);
-                bool next = down[i] || (focused && _taps[i] > now) || paced;
+                // Gameplay views may send their own taps while capturing. The PC menu clears them. Lane B322: with FFXU
+                // sending input, the taps go on in an unfocused window (down[] is empty there: the player's keys wait).
+                bool next = KeyThisFrame(i, down[i], taps, update, now, paused);
                 if (next == _sentKeys[i]) continue;
                 if (next) PressesSent[i]++;
                 game.ScanInput(i, _sentKeys[i] = next);
@@ -658,8 +676,24 @@ namespace FFXU.Runtime
             PadPoll(game, canSend);
         }
 
-        /// <summary>Lets go of the player's keys, mouse buttons and pads for a capturing view; its taps run on.</summary>
-        public void ReleaseForCapture(FfxGame game, bool focused, long update) => Poll(game, focused, true, update);
+        /// <summary>
+        /// The state key <paramref name="scan"/> is sent this frame, and the only place it is worked out (lane B322
+        /// review: apart from the native game, so EditMode tests can check the two gates apart). <paramref name="playerDown"/>:
+        /// the player's own key is held and <see cref="Gates"/> let the player's keys go (<c>Poll</c> passes false
+        /// otherwise). <paramref name="taps"/> (<c>Gates.Taps</c>): FFXU's own presses go, a wall-timed <see cref="Tap"/>
+        /// or an update-paced <see cref="TapUpdates"/> press, which is stepped here whatever the answer. So in an unfocused
+        /// window while FFXU is sending input only FFXU's taps go, and without that nothing does.
+        /// </summary>
+        internal bool KeyThisFrame(int scan, bool playerDown, bool taps, long update, double now, bool paused)
+        {
+            bool paced = StepPacedTap(scan, update, now, taps, paused);
+            return playerDown || (taps && _taps[scan] > now) || paced;
+        }
+
+        /// <summary>Lets go of the player's keys, mouse buttons and pads for a capturing view; its taps run on (also
+        /// FFXU's own while it is sending input, lane B322).</summary>
+        public void ReleaseForCapture(FfxGame game, bool focused, long update, bool ffxuInput = false) =>
+            Poll(game, focused, true, update, false, ffxuInput);
 
         /// <summary>Lets go of everything, the taps included (focus loss, leaving Play).</summary>
         public void SetPcCapture(FfxGame game, bool on)

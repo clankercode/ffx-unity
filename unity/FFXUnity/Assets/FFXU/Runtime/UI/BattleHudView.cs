@@ -99,6 +99,38 @@ namespace FFXU.Runtime.UI
         internal CtbBar Bar => _bar;
         internal BattlePortraits Portraits => _portraits;
         internal static BattleHudView Current { get; private set; }
+
+        /// <summary>
+        /// Lane B320: appends live screen bounds (in <paramref name="layer"/>'s local coordinates) of the active battle
+        /// HUD panels (CTB bar, party HP/MP panel, command menu, battle camera bar, help banner) into
+        /// <paramref name="into"/> without allocating.
+        /// </summary>
+        public static void CollectAvoidRects(VisualElement layer, List<Rect> into)
+        {
+            if (layer == null || into == null) return;
+            var hud = Current;
+            if (hud != null && hud.Shown)
+            {
+                AddElement(layer, hud._bar?.RootElement, into);
+                AddElement(layer, hud._party, into);
+            }
+            var camBound = BattleCameraBar.DrawnBound;
+            if (camBound.width > 0f && camBound.height > 0f) into.Add(layer.WorldToLocal(camBound));
+            var menu = Ui.Instance?.Battle;
+            if (menu != null)
+            {
+                AddElement(layer, menu.Panel, into);
+                AddElement(layer, menu.TabsElement, into);
+                AddElement(layer, menu.HelpBox, into);
+            }
+        }
+
+        private static void AddElement(VisualElement layer, VisualElement el, List<Rect> into)
+        {
+            if (el == null || el.panel == null || el.resolvedStyle.display == DisplayStyle.None) return;
+            var b = el.worldBound;
+            if (b.width > 1f && b.height > 1f) into.Add(layer.WorldToLocal(b));
+        }
         /// <summary>For the cost check: the bar and its avatars off, and the time and allocations of their code.</summary>
         internal bool BarEnabled = true;
         internal static bool Measure;

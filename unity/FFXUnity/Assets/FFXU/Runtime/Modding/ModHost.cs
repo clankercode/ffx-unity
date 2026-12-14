@@ -342,9 +342,10 @@ end";
             return m;
         }
 
-        private static Dictionary<string, object> Settings(Mod m)
+        private Dictionary<string, object> Settings(Mod m)
         {
             var merged = CloneTable(m.Manifest.Settings);
+            MergeSavedModSettings(m, merged);
             string path = Path.Combine(m.Folder, SettingsFile);
             if (File.Exists(path))
             {
@@ -570,6 +571,7 @@ end";
             if (m.Manifest.Api >= 7) Api7(m, ffxu); // lane B180
             if (m.Manifest.Api >= 8) Api8(m, ffxu); // lane B211
             if (m.Manifest.Api >= 12) Api12(m, ffxu); // lane B290
+            if (m.Manifest.Api >= 14) Api14(m, ffxu, ui); // lane B320
             ffxu.Set("ui", ReadOnly(m, ui, "ffxu.ui"));
 
             var request = new Table(script);
@@ -578,7 +580,10 @@ end";
             request.Set("quick_save", DynValue.NewCallback((c, a) => Answer(_services.RequestQuickSave()), "quick_save"));
             ffxu.Set("request", ReadOnly(m, request, "ffxu.request"));
 
-            ffxu.Set("settings", ToLuaReadOnly(m, settings, "ffxu.settings"));
+            var settingsTable = new Table(script);
+            foreach (var kv in settings) settingsTable.Set(kv.Key, ToLuaReadOnly(m, kv.Value, "ffxu.settings." + kv.Key));
+            m.SettingsData = settingsTable;
+            ffxu.Set("settings", ReadOnly(m, settingsTable, "ffxu.settings"));
             g.Set("ffxu", ReadOnly(m, ffxu, "ffxu"));
         }
 
@@ -921,6 +926,7 @@ end";
             StopApi5(m);
             StopApi6(m);
             StopApi12(m); // lane B290
+            StopApi14(m); // lane B320
             m.Running = false;
             for (int i = 0; i < m.Handlers.Length; i++) m.Handlers[i] = null;
             m.Required.Clear();
@@ -1009,6 +1015,7 @@ end";
             if (m.Manifest.Api >= 9) PushState9(m, all);
             if (m.Manifest.Api >= 10) PushState10(m, all);
             if (m.Manifest.Api >= 13) PushState13(m, all);
+            if (m.Manifest.Api >= 14) PushState14(m, all);
             if (m.Manifest.Api >= 6) PushMotions(m, all);
         }
 

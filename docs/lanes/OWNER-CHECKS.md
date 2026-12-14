@@ -1660,8 +1660,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 213. **Cutscene skip and speed** (B215 skip-nits, 6f22d7bf).
      - Skip a scene and pick ×8 by hand while it skips: ×8 stays when the skip ends.
-     - Skip a scene and click another window: "Skipping… waits while the window is unfocused" shows, and the skip
-       goes on when you come back.
+     - Skip a scene and click another window: since B322 (2a411c6f2) the skip runs on to the end at speed with
+       no "waits" notice; your keys do nothing in the game until you click back.
      Result:
 214. **Movies that lose their picture** (B223 movie-black, cd9425ff).
      - Watch the Seymour movie in Guadosalam (guad06): the picture shows to the end, not a black screen.
@@ -1936,7 +1936,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Enter) back to 100%. Subtitles, speaker names and the subtitle band should resize at once, grow upward from
      the bottom, and stay clear of the party panel and the Skip FMV button; menus, boxed dialogue, choices and the
      HUD stay the same size. At a large Interface scale the row shows "(fits at N%)" when it can't grow further.
-     Start with `--subtitle-scale=150` to see the row greyed.
+     Start with `--subtitle-scale=150` to see the row greyed. Since B322 (2a411c6f2) the default is 140%, and a
+     saved 100% moves to 140% once; set 100% again after that and it stays.
      Result:
 260. **Party picker HP colours, greyed command-line rows** (B285 small-followups). Triangle › Status (or Items ›
      Use) with one member under 50% HP and one at or under 25%, in Remastered and Classic (F7): orange, then a
@@ -2153,6 +2154,22 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      default" (English), talk to Cid on the airship bridge in both looks: the NavMap buttons read List / Input /
      Search and the destination rows are English. Switch Text language to French or Japanese (restart): their own
      words show. Item icons and help pictures follow the language too.
+     Result:
+
+294. **Boss bars after your feedback** (B320 boss-bars, f2f3749f0). Comparison beside the ffx-bossbars mod's shots:
+     http://xsm:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
+     name and gold/crimson subtitle, both "A" crossbars solid, the orange chip stays inside the bar after a hit,
+     fiend plates in Cinzel/Barlow on the Ink plate, the empty track is blurred glass, both looks. Settings › Mods ›
+     boss-bars › HP visibility: "only with Sensor/Scan" hides HP until revealed. Open questions in the gallery's
+     last section: tier colours (green/amber/red) instead of theme colours by default? The mod's size and place
+     (left edge, ~70% wide) instead of ours (centred, ~50%)?
+     Result:
+
+295. **Zombie, Berserk and Curse pulse on the character** (B326 zombie-pulse, e9e5d87e2). In a battle in both looks, at
+     ×1 and ×2/×4: Zombie (Yunalesca's Hellbiter or the Zanarkand Dome Fallen Monks) pulses the whole character
+     green (body, face, hair, cloth, weapon, and the turn-order portrait); Berserk (Spectral Keeper) red; Curse dark.
+     With Zombie and Berserk at once it alternates red and green, as the game does. Cured or after the battle, the
+     colour goes back to normal. Spells that shade an enemy (e.g. a Flan casting Water) brighten it, then return.
      Result:
 
 ## Done
