@@ -148,7 +148,8 @@ namespace FFXU.Runtime.Looks
             bool solid = Mathf.Approximately(m.GetFloat("_SrcBlend"), (float)BlendMode.One)
                 && Mathf.Approximately(m.GetFloat("_DstBlend"), (float)BlendMode.Zero);
             bool shadowed = !LiveLook.ClassicOnly && (kind == "chr" || kind == "map");
-            bool writes = m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f;
+            bool writes = (m.HasProperty(DepthWrite) && m.GetFloat(DepthWrite) > .5f)
+                || (card && m.FindPass(ClassicMaterials.CardCorePassName) >= 0 && m.GetShaderPassEnabled(ClassicMaterials.CardCorePassName));
             bool used = shadowed && (solid || card && kind == "chr" && writes);
             if (m.HasProperty(Receive)) m.SetFloat(Receive, used ? 1 : 0);
             m.SetShaderPassEnabled("ShadowCaster", used);

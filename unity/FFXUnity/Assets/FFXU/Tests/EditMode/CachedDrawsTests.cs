@@ -226,5 +226,36 @@ namespace FFXU.Tests.EditMode
             _spoils.DrawsForTest(model);
             Assert.That(CachedDraws.Rebuilds, Is.EqualTo(2));
         }
+
+        [Test]
+        public void LoadingViewSortsOpaqueAndCardCoreBeforeCardFringes()
+        {
+            // Review (B336): card UniversalForward fringes have ZWrite Off, so any later opaque submesh (e.g. x2_c201
+            // opaque s17 after card submeshes s2..s16) must draw before all card fringes, with card cores in between.
+            var cardPass = "{\"pass\":\"Opaque\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"depth_func\":\"LESS_EQUAL\",\"alpha_to_coverage\":true,\"ps_reads\":[\"MaterialColour\"]}";
+            var opaquePass = "{\"pass\":\"Opaque\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"depth_func\":\"LESS_EQUAL\",\"alpha_to_coverage\":false,\"ps_reads\":[\"MaterialColour\"]}";
+            var cardExtras = GltfExtras.Parse("{\"materials\":[{\"alphaMode\":\"MASK\",\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\",\"ffx_switches\":{\"UATFOPQ\":\"1\"},\"ffx_parameters\":{\"AlphaThreshold\":[0.8]},\"ffx_passes\":[" + cardPass + "]}}]}").Materials[0];
+            var opaqueExtras = GltfExtras.Parse("{\"materials\":[{\"extras\":{\"ffx_effect\":\"PS3Data/Shaders/PhyreChrLitShader.fx#00\",\"ffx_passes\":[" + opaquePass + "]}}]}").Materials[0];
+            var cardA = ClassicMaterials.Apply(cardExtras, null, 0, true, false, 1, 2); // q3099
+            var opaque = ClassicMaterials.Apply(opaqueExtras, null, 0, true, false, -1, 2); // q2000 (after cardA in submesh order!)
+            var cardB = ClassicMaterials.Apply(cardExtras, null, 0, true, false, 0, 2); // q3098 (lower queue than cardA!)
+            _created.Add(cardA); _created.Add(opaque); _created.Add(cardB);
+            var model = NewModel(cardA, opaque, cardB);
+            _loading = new LoadingView(new VisualElement());
+            var draws = _loading.DrawsForTest(model);
+
+            int corePass = cardA.FindPass(ClassicMaterials.CardCorePassName);
+            int ufPass = cardA.FindPass("UniversalForward");
+            if (ufPass < 0) ufPass = 0;
+            Assert.That(draws.Count, Is.EqualTo(5), "1 opaque + 2 card cores + 2 card fringes");
+            Assert.That(draws[0].Material, Is.SameAs(opaque), "opaque (q2000) draws first");
+            Assert.That(draws[0].Pass, Is.EqualTo(ufPass));
+            Assert.That(draws[1].Pass, Is.EqualTo(corePass), "card core (q2450) draws before fringes");
+            Assert.That(draws[2].Pass, Is.EqualTo(corePass), "second card core (q2450) draws before fringes");
+            Assert.That(draws[3].Material, Is.SameAs(cardB), "lower-queue fringe (q3098) before higher-queue fringe (q3099)");
+            Assert.That(draws[3].Pass, Is.EqualTo(ufPass));
+            Assert.That(draws[4].Material, Is.SameAs(cardA), "higher-queue fringe (q3099) last");
+            Assert.That(draws[4].Pass, Is.EqualTo(ufPass));
+        }
     }
 }

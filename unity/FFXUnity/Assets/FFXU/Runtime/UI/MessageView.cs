@@ -398,6 +398,17 @@ namespace FFXU.Runtime.UI
             blitzWindow && LineCount(body) + rows > 1;
 
         /// <summary>
+        /// Lane B337: a centred bare subtitle inside a blitzball event (Window 0 announcer/farewell dialogue at
+        /// Anchor 4, or a core-marked commentary line at Anchor 4) is not aligned to 2D stat rows and must not be
+        /// forced onto game pitch (which blocked speaker splitting and subtitle scaling).
+        /// </summary>
+        internal static bool IsBlitzCentredSubtitle(
+            int window, bool bare, FFXU.Interop.MessageWindowFrame frame, int choice, int optionFlags, int shownRows,
+            bool marked) =>
+            bare && frame.Kind == 1 && frame.Anchor == 4 && choice < 0 && optionFlags == 0 && shownRows == 0
+            && (window == 0 || marked);
+
+        /// <summary>
         /// Lane B180 (owner 2026-12-10 00:39, "names not aligned once selected"): the game draws a window's text lines
         /// and its rows in one column, its hand cursor left of them. Assign Positions takes the row mark off each
         /// player
@@ -975,15 +986,15 @@ namespace FFXU.Runtime.UI
             Mathf.Clamp(y / 448f * view.y - size.y - 16, 8, Mathf.Max(8, view.y - size.y - 8)));
 
         /// <summary>
-        /// Lane B164 (water-edges): true for borderless floating text windows (FFX's <c>yiWindowDrawPop</c>, Kind 1 or
-        /// 2, drawn with no plate/box — e.g. place names on S.S. Winno / S.S. Liki travel route maps). Excludes
-        /// Window 0
-        /// bottom cutscene subtitles, battle windows, and interactive choice menus.
+        /// Lane B164 (water-edges), refined in lane B337: true for corner-anchored borderless floating labels (FFX's
+        /// <c>yiWindowDrawPop</c>, Kind 1 or 2, Anchor != 4 — e.g. place names on S.S. Winno / S.S. Liki / Thunder
+        /// Plains travel maps). Excludes centred (Anchor == 4) cutscene subtitles on any window (34 rooms open
+        /// dialogue on Windows 1 and 2, e.g. mtgz02), battle windows, and interactive choice menus.
         /// </summary>
         internal static bool IsBorderlessLabel(
             bool battle, int window, FFXU.Interop.MessageWindowFrame frame, int optionCount) =>
             !battle && optionCount == 0 && frame.Known && (frame.Kind == 1 || frame.Kind == 2)
-            && (window > 0 || frame.Anchor != 4);
+            && frame.Anchor != 4;
 
         /// <summary>
         /// Review of lane B250: the frame padding of message style 1 (<c>0x00c59ed8</c>: left/right 32, top/bottom 12
@@ -1561,9 +1572,21 @@ namespace FFXU.Runtime.UI
             return br < 0 || at < br;
         }
 
-        // The snapshot already expands character-name macros. A newline alone is not a name marker. Lane B274: the
-        // first line is the speaker when the core marked it (the game names a speaker by a name macro or a name of its
-        // dictionaries, whoever it is); without the mark, only a plain first line equal to a saved party name is.
+        /// <summary>
+        /// Lane B337: whether a message window may split a speaker line from its body. Any plateless style-1 window
+        /// (not only Window 0: 34 rooms open cutscene dialogue on Windows 1 and 2, e.g. mtgz02) that is not a choice,
+        /// pitched log, or corner-anchored blitzball stat tag. Live native windows follow the core's
+        /// <see cref="SpeakerMark"/> exclusively so kind 0/1 windows never split via party-name text lookup.
+        /// </summary>
+        internal static bool IsSpeakerEligible(
+            bool bare, FFXU.Interop.MessageWindowFrame frame, bool blitz, int choice, int optionFlags, bool pitched,
+            bool marked = true, bool liveNative = false) =>
+            bare && frame.Kind == 1 && !(blitz && IsCornerAnchor(frame.Anchor))
+            && choice < 0 && optionFlags == 0 && !pitched && (!liveNative || marked);
+
+        // The snapshot already expands character-name macros. A newline alone is not a name marker. Lane B274/B337: the
+        // first line is the speaker when the core marked it (g_MsgWindows[i] + 8 kind 2/3, or fallback macro/name),
+        // whoever it is; without the mark, only a plain first line equal to a saved party name is.
         internal static (string Speaker, string Body) SubtitleParts(string body, bool subtitle, int style,
             Snapshot snap, UiText text, bool marked = false)
         {
@@ -1644,17 +1667,21 @@ namespace FFXU.Runtime.UI
                 w.PenReach = PenReach(decoded);
                 var frame = frames && m.Window < FFXU.Interop.MessageWindows.Count ? _frames.Frames[m.Window] : default;
                 bool blitz = IsBlitzEvent(snap.World.Event);
-                // Lane B167: a blitzball window of several lines at the game's line pitch, beside the game's own rows
-                int shownRowCount = layout.Lines != null ? layout.Lines.Text.Length : layout.Options.Length;
-                bool pitched = !OldPlace && !snap.World.Battle && frame.Known
-                    && UsesGamePitch(blitz, layout.Body, shownRowCount);
                 // Only the main plateless speech window (not prompts, choices or floating map labels).
                 bool bare = !OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length);
+                bool marked = HasSpeakerMark(decoded);
+                // Lane B167/B337: a blitzball window of several lines at the game's line pitch, beside the game's own
+                // rows; centred blitzball announcer/farewell subtitles are not aligned to 2D rows.
+                int shownRowCount = layout.Lines != null ? layout.Lines.Text.Length : layout.Options.Length;
+                bool blitzSubtitle = blitz && IsBlitzCentredSubtitle(
+                    m.Window, bare, frame, m.Choice, m.Flags >> 8, shownRowCount, marked);
+                bool pitched = !OldPlace && !snap.World.Battle && frame.Known && !blitzSubtitle
+                    && UsesGamePitch(blitz, layout.Body, shownRowCount);
                 int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
                     : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
-                var parts = w.GetSubtitleParts(layout.Body, bare && m.Window == 0 && frame.Kind == 1
-                    && !blitz && m.Choice < 0 && (m.Flags >> 8) == 0 && !pitched, nameStyle, snap, text,
-                    HasSpeakerMark(decoded));
+                var parts = w.GetSubtitleParts(layout.Body,
+                    IsSpeakerEligible(bare, frame, blitz, m.Choice, m.Flags >> 8, pitched, marked, liveNative: frames),
+                    nameStyle, snap, text, marked);
                 w.SetSpeaker(parts.Speaker, nameStyle);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
