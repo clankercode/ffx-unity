@@ -1198,12 +1198,10 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private static Dictionary<int, int> BuildNodeElements(JArray nodes)
         {
             var map = new Dictionary<int, int>();
-            const string prefix = "SkeletonNode_";
             for (int i = 0; i < nodes.Count; i++)
             {
                 string? name = GltfExtras.Str(nodes[i]?["name"]);
-                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(name.AsSpan(prefix.Length), out int elem))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(name, out int elem))
                     map[i] = elem;
             }
             return map;
@@ -1226,6 +1224,9 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return list;
         }
 
+        internal static Dictionary<int, Matrix4x4> ReadBoneWorldMatricesJson(string json) =>
+            ReadBoneWorldMatrices(JObject.Parse(json));
+
         private static Dictionary<int, Matrix4x4> ReadBoneWorldMatrices(JObject root)
         {
             var result = new Dictionary<int, Matrix4x4>();
@@ -1235,15 +1236,17 @@ namespace FFXU.Runtime.Looks.ModelDetail
             for (int i = 0; i < count; i++) parent[i] = -1;
             var locals = new Matrix4x4[count];
             var elems = new int[count];
-            const string prefix = "SkeletonNode_";
+            var primaries = new bool[count];
             for (int i = 0; i < count; i++)
             {
                 elems[i] = -1;
                 if (nodes[i] is not JObject obj) { locals[i] = Matrix4x4.identity; continue; }
                 string? name = GltfExtras.Str(obj["name"]);
-                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(name.AsSpan(prefix.Length), out int e))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(name, out int e, out bool primary))
+                {
                     elems[i] = e;
+                    primaries[i] = primary;
+                }
                 locals[i] = ReadLocalMatrix(obj);
                 if (obj["children"] is JArray kids)
                 {
@@ -1264,10 +1267,16 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 worlds[idx] = p >= 0 ? Compute(p) * locals[idx] : locals[idx];
                 return worlds[idx];
             }
+            var chosenPrimary = new Dictionary<int, bool>();
             for (int i = 0; i < count; i++)
             {
                 Compute(i);
-                if (elems[i] >= 0) result[elems[i]] = worlds[i];
+                if (elems[i] < 0) continue;
+                int elem = elems[i];
+                bool isPrimary = primaries[i];
+                if (result.ContainsKey(elem) && (chosenPrimary[elem] || !isPrimary)) continue;
+                result[elem] = worlds[i];
+                chosenPrimary[elem] = isPrimary;
             }
             return result;
         }
