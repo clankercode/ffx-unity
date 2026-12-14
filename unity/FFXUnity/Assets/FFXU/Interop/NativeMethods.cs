@@ -54,6 +54,9 @@ namespace FFXU.Interop
         internal static extern void ffxu_enable_atel_stall_check();
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_input_trace_drain([Out] byte[] buf, uint cap);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern int ffxu_host_memory(IntPtr g, [Out] byte[] buf, uint cap);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
