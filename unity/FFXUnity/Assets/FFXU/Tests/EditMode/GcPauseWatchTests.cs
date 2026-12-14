@@ -1,4 +1,7 @@
-// FFXU (lane B215, skip-nits): EditMode tests for GcPauseWatch, the collector's stops seen by a spinning thread.
+// FFXU (lane B327): EditMode tests for GcPauseWatch, the collector's stops seen by a spinning thread.
+// The rules are Step's, a pure function of one turn: these give it made-up stalls and counts, with no sleep and no
+// wait on a thread (the flake of releases 141, 164, 169 and 173 was a Lowest-priority spinner nobody scheduled). The
+// last one runs the real thread, and is skipped, never failed, when the spinner is starved.
 using System.Threading;
 using FFXU.Runtime.Allocation;
 using NUnit.Framework;
@@ -7,31 +10,210 @@ namespace FFXU.Tests.EditMode
 {
     public sealed class GcPauseWatchTests
     {
-        // A Lowest-priority spinner on a busy box may not turn for a while after a collect (releases 164 and 169:
-        // 0 seen after a fixed 50 ms under a full release's load). Every test waits for the count, at most 2 s,
-        // never a fixed sleep.
-        static (int Pauses, double TotalMs, double LongestMs, int OtherStalls) WaitForAPause()
+        // A made-up collection count, as if the process had collected that often before the watch looked.
+        const int CollectionsBefore = 40;
+
+        static long Ms(int milliseconds) => milliseconds * System.Diagnostics.Stopwatch.Frequency / 1000;
+
+        static GcPauseWatch.State Fresh() => new GcPauseWatch.State { Collections = CollectionsBefore };
+
+        static void AssertNothingCounted(GcPauseWatch.State s, string because)
         {
-            var waited = System.Diagnostics.Stopwatch.StartNew();
-            var seen = GcPauseWatch.Read();
-            while (seen.Pauses < 1 && waited.ElapsedMilliseconds < 2000)
-            {
-                Thread.Sleep(10);
-                seen = GcPauseWatch.Read();
-            }
-            return seen;
+            Assert.That(s.Pauses, Is.Zero, because);
+            Assert.That(s.PauseTicks, Is.Zero, because);
+            Assert.That(s.LongestTicks, Is.Zero, because);
+            Assert.That(s.OtherStalls, Is.Zero, because);
+        }
+
+        // What Read() gives against what the turns should have made (whole milliseconds; the sums are exact to well
+        // under a microsecond).
+        static void AssertSeen((int Pauses, double TotalMs, double LongestMs, int OtherStalls) seen,
+            int pauses, int totalMs, int longestMs, int otherStalls, string step)
+        {
+            Assert.That(seen.Pauses, Is.EqualTo(pauses), step + ": the collections seen");
+            Assert.That(seen.TotalMs, Is.EqualTo(totalMs).Within(0.001), step + ": their ms together");
+            Assert.That(seen.LongestMs, Is.EqualTo(longestMs).Within(0.001), step + ": the longest");
+            Assert.That(seen.OtherStalls, Is.EqualTo(otherStalls), step + ": the other stalls");
+            Assert.That(seen.LongestMs, Is.LessThanOrEqualTo(seen.TotalMs), step + ": the longest is within the total");
+        }
+
+        [TearDown]
+        public void NothingLeftRunning()
+        {
+            GcPauseWatch.Stop();
+            GcPauseWatch.FirstCountDelayMsForTests = 0;
+            GcPauseWatch.NoSpinnerForTests = false;
         }
 
         [Test]
-        public void TheWatchSeesACollectionItRunsThrough()
+        public void ACollectionIsSeen()
         {
+            var s = Fresh();
+            long stall = 3 * GcPauseWatch.MinStallTicks;
+            Assert.That(GcPauseWatch.Step(stall, CollectionsBefore + 1, ref s), Is.EqualTo(GcPauseWatch.Verdict.Pause));
+            Assert.That(s.Pauses, Is.EqualTo(1));
+            Assert.That(s.PauseTicks, Is.EqualTo(stall), "the stall is the collection's time");
+            Assert.That(s.LongestTicks, Is.EqualTo(stall));
+            Assert.That(s.OtherStalls, Is.Zero);
+            Assert.That(s.Collections, Is.EqualTo(CollectionsBefore + 1), "remembered, so it is not counted twice");
+            Assert.That(GcPauseWatch.Step(stall, CollectionsBefore + 1, ref s),
+                Is.EqualTo(GcPauseWatch.Verdict.OtherStall), "the same count again is not a second collection");
+            Assert.That(s.Pauses, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AShortStallIsIgnoredAndItsCollectionIsSeenByTheNextLongStall()
+        {
+            var s = Fresh();
+            Assert.That(GcPauseWatch.Step(GcPauseWatch.MinStallTicks - 1, CollectionsBefore + 1, ref s),
+                Is.EqualTo(GcPauseWatch.Verdict.Ignored), "a stop shorter than 0.2 ms");
+            AssertNothingCounted(s, "a short stall");
+            Assert.That(s.Collections, Is.EqualTo(CollectionsBefore), "a short stall doesn't look at the count");
+            Assert.That(GcPauseWatch.Step(GcPauseWatch.MinStallTicks, CollectionsBefore + 1, ref s),
+                Is.EqualTo(GcPauseWatch.Verdict.Pause), "0.2 ms exactly is long, and sees the collection");
+            Assert.That(s.Pauses, Is.EqualTo(1));
+            Assert.That(s.PauseTicks, Is.EqualTo(GcPauseWatch.MinStallTicks), "the long stall's time, not the short one's");
+            Assert.That(s.LongestTicks, Is.EqualTo(GcPauseWatch.MinStallTicks));
+        }
+
+        [Test]
+        public void AStallWithoutANewCollectionIsAnotherStall()
+        {
+            var s = Fresh();
+            long stall = 2 * GcPauseWatch.MinStallTicks;
+            Assert.That(GcPauseWatch.Step(stall, CollectionsBefore, ref s),
+                Is.EqualTo(GcPauseWatch.Verdict.OtherStall), "a busy box");
+            Assert.That(s.OtherStalls, Is.EqualTo(1));
+            Assert.That(s.Pauses, Is.Zero, "not a collection");
+            Assert.That(s.PauseTicks, Is.Zero, "its time is not a collection's");
+            Assert.That(s.LongestTicks, Is.Zero);
+            Assert.That(s.Collections, Is.EqualTo(CollectionsBefore), "the count is not remembered");
+            // so a collection that comes by later is still seen, by the next long stall
+            Assert.That(GcPauseWatch.Step(stall, CollectionsBefore + 1, ref s), Is.EqualTo(GcPauseWatch.Verdict.Pause));
+            Assert.That(s.Pauses, Is.EqualTo(1));
+            Assert.That(s.PauseTicks, Is.EqualTo(stall), "the collection's stall, not the other stall's");
+            Assert.That(s.LongestTicks, Is.EqualTo(stall));
+            Assert.That(s.OtherStalls, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TheLongestStaysWithinTheTotalOverManyTurns()
+        {
+            // 20 made-up runs of 2,000 turns: short and long stalls, a collection between some of them. What the
+            // counters should be is kept here, by the rules as GcPauseWatch states them, not by its code.
+            long min = GcPauseWatch.MinStallTicks;
+            for (uint seed = 1; seed <= 20; seed++)
+            {
+                uint x = seed * 747796405u + 2891336453u;
+                var s = new GcPauseWatch.State();
+                int count = 0, looked = 0, pauses = 0, others = 0;
+                long total = 0, longest = 0;
+                for (int turn = 0; turn < 2000; turn++)
+                {
+                    x = x * 1664525u + 1013904223u;
+                    long stall = ((x >> 31) & 1) == 0 ? (x >> 8) % min : (x >> 8) % (5 * min);
+                    if (((x >> 24) & 7) == 0) count++; // a collection between the turns, now and then
+                    var verdict = GcPauseWatch.Step(stall, count, ref s);
+                    string where = $"run {seed}, turn {turn}: a stall of {stall} ticks, count {count}";
+                    if (stall < min)
+                    {
+                        if (verdict != GcPauseWatch.Verdict.Ignored) Assert.Fail("a short stall was counted: " + where);
+                    }
+                    else if (count != looked)
+                    {
+                        if (verdict != GcPauseWatch.Verdict.Pause) Assert.Fail("a collection was not seen: " + where);
+                        looked = count;
+                        pauses++;
+                        total += stall;
+                        if (stall > longest) longest = stall;
+                    }
+                    else
+                    {
+                        if (verdict != GcPauseWatch.Verdict.OtherStall) Assert.Fail("a stall without a collection: " + where);
+                        others++;
+                    }
+                    if (s.LongestTicks > s.PauseTicks) Assert.Fail("the longest passes the total: " + where);
+                    if (s.PauseTicks != total || s.LongestTicks != longest) Assert.Fail("time kept wrong: " + where);
+                }
+                Assert.That(s.Pauses, Is.EqualTo(pauses), $"run {seed}: the collections seen");
+                Assert.That(s.OtherStalls, Is.EqualTo(others), $"run {seed}: the other stalls");
+                Assert.That(s.Collections, Is.EqualTo(looked), $"run {seed}: the count at the last collection");
+                Assert.That(pauses, Is.GreaterThan(10), $"run {seed}: enough collections to mean something");
+                Assert.That(others, Is.GreaterThan(10), $"run {seed}: enough other stalls to mean something");
+            }
+        }
+
+        [Test]
+        public void ReadGivesWhatWasCountedInMs()
+        {
+            // No spinner: the turns are the test's, through the watch's own counting, and read back as the player does
+            GcPauseWatch.NoSpinnerForTests = true;
             GcPauseWatch.Start();
+            AssertSeen(GcPauseWatch.Read(), 0, 0, 0, 0, "before a turn");
+            GcPauseWatch.Count(Ms(5), 1); // a collection of 5 ms
+            GcPauseWatch.Count(Ms(1), 1); // a stall without one
+            GcPauseWatch.Count(GcPauseWatch.MinStallTicks - 1, 2); // too short: a collection over it is not counted yet
+            AssertSeen(GcPauseWatch.Read(), 1, 5, 5, 1, "after a short stall");
+            GcPauseWatch.Count(Ms(3), 2); // seen by this one, 3 ms: the longest stays the first one's
+            AssertSeen(GcPauseWatch.Read(), 2, 8, 5, 1, "after the next long stall");
+        }
+
+        [Test]
+        public void StartingAgainWhileItRunsKeepsTheCount()
+        {
+            GcPauseWatch.NoSpinnerForTests = true;
+            GcPauseWatch.Start();
+            GcPauseWatch.Count(Ms(4), 1);
+            GcPauseWatch.Count(Ms(1), 1);
+            GcPauseWatch.Count(Ms(2), 2);
+            GcPauseWatch.Start(); // nothing while it runs: what it saw is still counted
+            AssertSeen(GcPauseWatch.Read(), 2, 6, 4, 1, "after Start while it runs");
+        }
+
+        [Test]
+        public void StopThenStartCountsAgain()
+        {
+            GcPauseWatch.NoSpinnerForTests = true;
+            GcPauseWatch.Start();
+            GcPauseWatch.Count(Ms(4), 1);
+            GcPauseWatch.Count(Ms(1), 1);
+            GcPauseWatch.Count(Ms(2), 2);
+            AssertSeen(GcPauseWatch.Read(), 2, 6, 4, 1, "the first run");
+            GcPauseWatch.Stop();
+            GcPauseWatch.Start();
+            AssertSeen(GcPauseWatch.Read(), 0, 0, 0, 0, "the restart");
+            GcPauseWatch.Count(Ms(1), 1);
+            AssertSeen(GcPauseWatch.Read(), 1, 1, 1, 0, "the first turn of the new run: the old run's count is forgotten");
+        }
+
+        [Test, Category("Timing")]
+        public void TheSpinnerSeesACollectionItRunsThrough()
+        {
+            // The one test on the real thread. The spinner is Lowest-priority: on a busy box it may not turn for the
+            // whole wait (releases 141, 164, 169 and 173), which says nothing about the watch. So a spinner that saw
+            // nothing is skipped with the reason, never failed; what the rules count is the Step tests' business.
+            const int delayMs = 300, waitMs = 2000;
+            // the spinner's first count comes 300 ms late: Start returns only once it is taken, so the collect
+            // right after Start is seen (without that wait it came before the first count, release 141's flake)
+            GcPauseWatch.FirstCountDelayMsForTests = delayMs;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            GcPauseWatch.Start();
+            long startMs = watch.ElapsedMilliseconds;
             try
             {
-                Thread.Sleep(50); // the spinner is up
+                if (startMs >= GcPauseWatch.ReadyWaitMs)
+                {
+                    Assert.Ignore("the spinner was starved: it took no first count in {0} ms (a busy box)", startMs);
+                }
+                Assert.That(startMs, Is.GreaterThanOrEqualTo(delayMs / 2), "Start waits for the spinner's first count");
                 System.GC.Collect(2, System.GCCollectionMode.Forced, blocking: true, compacting: true);
-                var seen = WaitForAPause();
-                Assert.That(seen.Pauses, Is.GreaterThanOrEqualTo(1), "GC.Collect suspends the spinner");
+                var seen = WaitForAPause(waitMs);
+                if (seen.Pauses < 1)
+                {
+                    Assert.Ignore(
+                        "the spinner was starved: it took its first count {0} ms after Start, then saw no stall over the collect in {1} ms ({2} other stall(s))",
+                        startMs, waitMs, seen.OtherStalls);
+                }
                 Assert.That(seen.TotalMs, Is.GreaterThan(0));
                 Assert.That(seen.LongestMs, Is.LessThanOrEqualTo(seen.TotalMs));
                 Assert.That(seen.LongestMs, Is.LessThan(5000), "a stop, not a hang");
@@ -39,39 +221,16 @@ namespace FFXU.Tests.EditMode
             finally { GcPauseWatch.Stop(); }
         }
 
-        [Test]
-        public void StartWaitsForTheSpinnersFirstCount()
+        static (int Pauses, double TotalMs, double LongestMs, int OtherStalls) WaitForAPause(int waitMs)
         {
-            // a slow spinner (a busy box): without Start's wait, the collect comes before the first count and is missed
-            GcPauseWatch.FirstCountDelayMsForTests = 300;
-            try
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            var seen = GcPauseWatch.Read();
+            while (seen.Pauses < 1 && waited.ElapsedMilliseconds < waitMs)
             {
-                GcPauseWatch.Start();
-                System.GC.Collect(2, System.GCCollectionMode.Forced, blocking: true, compacting: true);
-                // without Start's wait the collect comes before the first count and is never seen: this times out
-                Assert.That(WaitForAPause().Pauses, Is.GreaterThanOrEqualTo(1),
-                    "a collection right after Start is seen");
+                Thread.Sleep(10);
+                seen = GcPauseWatch.Read();
             }
-            finally
-            {
-                GcPauseWatch.Stop();
-                GcPauseWatch.FirstCountDelayMsForTests = 0;
-            }
-        }
-
-        [Test]
-        public void StartingAgainWhileItRunsKeepsTheCount()
-        {
-            GcPauseWatch.Start();
-            try
-            {
-                Thread.Sleep(50);
-                System.GC.Collect();
-                Assume.That(WaitForAPause().Pauses, Is.GreaterThanOrEqualTo(1), "the first stop was seen");
-                GcPauseWatch.Start(); // nothing while it runs: the stop it saw is still counted
-                Assert.That(GcPauseWatch.Read().Pauses, Is.GreaterThanOrEqualTo(1));
-            }
-            finally { GcPauseWatch.Stop(); }
+            return seen;
         }
     }
 }
