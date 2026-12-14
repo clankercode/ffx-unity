@@ -17,7 +17,7 @@
 // world_audit, deterministic replays) pass straight through untouched.
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ffx_bridge::Mem as _;
 use ffx_host::arena::ArenaMem;
@@ -84,7 +84,7 @@ impl RealInputClock {
     }
 
     #[cfg(test)]
-    pub(crate) fn discount_wall_hold(&self, held: Duration) {
+    pub(crate) fn discount_wall_hold(&self, held: std::time::Duration) {
         let mut st = self
             .state
             .lock()
@@ -231,12 +231,7 @@ impl AbmapRepeatTracker {
                 self.next_repeat[i] = now_secs + Self::INITIAL_DELAY;
                 self.next_first[i] = now_secs + Self::INITIAL_DELAY;
             } else if now & m != 0 {
-                if !self.active[i] {
-                    // Already held on entry (e.g. InitLpamng held=0xffff): wait full initial delay.
-                    self.active[i] = true;
-                    self.next_repeat[i] = now_secs + Self::INITIAL_DELAY;
-                    self.next_first[i] = now_secs + Self::INITIAL_DELAY;
-                } else {
+                if self.active[i] {
                     if now_secs + Self::EPS >= self.next_repeat[i] {
                         repeat |= m;
                         while self.next_repeat[i] <= now_secs + Self::EPS {
@@ -249,6 +244,11 @@ impl AbmapRepeatTracker {
                             self.next_first[i] += Self::FIRST_INTERVAL;
                         }
                     }
+                } else {
+                    // Already held on entry (e.g. InitLpamng held=0xffff): wait full initial delay.
+                    self.active[i] = true;
+                    self.next_repeat[i] = now_secs + Self::INITIAL_DELAY;
+                    self.next_first[i] = now_secs + Self::INITIAL_DELAY;
                 }
             } else {
                 self.active[i] = false;
@@ -406,6 +406,7 @@ mod tests {
     use ffx_bridge::Mem;
     use ffx_system::tolib::bridge::{PadInput, get_pad_status};
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     #[derive(Default)]
     struct FakeMem(BTreeMap<u32, u8>);
