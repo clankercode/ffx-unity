@@ -354,24 +354,26 @@ namespace FFXU.Runtime.Effects.Remaster
             return entry.Handler;
         }
 
+        /// <summary>Lane B331: read-only check matching <see cref="Skips"/> without incrementing <see cref="SkippedDraws"/>.</summary>
+        public static bool IsSkipped(string id, uint owner)
+        {
+            if (owner != 0)
+            {
+                uint kind = owner >> 24;
+                return kind == KindWeaponFire
+                    ? (Master && SkipWeaponFire && WeaponFireTakenFor(owner))
+                    : Taken.Contains(FxEvent.OwnerKeyOfWord(owner));
+            }
+            return id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
+        }
+
         /// <summary>
         /// Whether a classic draw is skipped: <paramref name="id"/> is its effect's stable id (null: none),
         /// <paramref name="owner"/> its recreated-effect owner word (0: none). <c>EffectDrawView</c> asks per draw.
         /// </summary>
         public static bool Skips(string id, uint owner)
         {
-            bool skip;
-            if (owner != 0)
-            {
-                uint kind = owner >> 24;
-                skip = kind == KindWeaponFire
-                    ? (Master && SkipWeaponFire && WeaponFireTakenFor(owner))
-                    : Taken.Contains(FxEvent.OwnerKeyOfWord(owner));
-            }
-            else
-            {
-                skip = id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
-            }
+            bool skip = IsSkipped(id, owner);
             if (skip) SkippedDraws++;
             return skip;
         }

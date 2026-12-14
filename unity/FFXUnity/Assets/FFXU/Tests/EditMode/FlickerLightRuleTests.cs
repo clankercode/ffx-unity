@@ -1,0 +1,387 @@
+// FFXU (lane B331, light-flicker-1x): EditMode tests for the flickering-light AlwaysAtOne rule and zero-alloc guarantee.
+using System;
+using System.IO;
+using System.Text;
+using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Effects;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public sealed class FlickerLightRuleTests
+    {
+        [TearDown]
+        public void Reset() => AlwaysAtOne.Forced = null;
+
+        private struct SyntheticDraw
+        {
+            public ulong Key;
+            public uint Flags; // 0xA = additive textured, 0x8 = alpha textured, 0x2 = additive untextured
+            public string Texture;
+            public int Pass;
+            public Vector3 Center;
+            public float Width;
+            public float Height;
+            public Color Colour;
+            public float UvOffset;
+        }
+
+        private static byte[] MakeWire(uint update, params SyntheticDraw[] draws)
+        {
+            using var ms = new MemoryStream();
+            using var w = new BinaryWriter(ms);
+            w.Write(0x52445846u); // "FXDR"
+            w.Write((ushort)5);
+            w.Write((ushort)0);
+            w.Write(update);
+            w.Write(0u);
+            w.Write(0u);
+            w.Write((uint)draws.Length);
+            for (int d = 0; d < draws.Length; d++)
+            {
+                var sd = draws[d];
+                byte[] tex = Encoding.ASCII.GetBytes(sd.Texture ?? "");
+                w.Write(0u);
+                w.Write((uint)sd.Key);
+                w.Write((uint)(sd.Key >> 32));
+                w.Write(0u);
+                w.Write(sd.Flags);
+                w.Write((ushort)0);
+                w.Write((byte)0);
+                w.Write((byte)sd.Pass);
+                w.Write((byte)0); // technique
+                w.Write((byte)0); // blends
+                w.Write((byte)0); // sampler
+                w.Write(new byte[48]);
+                w.Write((ushort)tex.Length);
+                if (tex.Length > 0) w.Write(tex);
+                w.Write(4u); // 4 vertices (1 quad)
+                w.Write(6u); // 6 indices
+                float hw = sd.Width * 0.5f;
+                float hh = sd.Height * 0.5f;
+                // Note: Frame.Decode mirrors X (-x); synthetic positions are symmetric around Center.
+                Vector3[] p =
+                {
+                    new Vector3(sd.Center.x - hw, sd.Center.y - hh, sd.Center.z),
+                    new Vector3(sd.Center.x + hw, sd.Center.y - hh, sd.Center.z),
+                    new Vector3(sd.Center.x + hw, sd.Center.y + hh, sd.Center.z),
+                    new Vector3(sd.Center.x - hw, sd.Center.y + hh, sd.Center.z),
+                };
+                for (int v = 0; v < 4; v++) { w.Write(p[v].x); w.Write(p[v].y); w.Write(p[v].z); }
+                for (int v = 0; v < 4; v++) { w.Write(sd.Colour.r); w.Write(sd.Colour.g); w.Write(sd.Colour.b); w.Write(sd.Colour.a); }
+                w.Write(0f + sd.UvOffset); w.Write(0f);
+                w.Write(1f + sd.UvOffset); w.Write(0f);
+                w.Write(1f + sd.UvOffset); w.Write(1f);
+                w.Write(0f + sd.UvOffset); w.Write(1f);
+                w.Write((ushort)0); w.Write((ushort)1); w.Write((ushort)2);
+                w.Write((ushort)0); w.Write((ushort)2); w.Write((ushort)3);
+            }
+            w.Write(0u); w.Write(0f); w.Write(0u); w.Write(0u);
+            return ms.ToArray();
+        }
+
+        private static uint FieldOwner(uint fpIndex) => (1u << 24) | fpIndex;
+        private static uint MagicOwner(uint magicId) => (2u << 24) | magicId;
+
+        [Test]
+        public void FlickeringLightFieldProgramIsPickedByEffectDrawViewAtOne()
+        {
+            // Simulates mtgz07-fp7 (NOT on the hand list): stationary additive glow whose brightness loops sinusoidally.
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(7) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u, new SyntheticDraw
+                    {
+                        Key = 0x1001ul,
+                        Flags = 0xA, // additive textured
+                        Texture = "glow_crystal",
+                        Center = new Vector3(182f, 51f, 288f),
+                        Width = 12f,
+                        Height = 16f,
+                        Colour = new Color(0.4f * pulse, 0.3f * pulse, 0.8f * pulse, 0.5f),
+                    });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/mtgz/mtgz07/", owners, u, tex);
+                }
+                Assert.That(AlwaysAtOne.Effect("mtgz07-fp7"), Is.False, "must not rely on a hand-list entry for mtgz07");
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True, "rule must pick stationary looping additive light flicker");
+                var (draws, _) = view.AtOneShown();
+                Assert.That(draws, Is.GreaterThan(0), "AlwaysAtOne pipeline must own and draw the classified flickering light");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void MovingEffectIsNotPicked()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(0) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u, new SyntheticDraw
+                    {
+                        Key = 0x2001ul,
+                        Flags = 0xA,
+                        Texture = "pyrefly",
+                        Center = new Vector3(10f + (u - 100) * 3.0f, 5f, 20f), // moving across room
+                        Width = 4f,
+                        Height = 4f,
+                        Colour = new Color(0.8f * pulse, 0.7f * pulse, 0.2f * pulse, 0.5f),
+                    });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/mtgz/mtgz07/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp0"), Is.False, "moving effect must stay at game speed");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void StoryEffectsBattleSpellAndOneWayFadeAreNotPicked()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { MagicOwner(0x01e1), FieldOwner(12) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    float fade = Mathf.Clamp01((u - 100) / 39f); // monotonic one-way story fade-in
+                    var wire = MakeWire(u,
+                        new SyntheticDraw
+                        {
+                            Key = 0x3001ul,
+                            Flags = 0xA,
+                            Texture = "spell_glow",
+                            Center = new Vector3(0f, 10f, 0f),
+                            Width = 8f,
+                            Height = 8f,
+                            Colour = new Color(pulse, pulse, pulse, 0.5f),
+                        },
+                        new SyntheticDraw
+                        {
+                            Key = 0x3002ul,
+                            Flags = 0xA,
+                            Texture = "story_fade",
+                            Center = new Vector3(20f, 10f, 0f),
+                            Width = 10f,
+                            Height = 10f,
+                            Colour = new Color(fade, fade, fade, 0.5f),
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/test/test01/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("magic-01e1"), Is.False, "battle spell must stay at game speed");
+                Assert.That(view.IsAtOneForCensus("test01-fp12"), Is.False, "monotonic story fade must stay at game speed");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void ScriptOrActorPlacedMatrixEffectIsNotPicked()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            // fp0 = PlacedByMatrix 0x100 (script-placed / save sphere), fp1 = stuck to actor (0x01)
+            uint[] owners = { FieldOwner(0), FieldOwner(1) };
+            uint[] flags = { 0x100u, 0x001u };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u,
+                        new SyntheticDraw
+                        {
+                            Key = 0x3101ul,
+                            Flags = 0xA,
+                            Texture = "save_sphere",
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 8f,
+                            Height = 8f,
+                            Colour = new Color(0.2f * pulse, 0.5f * pulse, 0.9f * pulse, 0.5f),
+                        },
+                        new SyntheticDraw
+                        {
+                            Key = 0x3102ul,
+                            Flags = 0xA,
+                            Texture = "npc_glow",
+                            Center = new Vector3(20f, 5f, 10f),
+                            Width = 6f,
+                            Height = 6f,
+                            Colour = new Color(0.7f * pulse, 0.7f * pulse, 0.3f * pulse, 0.5f),
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/mtgz/mtgz06/", owners, u, tex, flags);
+                }
+                Assert.That(view.IsAtOneForCensus("mtgz06-fp0"), Is.False, "script-placed matrix effect must stay at game speed");
+                Assert.That(view.IsAtOneForCensus("mtgz06-fp1"), Is.False, "actor-attached effect must stay at game speed");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void WaterEffectsFlatSheetAlphaAndScrollingConstantBrightnessAreNotPicked()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(5), FieldOwner(6), FieldOwner(7) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    float expand = 4f + (u - 100) * 0.6f; // expanding water ripple
+                    var wire = MakeWire(u,
+                        // fp5: room-wide flat horizontal water surface sheet (height = 0, huge width)
+                        new SyntheticDraw
+                        {
+                            Key = 0x4001ul,
+                            Flags = 0xA,
+                            Texture = "water_sheet",
+                            Center = new Vector3(100f, 0f, 100f),
+                            Width = 320f,
+                            Height = 0f,
+                            Colour = new Color(0.2f * pulse, 0.5f * pulse, 0.6f * pulse, 0.4f),
+                            UvOffset = (u - 100) * 0.05f,
+                        },
+                        // fp6: alpha-blended water/splash (not additive)
+                        new SyntheticDraw
+                        {
+                            Key = 0x4002ul,
+                            Flags = 0x8, // alpha blended, NOT additive
+                            Texture = "water_splash",
+                            Center = new Vector3(50f, 5f, 50f),
+                            Width = 10f,
+                            Height = 10f,
+                            Colour = new Color(0.3f * pulse, 0.5f * pulse, 0.6f * pulse, 0.4f),
+                        },
+                        // fp7: expanding ripple / constant-brightness scrolling water
+                        new SyntheticDraw
+                        {
+                            Key = 0x4003ul,
+                            Flags = 0xA,
+                            Texture = "water_ripple",
+                            Center = new Vector3(30f, 2f, 30f),
+                            Width = expand,
+                            Height = 2f,
+                            Colour = new Color(0.3f, 0.5f, 0.6f, 0.4f),
+                            UvOffset = (u - 100) * 0.08f,
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/mtgz/mtgz07/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp5"), Is.False, "flat horizontal water sheet must not be picked");
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp6"), Is.False, "alpha-blended water must not be picked");
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.False, "expanding/constant water must not be picked");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void SettingOffPutsEverythingBackAtGameSpeed()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(7) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u, new SyntheticDraw
+                    {
+                        Key = 0x5001ul,
+                        Flags = 0xA,
+                        Texture = "glow",
+                        Center = new Vector3(10f, 10f, 10f),
+                        Width = 8f,
+                        Height = 10f,
+                        Colour = new Color(0.5f * pulse, 0.5f * pulse, 0.8f * pulse, 0.5f),
+                    });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/mtgz/mtgz07/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True, "picked while setting is on");
+
+                // Setting turned off: AlwaysAtOne.On becomes false and AtOne deactivates -> back to game speed.
+                AlwaysAtOne.Forced = false;
+                Assert.That(AlwaysAtOne.On, Is.False);
+                Assert.That(view.AtOneActiveForTest(4.0), Is.False, "setting off must deactivate AlwaysAtOne even at 4x");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void ClassifierAllocatesZeroBytesPerCaptureAfterWarmup()
+        {
+            Assert.That(AllocCounter.Available, Is.True, "AllocCounter must be available in EditMode");
+            var clf = new FlickerLightClassifier();
+            var frame = new EffectDrawView.Frame();
+            string[] ids = { "mtgz07-fp7", "mtgz07-fp8", "mtgz07-fp0", "magic-01e1" };
+            Func<int, string> idOf = i => ids[i % ids.Length];
+
+            byte[] wire = MakeWire(100,
+                new SyntheticDraw { Key = 1, Flags = 0xA, Texture = "a", Center = new Vector3(1, 2, 3), Width = 6, Height = 8, Colour = new Color(0.5f, 0.4f, 0.7f, 0.5f) },
+                new SyntheticDraw { Key = 2, Flags = 0xA, Texture = "b", Center = new Vector3(4, 2, 3), Width = 6, Height = 8, Colour = new Color(0.3f, 0.4f, 0.7f, 0.5f) },
+                new SyntheticDraw { Key = 3, Flags = 0xA, Texture = "c", Center = new Vector3(8, 2, 3), Width = 4, Height = 4, Colour = new Color(0.2f, 0.4f, 0.5f, 0.5f) },
+                new SyntheticDraw { Key = 4, Flags = 0xA, Texture = "d", Center = new Vector3(0, 2, 3), Width = 4, Height = 4, Colour = new Color(0.8f, 0.4f, 0.2f, 0.5f) });
+            Assert.That(frame.Decode(wire, wire.Length), Is.True);
+
+            // Warm up slots and JIT.
+            for (int k = 0; k < 25; k++) clf.Observe(frame, idOf);
+
+            long best = long.MaxValue;
+            for (int attempt = 0; attempt < 5 && best > 0; attempt++)
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int k = 0; k < 60; k++) clf.Observe(frame, idOf);
+                long used = AllocCounter.Since(before);
+                if (used < best) best = used;
+            }
+            Assert.That(best, Is.EqualTo(0), "FlickerLightClassifier.Observe must allocate 0 bytes per capture");
+        }
+    }
+}
