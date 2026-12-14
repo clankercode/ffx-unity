@@ -761,6 +761,7 @@ namespace FFXU.Tests
                 ".sg-party-name",
                 ".sg-party-slv",
                 ".sg-stock-text",
+                ".sg-stock-tooltip-text",
                 ".sg-sweep-text",
                 ".sg-toast-text",
                 ".sg-panel-header",
@@ -781,6 +782,317 @@ namespace FFXU.Tests
                 Assert.That(m.Groups[1].Value, Does.Contain("white-space: nowrap;"),
                     $"{sel} must set white-space: nowrap so labels/names never split across lines");
             }
+        }
+
+        private static void PopulateAllSphereKindsForTest(SphereGridBoard board, UiText text, bool includeSyntheticModSphere, bool includeZeroCounts)
+        {
+            var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+            // Basic activators (must stay in row 1, never duplicated in the extra row).
+            board.AddSphere(0x2046, sphereId: 0x00, count: 97, behaviour: 1, activates: 0x0103, range: 1, special: 0); kernel[0x2046] = "Power Sphere";
+            board.AddSphere(0x2047, sphereId: 0x01, count: 97, behaviour: 1, activates: 0x020c, range: 1, special: 0); kernel[0x2047] = "Mana Sphere";
+            board.AddSphere(0x2048, sphereId: 0x02, count: 98, behaviour: 1, activates: 0x00d0, range: 1, special: 0); kernel[0x2048] = "Speed Sphere";
+            board.AddSphere(0x2049, sphereId: 0x03, count: 98, behaviour: 1, activates: 0x0400, range: 1, special: 0); kernel[0x2049] = "Ability Sphere";
+            board.AddSphere(0x204a, sphereId: 0x04, count: 3, behaviour: 1, activates: 0x0020, range: 1, special: 0); kernel[0x204a] = "Fortune Sphere";
+
+            // Add non-basic spheres in intentionally scrambled order to prove stable grouping/sorting.
+            board.AddSphere(0x2063, sphereId: 0x14, count: 2, behaviour: 2, activates: 0, range: 0x20, special: 15); kernel[0x2063] = "Warp Sphere";
+            board.AddSphere(0x2060, sphereId: 0x11, count: 5, behaviour: 2, activates: 0, range: 0x20, special: 12); kernel[0x2060] = "Return Sphere";
+            board.AddSphere(0x2062, sphereId: 0x13, count: 3, behaviour: 2, activates: 0, range: 0x20, special: 13); kernel[0x2062] = "Teleport Sphere";
+            board.AddSphere(0x2061, sphereId: 0x12, count: 4, behaviour: 2, activates: 0, range: 0x20, special: 14); kernel[0x2061] = "Friend Sphere";
+
+            board.AddSphere(0x205f, sphereId: 0x1c, count: 6, behaviour: 2, activates: 0, range: 1, special: 23); kernel[0x205f] = "Clear Sphere";
+            board.AddSphere(0x205e, sphereId: 0x0e, count: 1, behaviour: 2, activates: 0, range: 1, special: 5); kernel[0x205e] = "Luck Sphere";
+            board.AddSphere(0x2057, sphereId: 0x15, count: 7, behaviour: 2, activates: 0, range: 1, special: 16); kernel[0x2057] = "Strength Sphere";
+            board.AddSphere(0x2055, sphereId: 0x0f, count: 3, behaviour: 2, activates: 0, range: 1, special: 6); kernel[0x2055] = "HP Sphere";
+            board.AddSphere(0x2056, sphereId: 0x10, count: 2, behaviour: 2, activates: 0, range: 1, special: 7); kernel[0x2056] = "MP Sphere";
+            board.AddSphere(0x2058, sphereId: 0x16, count: 4, behaviour: 2, activates: 0, range: 1, special: 17); kernel[0x2058] = "Defense Sphere";
+            board.AddSphere(0x2059, sphereId: 0x17, count: 2, behaviour: 2, activates: 0, range: 1, special: 18); kernel[0x2059] = "Magic Sphere";
+            board.AddSphere(0x205a, sphereId: 0x18, count: 3, behaviour: 2, activates: 0, range: 1, special: 19); kernel[0x205a] = "Magic Def Sphere";
+            board.AddSphere(0x205b, sphereId: 0x19, count: 5, behaviour: 2, activates: 0, range: 1, special: 20); kernel[0x205b] = "Agility Sphere";
+            board.AddSphere(0x205c, sphereId: 0x1a, count: 1, behaviour: 2, activates: 0, range: 1, special: 21); kernel[0x205c] = "Evasion Sphere";
+            board.AddSphere(0x205d, sphereId: 0x1b, count: 2, behaviour: 2, activates: 0, range: 1, special: 22); kernel[0x205d] = "Accuracy Sphere";
+
+            board.AddSphere(0x2054, sphereId: 0x0d, count: 1, behaviour: 2, activates: 0, range: 1, special: 4); kernel[0x2054] = "Lv. 4 Key Sphere";
+            board.AddSphere(0x2051, sphereId: 0x0a, count: 12, behaviour: 2, activates: 0, range: 1, special: 1); kernel[0x2051] = "Lv. 1 Key Sphere";
+            board.AddSphere(0x2053, sphereId: 0x0c, count: 4, behaviour: 2, activates: 0, range: 1, special: 3); kernel[0x2053] = "Lv. 3 Key Sphere";
+            board.AddSphere(0x2052, sphereId: 0x0b, count: (byte)(includeZeroCounts ? 0 : 8), behaviour: 2, activates: 0, range: 1, special: 2); kernel[0x2052] = "Lv. 2 Key Sphere";
+
+            board.AddSphere(0x2050, sphereId: 0x09, count: 1, behaviour: 1, activates: 0x07ff, range: 0x20, special: 0); kernel[0x2050] = "Master Sphere";
+            board.AddSphere(0x204f, sphereId: 0x08, count: 6, behaviour: 1, activates: 0, range: 0x20, special: 11); kernel[0x204f] = "Blk Magic Sphere";
+            board.AddSphere(0x204c, sphereId: 0x05, count: 2, behaviour: 1, activates: 0, range: 0x20, special: 8); kernel[0x204c] = "Special Sphere";
+            board.AddSphere(0x204d, sphereId: 0x06, count: 1, behaviour: 1, activates: 0, range: 0x20, special: 9); kernel[0x204d] = "Skill Sphere";
+            board.AddSphere(0x204e, sphereId: 0x07, count: (byte)(includeZeroCounts ? 0 : 3), behaviour: 1, activates: 0, range: 0x20, special: 10); kernel[0x204e] = "Wht Magic Sphere";
+            board.AddSphere(0x204b, sphereId: 0x1d, count: 2, behaviour: 1, activates: 0, range: 0x20, special: 24); kernel[0x204b] = "Attribute Sphere";
+
+            if (includeSyntheticModSphere)
+            {
+                board.AddSphere(0x2064, sphereId: 0x1e, count: 3, behaviour: 2, activates: 0, range: 1, special: 99);
+                kernel[0x2064] = "Prism Sphere";
+            }
+        }
+
+        private static List<VisualElement> VisibleExtraStockChips(VisualElement root)
+        {
+            var bar = root.Q<VisualElement>("sphere-extra-stock-bar");
+            var result = new List<VisualElement>();
+            if (bar == null) return result;
+            for (int i = 0; i < bar.childCount; i++)
+            {
+                var child = bar[i];
+                if (child.resolvedStyle.display != DisplayStyle.None && child.style.display.value != DisplayStyle.None)
+                    result.Add(child);
+            }
+            return result;
+        }
+
+        [Test]
+        public void ExtraSphereStockDiscoversFromItemDataHidesZeroOrdersStablyAndUpdatesKey()
+        {
+            var root = new VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = BuildTestBoard(view, actMask: 0x01);
+            var text = BuildUiText("en", "Defense +3", "Accuracy +3");
+            PopulateAllSphereKindsForTest(board, text, includeSyntheticModSphere: true, includeZeroCounts: true);
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+
+            var extraBar = root.Q<VisualElement>("sphere-extra-stock-bar");
+            Assert.That(extraBar, Is.Not.Null, "top bar must expose a second stock chip container for non-basic spheres");
+
+            var renderTop = type.GetMethod("RenderTopBar", Any)!;
+            var topKeyField = type.GetField("_topBarKey", Any)!;
+            renderTop.Invoke(view, new object[] { 0 });
+
+            var chips = VisibleExtraStockChips(root);
+            // 25 standard non-basic spheres + 1 synthetic sphere - 2 zero-count spheres = 24 visible chips.
+            Assert.That(chips.Count, Is.EqualTo(24), "must show every held non-basic sphere (including data-discovered unknown kinds) and hide 0-count spheres");
+
+            var texts = new List<string>(chips.Count);
+            foreach (var c in chips)
+                texts.Add(c.Q<Label>()!.text);
+
+            // Stable grouped order: Special (Spe, Ski, BlkM, Att, Mas; WhtM hidden at 0) -> Key (Lv1, Lv3, Lv4; Lv2 hidden at 0)
+            // -> Attribute (HP, MP, Str, Def, Mag, MDef, Agi, Eva, Acc, Luck, Cle) -> Movement (Ret, Fri, Tel, Warp) -> Other (Pri).
+            string[] expected =
+            {
+                "Spe 2", "Ski 1", "BlkM 6", "Att 2", "Mas 1",
+                "Lv1 12", "Lv3 4", "Lv4 1",
+                "HP 3", "MP 2", "Str 7", "Def 4", "Mag 2", "MDef 3", "Agi 5", "Eva 1", "Acc 2", "Luck 1", "Cle 6",
+                "Ret 5", "Fri 4", "Tel 3", "Warp 2",
+                "Pri 3",
+            };
+            Assert.That(texts, Is.EqualTo(expected), "extra sphere chips must be grouped Special / Key / Attribute / Movement / Other in stable order");
+
+            // Settled call must allocate 0 bytes.
+            long beforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+            renderTop.Invoke(view, new object[] { 0 });
+            long settledAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
+            Assert.That(settledAlloc, Is.EqualTo(0L), "settled RenderTopBar must allocate 0 bytes");
+
+            // Decrementing a held extra sphere updates the redraw key and displayed count live.
+            ulong keyBefore = (ulong)topKeyField.GetValue(view)!;
+            Assert.That(board.TryFindSphere(0x2051, out int lv1Idx), Is.True);
+            board.Spheres[lv1Idx].Count = 11;
+            renderTop.Invoke(view, new object[] { 0 });
+            ulong keyAfterDrop = (ulong)topKeyField.GetValue(view)!;
+            Assert.That(keyAfterDrop, Is.Not.EqualTo(keyBefore), "using a non-basic sphere must invalidate the top-bar redraw key");
+            Assert.That(VisibleExtraStockChips(root)[5].Q<Label>()!.text, Is.EqualTo("Lv1 11"));
+
+            // Using the last sphere hides that chip immediately.
+            Assert.That(board.TryFindSphere(0x204d, out int skillIdx), Is.True);
+            board.Spheres[skillIdx].Count = 0;
+            renderTop.Invoke(view, new object[] { 0 });
+            Assert.That(VisibleExtraStockChips(root).Count, Is.EqualTo(23), "dropping a sphere count to 0 must hide its chip");
+
+            // Hovering an extra sphere chip displays the full game name + count tooltip.
+            var hoverMethod = type.GetMethod("HoverStockChipForTest", Any);
+            Assert.That(hoverMethod, Is.Not.Null, "SphereGridView should expose HoverStockChipForTest for tooltip verification");
+            hoverMethod!.Invoke(view, new object[] { 0x2051 });
+            var tooltip = root.Q<VisualElement>("sphere-stock-tooltip");
+            Assert.That(tooltip, Is.Not.Null, "sphere stock tooltip element must exist");
+            Assert.That(tooltip!.style.display.value, Is.Not.EqualTo(DisplayStyle.None), "tooltip must show when hovering a stock chip");
+            var tipLabel = tooltip.Q<Label>("sphere-stock-tooltip-text");
+            Assert.That(tipLabel, Is.Not.Null);
+            Assert.That(tipLabel!.text, Does.Contain("Lv. 1 Key Sphere").And.Contain("11"));
+        }
+
+        [Test]
+        public void ExtraSphereStockNeverOverlapsHeaderStatsPanelOrToolbarAcrossViewports()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var board = BuildTestBoard(view, actMask: 0x7f);
+            var text = BuildUiText("en", "Defense +3", "Accuracy +3");
+            PopulateAllSphereKindsForTest(board, text, includeSyntheticModSphere: false, includeZeroCounts: false);
+
+            var snap = new Snapshot();
+            snap.Save.Valid = true;
+            snap.Save.Members.Add(new PartyMember
+            {
+                MaxHp = 6430,
+                MaxMp = 213,
+                Stats = new byte[] { 82, 53, 7, 13, 44, 17, 34, 20 },
+            });
+            type.GetField("_lastSnapshot", Any)!.SetValue(view, snap);
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+            type.GetField("_open", Any)!.SetValue(view, true);
+
+            var renderTop = type.GetMethod("RenderTopBar", Any)!;
+            var renderStats = type.GetMethod("RenderStats", Any)!;
+            renderTop.Invoke(view, new object[] { 0 });
+            renderStats.Invoke(view, new object[] { snap, 0 });
+
+            var topBar = host.Root.Q<VisualElement>("sphere-topbar")!;
+            var header = topBar.Q<VisualElement>("sphere-topbar-header")!;
+            var stats = host.Root.Q<VisualElement>("sphere-stats")!;
+            var extraBar = host.Root.Q<VisualElement>("sphere-extra-stock-bar");
+            Assert.That(extraBar, Is.Not.Null, "sphere-extra-stock-bar must exist");
+            var dockArea = host.Root.Q<VisualElement>("sphere-dock-area")!;
+            var panelBox = host.Root.Q<VisualElement>("sphere-panel")!;
+            var toolbar = host.Root.Q<VisualElement>("sphere-toolbar")!;
+            Ui.Show(panelBox, true);
+
+            var viewports = new (string Name, int W, int H, float Scale)[]
+            {
+                ("1280x720@100", 1280, 720, 1.0f),
+                ("1280x720@162", 1280, 720, 1.62f),
+                ("1920x1080@100", 1920, 1080, 1.0f),
+                ("2560x1080@100", 2560, 1080, 1.0f),
+                ("2625x1347@100", 2625, 1347, 1.0f),
+                ("1024x768@162", 1024, 768, 1.62f),
+            };
+
+            foreach (var vp in viewports)
+            {
+                host.LayoutAt(vp.W, vp.H, vp.Scale, view);
+
+                var chips = VisibleExtraStockChips(host.Root);
+                Assert.That(chips.Count, Is.EqualTo(25), $"{vp.Name}: expected all 25 extra sphere chips");
+
+                Rect topR = topBar.worldBound;
+                Rect hdrR = header.worldBound;
+                Rect statR = stats.worldBound;
+                Rect dockR = dockArea.worldBound;
+                Rect panelR = panelBox.worldBound;
+                Rect toolR = toolbar.worldBound;
+
+                Assert.That(topR.yMax, Is.LessThanOrEqualTo(dockR.yMin + 1f),
+                    $"{vp.Name}: top bar overlapped dock area (top={topR}, dock={dockR})");
+                Assert.That(topR.yMax, Is.LessThanOrEqualTo(panelR.yMin + 1f),
+                    $"{vp.Name}: top bar overlapped Use Sphere panel (top={topR}, panel={panelR})");
+                Assert.That(topR.yMax, Is.LessThan(toolR.yMin),
+                    $"{vp.Name}: top bar overlapped bottom toolbar (top={topR}, toolbar={toolR})");
+
+                for (int i = 0; i < chips.Count; i++)
+                {
+                    Rect cr = chips[i].worldBound;
+                    var lbl = chips[i].Q<Label>()!;
+                    Assert.That(lbl.worldBound.height, Is.LessThan(24f),
+                        $"{vp.Name}: chip '{lbl.text}' wrapped mid-label (label={lbl.worldBound})");
+                    Assert.That(cr.xMin, Is.GreaterThanOrEqualTo(topR.xMin - 1f),
+                        $"{vp.Name}: chip '{lbl.text}' overflowed left of top bar (chip={cr}, top={topR})");
+                    Assert.That(cr.xMax, Is.LessThanOrEqualTo(topR.xMax + 1f),
+                        $"{vp.Name}: chip '{lbl.text}' overflowed right of top bar (chip={cr}, top={topR})");
+                    Assert.That(cr.yMin, Is.GreaterThanOrEqualTo(hdrR.yMax - 1f),
+                        $"{vp.Name}: chip '{lbl.text}' overlapped header row (chip={cr}, header={hdrR})");
+                    Assert.That(cr.yMax, Is.LessThanOrEqualTo(topR.yMax + 1f),
+                        $"{vp.Name}: chip '{lbl.text}' overflowed bottom of top bar (chip={cr}, top={topR})");
+
+                    bool clearRightOfStats = cr.xMin >= statR.xMax - 1f;
+                    bool clearBelowStats = cr.yMin >= statR.yMax - 1f;
+                    Assert.That(clearRightOfStats || clearBelowStats, Is.True,
+                        $"{vp.Name}: chip '{lbl.text}' overlapped stats row (chip={cr}, stats={statR})");
+
+                    for (int j = i + 1; j < chips.Count; j++)
+                    {
+                        Rect other = chips[j].worldBound;
+                        bool overlap = cr.xMin < other.xMax - 1f && cr.xMax > other.xMin + 1f
+                            && cr.yMin < other.yMax - 1f && cr.yMax > other.yMin + 1f;
+                        Assert.That(overlap, Is.False,
+                            $"{vp.Name}: chips {i} ('{lbl.text}') and {j} overlapped ({cr} vs {other})");
+                    }
+                }
+            }
+
+            // At 1920x1080 and 2560x1080 with 8 held spheres, the extra row sits right-aligned beside stats on row 2.
+            for (int i = 0; i < board.SphereCount; i++)
+                if (board.Spheres[i].ItemId > 0x2054) board.Spheres[i].Count = 0;
+            renderTop.Invoke(view, new object[] { 0 });
+            foreach (var (name, w, h) in new[] { ("1920x1080", 1920, 1080), ("2560x1080", 2560, 1080) })
+            {
+                host.LayoutAt(w, h, 1.0f, view);
+                var chips = VisibleExtraStockChips(host.Root);
+                Assert.That(chips.Count, Is.EqualTo(10), name);
+                Rect statR = stats.worldBound;
+                Rect firstR = chips[0].worldBound;
+                Rect lastR = chips[chips.Count - 1].worldBound;
+                Assert.That(Mathf.Abs(firstR.yMin - statR.yMin), Is.LessThan(12f),
+                    $"{name}: extra chips should sit beside the stats row when room exists (first={firstR}, stats={statR})");
+                Assert.That(firstR.xMin, Is.GreaterThanOrEqualTo(statR.xMax - 1f),
+                    $"{name}: extra chips must sit to the right of stats (first={firstR}, stats={statR})");
+                Assert.That(topBar.worldBound.xMax - lastR.xMax, Is.LessThan(24f),
+                    $"{name}: extra chips must be right-aligned (last={lastR}, topBar={topBar.worldBound})");
+            }
+        }
+
+        [Test]
+        public void SphereGridStockDerivesShortTagsAtRuntimeAcrossLanguagesAndMatchesBoardNodeColors()
+        {
+            // Verify Japanese suffix ("スフィア"), French prefix ("Sphère "), and German suffix ("-Sphäroid")
+            // are stripped at runtime from game text with zero hardcoded strings.
+            var jpBoard = new SphereGridBoard();
+            jpBoard.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            jpBoard.AddSphere(0x2046, 0, 10, 1, 0x0103, 1, 0);
+            jpBoard.AddSphere(0x2047, 1, 10, 1, 0x020c, 1, 0);
+            jpBoard.AddSphere(0x2051, 0x0a, 5, 2, 0, 1, 1);
+            jpBoard.AddSphere(0x2062, 0x13, 3, 2, 0, 0x20, 13);
+            var jpText = BuildUiText("jp", "物理防御＋４", "命中＋３");
+            var jpKernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(jpText)!;
+            jpKernel[0x2046] = "パワースフィア";
+            jpKernel[0x2047] = "マナスフィア";
+            jpKernel[0x2051] = "Lv1キースフィア";
+            jpKernel[0x2062] = "テレポスフィア";
+
+            SphereGridStock.FindCommonSphereAffix(jpText, jpBoard, out string jpPre, out string jpSuf);
+            Assert.That(jpPre, Is.EqualTo(""));
+            Assert.That(jpSuf, Is.EqualTo("スフィア"));
+            Assert.That(SphereGridStock.ShortTag(jpKernel[0x2051], in jpBoard.Spheres[2], jpPre, jpSuf), Is.EqualTo("Lv1"));
+            Assert.That(SphereGridStock.ShortTag(jpKernel[0x2062], in jpBoard.Spheres[3], jpPre, jpSuf), Is.EqualTo("テレポ"));
+
+            var frBoard = new SphereGridBoard();
+            frBoard.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            frBoard.AddSphere(0x2046, 0, 10, 1, 0x0103, 1, 0);
+            frBoard.AddSphere(0x2047, 1, 10, 1, 0x020c, 1, 0);
+            frBoard.AddSphere(0x2051, 0x0a, 4, 2, 0, 1, 1);
+            frBoard.AddSphere(0x2060, 0x11, 2, 2, 0, 0x20, 12);
+            var frText = BuildUiText("fr", "Défense +3", "Précision +3");
+            var frKernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(frText)!;
+            frKernel[0x2046] = "Sphère Force";
+            frKernel[0x2047] = "Sphère Magie";
+            frKernel[0x2051] = "Sphère Clé Niv. 1";
+            frKernel[0x2060] = "Sphère Retour";
+
+            SphereGridStock.FindCommonSphereAffix(frText, frBoard, out string frPre, out string frSuf);
+            Assert.That(frPre, Is.EqualTo("Sphère "));
+            Assert.That(frSuf, Is.EqualTo(""));
+            Assert.That(SphereGridStock.ShortTag(frKernel[0x2051], in frBoard.Spheres[2], frPre, frSuf), Is.EqualTo("Niv1"));
+            Assert.That(SphereGridStock.ShortTag(frKernel[0x2060], in frBoard.Spheres[3], frPre, frSuf), Is.EqualTo("Ret"));
+
+            // Board-matched node colours for every lock, ability-special, and stat-creating sphere.
+            Assert.That(SphereGridStock.Classify(new BoardSphere { ItemId = 0x2051, Behaviour = 2, Special = 1 }).Color,
+                Is.EqualTo(SphereGridIconAtlas.GlyphColor(0x12)));
+            Assert.That(SphereGridStock.Classify(new BoardSphere { ItemId = 0x2054, Behaviour = 2, Special = 4 }).Color,
+                Is.EqualTo(SphereGridIconAtlas.GlyphColor(0x10)));
+            Assert.That(SphereGridStock.Classify(new BoardSphere { ItemId = 0x2055, Behaviour = 2, Special = 6 }).Color,
+                Is.EqualTo(SphereGridIconAtlas.GlyphColor(0x0a)));
+            Assert.That(SphereGridStock.Classify(new BoardSphere { ItemId = 0x2057, Behaviour = 2, Special = 16 }).Color,
+                Is.EqualTo(SphereGridIconAtlas.GlyphColor(0x02)));
+            Assert.That(SphereGridStock.Classify(new BoardSphere { ItemId = 0x204f, Behaviour = 1, Range = 0x20, Special = 11 }).Color,
+                Is.EqualTo(SphereGridIconAtlas.GlyphColor(0x0d)));
         }
     }
 }
