@@ -2273,6 +2273,11 @@ and room). Grouped by cause; started lanes first.
      **Fixed (lead, 2026-12-12):** `Start` waits (at most 2 s) for the spinner's first count; test
      `StartWaitsForTheSpinnersFirstCount` delays that count 300 ms and fails without the wait (1 failed
      with it removed, 11/11 with it).
+     **Done by B327 `gcpause-test` (landed cdae6483c;** glm54 lane, glm54 review: land with follow-ups, 2 test fixes
+     0caa5b737 / 9ea777816): the Step logic is tested without threads (9 broken Steps each fail 3-8 tests), the
+     smoke test skips only when the spinner took no long-stall turn after the collect, the floor pinned at 0.2 ms.
+     Follow-up (player change): the spinner doesn't time the gap between two turns, so a stop landing there is
+     missed (probe: 98/100; 100/100 with each turn timed from the previous turn's last reading).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
@@ -3308,3 +3313,42 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Owner check 286. Follow-ups: (a) under `--speed=4` the self-test's battle tap spills a Confirm into the results
   screen (harness only; the view runs on real time); (b) re-measure `--results-smooth-cost --exclusive` on a quiet
   x-left; (c) reuse `SpoilsModelStage` slots if gear-count churn ever needs 0 B/frame.
+- **B315 float-sort-rest landed e5b969ce1** (c2b555eaa; glm54 lane, glm54 review: land with follow-ups, 4 fixes: NaN
+  order as Mono's 8b9b0e5cb, guard sees `this.`/`base.` sorts f4fe99f05, cloth cost tests as a ratio to a same-run
+  machine loop 6ddbd3741 + 9434e6e4d). Ten float sorts in `Runtime/` on `FloatSort` (0 B per frame), `--fx-verify`
+  total logged once on quit. Post-land compile + filtered EditMode 302: 301/0/1. No owner check (nothing visible).
+  Follow-ups: (a) the guard is lexical (a float list reached through a name its file doesn't declare is unseen);
+  (b) a job-shaped cost reference would also cancel job starvation; (c) the domain-reload half of the exit-hook
+  check was reasoned, not run.
+- **B313 selftest-retaps landed a95d810de** (bb93cec45; glm54 lane, glm54 review: land with follow-ups, 4 fixes:
+  AeonPages Triangle re-tap cf04ca9d6, source-scan rule path + allow list 28d7f82aa, `TapUpdatesIfIdle` result
+  fe05a5078, B317 grid-lines Enter re-tap cf7a0f415). Self-tests re-tap only when the last press was taken
+  (`IsScanTapBusy`); no player-facing path changed. Post-land compile + filtered EditMode 173/173. No owner check.
+  Follow-ups: (a) timed re-taps in self-tests outside `Runtime/SelfTests` (60 sites in 19 files) and in 5
+  non-self-test files (9 sites); (b) the rule can't see a `TapUpdates` wrapped in a helper, lambda or local
+  function; (c) `--selftest-popin --devsave=8` fails at x1 and x2 on ffxu-dev itself (builds 169 and 170 too).
+- **B318 speed-16x landed 28c8ff3da** (6bc3d5fac; agy Neon lane, agy Neon review: land, 3 fixes: wheel through
+  `PickChoice` 09bda6145, pc-menu spacing + `UiSelfTest` scale settle + `CutsceneSkipSelfTest` ×8 clamp a61f49c9f,
+  native ×12/×16 stretch tests b49dc6859). Speeds ¼× to 16× incl. ×3/×12/×16, ten buttons in Settings › Game; the
+  native clock and audio stretch go to ×16; the cutscene skip stays at ×8. Owner check 287. Follow-ups: (a) heavy
+  field rooms (bsil00, ~7-8 ms/tick, 9-tick cap) top out near ×3.1-4.4 at ×12/×16; (b) `TextureVideo` at ×16 and
+  real pad navigation of `PcMenuChoiceRow` are left to the owner check.
+- **B323 intro-skip-hint landed 16dae2651** (f3b438a1c; agy Neon lane, agy Neon review: land, 5 fixes in fbb9ae3f9
+  and 48790d47c: boot curtain/hint z-order ping-pong (`UiOrder.ForwardUnder`/`PlaceAfter`), 1-frame auto-skip race
+  on Skip intro On, start-up pack and pad guards, timing 0.25/5.0/0.5 s, refresh on 0x15c→0x15d, self-test scale and
+  FMV modes). A hint names the real skip input on non-skip presses during the intro phases; withheld presses never
+  reach the Title. 0 B/frame steady state. Post-land compile + EditMode 335/335. Owner check 288. Follow-up: if PC
+  `PostReset` ever re-enters 0x17→0x15c→0x15d in-process (not WM_CLOSE), the map-based detection already covers it.
+- **B319 sensor-overkill landed 4e72b12e0** (3c1aec0a4; glm54 lane, agy Neon review: land with follow-ups, 3 fixes
+  1f8c97975/5ba26e161/a8ebb2418: empty row hidden when there is no overkill, Scan stat row fits 255/255/99999,
+  `Parse` length guard, `--sensor-cycle` self-test, party-aim tests). Native reads actor +0x5a4 and `NO_OVERKILL`
+  (Sensor header 52→61 bytes); the line shows the threshold itself (the game's check is `counter <= 0`). Post-land
+  native clippy/build/install, native 633/0/2, compile, EditMode 23/0/1. Owner check 289. Follow-ups: (a) Lua
+  overkill threshold → B328 lua-overkill (owner: always readable, plus whether Sensor is on, gated helpers ok); (b) `SensorSelfTest.FieldReady` can start a battle before the
+  field settles on a saturated x-left.
+- **B325 yunalesca-eyes landed 2d54b9469** (e07acfa29; agy Neon lane, agy Neon review: land, 3 fixes: parser
+  overflow + primary flag ae185deea, dual-skeleton map collisions e87abc0b9, last hardcoded `SkeletonNode_` lookups
+  d44afeae9; test 4081e11d5). Yunalesca (`m130`) keeps her eyes and tongue on a second skeleton `SkeletonNode2_*`;
+  FFXU parsed only `SkeletonNode_`, so those 25 joints stayed under the floor. `TryParseSkeletonElement` now reads
+  `SkeletonNode<digits>_<n>` everywhere bones are mapped, primary first. Census: 872 `chr/` models, only `m130` has
+  a numbered copy. Owner check 290. No follow-ups.

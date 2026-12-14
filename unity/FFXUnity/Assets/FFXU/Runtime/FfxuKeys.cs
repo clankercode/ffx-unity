@@ -317,6 +317,9 @@ namespace FFXU.Runtime
         private static readonly int[] ModeActions = new int[256];
         private static (string Id, Key Key)[]? _runBinds;
 
+        /// <summary>Monotonically incremented whenever bindings change (for views that cache formatted labels).</summary>
+        internal static int Version => _version;
+
         /// <summary>The bindings changed (a rebind, a reset, a settings load): the lookups are rebuilt on the next read.</summary>
         internal static void Changed() => _version++;
 

@@ -175,9 +175,9 @@ namespace FFXU.Runtime.SelfTests
                 {
                     PollVoice(game, m.Window, page);
                     // a reader's press once the page has been up long enough (and the window is open, not opening)
-                    if (m.State == 2 && now - page.OpenedAt >= _readSeconds * (1 + page.Presses) && now - _lastPress > 0.3)
+                    if (m.State == 2 && now - page.OpenedAt >= _readSeconds * (1 + page.Presses) && now - _lastPress > 0.3
+                        && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                     {
-                        host.TapUpdates(ConfirmScan, 2);
                         page.Presses++;
                         _lastPress = now;
                         Debug.Log(string.Format(CultureInfo.InvariantCulture,

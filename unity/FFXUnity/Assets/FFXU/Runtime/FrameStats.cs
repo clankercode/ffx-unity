@@ -1,4 +1,5 @@
 using System;
+using FFXU.Runtime.Effects;
 
 namespace FFXU.Runtime
 {
@@ -46,7 +47,7 @@ namespace FFXU.Runtime
             if (_dirty)
             {
                 Array.Copy(_ring, _sorted, Count);
-                Array.Sort(_sorted, 0, Count);
+                FloatSort.Sort(_sorted, Count); // lane B315: in place, no comparer a call (as "no allocations" says)
                 _dirty = false;
             }
             return _sorted[(int)Math.Ceiling(rank * Count) - 1];

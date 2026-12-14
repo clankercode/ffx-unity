@@ -272,7 +272,7 @@ namespace FFXU.Runtime
             // 5. Game field menu (Triangle).
             for (int attempt = 0; attempt < 4 && (host.View.Current?.Menus.MainMask ?? 0) == 0; attempt++)
             {
-                host.TapUpdates(GameInput.TriangleAction, 2);
+                SelfTestInput.TapIfIdle(host, GameInput.TriangleAction, 2);
                 yield return _input.WaitSeconds(0.6);
             }
             yield return WaitUntil(() => (host.View.Current?.Menus.MainMask ?? 0) != 0, "Triangle to open game field menu");

@@ -2112,6 +2112,30 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      brighter flash; (4) at ×2/×4 the screen animates at normal speed.
      Result:
 
+287. **Speed buttons, ×3, ×12 and ×16** (B318 speed-16x, 28c8ff3da). (1) Settings › Game: click and mouse-wheel the
+     ten speed buttons (¼× to 16×) at normal and large Interface scale, both looks; step with `[` `]`. (2) Try ×3, ×12
+     and ×16 in the field, a battle and a cutscene: sound keeps pitch, nothing stalls. (3) The cutscene skip still
+     runs at ×8.
+     Result:
+
+288. **Intro skip hint** (B323 intro-skip-hint, 16dae2651). Set Settings › Skip intro Off and relaunch (also after a
+     Game Over or a soft reset). During the start-up notice, the logos, the campfire opening and an FMV, press a key,
+     pad button or mouse click that doesn't skip: a hint at the bottom right names the real skip input (keyboard or
+     pad glyph), clear of subtitles and the Skip FMV button; pressing again refreshes it. Both looks and a large
+     Interface scale. Then press skip: the phase ends, and none of the presses reach the Title menu.
+     Result:
+
+289. **Overkill in the Sensor box and Scan** (B319 sensor-overkill, 4e72b12e0). In battle, both looks: aim at a fiend
+     without Sensor (no box, no overkill line), then with Sensor or after Scan: the box above the commands starts with
+     `Overkill <n>` (the damage one blow must reach), and Scan's popup shows `OVERKILL <n>` beside STR and MAG. Move
+     the aim between two fiends: the box keeps its width. A boss with a five-digit threshold fits on one line.
+     Result:
+
+290. **Yunalesca's eyes and tongue** (B325 yunalesca-eyes, 2d54b9469). Fight Yunalesca (`dome06`) through her third
+     form in both looks at ×1 and ×4: both glowing green eyes fill her sockets (no floor or pillars seen through
+     them) and her tongue sits in her mouth.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

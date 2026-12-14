@@ -39,8 +39,9 @@ const AHEAD: usize = TAPS / 2;
 const FLUSH_FADE: usize = 480;
 /// Rates within this of 1 play unstretched.
 pub const BYPASS_WITHIN: f64 = 0.01;
-/// The rates a stretch takes.
-pub const RATES: std::ops::RangeInclusive<f64> = 0.25..=8.0;
+/// The rates a stretch takes: the game speeds the host's clock takes (`ffx_host::clock::SPEEDS`; up to 16 since lane
+/// B318, carried patch `docs/upstream/ffx-host-clock-speed-16.patch`), which the mix follows.
+pub const RATES: std::ops::RangeInclusive<f64> = 0.25..=16.0;
 
 /// A time-stretch of interleaved stereo at the mix's rate (48 kHz).
 pub trait TimeStretch: Send {
@@ -745,7 +746,7 @@ mod tests {
     fn a_sine_keeps_its_frequency_at_every_rate() {
         let mut worst = (0.0_f64, 0.0, 0.0);
         for hz in [82.4, 110.0, 220.0, 440.0, 1000.0, 3000.0] {
-            for rate in [0.25, 0.5, 0.75, 1.5, 2.0, 3.0, 4.0, 8.0] {
+            for rate in [0.25, 0.5, 0.75, 1.5, 2.0, 3.0, 4.0, 8.0, 12.0, 16.0] {
                 let input = sine(hz, 3.0 * rate + 0.3);
                 let out = run(&mut Wsola::new(BLOCK), &input, rate);
                 let f = frequency(&out);
@@ -772,7 +773,7 @@ mod tests {
     fn the_length_scales_with_the_rate() {
         let input = sine(220.0, 4.0);
         let frames = input.len() / 2;
-        for rate in [0.25, 0.5, 0.75, 1.25, 1.5, 2.0, 3.0, 4.0, 8.0] {
+        for rate in [0.25, 0.5, 0.75, 1.25, 1.5, 2.0, 3.0, 4.0, 8.0, 12.0, 16.0] {
             let mut s = Wsola::new(BLOCK);
             let out = run(&mut s, &input, rate);
             #[allow(clippy::cast_precision_loss)]
@@ -802,11 +803,20 @@ mod tests {
         assert!(ms < 30.0, "{ms} ms");
     }
 
+    /// Lane B318 (speed-16x): the stretch takes every speed the host's clock takes, ×0.25 to ×16 (the carried patch
+    /// `docs/upstream/ffx-host-clock-speed-16.patch` raised the clock's range): the mix must follow the game at its top
+    /// speed, and never be the one that stops short of it.
+    #[test]
+    fn the_rates_go_up_to_the_clocks_top_speed() {
+        assert_eq!((RATES.start(), RATES.end()), (ffx_host::clock::SPEEDS.start(), ffx_host::clock::SPEEDS.end()));
+        assert_eq!(RATES, 0.25..=16.0);
+    }
+
     #[test]
     fn nothing_grows_after_the_first_blocks() {
         // the buffers are reserved for the largest block: a run never reallocates them
         let input = sine(180.0, 5.0);
-        for rate in [0.25, 2.0, 8.0] {
+        for rate in [0.25, 2.0, 8.0, 16.0] {
             let mut s = Wsola::new(BLOCK);
             let (cap_in, cap_down) = (s.input.capacity(), s.down.capacity());
             let mut out = run(&mut s, &input, rate);
@@ -1067,7 +1077,7 @@ mod tests {
     /// 45 ms.
     #[test]
     fn a_game_short_of_its_request_keeps_the_sound_within_45_ms() {
-        for requested in [4.0, 8.0] {
+        for requested in [4.0, 8.0, 16.0] {
             // about 95 updates a second, in bursts: a frame of 3 updates, then one of 1 (the host's own pacing)
             let ups = |t: f64| 94.5 * if (t * 15.0).fract() < 0.5 { 1.5 } else { 0.5 };
             let mut g = GameRate::default();
@@ -1191,8 +1201,37 @@ mod tests {
         let mut s = Stretcher::new(BLOCK);
         let cap = s.out.capacity();
         for (i, b) in input.chunks(2 * BLOCK).enumerate() {
-            s.process(b, [0.25, 0.5, 1.0, 2.0, 8.0][i % 5]);
+            s.process(b, [0.25, 0.5, 1.0, 2.0, 8.0, 12.0, 16.0, 20.0][i % 8]);
+            assert!(s.out.iter().all(|x| x.is_finite()), "block {i}");
         }
         assert_eq!(s.out.capacity(), cap);
+    }
+
+    /// Lane B318 review: stretching voices/effects at ×12, ×16 and above-range (clamped to ×16) produces finite,
+    /// bounded samples, scales length accurately, flushes cleanly back to 1×, and never reallocates.
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn stretching_at_12x_and_16x_is_finite_bounded_and_flushes_cleanly() {
+        let input = sine(220.0, 4.0);
+        let in_frames = input.len() / 2;
+        for (rate, effective) in [(12.0, 12.0), (16.0, 16.0), (20.0, 16.0)] {
+            let mut s = Stretcher::new(BLOCK);
+            let cap = s.out.capacity();
+            let mut out_frames = 0usize;
+            for b in input.chunks(2 * BLOCK) {
+                s.process(b, rate);
+                assert!(s.out.iter().all(|x| x.is_finite() && x.abs() <= 1.2), "×{rate}: bad sample");
+                out_frames += s.out.len() / 2;
+            }
+            // flush back to 1× with a trailing block
+            let tail = &input[..2 * BLOCK];
+            s.process(tail, 1.0);
+            assert!(s.out.iter().all(|x| x.is_finite() && x.abs() <= 1.2), "×{rate}: bad flush sample");
+            assert!(!s.active());
+            assert_eq!(s.out.capacity(), cap, "×{rate}: output buffer grew");
+            let want = in_frames as f64 / effective;
+            let tol = (2 * MAX_PERIOD) as f64;
+            assert!((out_frames as f64 - want).abs() <= tol, "×{rate}: {out_frames} vs {want:.0} ± {tol:.0}");
+        }
     }
 }

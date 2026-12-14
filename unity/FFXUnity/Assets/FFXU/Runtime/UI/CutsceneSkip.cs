@@ -44,8 +44,12 @@ namespace FFXU.Runtime.UI
             Cancelled,
         }
 
-        /// <summary>Top game speed from <see cref="UserSettings.Speeds"/> (native clamp is 0.25–8×).</summary>
-        internal static readonly double SkipSpeed = UserSettings.Speeds[UserSettings.Speeds.Length - 1];
+        /// <summary>
+        /// The speed a cutscene skip runs at: ×8, a speed of its own (lane B318: until ×12 and ×16 were added it was the top
+        /// of <see cref="UserSettings.Speeds"/>). The skip's taps and holds are counted in game updates and were tried at ×8;
+        /// ×12 and ×16 have not been shown to work in cutscenes, so the skip stays at ×8 whatever the list's top is.
+        /// </summary>
+        internal const double SkipSpeed = 8;
         /// <summary>DirectInput Enter scan code for advancing plain cutscene dialogue boxes.</summary>
         internal const int ConfirmScan = 0x1c;
         /// <summary>Menu slot 0xe (<c>g_TkMenuMainActiveMask</c>): the game's name entry screen.</summary>

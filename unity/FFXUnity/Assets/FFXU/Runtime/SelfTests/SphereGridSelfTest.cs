@@ -207,9 +207,8 @@ namespace FFXU.Runtime
                     _nextTap = now + 0.5;
                     return;
                 }
-                if (now >= _nextTap)
+                if (now >= _nextTap && SelfTestInput.TapIfIdle(host, C, 2))
                 {
-                    host.TapUpdates(C, 2);
                     _nextTap = now + 0.6;
                 }
                 if (now - _phaseAt > 15) Finish(false, "the NPC did not start the tutorial");
@@ -236,10 +235,10 @@ namespace FFXU.Runtime
                 }
                 if (now >= _nextTap)
                 {
-                    _nextTap = now + 0.8;
                     if (CutsceneSkip.HasChoice(s)) { Finish(false, "a choice opened while advancing the tutorial"); return; }
-                    if (_gridAction != int.MinValue || _actionScan is -2 or -3 or -4 or -5) host.TapUpdates(Enter, 2);
-                    else if (_actionScan > 1) host.TapUpdates(_actionScan, 2);
+                    int scan = _gridAction != int.MinValue || _actionScan is -2 or -3 or -4 or -5 ? Enter
+                        : _actionScan > 1 ? _actionScan : 0;
+                    if (scan == 0 || SelfTestInput.TapIfIdle(host, scan, 2)) _nextTap = now + 0.8;
                 }
                 if (now - _phaseAt > (_actionScan == Enter ? 90 : 40)) Finish(false, $"action 0x{_actionScan:x}: the grid never opened");
                 return;
@@ -253,25 +252,26 @@ namespace FFXU.Runtime
                 else if (_sawGrid && _gridClosedAt == 0) _gridClosedAt = now;
                 if (now >= _nextTap)
                 {
-                    _nextTap = now + 0.8;
                     if (CutsceneSkip.HasChoice(s)) { Finish(false, "a choice opened while advancing the tutorial"); return; }
+                    int scan = 0;
                     if (_gridAction != int.MinValue)
                     {
-                        if (_gridAction > 1) host.TapUpdates(_gridAction, 2);
+                        if (_gridAction > 1) scan = _gridAction;
                     }
                     else if (_actionScan == -3)
                     {
-                        if (AnyMessage(s, CutsceneSkip.WaitingModeBit)) host.TapUpdates(Enter, 2);
+                        if (AnyMessage(s, CutsceneSkip.WaitingModeBit)) scan = Enter;
                     }
                     else if (_actionScan == -4)
                     {
-                        if (AnyMessage(s, 0)) host.TapUpdates(Enter, 2);
+                        if (AnyMessage(s, 0)) scan = Enter;
                     }
                     else if (_actionScan == -5)
                     {
-                        if (!PanelInteractive() && AnyMessage(s, 0)) host.TapUpdates(Enter, 2);
+                        if (!PanelInteractive() && AnyMessage(s, 0)) scan = Enter;
                     }
-                    else if (_actionScan > 1) host.TapUpdates(_actionScan, 2);
+                    else if (_actionScan > 1) scan = _actionScan;
+                    if (scan == 0 || SelfTestInput.TapIfIdle(host, scan, 2)) _nextTap = now + 0.8;
                 }
                 ulong probe = ProbeKey(s, _panel.Panel);
                 if (probe != _probeKey) { _probeKey = probe; _probeAt = now; }
@@ -324,9 +324,8 @@ namespace FFXU.Runtime
                 {
                     if (now >= _nextTap)
                     {
-                        _nextTap = now + 0.8;
                         if (CutsceneSkip.HasChoice(s)) { Finish(false, "a choice opened while reaching the tutorial grid"); return; }
-                        host.TapUpdates(Enter, 2);
+                        if (SelfTestInput.TapIfIdle(host, Enter, 2)) _nextTap = now + 0.8;
                     }
                     return;
                 }
@@ -401,7 +400,7 @@ namespace FFXU.Runtime
             {
                 if ((s.Menus.MainMask & 2) == 0)
                 {
-                    if (now >= _nextAction) { _nextAction = now + 0.6; host.TapUpdates(V, 2); }
+                    if (now >= _nextAction && SelfTestInput.TapIfIdle(host, V, 2)) _nextAction = now + 0.6;
                     if (now - _phaseAt > 20) Finish(false, "the field menu did not open");
                     return;
                 }
@@ -432,22 +431,22 @@ namespace FFXU.Runtime
                 {
                     if (cursor != 0) { _armed = true; Debug.Log($"ffx selftest sphere-grid: menu cursor woke at {cursor}"); return; }
                     Debug.Log($"ffx selftest sphere-grid: menu cursor {cursor} field {ui.Field.Choices.Cursor} options {s.Menus.MainOptions} sentDown {GameInput.PressesSent[Down]} sentEnter {GameInput.PressesSent[Enter]}");
-                    host.TapUpdates(Down, 3);
-                    _nextAction = now + 0.7;
+                    if (SelfTestInput.TapIfIdle(host, Down, 3))
+                        _nextAction = now + 0.7;
                     if (now - _phaseAt > 20) Finish(false, "the field menu cursor never moved");
                     return;
                 }
                 if (cursor == target)
                 {
+                    if (!SelfTestInput.TapIfIdle(host, Enter, 3)) return;
                     Debug.Log($"ffx selftest sphere-grid: choosing the Sphere Grid option {target} (cursor {cursor})");
-                    host.TapUpdates(Enter, 3);
                     _phase = 25;
                     _phaseAt = now;
                     _nextAction = now + 1.5;
                     return;
                 }
-                host.TapUpdates(target > cursor ? Down : Up, 3);
-                _nextAction = now + 0.35;
+                if (SelfTestInput.TapIfIdle(host, target > cursor ? Down : Up, 3))
+                    _nextAction = now + 0.35;
                 if (now - _phaseAt > 20) Finish(false, $"could not reach the Sphere Grid option (cursor {cursor}, target {target})");
                 return;
             }
@@ -464,10 +463,9 @@ namespace FFXU.Runtime
                     _zoomPresses = 0;
                     return;
                 }
-                if (now >= _nextAction && now - _phaseAt < 12)
+                if (now >= _nextAction && now - _phaseAt < 12 && SelfTestInput.TapIfIdle(host, Enter, 3))
                 {
                     Debug.Log("ffx selftest sphere-grid: confirming the Sphere Grid option again");
-                    host.TapUpdates(Enter, 3);
                     _nextAction = now + 1.2;
                 }
                 if (now - _phaseAt > 20) Finish(false, $"the sphere grid did not open from the menu (mask 0x{s.Menus.MainMask:x}, cursor {s.Menus.MainCursor}, field cursor {ui.Field.Choices.Cursor})");
@@ -492,7 +490,7 @@ namespace FFXU.Runtime
                     return;
                 }
                 if (_zoomPresses >= 6) { StartPanels(now); return; }
-                host.TapUpdates(Select, 2);
+                if (!SelfTestInput.TapIfIdle(host, Select, 2)) return;
                 _zoomPresses++;
                 _nextAction = now + 1.2;
                 _phase = 24;
@@ -520,9 +518,10 @@ namespace FFXU.Runtime
                 if (now < _nextAction) return;
                 if (_scriptAt < PanelScript.Length)
                 {
-                    var step = PanelScript[_scriptAt++];
+                    var step = PanelScript[_scriptAt];
+                    if (!SelfTestInput.TapIfIdle(host, step.Scan, 2)) return;
+                    _scriptAt++;
                     Debug.Log("ffx selftest sphere-grid: " + step.What);
-                    host.TapUpdates(step.Scan, 2);
                     _nextAction = now + 1.8;
                     return;
                 }
@@ -972,8 +971,9 @@ namespace FFXU.Runtime
                     double tNow = Time.realtimeSinceStartupAsDouble;
                     if (tNow >= nextReopenTap && (edgeHost.View.Current is not { } cur || !cur.SphereGrid.Open))
                     {
-                        edgeHost.TapUpdates(Enter, 3);
-                        nextReopenTap = tNow + 1.2;
+                        // lane B313: the timer moves only when a press was queued, never behind an Enter still in flight
+                        if (SelfTestInput.TapIfIdle(edgeHost, Enter, 3))
+                            nextReopenTap = tNow + 1.2;
                     }
                     if (tNow - reopenWait > 15.0)
                     {

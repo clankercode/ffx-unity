@@ -47,6 +47,7 @@ namespace FFXU.Runtime.UI
         private readonly List<PcMenuAudioRow> _audio = new();
         private PcMenuScaleRow _scale; // lane B273
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
+        private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
         private readonly List<DisplayInfo> _monitors = new();
         private readonly List<Vector2Int> _resolutions = new();
         private readonly UserSettings _prefs = UserSettings.Current;
@@ -81,6 +82,7 @@ namespace FFXU.Runtime.UI
             internal PcMenuAudioRow Audio;
             internal PcMenuScaleRow Scale; // lane B273: the Interface scale slider
             internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
+            internal PcMenuChoiceRow Choice; // lane B318: the button row (a button per choice)
             internal string Name, Value, Text, Override;
             internal int Source;
             internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true, CommandLine;
@@ -337,12 +339,14 @@ namespace FFXU.Runtime.UI
                 _ => { _prefs.AmbienceAtGameSpeed = !_prefs.AmbienceAtGameSpeed; ApplyBusSpeeds(Run()); }, "ambience-speed");
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
                 + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed.");
-            Choice(3, "Game speed", () => $"×{_prefs.Speed:0.##}", d =>
+            // lane B318 (speed-16x): a button per speed instead of the left/right cycle (the owner, 2026-12-14: "we should
+            // have buttons for 1/4x, 1/2x, 1x, 1.5x, 2x, 3x, 4x, 8x, 12x, 16x. Easier with buttons"). The buttons are
+            // UserSettings.Speeds, the speed keys' list; the marked one is the entry nearest the saved speed.
+            _speed = ChoiceRow(GamePage, "Game speed", UserSettings.SpeedLabels, () => UserSettings.SpeedIndex(_prefs.Speed), index =>
             {
-                var speeds = UserSettings.Speeds;
-                _prefs.Speed = speeds[Cycle(UserSettings.SpeedIndex(_prefs.Speed), d, speeds.Length)];
+                _prefs.Speed = UserSettings.Speeds[index];
                 _game?.SetSpeed(Run().Speed);
-            }, "speed");
+            }, UserSettings.Speeds.Length / 2, "speed");
             // lane B43 (always-1x): read every frame by the effects, so it takes effect at once
             Choice(3, "Flickering lights at normal speed", () => OnOff(AlwaysAtOne.On) + (GameSettings.Arg("always-1x") != null ? " (this run)" : ""),
                 _ => _prefs.AlwaysAtOne = !_prefs.AlwaysAtOne, "always-1x");
@@ -586,6 +590,35 @@ namespace FFXU.Runtime.UI
                 e.StopPropagation();
             });
             _rows[page].Add(row); _pages[page].Add(button);
+        }
+
+        /// <summary>
+        /// Lane B318 (speed-16x): a row of buttons, one per choice (<see cref="PcMenuChoiceRow"/>). Left/Right, the pad and
+        /// the wheel pick the neighbour and apply it at once, as every Settings row changes on Left/Right (round the ends);
+        /// confirm takes the next; a click picks at once (<see cref="PickChoice"/>). <paramref name="read"/> is the index chosen
+        /// now, <paramref name="write"/> applies one, <paramref name="split"/> puts the buttons from that index on a line of
+        /// their own where the row is narrow, and <paramref name="overrideArg"/> marks the name while the command line sets it.
+        /// </summary>
+        private PcMenuChoiceRow ChoiceRow(int page, string name, string[] labels, Func<int> read, Action<int> write, int split = -1, string overrideArg = null)
+        {
+            var row = new Row { Name = name };
+            if (overrideArg != null && GameSettings.Arg(overrideArg) != null) row.Override = FromCommandLine;
+            row.Choice = new PcMenuChoiceRow(_pages[page], name, labels, read, write, split, row.Override, index => PickChoice(page, row, index));
+            row.Element = row.Choice.Root;
+            row.Element.usageHints |= UsageHints.DynamicColor; // the selection recolours it: no re-tessellation
+            row.Change = d => row.Choice.Step(d);
+            _rows[page].Add(row);
+            return row.Choice;
+        }
+
+        /// <summary>A click on one of a button row's buttons: the cursor goes to the row, the choice applies and is saved, as a step is.</summary>
+        private void PickChoice(int page, Row row, int index)
+        {
+            if (!RowAvailable(row) || row.Choice == null) return;
+            FocusRow(page, row);
+            row.Choice.Pick(index);
+            if (_binding == null) Persist(true);
+            Refresh(page, false);
         }
 
         private void Audio(string name, Func<float> read, Func<bool> muted, Action<float, bool> write, string overrideArg = null)
@@ -927,6 +960,9 @@ namespace FFXU.Runtime.UI
         internal PcMenuScaleRow ScaleRowForTest => _scale;
         /// <summary>Lane B282: the Subtitle size row, for tests.</summary>
         internal PcMenuSubtitleScaleRow SubtitleScaleRowForTest => _subtitleScale;
+        /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
+        internal PcMenuChoiceRow SpeedRowForTest => _speed;
+        internal string SpeedRowLayout(out bool fits) => _speed.LayoutReport(out fits);
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
         internal static bool? ParseRagdollArg(string arg) => arg is "on" or "On" or "true" ? true : arg is "off" or "Off" or "false" ? false : (bool?)null;
 
@@ -945,7 +981,7 @@ namespace FFXU.Runtime.UI
         internal bool TryRowTextForTest(int page, string name, out string text)
         {
             foreach (var r in _rows[page])
-                if (r.Name == name) { text = r.Button?.text ?? r.Scale?.ValueText ?? r.SubtitleScale?.ValueText ?? r.Text ?? ""; return true; }
+                if (r.Name == name) { text = r.Button?.text ?? r.Choice?.ValueText ?? r.Scale?.ValueText ?? r.SubtitleScale?.ValueText ?? r.Text ?? ""; return true; }
             text = null; return false;
         }
         internal bool TryRowEnabledForTest(int page, string name, out bool enabled, out bool greyed)
@@ -1029,6 +1065,7 @@ namespace FFXU.Runtime.UI
                         row.Element.style.display = vis ? DisplayStyle.Flex : DisplayStyle.None;
                     }
                 }
+                row.Choice?.Refresh(); // lane B318: its button follows the value (the speed keys change it too)
                 if (row.Button == null || !row.IsVisible) continue;
                 string value = row.Read();
                 if (!all && row.Text != null && value == row.Value) continue;
@@ -1058,6 +1095,7 @@ namespace FFXU.Runtime.UI
                 if (rows[i].Audio != null) rows[i].Audio.Select(selected);
                 else if (rows[i].Scale != null) rows[i].Scale.Select(selected);
                 else if (rows[i].SubtitleScale != null) rows[i].SubtitleScale.Select(selected);
+                else if (rows[i].Choice != null) rows[i].Choice.Select(selected); // lane B318
                 else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
         }
