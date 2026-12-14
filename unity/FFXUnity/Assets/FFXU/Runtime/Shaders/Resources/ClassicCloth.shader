@@ -45,6 +45,20 @@ Shader "FFXU/Classic/Cloth"
         _FfxuHsvScale("Game HSV pass scale (lane B193)", Vector) = (0,0,0,-1)
         _FfxuStoneParams("Remastered stone surface (lane B193)", Vector) = (0,0,0,0)
         _FfxuActorTint("Game actor shade colour (lane B326)", Vector) = (1,1,1,1)
+        _CtaTex0("CTA Layer 0 (lane B324)", 2D) = "black" {}
+        _CtaTex1("CTA Layer 1 (lane B324)", 2D) = "black" {}
+        _CtaTex2("CTA Layer 2 (lane B324)", 2D) = "black" {}
+        _CtaTex3("CTA Layer 3 (lane B324)", 2D) = "black" {}
+        _CtaTex4("CTA Layer 4 (lane B324)", 2D) = "black" {}
+        _CtaTex5("CTA Layer 5 (lane B324)", 2D) = "black" {}
+        _CtaRect0("CTA Rect 0 (lane B324)", Vector) = (0,0,1,1)
+        _CtaRect1("CTA Rect 1 (lane B324)", Vector) = (0,0,1,1)
+        _CtaRect2("CTA Rect 2 (lane B324)", Vector) = (0,0,1,1)
+        _CtaRect3("CTA Rect 3 (lane B324)", Vector) = (0,0,1,1)
+        _CtaRect4("CTA Rect 4 (lane B324)", Vector) = (0,0,1,1)
+        _CtaRect5("CTA Rect 5 (lane B324)", Vector) = (0,0,1,1)
+        _CtaWeights0("CTA Weights 0..3 (lane B324)", Vector) = (0,0,0,0)
+        _CtaWeights1("CTA Weights 4..5 (lane B324)", Vector) = (0,0,0,0)
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Cull", Float) = 2
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest("Depth test", Float) = 4
         [Toggle] _ZWrite("Depth write", Float) = 1
@@ -81,6 +95,8 @@ Shader "FFXU/Classic/Cloth"
             #pragma multi_compile_fragment _ FFXU_SHADOWS // lane R7: real-time shadows (Remastered)
             // lane B225: the copied material is a character card (hair, fringes) drawn blended with its own alpha
             #pragma multi_compile_local _ FFX_CHAR_GLASS
+            // lane B324: character texture animation overlay layers (CHR_TEXTURE_ANIMATION / CHR_TEXTURE_ANIMATION_UV)
+            #pragma multi_compile_local_fragment _ FFX_CHAR_CTA
 
             #define FFX_CHARACTER 1
             #define FFX_CLOTH 1

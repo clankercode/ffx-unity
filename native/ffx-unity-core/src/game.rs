@@ -221,6 +221,8 @@ pub(crate) struct Game {
     /// Lane B19: `ffxu_texture_animations`' result (asked for every update,
     /// so it keeps its own storage).
     pub(crate) texanim: Vec<u8>,
+    /// Lane B324: `ffxu_char_texture_animations`' result (per-character overlay layers).
+    pub(crate) char_texanim: Vec<u8>,
     /// Lane B164: `ffxu_layer_states`' result (2D layer alpha, offset/scale, UI prerender flags).
     pub(crate) layer_state: Vec<u8>,
     /// Lane B23: `ffxu_dream_filter`'s result (its own storage, as `texanim`).
@@ -402,6 +404,7 @@ impl Game {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            char_texanim: Vec::new(),
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
@@ -1197,6 +1200,7 @@ fn run_game(
     crate::snapshots::observe(s);
     crate::battle::observe(s);
     crate::texanim::observe(s); // lane B19: the frame each texture animation shows
+    crate::char_texanim::observe(s); // lane B324: active character texture animation layers
     crate::dream::observe(s); // lane B23: files each update's flashback filter quads
     crate::shatter::observe(s); // lane B23: files each update's battle-entry transition
     crate::parts::observe(s); // lane B22: the parts of each character the game hides
@@ -1277,6 +1281,7 @@ mod tests {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            char_texanim: Vec::new(),
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
@@ -1344,6 +1349,7 @@ mod tests {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            char_texanim: Vec::new(),
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
@@ -1410,6 +1416,7 @@ mod tests {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            char_texanim: Vec::new(),
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),

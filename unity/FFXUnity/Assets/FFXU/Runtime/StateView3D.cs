@@ -54,10 +54,13 @@ namespace FFXU.Runtime
         /// <summary>Lane B181, for before/after pictures: <c>--no-vfx-actors</c> hides VFX-drawn actors when <c>Actor.Drawn</c> is false.</summary>
         private readonly bool _noVfxActors = GameSettings.Flag("no-vfx-actors");
         private readonly ActorStoneLook _stoneLook = new(); // lane B193: game HSV pass and Remastered stone surface for petrified fighters
+        private readonly CharacterTextureAnimations _charTexAnim = new(); // lane B324: per-character texture animation overlays
         /// <summary>Lane B193: true when the character in <paramref name="slot"/> is currently petrified.</summary>
         internal bool IsSlotPetrified(ushort slot) => _stoneLook.IsPetrified(slot);
         /// <summary>Lane B193: per-actor HSV/stone look controller (for diagnostics and self-tests).</summary>
         internal ActorStoneLook StoneLook => _stoneLook;
+        /// <summary>Lane B324: per-actor character texture animation overlay controller (for diagnostics and self-tests).</summary>
+        internal CharacterTextureAnimations CharTexAnim => _charTexAnim;
         private long _decoded = -1;
         private bool _lookBlends;
         private float _globalTime = -1;
@@ -1847,6 +1850,8 @@ namespace FFXU.Runtime
             public Vector4 StoneApplied;
             public Vector4 TintApplied = ActorStoneLook.DefaultTint;
             public int StoneMeshSwaps = -1;
+            /// <summary>Lane B324: hash of last character texture animation layers applied to <see cref="Instance"/>.</summary>
+            public ulong CharTexAnimApplied;
             public BodyOverride? Override;
             public ActorFader? Fader;
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
@@ -1910,6 +1915,7 @@ namespace FFXU.Runtime
                 _hidden.Read(game, view.Decoded, drawnState.Update);
                 if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
                 _stoneLook.Read(game, view.Decoded, drawnState.Update, view.Previous?.Update ?? drawnState.Update);
+                _charTexAnim.Read(game, view.Decoded, drawnState.Update, _library?.TextureRequests);
             }
             uint gameUpdate = view.Current?.Update ?? 0;
             int magic = view.Current?.Effects.Magic ?? 0;
@@ -1963,6 +1969,7 @@ namespace FFXU.Runtime
                 {
                     _deathFades.Remove(a.Slot);
                     _stoneLook.ClearSlot(a.Slot);
+                    _charTexAnim.ClearSlot(a.Slot);
                     _reserveRestApplied.Remove(a.Slot);
                     _reserveClips.Remove(a.Slot);
                     if (n != null) ReleaseNode(n);
@@ -2161,6 +2168,7 @@ namespace FFXU.Runtime
                     && !ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied);
                 n.StoneMeshSwaps = ClassicLibrary.MeshSwaps;
                 _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, ref n.TintApplied, stoneHolder, stoneForce);
+                _charTexAnim.Apply(a.Slot, n.GameModel, n.Model, n.Instance, _library, ref n.CharTexAnimApplied);
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -2243,7 +2251,7 @@ namespace FFXU.Runtime
                     _deathFades.Remove(pair.Key);
                     _missing.Add(pair.Key);
                 }
-            foreach (var slot in _missing) { _stoneLook.ClearSlot(slot); ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
+            foreach (var slot in _missing) { _stoneLook.ClearSlot(slot); _charTexAnim.ClearSlot(slot); ReleaseNode(_actors[slot]); _actors.Remove(slot); _actorClothRevision++; }
         }
         /// <summary>
         /// The size a character's root matrix carries on top of the game's model scale (its rotation x 0.001): each
@@ -2852,6 +2860,8 @@ namespace FFXU.Runtime
                 n.TintApplied = ActorStoneLook.DefaultTint;
             }
             n.StoneMeshSwaps = -1;
+            if (n.CharTexAnimApplied != 0)
+                _charTexAnim.ClearInstance(n.Instance, ref n.CharTexAnimApplied);
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();
@@ -3607,6 +3617,7 @@ namespace FFXU.Runtime
             _horizonFill?.Dispose(); _horizonFill = null;
             _map?.DisposeSkirts(); _parked?.DisposeSkirts();
             _mapAnimations?.Dispose(); _layers.Dispose(); // lane B19: the frames' textures
+            _charTexAnim.Dispose(); // lane B324: character texture animation patches
             _cancel.Cancel(); _library?.Dispose(); _cancel.Dispose();
             if (Instance == this) Instance = null;
         }
