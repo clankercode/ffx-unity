@@ -1,7 +1,8 @@
-# B340 final-form-blur: the FINAL FORM watermark as blurry as the reference
+# B340 final-form-blur: the FINAL FORM watermark as blurry as the reference, and a wider-spaced subtitle
 
 Owner (2026-12-14): "for bossbars, "FINAL FORM" in the bg behind multiphase bosses should be much blurrier than the
 latest http://xsm:10435/ffxu/boss-bars/index.html shows for yunalesca. should be like the ff33/fahrenheit version."
+Owner (2026-12-14, same lane): "also increase kerning on the subtitle. letters are too close together."
 Small change. Starts after B338 bossbar-kill-overkill has landed (it rewrites the same `PlaceLabel` code).
 
 ## What we know
@@ -24,11 +25,18 @@ Small change. Starts after B338 bossbar-kill-overkill has landed (it rewrites th
    label with the right shadow gets the same look.
 2. Keep the fade-in on the transition, Classic and Remastered alike, and keep the OVERKILL halo (B338's `haloRadius`
    path) unchanged.
-3. No per-frame allocations (`AllocCounter`); cost flat.
+3. **Subtitle letter spacing.** The epithet under the boss name (`boss_epithet` in `main.lua`: Cinzel 15.6,
+   `letter_spacing = 5`, the same numbers as the reference's `HpHerald.EPITHET_PX/EPITHET_LS`) reads too tight.
+   First check how the host turns `letter_spacing` into UI Toolkit `letterSpacing` (units, scale, the shrink-to-fit
+   `epithet_draw_scale`) and whether the gaps match the reference's pixels at the same scale; fix any unit loss in the
+   host. Then widen the subtitle further so the letters clearly breathe (start near 1.5× the reference gap). It must
+   still fit the plate on long epithets, and the burn/strike transition must still line up letter by letter.
+4. No per-frame allocations (`AllocCounter`); cost flat.
 
 ## Tests
 
-- EditMode: the watermark's style has no crisp fill layer and its blur matches the reference's radii (fails before).
+- EditMode: the watermark's style has no crisp fill layer and its blur matches the reference's radii (fails before);
+  the subtitle's drawn letter gap at a fixed scale is the new value, and a long epithet still fits its plate.
 - Live: Yunalesca's final form (`BossBarsSelfTest` multi-form progression, developer saves / `--battle=...`), before
   and after, both looks; pictures in `.scratch/` (never in git). Lead updates the boss-bars gallery.
 
@@ -38,7 +46,7 @@ Small change. Starts after B338 bossbar-kill-overkill has landed (it rewrites th
 
 ## Report
 
-Write `.scratch/final-form-blur/REPORT.md`: line 1 `ready <sha>` or `blocked <sha>`; what changed, before/after
+Write `.scratch/final-form-blur/REPORT.md`: line 1 `ready <sha>` or `blocked <sha>`; what changed (watermark and subtitle spacing), before/after
 pictures, tests; an owner-check line ("try in build NNN: …"). Commit it with `git add -f`, last, and stop.
 
 ## Rules
