@@ -25,8 +25,9 @@ namespace FFXU.Runtime.UI.Battle
     /// Lane B330: at every speed it also times each number's real on-screen life (the frames it is drawn, first to
     /// last): one <c>ffx dmg: LIFE</c> line a number (<c>span</c> its real on-screen time, <c>clock</c> the number's
     /// own clock over it: at ×1 the game's ticks, above ×1 FFXU's real clock, which holds while the game gives no
-    /// update; <c>held</c> the rest of the span, a paused or stalling game) and the PASS/FAIL line's <c>lives=..
-    /// </c> summary. The first number must stay <c>--damage-linger-min-ms</c> (850) on screen, so a run above ×1
+    /// update for longer than its usual frame; <c>held</c> the rest of the span: the frames at its two ends, and a
+    /// paused or stalling game; <c>maxGap</c> the longest time between two of the game's updates over it) and the
+    /// PASS/FAIL line's <c>lives=..</c> summary. The first number must stay <c>--damage-linger-min-ms</c> (850) on screen, so a run above ×1
     /// fails where numbers fade at the game's pace; the check waits for the first number to leave the screen before
     /// it ends (not with <c>--damage-probe-only</c>). A number's place (its "visible" count) is judged at the first
     /// frame its label is laid out: one first shown in the logged frame has no layout yet (lane B330). One
@@ -60,6 +61,12 @@ namespace FFXU.Runtime.UI.Battle
             internal uint UpdateFirst, UpdateLast;
             internal string Text = "";
             internal double First, Last;
+            /// <summary>
+            /// When the game's update last changed while the number was drawn (the real clock), and the longest time
+            /// between two of its updates over the life, in ms (lane B330 review).
+            /// </summary>
+            internal double UpdateAt;
+            internal int MaxGapMs;
             /// <summary>The age drawn (<see cref="BattleHudView.PopAge"/>), in game ticks: the number's own clock.</summary>
             internal float AgeFirst, AgeLast;
             internal bool Closed;
@@ -295,9 +302,10 @@ namespace FFXU.Runtime.UI.Battle
                     break;
                 }
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx dmg: NUM u={0} act={1} battler={2} val={3} digits={4} word=0x{5:x} col={6} style=0x{7:x} age={8}/{9} delay={10} ps2=({11},{12}) biSlot={13} | {14} | {15} | root={16:F0}x{17:F0} safe=({18:F0},{19:F0} {20:F0}x{21:F0})",
+                    "ffx dmg: NUM u={0} act={1} battler={2} val={3} digits={4} word=0x{5:x} col={6} style=0x{7:x} age={8}/{9} delay={10} ps2=({11},{12}) biSlot={13} | {14} | {15} | root={16:F0}x{17:F0} safe=({18:F0},{19:F0} {20:F0}x{21:F0}) ef={22}",
                     s.Update, _action, n.Battler, n.Value, n.Digits, n.Word, n.Colour, n.Style, n.Age, n.Life, n.Delay, n.X, n.Y,
-                    bi?.Slot ?? -99, posInfo, popStr, rootLayout.width, rootLayout.height, safeLayout.x, safeLayout.y, safeLayout.width, safeLayout.height));
+                    bi?.Slot ?? -99, posInfo, popStr, rootLayout.width, rootLayout.height, safeLayout.x, safeLayout.y, safeLayout.width, safeLayout.height,
+                    s.World.EventFrame));
                 // lane B330: a label first shown in this frame has no layout yet (a NaN box); its place is checked at
                 // the first frame it is laid out (PlacePending), so a number that leaves in a frame or two at speed
                 // is still judged by where it was drawn
@@ -413,11 +421,16 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 if (life == null)
                 {
-                    life = new Life { Battler = battler, Text = text, Number = ++_lifeCount, First = now, UpdateFirst = s.Update, GameAgeFirst = gameAge, AgeFirst = age, AgeLast = age };
+                    life = new Life { Battler = battler, Text = text, Number = ++_lifeCount, First = now, UpdateFirst = s.Update, UpdateAt = now, GameAgeFirst = gameAge, AgeFirst = age, AgeLast = age };
                     _lives.Add(life);
                     if (_firstLife == null) _firstLife = life;
                 }
-                if (s.Update != life.UpdateLast) life.Updates++;
+                if (s.Update != life.UpdateLast)
+                {
+                    life.Updates++;
+                    life.MaxGapMs = Math.Max(life.MaxGapMs, (int)((now - life.UpdateAt) * 1000.0 + 0.5));
+                    life.UpdateAt = now;
+                }
                 life.Last = now; life.UpdateLast = s.Update; life.Frames++; life.Misses = 0; life.AgeLast = age;
                 if (gameAge >= 0) life.GameAgeLast = gameAge;
             }
@@ -430,9 +443,9 @@ namespace FFXU.Runtime.UI.Battle
                 int span = SpanMs(c), clock = ClockMs(c);
                 if (span < _lingerMinMs) _shortLives++;
                 Debug.Log(string.Format(CultureInfo.InvariantCulture,
-                    "ffx dmg: LIFE n={0} battler={1} text='{2}' u={3}..{4} t={5:F3}..{6:F3} span={7}ms frames={8} clock={9}ms held={10}ms updates={11} gameAge={12}..{13}{14}",
+                    "ffx dmg: LIFE n={0} battler={1} text='{2}' u={3}..{4} t={5:F3}..{6:F3} span={7}ms frames={8} clock={9}ms held={10}ms updates={11} gameAge={12}..{13} maxGap={14}ms{15}",
                     c.Number, c.Battler, c.Text, c.UpdateFirst, c.UpdateLast, c.First - _started, c.Last - _started, span, c.Frames,
-                    clock, Math.Max(0, span - clock), c.Updates, c.GameAgeFirst, c.GameAgeLast, span < _lingerMinMs ? " SHORT" : ""));
+                    clock, Math.Max(0, span - clock), c.Updates, c.GameAgeFirst, c.GameAgeLast, c.MaxGapMs, span < _lingerMinMs ? " SHORT" : ""));
             }
         }
 
