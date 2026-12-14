@@ -74,6 +74,9 @@ namespace FFXU.Runtime.SelfTests
         private int _drill = 3;
         private bool _drillPicked;
         private bool _kickoffLogged;
+        private bool _sleep, _sleepDone, _realSleepShot; // lane B362: --blitz-sleep and whether its drill ran
+        private int _exhibition = -1; // lane B362: --blitz-exhibition=TEAM (0..4 in bltz0200 msg 8)
+        private string _asleepKey = "";
         private long _matchKey = -1;
         private bool _sizesOnBare;
         // --blitz-test-line=TEXT (with --blitz-sizes-bare): a bare line drawn by FFXU at the game's subtitle point once the
@@ -166,6 +169,8 @@ namespace FFXU.Runtime.SelfTests
             // lane B180: walk the half-time team menus with the game's cursor and check the match's cards and arrows
             _menus = GameSettings.Flag("blitz-menus");
             _markAll = GameSettings.Flag("blitz-mark-all"); // lane B283
+            _sleep = GameSettings.Flag("blitz-sleep"); // lane B362: the sleep marker's drill, which ends the run
+            _exhibition = GameSettings.Int("blitz-exhibition", -1);
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
             {
@@ -326,6 +331,13 @@ namespace FFXU.Runtime.SelfTests
                         yield return Capture($"menu-msg{MenuMessage(s, ui)}");
                     }
                 }
+                // lane B362: the sleep marker's direct-state drill, once the radar shows the match (--blitz-sleep)
+                if (_sleep && !_sleepDone && ui != null && s.World.Map == MatchRoom && !s.World.Battle
+                    && SleepDrillReady(ui.Blitz.State, ui.Blitz.Shown, s.World.Fading))
+                {
+                    _sleepDone = true;
+                    yield return SleepDrill(ui.Blitz);
+                }
                 if (openFor >= ChoiceHoldUpdates / 2 && !_choiceShot && sawMatch)
                 {
                     _choiceShot = true;
@@ -385,6 +397,15 @@ namespace FFXU.Runtime.SelfTests
                     Log($"tick u{s.Update} map {s.World.Map} ev {s.World.Event} story {s.World.Story} ctl {s.World.PlayerControl}"
                         + $" fade {s.World.Fading} mask 0x{s.Menus.MainMask:x} msgs {s.Messages.Count} fx {PassCounts()}");
                     if (ui?.Blitz is { } radar && radar.State.Active) Log(DescribeMatch(radar));
+                    if (ui?.Blitz is { } sr && sr.State.Active)
+                    {
+                        LogSleepChange(sr);
+                        if (!_sleep && !_realSleepShot && AsleepNow(sr.State) > 0 && _shots != null)
+                        {
+                            _realSleepShot = true;
+                            yield return Capture("real-sleep");
+                        }
+                    }
                 }
                 if (now >= nextShot && (sawMatch || inBltz))
                 {
@@ -411,7 +432,7 @@ namespace FFXU.Runtime.SelfTests
                     if (tour == 0 && _markAll && ui != null && s.World.Map == HalftimeRoom && _halftimeVisits == 1)
                         tour = MarkAllKey(s, ui);
                     bool pickedDrill = false;
-                    int scan = tour == Hold ? 0 : tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, out pickedDrill);
+                    int scan = tour == Hold ? 0 : tour != 0 ? tour : KeyFor(s, ui, _drillPicked ? -1 : _drill, _exhibition, out pickedDrill);
                     if (pickedDrill) { _drillPicked = true; Log($"tutorial: topic {_drill} picked"); }
                     if (scan != 0)
                     {
@@ -635,9 +656,23 @@ namespace FFXU.Runtime.SelfTests
 
         private const int DownScan = 0xd0, UpScan = 0xc8, TriangleScan = 0x2f;
 
+        /// <summary>
+        /// Navigates <c>bltz0200</c>'s stadium menu (msg 0/1 -> row 2 Exhibition) and opponent list (msg 8 ->
+        /// <paramref name="team"/>, e.g. 2 = Al Bhed Psyches) when <c>--blitz-exhibition=TEAM</c> is set.
+        /// </summary>
+        internal static int ExhibitionKey(int msg, int choice, int rows, int team)
+        {
+            if (team < 0 || choice < 0) return 0;
+            if ((msg == 0 || msg == 1) && rows >= 3)
+                return choice < 2 ? DownScan : choice > 2 ? UpScan : ConfirmScan;
+            if (msg == 8 && team < rows)
+                return choice < team ? DownScan : choice > team ? UpScan : ConfirmScan;
+            return 0;
+        }
+
         // The key the game waits for: in the tutorial's topic list (bltz0005, the last row ends it) the drill's row
         // once, then the last row; a "press [V]" prompt gets Triangle (V); any other choice or waiting window Confirm.
-        private static int KeyFor(Snapshot s, Ui? ui, int drill, out bool pickedDrill)
+        private static int KeyFor(Snapshot s, Ui? ui, int drill, int exhibition, out bool pickedDrill)
         {
             pickedDrill = false;
             bool tutorial = s.World.Event.IndexOf("bltz0005", StringComparison.Ordinal) >= 0;
@@ -645,6 +680,11 @@ namespace FFXU.Runtime.SelfTests
             {
                 if (m.State != 2) continue;
                 int rows = (int)(m.Flags >> 8);
+                if (exhibition >= 0 && ui?.Blitz.State is { SetUp: true } setup)
+                {
+                    int exKey = ExhibitionKey(setup.MessageIn(m.Window), m.Choice, rows, exhibition);
+                    if (exKey != 0) return exKey;
+                }
                 if (tutorial && m.Choice >= 0 && rows > 4)
                 {
                     // one topic first (its drill shows the swimmers), then the last row
@@ -991,7 +1031,263 @@ namespace FFXU.Runtime.SelfTests
             b.Append(" techcopy ").Append(m.TechCopyChances).Append('/').Append(m.TechCopyPresses).Append('/')
                 .Append(m.TechCopyCopied).Append('/').Append(m.TechCopyMissed).Append(" 0x").Append(m.TechCopyFlags.ToString("x"))
                 .Append(" h").Append(m.TechCopyPhase);
+            // lane B362: who is asleep, only while someone is
+            for (int i = 0; i < FFXU.Runtime.UI.Blitz.BlitzState.Slots; i++)
+                if (Placed(m, i) && m.Asleep(i)) b.Append(" asleep s").Append(i).Append('=').Append(m.Sleep[i]);
             return b.ToString();
+        }
+
+        private static bool Placed(FFXU.Runtime.UI.Blitz.BlitzState s, int i) =>
+            FFXU.Runtime.UI.Blitz.BlitzRadar.Drawn(i) && s.HasSlot(i);
+
+        private static int PlacedCount(FFXU.Runtime.UI.Blitz.BlitzState s)
+        {
+            int n = 0;
+            for (int i = 0; i < FFXU.Runtime.UI.Blitz.BlitzState.Slots; i++)
+                if (Placed(s, i)) n++;
+            return n;
+        }
+
+        private static bool Ours(FFXU.Runtime.UI.Blitz.BlitzRadar radar, int i) =>
+            FFXU.Runtime.UI.Blitz.BlitzRadar.IsOurs(i, radar.State.Tutorial, radar.PlayerIsTeamB);
+
+        private static string Look() => FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
+
+        private static string Hex(byte v) => v.ToString("x2", CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Every placed swimmer's sleep state and marker colour, as text: slot, team (o ours, t theirs), <c>Z</c>
+        /// and his ticks while asleep, then the colour.
+        /// </summary>
+        private static string SleepLine(FFXU.Runtime.UI.Blitz.BlitzRadar radar)
+        {
+            var s = radar.State;
+            var b = new StringBuilder(256);
+            for (int i = 0; i < FFXU.Runtime.UI.Blitz.BlitzState.Slots; i++)
+            {
+                if (!Placed(s, i)) continue;
+                var c = FFXU.Runtime.UI.Blitz.BlitzRadar.MarkerColour(Ours(radar, i), s.Asleep(i));
+                b.Append(' ').Append(i).Append(Ours(radar, i) ? "o" : "t").Append(s.Asleep(i) ? "Z" : "-");
+                if (s.Asleep(i)) b.Append(s.Sleep[i].ToString(CultureInfo.InvariantCulture));
+                b.Append(Hex(c.r)).Append(Hex(c.g)).Append(Hex(c.b));
+            }
+            return b.ToString();
+        }
+
+        /// <summary>
+        /// Lane B362, while a match runs: a line whenever the game puts a swimmer to sleep or wakes him (a sleep tech
+        /// landing), naming each swimmer asleep now and his ticks. The swimmers are watched, not the ticks.
+        /// </summary>
+        private void LogSleepChange(FFXU.Runtime.UI.Blitz.BlitzRadar radar)
+        {
+            var s = radar.State;
+            var set = new StringBuilder(32);
+            var now = new StringBuilder(64);
+            for (int i = 0; i < FFXU.Runtime.UI.Blitz.BlitzState.Slots; i++)
+                if (Placed(s, i) && s.Asleep(i))
+                {
+                    set.Append(' ').Append(i);
+                    now.Append(' ').Append(i).Append(Ours(radar, i) ? "o" : "t").Append(':')
+                        .Append(s.Sleep[i].ToString(CultureInfo.InvariantCulture));
+                }
+            string who = set.ToString();
+            if (who == _asleepKey) return;
+            Log(who.Length == 0 ? "sleep change: none asleep" : "sleep change: asleep now (slot, team, ticks):" + now);
+            _asleepKey = who;
+        }
+
+        /// <summary>
+        /// Waits for the radar to show a game update decoded since now (the drill's, or the game's own after it); with
+        /// <paramref name="asleep"/>, one where a swimmer reads asleep.
+        /// </summary>
+        private static IEnumerator SleepSettled(FFXU.Runtime.UI.Blitz.BlitzRadar radar, bool asleep)
+        {
+            uint update = radar.State.Update;
+            for (int i = 0; i < 900; i++)
+            {
+                yield return null;
+                if (radar.State.Active && radar.State.Update != update && (!asleep || AsleepNow(radar.State) > 0))
+                    break;
+            }
+            yield return new WaitForEndOfFrame();
+        }
+
+        private static int AsleepNow(FFXU.Runtime.UI.Blitz.BlitzState s)
+        {
+            int n = 0;
+            for (int i = 0; i < FFXU.Runtime.UI.Blitz.BlitzState.Slots; i++)
+                if (s.Asleep(i)) n++;
+            return n;
+        }
+
+        /// <summary>
+        /// Whether the match has settled enough for the sleep drill's screenshots and marker check: the radar is shown,
+        /// the screen is not fading, the script has initialized the half length, all 12 swimmers are placed, and field
+        /// swimmers have spread out from the pre-kickoff origin stack.
+        /// </summary>
+        internal static bool SleepDrillReady(FFXU.Runtime.UI.Blitz.BlitzState state, bool radarShown, bool fading)
+        {
+            if (state == null || !state.Active || state.Tutorial || !radarShown || fading
+                || state.HalfLength <= 0 || PlacedCount(state) < 12)
+                return false;
+            float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
+            float minZ = float.PositiveInfinity, maxZ = float.NegativeInfinity;
+            int field = 0;
+            for (int i = 0; i <= 12; i++)
+            {
+                if ((i > 4 && i < 8) || !Placed(state, i)) continue;
+                field++;
+                float x = state.X[i], z = state.Z[i];
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (z < minZ) minZ = z;
+                if (z > maxZ) maxZ = z;
+            }
+            return field >= 8 && Math.Max(maxX - minX, maxZ - minZ) >= 150f;
+        }
+
+        private static int PickTeamFieldSlot(FFXU.Runtime.UI.Blitz.BlitzState state, int first, int last)
+        {
+            int best = -1;
+            bool bestNonHolder = false;
+            float bestClearance = -1f;
+            for (int i = first; i <= last; i++)
+            {
+                if (!Placed(state, i)) continue;
+                bool nonHolder = i != state.Holder;
+                float minDistSq = float.PositiveInfinity;
+                for (int j = 0; j < FFXU.Runtime.UI.Blitz.BlitzState.Slots; j++)
+                {
+                    if (j == i || !Placed(state, j)) continue;
+                    float dx = state.X[i] - state.X[j], dz = state.Z[i] - state.Z[j];
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 < minDistSq) minDistSq = d2;
+                }
+                if (best < 0 || (nonHolder && !bestNonHolder)
+                    || (nonHolder == bestNonHolder && minDistSq > bestClearance))
+                {
+                    best = i;
+                    bestNonHolder = nonHolder;
+                    bestClearance = minDistSq;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Picks three live swimmers (one of ours, one of theirs, and a keeper) for the sleep drill, preferring
+        /// non-holders with the largest clearance from other swimmers so their darkened markers and arrows are clear.
+        /// </summary>
+        internal static int[] PickSleepDrillSlots(FFXU.Runtime.UI.Blitz.BlitzState state)
+        {
+            int ours = PickTeamFieldSlot(state, 0, 4);
+            int theirs = PickTeamFieldSlot(state, 8, 12);
+            int keeper = state.HasSlot(5) ? 5 : state.HasSlot(13) ? 13 : -1;
+            var slots = new List<int>();
+            if (ours >= 0) slots.Add(ours);
+            if (theirs >= 0) slots.Add(theirs);
+            if (keeper >= 0) slots.Add(keeper);
+            return slots.ToArray();
+        }
+
+        private static int[] AsleepSlots(FFXU.Runtime.UI.Blitz.BlitzState s)
+        {
+            var list = new List<int>();
+            for (int i = 0; i < FFXU.Runtime.UI.Blitz.BlitzState.Slots; i++)
+                if (Placed(s, i) && s.Asleep(i)) list.Add(i);
+            return list.ToArray();
+        }
+
+        private static int[] UnionSlots(int[] a, int[] b)
+        {
+            var list = new List<int>(a.Length + b.Length);
+            foreach (int x in a) if (!list.Contains(x)) list.Add(x);
+            foreach (int x in b) if (!list.Contains(x)) list.Add(x);
+            return list.ToArray();
+        }
+
+        /// <summary>What is wrong with the markers now: a drill swimmer's is darkened, no other swimmer's is.</summary>
+        internal static string SleepWrong(FFXU.Runtime.UI.Blitz.BlitzState state, bool playerIsTeamB, int[] drill)
+        {
+            var b = new StringBuilder(64);
+            for (int i = 0; i < FFXU.Runtime.UI.Blitz.BlitzState.Slots; i++)
+            {
+                if (!Placed(state, i)) continue;
+                bool asleep = Array.IndexOf(drill, i) >= 0;
+                bool ours = FFXU.Runtime.UI.Blitz.BlitzRadar.IsOurs(i, state.Tutorial, playerIsTeamB);
+                var shown = FFXU.Runtime.UI.Blitz.BlitzRadar.MarkerColour(ours, state.Asleep(i));
+                var want = FFXU.Runtime.UI.Blitz.BlitzRadar.MarkerColour(ours, asleep);
+                if (!shown.Equals(want)) b.Append(" s").Append(i).Append(asleep ? " not darkened" : " darkened");
+            }
+            return b.ToString();
+        }
+
+        private static string SleepWrong(FFXU.Runtime.UI.Blitz.BlitzRadar radar, int[] drill) =>
+            SleepWrong(radar.State, radar.PlayerIsTeamB, drill);
+
+        /// <summary>What is wrong with the markers after clearing the drill override (all drill slots back to awake).</summary>
+        internal static string SleepAfterWrong(FFXU.Runtime.UI.Blitz.BlitzState state, bool playerIsTeamB, int[] beforeAsleep) =>
+            SleepWrong(state, playerIsTeamB, beforeAsleep);
+
+        private IEnumerator SleepPicture(string tag = "sleep")
+        {
+            if (_shots == null) yield break;
+            string path = Path.Combine(_shots, $"{_shot++:D3}-{tag}-{Look()}.png");
+            if (Shoot(path)) Log($"picture {path} (the sleep drill)");
+        }
+
+        /// <summary>
+        /// Lane B362 (--blitz-sleep): the sleep marker's direct-state drill, once the radar shows a match, so a run
+        /// needn't land a sleep tech. Three swimmers of the live match (one of ours, one of theirs and a keeper) are
+        /// drawn asleep for a few frames, a picture in each look, then the game's own state again. Every swimmer's
+        /// sleep state and marker colour is logged before, during and after. The run passes when each drill swimmer's
+        /// marker is his team's colour darkened, no other marker is, and all are back to normal after; it fails
+        /// otherwise. Nothing is written to the game.
+        /// </summary>
+        private IEnumerator SleepDrill(FFXU.Runtime.UI.Blitz.BlitzRadar radar)
+        {
+            var state = radar.State;
+            int[] drill = PickSleepDrillSlots(state);
+            if (drill.Length == 0) { Finish(false, "sleep drill: no swimmer is placed"); yield break; }
+            int[] beforeAsleep = AsleepSlots(state);
+            int[] expectedDuring = UnionSlots(beforeAsleep, drill);
+            bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
+            bool switched = false;
+            string wrong = "";
+            Log("sleep drill: swimmers " + string.Join(",", drill) + " drawn asleep");
+            Log("sleep drill before: " + SleepLine(radar));
+            try
+            {
+                radar.AsleepForTest = drill;
+                yield return SleepSettled(radar, true);
+                Log("sleep drill during (" + Look() + "): " + SleepLine(radar));
+                wrong += SleepWrong(radar, expectedDuring);
+                yield return SleepPicture();
+                if (FFXU.Runtime.Looks.LiveLook.Switchable)
+                {
+                    FFXU.Runtime.Looks.LiveLook.Set(!classic0, "blitz self-test");
+                    switched = true;
+                    yield return SleepSettled(radar, true);
+                    Log("sleep drill during (" + Look() + "): " + SleepLine(radar));
+                    wrong += SleepWrong(radar, expectedDuring);
+                    yield return SleepPicture();
+                    FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz self-test");
+                    switched = false;
+                }
+                radar.AsleepForTest = null;
+                yield return SleepSettled(radar, false);
+                Log("sleep drill after (" + Look() + "): " + SleepLine(radar));
+                wrong += SleepAfterWrong(radar.State, radar.PlayerIsTeamB, beforeAsleep);
+                yield return SleepPicture("sleep-after");
+            }
+            finally
+            {
+                radar.AsleepForTest = null;
+                if (switched) FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz self-test");
+            }
+            if (wrong.Length > 0) Finish(false, "sleep drill: wrong markers:" + wrong);
+            else Finish(true, "sleep drill: swimmers " + string.Join(",", drill)
+                + " darkened while asleep, every marker back to normal after");
         }
 
         private static void Log(string line) => Debug.Log("ffx selftest blitz: " + line);

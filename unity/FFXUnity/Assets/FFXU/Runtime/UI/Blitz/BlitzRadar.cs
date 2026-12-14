@@ -12,7 +12,8 @@ namespace FFXU.Runtime.UI.Blitz
     /// <summary>
     /// A top-down view of the whole sphere pool while a blitzball match runs: rotated so the opponents' goal is always on
     /// the left edge and ours on the right, with coloured goal bars on both edges, the player's team in blue, the opponents
-    /// in orange, keepers as squares, heading arrows, the ball, and a ring on the holder; over the top corners sit the
+    /// in orange, keepers as squares, heading arrows, the ball, and a ring on the holder; a swimmer the game has
+    /// asleep keeps his marker, darkened (lane B362); over the top corners sit the
     /// score and the half's clock. The game's own radar shows only the holder's surroundings; this shows where everyone
     /// is. It reads the native match record (<see cref="BlitzState"/>) once per game update and only while the event is a
     /// <c>bltz</c> event, so outside a match it costs one string test a frame and draws nothing. It never takes input
@@ -69,7 +70,26 @@ namespace FFXU.Runtime.UI.Blitz
         /// <summary>Lane B180: the swimmer the game's pass cursor is on, while "Pass to:" is open.</summary>
         private static readonly Color32 PassRing = new Color32(120, 255, 170, 255);
         private static readonly Color32 PoolEdge = new Color32(170, 220, 255, 150);
-        private static readonly Color32 PoolFill = new Color32(20, 60, 110, 90);
+        internal static readonly Color32 PoolFill = new Color32(20, 60, 110, 90);
+
+        /// <summary>
+        /// A sleeping swimmer's marker (lane B362): his team's colour at this share of its channels, the same dot or
+        /// square and heading arrow. Darker than an awake marker (about a third of its light) and still readable on
+        /// the pool (3.6:1 or better in both team colours); the same in both looks, as the team colours are.
+        /// </summary>
+        internal const float AsleepShade = 0.65f;
+
+        /// <summary>
+        /// The fill of a swimmer's marker, his heading arrow included: <see cref="Ours"/> for a swimmer of ours (slots
+        /// 0-7), <see cref="Theirs"/> for one of theirs (8-15), dimmed while the game has him asleep
+        /// (<see cref="BlitzState.Asleep"/>).
+        /// </summary>
+        internal static Color32 MarkerColour(bool ours, bool asleep)
+        {
+            var c = ours ? Ours : Theirs;
+            if (!asleep) return c;
+            return new Color32((byte)(c.r * AsleepShade), (byte)(c.g * AsleepShade), (byte)(c.b * AsleepShade), c.a);
+        }
 
         private readonly VisualElement _parent, _box, _plot;
         private readonly Label _score, _clock;
@@ -85,6 +105,13 @@ namespace FFXU.Runtime.UI.Blitz
         internal Vector2 Attack = DefaultAttack;
         // whether the player controls Team B (slots 8-15); single-player FFX hard-wires Team A (slots 0-7)
         internal bool PlayerIsTeamB;
+
+        /// <summary>
+        /// Lane B362, self-tests: slots the radar draws as asleep whatever the game says (the direct-state drill, so a
+        /// run needn't land a sleep tech): their status and ticks are written into FFXU's own copy of the record before
+        /// it is decoded, never into the game's memory. Null otherwise.
+        /// </summary>
+        internal int[]? AsleepForTest;
         // each swimmer's direction of travel, from its moves between game updates (when the game's facing is unknown)
         internal readonly HeadingTracker Headings = new HeadingTracker();
         // lane B180: each swimmer's facing as the game holds it, turned smoothly between updates
@@ -354,6 +381,14 @@ namespace FFXU.Runtime.UI.Blitz
             {
                 _lastUpdate = s.Update;
                 int n = game.BlitzState(_buffer);
+                // lane B362: the self-test's drill writes sleep into our copy of the record, never the game's
+                if (AsleepForTest is { Length: > 0 } drill && n >= BlitzState.WireBytes)
+                    foreach (int slot in drill)
+                        if ((uint)slot < BlitzState.Slots)
+                        {
+                            _buffer[800 + slot] = BlitzState.StatusAsleep;
+                            _buffer[816 + 2 * slot] = 0x20; _buffer[817 + 2 * slot] = 0x03; // 800 ticks
+                        }
                 bool was = State.Active;
                 if (n < BlitzState.WireBytes || !State.Decode(_buffer, n)) State.Clear();
                 if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Attack = DefaultAttack; Headings.Reset(); Facings.Reset(); }
@@ -554,7 +589,8 @@ namespace FFXU.Runtime.UI.Blitz
             {
                 if (!Drawn(i) || !State.HasSlot(i)) continue;
                 var at = Bounds.Map(State.X[i], State.Z[i], size, attack);
-                p.fillColor = IsOurs(i, State.Tutorial, PlayerIsTeamB) ? Ours : Theirs;
+                // lane B362: a swimmer the game has asleep keeps his marker, darkened, until he wakes
+                p.fillColor = MarkerColour(IsOurs(i, State.Tutorial, PlayerIsTeamB), State.Asleep(i));
                 p.BeginPath();
                 if (Keeper(i))
                 {
