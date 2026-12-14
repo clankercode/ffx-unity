@@ -54,6 +54,7 @@ namespace FFXU.Runtime.UI
         internal FontAsset TextFontForTest => _textFont;
         private bool _cjkLoaded;
         private readonly List<FontAsset> _fontFallbacks = new();
+        internal List<FontAsset> CjkFallbacks => _fontFallbacks;
         // lane B184 (subtitle-look): the semibold face with its own CJK fallbacks (bold faces first, then the regular
         // ones), so a Japanese line keeps its glyphs and its weight. Since lane B200 bare lines are drawn in Lato Bold
         // (in both looks, lane B216): this is what they fall back to when the bold face is missing.
@@ -430,6 +431,7 @@ namespace FFXU.Runtime.UI
                 if (boldFace != null) _subtitleFallbacks.Add(boldFace);
             }
             _textFont.fallbackFontAssetTable = _fontFallbacks;
+            ModFontRegistry.SyncFallbacks(_fontFallbacks);
             if (haveSubtitle)
             {
                 _subtitleFallbacks.AddRange(_fontFallbacks);

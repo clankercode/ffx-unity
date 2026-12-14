@@ -1,0 +1,23 @@
+id = "boss-bars"
+name = "Boss bars"
+version = "1.0.0"
+api = 14
+enabled = true
+description = "Herald boss HP bars, phase transitions, Overdrive gauges, helper plates, and anchored fiend plates."
+
+[settings]
+hp_visibility = "all"
+boss_bar = true
+hp_numbers = true
+track_glass = true
+track_tint = false
+overkill_style = "crimson"
+multiboss_layout = "lead_row"
+fiends = true
+fiend_theme = "ink"
+fiend_compact = 4
+fiend_visibility = "always"
+fiend_show_name = true
+fiend_show_hp = true
+fiend_overlap = "stack"
+fiend_hud = "move_up"
