@@ -70,6 +70,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             public ClassicLibrary.Instance? Model;
             public double Built, First;
+            public int MirrorRevision = -1;
             // a person's head, from the skeleton as it was bound: the lowest and the highest bone of its top
             // (-2: not looked for yet, -1: not found), and the body's size when it was first framed
             public int Head = -2, Crown = -1;
@@ -1492,14 +1493,15 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 _lists.Add(list = new DrawList { Model = model, Built = -100, First = now });
             }
-            // materials may be replaced under us (other looks): look again now and then, and at once when one of the
-            // kept materials or renderers was destroyed meanwhile (a fade's clone, a look switch: lane B130, CachedDraws)
-            if (now - list.Built < 2)
+            // materials may be replaced under us (other looks, SkinMirrorCull): look again now and then, and at once
+            // when a material was swapped by SkinMirrorCull or destroyed meanwhile (lane B130, CachedDraws)
+            if (now - list.Built < 2 && list.MirrorRevision == SkinMirrorCull.MaterialRevision)
             {
                 if (!CachedDraws.Stale(list.Draws, DrawRendererOf, DrawMaterialOf)) return list;
                 CachedDraws.CountRebuild("battle portraits");
             }
             list.Built = now;
+            list.MirrorRevision = SkinMirrorCull.MaterialRevision;
             list.Draws.Clear();
             foreach (var part in model.Parts)
             {

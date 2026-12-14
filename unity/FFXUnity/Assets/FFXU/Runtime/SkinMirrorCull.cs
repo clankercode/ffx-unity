@@ -42,6 +42,13 @@ namespace FFXU.Runtime
         private readonly List<int> _triBuf = new();
         private readonly List<BoneWeight> _weightBuf = new();
         private readonly List<Matrix4x4> _bindBuf = new();
+        private ClassicLibrary.Instance? _checkedInstance;
+        private int _checkedMeshSwaps = -1;
+        private bool _hasStaticMirror;
+        private bool _anyFlipped;
+
+        /// <summary>For tests/diagnostics: number of full per-renderer sync passes executed (0 on the unmirrored fast path).</summary>
+        internal int FullSyncCount { get; private set; }
 
         internal static float MatrixDet3x3(in Matrix4x4 m) =>
             Vector3.Dot(Vector3.Cross((Vector3)m.GetColumn(0), (Vector3)m.GetColumn(1)), (Vector3)m.GetColumn(2));
@@ -65,9 +72,16 @@ namespace FFXU.Runtime
             return original;
         }
 
-        internal void Sync(ClassicLibrary.Instance? model, ActorFader? fader = null)
+        internal void Sync(ClassicLibrary.Instance? model, ActorFader? fader = null, bool maybeBoneMirrored = true)
         {
             if (model == null) return;
+            if (!ReferenceEquals(_checkedInstance, model) || _checkedMeshSwaps != ClassicLibrary.MeshSwaps)
+                InspectInstance(model);
+            // O(1) early-out: when no bone, bindpose, or static hierarchy node is mirrored and nothing is currently
+            // flipped, skip all renderer/material/matrix work completely.
+            if (!maybeBoneMirrored && !_hasStaticMirror && !_anyFlipped) return;
+
+            FullSyncCount++;
             bool fadeDepthOn = fader != null && fader.DepthOn;
             Texture? fadeDepthTex = fader?.DepthTexture;
             var parts = model.Parts;
@@ -77,6 +91,55 @@ namespace FFXU.Runtime
                 if (r is SkinnedMeshRenderer skin && skin != null && skin.enabled)
                     SyncRenderer(skin, fadeDepthOn, fadeDepthTex);
             }
+            bool anyFlipped = false;
+            for (int i = 0; i < _entries.Count && !anyFlipped; i++)
+            {
+                var af = _entries[i].AppliedFlipped;
+                for (int s = 0; s < af.Length; s++)
+                    if (af[s]) { anyFlipped = true; break; }
+            }
+            _anyFlipped = anyFlipped;
+        }
+
+        private void InspectInstance(ClassicLibrary.Instance model)
+        {
+            _checkedInstance = model;
+            _checkedMeshSwaps = ClassicLibrary.MeshSwaps;
+            _hasStaticMirror = false;
+            Transform? modelRoot = model.Root != null ? model.Root.transform : null;
+            var parts = model.Parts;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (parts[i].Renderer is not SkinnedMeshRenderer skin || skin == null) continue;
+                var mesh = skin.sharedMesh;
+                if (mesh != null)
+                {
+                    _bindBuf.Clear();
+                    mesh.GetBindposes(_bindBuf);
+                    for (int b = 0; b < _bindBuf.Count; b++)
+                    {
+                        float d = MatrixDet3x3(_bindBuf[b]);
+                        if (float.IsFinite(d) && d < 0f) { _hasStaticMirror = true; return; }
+                    }
+                }
+                if (HasNegativeLocalScaleToRoot(skin.transform, modelRoot)
+                    || (skin.rootBone != null && HasNegativeLocalScaleToRoot(skin.rootBone, modelRoot)))
+                {
+                    _hasStaticMirror = true;
+                    return;
+                }
+            }
+        }
+
+        private static bool HasNegativeLocalScaleToRoot(Transform? t, Transform? stopAt)
+        {
+            while (t != null && t != stopAt)
+            {
+                Vector3 s = t.localScale;
+                if (s.x * s.y * s.z < 0f) return true;
+                t = t.parent;
+            }
+            return false;
         }
 
         internal void SyncRenderer(SkinnedMeshRenderer skin, bool fadeDepthOn = false, Texture? fadeDepthTex = null)
@@ -348,6 +411,7 @@ namespace FFXU.Runtime
         {
             for (int i = 0; i < _entries.Count; i++)
                 RestoreAndDestroy(_entries[i]);
+            _anyFlipped = false;
         }
 
         private static void DestroyFlipped(Entry entry)
@@ -377,6 +441,10 @@ namespace FFXU.Runtime
             _triBuf.Clear();
             _weightBuf.Clear();
             _bindBuf.Clear();
+            _checkedInstance = null;
+            _checkedMeshSwaps = -1;
+            _hasStaticMirror = false;
+            _anyFlipped = false;
         }
     }
 }

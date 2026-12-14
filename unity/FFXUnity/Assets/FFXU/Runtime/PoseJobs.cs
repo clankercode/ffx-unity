@@ -241,6 +241,7 @@ namespace FFXU.Runtime
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Buf0;
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Buf1;
         [WriteOnly] public NativeArray<int> SolidCounts;
+        [WriteOnly] public NativeArray<byte> MirroredFlags;
 
         // Matches UnityEngine.Matrix4x4.operator== (Vector4.operator== uses sqrMagnitude < 9.99999944e-11f per column).
         private const float IdentityEpsSq = 9.99999944e-11f;
@@ -253,6 +254,7 @@ namespace FFXU.Runtime
             int scratchBase = task.ScratchStart;
             bool toBuf1 = task.WriteToBuf1 != 0;
             int solidCount = 0;
+            byte mirrored = 0;
 
             for (int i = 0; i < task.BoneCount; i++)
             {
@@ -326,6 +328,8 @@ namespace FFXU.Runtime
                         {
                             if (collapsed || parentSnap || PoseBlend.NeedsSnapDet(gDet))
                                 local.Solid = NativePose.SnapOnly;
+                            if (gDet < 0f || local.Scale.x * local.Scale.y * local.Scale.z < 0f)
+                                mirrored = 1;
                             outPose = local;
                             GlobalsScratch[scratchBase + i] = math.mul(p, float4x4.TRS(local.Position, local.Rotation, local.Scale));
                             solidCount++;
@@ -338,10 +342,15 @@ namespace FFXU.Runtime
                 else Buf0[descIdx] = outPose;
 
                 if (!posed)
+                {
+                    float3 rs = desc.RestPose.Scale;
+                    if (rs.x * rs.y * rs.z < 0f) mirrored = 1;
                     GlobalsScratch[scratchBase + i] = math.mul(p, desc.RestMatrix);
+                }
             }
 
             SolidCounts[taskIndex] = solidCount;
+            MirroredFlags[taskIndex] = mirrored;
         }
     }
 
@@ -461,6 +470,7 @@ namespace FFXU.Runtime
         private NativeArray<byte> _hasElement;
         private NativeArray<float4x4> _globalsScratch;
         private NativeArray<int> _solidCounts;
+        private NativeArray<byte> _mirroredFlags;
         private NativeArray<NativePose> _overridePoses;
 
         // Lane B168/B169: the retarget pass, created only once a retargeted character is in the roster (never in Classic).
@@ -613,6 +623,9 @@ namespace FFXU.Runtime
                         int tmp = d.PastSolidCount;
                         d.PastSolidCount = d.PresentSolidCount;
                         d.PresentSolidCount = tmp;
+                        bool tmpMir = d.PastHasMirroredBone;
+                        d.PastHasMirroredBone = d.PresentHasMirroredBone;
+                        d.PresentHasMirroredBone = tmpMir;
                     }
                     _pendingDecodes.Add(new PendingDecode
                     {
@@ -650,6 +663,7 @@ namespace FFXU.Runtime
                 EnsureCapacity(ref _hasElement, rawBonesNeeded);
                 EnsureCapacity(ref _globalsScratch, rawBonesNeeded);
                 EnsureCapacity(ref _solidCounts, taskCount);
+                EnsureCapacity(ref _mirroredFlags, taskCount);
 
                 int rawCursor = 0;
                 for (int t = 0; t < taskCount; t++)
@@ -696,14 +710,23 @@ namespace FFXU.Runtime
                     Buf0 = _buf0,
                     Buf1 = _buf1,
                     SolidCounts = _solidCounts,
+                    MirroredFlags = _mirroredFlags,
                 };
                 localsJob.Schedule(taskCount, 1).Complete();
 
                 for (int t = 0; t < taskCount; t++)
                 {
                     var pd = _pendingDecodes[t];
-                    if (pd.IsPresent) pd.Driver.PresentSolidCount = _solidCounts[t];
-                    else pd.Driver.PastSolidCount = _solidCounts[t];
+                    if (pd.IsPresent)
+                    {
+                        pd.Driver.PresentSolidCount = _solidCounts[t];
+                        pd.Driver.PresentHasMirroredBone = _mirroredFlags[t] != 0;
+                    }
+                    else
+                    {
+                        pd.Driver.PastSolidCount = _solidCounts[t];
+                        pd.Driver.PastHasMirroredBone = _mirroredFlags[t] != 0;
+                    }
                 }
 
                 if (probe)
@@ -726,6 +749,7 @@ namespace FFXU.Runtime
                 d.DirectOverride = direct;
                 int overrideOffset = -1;
                 float overrideWeight = 0f;
+                bool overrideMirrored = false;
                 if (!direct && over != null && over.Weight > 0f && over.Position.Length == d.BoneCount)
                 {
                     overrideOffset = overrideCursor;
@@ -734,12 +758,15 @@ namespace FFXU.Runtime
                     for (int b = 0; b < count; b++)
                     {
                         float3 s = over.Scale[b];
+                        float det = s.x * s.y * s.z;
+                        if (det < 0f) overrideMirrored = true;
                         var op = new NativePose(over.Position[b], s, over.Rotation[b]);
-                        if (PoseBlend.NeedsSnapDet(s.x * s.y * s.z)) op.Solid = NativePose.SnapOnly;
+                        if (PoseBlend.NeedsSnapDet(det)) op.Solid = NativePose.SnapOnly;
                         _overridePoses[overrideCursor + b] = op;
                     }
                     overrideCursor += count;
                 }
+                d.OverrideHasMirroredBone = overrideMirrored;
                 _actorParams[i] = new ActorApplyParams
                 {
                     BoneStart = d.BatchOffset,
@@ -1268,6 +1295,7 @@ namespace FFXU.Runtime
             if (_hasElement.IsCreated) _hasElement.Dispose();
             if (_globalsScratch.IsCreated) _globalsScratch.Dispose();
             if (_solidCounts.IsCreated) _solidCounts.Dispose();
+            if (_mirroredFlags.IsCreated) _mirroredFlags.Dispose();
             if (_overridePoses.IsCreated) _overridePoses.Dispose();
             if (_retargetBones.IsCreated) _retargetBones.Dispose();
             if (_retargetTasks.IsCreated) _retargetTasks.Dispose();
