@@ -2914,7 +2914,7 @@ mod tests {
         let b21 = v.battlers.iter().find(|x| x.index == 21).unwrap();
         assert_eq!(b21.flags & 0x40, 0, "monster without +0x718 never sets limit_bar");
 
-        // Encoded FXBV carries BATTLER=80 and status_mask at +72..+80
+        // Encoded FXBV carries BATTLER=88 and status_mask at +72..+80
         let wire = encode(&v);
         assert_eq!(wire[40] as usize, BATTLER);
         let at0 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 0).unwrap();
