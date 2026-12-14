@@ -203,7 +203,16 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
   })
   boss_group_created = true
 
-  -- Watermark on final form (crimson soft glow behind boss name)
+  -- Phase change detection on main boss
+  local phase_evt = nil
+  if hp_changed_events then
+    for i = 1, #hp_changed_events do
+      local e = hp_changed_events[i]
+      if e.type == "phase" and e.slot == lead.slot then phase_evt = e break end
+    end
+  end
+
+  -- Watermark on final form (crimson soft glow behind boss name; fades in on final-form transition)
   ffxu.draw.text("boss_watermark", {
     group = "boss",
     text = "FINAL FORM",
@@ -217,30 +226,24 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     watermark = true,
     opacity = final_form and 0.28 or 0,
     visible = final_form,
+    phase = (phase_evt ~= nil and final_form),
   })
-
-  -- Phase change detection on main boss
-  local phase_evt = nil
-  if hp_changed_events then
-    for i = 1, #hp_changed_events do
-      local e = hp_changed_events[i]
-      if e.type == "phase" and e.slot == lead.slot then phase_evt = e break end
-    end
-  end
 
   local old_epithet = nil
   if phase_evt then
     old_epithet = cat.epithet(lead.monster_id, phase_evt.from_stage, lead.stages, lead.scene)
   end
 
-  -- Epithet
+  -- Epithet (1.5x reference letter spacing so Cinzel subtitle clearly breathes; shrinks to fit plate on long titles)
   ffxu.draw.text("boss_epithet", {
     group = "boss",
     text = epithet or "",
     old_text = old_epithet or "",
     font = "cinzel",
     size = 15.6,
-    letter_spacing = 5,
+    letter_spacing = 7.5,
+    plate_margin = 40,
+    min_scale = 0.6,
     align = "center",
     x = 0,
     y = 19,
@@ -520,7 +523,9 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
     text = subtitle,
     font = "cinzel",
     size = 15.6,
-    letter_spacing = 5,
+    letter_spacing = 7.5,
+    plate_margin = 40,
+    min_scale = 0.6,
     align = "center",
     x = 0,
     y = 19,

@@ -3482,3 +3482,45 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   fight (build 179). A movie closed mid-read (a quick load at 0.5 s) parks its read in `MovieView._left`, and
   `AskStock()` drops it without `_asks.Ended()`: the one-ask gate stays live, so no later movie is ever asked for
   (name card, ended at 10 s). From B226 movie-watch (2871994f9, 12-11), in every build since.
+- **grant-ap-spheres review landed 7c242c30e** (d5e7662ac was the owner's request; agy Neon quick review: land, 3
+  fixes: AP/item grants refused during an active save load, fresh state pushed before menu action and cheat
+  callbacks, the filter box loses focus on rich clicks). Batch 6 POSTLAND OK (native + compile + union EditMode).
+  Owner check 310.
+- **B339 sin-airship landed 3b577de47** (96fe6a296; agy Neon review: land with follow-ups, 5 fix commits; 235/235,
+  sweep 3/3): mirrored actor roots (det < 0) no longer turn a left/right mirror into an up/down flip (Sin's Right
+  Fin, Gemini B: owner 2154); per-actor winding on mirrored skinned bones (`SkinMirrorCull`, O(1) when nothing is
+  mirrored); Cid's CTB slot shows the airship (icon type 0x17). Follow-ups: Overdrive Sin attack live check plus the
+  boss-bars gallery; a single submesh mixing both bone parities would need splitting. Owner check 308.
+- **B340 final-form-blur landed 4dce11290** (5ff69bcad; agy Neon quick review: land, 2 fixes: mod/watermark SDF
+  atlases freed on HUD teardown and quit, pooled labels refresh metrics when switching watermark/normal). Owner
+  check 309.
+- **Owner reports 2026-12-14 21:21-22:33 (build 179, 20):** movies → B347 (ready, in review); Gemini B upside down →
+  B339 (landed); Sphere Grid labels (2214/2218/2227) → **B348 sphere-grid-labels** (agy); fiend bar vs command
+  menu jitter, capture counter overlaps (2147/2157 + the build-171 counter/minimap note) → **B349 hud-overlaps**
+  (agy); Triangle-menu mouse Back, scroll bars, overdrive hover text (2121/2133/2205) → **B350 menu-chrome** (agy).
+  Queued: Sin water harsh edges and too reflective in Remastered (sins00 2143 x2); game speed has no effect in the
+  sins02 field (2211, cause unproven); Leaping Swing ground-effect texture error and similar moves (2233); Anima's
+  CTB avatar too wide from her chains (2148); map fog of war + forced-direction waterfalls (2150, feature); recheck
+  Sinspawn Genais kill/overkill on bars after B338 (1919, build 177).
+- **B341 keeper-battlefield landed 8e5e6d4c9** (62097a78c; agy Neon review: land, 3 fixes: truncated 2D layer link
+  reads never set the flag, `LayerStates.Reset` clears Flags/Update, an active rebuilt room hides on camera-less
+  frames). The game unlinks dome02's 2D layers for the fight (`rcbgScene +0` bit 0 via Native 0x802c/0x802d);
+  `FLAG_LAYERS_UNLINKED` now hides them, their fills and SSAO. Native 747/0/4, 36/36, sweep 3/3; POSTLAND OK. Owner
+  check 311 (also the owner's "mines don't show" in this fight). Follow-up: `ClassicProjectedLayer.shader` doesn't
+  read per-layer `_LayerAlpha` for rooms that fade single 2D layers with `MapPartSetAlpha`.
+- **B347 movie-ask-stuck landed 112fd255e** (effe4f902; agy Neon review: land, 3 fixes: a read failing to start
+  twice fails the movie, the self-test blames the gate on zero asks, a delivered stock file satisfies any queued
+  ask so no redundant second read). The one-ask gate keeps the parked read and frees on every close; a 3 s watchdog
+  logs the gate state once and asks. 201/201, live reload-over-movie PASS (picture at 6.09 s), sweep 3/3; POSTLAND
+  OK. Owner check 312 (the owner's "missing" BMB_us/SIN_us, build 179).
+- **B348 sphere-grid-labels landed 479e18ed3** (54402050b; agy Neon review: land, 3 fixes: inspector buttons at
+  panel 0.80, inspector vs the wide panel, sweep banner and toast clamped to the dock). 79/79, live 2 sizes, sweep
+  3/3. Owner check 313. B358 sphere-stock builds on it.
+- **B349 hud-overlaps landed 3f51b9320** (8e42d45f9; agy Neon review: land, opt-in anchored `avoid_hud` and
+  translate-only placement). Shared `HudAvoidance` keep-out; capture panel top left; encounter counter off the
+  minimap. Lead resolved a `ModHudView.cs` conflict with B338 (both sides; `TryGetGroupShown` stays public). Owner
+  check 314. Follow-up: player-dragged mod windows (if added) keep `AvoidHud = false`.
+- **B350 menu-chrome landed ada948170** (99c5b7bc6; agy Neon review: land with follow-ups, 2 fix rounds: Back guards
+  and no double cancel, hover cleared on click/scroll, Shop hover). 207/207, live 2 sizes, sweep 3/3. Owner check
+  315. Follow-up: hover footer descriptions for Customize/Aeons ability rows, Equipment auto-abilities, the Sphere
+  Grid Use-Sphere rows and Arena/Help rows.

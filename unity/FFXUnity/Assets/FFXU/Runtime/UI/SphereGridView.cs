@@ -158,6 +158,15 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _toolbar;
         private readonly Button _btnZoomReadout;
         private readonly Button _btnRegions;
+        private readonly Button _btnBack;
+        private bool _backRequested;
+        private double _backHoldUntil;
+        private const double BackHoldSeconds = 0.35;
+        internal Button BackButton => _btnBack;
+        /// <summary>EditMode test seam: intercepts Back button Cancel taps (scan, updates) when no GameHost is running.</summary>
+        internal Action<int, int>? BackTapForTest;
+        internal bool ClickBackForTest(double now = -1.0) =>
+            RequestBack(now < 0.0 ? Time.realtimeSinceStartupAsDouble : now);
 
         // Pooled world-space floating labels (zero per-frame alloc)
         private readonly ChrTag[] _chrTags = new ChrTag[SphereGridBoard.MaxCharacters];
@@ -650,6 +659,15 @@ namespace FFXU.Runtime.UI
             _btnRegions.AddToClassList("sg-tool-btn");
             _toolbar.Add(_btnRegions);
 
+            var sep3 = new VisualElement { pickingMode = PickingMode.Ignore };
+            sep3.AddToClassList("sg-tool-sep");
+            _toolbar.Add(sep3);
+
+            _btnBack = new Button(OnBackClicked) { name = "sphere-back-btn", text = "Back", focusable = false };
+            _btnBack.AddToClassList("sg-tool-btn");
+            _btnBack.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            _toolbar.Add(_btnBack);
+
             _root.Add(_toolbar);
 
             Ui.Show(_root, false);
@@ -857,6 +875,26 @@ namespace FFXU.Runtime.UI
             return true;
         }
 
+        private void OnBackClicked() => RequestBack(Time.realtimeSinceStartupAsDouble);
+
+        private bool RequestBack(double now)
+        {
+            if (!_open || now < _backHoldUntil) return false;
+            if (HandleEscape())
+            {
+                _backHoldUntil = now + BackHoldSeconds;
+                return true;
+            }
+            if (BackTapForTest != null)
+            {
+                _backHoldUntil = now + BackHoldSeconds;
+                BackTapForTest(PcMenuRouting.CancelScan, 2);
+                return true;
+            }
+            _backRequested = true;
+            return true;
+        }
+
         /// <summary>
         /// Runs inside <c>GameHost.Update</c> BEFORE <see cref="GameInput.Poll"/> so Sphere Grid shortcuts (Square
         /// Move &amp; Sweep in Move mode, Numpad +/- zoom) are withheld on frame 0 without leaking to FFX or
@@ -918,10 +956,31 @@ namespace FFXU.Runtime.UI
         {
             if (!_open || !s.SphereGrid.Open || blocked)
             {
+                _backRequested = false;
                 if (_driver.Active) _driver.Cancel();
                 // Lane B332: the grid is closed, gone or blocked, or the goal was stopped: the hold goes with the run
                 SyncAutoInput(host);
                 return;
+            }
+
+            if (_backRequested)
+            {
+                _backRequested = false;
+                if (host != null && !host.Captured && !RoomMap.MapView.Active && !StateOverlay.FullOpen
+                    && s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+                    && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+                    && !s.Menus.EscMenu && (s.Menus.MainMask & (0x3000u | CutsceneSkip.NameEntryMask)) == 0
+                    && now >= _backHoldUntil)
+                {
+                    if (HandleEscape())
+                    {
+                        _backHoldUntil = now + BackHoldSeconds;
+                    }
+                    else if (host.TapUpdatesIfIdle(PcMenuRouting.CancelScan, 2))
+                    {
+                        _backHoldUntil = now + BackHoldSeconds;
+                    }
+                }
             }
 
             // Smooth 60-160 FPS camera/zoom ease, world-space label tracking, hover tooltip & animations every frame!
@@ -1080,6 +1139,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_root, show);
             if (!show)
             {
+                _backRequested = false;
                 if (_viewValid)
                 {
                     _viewValid = false;

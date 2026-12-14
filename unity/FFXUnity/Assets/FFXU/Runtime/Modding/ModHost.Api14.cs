@@ -471,6 +471,7 @@ namespace FFXU.Modding
             if (!t.Get("x").IsNil()) x.X = (float)Clamp(Number(t, "x", x.X), -4000, 4000);
             if (!t.Get("y").IsNil()) x.Y = (float)Clamp(Number(t, "y", x.Y), -4000, 4000);
             if (!t.Get("max_width").IsNil()) x.MaxWidth = (float)Clamp(Number(t, "max_width", x.MaxWidth), 0, 2400);
+            if (!t.Get("plate_margin").IsNil()) x.PlateMargin = (float)Clamp(Number(t, "plate_margin", x.PlateMargin), 0, 300);
             if (!t.Get("min_scale").IsNil()) x.MinScale = (float)Clamp(Number(t, "min_scale", x.MinScale), 0.3, 1);
             if (!t.Get("visible").IsNil()) x.Visible = t.Get("visible").CastToBool();
             if (!t.Get("uppercase").IsNil()) x.Uppercase = t.Get("uppercase").CastToBool();
