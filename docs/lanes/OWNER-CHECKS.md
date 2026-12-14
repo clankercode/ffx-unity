@@ -2252,6 +2252,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      2D rooms (Besaid beach, the Farplane gates) look as before, also after F7.
      Result:
 
+312. **Movies after a load over a movie** (B347 movie-ask-stuck, 112fd255e). Load a save (or quick-load) while a
+     movie is starting; then reach the next movie (the Sin fights: BMB, SIN): it plays its picture, not a name card
+     that ends after 10 s. The fix covers every movie in the session, not only the next one.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

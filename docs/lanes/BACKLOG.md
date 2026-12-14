@@ -3508,3 +3508,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `FLAG_LAYERS_UNLINKED` now hides them, their fills and SSAO. Native 747/0/4, 36/36, sweep 3/3; POSTLAND OK. Owner
   check 311 (also the owner's "mines don't show" in this fight). Follow-up: `ClassicProjectedLayer.shader` doesn't
   read per-layer `_LayerAlpha` for rooms that fade single 2D layers with `MapPartSetAlpha`.
+- **B347 movie-ask-stuck landed 112fd255e** (effe4f902; agy Neon review: land, 3 fixes: a read failing to start
+  twice fails the movie, the self-test blames the gate on zero asks, a delivered stock file satisfies any queued
+  ask so no redundant second read). The one-ask gate keeps the parked read and frees on every close; a 3 s watchdog
+  logs the gate state once and asks. 201/201, live reload-over-movie PASS (picture at 6.09 s), sweep 3/3; POSTLAND
+  OK. Owner check 312 (the owner's "missing" BMB_us/SIN_us, build 179).
