@@ -30,6 +30,15 @@ namespace FFXU.Interop
         private static extern int ffxu_unlock_airship_destinations_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
 
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_primers_known(IntPtr g);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern long ffxu_learn_primers(IntPtr g, uint mask);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_learn_primers_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern long ffxu_dev_clear_airship_destinations(IntPtr g);
 
         /// <summary>The most one grant may give a member.</summary>
@@ -39,6 +48,8 @@ namespace FFXU.Interop
         public const int GrantItemsMaxCount = 16;
         /// <summary>The 9 discoverable airship destination bits in SaveData + 0xc81 (Search + Password).</summary>
         public const uint AirshipDiscoverableMask = 0x07f5;
+        /// <summary>The 26 known Al Bhed letter bits (g_SaveData + 0x3d10, save file +0x3d50; lane B365).</summary>
+        public const uint PrimerAllMask = 0x03ff_ffff;
 
         /// <summary>The answer to a <see cref="GrantAp"/> or <see cref="GrantItems"/> ticket.</summary>
         public enum GrantState { Pending, Done, Unknown }
@@ -100,6 +111,35 @@ namespace FFXU.Interop
         /// <summary>The ticket's JSON once the game thread ran it (see the header for its fields).</summary>
         public GrantState UnlockAirshipDestinationsResult(long ticket, out string json) =>
             ReadCheatResult(ticket, ffxu_unlock_airship_destinations_result, out json);
+
+        /// <summary>
+        /// Read-only query of the 26 known Al Bhed letter bits. Returns <c>0..0x03ffffff</c>, or <c>-1</c> when no game
+        /// is loaded.
+        /// </summary>
+        public int PrimersKnown()
+        {
+            if (_game == IntPtr.Zero) return -1;
+            try { return ffxu_primers_known(_game); }
+            catch (EntryPointNotFoundException) { return -1; }
+        }
+
+        /// <summary>
+        /// Queues learning the Al Bhed primers in <paramref name="mask"/> (subset of <see cref="PrimerAllMask"/>) on the
+        /// game thread at the next frame boundary, each letter not known yet picked up as its primer is picked up
+        /// (<c>TkMsImportantSet(0xa004 + bit)</c>). Refused at once with <see cref="LastError"/> set for a mask outside
+        /// the 26 letters or with no game loaded; on the game thread in battle, in the sphere grid, during a room change,
+        /// or while a save is written or loaded. Game menus and the compilation sphere's own screen are allowed.
+        /// </summary>
+        public long LearnPrimers(uint mask)
+        {
+            if (_game == IntPtr.Zero) return 0;
+            try { return ffxu_learn_primers(_game, mask); }
+            catch (EntryPointNotFoundException) { return 0; }
+        }
+
+        /// <summary>The ticket's JSON once the game thread ran it (see the header for its fields).</summary>
+        public GrantState LearnPrimersResult(long ticket, out string json) =>
+            ReadCheatResult(ticket, ffxu_learn_primers_result, out json);
 
         /// <summary>Dev-only self-test seam (not exposed to Lua mods): clears only the 9 discoverable airship bits.</summary>
         public long DevClearAirshipDestinations()

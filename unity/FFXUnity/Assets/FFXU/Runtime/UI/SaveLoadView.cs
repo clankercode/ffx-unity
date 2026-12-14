@@ -42,6 +42,14 @@ namespace FFXU.Runtime.UI
         internal static bool MachineShowsScreen(uint saveState) =>
             saveState is >= 1 and <= 6 or >= 0xb and <= 0x11 or >= 0x15 and <= 0x1b;
 
+        /// <summary>The compilation sphere's own screens: the save machine picking the save to merge (0x15..0x17), merging
+        /// it (0x18) and listing the primers after it (0x19..0x1b). The game's own list stops at slot 199 (lane B365).</summary>
+        internal static bool CompilationSphere(uint saveState) => saveState is >= 0x15 and <= 0x1b;
+
+        /// <summary>True while the compilation sphere's screen is drawn (lane B365: mod API 18 windows for that screen).</summary>
+        internal static bool CompilationSphereOpen(uint saveState, FlashScreens flash) =>
+            CompilationSphere(saveState) && flash != null && flash.Shown > 0;
+
         /// <summary>Loading (0xb..0x11) confirms on the first button (Yes / Load). Saving keeps the game's button.</summary>
         internal static int ConfirmCursor(uint saveState, int gameButton) =>
             saveState is >= 0xb and <= 0x11 ? 0 : gameButton;

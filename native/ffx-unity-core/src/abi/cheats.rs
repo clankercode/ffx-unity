@@ -162,6 +162,66 @@ pub unsafe extern "C" fn ffxu_unlock_airship_destinations_result(
     unsafe { ffxu_grant_ap_result(g, ticket, buf, cap) }
 }
 
+/// Read-only query of the 26 known Al Bhed letter bits (`g_SaveData + 0x3d10`, save file `+0x3d50`). Returns the mask
+/// (`0..=0x03ffffff`), or `-1` when no game is loaded.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_primers_known(g: *mut Game) -> i32 {
+    unsafe {
+        with_game(g, |g| match g.shared() {
+            Some(shared) => cheats::read_primers(shared.arena())
+                .and_then(|m| i32::try_from(m).ok())
+                .unwrap_or(-1),
+            None => -1,
+        })
+    }
+}
+
+/// Queues learning the Al Bhed primers in `mask` (a non-empty subset of `0x03ffffff`): on the game thread at the next
+/// frame boundary each letter not known yet is picked up as the game picks a primer up (`TkMsImportantSet(0xa004 + bit)`:
+/// the primer's key item, then the letter's bit; nothing else is written). Refused at once, with `ffxu_last_error` set,
+/// for a mask that is not a subset of the 26 letters or with no game loaded (lane B363: nothing is written with no game);
+/// on the game thread in battle, with the sphere grid open, during a room change, or while a save is written or loaded.
+/// Game menus and the compilation sphere's own screen are allowed. Returns a ticket (> 0), or 0 when refused at once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_learn_primers(g: *mut Game, mask: u32) -> i64 {
+    unsafe {
+        with_game(g, |g| {
+            if let Err(e) = cheats::check_primer_request(mask) {
+                g.fail(&e);
+                return 0;
+            }
+            // read before anything is queued: with no game loaded nothing reaches the game thread
+            let loaded = g.shared().is_some_and(|shared| cheats::read_primers(shared.arena()).is_some());
+            if !loaded {
+                g.fail("no game is loaded");
+                return 0;
+            }
+            let Some(ticket) = cheats::open_ticket() else {
+                g.fail("too many grants are waiting for the game");
+                return 0;
+            };
+            let queued = g.enqueue_boundary_job(move |exec| {
+                let out = cheats::run_learn_primers(exec, mask);
+                cheats::close_ticket(ticket, out.clone());
+                Ok(format!("learn primers: {out}"))
+            });
+            if !queued {
+                cheats::close_ticket(ticket, r#"{"ok":false,"error":"the game is not running"}"#.into());
+                return 0;
+            }
+            ticket
+        })
+    }
+}
+
+/// The answer for a `ffxu_learn_primers` ticket: -2 while pending, -1 for an unknown ticket, else the length of its JSON
+/// (`{"ok":bool,"error"?:text,"mask_asked":u32,"mask_before":u32,"mask_after":u32,"added":u32,"already":u32}`), written
+/// into `buf` when it fits `cap` with its NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_learn_primers_result(g: *mut Game, ticket: i64, buf: *mut c_char, cap: u32) -> i32 {
+    unsafe { ffxu_grant_ap_result(g, ticket, buf, cap) }
+}
+
 /// Dev-only test seam (not exposed to Lua mods): queues clearing the 9 discoverable airship bits so self-tests on
 /// pre-unlocked developer saves (e.g. devsave 108) can test `0x000 -> 0x004 -> 0x7f5` live.
 #[unsafe(no_mangle)]

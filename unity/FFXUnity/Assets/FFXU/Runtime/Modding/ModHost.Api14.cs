@@ -266,7 +266,7 @@ namespace FFXU.Modding
                 if (!string.Equals(g.ParentId, nextParent, StringComparison.Ordinal)) { g.ParentId = nextParent; if (!isNew) HudVersion++; }
             }
             if (!t.Get("anchor").IsNil()) g.Anchor = (ModHudAnchor)Choice(t, "anchor", HudAnchorNames, 0, where);
-            if (!t.Get("show").IsNil()) g.Show = Show(t);
+            if (!t.Get("show").IsNil()) g.Show = Show(t, m.Manifest.Api);
             if (!t.Get("x").IsNil()) g.X = (float)Clamp(Number(t, "x", g.X), -4000, 4000);
             if (!t.Get("y").IsNil()) g.Y = (float)Clamp(Number(t, "y", g.Y), -4000, 4000);
             if (!t.Get("width").IsNil()) g.Width = (float)Clamp(Number(t, "width", g.Width), 0, 2400);
