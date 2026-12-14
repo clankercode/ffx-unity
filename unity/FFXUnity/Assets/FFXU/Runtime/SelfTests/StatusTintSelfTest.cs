@@ -87,6 +87,7 @@ namespace FFXU.Runtime
 
         private Vector3 _minTint, _maxTint;
         private Vector3 _monsterMinTint;
+        private bool _sawGreenSample, _sawRedSample;
         private int _tintSamples;
 
         private int _shotStage;
@@ -302,14 +303,17 @@ namespace FFXU.Runtime
             Vector3 raw = world.StoneLook.RawTintOf(_partySlot);
             _minTint = Vector3.Min(_minTint, raw);
             _maxTint = Vector3.Max(_maxTint, raw);
+            if (raw.x <= 0.65f && raw.y >= 0.95f && raw.z <= 0.65f) _sawGreenSample = true;
+            if (raw.x >= 0.95f && raw.y <= 0.65f && raw.z <= 0.65f) _sawRedSample = true;
             if (c.IncludeMonster && _monsterBattler >= 0)
                 _monsterMinTint = Vector3.Min(_monsterMinTint, world.StoneLook.RawTintOf(_monsterSlot));
             _tintSamples++;
 
-            // Collect at least 1.85s (0.25s settle + 1.6s > 1 full 32-update pulse cycle) so both trough and peak are observed.
-            if (now - _stepSince < 1.85) return;
+            // Collect at least 1.85s (2.55s for alternating zombie-berserk so both 32-update cycles complete).
+            double need = c.Name == "zombie-berserk" ? 2.55 : 1.85;
+            if (now - _stepSince < need) return;
 
-            bool ok = ValidateCase(c, _minTint, _maxTint, world.StoneLook.RawIsPetrified(_partySlot), out string detail);
+            bool ok = ValidateCase(c, _minTint, _maxTint, world.StoneLook.RawIsPetrified(_partySlot), _sawGreenSample, _sawRedSample, out string detail);
             string monsterInfo = c.IncludeMonster && _monsterBattler >= 0
                 ? $" monsterMin=({_monsterMinTint.x:F3},{_monsterMinTint.y:F3},{_monsterMinTint.z:F3})"
                 : "";
@@ -782,10 +786,12 @@ namespace FFXU.Runtime
             _minTint = new Vector3(2f, 2f, 2f);
             _maxTint = Vector3.zero;
             _monsterMinTint = new Vector3(2f, 2f, 2f);
+            _sawGreenSample = false;
+            _sawRedSample = false;
             _tintSamples = 0;
         }
 
-        private static bool ValidateCase(StatusCase c, Vector3 min, Vector3 max, bool petrified, out string detail)
+        private static bool ValidateCase(StatusCase c, Vector3 min, Vector3 max, bool petrified, bool sawGreen, bool sawRed, out string detail)
         {
             switch (c.Name)
             {
@@ -795,10 +801,14 @@ namespace FFXU.Runtime
                     detail = "expected green trough (<=0.62, ~1.0, <=0.62) and peak (>=0.93)";
                     return false;
                 case "berserk":
-                case "zombie-berserk":
                     if (min.y <= 0.62f && min.z <= 0.62f && min.x >= 0.96f && max.y >= 0.93f)
-                    { detail = c.Name == "berserk" ? "red pulse verified" : "berserk-over-zombie priority verified"; return true; }
+                    { detail = "red pulse verified"; return true; }
                     detail = "expected red trough (~1.0, <=0.62, <=0.62) and peak (>=0.93)";
+                    return false;
+                case "zombie-berserk":
+                    if (sawRed && sawGreen && max.x >= 0.93f && max.y >= 0.93f)
+                    { detail = "alternating berserk-red + zombie-green wave verified"; return true; }
+                    detail = $"expected both red and green alternating troughs (sawRed={sawRed}, sawGreen={sawGreen})";
                     return false;
                 case "curse":
                     if (min.x <= 0.25f && min.y <= 0.25f && min.z <= 0.25f && max.x >= 0.93f)
