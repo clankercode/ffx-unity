@@ -450,6 +450,26 @@ namespace FFXU.Runtime.UI
             if (element != null) SelfTestInput.SendPointer(element, click, pointerType);
         }
 
+        /// <summary>
+        /// Lane B318 (speed-16x): a mouse's click on a UI Toolkit <see cref="Button"/>: the press and the release its
+        /// Clickable acts on. (<see cref="SelfTestInput.SendPointer"/>'s mouse click is a bare ClickEvent, which the game's
+        /// MenuList rows take and a Button does not.)
+        /// </summary>
+        private static void MouseClick(Button button)
+        {
+            var at = button.worldBound.center;
+            using (var down = PointerDownEvent.GetPooled(new UnityEngine.Event { type = UnityEngine.EventType.MouseDown, button = 0, mousePosition = at }))
+            {
+                down.target = button;
+                button.SendEvent(down);
+            }
+            using (var up = PointerUpEvent.GetPooled(new UnityEngine.Event { type = UnityEngine.EventType.MouseUp, button = 0, mousePosition = at }))
+            {
+                up.target = button;
+                button.SendEvent(up);
+            }
+        }
+
         private bool FieldReady(Snapshot s, double now)
         {
             if (s.World.Map != 70 || !s.World.PlayerControl || !WorldReady(s)) { _readySince = -1; return false; }
@@ -507,15 +527,21 @@ namespace FFXU.Runtime.UI
             if (_phase < 23)
             {
                 // Lane B318 (speed-16x): then 3 s of the run's own speed for the log (x1, x3 and x16 compared: --speed=)
-                if (SpeedStep(ui, host, now)) { _phase = 23; _rateFrom = s.Update; _rateAt = now; _rateFrames = Time.frameCount; }
+                if (SpeedStep(ui, host, now))
+                {
+                    _phase = 23; _rateFrom = s.Update; _rateAt = now; _rateFrames = Time.frameCount;
+                    host.Game?.Timing(); // opens the host's timing window for the same 3 s
+                }
                 return;
             }
             if (now - _rateAt < 3) return;
             double seconds = now - _rateAt;
             double rate = (s.Update - _rateFrom) / seconds;
+            double frames = (Time.frameCount - _rateFrames) / seconds;
             Debug.Log($"ffx selftest: game update rate {rate:F1} updates a second at x{UserSettings.SpeedNumber(host.Game.Speed)} "
-                + $"({rate / 30:0.00}x of the 30 at x1), {(Time.frameCount - _rateFrames) / seconds:F0} frames a second drawn, "
-                + $"{rate / Math.Max(1, Time.frameCount - _rateFrames):0.00} updates a frame, in {s.World.Level}");
+                + $"({rate / 30:0.00}x of the 30 at x1), {frames:F0} frames a second drawn, {rate / Math.Max(0.001, frames):0.00} updates a frame, in {s.World.Level}");
+            // the host's own split of the window: what the game thread spent per update (its work, its waits, the limiter's sleep)
+            if (host.Game?.Timing() is { Length: > 0 } timing) Debug.Log($"ffx selftest: host timing over the window: {timing}");
             Finish(true, $"the speed step applied, saved, named and hid its notice; {rate:F1} updates a second at x{UserSettings.SpeedNumber(host.Game.Speed)}");
         }
 
@@ -553,7 +579,7 @@ namespace FFXU.Runtime.UI
                     if (next != UserSettings.SpeedIndex(UserSettings.Current.Speed))
                     {
                         _clickedSpeed = UserSettings.Current.Speed;
-                        SelfTestInput.SendPointer(row.Buttons[next], true, "mouse");
+                        MouseClick(row.Buttons[next]);
                     }
                     _entered = now;
                     break;
