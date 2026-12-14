@@ -531,9 +531,9 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"timed out opening {label} (mask=0x{host.View.Current?.Menus.MainMask:X} pickerOpen={ui.Field.PickerOpen})");
                     yield break;
                 }
-                if (now - lastConfirm > 0.65 && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady))
+                if (now - lastConfirm > 0.65 && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady)
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan))
                 {
-                    host.TapUpdates(ConfirmScan);
                     lastConfirm = now;
                 }
                 yield return null;
@@ -591,7 +591,7 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"stalled waiting for {label} after {StallSeconds:F1}s");
                     yield break;
                 }
-                host.TapUpdates(scan);
+                SelfTestInput.TapIfIdle(host, scan);
                 yield return WaitUpdates(host, 8);
             }
         }

@@ -366,6 +366,7 @@ namespace FFXU.Runtime
                 SettleFocus();
                 FfxuKeys.TickBlocked();
                 UI.Ui.Instance?.Pause?.ReadOpenInput(this, game);
+                UI.Ui.Instance?.ReadIntroSkipInput(this, game);
                 bool paused = game.IsPaused || (View.Current?.World.Paused ?? false);
                 bool inputBlocked = !_focused || StartupPackPending || _captors.Count != 0
                     || (UI.Ui.Instance?.Pause?.Blocking ?? false)
@@ -645,8 +646,10 @@ namespace FFXU.Runtime
         /// captures, and not while <see cref="HoldAutoInput">FFXU's own input holds</see> the game's focus).
         /// </summary>
         public void TapUpdates(int scan, int updates = 2) => _input.TapUpdates(scan, updates);
+        internal bool TapUpdatesIfIdle(int scan, int updates = 2) => _input.TapUpdatesIfIdle(scan, updates);
         internal void ClearTap(int scan) => _input.ClearTap(scan);
         internal bool IsScanTapBusy(int scan) => _input.IsScanTapBusy(scan);
+        internal GameInput Input => _input;
 
         private bool Fail(string why)
         {

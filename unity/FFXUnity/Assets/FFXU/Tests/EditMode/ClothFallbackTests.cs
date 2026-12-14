@@ -642,7 +642,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(most, Is.LessThan(1e-2f));
         }
 
-        /// <summary>40 surfaces of Yuna's sleeve size (~60 free slots each) step in well under a millisecond.</summary>
+        /// <summary>40 surfaces of Yuna's sleeve size (~60 free slots each) step in well under a millisecond (0.45 on
+        /// an idle box). The limit is held against the machine's speed at the moment (<see cref="LoadFreeTiming"/>):
+        /// a fixed one in ms failed on a loaded box (6.9 ms) while measuring the load, not the code.</summary>
         [Test]
         public void FortySurfacesStepCheaply()
         {
@@ -665,13 +667,17 @@ namespace FFXU.Tests.EditMode
                 for (int k = 0; k < states.Count; k++) ClothFallback.AfterJob(states[k], results[k], ClothFallbackJob.BatchStart[k], 0);
             }
             for (int f = 0; f < 10; f++) Frame(f);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
             const int Frames = 100;
-            for (int f = 10; f < 10 + Frames; f++) Frame(f);
-            double ms = sw.Elapsed.TotalMilliseconds / Frames;
+            // 0.125 of the machine loop a frame on an idle box (0.46 ms against 3.7 ms), 0.19 with the editor on two
+            // cores. 4x the idle figure is the limit: a starved box slows the job's threads a little more than the loop
+            // (two cores shared with four busy loops: 3.3 ms a frame, the loop 11.9 ms, the ratio 0.28), and the
+            // review's mutation, a 10x slower step, reads 1.02 a frame
+            const double FramePerMachineMs = 0.50;
+            var least = LoadFreeTiming.Least(() => { for (int f = 10; f < 10 + Frames; f++) Frame(f); });
             int free = 0; foreach (var s in states) free += s.Topo!.Free;
-            TestContext.WriteLine($"40 surfaces, {free} free slots: {ms:F3} ms a frame (editor)");
-            Assert.That(ms, Is.LessThan(5.0), "a frame of 40 surfaces");
+            TestContext.WriteLine($"40 surfaces, {free} free slots: {least.WorkMs / Frames:F3} ms a frame with the machine loop at {least.MachineMs:F2} ms " +
+                $"({least.Ratio / Frames:F4} of it a frame; an idle box gives about 0.125, the limit {FramePerMachineMs})");
+            Assert.That(least.Ratio / Frames, Is.LessThan(FramePerMachineMs), "a frame of 40 surfaces");
 
             // zero GC a frame once warm (the step, the hand-back and the atlas copy)
             for (int f = 0; f < 5; f++) Frame(f);
@@ -1148,15 +1154,22 @@ namespace FFXU.Tests.EditMode
                 for (int k = 0; k < states.Count; k++) ClothFallback.AfterJob(states[k], results[k], true, 0, true, 0);
             }
             for (int w = 0; w < 3; w++) CutFrame();
-            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
-            var sw = System.Diagnostics.Stopwatch.StartNew();
             const int Runs = 10;
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
             for (int r = 0; r < Runs; r++) CutFrame();
-            double avgMs = sw.Elapsed.TotalMilliseconds / Runs;
             long alloc = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
-            TestContext.WriteLine($"40 surfaces 36-step Burst Start settle: {avgMs:F3} ms/cut, {alloc} B allocated over {Runs} cuts");
-            Assert.AreEqual(0, alloc, "0 B GC during Burst cut settles");
-            Assert.That(avgMs, Is.LessThan(25.0), "40-surface Burst cut settle runs fast");
+            Assert.AreEqual(0, alloc, $"0 B GC during {Runs} Burst cut settles");
+
+            // The cost, against the machine's speed at the moment (LoadFreeTiming; a fixed 25 ms failed on a loaded
+            // box at 59.7 ms): 2.8 of the machine loop a cut on an idle box (10.2 ms against 3.7 ms), 4.2 with the
+            // editor on two cores. 5x the idle figure is the limit: a starved box slows the job's threads more than
+            // the loop (two cores shared with four busy loops: 71 ms a cut, the loop 8 ms, the ratio 8.9), and the
+            // review's mutation, a 10x slower settle, reads 28 a cut
+            const double CutPerMachineMs = 14.0;
+            var least = LoadFreeTiming.Least(() => { for (int r = 0; r < Runs; r++) CutFrame(); });
+            TestContext.WriteLine($"40 surfaces 36-step Burst Start settle: {least.WorkMs / Runs:F3} ms/cut with the machine loop at {least.MachineMs:F2} ms " +
+                $"({least.Ratio / Runs:F3} of it a cut; an idle box gives about 2.8, the limit {CutPerMachineMs}), {alloc} B allocated over {Runs} cuts");
+            Assert.That(least.Ratio / Runs, Is.LessThan(CutPerMachineMs), "40-surface Burst cut settle runs fast");
         }
     }
 }

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using FFXU.Runtime.Effects;
 using UnityEngine;
 
 namespace FFXU.Runtime.UI.SphereGrid
@@ -405,8 +406,9 @@ namespace FFXU.Runtime.UI.SphereGrid
                         xs.Add(nd.X);
                         ys.Add(nd.Y);
                     }
-                    xs.Sort();
-                    ys.Sort();
+                    // lane B315: FloatSort gives the order of List<float>.Sort() without a comparer a call
+                    FloatSort.Sort(xs);
+                    FloatSort.Sort(ys);
                     float medX = xs[coreCount >> 1];
                     float medY = ys[coreCount >> 1];
 
@@ -418,7 +420,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                         float dy = nd.Y - medY;
                         dists.Add((float)Math.Sqrt(dx * dx + dy * dy));
                     }
-                    dists.Sort();
+                    FloatSort.Sort(dists);
                     float medDist = dists[coreCount >> 1];
                     float maxDist = medDist > 1e-3f ? 2f * medDist : float.MaxValue;
 

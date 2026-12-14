@@ -1,5 +1,6 @@
 using System;
 using FFXU.Api;
+using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 
@@ -68,6 +69,16 @@ namespace FFXU.Tests
             Assert.That(result, Is.EqualTo(CutsceneSkip.TriggerResult.Ignored));
             Assert.That(skip.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.0));
+        }
+
+        /// <summary>Lane B318 (speed-16x): the skip keeps its own top speed, x8, now that the speed list goes to x16. Its taps
+        /// and holds are counted in game updates and were tried at x8; x12 and x16 have not been shown to work in cutscenes.</summary>
+        [Test]
+        public void TheSkipSpeedStaysAtEightWhateverTheSpeedListsTopIs()
+        {
+            Assert.That(CutsceneSkip.SkipSpeed, Is.EqualTo(8.0));
+            Assert.That(UserSettings.Speeds, Does.Contain(CutsceneSkip.SkipSpeed), "a speed the game takes");
+            Assert.That(UserSettings.MaxSpeed, Is.GreaterThan(CutsceneSkip.SkipSpeed), "the list has faster speeds, which the skip leaves alone");
         }
 
         [Test]

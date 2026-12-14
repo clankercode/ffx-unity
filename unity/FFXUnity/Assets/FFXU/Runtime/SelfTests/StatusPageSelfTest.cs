@@ -382,10 +382,10 @@ namespace FFXU.Runtime.SelfTests
                         yield break;
                     }
                     // A re-tap only once the last one was played: on a slow box a second queued Triangle would shut
-                    // the menu the first one opened (review B310).
-                    if ((ms?.Menus.MainMask ?? 0) == 0 && now - lastTriangle > 1.5 && !host.IsScanTapBusy(TriangleScan))
+                    // the menu the first one opened (review B310, lane B313).
+                    if ((ms?.Menus.MainMask ?? 0) == 0 && now - lastTriangle > 1.5
+                        && SelfTestInput.TapIfIdle(host, TriangleScan))
                     {
-                        host.TapUpdates(TriangleScan);
                         lastTriangle = now;
                     }
                     yield return null;
@@ -452,10 +452,10 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, _stall.Message);
                     yield break;
                 }
-                if (now - lastConfirm > 0.65 && !host.IsScanTapBusy(ConfirmScan)
-                    && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady))
+                if (now - lastConfirm > 0.65
+                    && (!ui.Field.PickerOpen || ui.Field.Picker.State.InputReady)
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan))
                 {
-                    host.TapUpdates(ConfirmScan);
                     lastConfirm = now;
                 }
                 yield return null;
@@ -476,7 +476,7 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, _stall.Message);
                     yield break;
                 }
-                host.TapUpdates(scan);
+                SelfTestInput.TapIfIdle(host, scan);
                 yield return WaitUpdates(host, 8);
             }
         }

@@ -146,7 +146,7 @@ namespace FFXU.Runtime
         }
 
         /// <summary>The pad control behind a raw pad bit (the mapping <see cref="ReadPad"/> uses), or null.</summary>
-        private static ButtonControl? PadButton(Gamepad p, int bit) => bit switch
+        internal static ButtonControl? PadButton(Gamepad p, int bit) => bit switch
         {
             0x1 => p.dpad.up, 0x2 => p.dpad.down, 0x4 => p.dpad.left, 0x8 => p.dpad.right,
             0x10 => p.startButton, 0x20 => p.selectButton, 0x40 => p.leftStickButton, 0x80 => p.rightStickButton,
@@ -292,9 +292,11 @@ namespace FFXU.Runtime
         internal static Vector2 SyntheticStick;
         /// <summary>Invoked right before polling mouse buttons so click-to-move can claim a field click before the game sees it.</summary>
         internal static Action? BeforeMousePoll;
-        private static bool _withholdLeftMousePending;
+        private static int _withholdMouseMaskPending;
         /// <summary>Withholds mouse button 0 (left click) from the game until it is released.</summary>
-        internal static void WithholdLeftMouse() => _withholdLeftMousePending = true;
+        internal static void WithholdLeftMouse() => WithholdMouseButton(0);
+        /// <summary>Withholds mouse button <paramref name="index"/> (0..4) from the game until released.</summary>
+        internal static void WithholdMouseButton(int index) { if ((uint)index < 5) _withholdMouseMaskPending |= 1 << index; }
         /// <summary>Whether the last <see cref="Poll"/> saw any real player key, real pad stick, or real pad button/trigger.</summary>
         internal static bool LastPollHadRealKey { get; private set; }
         internal static bool LastPollHadRealStick { get; private set; }
@@ -354,9 +356,29 @@ namespace FFXU.Runtime
         }
 
         /// <summary>True while <paramref name="scan"/> has a queued, held, release-gap, or wall-timed synthetic tap in flight.</summary>
-        internal bool IsScanTapBusy(int scan) =>
-            (uint)scan < 256 && (_queued[scan] > 0 || _holdUntil[scan] > 0 || _upUntil[scan] > 0
-                || _taps[scan] > Time.realtimeSinceStartupAsDouble);
+        internal bool IsScanTapBusy(int scan) => IsScanTapBusy(scan, Time.realtimeSinceStartupAsDouble);
+
+        /// <summary>Pure overload of <see cref="IsScanTapBusy(int)"/> with an explicit clock for EditMode tests.</summary>
+        internal bool IsScanTapBusy(int scan, double now) =>
+            (uint)scan < 256 && (_queued[scan] > 0 || _holdUntil[scan] > 0 || _upUntil[scan] > 0 || _taps[scan] > now);
+
+        /// <summary>
+        /// Queues one update-paced press of <paramref name="scan"/> only when no synthetic tap of that key is already
+        /// queued, held, in its release gap, or active as a wall-timed tap (<see cref="IsScanTapBusy(int, double)"/>).
+        /// Returns true when a press was queued; false when <paramref name="scan"/> was busy or out of range, and when
+        /// <see cref="TapUpdates"/> drops the press (the game holds the PC's input, or <see cref="DroppedTapScan"/> is
+        /// that scan).
+        /// </summary>
+        internal bool TapUpdatesIfIdle(int scan, int updates = 2) =>
+            TapUpdatesIfIdle(scan, updates, Time.realtimeSinceStartupAsDouble);
+
+        internal bool TapUpdatesIfIdle(int scan, int updates, double now)
+        {
+            if ((uint)scan > 255 || scan <= 1 || IsScanTapBusy(scan, now)) return false;
+            int queued = _queued[scan];
+            TapUpdates(scan, updates);
+            return _queued[scan] > queued;
+        }
 
         /// <summary>
         /// Steps one update-paced synthetic tap (<see cref="TapUpdates"/>) for <paramref name="scan"/> and returns
@@ -725,7 +747,7 @@ namespace FFXU.Runtime
         public void ReleaseHeld(FfxGame game)
         {
             SyntheticStick = Vector2.zero;
-            _withholdLeftMousePending = false;
+            _withholdMouseMaskPending = 0;
             _withholdPadButtonsPending = 0;
             _lastHorizontalListNav = false;
             SuppressDirectionalInput = false;
@@ -789,10 +811,15 @@ namespace FFXU.Runtime
                 if (physical.rightButton.wasPressedThisFrame) _blockedMouse[1] = true;
                 if (physical.middleButton.wasPressedThisFrame) _blockedMouse[2] = true;
             }
-            if (_withholdLeftMousePending)
+            if (_withholdMouseMaskPending != 0)
             {
-                _withholdLeftMousePending = false;
-                if (physical?.leftButton.isPressed == true) _blockedMouse[0] = true;
+                int mask = _withholdMouseMaskPending;
+                _withholdMouseMaskPending = 0;
+                if ((mask & 1) != 0 && physical?.leftButton.isPressed == true) _blockedMouse[0] = true;
+                if ((mask & 2) != 0 && physical?.rightButton.isPressed == true) _blockedMouse[1] = true;
+                if ((mask & 4) != 0 && physical?.middleButton.isPressed == true) _blockedMouse[2] = true;
+                if ((mask & 8) != 0 && physical?.backButton.isPressed == true) _blockedMouse[3] = true;
+                if ((mask & 16) != 0 && physical?.forwardButton.isPressed == true) _blockedMouse[4] = true;
             }
             Button(game, 0, physical?.leftButton, inside);
             Button(game, 1, physical?.rightButton, inside);

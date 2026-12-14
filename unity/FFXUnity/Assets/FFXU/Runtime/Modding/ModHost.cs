@@ -36,7 +36,7 @@ namespace FFXU.Modding
         void Toast(string modId, string text, bool error);
         /// <summary>The mod's overlay panel; a null title removes it.</summary>
         void SetPanel(string modId, string title, IReadOnlyList<string> lines);
-        /// <summary>The game speed (×0.25 to ×8). Null when done, else why not.</summary>
+        /// <summary>The game speed (×0.25 to ×16, lane B318). Null when done, else why not.</summary>
         string RequestSpeed(double speed);
         /// <summary>Holds (or lets go of) the game for <paramref name="owner"/>. Null when done, else why not.</summary>
         string RequestPause(object owner, bool on);
