@@ -1104,6 +1104,23 @@ mod tests {
         assert!(gate(&f).unwrap().contains("no game"));
     }
 
+    /// Every `ffxu.cheats` write and reader refuses every map that is not a loaded game, not only the title (review
+    /// of B365: the older gates were pinned at map 23 alone): 0 before init, 23 the title, 0x15c/0x15d the opening and
+    /// the attract movie.
+    #[test]
+    fn every_cheat_gate_refuses_every_no_game_map() {
+        for map in [0u32, 23, 0x15c, 0x15d] {
+            let mut f = Fake::field();
+            f.put32(crate::map_jump::CURRENT_MAP, map);
+            assert_eq!(gate(&f), Some("no game is loaded"), "grant_ap, map {map:#x}");
+            assert_eq!(gate_items(&f), Some("no game is loaded"), "grant_items, map {map:#x}");
+            assert_eq!(gate_airship(&f), Some("no game is loaded"), "unlock_airship, map {map:#x}");
+            assert_eq!(gate_primers(&f), Some("no game is loaded"), "learn_primers, map {map:#x}");
+            assert_eq!(read_airship_destinations(&f), None, "airship destinations, map {map:#x}");
+            assert_eq!(read_primers(&f), None, "primers, map {map:#x}");
+        }
+    }
+
     #[test]
     fn the_gate_refuses_the_save_screen_and_a_save_being_written() {
         for state in [1u32, 6, 0x15, 0x1b] {
