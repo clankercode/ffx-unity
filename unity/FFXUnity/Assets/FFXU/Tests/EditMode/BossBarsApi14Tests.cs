@@ -1330,5 +1330,153 @@ end)
                 Assert.That(alloc, Is.EqualTo(0), $"active overkill animation sampling must allocate 0 bytes (allocated {alloc} B)");
             }
         }
+
+        [Test]
+        public void BundledBossBarsKillEdgeCasesNoPhantomStaleOrDuplicateFloats()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+            var view = new ModHudView(host);
+
+            // 1. Vanished fiend without damage (escape, Bribe, Ejection, Petrify-shatter, or Sinscale despawn when boss dies):
+            //    must NOT emit a phantom kill float, while a vanished fiend whose g_BtlNumbers arrives 1-2 ticks later DOES float once.
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Cactuar", MonsterId = 0x1000 + 50, Hp = 800, MaxHp = 800, Revealed = true, Targetable = true, OnScreen = true, X = 0.3f, Y = 0.5f, Depth = 10f },
+                new ModBattler { Index = 21, Enemy = true, Name = "Dingo", MonsterId = 0x1000 + 1, Hp = 125, MaxHp = 125, Revealed = true, Targetable = true, OnScreen = true, X = 0.6f, Y = 0.5f, Depth = 10f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(1.0);
+
+            // Cactuar escapes (vanishes with no damage) and Dingo dies on vanish tick with delayed damage arriving next tick
+            _state.Battlers.Clear();
+            _state.GameTime = 10.1;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(1.1);
+            Assert.That(view.LiveFloatCount(1.12), Is.EqualTo(0), "escaped/despawned fiends with no damage must not emit phantom kill floats");
+
+            // Next tick: delayed g_BtlNumbers arrives ONLY for Dingo (slot 21) -> emits Dingo's overkill once; Cactuar stays silent
+            _state.GameTime = 10.15;
+            host.Fire(ModEvent.Damage, 21, 310, "hp");
+            host.Fire(ModEvent.Damage, 21, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(1.15);
+            Assert.That(view.LiveFloatCount(1.18), Is.EqualTo(1), "only the damaged vanished fiend emits a float");
+            Assert.That(view.TryFindLiveFloat("boss-bars", 1.18, out var dingoOk, ModHudFloatKind.Overkill), Is.True);
+            Assert.That(dingoOk.Value, Is.EqualTo(310));
+
+            // 2. Opening a party-only target menu (Cure/Potion) sets targetable=false on living enemies:
+            //    living fiends must NOT drop to 0 HP or die while the player targets the party.
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Condor", MonsterId = 0x1000 + 2, Hp = 95, MaxHp = 95, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.4f, Depth = 10f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(5.0);
+
+            var condor = _state.Battlers[0];
+            condor.Targetable = false; // party-only target menu open
+            _state.Battlers[0] = condor;
+            _state.GameTime = 10.2;
+            host.Fire(ModEvent.Update);
+            ModHudPlate condorPlate = null;
+            foreach (var p in host.HudPlates) if (p.Id == "fiend_p_20") condorPlate = p;
+            Assert.That(condorPlate, Is.Not.Null);
+            Assert.That(condorPlate.Dead, Is.False, "living fiend must not turn dead when party target menu clears targetable");
+            Assert.That(condorPlate.Hp, Is.EqualTo(95), "living fiend HP must stay intact when targetable flips false");
+
+            // 3. Stale dmg_accum from a late non-killing g_BtlNumbers popup must NOT inflate the next hit or killing blow.
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sinspawn Geneaux", MonsterId = 0x1000 + 102, Hp = 3000, MaxHp = 3000, Revealed = true, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(10.0);
+
+            // Hit 1: HP drops 3000 -> 2000 on tick T; g_BtlNumbers (1000) arrives 1 tick later on T+1
+            var boss = _state.Battlers[0]; boss.Hp = 2000; _state.Battlers[0] = boss;
+            _state.GameTime = 11.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(10.1);
+
+            _state.GameTime = 11.05;
+            host.Fire(ModEvent.Damage, 20, 1000, "hp");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(10.15);
+
+            // Wait until first float expires, then Hit 2 deals 150 damage (2000 -> 1850) -> must float 150, NOT stale 1000!
+            boss.Hp = 1850; _state.Battlers[0] = boss;
+            _state.GameTime = 15.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(14.0);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 14.05, out var hit2, ModHudFloatKind.Hit), Is.True);
+            Assert.That(hit2.Value, Is.EqualTo(150), "late g_BtlNumbers from an earlier hit must never inflate a subsequent hit");
+
+            // Miss event produces no float
+            _state.GameTime = 17.0;
+            host.Fire(ModEvent.Damage, 20, 0, "miss");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(16.0);
+            Assert.That(view.LiveFloatCount(16.05), Is.EqualTo(0), "a miss must never spawn a float");
+
+            // 4. Killed lead boss in Lead + Row (step_primary swaps lead immediately) + late overkill refinement:
+            //    must refine the original float on 'boss' in-place, NEVER spawn a duplicate float on 'boss_co_row'.
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Biran Ronso", MonsterId = 0x1000 + 134, Hp = 400, MaxHp = 5000, Revealed = true, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yenke Ronso", MonsterId = 0x1000 + 135, Hp = 5000, MaxHp = 5000, Revealed = true, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(20.0);
+
+            // Tick T: Biran dies (HP -> 0, no g_BtlNumbers yet) -> step_primary swaps lead to Yenke; Biran floats -400 on 'boss'
+            _state.Battlers[0] = new ModBattler { Index = 20, Enemy = true, Name = "Biran Ronso", MonsterId = 0x1000 + 134, Hp = 0, MaxHp = 5000, Dead = true, Revealed = true };
+            _state.GameTime = 20.1;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(20.1);
+            Assert.That(view.LiveFloatCount(20.12), Is.EqualTo(1));
+
+            // Tick T+1: late g_BtlNumbers (3500 + overkill) arrives for Biran -> must upgrade in place (still 1 float, NOT 2!)
+            _state.GameTime = 20.15;
+            host.Fire(ModEvent.Damage, 20, 3500, "hp");
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(20.15);
+            Assert.That(view.LiveFloatCount(20.18), Is.EqualTo(1), "late overkill refinement after lead swap must not duplicate float onto co-boss row");
+            Assert.That(view.TryFindLiveFloat("boss-bars", 20.18, out var swappedOk, ModHudFloatKind.Overkill), Is.True);
+            Assert.That(swappedOk.Value, Is.EqualTo(3500));
+
+            // 5. Wave reinforcement reusing the exact same fiend slot (same monster_id): must snap HP cleanly and reset kill state
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sinscale", MonsterId = 0x1000 + 115, Hp = 100, MaxHp = 100, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.5f, Depth = 10f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(30.0);
+
+            // Kill wave 1 Sinscale
+            _state.Battlers.Clear();
+            _state.GameTime = 30.1;
+            host.Fire(ModEvent.Damage, 20, 220, "hp");
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(30.1);
+            ModHudPlate sinscalePlate = null;
+            foreach (var p in host.HudPlates) if (p.Id == "fiend_p_20") sinscalePlate = p;
+            Assert.That(sinscalePlate, Is.Not.Null);
+            int snapBefore = sinscalePlate.SnapSeq;
+
+            // Wave 2 spawns fresh Sinscale in slot 20 -> must snap bar to full and be able to kill cleanly without carrying wave 1's overkill flag
+            _state.Battlers.Add(new ModBattler { Index = 20, Enemy = true, Name = "Sinscale", MonsterId = 0x1000 + 115, Hp = 100, MaxHp = 100, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.5f, Depth = 10f });
+            _state.GameTime = 35.0;
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(35.0);
+            Assert.That(sinscalePlate.SnapSeq, Is.GreaterThan(snapBefore), "wave reinforcement reusing a fiend slot must snap HP bar to full");
+
+            // Kill wave 2 Sinscale with plain kill (100 dmg, no overkill) -> must emit Kill, not Overkill carried from wave 1
+            _state.Battlers.Clear();
+            _state.GameTime = 35.5;
+            host.Fire(ModEvent.Damage, 20, 100, "hp");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(35.5);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 35.55, out var wave2Kill, ModHudFloatKind.Kill), Is.True,
+                "wave 2 plain kill must emit Kill, not stale Overkill from wave 1");
+            Assert.That(wave2Kill.Value, Is.EqualTo(100));
+        }
     }
 }
