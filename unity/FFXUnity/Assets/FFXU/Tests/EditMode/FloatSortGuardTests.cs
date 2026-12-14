@@ -41,7 +41,9 @@ namespace FFXU.Tests.EditMode
             @"\bvar\s+(?<name>@?\w+)\s*=\s*new\s+(?:(?:[\w.]+\s*\.\s*)?float\s*\[|(?:[\w.]+\s*\.\s*)?List\s*<\s*float\s*>\s*\()",
             RegexOptions.Compiled);
         private static readonly Regex ArraySort = new(@"\bArray\s*\.\s*Sort\s*\(\s*@?(?<name>\w+)", RegexOptions.Compiled);
-        private static readonly Regex ListSort = new(@"(?<![\w.])@?(?<name>\w+)\s*\.\s*Sort\s*\(", RegexOptions.Compiled);
+        // x.Sort() for any x, and this.x.Sort() / base.x.Sort(): the guard before review B315 did not see "this."
+        private static readonly Regex ListSort = new(
+            @"(?:(?<![\w.])@?(?<name>\w+)|\b(?:this|base)\s*\.\s*@?(?<name>\w+))\s*\.\s*Sort\s*\(", RegexOptions.Compiled);
 
         private static bool IsTest(string relativePath) =>
             relativePath.StartsWith("SelfTests/", StringComparison.Ordinal) || relativePath.Contains("/SelfTests/")
@@ -144,10 +146,13 @@ second.Sort();
 later.Sort();
 greys.Sort();
 System.Array.Sort(_dists);
+this.later.Sort(); this.sorted.Sort();
+base . later . Sort ( );
 ";
             Assert.That(MonoFloatSorts(CodeOnly(sample)), Is.EqualTo(new[]
             {
                 "line 20: _sorted", "line 21: dists", "line 22: xs", "line 23: perp", "line 27: also", "line 28: second", "line 29: later", "line 30: greys", "line 31: _dists",
+                "line 32: later", "line 33: later",
             }));
             // a float sorted through another name is not seen (the rule reads names, not types)
             Assert.That(MonoFloatSorts(CodeOnly("float[] a = new float[3]; var b = a; Array.Sort(b);")), Is.Empty);
