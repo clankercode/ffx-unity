@@ -17,8 +17,9 @@
 //! clock back to ×1 first, so they keep the game's answer. At ×1 and below the game's answer stands.
 //!
 //! The refusals, in the original's order ([`refusal`]; census in the tests): a video without the movie's camera,
-//! five battle magics anywhere and three on map 0xd0, nine story points (a map, a level, a scenario flag, battle or
-//! not), the movie fade, eight levels while the player has control (`getUCStatus`: Kilika's woods, inside Sin,
+//! five battle magics anywhere and three on map 0xd0 (`stbv01`), nine story points (a map, a level, a scenario flag,
+//! battle or not: the eight levels of [`STORY_LEVELS`] and one rule for three maps of the Mi'ihen Highroad), the movie
+//! fade, eight levels while the player has control (`getUCStatus`: Kilika's woods, inside Sin,
 //! Gagazet's gate, Guadosalam, Mushroom Rock, the Sanubia desert, Besaid's beach path), and three effect buffers
 //! (`opu_mdc_break`'s shatter slots).
 //!
@@ -64,6 +65,28 @@ pub const CONTROL_LEVELS: [(u32, &str); 8] = [
     (0x0bae, "bsil01"),
     (0x1c45, "guad06"),
 ];
+
+/// The levels the story points compare with (`Sg_CanSpeedUp`'s level hashes outside [`CONTROL_LEVELS`]), with their
+/// rooms (each `hashU("/map/AREA/ROOM/")`; the tests hash the names). The other story points go by map alone:
+/// 0x5f/0x78/0x7f are `mihn00`/`mihn07`/`mihn08` (scenario flag 0x2de, the Mi'ihen Highroad), 0xa4 is `maca00`'s map.
+pub const STORY_LEVELS: [(u32, &str); 8] = [
+    (0x1cd6, "maca00"),
+    (0x056d, "mihn06"),
+    (0x24f9, "bsvr00"),
+    // Sin's interior, the dream's end: refuses while a window is busy (`Atel_WindowsBusy` 2) outside battle
+    (0x1b4f, "sins07"),
+    (0x07b4, "ssbt03"),
+    (0x1c99, "lmyt01"),
+    (0x01ca, "stbv01"),
+    // the Liki's deck (Sinspawn Echuilles): refuses in battle while no magic plays
+    (0x06e1, "slik02"),
+];
+
+/// The room of a level hash the refusals name, if any.
+#[must_use]
+pub fn room(hash: u32) -> Option<&'static str> {
+    CONTROL_LEVELS.iter().chain(&STORY_LEVELS).find(|&&(h, _)| h == hash).map(|&(_, r)| r)
+}
 
 /// Why the game refuses to fold ticks (in the original's order), or [`Refusal::None`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,12 +248,15 @@ fn note(seen: Option<(Refusal, u32, bool)>, speed: f64) {
     drop(last);
     match seen {
         Some((reason, hash, true)) => eprintln!(
-            "ffxu speed-up: the game refuses catch-up ({}, level hash {hash}); x{speed:.2} folds the ticks as the booster does",
-            reason.name()
+            "ffxu speed-up: the game refuses catch-up ({}, level hash {hash} {}); x{speed:.2} folds the ticks \
+             as the booster does",
+            reason.name(),
+            room(hash).unwrap_or("-")
         ),
         Some((reason, hash, false)) => eprintln!(
-            "ffxu speed-up: the game refuses catch-up ({}, level hash {hash}); kept at x{speed:.2}",
-            reason.name()
+            "ffxu speed-up: the game refuses catch-up ({}, level hash {hash} {}); kept at x{speed:.2}",
+            reason.name(),
+            room(hash).unwrap_or("-")
         ),
         None => eprintln!("ffxu speed-up: the game allows catch-up again"),
     }
@@ -341,7 +367,8 @@ mod tests {
         let hashes: Vec<u32> = CONTROL_LEVELS
             .iter()
             .map(|&(h, _)| h)
-            .chain([0x1cd6, 0x56d, 0x24f9, 0x1b4f, 0x7b4, 0x1c99, 0x1ca, 0x6e1, 0x01f8])
+            .chain(STORY_LEVELS.iter().map(|&(h, _)| h))
+            .chain([0x01f8])
             .collect();
         Inputs {
             magic: if rng(seed).is_multiple_of(3) {
@@ -415,6 +442,36 @@ mod tests {
             // the A/B switch keeps the game's at every speed
             assert_eq!(answer(original, 4.0, true), original);
         }
+    }
+
+    /// `hashU` (`ffx_vfx::small::hash_u`, ported from the game): the level hash is `hashU("/map/AREA/ROOM/")`.
+    fn hash_u(s: &str) -> u32 {
+        let (mut h, mut a) = (0i32, 0x7ab7i32);
+        for c in s.bytes() {
+            h = h.wrapping_mul(a).wrapping_add(i32::from(c.cast_signed())).wrapping_rem(10007);
+            a = a.wrapping_mul(0x6af5).wrapping_rem(10006);
+        }
+        (if h < 0 { h + 10007 } else { h }).cast_unsigned()
+    }
+
+    fn level(room: &str) -> u32 {
+        hash_u(&format!("/map/{}/{room}/", &room[..4]))
+    }
+
+    #[test]
+    fn every_refusing_level_is_named_by_its_hash() {
+        for &(hash, room) in CONTROL_LEVELS.iter().chain(&STORY_LEVELS) {
+            assert_eq!(level(room), hash, "{room}");
+            assert_eq!(super::room(hash), Some(room));
+        }
+        // every level hash the original compares with (the census's) is one of them
+        for hash in [0x1cd6, 0x56d, 0x24f9, 0x1b4f, 0x7b4, 0x1c99, 0x1ca, 0x6e1] {
+            assert!(STORY_LEVELS.iter().any(|&(h, _)| h == hash), "{hash:#x}");
+        }
+        // the two the lane left unnamed
+        assert_eq!(room(6991), Some("sins07"));
+        assert_eq!(room(1761), Some("slik02"));
+        assert_eq!(room(0x01f8), None);
     }
 
     #[test]

@@ -1676,12 +1676,14 @@ clock to x1 first.
 
 The refusals the chain overrides (`speed_up::refusal`, checked against the game's port on 50,000 random inputs): a video
 without the movie's camera; battle magic `0x132`, `0xa9`, `0x1b5`, `0x1b6`, `0xcd` (and `0x14a`, `0x14c`, `0x17d` on
-map 0xd0); nine story points (maca00, mihn06, bsvr00 Valefor, ssbt03, lmyt01, stbv01, maps 95/120/127, two levels not
-yet named: hashes 6991, 1761); the movie fade; eight levels while the player has control (`getUCStatus`): klyt00,
+map 0xd0, stbv01); nine story points (maca00, mihn06, bsvr00 Valefor, ssbt03, lmyt01, stbv01, sins07 (hash 6991,
+the dream's end, while a window is busy), slik02 (hash 1761, the Liki's deck in battle), and maps 95/120/127, the
+Mi'ihen Highroad's mihn00/07/08); the movie fade; eight levels while the player has control (`getUCStatus`): klyt00,
 sins02, mtgz00, guad00, kino02, bika04, bsil01, guad06; and the three shatter-effect buffers.
 
-Each change of the game's refusal is logged once: `ffxu speed-up: the game refuses catch-up (REASON, level hash H);
-xS folds the ticks as the booster does`, or `... kept at x1.00`, and `ffxu speed-up: the game allows catch-up again`.
+Each change of the game's refusal is logged once: `ffxu speed-up: the game refuses catch-up (REASON, level hash H
+ROOM); xS folds the ticks as the booster does` (ROOM `-` for a level the tables don't list), or `... kept at x1.00`,
+and `ffxu speed-up: the game allows catch-up again`.
 `--speed-up-refusals` (sets `FFXU_SPEED_UP_REFUSALS=1`, which a player run through `tools/test-box.sh (not published)` can't be given)
 keeps the game's answer at every speed (the before of an A/B). Measure a room with
 `--selftest-host-cost=SAVE@1,SAVE@2,SAVE@4` (`speed_up_yes` / `speed_up_no` count the answers the game's sync got).
