@@ -117,6 +117,7 @@ namespace FFXU.Runtime.Setup
         private Vector3 _eye;
         private float _near = 0.01f, _far = 100f;
         private readonly List<(Renderer Renderer, Material Material, int Submesh, int Pass)> _draws = new();
+        private readonly List<int> _drawQueues = new();
         private readonly List<Material> _materials = new();
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
         private readonly Vector4[] _studioDirs = new Vector4[3];
@@ -533,6 +534,7 @@ namespace FFXU.Runtime.Setup
         private void CollectDraws(ClassicLibrary.Instance model, List<(Renderer Renderer, Material Material, int Submesh, int Pass)> into)
         {
             into.Clear();
+            _drawQueues.Clear();
             foreach (var part in model.Parts)
             {
                 if (part.Renderer == null || part.Mesh == null) continue;
@@ -543,10 +545,33 @@ namespace FFXU.Runtime.Setup
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
+                    if (ClassicMaterials.TryGetCardCorePass(material, out int corePass))
+                    {
+                        into.Add((part.Renderer, material, i, corePass));
+                        _drawQueues.Add(ClassicMaterials.CardCoreQueue);
+                    }
                     into.Add((part.Renderer, material, i, pass < 0 ? 0 : pass));
+                    _drawQueues.Add(material.renderQueue);
                 }
             }
             _materials.Clear();
+            // Review (B336): sort by renderQueue (stable insertion sort, zero allocation) so all opaque (2000) and
+            // card core (2450) draws complete before any non-depth-writing card fringe (3020..3099) blends over them.
+            for (int i = 1; i < into.Count; i++)
+            {
+                var key = into[i];
+                int q = _drawQueues[i];
+                int j = i - 1;
+                while (j >= 0 && _drawQueues[j] > q)
+                {
+                    into[j + 1] = into[j];
+                    _drawQueues[j + 1] = _drawQueues[j];
+                    j--;
+                }
+                into[j + 1] = key;
+                _drawQueues[j + 1] = q;
+            }
+            _drawQueues.Clear();
         }
         private static readonly System.Func<(Renderer Renderer, Material Material, int Submesh, int Pass), Renderer?> DrawRendererOf = d => d.Renderer;
         private static readonly System.Func<(Renderer Renderer, Material Material, int Submesh, int Pass), Material?> DrawMaterialOf = d => d.Material;

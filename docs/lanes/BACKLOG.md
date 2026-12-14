@@ -5,6 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **x-boss hold lock outlives its run** (lead, 2026-12-14 20:5x; found by the B336 review). The remote `bash -s`
+  runner of `tools/xleft.sh --host x-boss` keeps fd 7 on `~/.ffxu-mp-hold.lock` after tmc exits. When the ssh client
+  goes away first, the runner stays, blocked writing to a dead pipe, and holds the lock: three finished runs
+  (spectral-keeper-review, double-input-speed-review, speaker-names-2) held it for ~50 min, every later x-boss run
+  waited, and the lead killed them by PID. Fix: close fd 7 (`exec 7>&-`) as soon as tmc exits, cap the runner with
+  a timeout, and have the queue drop a holder whose tmc instance has exited; a test with a dropped ssh client.
+
 - **`fast_paths_battle_ab` fails on a loaded machine** (lead, 2026-12-10 17:1x, B219 post-land) → **lane B222
   `battle-ab-load`** (Sonnet medium, started 17:1x). At load 85-87 on 32 cores it failed twice in a row. In run 1 the
   control (fast paths on, twice) differed from event 0, so the battle did not repeat itself at all; in run 2 the control
@@ -3444,3 +3451,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   on `rep`. Owner check 302.
 - **Batch land 2** (B332 + B330 + B333, one combined check, Max 2026-12-14): POSTLAND OK (native
   clippy/build/install/test, Unity check, one EditMode run with the union filter).
+- **B336 x2-hair-see-through landed 498a8ff0a** (d555bdce5; agy Neon review: land with follow-ups): FFX-2 Yuna and
+  Rikku hair no longer punches background holes. Follow-ups: one Party Picker shot with `--x2-yuna --x2-rikku` on
+  x-boss; the x-boss hold lock that outlives its run is B342. Owner check 303.
+- **B337 speaker-names-2 landed 08772f6c8** (da5f5e3fb; agy Neon review: land, 3 fixes: movie mode, unmarked windows,
+  centred blitzball subtitles keep the game's pitch): fayth and `mtgz02` Window 1 speakers get their own styled line.
+  Owner check 304.
+- **Batch land 3** (B336 + B337, one combined check): POSTLAND OK (Unity check, one EditMode run with the union
+  filter).
+- **B338 bossbar-kill-overkill landed 42331d239** (d59bdc075; agy Neon review: land, 2 fix rounds): the killing damage
+  plays out over the dead bar and plate; four Overkill looks in Settings › Mods › Boss bars. POSTLAND OK (Unity check,
+  EditMode `BossBar|Modding|HudAnim|BattleInfo|Lua`). Follow-up: pre-warm 8 `_underLabels` in `ModHudView.Attach()`
+  to drop the one-time 3-5 ms spike on the first look-D overkill of a session. Owner check 305. B340 builds on it.

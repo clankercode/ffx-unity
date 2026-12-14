@@ -175,6 +175,11 @@ namespace FFXU.Runtime
                     // blend and queue and only multiply its opacity.
                     bool opaque = copy.GetFloat(DstBlendId) == 0f;
                     copy.renderQueue = FadedQueue(material.renderQueue, opaque);
+                    // lane B336: faded characters never draw an opaque card core pass; UniversalForward fades the whole card.
+                    if (copy.FindPass(ClassicMaterials.CardCorePassName) >= 0)
+                        copy.SetShaderPassEnabled(ClassicMaterials.CardCorePassName, false);
+                    if (copy.HasProperty(ClassicMaterials.CardCoreCutId))
+                        copy.SetFloat(ClassicMaterials.CardCoreCutId, ClassicMaterials.CardCoreDisabled);
                     if (opaque)
                     {
                         copy.SetFloat(SrcBlendId, (float)BlendMode.SrcAlpha);

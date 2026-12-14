@@ -261,7 +261,7 @@ namespace FFXU.Modding
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
             _windows?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu);
             _hudView ??= _host.HudGroups.Count > 0 ? new ModHudView(_host) : null;
-            _hudView?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu, now);
+            _hudView?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu, now, _state.Paused);
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
