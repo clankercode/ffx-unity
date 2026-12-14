@@ -52,7 +52,14 @@ intro still wins. Self-ending runs (`Boot.IsSelfEnding`) and `--devsave` skip
 it unless `--skip-intro=off`, a run override that is never saved. Skip intro
 skips only the start-up: the opening story movie (the Otherworld match,
 `OPN_us`) is part of the story and plays unless the run is automated,
-`--skip-intro=on` or `--skip-opening` (`MovieView.SkipsOpeningMovie`). `[` / `]`
+`--skip-intro=on` or `--skip-opening` (`MovieView.SkipsOpeningMovie`). During
+skippable intro phases (the startup autosave notice, `0x15c` `memochek` logo,
+`0x15d` `loopdemo` campfire opening/attract after launch, Game Over, Soft Reset,
+or title idle) and skippable FMVs, pressing a non-skip key, pad button, or mouse
+click shows a bottom-right skip hint (`IntroSkipHintView`, lane B323) naming the
+player's live skip binding and device (`B` / `Menu` / `Options` for intro,
+`FfxuAction.SkipMovie` / pad Start for FMVs) and withholds the non-skip press so
+nothing leaks into the Title menu. `[` / `]`
 and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
 and show it for about 1.5 s. Ctrl+Shift+Right skips a playing movie (via
 `MovieView.Skip()`) or fast-forwards an in-engine cutscene at top game speed

@@ -7,6 +7,7 @@ namespace FFXU.Runtime.UI
     internal sealed class OpeningView
     {
         internal const int ProjectLogoMap = 0x15c;
+        internal const int LoopDemoMap = 0x15d;
         private const int NoticeLine = 0x1f9;
         private readonly VisualElement _curtain, _notice;
         private readonly AutosaveChocobo _autosave;
@@ -14,10 +15,20 @@ namespace FFXU.Runtime.UI
         private bool _finished, _revealed, _passedLogo;
         private double _noticeSince = -1, _nextNotice, _nextStart;
 
+        private readonly bool _skipIntro;
+
         internal AutosaveChocobo Autosave => _autosave;
+        internal VisualElement Curtain => _curtain;
+        /// <summary>True while the start-up autosave notice (<c>OpeningScreen.swf</c>) is visible behind the curtain.</summary>
+        internal bool NoticeShowing => !_revealed && !_finished && _noticeSince >= 0;
+        /// <summary>True while <see cref="OpeningView"/> will auto-skip the project logo map (<c>0x15c</c>) on cold boot.
+        /// Computed directly so pre-poll callers (<see cref="GameHost.Update"/>) never see a 1-frame stale value.</summary>
+        internal bool WillAutoSkipLogo(GameHost host) =>
+            !_revealed && host != null && ShouldAutoSkipLogo(host.BootsToDevSave, host.StartupPackPending, _skipIntro);
 
         internal OpeningView(VisualElement root)
         {
+            _skipIntro = OptionsPanel.SkipIntro;
             _curtain = new VisualElement { name = "opening", pickingMode = PickingMode.Ignore };
             _curtain.AddToClassList("ui-dimmer");
             _curtain.style.backgroundColor = Color.black;
@@ -37,24 +48,53 @@ namespace FFXU.Runtime.UI
         /// hides the movie or its still card behind solid black.</summary>
         internal static bool ShouldShowCurtain(bool revealed, bool movieShowing) => !revealed && !movieShowing;
 
+        /// <summary>Lane B323: whether <see cref="OpeningView"/> should auto-skip the project logo map (<c>0x15c</c>)
+        /// via Start on cold boot. Only when Skip intro is active (saved setting, <c>--skip-intro=on</c>,
+        /// <c>--skip-opening</c>, or automated runs) and neither a devsave nor a startup loadpack owns boot.</summary>
+        internal static bool ShouldAutoSkipLogo(bool bootsToDevSave, bool startupPackPending, bool skipIntro) =>
+            !bootsToDevSave && !startupPackPending && skipIntro;
+
+        /// <summary>Lane B323: whether the boot curtain may lift for the loaded room. When the logo is auto-skipped
+        /// (or a devsave / loadpack boots directly), <c>0x15c</c> (<c>/map/titl/titl02/</c>) stays covered so it never
+        /// flashes; otherwise it reveals cleanly so the player sees the logo and opening sequence.</summary>
+        internal static bool ShouldRevealMap(bool passedLogo, int map, string level, string loadedLevel, bool hideLogoMap)
+        {
+            if (level.Length == 0 || loadedLevel != level) return false;
+            if (!passedLogo && map == 0x17) return false;
+            if (hideLogoMap && (map == ProjectLogoMap || level == "/map/titl/titl02/")) return false;
+            return true;
+        }
+
+        /// <summary>Lane B323: finishes the start-up autosave notice early when the player presses Start.</summary>
+        internal bool SkipNotice(FfxGame game)
+        {
+            if (game == null || !NoticeShowing) return false;
+            game.OpeningFinish();
+            _finished = true;
+            Ui.Show(_notice, false);
+            Debug.Log("ffx: opening: Finish asked (skipped by player)");
+            return true;
+        }
+
         internal void Tick(GameHost host, FfxGame game, FlashScreens flash, double now)
         {
             _autosave.Tick(now, flash.AutosaveUntil);
             if (_revealed) return;
             var s = host.View.Current;
-            if (s?.World.Map == ProjectLogoMap)
+            bool onProjectLogo = s?.World.Map == ProjectLogoMap;
+            bool autoSkipLogo = ShouldAutoSkipLogo(host.BootsToDevSave, host.StartupPackPending, _skipIntro);
+            if (onProjectLogo)
             {
                 _passedLogo = true;
-                if (!host.BootsToDevSave && !host.StartupPackPending && now >= _nextStart)
+                if (autoSkipLogo && now >= _nextStart)
                 {
                     // memochek owns the transition. Use its normal Start path, not a map jump.
                     host.TapUpdates(0x30, 3);
                     _nextStart = now + 0.6;
                 }
             }
-            if (s != null && (_passedLogo || s.World.Map != 0x17)
-                && s.World.Map != ProjectLogoMap && s.World.Level.Length > 0
-                && s.World.Level != "/map/titl/titl02/" && StateView3D.Instance?.MapLevel == s.World.Level)
+            bool hideLogoMap = _skipIntro || host.BootsToDevSave || host.StartupPackPending;
+            if (s != null && ShouldRevealMap(_passedLogo, s.World.Map, s.World.Level, StateView3D.Instance?.MapLevel, hideLogoMap))
             {
                 _revealed = true;
                 Ui.Show(_curtain, false);
@@ -65,7 +105,7 @@ namespace FFXU.Runtime.UI
                 Ui.Show(_curtain, false);
                 return;
             }
-            UiOrder.Forward(_curtain); // (lane B123: only when something came after it; never every frame)
+            UiOrder.ForwardUnder(_curtain, IntroSkipHintView.LayerName); // (lane B123: never ping-pong with intro-skip-hint-safe)
             Ui.Show(_curtain, true);
             if (!host.NativeOpening || _finished) return;
             var state = game.OpeningState();
