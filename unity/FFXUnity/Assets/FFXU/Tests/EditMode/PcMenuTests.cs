@@ -144,6 +144,30 @@ namespace FFXU.Tests
             Assert.That(GameInput.ActionOf(prefs, Confirm, false), NUnit.Framework.Is.EqualTo(0x17));
         }
 
+        /// <summary>
+        /// Release 185: a negative action reached the Controls page's binding rows. On a pad row Index shifted -1
+        /// right forever (the EditMode run hung for an hour); on a key row ControlOf read table[-1]. Out-of-range
+        /// actions and controls now read as unbound and leave the settings untouched.
+        /// </summary>
+        [Test, Timeout(5000)]
+        public void OutOfRangeActionsReadAsUnboundAndNeverHang()
+        {
+            var prefs = new UserSettings { Keys = new int[256], PadButtons = new int[16] };
+            foreach (bool pad in new[] { false, true })
+                foreach (int bad in new[] { -1, -0x1000, int.MinValue, pad ? 0x10000 : 256 })
+                {
+                    Assert.That(GameInput.ControlOf(prefs, bad, pad), NUnit.Framework.Is.EqualTo(0), $"pad {pad} action {bad}");
+                    Assert.That(GameInput.ActionOf(prefs, bad, pad), NUnit.Framework.Is.EqualTo(0), $"pad {pad} control {bad}");
+                    Assert.That(GameInput.BindingName(prefs, bad, pad), NUnit.Framework.Is.EqualTo("Unbound"), $"pad {pad} name {bad}");
+                    GameInput.Bind(prefs, bad, pad ? 0x1000 : Confirm, pad);
+                    GameInput.Bind(prefs, pad ? 0x1000 : Confirm, bad, pad);
+                }
+            Assert.That(prefs.Keys, NUnit.Framework.Is.All.EqualTo(0), "bad binds leave the key table alone");
+            Assert.That(prefs.PadButtons, NUnit.Framework.Is.All.EqualTo(0), "bad binds leave the pad table alone");
+            Assert.That(GameInput.BindingName(prefs, Confirm, false), NUnit.Framework.Is.Not.EqualTo("Unbound"));
+            Assert.That(GameInput.BindingName(prefs, 0x1000, true), NUnit.Framework.Is.EqualTo("South"));
+        }
+
         [Test]
         public void PadBindingsSwapAndResetRestoresDefaults()
         {

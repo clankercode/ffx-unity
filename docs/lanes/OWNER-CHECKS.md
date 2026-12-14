@@ -2330,6 +2330,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      button", "Music in the Esc menu" and "Menu repeat speed") with nothing clipped or overlapping, by keyboard, pad
      and mouse.
      Result:
+326. **Swim hint as key badges; menu hints follow your keys** (B361 swim-hint, 040e28b4f). Swim in Baaj (`bjyt02`):
+     the "Z: Surface / X: Dive" hint at the bottom right is a left-aligned block of key badges (`Z` / `X`, or your
+     pad's or rebound keys) with their words, a tidy margin from the corner, in both looks (F7). On the Equipment,
+     Aeons, Abilities, Sphere Grid and Arena footers the keys shown are your device's, and they change at once when
+     you switch between keyboard and pad or rebind a key.
+     Result:
 
 ## Done
 
