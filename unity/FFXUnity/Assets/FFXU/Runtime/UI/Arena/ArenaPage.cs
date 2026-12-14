@@ -540,11 +540,12 @@ namespace FFXU.Runtime.UI.Arena
                 _nextBtn.style.visibility = _model.HasNextPage ? Visibility.Visible : Visibility.Hidden;
             }
 
+            string back = Text.ButtonGlyphs.Label(Text.GameButton.Cross) + "/Esc: Back";
             string hint = _model.FooterHint.Length > 0
                 ? _model.FooterHint
                 : (showArticle
-                    ? "X/Esc: Back"
-                    : "Arrows/D-pad: Select  ·  Enter/Click: Confirm  ·  X/Esc: Back");
+                    ? back
+                    : "Arrows/D-pad: Select  ·  Enter/Click: Confirm  ·  " + back);
             Ui.Text(_hint, hint);
 
             ApplyDialog();
