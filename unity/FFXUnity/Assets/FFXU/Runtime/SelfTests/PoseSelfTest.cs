@@ -140,6 +140,13 @@ namespace FFXU.Runtime
         private string? _warpError;
         private readonly Queue<string> _battles = new();
         private int _battlesDone, _battlesSkipped;
+        // lane B325: --pose-wait-max-hp=N fights through battle phases with Supercharge + AutoBattle until an enemy
+        // reaches MaxHp >= N, then pauses at the command window and shoots wide + bone-targeted close-ups in both looks.
+        private int _waitMaxHp;
+        private int[] _closeUpBones = Array.Empty<int>();
+        private double[] _phaseSpeeds = Array.Empty<double>();
+        private bool _phaseShotRunning, _phaseSpeedApplied, _phaseReached;
+        private double _phaseReachedAt;
         private readonly SelfTestProgress _stall = new("Pose");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -176,6 +183,21 @@ namespace FFXU.Runtime
             _warpScene = GameSettings.Flag("pose-warp-scene");
             _lie = Mathf.Clamp(GameSettings.Int("pose-lie", 0), -180, 180);
             _lieSettle = Mathf.Clamp(GameSettings.Int("pose-lie-settle-ms", 2500), 0, 20000) / 1000f;
+            _waitMaxHp = Math.Max(0, GameSettings.Int("pose-wait-max-hp", 0));
+            if (GameSettings.Arg("pose-closeup-bones") is { Length: > 0 } boneArg)
+            {
+                var blist = new List<int>();
+                foreach (var p in boneArg.Split(','))
+                    if (int.TryParse(p.Trim(), out int b) && b >= 0) blist.Add(b);
+                _closeUpBones = blist.ToArray();
+            }
+            if (GameSettings.Arg("pose-phase-speeds") is { Length: > 0 } speedArg)
+            {
+                var slist = new List<double>();
+                foreach (var p in speedArg.Split(','))
+                    if (double.TryParse(p.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double sp) && sp > 0) slist.Add(sp);
+                _phaseSpeeds = slist.ToArray();
+            }
             if (GameSettings.Arg("pose-warp") is { Length: > 0 } warp)
             {
                 var wp = warp.Split(',');
@@ -216,6 +238,7 @@ namespace FFXU.Runtime
                 return;
             }
             if (host.Game == null || s == null || StateView3D.Instance is not { } world) return;
+            if (_phaseShotRunning) return;
             // One stall rule for every pose mode: a game update is motion; the phase is the step.
             if (_stall.Check(now, _phase, s.Update, "the pose step to advance (game update)"))
             { Report(host, s, "stalled"); Finish(false, _stall.Message); return; }
@@ -298,6 +321,10 @@ namespace FFXU.Runtime
                     // ends the cutscene (they flicker through a long one, which then never reached CutsceneUpdates)
                     _waitingSince = -1;
                     if (s.World.PlayerControl || s.World.Battle) _noControlSince = -1;
+                    break;
+                // lane B325: fight through multi-phase boss until a living enemy reaches MaxHp >= _waitMaxHp
+                case 1 when _waitMaxHp > 0 && s.World.Battle:
+                    StepWaitMaxHp(host, world, s, now);
                     break;
                 // lane B191: the idle census starts once the battle is drawn, whatever its window (a boss's talk included)
                 case 1 when _idle && _spikes > 0 && s.World.Battle && Ready(world, s) && now - _entered > 3:
@@ -1114,6 +1141,166 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
+        /// Lane B325 (<c>--pose-wait-max-hp=N</c>): fights through boss phases using Supercharge + AutoBattle + 8x
+        /// speed until a living enemy has <c>MaxHp &gt;= N</c>, then turns off AutoBattle, settles at the command
+        /// window, and shoots same-frame Remastered and Classic wide + close-up pictures.
+        /// </summary>
+        private void StepWaitMaxHp(GameHost host, StateView3D world, Snapshot s, double now)
+        {
+            bool reached = false;
+            foreach (var b in s.Battlers)
+                if (b.Index >= 20 && b.Exists && !b.Dead && b.MaxHp >= _waitMaxHp) { reached = true; break; }
+            if (!reached)
+            {
+                if (!_phaseSpeedApplied) { host.Game!.SetSpeed(8.0); _phaseSpeedApplied = true; }
+                if (now >= _nextTap)
+                {
+                    _nextTap = now + 0.45;
+                    if (!s.Boosters.Powerup) host.Tap(0x3c); // F2 Supercharge
+                    else if (!s.Boosters.AutoBattle) host.Tap(0x3e); // F4 AutoBattle
+                    else host.TapUpdates(Confirm, 2);
+                }
+                return;
+            }
+            if (!_phaseReached)
+            {
+                _phaseReached = true;
+                _phaseReachedAt = now;
+                host.Game!.SetSpeed(8.0);
+                Debug.Log($"ffx pose: target phase MaxHp >= {_waitMaxHp} reached at update {s.Update}");
+            }
+            if (s.Boosters.AutoBattle && now >= _nextTap)
+            {
+                _nextTap = now + 0.5;
+                host.Tap(0x3e); // turn AutoBattle off so the phase settles at a command window
+                return;
+            }
+            if (!Ready(world, s)) return;
+            // Wait for the phase-transition animation/cutscene to finish and the command window to open
+            // (fallback 45 s if a boss phase has no immediate player turn).
+            if (s.Menus.BattleWindow == 0 && now - _phaseReachedAt < 45.0) return;
+            host.Game!.SetSpeed(1.0);
+            _phaseShotRunning = true;
+            StartCoroutine(CapturePhaseBothLooks(host, world));
+        }
+
+        private IEnumerator CapturePhaseBothLooks(GameHost host, StateView3D world)
+        {
+            var game = host.Game!;
+            // Freeze game first and wait for any in-flight native update to settle so both looks see the exact same update
+            game.SetPaused(true);
+            float pauseWait = Time.realtimeSinceStartup + 0.6f;
+            while (Time.realtimeSinceStartup < pauseWait || !game.IsPaused)
+            {
+                if (Time.realtimeSinceStartup > pauseWait + 2.0f) break;
+                yield return null;
+            }
+            for (int i = 0; i < 4; i++) yield return null;
+
+            var s = host.View.Current!;
+            string dir = Path.GetFullPath(Path.Combine(Paths.Data, _shotDir ?? "phase-shots"));
+            Directory.CreateDirectory(dir);
+            Report(host, s, "phase");
+            // Log every SkinnedMeshRenderer bounds and target bone world positions on the close-up actor
+            Actor? target = null;
+            foreach (var a in s.Actors)
+                if (!string.IsNullOrEmpty(_closeUp) ? a.Model == _closeUp : a.Kind == 1 && GameStateView.Drawn(a))
+                { target = a; break; }
+            if (target == null || world.ActorModel(target.Slot) is not { } model)
+            {
+                game.SetPaused(false);
+                Finish(false, $"phase actor '{_closeUp ?? "(monster)"}' not drawn");
+                yield break;
+            }
+            foreach (var part in model.Parts)
+            {
+                if (part.Renderer == null) continue;
+                var b = part.Renderer.bounds;
+                Debug.Log($"ffx pose: phase part {target.Model} '{part.Renderer.name}' enabled={part.Renderer.enabled} center={b.center:F2} size={b.size:F2}");
+            }
+            var facing = FacingOf(model.Root.transform);
+            Vector3 ComputeFocus(Snapshot snap, bool log)
+            {
+                Actor? cur = null;
+                foreach (var a in snap.Actors) if (a.Slot == target.Slot) { cur = a; break; }
+                cur ??= target;
+                Vector3 pt = Vector3.zero;
+                int count = 0;
+                foreach (int e in _closeUpBones)
+                {
+                    if (e >= 0 && e < cur.Bones.Count)
+                    {
+                        var gp = GameStateView.BonePoint(cur.World, cur.Bones[e].Matrix);
+                        if (log) Debug.Log($"ffx pose: phase bone {cur.Model} elem {e} gamePos={gp:F2}");
+                        pt += gp; count++;
+                    }
+                }
+                if (count > 0) return pt / count;
+                var ab = new Bounds(); bool any = false;
+                foreach (var p in model.Parts) if (p.Renderer != null && p.Renderer.enabled) { if (!any) { ab = p.Renderer.bounds; any = true; } else ab.Encapsulate(p.Renderer.bounds); }
+                return new Vector3(ab.center.x, ab.max.y - ab.size.y / 6f, ab.center.z);
+            }
+            Vector3 focus = ComputeFocus(s, log: true);
+
+            string[] looks = { "remastered", "classic" };
+            for (int li = 0; li < looks.Length; li++)
+            {
+                bool classic = li == 1;
+                Looks.LiveLook.Set(classic, "selftest-pose");
+                // Wide shot (game camera)
+                world.CloseUp = null;
+                for (int i = 0; i < 6; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                string wideFile = Path.Combine(dir, $"wide-{looks[li]}.png");
+                ScreenCapture.CaptureScreenshot(wideFile);
+                yield return null;
+                Debug.Log($"ffx pose: phase shot {wideFile} (look={looks[li]}, upd={host.View.Current?.Update ?? 0})");
+
+                // Mid-face shot (whole head + eyes + mouth)
+                Vector3 midEye = focus + facing * 42f + Vector3.up * 1.0f;
+                world.CloseUp = (midEye, focus);
+                for (int i = 0; i < 4; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                string midFile = Path.Combine(dir, $"face-{looks[li]}.png");
+                ScreenCapture.CaptureScreenshot(midFile);
+                yield return null;
+                Debug.Log($"ffx pose: phase shot {midFile} eye={midEye:F2} at={focus:F2}");
+
+                // Close-up on the eyes
+                Vector3 closeEye = focus + facing * 20f + Vector3.up * 0.5f;
+                world.CloseUp = (closeEye, focus);
+                for (int i = 0; i < 4; i++) yield return null;
+                yield return new WaitForEndOfFrame();
+                string closeFile = Path.Combine(dir, $"eyes-{looks[li]}.png");
+                ScreenCapture.CaptureScreenshot(closeFile);
+                yield return null;
+                Debug.Log($"ffx pose: phase shot {closeFile} eye={closeEye:F2} at={focus:F2}");
+            }
+            // Optional speed sweep (x1, x2, x4) in Remastered while unpaused
+            Looks.LiveLook.Set(false, "selftest-pose");
+            game.SetPaused(false);
+            foreach (double sp in _phaseSpeeds)
+            {
+                game.SetSpeed(sp);
+                float end = Time.realtimeSinceStartup + 1.2f;
+                while (Time.realtimeSinceStartup < end)
+                {
+                    var curFocus = host.View.Current is { } curS ? ComputeFocus(curS, log: false) : focus;
+                    world.CloseUp = (curFocus + facing * 28f + Vector3.up * 1.0f, curFocus);
+                    yield return null;
+                }
+                yield return new WaitForEndOfFrame();
+                string spFile = Path.Combine(dir, string.Format(System.Globalization.CultureInfo.InvariantCulture, "eyes-x{0:0.##}.png", sp));
+                ScreenCapture.CaptureScreenshot(spFile);
+                yield return null;
+                Debug.Log($"ffx pose: phase speed shot {spFile} speed={sp}x upd={host.View.Current?.Update ?? 0}");
+            }
+            world.CloseUp = null;
+            for (int i = 0; i < 4; i++) yield return null;
+            Finish(true, $"phase MaxHp>={_waitMaxHp} captured ({target.Model})");
+        }
+
+        /// <summary>
         /// <c>--pose-fight</c> in a battle (lane B22: a scene past a battle, as Baaj's after Klikk): each fighter attacks
         /// the first target. One short press at a time, a row confirmed once the cursor has been seen on it twice, as
         /// the summon's walk does; Confirm through the battle's own talking.
@@ -1267,7 +1454,7 @@ namespace FFXU.Runtime
                 sb.Append($" game {Frame(game)}");
                 if (inst != null && modelRoot != null)
                     foreach (var t in modelRoot.GetComponentsInChildren<Transform>(true))
-                        if (t.name == "SkeletonNode_" + b) { sb.Append($" rest {Frame(modelRoot.worldToLocalMatrix * t.localToWorldMatrix)}"); break; }
+                        if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem) && elem == b) { sb.Append($" rest {Frame(modelRoot.worldToLocalMatrix * t.localToWorldMatrix)}"); break; }
             }
             for (int e = 0; e < w.Bones.Count; e++) sb.Append(e == 0 ? "; elements " : " ").Append($"{e}:{Frame(root.inverse * StateView3D.GameBone(w, e))}");
             Debug.Log(sb.ToString());
