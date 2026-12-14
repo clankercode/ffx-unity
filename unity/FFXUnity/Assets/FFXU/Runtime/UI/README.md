@@ -425,16 +425,17 @@ isolated `--data-dir` under `.scratch/`. Player checks:
   Confirm tap (`GameInput.DroppedTapScan`, reset when the check ends), so the check must fail that way: its live
   proof is `--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-plant-stall` (worker 7's first
   line waits for Confirm; the check fails in 5 s with `CutsceneSkip stalled for 5 s in step choice skip phase 2`).
-  `--skip-unfocused` (lane B322, the plain mode): right after the skip starts the window loses the focus as a
-  window manager takes it (`GameHost.ForceFocusForTest(false)`: the desktop's own focus is never touched) and stays
-  unfocused for the whole skip. The skip must keep its speed, its notice and its input hold through the cancel and
-  the restart, end with `Control` and the player's speed, give its hold back, and have tapped at least once; the PASS
-  line says how long it was unfocused and how many Unity frames, game updates and taps that took. With
-  `--background=save` (which gives the run the background frame limit) it also checks 1.5 s after the skip that the
-  limit lifted for it is back. `--skip-plant-hold` refuses the host's auto-input hold, as before lane B322, so the
-  check must fail that way (its live proof: `--devsave=6 --selftest-cutscene-skip --skip-unfocused
-  --skip-plant-hold`). `--skip-plant-cap` leaves the unfocused frame limit on during the skip, so the PASS line
-  says how fast the game ran under it (next to the lifted run).
+  `--skip-unfocused` (lane B322; the plain mode and `=choice`): right after the skip starts the window loses the
+  focus as a window manager takes it (`GameHost.ForceFocusForTest(false)`: the desktop's own focus is never touched)
+  and stays unfocused for the whole skip. The skip must keep its speed, its notice and its input hold through the
+  cancel and the restart (plain mode) or up to the choice (`=choice`), end as it does focused, and give its hold
+  back; the PASS line says how long it was unfocused and how many Unity frames, game updates and taps that took. The
+  plain scenes of `--devsave=6` and `22` have no line that waits for Confirm (0 taps focused too): the tap proof is
+  `--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-unfocused`, where only the skip's tap brings
+  the choice up. With `--background=save` (which gives the run the background frame limit) the check also sees 1.5 s
+  after the skip that the limit lifted for it is back. `--skip-plant-hold` refuses the host's auto-input hold, as
+  before lane B322, so the check must fail that way. `--skip-plant-cap` leaves the unfocused frame limit on during
+  the skip, so the PASS line says how fast the game ran under it (next to the lifted run).
   `--skip-trace[=S]` logs the scene's state every S seconds (0.25). `=choice` needs a talk that shows a plain
   waiting line before its choice; on `--devsave=7` (Besaid Beach) no worker 0-79 does (lane B213: workers 3-7 give
   lines that end with control, 18 opens a choice at once, the rest do not talk), so there it only serves the

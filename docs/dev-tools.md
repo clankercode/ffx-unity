@@ -1689,7 +1689,9 @@ Lane B322, part 2 (the owner, 2026-12-14: the cutscene skip keeps its speed and 
 focus; the player's own keys still wait for it). `--selftest-cutscene-skip --skip-unfocused` loses the window's focus
 right after the skip starts and keeps it unfocused for the whole skip (`--skip-plant-hold` plants the old behaviour,
 a refused hold, which the check must fail; `--skip-plant-cap` keeps the unfocused frame limit during the
-skip, to measure what it costs); with `--background=save` the run also has the background frame limit,
+skip, to measure what it costs); the tap proof is
+`--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-unfocused`, where only the skip's tap brings the
+choice up (the plain scenes of devsaves 6 and 22 have no line that waits for Confirm); with `--background=save` the run also has the background frame limit,
 which the skip lifts for an unfocused window and gives back after it. The rules and their reasons are in
 `Runtime/UI/README.md` (the cutscene skip section).
 

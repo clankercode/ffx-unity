@@ -480,7 +480,6 @@ namespace FFXU.Runtime
                     { Finish(false, $"restart failed: result={restart} skipping={ui.Pause.Skipping} speed={game.Speed}"); return; }
                     if (_unfocused && (host.Focused || !host.AutoInputHeld))
                     { Finish(false, $"--skip-unfocused: after the restart focused={host.Focused} autoInput={host.AutoInputHeld}"); return; }
-                    _skipLimit = Application.targetFrameRate;
                     // The PASS line describes the restarted skip (its taps are counted from here too).
                     _unfocusedAt = now; _unfocusedUpdate = s.Update; _unfocusedFrame = Time.frameCount;
                     _phase = 2;
@@ -509,6 +508,7 @@ namespace FFXU.Runtime
                     { Finish(false, $"speed after stop was {game.Speed}, expected {TestBaseSpeed}"); return; }
                     if (!s.World.PlayerControl)
                     { Finish(false, "player control false after Control stop"); return; }
+                    _skipLimit = Application.targetFrameRate; // read as the skip ends: the limit it ran under
                     _finalState = FormatState("skip", s, game.Speed, ui.Pause.SkipTaps, now - _sceneStarted);
                     if (!_unfocused)
                     {
