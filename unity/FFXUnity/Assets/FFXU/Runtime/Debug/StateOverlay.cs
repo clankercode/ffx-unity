@@ -187,6 +187,8 @@ namespace FFXU.Runtime
         private void CreateContent(VisualElement root)
         {
             root.pickingMode = PickingMode.Ignore;
+            if (Resources.Load<StyleSheet>("ffxu") is { } theme && !root.styleSheets.Contains(theme))
+                root.styleSheets.Add(theme);
             var safe = UI.SafeArea.Create(root); // lane B11
             safe.Clear();
             var card = new VisualElement { pickingMode = _full ? PickingMode.Position : PickingMode.Ignore };
