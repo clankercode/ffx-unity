@@ -124,6 +124,54 @@ namespace FFXU.Runtime.SelfTests
             var during = new WindowStats();
             yield return Measure("during", holdSeconds, game, during);
 
+            AudioBusMask wantMask = expectPause ? AudioBusMask.All : AudioBusMask.NonMusic;
+
+            // Optional: verify minimizing WHILE Esc is open escalates to All (silent) and restoring while Esc stays
+            // open drops back to NonMusic (music/ambience return while voice/effects/movie stay silent).
+            if (checkMinimize)
+            {
+                BackgroundPower.TestCommandLinePauseMinimized = true;
+                BackgroundPower.TestProbe = WindowProbe.Hidden;
+                BackgroundPower.TestUnityFocus = false;
+                double waitEnd = Time.realtimeSinceStartupAsDouble + 3.0;
+                while (Time.realtimeSinceStartupAsDouble < waitEnd && AudioPause.Mask != AudioBusMask.All)
+                    yield return null;
+                yield return WaitRealtime(0.25);
+                AudioBusMask minMask = AudioPause.Mask;
+                var minimized = new WindowStats();
+                yield return Measure("minimized-in-esc", 1.5f, game, minimized);
+                if (minMask != AudioBusMask.All)
+                    _failures.Add($"minimized-in-esc: AudioPause.Mask was {minMask}, expected All");
+                if (minimized.MaxNativeOut > 0.0005 || minimized.ListenerRms > 0.0005)
+                    _failures.Add(F("minimized-in-esc: not silent (nativeMax={0:F5}, listener={1:F5})", minimized.MaxNativeOut, minimized.ListenerRms));
+                for (int b = 0; b < 5; b++)
+                    if (minimized.MaxBus[b] > 0.0005)
+                        _failures.Add(F("minimized-in-esc: bus {0} max {1:F5} > 0.0005", BusNames[b], minimized.MaxBus[b]));
+
+                BackgroundPower.TestProbe = null;
+                BackgroundPower.TestUnityFocus = null;
+                BackgroundPower.TestCommandLinePauseMinimized = null;
+                waitEnd = Time.realtimeSinceStartupAsDouble + 3.0;
+                while (Time.realtimeSinceStartupAsDouble < waitEnd && AudioPause.Mask != wantMask)
+                    yield return null;
+                yield return WaitRealtime(0.25);
+                AudioBusMask restoredMask = AudioPause.Mask;
+                var restored = new WindowStats();
+                yield return Measure("restored-in-esc", 1.5f, game, restored);
+                if (restoredMask != wantMask)
+                    _failures.Add($"restored-in-esc: AudioPause.Mask was {restoredMask}, expected {wantMask}");
+                if (!expectPause)
+                {
+                    if (before.MeanBus[0] > 0.001 && restored.MeanBus[0] < 0.001)
+                        _failures.Add(F("restored-in-esc: music did not return ({0:F5})", restored.MeanBus[0]));
+                    if (before.MeanBus[0] > 0.001 && restored.ListenerRms < 0.001)
+                        _failures.Add(F("restored-in-esc: listener did not return ({0:F5})", restored.ListenerRms));
+                    for (int b = 2; b < 5; b++)
+                        if (restored.MaxBus[b] > 0.0005)
+                            _failures.Add(F("restored-in-esc: held bus {0} leaked ({1:F5})", BusNames[b], restored.MaxBus[b]));
+                }
+            }
+
             // Close the Esc menu and let the 5 ms fade-in settle.
             pause.Resume();
             yield return WaitRealtime(0.25);
@@ -132,7 +180,6 @@ namespace FFXU.Runtime.SelfTests
             yield return Measure("after", afterSeconds, game, after);
 
             // Check expectations for Esc hold.
-            AudioBusMask wantMask = expectPause ? AudioBusMask.All : AudioBusMask.NonMusic;
             if (openMask != wantMask)
                 _failures.Add($"Esc mask was {openMask}, expected {wantMask}");
             if (!openListenerPaused)
@@ -165,33 +212,6 @@ namespace FFXU.Runtime.SelfTests
 
             if (before.MeanBus[0] > 0.001 && after.MeanBus[0] < 0.001)
                 _failures.Add(F("after: music did not resume ({0:F5})", after.MeanBus[0]));
-
-            // Optional: verify Minimized + Pause while minimized goes completely silent.
-            if (checkMinimize)
-            {
-                BackgroundPower.TestCommandLinePauseMinimized = true;
-                BackgroundPower.TestProbe = WindowProbe.Hidden;
-                BackgroundPower.TestUnityFocus = false;
-                double waitEnd = Time.realtimeSinceStartupAsDouble + 3.0;
-                while (Time.realtimeSinceStartupAsDouble < waitEnd && AudioPause.Mask != AudioBusMask.All)
-                    yield return null;
-                yield return WaitRealtime(0.25);
-                AudioBusMask minMask = AudioPause.Mask;
-                var minimized = new WindowStats();
-                yield return Measure("minimized", 1.5f, game, minimized);
-                if (minMask != AudioBusMask.All)
-                    _failures.Add($"minimized: AudioPause.Mask was {minMask}, expected All");
-                if (minimized.MaxNativeOut > 0.0005 || minimized.ListenerRms > 0.0005)
-                    _failures.Add(F("minimized: not silent (nativeMax={0:F5}, listener={1:F5})", minimized.MaxNativeOut, minimized.ListenerRms));
-                BackgroundPower.TestProbe = null;
-                BackgroundPower.TestUnityFocus = null;
-                BackgroundPower.TestCommandLinePauseMinimized = null;
-                yield return WaitRealtime(0.4);
-                var restored = new WindowStats();
-                yield return Measure("restored", 1.0f, game, restored);
-                if (before.MeanBus[0] > 0.001 && restored.MeanBus[0] < 0.001)
-                    _failures.Add(F("restored: music did not resume after restore ({0:F5})", restored.MeanBus[0]));
-            }
 
             if (!string.IsNullOrEmpty(wavPath))
             {
@@ -294,7 +314,7 @@ namespace FFXU.Runtime.SelfTests
         private void Finish(bool pass, string detail)
         {
             Debug.Log($"ffx esc-music: {(pass ? "PASS" : "FAIL")}: {detail}");
-            Application.Quit(pass ? 0 : 1);
+            SelfTestExit.Quit(pass ? 0 : 1);
         }
 
         private sealed class WindowStats
