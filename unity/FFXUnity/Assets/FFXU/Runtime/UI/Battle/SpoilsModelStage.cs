@@ -435,6 +435,15 @@ namespace FFXU.Runtime.UI.Battle
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
+                    if (ClassicMaterials.TryGetCardCorePass(material, out int corePass))
+                        slot.Draws.Add(new DrawCall
+                        {
+                            Renderer = part.Renderer,
+                            Material = material,
+                            Submesh = i,
+                            Pass = corePass,
+                            Queue = ClassicMaterials.CardCoreQueue,
+                        });
                     slot.Draws.Add(new DrawCall
                     {
                         Renderer = part.Renderer,

@@ -15,6 +15,7 @@ namespace FFXU.Runtime
         private Material _material, _menuBlur;
         private UI.PcMenuBackdrop.CapturePass _menuCapture;
         private BeginPass _begin;
+        private CardCorePass _cardCore;
         private DecodePass _decode;
         private GlowPass _glowBefore, _glowAfter;
         private Effects.EffectRenderPasses _effects;
@@ -30,12 +31,15 @@ namespace FFXU.Runtime
             var shader = Resources.Load<Shader>("ClassicPost");
             _material = shader != null ? CoreUtils.CreateEngineMaterial(shader) : null;
             _begin = new BeginPass();
+            _cardCore = new CardCorePass();
             _decode = new DecodePass(_material);
             _glowBefore = new GlowPass(_material, RenderPassEvent.AfterRenderingTransparents);
             _glowAfter = new GlowPass(_material, (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 1));
         }
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData data)
         {
+            if (_cardCore != null && data.cameraData.cameraType != CameraType.Preview)
+                renderer.EnqueuePass(_cardCore);
             if (_material == null || data.cameraData.camera != StateView3D.ClassicCamera) return;
             renderer.EnqueuePass(_begin);
             // Main shares the before-Glow event and is enqueued later. DTT always follows glow.
@@ -50,6 +54,37 @@ namespace FFXU.Runtime
         }
         protected override void Dispose(bool disposing) { CoreUtils.Destroy(_material); CoreUtils.Destroy(_menuBlur); _effects?.Dispose(); }
 
+        /// <summary>
+        /// Lane B336: run the opaque character card core pass after URP's AfterOpaque SSAO pass (so SSAO does not
+        /// project background wall creases onto hair cards absent from DepthNormals) and before GroundShadowView,
+        /// HorizonFillPass, RoomSideFill, and RenderTransparents.
+        /// </summary>
+        internal const RenderPassEvent CardCoreEvent = RenderPassEvent.BeforeRenderingTransparents;
+
+        private sealed class CardCorePass : ScriptableRenderPass
+        {
+            private static readonly ShaderTagId Tag = new ShaderTagId(ClassicMaterials.CardCorePassName);
+            private sealed class Data { public RendererListHandle List; }
+            public CardCorePass() { renderPassEvent = CardCoreEvent; }
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                var resources = frameData.Get<UniversalResourceData>();
+                if (!resources.activeColorTexture.IsValid() || !resources.activeDepthTexture.IsValid()) return;
+                var rendering = frameData.Get<UniversalRenderingData>();
+                var camera = frameData.Get<UniversalCameraData>();
+                var light = frameData.Get<UniversalLightData>();
+                var draw = RenderingUtils.CreateDrawingSettings(Tag, rendering, camera, light, SortingCriteria.CommonOpaque);
+                var filter = new FilteringSettings(RenderQueueRange.transparent, camera.camera.cullingMask);
+                var list = graph.CreateRendererList(new RendererListParams(rendering.cullResults, draw, filter));
+                using var builder = graph.AddRasterRenderPass<Data>("FFXU character card core", out var pass);
+                pass.List = list;
+                builder.UseRendererList(list);
+                builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
+                builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
+                if (resources.mainShadowsTexture.IsValid()) builder.UseTexture(resources.mainShadowsTexture);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) => ctx.cmd.DrawRendererList(p.List));
+            }
+        }
         private sealed class BeginPass : ScriptableRenderPass
         {
             public BeginPass()
