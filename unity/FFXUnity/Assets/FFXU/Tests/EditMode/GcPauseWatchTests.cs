@@ -203,15 +203,18 @@ namespace FFXU.Tests.EditMode
             {
                 if (startMs >= GcPauseWatch.ReadyWaitMs)
                 {
-                    Assert.Ignore("the spinner was starved: it took no first count in {0} ms (a busy box)", startMs);
+                    Assert.Ignore("Start waited {0} ms and the spinner took no first count: not scheduled in time (a busy box)",
+                        startMs);
                 }
                 Assert.That(startMs, Is.GreaterThanOrEqualTo(delayMs / 2), "Start waits for the spinner's first count");
                 System.GC.Collect(2, System.GCCollectionMode.Forced, blocking: true, compacting: true);
                 var seen = WaitForAPause(waitMs);
                 if (seen.Pauses < 1)
                 {
+                    // What was seen, not a conclusion: a spinner that looked after the collect and counted no
+                    // collection means Step is broken, and the Step tests say so; one that never looked is a busy box.
                     Assert.Ignore(
-                        "the spinner was starved: it took its first count {0} ms after Start, then saw no stall over the collect in {1} ms ({2} other stall(s))",
+                        "no collection counted in {1} ms after the collect ({2} other stall(s) were; first count {0} ms after Start): the Lowest-priority spinner was not scheduled to look, a busy box, or Step counts wrongly",
                         startMs, waitMs, seen.OtherStalls);
                 }
                 Assert.That(seen.TotalMs, Is.GreaterThan(0));
