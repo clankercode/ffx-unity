@@ -131,7 +131,7 @@ namespace FFXU.Runtime.UI.Arena
                             return uploaded != null;
                         }
                     }
-                    else if (stage == 1 && doneKey.Lang != 1 && StateView3D.Instance?.TextureRequests is { } fallbackFetch)
+                    else if (stage == 1 && !string.Equals(FolderForLanguage(doneKey.Lang), "help_us", StringComparison.Ordinal) && StateView3D.Instance?.TextureRequests is { } fallbackFetch)
                     {
                         _pendingKey = doneKey;
                         _pendingStage = 2;
