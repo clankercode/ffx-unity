@@ -3334,3 +3334,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   FMV modes). A hint names the real skip input on non-skip presses during the intro phases; withheld presses never
   reach the Title. 0 B/frame steady state. Post-land compile + EditMode 335/335. Owner check 288. Follow-up: if PC
   `PostReset` ever re-enters 0x17→0x15c→0x15d in-process (not WM_CLOSE), the map-based detection already covers it.
+- **B319 sensor-overkill landed 4e72b12e0** (3c1aec0a4; glm54 lane, agy Neon review: land with follow-ups, 3 fixes
+  1f8c97975/5ba26e161/a8ebb2418: empty row hidden when there is no overkill, Scan stat row fits 255/255/99999,
+  `Parse` length guard, `--sensor-cycle` self-test, party-aim tests). Native reads actor +0x5a4 and `NO_OVERKILL`
+  (Sensor header 52→61 bytes); the line shows the threshold itself (the game's check is `counter <= 0`). Post-land
+  native clippy/build/install, native 633/0/2, compile, EditMode 23/0/1. Owner check 289. Follow-ups: (a) Lua
+  overkill threshold → B328 lua-overkill (owner: always readable, plus whether Sensor is on, gated helpers ok); (b) `SensorSelfTest.FieldReady` can start a battle before the
+  field settles on a saturated x-left.
