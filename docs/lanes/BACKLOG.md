@@ -3451,3 +3451,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   on `rep`. Owner check 302.
 - **Batch land 2** (B332 + B330 + B333, one combined check, Max 2026-12-14): POSTLAND OK (native
   clippy/build/install/test, Unity check, one EditMode run with the union filter).
+- **B336 x2-hair-see-through landed 498a8ff0a** (d555bdce5; agy Neon review: land with follow-ups): FFX-2 Yuna and
+  Rikku hair no longer punches background holes. Follow-ups: one Party Picker shot with `--x2-yuna --x2-rikku` on
+  x-boss; the x-boss hold lock that outlives its run is B342. Owner check 303.
+- **B337 speaker-names-2 landed 08772f6c8** (da5f5e3fb; agy Neon review: land, 3 fixes: movie mode, unmarked windows,
+  centred blitzball subtitles keep the game's pitch): fayth and `mtgz02` Window 1 speakers get their own styled line.
+  Owner check 304.
+- **Batch land 3** (B336 + B337, one combined check): POSTLAND OK (Unity check, one EditMode run with the union
+  filter).

@@ -2203,6 +2203,18 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      doubled, and holding Down repeats at the same real-time pace as at ×1.
      Result:
 
+303. **FFX-2 hair is solid over the scene** (B336 x2-hair-see-through, 498a8ff0a). With FFX-2 Yuna and Rikku on, in
+     Bevelle's Inquisition (`bvyt05`) or the Airship Bridge (`hiku08`), both looks: turn the camera round their hair
+     over railings, wall trim, bright sky and other party members, and open the Party Picker. The hair stays solid with
+     soft tips and never shows holes into the background.
+     Result:
+
+304. **Speaker names on their own line** (B337 speaker-names-2, 08772f6c8). Remastered, Settings › Interface ›
+     Subtitle speaker set to Tinted, Badge, then Gold: in a fayth talk (`bvyt13`, or `znkd05`/`znkd07`) and the
+     Gagazet cutscene (`mtgz02`), the speaker's name sits on its own styled line above the text (inline in Legacy).
+     Party lines, boxed tutorials, choices and route-map labels look as before.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
