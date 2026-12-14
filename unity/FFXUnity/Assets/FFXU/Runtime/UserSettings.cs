@@ -115,6 +115,9 @@ namespace FFXU.Runtime
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
         // lane B54 (controls-extra): FFXU's own keys rebound on Settings › Controls (FfxuKeys); only the changed ones
         public FfxuKeyBinding[] FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+        // lane B359 (hold-repeat): Settings › Controls › "Menu repeat speed" (0 Normal, 1 Fast [default], 2 Fastest).
+        // Command line: --menu-repeat=normal|fast|fastest.
+        public int MenuRepeatSpeed = (int)Runtime.MenuRepeatSpeed.Fast;
 
         // Lane B67 (live-look): "Look: Remastered / Classic" on the Graphics page, also switched by F7 while playing
         // (Looks.LiveLook). False (the default): Remastered. --look=classic|remastered pins the look for a run.
@@ -237,6 +240,11 @@ namespace FFXU.Runtime
         // in the lower left while a movie plays (hidden until the mouse moves, then hidden again after sitting still).
         // Command line: --skip-fmv=on|off.
         public bool SkipFmvButton = true;
+
+        // lane B344 (cutscene-skip-fast): "Skip cutscene button" on the Graphics page beside "Skip FMV button". True (the
+        // default): a "Skip cutscene" button in the lower left over an in-engine cutscene that has run 4 s, shown while
+        // the mouse moves; it starts the same skip as Ctrl+Shift+Right. Command line: --skip-cutscene-button=on|off.
+        public bool SkipCutsceneButton = true;
 
         // lane B196 (aeon-tutorial): "Story tutorials: Show / Skip" on the Game page. True (the default, "Skip"): a story
         // tutorial (the game's tutorial controller, menu slot 0x16: the sphere grid, aeons, customize) is skipped as it
@@ -463,6 +471,7 @@ namespace FFXU.Runtime
             run.PauseMusicInEscMenu = ParsePauseMusicInEscMenu(arg("esc-music")) ?? PauseMusicInEscMenu;
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
+            run.SkipCutsceneButton = Switch(arg("skip-cutscene-button"), SkipCutsceneButton);
             run.AutoSkipTutorials = Switch(arg("tutorial-skip"), !automated && AutoSkipTutorials);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
@@ -473,6 +482,7 @@ namespace FFXU.Runtime
             run.BlitzAutoTechCopy = UI.Blitz.BlitzAutoTechCopy.ResolveOverride(arg(UI.Blitz.BlitzAutoTechCopy.ArgName),
                 flag(UI.Blitz.BlitzAutoTechCopy.ArgName)) ?? BlitzAutoTechCopy;
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
+            if (MenuRepeat.Parse(arg("menu-repeat")) is { } repeatSpeed) run.MenuRepeatSpeed = (int)repeatSpeed;
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
             if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
@@ -541,6 +551,7 @@ namespace FFXU.Runtime
             if (Water < Looks.Water.WaterLook.Classic || Water > Looks.Water.WaterLook.ClearReflections)
                 Water = Looks.Water.WaterLook.ClearReflections;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
+            MenuRepeatSpeed = (int)MenuRepeat.Clamp(MenuRepeatSpeed);
             UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             AutosaveIndicator = (int)UI.AutosaveChocobo.ClampMode(AutosaveIndicator);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);

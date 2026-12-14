@@ -311,9 +311,12 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             Prompt = TargetOpen ? (s.TargetSingle ? "Select a target" : "Confirm to cast")
                 : s.RowCount == 0 ? "" : "Choose an ability";
+            string memberKeys = Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
+                + Text.ButtonGlyphs.Label(Text.GameButton.R1);
             Hint = TargetOpen
                 ? "↑/↓ choose · Confirm casts · Back returns to the list"
-                : CanSwitchMember ? "Arrows move · Confirm uses · L1/R1 member · Back" : "Arrows move · Confirm uses · Back";
+                : CanSwitchMember ? "Arrows move · Confirm uses · " + memberKeys + " member · Back"
+                : "Arrows move · Confirm uses · Back";
             BackLabel = TargetOpen ? "Cancel" : "Back";
         }
 

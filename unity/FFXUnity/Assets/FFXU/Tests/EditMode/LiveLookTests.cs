@@ -511,13 +511,13 @@ namespace FFXU.Tests
 
                 // Remastered: saved choices shown, enabled, not greyed.
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "KO'd fighters", out string ragRem), Is.True);
-                Assert.That(ragRem, Does.Contain("Ragdoll").And.Contain("‹"));
+                Assert.That(ragRem, Does.Contain("Ragdoll"));
                 Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "KO'd fighters", out bool ragEn, out bool ragGrey), Is.True);
                 Assert.That(ragEn, Is.True);
                 Assert.That(ragGrey, Is.False);
 
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Item pickups", out string pickRem), Is.True);
-                Assert.That(pickRem, Does.Contain("Toast").And.Contain("‹"));
+                Assert.That(pickRem, Does.Contain("Toast"));
                 Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Item pickups", out bool pickEn, out bool pickGrey), Is.True);
                 Assert.That(pickEn, Is.True);
                 Assert.That(pickGrey, Is.False);
@@ -556,13 +556,13 @@ namespace FFXU.Tests
                 options.LookChanged(false);
 
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "KO'd fighters", out string ragBack), Is.True);
-                Assert.That(ragBack, Does.Contain("Ragdoll").And.Contain("‹"));
+                Assert.That(ragBack, Does.Contain("Ragdoll"));
                 Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "KO'd fighters", out ragEn, out ragGrey), Is.True);
                 Assert.That(ragEn, Is.True);
                 Assert.That(ragGrey, Is.False);
 
                 Assert.That(options.TryRowTextForTest(OptionsPanel.GamePage, "Item pickups", out string pickBack), Is.True);
-                Assert.That(pickBack, Does.Contain("Toast").And.Contain("‹"));
+                Assert.That(pickBack, Does.Contain("Toast"));
                 Assert.That(options.TryRowEnabledForTest(OptionsPanel.GamePage, "Item pickups", out pickEn, out pickGrey), Is.True);
                 Assert.That(pickEn, Is.True);
                 Assert.That(pickGrey, Is.False);

@@ -235,6 +235,10 @@ Read `docs/superpowers/specs/2026-12-03-ffx-unity-design.md` for the design and
   waiting release takes the build lock before newly queued lane jobs ("a progress build goes first"); nothing running
   is interrupted.
 
+- **Settings enums use button groups (lane B357).** On Settings (`Runtime/UI/OptionsPanel.cs`), any new boolean or
+  short fixed-choice enum row (up to 6 options) must use `ChoiceRow(...)` (`PcMenuChoiceRow`) rather than a `‹ value ›`
+  stepper, so players can see all choices at once. Keep `Choice(...)` steppers only for actions ("Open", "Reload"),
+  numeric/percentage ranges, dynamic lists (resolutions, monitors), or lists too long to show on two lines at 1280×720.
 - **IL2CPP-safe code (the owner, 2026-12-06).** Builds made often (progress builds, your players) are Mono, the
   fastest build; production builds are IL2CPP, which compiles C# ahead of time. Keep code working under both: a
   delegate handed to native code is a static method marked `[AOT.MonoPInvokeCallback]` (see `FfxGame.WithProgress`),

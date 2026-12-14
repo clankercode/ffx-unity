@@ -667,7 +667,14 @@ namespace FFXU.Tests.EditMode
                 room.Tick(s, frame, null, classic: false, 65536f, layersDrawn: true);
                 Assert.That(room.Drawing, Is.True);
                 Assert.That(room.HasActiveFloor, Is.True);
+                Assert.That(room.TryGetActiveFloor(out var activeMesh, out var activeMatrix), Is.True);
+                Assert.That(activeMesh, Is.Not.Null);
+                Assert.That(activeMesh.triangles.Length, Is.GreaterThan(0));
+                Assert.That(activeMatrix, Is.EqualTo(Matrix4x4.identity));
                 Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.True);
+
+                room.Tick(s, frame, null, classic: true, 65536f, layersDrawn: true);
+                Assert.That(room.TryGetActiveFloor(out _, out _), Is.False, "inactive/Classic room must not expose active floor");
             }
             finally
             {
@@ -676,6 +683,24 @@ namespace FFXU.Tests.EditMode
                 AmbientOcclusionRuntime.ResetForTest();
                 foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
             }
+        }
+
+        [Test]
+        public void RebuiltRoomFloorMaterialNeverWritesActiveDepth()
+        {
+            // Lane B352: FfxuRoomFloor receives real-time shadows (FloorShadow, ZWrite Off) without writing the walk-mesh
+            // polygon into activeDepthTexture, so 3D FXDR floor/water/cloud effects (sins00, znkd12, znkd13, bvyt03) keep
+            // Classic's depth buffer and never shear off at walk-mesh edges.
+            var shader = Resources.Load<Shader>("FfxuRoomFloor");
+            Assert.That(shader, Is.Not.Null);
+            var mat = new Material(shader);
+            try
+            {
+                Assert.That(mat.FindPass("FloorShadow"), Is.GreaterThanOrEqualTo(0), "FloorShadow pass must exist");
+                Assert.That(mat.FindPass("FloorDepth"), Is.EqualTo(-1), "FloorDepth pass must not write walk-mesh depth into activeDepthTexture");
+                Assert.That(mat.FindPass("DepthOnly"), Is.EqualTo(-1), "DepthOnly pass must not write walk-mesh depth into depth prepass");
+            }
+            finally { Object.DestroyImmediate(mat); }
         }
 
         private static GameStateView.CameraFrame FrameOf(SceneCameraData sc) =>
