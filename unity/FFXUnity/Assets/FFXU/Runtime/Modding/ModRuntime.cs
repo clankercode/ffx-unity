@@ -360,6 +360,9 @@ namespace FFXU.Modding
             _captureValid = false;
             _captures.Clear(_state);
             _captures.Reset();
+            _state.Sensor = false;
+            _state.NoOverkill = false;
+            Array.Clear(_scanned, 0, _scanned.Length);
             Debug.Log("ffx mods: off");
         }
 
@@ -619,10 +622,7 @@ namespace FFXU.Modding
                     var info = v.Battlers[i];
                     if (!info.Listed) continue;
                     var mb = n < list.Count ? list[n] : default;
-                    bool scanNow = info.HasStatusMask
-                        ? info.Scanned || (sensor.ScanOpen && sensor.ScanActor == info.Index)
-                        : ((uint)info.Index < (uint)_scanned.Length && _scanned[info.Index]);
-                    if ((uint)info.Index < (uint)_scanned.Length) _scanned[info.Index] = scanNow;
+                    bool scanNow = ResolveScanned(info.HasStatusMask, info.Scanned, sensor.ScanOpen, sensor.ScanActor, info.Index, _scanned);
                     Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead, scanNow, info.Monster && info.SensorHidden);
                     mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
                     mb.StatusMask = info.StatusMask; mb.HasStatusMask = info.HasStatusMask;
@@ -665,6 +665,17 @@ namespace FFXU.Modding
                 bool acting = mb.Index == _state.Turn;
                 if (mb.Acting != acting) { mb.Acting = acting; list[i] = mb; }
             }
+        }
+
+        /// <summary>Resolves per-battler Scan status and keeps the fallback cache in sync, so a reinforcement in a
+        /// reused monster slot resets <c>scanned</c> to <c>false</c> when live <c>StatusMask</c> clears <c>BitScan</c>.</summary>
+        public static bool ResolveScanned(bool hasStatusMask, bool statusScanned, bool scanOpen, int scanActor, int index, bool[] scannedCache)
+        {
+            bool scanNow = hasStatusMask
+                ? statusScanned || (scanOpen && scanActor == index)
+                : (scannedCache != null && (uint)index < (uint)scannedCache.Length && scannedCache[index]);
+            if (scannedCache != null && (uint)index < (uint)scannedCache.Length) scannedCache[index] = scanNow;
+            return scanNow;
         }
 
         /// <summary>Whether <paramref name="enemy"/>'s Sensor-gated numbers (<c>hp</c>, <c>mp</c>, <c>overkill_threshold</c>,
