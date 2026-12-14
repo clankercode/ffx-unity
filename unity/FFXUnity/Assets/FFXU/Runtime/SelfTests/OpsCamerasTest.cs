@@ -21,9 +21,8 @@ namespace FFXU.Runtime
     /// <c>--selftest-ops-cameras --devsave=7 --assume-focus</c> (Besaid, an open 3D map): each part of lane B26 on the
     /// real game, through a virtual keyboard so the keys take the player's path.
     /// <list type="number">
-    /// <item>One tap of <c>\</c> reaches the game (one more press of DIK 0x2b sent) and opens nothing.</item>
-    /// <item>A double tap opens the menu and sends the game nothing more; an arrow and Enter while it is open reach
-    /// the game neither; a double tap closes it.</item>
+    /// <item>A tap of <c>\</c> opens the operations menu and never reaches the game (0 presses of DIK 0x2b sent); an
+    /// arrow and Enter while it is open reach the game neither; a second tap of <c>\</c> closes it.</item>
     /// <item>Free: the camera moves (W held) while the game's update number stays put; leaving it, the game runs on.</item>
     /// <item>Third and First person: the leader walks (the forward key held), stays within a set distance of the
     /// camera, and walks away from the camera: the angle between its path and the view's forward is measured, with
@@ -177,20 +176,13 @@ namespace FFXU.Runtime
                 yield break;
             }
 
-            // ---- 1. one tap reaches the game ----
+            // ---- 1. \ opens the menu and never reaches the game; arrows and Enter stay the menu's; \ closes ----
             int before = GameInput.PressesSent[OperationsMenu.BackslashScan];
-            yield return Tap(Key.Backslash);
-            yield return Seconds(.6, "one tap of \\"); // past the double-tap window
-            int after = GameInput.PressesSent[OperationsMenu.BackslashScan];
-            Verdict(after == before + 1 && !OperationsMenu.Open, $"one tap of \\ reached the game ({after - before} press sent) and opened nothing (menu open: {OperationsMenu.Open})");
-
-            // ---- 2. a double tap opens; the arrows and Enter stay the menu's; a double tap closes ----
-            before = GameInput.PressesSent[OperationsMenu.BackslashScan];
-            yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
+            yield return _input.TapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
                 onFrame: () => Progress("opening the operations menu"));
-            int sentByDouble = GameInput.PressesSent[OperationsMenu.BackslashScan] - before;
-            Verdict(OperationsMenu.Open, $"a double tap of \\ opened the menu (the first press went to the game as a single tap does: {sentByDouble} press sent, the second withheld)");
-            Verdict(sentByDouble == 1, $"the double tap's second press was kept from the game ({sentByDouble} of 2 presses sent)");
+            int sentByOpen = GameInput.PressesSent[OperationsMenu.BackslashScan] - before;
+            Verdict(OperationsMenu.Open, $"a tap of \\ opened the menu ({sentByOpen} press sent to the game)");
+            Verdict(sentByOpen == 0, $"\\ never reached the game ({sentByOpen} press sent)");
             int downs = GameInput.PressesSent[0xd0], enters = GameInput.PressesSent[0x1c];
             int row = menu.Cursor;
             yield return Tap(Key.DownArrow);
@@ -208,11 +200,13 @@ namespace FFXU.Runtime
             yield return Tap(Key.Enter);
             yield return Tap(Key.DownArrow);
             Verdict(flipped && overlay!.CompactShown == shown, $"Enter applied the menu's row {last} (the state overlay shown, then hidden again)");
-            yield return Seconds(.6, "menu open, past the double-tap window");
-            yield return _input.DoubleTapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
+            yield return Seconds(.3, "menu open");
+            yield return _input.TapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
                 onFrame: () => Progress("closing the operations menu"));
-            Verdict(!OperationsMenu.Open && GameInput.PressesSent[0x1c] == enters, $"a second double tap closed it (open: {OperationsMenu.Open}); no Enter reached the game ({GameInput.PressesSent[0x1c] - enters})");
-            yield return Seconds(.6, "after closing");
+            int sentTotal = GameInput.PressesSent[OperationsMenu.BackslashScan] - before;
+            Verdict(!OperationsMenu.Open && GameInput.PressesSent[0x1c] == enters && sentTotal == 0,
+                $"a second tap closed it (open: {OperationsMenu.Open}); no Enter ({GameInput.PressesSent[0x1c] - enters}) or \\ ({sentTotal}) reached the game");
+            yield return Seconds(.3, "after closing");
 
             // ---- 3. Free: the camera moves, the game is held ----
             _clip?.Start("free", 240);
@@ -1200,11 +1194,11 @@ namespace FFXU.Runtime
                 }
                 if (GameSettings.Flag("ops-menu-shot"))
                 {
-                    yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
+                    yield return _input.TapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
                         onFrame: () => Progress("ops-menu-shot: opening menu"));
                     yield return Frames(4);
                     yield return Picture(Path.Combine(dir, $"menu-{look}.png"));
-                    yield return _input.DoubleTapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
+                    yield return _input.TapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
                         onFrame: () => Progress("ops-menu-shot: closing menu"));
                     yield return Frames(2);
                 }

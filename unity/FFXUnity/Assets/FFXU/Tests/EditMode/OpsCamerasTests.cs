@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace FFXU.Tests
 {
-    /// <summary>Lane B26: the operations menu's double tap and rows, and the camera modes' arithmetic.</summary>
+    /// <summary>Lane B26 / B343: the operations menu's key and rows, and the camera modes' arithmetic.</summary>
     public sealed class OpsCamerasTests
     {
         private const string Section = "OpsCamerasTests";
@@ -14,56 +14,12 @@ namespace FFXU.Tests
         [TearDown]
         public void RemoveRows() { OperationRows.Remove(Section); OperationRows.Remove(Section + " 2"); }
 
-        // ---- the double tap ----
+        // ---- the \ key ----
 
         [Test]
-        public void TwoPressesWithinTheWindowAreADoubleTap()
+        public void BackslashIsOneOfFfxusOwnKeysSoNoTapReachesTheGame()
         {
-            var tap = new DoubleTap();
-            Assert.That(tap.Press(10.0), Is.False, "a first press is a single tap");
-            Assert.That(tap.Press(10.3), Is.True, "a second within 350 ms completes it");
-        }
-
-        [Test]
-        public void PressesFurtherApartAreSingleTaps()
-        {
-            var tap = new DoubleTap();
-            Assert.That(tap.Press(10.0), Is.False);
-            Assert.That(tap.Press(10.36), Is.False, "past the window: a new first press");
-            Assert.That(tap.Press(10.5), Is.True, "which the next press within the window completes");
-        }
-
-        [Test]
-        public void TheWindowIsAbout350Milliseconds()
-        {
-            Assert.That(DoubleTap.DefaultWindow, Is.EqualTo(0.35).Within(1e-9));
-            var tap = new DoubleTap();
-            tap.Press(1.0);
-            Assert.That(tap.Press(1.35), Is.True, "at the window's edge it still counts");
-        }
-
-        [Test]
-        public void TheCompletingPressStartsNothing()
-        {
-            var tap = new DoubleTap();
-            tap.Press(0); Assert.That(tap.Press(.1), Is.True);
-            Assert.That(tap.Press(.2), Is.False, "a third press is a new first, not another double tap");
-            Assert.That(tap.Press(.3), Is.True, "and the fourth completes the next (open, then close)");
-        }
-
-        [Test]
-        public void ResetForgetsAFirstPressAndTimeGoingBackIsNotATap()
-        {
-            var tap = new DoubleTap();
-            tap.Press(5); tap.Reset();
-            Assert.That(tap.Press(5.1), Is.False, "focus lost between the presses");
-            Assert.That(tap.Press(4.9), Is.False, "a clock that went back makes no tap");
-        }
-
-        [Test]
-        public void BackslashIsNotOneOfFfxusOwnKeysSoOneTapReachesTheGame()
-        {
-            Assert.That(OperationsMenu.BackslashGoesToTheGame, Is.True, "a single tap goes to the game as before, as DIK 0x2b");
+            Assert.That(OperationsMenu.BackslashWithheld, Is.True, "\\ is withheld from the game as DIK 0x2b");
         }
 
         [Test]
@@ -75,7 +31,7 @@ namespace FFXU.Tests
             Assert.That(OperationsMenu.TapCounts(false, false, false, true, false, false), Is.False, "a screen claimed Escape");
             Assert.That(OperationsMenu.TapCounts(false, false, false, false, true, false), Is.False, "the Esc menu");
             Assert.That(OperationsMenu.TapCounts(false, false, false, false, false, true), Is.False, "the room map");
-            Assert.That(OperationsMenu.TapCounts(true, true, false, true, false, false), Is.True, "the open menu (its own capture and claim) still closes on a double tap");
+            Assert.That(OperationsMenu.TapCounts(true, true, false, true, false, false), Is.True, "the open menu (its own capture and claim) still closes on a tap");
         }
 
         // ---- the rows ----
