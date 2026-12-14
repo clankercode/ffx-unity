@@ -52,7 +52,10 @@ namespace FFXU.Tests
             Assert.That(FfxuKeys.KeyOf(prefs, FfxuAction.FreeDown), Is.EqualTo(Key.Q));
             Assert.That(FfxuKeys.Info(FfxuAction.FrameTimes).Rebindable, Is.False, "F9 is a developer key");
             Assert.That(FfxuKeys.Info(FfxuAction.DeveloperPanel).Rebindable, Is.False, "F12 is a developer key");
-            Assert.That(FfxuKeys.Info(FfxuAction.OperationsMenu).Rebindable, Is.False, "the \\ double tap stays");
+            Assert.That(FfxuKeys.Info(FfxuAction.OperationsMenu).Rebindable, Is.False, "the \\ key stays fixed");
+            Assert.That(FfxuKeys.Info(FfxuAction.OperationsMenu).Withheld, Is.True, "\\ is kept from the game");
+            Assert.That(FfxuKeys.Shown(prefs, FfxuAction.OperationsMenu), Is.EqualTo("\\"));
+            Assert.That(FfxuKeys.GameConflict(prefs, 0x2b), Does.Contain("reserved"), "Backslash is reserved for FFXU");
             Assert.That(FfxuKeys.Info(FfxuAction.Menu).Rebindable, Is.False, "Esc stays");
             Assert.That(FfxuKeys.Info(FfxuAction.Fullscreen).Rebindable, Is.False, "F11 is fixed like F7");
             Assert.That(FfxuKeys.Info(FfxuAction.Fullscreen).Default, Is.EqualTo(Key.F11));

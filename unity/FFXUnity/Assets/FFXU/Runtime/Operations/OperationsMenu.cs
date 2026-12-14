@@ -1,4 +1,4 @@
-// FFXU (lane B26, ops-cameras): the operations menu, opened and closed with a double tap of the backslash key.
+// FFXU (lane B26, ops-cameras; lane B343, single tap): the operations menu, opened and closed with \.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -10,15 +10,13 @@ using UnityEngine.UIElements;
 namespace FFXU.Runtime.Operations
 {
     /// <summary>
-    /// The operations menu (the owner, 2026-12-05: "debug menu for operations: toggle with double <c>\</c> tap"): in every
-    /// build, the home of operations (the camera mode, the game speed, pause and step, saves, overlays), apart from F12's
-    /// view of the game's state. Two taps of <c>\</c> within <see cref="DoubleTap.DefaultWindow"/> open it and two more
-    /// close it; Escape (or pad B), the mouse's back button and the X at the panel's top right close it too.
+    /// The operations menu (lane B26; changed to a single <c>\</c> tap in lane B343): in every build, the home of
+    /// operations (the camera mode, the game speed, pause and step, saves, overlays), apart from F12's view of the
+    /// game's state. One press of <c>\</c> opens it and another closes it; Escape (or pad B), the mouse's back button
+    /// and the X at the panel's top right close it too.
     /// <list type="bullet">
-    /// <item>One tap still reaches the game. Only the press that completes a double tap is kept from it, until released.
-    /// The game's default key table binds nothing to <c>\</c> (DIK 0x2b; <c>ffxKeyBinding</c> at 0x00c8a538 binds DIK 1,
-    /// 14, 16, 28, 30-32, 44-49, 59-63 and 199-209), so the first tap does nothing in the game unless the player bound
-    /// <c>\</c> to an action in Settings › Controls, and then that action still works.</item>
+    /// <item><c>\</c> (DIK 0x2b; unbound in the game's default key table) is a fixed FFXU key in <see cref="FfxuKeys"/>,
+    /// kept from the game entirely.</item>
     /// <item>While it is open the player's keys, mouse and pads are the menu's (a capture, as F12's panel): the game sees
     /// none of them, the arrows and Enter included, and the keys still held when it closes stay away from the game until
     /// they are let go. The cursor shows while it is open (it holds the input: <see cref="CursorPolicy"/>).</item>
@@ -26,18 +24,17 @@ namespace FFXU.Runtime.Operations
     /// </list>
     /// Rows come from <see cref="OperationRows"/>.
     /// </summary>
-    [DefaultExecutionOrder(-1100)] // before GameHost polls the input, so the completing press is withheld that frame
+    [DefaultExecutionOrder(-1100)] // before GameHost polls the input
     public sealed class OperationsMenu : MonoBehaviour
     {
         public static OperationsMenu? Instance { get; private set; }
         /// <summary>The menu is open (or its closing keys are still held).</summary>
         public static bool Open => Instance != null && Instance._open;
         internal const int BackslashScan = 0x2b;
-        /// <summary>For the tests: <c>\</c> is not one of FFXU's own keys (so one tap reaches the game), and it is DIK 0x2b.</summary>
-        internal static bool BackslashGoesToTheGame => !GameInput.OwnKey(Key.Backslash) && ScanCode.Of(Key.Backslash) == BackslashScan;
+        /// <summary>For the tests: <c>\</c> is one of FFXU's own withheld keys (never reaches the game), and it is DIK 0x2b.</summary>
+        internal static bool BackslashWithheld => GameInput.OwnKey(Key.Backslash) && ScanCode.Of(Key.Backslash) == BackslashScan;
         private const double RepeatDelay = .4, RepeatEvery = .11;
 
-        private readonly DoubleTap _tap = new DoubleTap();
         private bool _open, _captured, _built;
         private VisualElement? _layer;
         private VisualElement? _box; // lane B280: sized with the Interface scale (ScaledBox.FitCorner)
@@ -67,7 +64,7 @@ namespace FFXU.Runtime.Operations
             _local = (row, confirm) => { _cursor = row; if (confirm) Change(row, 1); else Present(); };
             BuiltInRows.Register();
             // lane B44: the operations menu in the debug launcher (~)
-            DebugTools.LauncherEntries.Add("operations", "Operations menu (\\ \\)", "Camera modes, game speed, pause and step, save and load.",
+            DebugTools.LauncherEntries.Add("operations", "Operations menu (\\)", "Camera modes, game speed, pause and step, save and load.",
                 () => { if (GameHost.Instance is { } host) Show(host); });
             _previousClaim = PcMenuRouting.EscapeClaimed;
             // F10 opens Settings over anything but a screen that claimed Escape: this menu is one while it is open
@@ -85,10 +82,9 @@ namespace FFXU.Runtime.Operations
         }
 
         /// <summary>
-        /// Whether a press of <c>\</c> counts towards the double tap. Always while this menu is open or still holds the
-        /// input (<paramref name="mine"/>: it closes on the double tap); otherwise not while another screen owns the input:
-        /// another captor holds the host, name entry is open, a screen claimed Escape, the Esc menu blocks, or the room
-        /// map is up. Pure, for the tests.
+        /// Whether a press of <c>\</c> toggles the operations menu. Always while this menu is open or still holds the
+        /// input (<paramref name="mine"/>); otherwise not while another screen owns the input: another captor holds the
+        /// host, name entry is open, a screen claimed Escape, the Esc menu blocks, or the room map is up. Pure, for the tests.
         /// </summary>
         internal static bool TapCounts(bool mine, bool captured, bool nameEntry, bool claimed, bool pauseBlocking, bool mapActive) =>
             mine || !(captured || nameEntry || claimed || pauseBlocking || mapActive);
@@ -100,21 +96,17 @@ namespace FFXU.Runtime.Operations
             if (BugReports.Active) return; // lane B183: the bug report box owns all input while open
             var keys = Keyboard.current;
             var pad = Gamepad.current;
-            // a focus flap (a window manager handing the focus away) forgets a half tap; an open menu stays open
-            if (!host.Focused) _tap.Reset();
-            else if (FfxuKeys.Pressed(keys, FfxuAction.OperationsMenu))
+            if (host.Focused && FfxuKeys.Pressed(keys, FfxuAction.OperationsMenu))
             {
+                if (_open) { Close(host); return; }
                 // another screen owns the input (name entry, the Esc menu, the save screens, the room map, a captor): its
-                // \ is its own (a \ typed into a name still types), so no tap counts and the menu does not open over it
-                if (!TapCounts(_open || _captured, host.Captured, Ui.Instance?.NameEntry?.Open == true, PcMenuRouting.Claimed,
-                    Ui.Instance?.Pause?.Blocking == true, RoomMap.MapView.Active)
-                    || (!(_open || _captured) && !FfxuKeys.PressedFree(host, keys, FfxuAction.OperationsMenu))) _tap.Reset();
-                else if (_tap.Press(Time.realtimeSinceStartupAsDouble))
+                // \ is its own (a \ typed into a name still types), so the menu does not open over it
+                if (!_captured
+                    && TapCounts(false, host.Captured, Ui.Instance?.NameEntry?.Open == true, PcMenuRouting.Claimed,
+                        Ui.Instance?.Pause?.Blocking == true, RoomMap.MapView.Active)
+                    && FfxuKeys.PressedFree(host, keys, FfxuAction.OperationsMenu))
                 {
-                    // the press that makes the double tap is the menu's; the first one went to the game as a single tap would
-                    GameInput.WithholdUntilReleased(BackslashScan);
-                    if (_open) Close(host);
-                    else Show(host);
+                    Show(host);
                     return;
                 }
             }
@@ -131,7 +123,7 @@ namespace FFXU.Runtime.Operations
             }
         }
 
-        /// <summary>Opens the menu (the self-check and the double tap).</summary>
+        /// <summary>Opens the menu (the self-check and the \ key).</summary>
         internal void Show(GameHost host)
         {
             if (_open || Ui.Instance is not { } ui || ui.Pause.Blocking) return;
@@ -210,7 +202,7 @@ namespace FFXU.Runtime.Operations
             _status = Ui.Label(content, "ops-said");
             _status.name = "operations-said";
             // two lines: the panel is narrow, and one line clipped its last hint
-            _help = Ui.Label(box, "pc-help", "[↑↓] Select    [←→] Change    [Enter] Apply\n[\\ \\] or [Esc] Close");
+            _help = Ui.Label(box, "pc-help", "[↑↓] Select    [←→] Change    [Enter] Apply\n[\\] or [Esc] Close");
             _help.style.whiteSpace = WhiteSpace.Normal;
             _help.style.flexShrink = 0;
             Ui.Show(_layer, false);

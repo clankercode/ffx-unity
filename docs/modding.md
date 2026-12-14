@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 15; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 16; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (15) |
+| `ffxu.api` | 1 | the API version this FFXU runs (16) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -195,6 +195,7 @@ ffxu.ui.window("counter", {
   width = 230,               -- 0 or none: as wide as its contents; height likewise
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
+  avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},
@@ -301,7 +302,8 @@ end)
 
 ### The bundled mod: Encounter counter
 
-`StreamingAssets/mods/encounters` is FFXU's first element built in Lua: a window in the field with the battles fought,
+`StreamingAssets/mods/encounters` is FFXU's first element built in Lua: a left-side field window (`anchor = "top_left"`,
+clear of the top-right minimap and pushed smoothly below FPS HUD / booster badges when shown) with the battles fought,
 won, fled and lost, the gil they brought and the last result, a Reset button, and in battle an HP bar over each enemy
 Sensor or Scan has shown. H shows or hides it. Its totals live in `ffxu.store` (`keep_store`), so editing its
 `main.lua` while the game runs reloads it with the counts intact. Turn it on in Settings › Mods.
@@ -675,10 +677,12 @@ ffxu.menu.action("yuna-1000", "Yuna: 1,000 AP", function()
 end, "Gives Yuna 1,000 AP, paid as battle AP")
 ```
 
-### The bundled mod: Grant AP
+### The bundled mod: Grant AP & Spheres
 
-`StreamingAssets/mods/grant-ap` (`cheats = true`, off by default) adds 24 actions to Esc › Mods: 100 AP, 1,000 AP or
-the AP for the next S.Lv, for the whole party or for one member. It refuses in battle before asking; FFXU refuses the
+`StreamingAssets/mods/grant-ap` (`api = 16`, `cheats = true`, off by default) organizes its Esc › Mods actions into
+collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party),
+**Spheres (+99)** (`Power ×99`, `Mana ×99`, `Speed ×99`, `Ability ×99`, and `All 4 ×99`), and **Party Members**
+(collapsed by default, with one inline button row per character). It refuses in battle before asking; FFXU refuses the
 rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
 
 ## API version 13
@@ -720,10 +724,16 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` floats "Captured x/10" (`follow = enemy.index`, `area = "full"`) over each
-living enemy in battle that the arena lists with fewer than 10 captures, while one of the first three party members
-has a Capture weapon. Fiends at 10 and enemies the arena doesn't list show nothing. It redraws on `battle_start`,
-`enemies_changed` and `captures_changed` and does no per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` shows a compact left-side battle panel (`anchor = "top_left"`, `show = "battle"`,
+clear of fiend health bars, command menu, and minimap) listing each living arena fiend species in the battle with fewer
+than 10 captures (`Name  x/10`), while one of the first three party members has a Capture weapon. Fiends at 10 and
+enemies the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and
+does no per-update work. It is off by default; Settings › Mods turns it on.
+
+All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
+(command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
+anchored mod windows) declares a directional keep-out rectangle, and nearby movable pieces receive a smooth push that is
+0 beyond a margin and ramps continuously as they approach, temporally eased over time so pieces never snap or jitter.
 
 ## API version 14
 
@@ -744,8 +754,8 @@ disabled in Classic and when idle), and pools SDF labels with named bundled font
 | `ffxu.draw.group(id, spec)` | creates or updates a HUD group (screen-anchored via `anchor`, parented via `parent`, or head-anchored via `follow = battler_index`) with host-driven fade/hold (`fade`, `hold`, `ending`, `keep_for_floats`), smooth width/height slide (`slide`, `auto_width`, `min_width`, `max_width`), radial scrim (`scrim`), punch shake (`shake`), crowd/HUD avoidance (`avoid_hud`, `overlap`, `gap`, `is_boss_band`), and optional battler ownership (`owns`) |
 | `ffxu.draw.bar(id, spec)` | creates or updates a vector gauge inside `group`: `"tapered"` (pointed hexagon blade), `"rounded"`, or `"slanted"` shape; 3-stop vertical or horizontal gradient fill (`fill`, `fill_left`/`fill_right`, `full_color`, `full_glow`); frosted glass (`"glass"`, `"tinted_glass"`) or solid track (`track`); lagging ember chip with rising sparks (`chip`, `chip_sparks`); smooth heal/drain (`smooth_rise`, `smooth_fall`); quarter notches and phase gems (`notches`, `stage`, `stages`, `gems`, `final_form`); form refill & 0-HP shatter triggers (`refill`, `shatter`, `snap`); and `hide_fill = true` to draw frame/track/gems without fill |
 | `ffxu.draw.plate(id, spec)` | creates or updates a compact enemy/helper/co-boss plate (`style = "ink" \| "tile" \| "numbers" \| "bare" \| "co_boss"`) with smooth compact expansion, bottom lip fill, optional gem and Overdrive line, and `hide_fill` |
-| `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
-| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`); hits within 150 ms merge cleanly |
+| `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing` in design px, `plate_margin`, `min_scale`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
+| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`, optional `promote = true` to upgrade a recent `kill` to `overkill`); hits within 150 ms merge cleanly and live kill/overkill floats outlive removed bars or groups |
 | `ffxu.draw.update(id, patch)` | patches an existing group, bar, plate, or text without resending unchanged fields |
 | `ffxu.draw.remove(id)` | removes one element (removing a group removes its children and releases its claim) |
 | `ffxu.draw.clear()` | removes all `ffxu.draw` elements owned by this mod (also called automatically on reload, stop, or disable) |
@@ -861,6 +871,50 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 16
+
+`api = 16` in `mod.toml`. Everything in API 1 to 15 stays; API 1 to 15 mods see none of the API 16 additions.
+
+### Organized Esc › Mods menus: collapsible sections and inline button rows
+
+API 16 extends `ffxu.menu` so a mod with many related actions can group them into collapsible sections and compact
+inline button rows instead of a long flat list. Left/Right selects buttons on a focused button row (or folds/unfolds a
+focused section header), Enter runs the focused button or toggles the section, and clicking any button runs it directly.
+The Mods-page filter searches across section names, row labels, button labels and descriptions (including collapsed
+sections) and flattens matching buttons into directly runnable filter rows.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string }`. Collapsed state set by the player persists while the session runs. |
+| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. |
+| `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
+| `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
+
+### `ffxu.cheats.grant_item`: inventory item grants
+
+Requires `cheats = true` in `mod.toml` and Settings › Mods › **Allow cheat mods** (the same gate, waiting cap, and
+one-log / one-toast audit rule as `ffxu.cheats.grant_ap`). Runs on the game thread at the next frame boundary through
+the game's `MsSaveItemUse`, clamping each slot to 99 and using the first free slot when absent. Refused with the same
+safety gate as `grant_ap` (no save, battle, open game menu, sphere grid, save screen / active save, room change).
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.grant_item(item, amount[, done])` | Grants `amount` (1 to 99) of `item` (numeric ID `0x2000..0x206f` or sphere slug `"power_sphere"`, `"mana_sphere"`, `"speed_sphere"`, `"ability_sphere"`, `"fortune_sphere"`). Returns `true` (queued) or `false, reason`. |
+| `ffxu.cheats.grant_item(items, amount[, done])` | Batch grant (1 to 16 items, applied in one frame-boundary job; partial success keeps earlier items if inventory fills) with a shared `amount` (1 to 99), or omit `amount` and pass `{ { item, amount }, ... }` pairs. Produces one log line and one toast. |
+
+`done(result)` is called once the game answers: `{ ok, error?, items = { { item, name, asked, added, dropped, count_before, count_after } or { item, name, error }, ... } }`.
+
+```lua
+-- mod.toml: api = 16, cheats = true
+ffxu.menu.section("spheres", "Spheres (+99)", { collapsed = false })
+ffxu.menu.row("basic-spheres", "Add 99", {
+  { id = "power", label = "Power ×99", fn = function() ffxu.cheats.grant_item("power_sphere", 99) end },
+  { id = "all",   label = "All 4 ×99", fn = function()
+      ffxu.cheats.grant_item({ "power_sphere", "mana_sphere", "speed_sphere", "ability_sphere" }, 99)
+    end },
+}, { section = "spheres" })
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -901,6 +955,13 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (API 16, `ModdingApi16Tests.cs`) & `ModActionsViewTests`: `ffxu.menu.section`, `ffxu.menu.row`,
+  sectioned `ffxu.menu.action`, `ffxu.menu.remove` on sections/rows, `ffxu.cheats.grant_item` (single item, sphere aliases,
+  batch list, `{item, amount}` pairs, gates, refusal, callback, summary, API 15 isolation), collapsible section folding
+  (click, Enter, Left/Right, persisted across republish), inline button navigation (Left/Right, Enter, click, hover
+  description), button-aware filter flattening (including collapsed sections), and bundled `grant-ap` load & action checks.
+- Native `cheats` tests (`tools/native.sh test cheats`): AP and item-grant rules (`MsSaveItemUse`, cap at 99, partial
+  stack, full inventory refusal, request bounds, gate).
 - EditMode `ModHostApi15OverkillTests` (API 15, `ModHostApi15OverkillTests.cs`): 88-byte FXBV parsing (overkill
   threshold/left, `SensorHidden` bit, `BitScan`, and 80-byte backward compatibility), a Lua test mod reading all API 15
   fields across unrevealed / Sensor / Scan / overkill / `NO_OVERKILL` transitions, API 14 isolation and read-only
