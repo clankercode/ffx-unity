@@ -40,6 +40,11 @@ namespace FFXU.Runtime.UI.FieldMenu
         /// open; the strip is put first in it.
         /// </summary>
         VisualElement? StripHost { get; }
+        /// <summary>
+        /// Lane B350: true when this page draws its own Back button inside its panel; false to show
+        /// <see cref="FieldMenuView"/>'s lower-right Back button while this page is open.
+        /// </summary>
+        bool HasOwnBackButton { get; }
     }
 
     /// <summary>The text a page needs, so a page's rows can be built in a test without the game (lane B150).</summary>
@@ -107,6 +112,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal void SeekForTest(int line) => SeekLine(line);
         /// <summary>No member strip by default; a member page that wants one returns its panel (see <see cref="StatusPage"/>).</summary>
         public virtual VisualElement? StripHost => null;
+        /// <summary>Plain FieldMenuPage screens rely on <see cref="FieldMenuView"/>'s lower-right Back button.</summary>
+        public virtual bool HasOwnBackButton => false;
 
         /// <param name="ui">The UI that pumps the rows' walks; null in the EditMode checks (rows drawn, never pumped).</param>
         protected FieldMenuPage(VisualElement safe, Ui? ui)

@@ -34,7 +34,7 @@ namespace FFXU.Runtime.UI.Battle
         private int _phase, _frame;
         private int _jumpMap = -1, _jumpEntrance;
         private bool _jumpRequested, _captureTarget;
-        private double _started, _entered, _readySince = -1, _progressAt;
+        private double _started, _entered, _readySince = -1, _aeonSeenAt = -1, _aeonMenuSince = -1, _progressAt;
         private uint _lastUpdate;
         private string _dir = "", _label = "";
         private bool _finish, _summon;
@@ -183,7 +183,7 @@ namespace FFXU.Runtime.UI.Battle
                 // the first command window, the bar settled, every avatar drawn (or 20 s for the slow ones)
                 case 1 when s.World.Battle && WorldReady(s) && ui.Battle.Commands.Cursor >= 0 && hud.Bar.Rows > 0 && hud.Bar.Animating == 0
                     && now - _entered > 2.5 && (hud.Portraits.Pending == 0 && hud.Portraits.Toning == 0 || now - _entered > 20)
-                    && (!_summon || Aeon(s, data) is int aeon && aeon >= 0 && hud.Portraits.Ready(hud.Portraits.CellOf(aeon))):
+                    && (!_summon || AeonSettled(s, data, hud, now)):
                     _phase = 2; _entered = now;
                     StartCoroutine(Save(s, hud, data));
                     break;
@@ -226,6 +226,25 @@ namespace FFXU.Runtime.UI.Battle
                     if (data.View.Battlers[i].Slot == a.Slot && GameStateView.Drawn(a)) return data.View.Battlers[i].Index;
             }
             return -1;
+        }
+
+        /// <summary>
+        /// Lane B353: true once the summoned aeon is drawn, its portrait is ready, and its own command window has opened
+        /// (after the summon arrival finishes) with a short settle window for portrait camera easing.
+        /// </summary>
+        private bool AeonSettled(Snapshot s, BattleData data, BattleHudView hud, double now)
+        {
+            int aeon = Aeon(s, data);
+            if (aeon < 0 || !hud.Portraits.Ready(hud.Portraits.CellOf(aeon))) return false;
+            if (_aeonSeenAt < 0) _aeonSeenAt = now;
+            bool menuOpen = s.Menus.BattleWindow != 0 && s.Menus.BattleCharacter >= 8 && s.Menus.BattleCharacter < BattleHudView.FirstMonster && data.View.ActingActor == BattleView.NoActor;
+            if (menuOpen)
+            {
+                if (_aeonMenuSince < 0) _aeonMenuSince = now;
+                return now - _aeonMenuSince >= 1.2;
+            }
+            _aeonMenuSince = -1;
+            return now - _aeonSeenAt >= 25.0;
         }
 
         private static int Row(Menus m, BattleData data, string name)

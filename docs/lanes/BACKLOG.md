@@ -3513,3 +3513,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   ask so no redundant second read). The one-ask gate keeps the parked read and frees on every close; a 3 s watchdog
   logs the gate state once and asks. 201/201, live reload-over-movie PASS (picture at 6.09 s), sweep 3/3; POSTLAND
   OK. Owner check 312 (the owner's "missing" BMB_us/SIN_us, build 179).
+- **B348 sphere-grid-labels landed 479e18ed3** (54402050b; agy Neon review: land, 3 fixes: inspector buttons at
+  panel 0.80, inspector vs the wide panel, sweep banner and toast clamped to the dock). 79/79, live 2 sizes, sweep
+  3/3. Owner check 313. B358 sphere-stock builds on it.
+- **B349 hud-overlaps landed 3f51b9320** (8e42d45f9; agy Neon review: land, opt-in anchored `avoid_hud` and
+  translate-only placement). Shared `HudAvoidance` keep-out; capture panel top left; encounter counter off the
+  minimap. Lead resolved a `ModHudView.cs` conflict with B338 (both sides; `TryGetGroupShown` stays public). Owner
+  check 314. Follow-up: player-dragged mod windows (if added) keep `AvoidHud = false`.
+- **B350 menu-chrome landed ada948170** (99c5b7bc6; agy Neon review: land with follow-ups, 2 fix rounds: Back guards
+  and no double cancel, hover cleared on click/scroll, Shop hover). 207/207, live 2 sizes, sweep 3/3. Owner check
+  315. Follow-up: hover footer descriptions for Customize/Aeons ability rows, Equipment auto-abilities, the Sphere
+  Grid Use-Sphere rows and Arena/Help rows.
+- **B353 ctb-chains landed 900270f4f** (2f3fbe881; agy Neon review: land, 2 fixes: outlier pruning only above 4x the
+  median radius, so 9 of 10 aeons keep every point; Core run once per update with 0 B alloc, 55/97 us). Anima's CTB
+  portrait 22% -> 83%. 82/82, sweep 3/3. Owner check 316.
