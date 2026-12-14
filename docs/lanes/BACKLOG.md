@@ -3559,3 +3559,22 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **B357 mods-ui landed df8b04e1e** (agy Neon review: land, rich-text and newline injection in mod labels fixed
   f51b681dd; reviewer merged ffxu-dev and moved the new B344/B355/B356/B359 rows and the Airship card to button
   groups). Owner check 325. No follow-ups.
+- **B361 swim-hint landed 040e28b4f** (agy Neon review: land with follow-ups, 5 fixes incl. census false catches,
+  white fill and margin, 30 Hz rebuild, menu hints redraw). 270/270, live PASS, sweep 3/3. Owner check 326.
+  Follow-ups: `AnywhereLoadView` static key/pad hint arrays and ~12 views' `[Esc] Close` bracket help lines;
+  Equipment member strip still labels its arrows `L1`/`R1` on keyboard.
+- **Build 185 held (2026-12-15):** full EditMode runs since build 184 fail 3 of 4 times in different ways (a hang then
+  an audio-thread segfault; `table[-1]` in `GameInput.ControlOf` from a negative binding action; SIGABRT). Guard
+  1d3fa4b3c makes the binding lookups safe; the writer is B363 editmode-corruption's job (Opus high).
+- **B364 guard-targets closed, no change (2026-12-15):** owner report 1015 (`mtgz02`, Guard lists only Auron). Guard
+  targets its user alone by the game's own data: `flags_target` byte `+0x1a` = `0x8d`, bits 2-3 = 3 ("the user"),
+  like Defend, Sentinel and Copycat (19 of 320 commands). Guard puts status 0x1000 on its user, and `MsGetGuardChr`
+  then sends hits on allies to that member. FFXU shows the game's list unchanged. Optional UI lane (owner's call):
+  self-only picks confirm at once without the one-entry list. Report kept in `.scratch/landed/guard-targets/`.
+- **Sinspawn Genais (1919, build 177):** build 177 (`421348c1`) did not yet contain B338 bossbar-kill-overkill
+  (42331d239); recheck on build 184 or later (owner check).
+- **B362 blitz-sleep-marker landed e49392a46** (6be2806fe; agy Neon review: land, no blocking follow-ups). Each
+  player's sleep ticks (`v95`) ride the blitz snapshot (FXBZ v3, size tests both sides); a sleeping player's radar
+  marker and arrow draw at 65% in both looks. `--blitz-exhibition` picks the opponent for live runs. Owner check 327.
+  Follow-up (optional): poison (`v70`/`v226`/`v281`) and wither (`v71`-`v76`/`v227`) are separate Atel arrays; the
+  game's own minimap ignores them.

@@ -2330,6 +2330,21 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      button", "Music in the Esc menu" and "Menu repeat speed") with nothing clipped or overlapping, by keyboard, pad
      and mouse.
      Result:
+326. **Swim hint as key badges; menu hints follow your keys** (B361 swim-hint, 040e28b4f). Swim in Baaj (`bjyt02`):
+     the "Z: Surface / X: Dive" hint at the bottom right is a left-aligned block of key badges (`Z` / `X`, or your
+     pad's or rebound keys) with their words, a tidy margin from the corner, in both looks (F7). On the Equipment,
+     Aeons, Abilities, Sphere Grid and Arena footers the keys shown are your device's, and they change at once when
+     you switch between keyboard and pad or rebind a key.
+     Result:
+327. **Blitzball radar: a sleeping player's marker is darkened** (B362 blitz-sleep-marker, e49392a46). In a blitzball
+     match, land or take a sleep tech (Nap Shot, Nap Tackle, Nap Pass, e.g. against the Al Bhed Psyches): the
+     sleeping player's radar dot (or keeper square) and heading arrow darken at once in both looks (F7), still
+     readable, and brighten back to full team colour as soon as he wakes.
+     Result:
+328. **Sinspawn Genais: bar empties on the kill, overkill shows** (recheck of report 1919, build 177 had no B338 yet).
+     On the airship deck (`ssbt02`), kill Sinspawn Genais (ideally with an overkill): its boss bar drops to empty on
+     the killing blow and the overkill animation plays.
+     Result:
 
 ## Done
 
