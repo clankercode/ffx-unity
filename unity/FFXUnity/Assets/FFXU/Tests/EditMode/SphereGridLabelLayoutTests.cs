@@ -914,6 +914,12 @@ namespace FFXU.Tests
             var tipLabel = tooltip.Q<Label>("sphere-stock-tooltip-text");
             Assert.That(tipLabel, Is.Not.Null);
             Assert.That(tipLabel!.text, Does.Contain("Lv. 1 Key Sphere").And.Contain("11"));
+
+            // Dropping the hovered sphere's count to 0 hides the tooltip even when another sphere shifts into the same pooled chip slot.
+            board.Spheres[lv1Idx].Count = 0;
+            renderTop.Invoke(view, new object[] { 0 });
+            Assert.That(tooltip.style.display.value, Is.EqualTo(DisplayStyle.None),
+                "tooltip must hide when the hovered sphere drops to 0 instead of morphing into the shifted pooled slot");
         }
 
         [Test]
@@ -953,8 +959,10 @@ namespace FFXU.Tests
             Assert.That(extraBar, Is.Not.Null, "sphere-extra-stock-bar must exist");
             var dockArea = host.Root.Q<VisualElement>("sphere-dock-area")!;
             var panelBox = host.Root.Q<VisualElement>("sphere-panel")!;
+            var inspectorBox = host.Root.Q<VisualElement>("sphere-inspector")!;
             var toolbar = host.Root.Q<VisualElement>("sphere-toolbar")!;
             Ui.Show(panelBox, true);
+            Ui.Show(inspectorBox, true);
 
             var viewports = new (string Name, int W, int H, float Scale)[]
             {
@@ -978,14 +986,19 @@ namespace FFXU.Tests
                 Rect statR = stats.worldBound;
                 Rect dockR = dockArea.worldBound;
                 Rect panelR = panelBox.worldBound;
+                Rect inspR = inspectorBox.worldBound;
                 Rect toolR = toolbar.worldBound;
 
                 Assert.That(topR.yMax, Is.LessThanOrEqualTo(dockR.yMin + 1f),
                     $"{vp.Name}: top bar overlapped dock area (top={topR}, dock={dockR})");
                 Assert.That(topR.yMax, Is.LessThanOrEqualTo(panelR.yMin + 1f),
                     $"{vp.Name}: top bar overlapped Use Sphere panel (top={topR}, panel={panelR})");
+                Assert.That(topR.yMax, Is.LessThanOrEqualTo(inspR.yMin + 1f),
+                    $"{vp.Name}: top bar overlapped Inspector card (top={topR}, insp={inspR})");
                 Assert.That(topR.yMax, Is.LessThan(toolR.yMin),
                     $"{vp.Name}: top bar overlapped bottom toolbar (top={topR}, toolbar={toolR})");
+                Assert.That(dockR.yMax, Is.LessThanOrEqualTo(toolR.yMin + 1f),
+                    $"{vp.Name}: dock area pushed into bottom toolbar (dock={dockR}, toolbar={toolR})");
 
                 for (int i = 0; i < chips.Count; i++)
                 {
@@ -1018,7 +1031,7 @@ namespace FFXU.Tests
                 }
             }
 
-            // At 1920x1080 and 2560x1080 with 8 held spheres, the extra row sits right-aligned beside stats on row 2.
+            // At 1920x1080 and 2560x1080 with 10 held spheres, the extra row sits right-aligned beside stats on row 2.
             for (int i = 0; i < board.SphereCount; i++)
                 if (board.Spheres[i].ItemId > 0x2054) board.Spheres[i].Count = 0;
             renderTop.Invoke(view, new object[] { 0 });

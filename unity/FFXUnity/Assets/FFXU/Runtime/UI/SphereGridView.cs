@@ -102,6 +102,7 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _stockTooltipDot;
         private readonly Label _stockTooltipText;
         private StockChip? _hoveredStockChip;
+        private int _hoveredStockItemId;
         private bool _stockTooltipVisible;
 
         // Sweep progress banner & transient notice toast
@@ -340,7 +341,11 @@ namespace FFXU.Runtime.UI
 
             _topBar = new VisualElement { name = "sphere-topbar", pickingMode = PickingMode.Position };
             _topBar.AddToClassList("sg-topbar");
-            _topBar.RegisterCallback<GeometryChangedEvent>(e => SyncTopBarDensity(e.newRect.width));
+            _topBar.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                SyncTopBarDensity(e.newRect.width);
+                if (_stockTooltipVisible) PositionStockTooltip();
+            });
             _hudColumn.Add(_topBar);
 
             var header = new VisualElement { name = "sphere-topbar-header", pickingMode = PickingMode.Ignore };
@@ -820,6 +825,7 @@ namespace FFXU.Runtime.UI
         internal void ClearStockHoverForTest()
         {
             _hoveredStockChip = null;
+            _hoveredStockItemId = 0;
             HideStockTooltip();
         }
 
@@ -1169,6 +1175,7 @@ namespace FFXU.Runtime.UI
                     _sphereCommonSuffix = "";
                     _extraStockCount = 0;
                     _hoveredStockChip = null;
+                    _hoveredStockItemId = 0;
                     HideStockTooltip();
                     _helpShownLength = -1;
                     _footerMember = _footerKind = _footerCursor = _footerMode = _footerActMask = int.MinValue;
@@ -1848,12 +1855,14 @@ namespace FFXU.Runtime.UI
             Ui.Show(_extraStockBar, extraCount > 0);
             SyncSubRowVisibility();
 
-            // Refresh or hide stock tooltip if the hovered chip changed count or disappeared.
+            // Refresh or hide stock tooltip if the hovered chip changed count, shifted to another item, or disappeared.
             if (_hoveredStockChip != null)
             {
-                if (_hoveredStockChip.Root.style.display == DisplayStyle.None)
+                if (_hoveredStockChip.Root.style.display == DisplayStyle.None
+                    || _hoveredStockChip.ItemId != _hoveredStockItemId)
                 {
                     _hoveredStockChip = null;
+                    _hoveredStockItemId = 0;
                     HideStockTooltip();
                 }
                 else
@@ -1881,6 +1890,7 @@ namespace FFXU.Runtime.UI
         private void OnStockChipEnter(StockChip chip)
         {
             _hoveredStockChip = chip;
+            _hoveredStockItemId = chip.ItemId;
             ShowStockTooltip(chip);
         }
 
@@ -1889,6 +1899,7 @@ namespace FFXU.Runtime.UI
             if (ReferenceEquals(_hoveredStockChip, chip))
             {
                 _hoveredStockChip = null;
+                _hoveredStockItemId = 0;
                 HideStockTooltip();
             }
         }
@@ -1919,9 +1930,12 @@ namespace FFXU.Runtime.UI
                 return;
             }
             float tipW = _stockTooltip.layout.width > 10f ? _stockTooltip.layout.width : 160f;
+            float tipH = _stockTooltip.layout.height > 8f ? _stockTooltip.layout.height : 28f;
             float tx = chipR.xMin - rootR.xMin;
             tx = Mathf.Clamp(tx, 8f, Mathf.Max(8f, rootR.width - tipW - 8f));
             float ty = chipR.yMax - rootR.yMin + 6f;
+            if (!float.IsNaN(rootR.height) && rootR.height > 1f)
+                ty = Mathf.Clamp(ty, 8f, Mathf.Max(8f, rootR.height - tipH - 8f));
             _stockTooltip.style.translate = new Translate(tx, ty);
         }
 

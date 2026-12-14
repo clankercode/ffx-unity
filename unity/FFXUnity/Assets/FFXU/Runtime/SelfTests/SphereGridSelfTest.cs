@@ -862,11 +862,13 @@ namespace FFXU.Runtime
             host.TapUpdates(C, 2);
             yield return WaitFrames(24);
             yield return CaptureShot("03-stock-use-panel-remastered");
-            // Close Use Sphere and Command panels cleanly.
-            host.TapUpdates(X, 2);
-            yield return WaitFrames(18);
-            host.TapUpdates(X, 2);
-            yield return WaitFrames(18);
+            // Close only active interactive panels (ItemsPanel / CommandPanel) so we never open Quit Confirm.
+            for (int closeStep = 0; closeStep < 2; closeStep++)
+            {
+                if (!grid.Panel.Open || grid.Panel.Handler == 0) break;
+                host.TapUpdates(X, 2);
+                yield return WaitFrames(18);
+            }
 
             // 4. Classic look: extra sphere stock chips + tooltip.
             FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
@@ -901,11 +903,15 @@ namespace FFXU.Runtime
                     double t0 = Time.realtimeSinceStartupAsDouble;
                     while (grid.DriverActive && Time.realtimeSinceStartupAsDouble - t0 < 30.0)
                         yield return null;
+                    if (grid.DriverActive) grid.Driver.Cancel();
                     yield return WaitFrames(12);
                     countAfter = board.SphereHeldCount(useItem);
                     usedLabelAfter = FindExtraLabel(grid, useItem);
-                    usedSphere = countAfter < countBefore;
-                    Debug.Log($"ffx selftest sphere-grid: stock after extra use 0x{useItem:x4} count={countBefore}->{countAfter} label='{usedLabelBefore}'->'{usedLabelAfter}' notice='{grid.Driver.LastNotice}'");
+                    bool chipUpdated = countAfter == 0
+                        ? usedLabelAfter == "(hidden)"
+                        : usedLabelAfter.EndsWith(" " + countAfter.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                    usedSphere = countAfter < countBefore && chipUpdated;
+                    Debug.Log($"ffx selftest sphere-grid: stock after extra use 0x{useItem:x4} count={countBefore}->{countAfter} label='{usedLabelBefore}'->'{usedLabelAfter}' chipUpdated={chipUpdated} notice='{grid.Driver.LastNotice}'");
                 }
             }
 
@@ -937,6 +943,7 @@ namespace FFXU.Runtime
                         double t0 = Time.realtimeSinceStartupAsDouble;
                         while (grid.DriverActive && Time.realtimeSinceStartupAsDouble - t0 < 45.0)
                             yield return null;
+                        if (grid.DriverActive) grid.Driver.Cancel();
                         yield return WaitFrames(12);
                         countAfter = board.SphereHeldCount(useItem);
                         usedSphere = countAfter < countBefore;
