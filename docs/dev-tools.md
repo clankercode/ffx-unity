@@ -1910,7 +1910,7 @@ filters) across cutscene plans:
 
 ## Actor status colour pulses check (lane B326)
 
-- **`--selftest-status-tint=all|natural`** (`Runtime/SelfTests/StatusTintSelfTest.cs`): enters a battle (`--battle=3,0,0 --devsave=7` for `all`, or `--battle=70,0,1 --devsave=105` for `natural`), verifies `ActorStoneLook` decodes and smoothly interpolates `"AHS2"` actor shade-colour pulses across ×1/×2/×4 (Zombie green, Berserk red, Curse dark, and neutral cure) in both Remastered and Classic looks, and captures trough/peak/wide stills (`--status-tint-shots=DIR`) plus 60 fps clip frames (`--status-tint-clip`). `--no-status-tint` disables B326 shade tint for before pictures.
+- **`--selftest-status-tint=all|natural|spell`** (`Runtime/SelfTests/StatusTintSelfTest.cs`): enters a battle (`--battle=6,0,0 --devsave=7` for `all`/`spell`, or `--battle=70,0,1 --devsave=105` for `natural`), verifies `ActorStoneLook` decodes and smoothly interpolates `"AHS2"` actor shade-colour pulses across ×1/×2/×4/×8 (Zombie green, Berserk red, Curse dark, Berserk-over-Zombie and Petrify-over-Zombie priorities, and neutral cure) or live spell shade tints in both Remastered and Classic looks, and captures trough/peak/wide stills (`--status-tint-shots=DIR`) plus 60 fps clip frames (`--status-tint-clip`). `--no-status-tint` disables B326 shade tint for before pictures.
 - Tests: `tools/unity.sh test EditMode "StatusTint|PetrifyLook"` and `tools/native.sh test linux -p ffx-unity-core --test actor_status_tint`.
 
 ## Repeat runs and the focus flap (`tools/repeat-run.sh`, `--focus-drop`; lane B212)

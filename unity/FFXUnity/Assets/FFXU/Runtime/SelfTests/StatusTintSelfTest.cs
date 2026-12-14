@@ -37,6 +37,8 @@ namespace FFXU.Runtime
             VerifyCure,
             WaitNaturalZombie,
             CaptureNatural,
+            WaitSpellTint,
+            VerifySpellReturn,
             Done,
         }
 
@@ -58,6 +60,8 @@ namespace FFXU.Runtime
             new StatusCase("zombie", 0x0002, 0, 0x0000, includeMonster: true),
             new StatusCase("berserk", 0x0200, 0, 0x0000, includeMonster: false),
             new StatusCase("curse", 0x0000, 0, 0x0400, includeMonster: false),
+            new StatusCase("zombie-berserk", 0x0202, 0, 0x0000, includeMonster: false),
+            new StatusCase("zombie-petrify", 0x0006, 1, 0x0000, includeMonster: false),
         };
 
         private string _mode = "all";
@@ -87,13 +91,13 @@ namespace FFXU.Runtime
 
         private int _shotStage;
         private int _shotWait;
-        private bool _shotNeedsTrough;
+        private bool _naturalWaitingAction;
 
         private int _clipLook; // 0 = remastered, 1 = classic
         private readonly List<Texture2D> _clipBuffer = new();
 
         private int _speedIndex;
-        private static readonly float[] SpeedsToVerify = { 1f, 2f, 4f };
+        private static readonly float[] SpeedsToVerify = { 1f, 2f, 4f, 8f };
         private double _speedSince;
         private int _speedFrames;
         private int _speedSmoothFrames;
@@ -103,6 +107,10 @@ namespace FFXU.Runtime
         private readonly List<string> _speedSummaries = new();
 
         private readonly List<string> _caseSummaries = new();
+        private ushort _spellSlot;
+        private Vector3 _spellPeakTint = Vector3.one;
+        private float _spellPeakDelta;
+        private bool _spellShotTaken;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -172,6 +180,12 @@ namespace FFXU.Runtime
                 case Step.CaptureNatural:
                     TickCaptureNatural(s, world, now);
                     break;
+                case Step.WaitSpellTint:
+                    TickWaitSpellTint(host, s, world, now);
+                    break;
+                case Step.VerifySpellReturn:
+                    TickVerifySpellReturn(world, now);
+                    break;
             }
         }
 
@@ -190,12 +204,12 @@ namespace FFXU.Runtime
                 {
                     _nextTap = now + 1.0;
                     var parts = _battle.Split(',');
-                    if (parts.Length == 3)
+                    if (parts.Length == 3
+                        && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fId)
+                        && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int gId)
+                        && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int fmId))
                     {
-                        game.RequestBattle(
-                            int.Parse(parts[0], CultureInfo.InvariantCulture),
-                            int.Parse(parts[1], CultureInfo.InvariantCulture),
-                            int.Parse(parts[2], CultureInfo.InvariantCulture));
+                        game.RequestBattle(fId, gId, fmId);
                     }
                     Debug.Log($"ffx selftest status-tint: requested battle {_battle} mode={_mode} disabled={_expectDisabled}");
                 }
@@ -246,6 +260,14 @@ namespace FFXU.Runtime
                 _stepSince = now;
                 ResetSampleWindow();
             }
+            else if (_mode == "spell")
+            {
+                _step = Step.WaitSpellTint;
+                _stepSince = now;
+                _spellPeakTint = Vector3.one;
+                _spellPeakDelta = 0f;
+                _spellShotTaken = false;
+            }
             else
             {
                 _caseIndex = 0;
@@ -287,7 +309,7 @@ namespace FFXU.Runtime
             // Collect at least 1.85s (0.25s settle + 1.6s > 1 full 32-update pulse cycle) so both trough and peak are observed.
             if (now - _stepSince < 1.85) return;
 
-            bool ok = ValidateCase(c, _minTint, _maxTint, out string detail);
+            bool ok = ValidateCase(c, _minTint, _maxTint, world.StoneLook.RawIsPetrified(_partySlot), out string detail);
             string monsterInfo = c.IncludeMonster && _monsterBattler >= 0
                 ? $" monsterMin=({_monsterMinTint.x:F3},{_monsterMinTint.y:F3},{_monsterMinTint.z:F3})"
                 : "";
@@ -305,12 +327,11 @@ namespace FFXU.Runtime
             }
             _caseSummaries.Add(summary);
 
-            if (_shotDir != null)
+            if (_shotDir != null && (c.Name == "zombie" || c.Name == "berserk" || c.Name == "curse"))
             {
                 _step = Step.CaptureShots;
                 _shotStage = 0;
                 _shotWait = 2;
-                _shotNeedsTrough = true;
                 _stepSince = now;
             }
             else
@@ -500,7 +521,8 @@ namespace FFXU.Runtime
             {
                 float jump = Mathf.Abs(evaluated.x - _speedLastTint.x);
                 if (jump > _speedMaxJump) _speedMaxJump = jump;
-                if (jump > 1e-4f && jump < 0.08f) _speedSmoothFrames++;
+                float maxStep = Mathf.Max(0.08f, 0.03f * spd);
+                if (jump > 1e-4f && jump < maxStep) _speedSmoothFrames++;
             }
             _speedLastTint = evaluated;
             _speedHasLast = true;
@@ -598,9 +620,11 @@ namespace FFXU.Runtime
                 return;
             }
             if (now < _nextTap || unchecked(s.Update - _tapAt) < 5) return;
-            host.TapUpdates(Triangle, 1);
-            _tapAt = s.Update;
-            _nextTap = now + 0.35;
+            if (SelfTestInput.TapIfIdle(host, Triangle, 1))
+            {
+                _tapAt = s.Update;
+                _nextTap = now + 0.35;
+            }
         }
 
         private void TickCaptureNatural(Snapshot s, StateView3D world, double now)
@@ -628,8 +652,18 @@ namespace FFXU.Runtime
                 return;
             }
 
-            // Wait for any active enemy attack animation to finish before snapping natural Zombie shots.
-            if (BattleData.Shared.View.ActingActor != BattleView.NoActor && (now - _stepSince) < 4.0) return;
+            // Wait for any active enemy attack animation to finish before snapping natural Zombie shots,
+            // resetting the trough timer once the action finishes so we still capture a real trough.
+            if (BattleData.Shared.View.ActingActor != BattleView.NoActor && (now - _stepSince) < 4.0)
+            {
+                _naturalWaitingAction = true;
+                return;
+            }
+            if (_naturalWaitingAction)
+            {
+                _naturalWaitingAction = false;
+                _stepSince = now;
+            }
 
             // 0 = remastered close-up trough, 1 = remastered wide trough, 2 = classic close-up trough
             bool classic = _shotStage == 2;
@@ -662,6 +696,87 @@ namespace FFXU.Runtime
             }));
         }
 
+        private void TickWaitSpellTint(GameHost host, Snapshot s, StateView3D world, double now)
+        {
+            if (now - _stepSince > 45.0)
+            {
+                Finish(false, $"timed out waiting for spell/action Ch_SetShadeCol tint (peakDelta={_spellPeakDelta:F3})");
+                return;
+            }
+            var view = BattleData.Shared.View;
+            if (world.StoneLook.TintSlotCount > 0)
+            {
+                ushort bestSlot = 0;
+                Vector3 bestTint = Vector3.one;
+                float bestDelta = 0f;
+                for (int i = 0; i < view.BattlerCount; i++)
+                {
+                    var b = view.Battlers[i];
+                    if (b.Slot < 0) continue;
+                    ushort slot = (ushort)b.Slot;
+                    Vector3 raw = world.StoneLook.RawTintOf(slot);
+                    float d = Mathf.Max(Mathf.Abs(raw.x - 1f), Mathf.Max(Mathf.Abs(raw.y - 1f), Mathf.Abs(raw.z - 1f)));
+                    if (d > bestDelta) { bestDelta = d; bestSlot = slot; bestTint = raw; }
+                }
+                if (bestDelta > 0.08f)
+                {
+                    _spellSlot = bestSlot;
+                    _spellPeakTint = bestTint;
+                    _spellPeakDelta = bestDelta;
+                    Debug.Log($"ffx selftest status-tint: spell/action shade tint slot={bestSlot} rgb=({bestTint.x:F3},{bestTint.y:F3},{bestTint.z:F3}) delta={bestDelta:F3}");
+                    if (_shotDir != null && !_spellShotTaken)
+                    {
+                        _spellShotTaken = true;
+                        StartCoroutine(CaptureOne("spell-shade-remastered.png", () =>
+                        {
+                            _step = Step.VerifySpellReturn;
+                            _stepSince = Time.realtimeSinceStartupAsDouble;
+                        }));
+                    }
+                    else
+                    {
+                        _step = Step.VerifySpellReturn;
+                        _stepSince = now;
+                    }
+                    return;
+                }
+            }
+
+            // Defend so enemies (e.g. Water Flan casting Water) trigger spell shade tints without status setup.
+            var m = s.Menus;
+            if (m.BattleWindow == 0 || view.ActingActor != BattleView.NoActor)
+            {
+                if (now >= _nextTap && s.Messages.Count > 0 && SelfTestInput.TapIfIdle(host, Confirm, 1))
+                {
+                    _tapAt = s.Update;
+                    _nextTap = now + 0.5;
+                }
+                return;
+            }
+            if (now < _nextTap || unchecked(s.Update - _tapAt) < 5) return;
+            if (SelfTestInput.TapIfIdle(host, Triangle, 1))
+            {
+                _tapAt = s.Update;
+                _nextTap = now + 0.35;
+            }
+        }
+
+        private void TickVerifySpellReturn(StateView3D world, double now)
+        {
+            Vector3 raw = world.StoneLook.RawTintOf(_spellSlot);
+            bool neutral = Mathf.Abs(raw.x - 1f) < 1e-3f && Mathf.Abs(raw.y - 1f) < 1e-3f && Mathf.Abs(raw.z - 1f) < 1e-3f
+                && world.StoneLook.TintSlotCount == 0;
+            if (neutral && now - _stepSince > 0.25)
+            {
+                Finish(true, $"spell shade tint verified slot={_spellSlot} peak=({_spellPeakTint.x:F3},{_spellPeakTint.y:F3},{_spellPeakTint.z:F3}) returned=neutral");
+                return;
+            }
+            if (now - _stepSince > 8.0)
+            {
+                Finish(false, $"spell shade tint did not return to neutral (slot={_spellSlot} raw=({raw.x:F3},{raw.y:F3},{raw.z:F3}) slots={world.StoneLook.TintSlotCount})");
+            }
+        }
+
         private void ResetSampleWindow()
         {
             _minTint = new Vector3(2f, 2f, 2f);
@@ -670,7 +785,7 @@ namespace FFXU.Runtime
             _tintSamples = 0;
         }
 
-        private static bool ValidateCase(StatusCase c, Vector3 min, Vector3 max, out string detail)
+        private static bool ValidateCase(StatusCase c, Vector3 min, Vector3 max, bool petrified, out string detail)
         {
             switch (c.Name)
             {
@@ -680,14 +795,20 @@ namespace FFXU.Runtime
                     detail = "expected green trough (<=0.62, ~1.0, <=0.62) and peak (>=0.93)";
                     return false;
                 case "berserk":
+                case "zombie-berserk":
                     if (min.y <= 0.62f && min.z <= 0.62f && min.x >= 0.96f && max.y >= 0.93f)
-                    { detail = "red pulse verified"; return true; }
+                    { detail = c.Name == "berserk" ? "red pulse verified" : "berserk-over-zombie priority verified"; return true; }
                     detail = "expected red trough (~1.0, <=0.62, <=0.62) and peak (>=0.93)";
                     return false;
                 case "curse":
                     if (min.x <= 0.25f && min.y <= 0.25f && min.z <= 0.25f && max.x >= 0.93f)
                     { detail = "dark pulse verified"; return true; }
                     detail = "expected dark trough (<=0.25) and peak (>=0.93)";
+                    return false;
+                case "zombie-petrify":
+                    if (petrified && min.x >= 0.96f && min.y >= 0.96f && min.z >= 0.96f)
+                    { detail = "petrify-over-zombie priority verified (stone active, neutral tint)"; return true; }
+                    detail = $"expected stone=true and neutral tint (>=0.96), got stone={petrified}";
                     return false;
                 default:
                     detail = "unknown case";
