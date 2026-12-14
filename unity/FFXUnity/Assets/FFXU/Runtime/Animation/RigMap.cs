@@ -17,7 +17,7 @@ namespace FFXU.Runtime.Animation
     internal sealed class RigMap
     {
         /// <summary>The map format this build reads (the importer's <c>rig::FORMAT</c>).</summary>
-        public const int Format = 2;
+        public const int Format = 3;
 
         // ---- JsonUtility shapes (IL2CPP-safe: objects and flat arrays only) ----
         [Serializable] internal sealed class AlignmentJson

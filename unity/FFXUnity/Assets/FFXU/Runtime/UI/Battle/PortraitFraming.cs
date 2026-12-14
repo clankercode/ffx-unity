@@ -181,10 +181,24 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
+        /// The body's points (null when no drawn part's mesh can be read). <paramref name="headElement"/> is the game
+        /// element of the bone the head point hangs on (&lt; 0: none), matched against both <c>SkeletonNode_N</c> and
+        /// numbered copies such as <c>SkeletonNode2_N</c> without allocating a bone-name string.
+        /// </summary>
+        internal static PortraitBody? Sample(ClassicLibrary.Instance model, int headElement, int most = Most) =>
+            Sample(model, headBone: null, headElement: headElement, most: most);
+
+        /// <summary>
         /// The body's points (null when no drawn part's mesh can be read). <paramref name="headBone"/> names the bone the
         /// game's head point hangs on (its point table's), to carry that point to the rest pose (<see cref="RestOf"/>).
         /// </summary>
         internal static PortraitBody? Sample(ClassicLibrary.Instance model, string? headBone = null, int most = Most)
+        {
+            int headElement = StateView3D.BoneDriver.TryParseSkeletonElement(headBone, out int parsed) ? parsed : -1;
+            return Sample(model, headBone, headElement, most);
+        }
+
+        private static PortraitBody? Sample(ClassicLibrary.Instance model, string? headBone, int headElement, int most)
         {
             int total = 0;
             foreach (var part in model.Parts)
@@ -198,6 +212,7 @@ namespace FFXU.Runtime.UI.Battle
             var index = new Dictionary<Transform, int>();
             bool bound = true, anyBox = false;
             Transform? head = null;
+            bool headIsPrimary = false;
             var headRest = Matrix4x4.identity;
             Bounds whole = default;
             float parts = 0;
@@ -224,9 +239,32 @@ namespace FFXU.Runtime.UI.Battle
                 parts += box.size.x * box.size.y * box.size.z;
                 // the head point's bone as bound (a joint no vertex uses keeps the identity there, which says nothing:
                 // then the bone of the point nearest the head stands in, RestOf)
-                if (bones != null && headBone != null && head == null)
+                if (bones != null && (headBone != null || headElement >= 0) && !headIsPrimary)
+                {
                     for (int k = 0; k < bones.Length && k < Binds.Count; k++)
-                        if (bones[k] != null && bones[k].name == headBone && Binds[k] != Matrix4x4.identity) { head = bones[k]; headRest = at * Binds[k].inverse; break; }
+                    {
+                        if (bones[k] == null || Binds[k] == Matrix4x4.identity) continue;
+                        bool matched = false, primary = false;
+                        if (headElement >= 0 && StateView3D.BoneDriver.TryParseSkeletonElement(bones[k].name, out int elem, out bool isPrimary) && elem == headElement)
+                        {
+                            matched = true;
+                            primary = isPrimary;
+                        }
+                        else if (headBone != null && bones[k].name == headBone)
+                        {
+                            matched = true;
+                            primary = true;
+                        }
+                        if (!matched) continue;
+                        if (head == null || (primary && !headIsPrimary))
+                        {
+                            head = bones[k];
+                            headRest = at * Binds[k].inverse;
+                            headIsPrimary = primary;
+                            if (primary) break;
+                        }
+                    }
+                }
                 for (int v = 0; v < Vertices.Count && local.Count < most; v++, seen++)
                 {
                     if (seen < next) continue;
