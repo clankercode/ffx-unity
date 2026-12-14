@@ -663,7 +663,7 @@ namespace FFXU.Runtime
                     { _error = $"{WalkGuard.Why(held)} at {last:F0} in {from} on the way to map {towardsMaps}: {Where(host)}"; break; }
                     // someone speaks on the way: let go, and confirm until control comes back
                     Steer(host, Vector3.zero, side);
-                    if (now - tapped > .6) { host.TapUpdates(0x1c, 2); tapped = now; }
+                    if (now - tapped > .6 && SelfTestInput.TapIfIdle(host, 0x1c, 2)) tapped = now;
                     progressed = moved = now;
                     yield return null;
                     continue;
@@ -716,8 +716,9 @@ namespace FFXU.Runtime
                 if (Time.realtimeSinceStartupAsDouble - since > WalkGuard.SceneSeconds)
                 { _error = $"the scene after {from} stood still for {WalkGuard.SceneSeconds:F0} s: {Where(host)}"; yield break; }
                 // a scene on the way in: confirm its lines
-                if (host.View.Current is { } s && !s.World.MapChange && !s.World.PlayerControl && Time.realtimeSinceStartupAsDouble - arrive > .6)
-                { host.TapUpdates(0x1c, 2); arrive = Time.realtimeSinceStartupAsDouble; }
+                if (host.View.Current is { } s && !s.World.MapChange && !s.World.PlayerControl && Time.realtimeSinceStartupAsDouble - arrive > .6
+                    && SelfTestInput.TapIfIdle(host, 0x1c, 2))
+                { arrive = Time.realtimeSinceStartupAsDouble; }
                 yield return null;
             }
             if (late()) _error = $"the walk from {from} to map {string.Join("/", targets)} did not arrive: {Where(host)}";
