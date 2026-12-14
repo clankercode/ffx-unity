@@ -24,7 +24,7 @@ namespace FFXU.Runtime.DebugTools
     /// room map, F12's panel, the operations menu).</item>
     /// </list>
     /// </summary>
-    [DefaultExecutionOrder(-1090)] // before GameHost polls the input; after the operations menu's double tap
+    [DefaultExecutionOrder(-1090)] // before GameHost polls the input; after the operations menu's \ key
     public sealed class DebugLauncher : MonoBehaviour
     {
         public static DebugLauncher? Instance { get; private set; }

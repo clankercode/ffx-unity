@@ -11,22 +11,20 @@ namespace FFXU.Runtime
 {
     /// <summary>
     /// Shared virtual keyboard / gamepad helper for self-tests. Key and button taps are timed in real seconds rather
-    /// than frame counts, so a double tap still lands inside <see cref="Operations.DoubleTap.DefaultWindow"/> (0.35 s)
-    /// on a busy 15 fps box while staying held long enough for both Unity's frame loop and the 30 Hz native core on a
-    /// fast 300 fps box.
+    /// than frame counts, so a press stays held long enough for both Unity's frame loop and the 30 Hz native core on a
+    /// fast 300 fps box while remaining responsive on a busy 15 fps box.
     /// </summary>
     internal sealed class SelfTestInput : IDisposable
     {
         /// <summary>
         /// Default key hold duration in seconds (50 ms), measured from the delivery frame. At 300 fps this holds
-        /// ~53 ms (> 1.5 native 30 Hz ticks); at 15 fps (66.7 ms/frame) two taps land ~267 ms apart (well inside
-        /// the 350 ms double-tap window), and a delivery-frame hitch cannot collapse the hold to a single fast frame.
+        /// ~53 ms (&gt; 1.5 native 30 Hz ticks), and a delivery-frame hitch cannot collapse the hold to a single fast frame.
         /// </summary>
         public const double DefaultHoldSeconds = 0.05;
 
         /// <summary>
         /// Default post-release settle duration in seconds (40 ms), measured from the release delivery frame.
-        /// Guarantees > 1 native 30 Hz tick released at high FPS while keeping a double tap inside 0.35 s down to 12 fps.
+        /// Guarantees &gt; 1 native 30 Hz tick released at high FPS.
         /// </summary>
         public const double DefaultReleaseSeconds = 0.04;
 
@@ -294,16 +292,6 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>Two real-time taps of <paramref name="key"/> back to back (for double-tap bindings such as <c>\</c>).</summary>
-        public IEnumerator DoubleTap(Key key, double holdSeconds = DefaultHoldSeconds,
-            double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
-        {
-            var first = Tap(key, holdSeconds, releaseSeconds, onFrame);
-            while (first.MoveNext()) yield return first.Current;
-            var second = Tap(key, holdSeconds, releaseSeconds, onFrame);
-            while (second.MoveNext()) yield return second.Current;
-        }
-
         /// <summary>
         /// Taps <paramref name="key"/> and then waits in real time until <paramref name="landed"/> returns true (or
         /// <paramref name="timeoutSeconds"/> elapse). Returns immediately after the tap if <paramref name="landed"/> is
@@ -314,19 +302,6 @@ namespace FFXU.Runtime
         {
             var tap = Tap(key, holdSeconds, releaseSeconds, onFrame);
             while (tap.MoveNext()) yield return tap.Current;
-            var wait = WaitUntilCore(landed, timeoutSeconds, _clock, onFrame);
-            while (wait.MoveNext()) yield return wait.Current;
-        }
-
-        /// <summary>
-        /// Double-taps <paramref name="key"/> and waits in real time until <paramref name="landed"/> returns true (or
-        /// <paramref name="timeoutSeconds"/> elapse).
-        /// </summary>
-        public IEnumerator DoubleTapAndWait(Key key, Func<bool> landed, double timeoutSeconds = DefaultWaitTimeoutSeconds,
-            double holdSeconds = DefaultHoldSeconds, double releaseSeconds = DefaultReleaseSeconds, Action? onFrame = null)
-        {
-            var dt = DoubleTap(key, holdSeconds, releaseSeconds, onFrame);
-            while (dt.MoveNext()) yield return dt.Current;
             var wait = WaitUntilCore(landed, timeoutSeconds, _clock, onFrame);
             while (wait.MoveNext()) yield return wait.Current;
         }

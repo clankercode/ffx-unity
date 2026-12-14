@@ -415,5 +415,156 @@ namespace FFXU.Tests.EditMode
                 }
             });
         }
+
+        [Test]
+        public void WithheldKeyReleasedAndRepressedSameFrameIsNotSwallowed()
+        {
+            long update = 1000;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Frame 1: press Confirm (Key.C) and withhold it until released (as PartyPicker/Overdrive/Cloister do).
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C));
+            InputSystem.Update();
+            GameInput.WithholdUntilReleased(ScanConfirm);
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(0), "withheld press must not reach game");
+
+            // Frame 2: release C AND press C again within the same Unity frame (no withhold on the new press).
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(1),
+                "releasing and re-pressing a previously withheld key in the same frame must clear the withhold and deliver the new press");
+
+            // Frame 3: withhold again while held, then release + press + release (sub-frame tap) on Frame 4.
+            GameInput.WithholdUntilReleased(ScanConfirm);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(1));
+
+            t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.002);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.003);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(2),
+                "releasing a withheld key followed by a sub-frame tap in the same frame must deliver the new tap");
+        }
+
+        [Test]
+        public void WithheldPadButtonReleasedAndRepressedSameFrameIsNotSwallowed()
+        {
+            long update = 1050;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Frame 1: press South and withhold it until released.
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { buttons = 1u << (int)GamepadButton.South });
+            InputSystem.Update();
+            GameInput.WithholdPadButtonUntilReleased(PadSouth);
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(_input.SentPadButtonsForTest(0) & PadSouth, Is.EqualTo(0), "withheld pad press must not reach game");
+
+            // Frame 2: release + re-press South in the same frame without withholding.
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { buttons = 0 }, time: t + 0.001);
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { buttons = 1u << (int)GamepadButton.South }, time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(_input.SentPadButtonsForTest(0) & PadSouth, Is.EqualTo(PadSouth),
+                "same-frame release + re-press on a previously withheld pad button must clear the block and deliver the new press");
+        }
+
+        [Test]
+        public void NonCurrentVirtualKeyboardFirstSubframeTapIsNotDropped()
+        {
+            long update = 1100;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Add a second keyboard WITHOUT calling MakeCurrent(): InputSystem.onEvent fires before ProcessEvent
+            // updates Keyboard.current, so the new keyboard's first sub-frame tap must still be observed.
+            var extraKb = InputSystem.AddDevice<Keyboard>("GameInputSpeedTestExtraKb");
+            try
+            {
+                _keyboard.MakeCurrent();
+                Assert.That(Keyboard.current, Is.SameAs(_keyboard));
+                double t = InputState.currentTime;
+                InputSystem.QueueStateEvent(extraKb, new KeyboardState(Key.C), time: t + 0.001);
+                InputSystem.QueueStateEvent(extraKb, new KeyboardState(), time: t + 0.002);
+                InputSystem.Update();
+                _input.Poll(_game, focused: true, captured: false, update: ++update);
+                Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(1),
+                    "first sub-frame tap on a newly active keyboard must not be dropped before Keyboard.current flips");
+            }
+            finally
+            {
+                if (extraKb != null && extraKb.added) InputSystem.RemoveDevice(extraKb);
+                _keyboard.MakeCurrent();
+            }
+        }
+
+        [Test]
+        public void SpeedChordArrowReleasedAndRepressedSameFrameIsNotSwallowed()
+        {
+            long update = 1150;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Frame 1: Ctrl+Shift+UpArrow speed chord holds UpArrow blocked.
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.UpArrow));
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanUp], Is.EqualTo(0), "speed chord arrow must stay withheld");
+
+            // Frame 2: release Ctrl+Shift+UpArrow and immediately press UpArrow again in the same frame.
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.UpArrow), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanUp], Is.EqualTo(1),
+                "releasing a speed chord arrow and pressing the arrow again in the same frame must reach the game");
+        }
+
+        [Test]
+        public void FfxuHotkeysAreNeverSwallowedByGameInputEventPathOrStaleBlocks()
+        {
+            // Class census: fixed and default FFXU hotkeys (\, F-keys, ~, Esc, [, ], -, M, ., Insert) must be
+            // withheld from the game, remain visible to FFXU hotkey readers, and unblock on a fresh press on a later frame.
+            Key[] hotkeys =
+            {
+                Key.Escape, Key.Backslash, Key.Backquote, Key.LeftBracket, Key.RightBracket,
+                Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12,
+                Key.Minus, Key.M, Key.Period, Key.Insert,
+            };
+            long update = 1400;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+            foreach (var key in hotkeys)
+            {
+                Assert.That(GameInput.OwnKey(key), Is.True, $"{key} must be withheld from GameInput");
+                InputSystem.QueueStateEvent(_keyboard, new KeyboardState(key));
+                InputSystem.Update();
+                Assert.That(_keyboard[key].isPressed, Is.True, $"{key} press must remain visible to FFXU hotkey readers");
+                _input.Poll(_game, focused: true, captured: false, update: ++update);
+                if (ScanCode.Of(key) is int scan)
+                    Assert.That(GameInput.PressesSent[scan], Is.EqualTo(0), $"{key} must never leak to the game");
+
+                // Block while held on frame F, then release+repress in the same frame on frame F+1 -> must unblock.
+                FfxuKeys.BlockKey(key, frame: 10);
+                Assert.That(FfxuKeys.IsKeyBlocked(key, isPressed: true, wasPressedThisFrame: true, frame: 10), Is.True);
+                Assert.That(FfxuKeys.IsKeyBlocked(key, isPressed: true, wasPressedThisFrame: true, frame: 11), Is.False,
+                    $"{key} must clear FfxuKeys block on a fresh press on a later frame");
+
+                InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+                InputSystem.Update();
+                _input.Poll(_game, focused: true, captured: false, update: ++update);
+            }
+        }
     }
 }
