@@ -12,7 +12,7 @@
  *     20 u16 preview command    22 u8 acting actor      23 u8 game's CTB window hidden
  *     24 u32 acting targets     28 u16 acting command   30 u8 battlers B
  *     31 u8 turns per list T    32 u16 overkills        34 u16 gear rows G
- *     36 u32 overkill AP bonus  40 u8 battler bytes (80) 41 u8 characters C
+ *     36 u32 overkill AP bonus  40 u8 battler bytes (88) 41 u8 characters C
  *     42 u8 gear names in kana  43 u8 gear row bytes (8) 44 u32 CTB window's marked actors
  *     48 u8 window rows W     49 u8 (lane B49) 0x80 | the target window's keys, g_BtlPadOrientation
  *        (MsBattleCursorType): 0 Up/Down walk the side (Up back), 1 Down back, 2 Left/Right walk it
@@ -39,14 +39,15 @@
  *     74 u8 target group mode (0x0133d0e0: 0 single/ordered, 1 group, 2 whole side, 3 self)
  *     75 u8 flags: bit 0 target lists valid (active combat & target pick open, kind == 1),
  *        bit 1 battle active (STATUS == 1; 0 while ending or outside battle)
- *   B battlers (80 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
+ *   B battlers (88 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
  *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone, 0x40 enemy limit bar shown
  *      2 u8 CTB icon kind        3 u8 CTB icon number (the game's A, B, C)
  *      4 u16 id                  6 i16 field character slot (snapshot Actor.slot)
  *      8 u8 CTB                  9 u8 name bytes        10 u8 ticks per action rank
- *     11 u8 extra flags (lane B320; 0 from an older library): bit 0 overkill flag (+0xf5f),
- *        bit 1 overkill threshold spent (+0x5a4 > 0 && +0xf60 <= 0 && !NO_OVERKILL)
+ *     11 u8 extra flags (lane B320/B328; 0 from an older library): bit 0 overkill flag (+0xf5f),
+ *        bit 1 overkill threshold spent (+0x5a4 > 0 && +0xf60 <= 0 && !NO_OVERKILL),
+ *        bit 2 hidden from Sensor (MsMenuCheckChrLook == 0: +0x5b8 bit 3 and MENU_LOOK == 0)
  *     12 u8[40] name, the game's encoding (ffxu_decode_text)
  *     52 u8 Overdrive gauge      53 u8 the gauge's full mark
  *     54 u8 MsCheckLeftWindow (party): 1 a Trigger Command on offer, 2 an Overdrive it can pay;
@@ -57,6 +58,8 @@
  *     68 f32 the height of its feet (y of the bottom position, chr +0x694)
  *     72 u64 status_mask (lane B272): bits 0..11 +0x606 (bit 11 MsGetStatusThreat),
  *        bits 12..24 +0x608..=+0x614 nonzero duration counters, bits 25..39 +0x616 extra status bits
+ *     80 i32 overkill_threshold (lane B328): monster +0x5a4 (0 under NO_OVERKILL, <= 0, or party)
+ *     84 i32 overkill_left (lane B328): monster +0xf60 clamped >= 0 (0 once spent, under NO_OVERKILL, or party)
  *   T turns as they stand, then T with the menu command applied (4 bytes):
  *      0 u8 actor (0xff none)    2 u16 CTB then (ticks to the turn)
  *   C characters (12 bytes)
