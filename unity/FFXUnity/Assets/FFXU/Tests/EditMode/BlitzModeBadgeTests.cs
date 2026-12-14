@@ -154,6 +154,54 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ManualBForwardAngleMatchesPoolBoundsMapDisplacementInBothAttackDirections()
+        {
+            var bounds = BlitzRadar.PoolBounds.WholePool();
+            const float size = 380f;
+            const float step = 40f;
+            float[] yawsDeg = { 0f, 35f, 90f, 139.0f, 180f, -135f, -90f, -22.5f };
+            Vector2[] attacks = { new Vector2(0f, 1f), new Vector2(0f, -1f) };
+
+            foreach (var attack in attacks)
+            {
+                foreach (float deg in yawsDeg)
+                {
+                    float yaw = deg * Mathf.Deg2Rad;
+                    // Pressing Up in Manual B swims along (cos(yaw), sin(yaw)) in game (x, z).
+                    var p0 = bounds.Map(0f, 0f, size, attack);
+                    var p1 = bounds.Map(Mathf.Cos(yaw) * step, Mathf.Sin(yaw) * step, size, attack);
+                    var disp = p1 - p0;
+                    float mappedDeg = Mathf.Atan2(disp.y, disp.x) * Mathf.Rad2Deg;
+                    float wedgeDeg = BlitzRadar.ManualBForwardAngle(yaw, attack) * Mathf.Rad2Deg;
+                    Assert.That(Mathf.Abs(Mathf.DeltaAngle(mappedDeg, wedgeDeg)), Is.LessThan(0.05f),
+                        $"attack=({attack.x},{attack.y}) camYaw={deg:F1}: wedge ({wedgeDeg:F2}) != PoolBounds.Map step ({mappedDeg:F2})");
+                }
+            }
+        }
+
+        [Test]
+        public void DecodeClearsStaleCameraYaw()
+        {
+            var s = new BlitzState();
+            s.Flags = BlitzState.FlagActive;
+            s.Movement = BlitzState.MovementManualB;
+            s.CameraYaw = 1.25f;
+            Assert.That(s.HasCameraYaw, Is.True);
+
+            // Transition to halftime team menus (bltz0200, FlagSetUp): Decode succeeds without a live match camera.
+            var buf = new byte[BlitzState.WireBytes];
+            buf[0] = (byte)'F'; buf[1] = (byte)'X'; buf[2] = (byte)'B'; buf[3] = (byte)'Z';
+            BitConverter.GetBytes(BlitzState.WireVersion).CopyTo(buf, 4);
+            BitConverter.GetBytes((ushort)BlitzState.WireBytes).CopyTo(buf, 6);
+            BitConverter.GetBytes(BlitzState.FlagSetUp).CopyTo(buf, 12);
+
+            Assert.That(s.Decode(buf, BlitzState.WireBytes), Is.True);
+            Assert.That(s.SetUp, Is.True);
+            Assert.That(s.Active, Is.False);
+            Assert.That(s.HasCameraYaw, Is.False, "Decode must not carry a stale CameraYaw from an earlier match");
+        }
+
+        [Test]
         public void ManualAProbeGateEnforcesTwoDegreeTolerance()
         {
             Assert.That(BlitzSelfTest.ManualAArrowWithinTolerance(hasArrow: true, errArrowVsExpected: 0f), Is.True);
