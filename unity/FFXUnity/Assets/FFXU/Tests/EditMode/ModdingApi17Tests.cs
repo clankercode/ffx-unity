@@ -5,8 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Modding;
+using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
@@ -270,6 +272,43 @@ end)
                 "Esc menu / movie / save screen still hides password windows");
             Assert.That(ModWindowVisibility.ShouldShow(show, false, false, false, true, false), Is.False,
                 "not shown in battle without ModShow.Battle");
+        }
+
+        [Test]
+        public void Api17PasswordOverlayStaysAboveNameEntryAndBelowEscMenu()
+        {
+            var root = new VisualElement();
+            var safe = new VisualElement { name = "safe-area" };
+            var nameEntry = new VisualElement { name = "name-entry-layer" };
+            var menu = UiOrder.MarkFront(new VisualElement { name = "pause-layer" });
+            var saves = UiOrder.MarkFront(new VisualElement { name = "saves-layer" });
+            var toast = UiOrder.MarkFront(new VisualElement { name = "save-notice-safe" });
+            root.Add(safe);
+            root.Add(nameEntry);
+            root.Add(menu);
+            root.Add(saves);
+            root.Add(toast);
+
+            var overPassword = new VisualElement { name = "mod-windows-password" };
+            root.Add(overPassword);
+            UiOrder.PlaceUnderFront(overPassword);
+            Assert.That(root.IndexOf(overPassword), Is.GreaterThan(root.IndexOf(nameEntry)));
+
+            // Ui.LateUpdate runs PlaceUnderFront + Settle on NameEntry.Layer every frame while NameEntry.Open is true
+            UiOrder.PlaceUnderFront(nameEntry);
+            UiOrder.Settle(nameEntry);
+            Assert.That(root.IndexOf(overPassword), Is.GreaterThan(root.IndexOf(nameEntry)),
+                "mod-windows-password must stay above name-entry-layer so helper windows are undimmed and clickable");
+            Assert.That(root.IndexOf(overPassword), Is.LessThan(root.IndexOf(menu)),
+                "mod-windows-password must stay below the Esc menu");
+            Assert.That(root.IndexOf(overPassword), Is.LessThan(root.IndexOf(toast)),
+                "mod-windows-password must stay below toasts");
+            Assert.That(UiOrder.Settle(nameEntry), Is.EqualTo(0), "no per-frame ping-pong");
+
+            // Esc menu settling over name entry keeps both name-entry-layer and mod-windows-password under the menu
+            Assert.That(UiOrder.Settle(menu), Is.EqualTo(0));
+            Assert.That(root.IndexOf(overPassword), Is.GreaterThan(root.IndexOf(nameEntry)));
+            Assert.That(root.IndexOf(overPassword), Is.LessThan(root.IndexOf(menu)));
         }
 
         // ---- Bundled airship-helper mod ----------------------------------------------------------------------------
