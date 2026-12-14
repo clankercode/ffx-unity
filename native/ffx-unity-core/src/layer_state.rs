@@ -52,8 +52,9 @@ pub const MAGIC: [u8; 4] = *b"LYRS";
 pub const FLAG_UI_ACTIVE: u32 = 1 << 0;
 /// Flag bit 1: `PhyreScene +0x1195` is set (suppresses UI prerender outside battle).
 pub const FLAG_UI_SUPPRESSED: u32 = 1 << 1;
-/// Flag bit 2 (lane B341): every shown 2D layer in the current scene has its Phyre draw record
-/// unlinked (`*(*(mesh + 0x1c) + 0x1c) != mesh`, e.g. `PhyreScene_resetMapObjects_0065f0e0` via
+/// Flag bit 2 (lane B341): active 2D layers are hidden via `rcbgScene +0` bit 0 cleared or every
+/// shown 2D layer in the current scene having its Phyre draw record unlinked
+/// (`*(*(mesh + 0x1c) + 0x1c) != mesh`, e.g. `PhyreScene_resetMapObjects_0065f0e0` via
 /// `Native_802d` in Spectral Keeper's `dome02_00.bin`, `dome0200`, `dome0500`, `ikai0100`).
 pub const FLAG_LAYERS_UNLINKED: u32 = 1 << 2;
 
@@ -196,6 +197,7 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
     let mut written = 0u32;
     let mut active_linked = 0u32;
     let mut active_unlinked = 0u32;
+    let mut active_unknown = 0u32;
     let mut entry = [0u8; 8];
     for i in 0..count {
         let slot = table.wrapping_add(i * 8);
@@ -207,14 +209,11 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
         let id = i16::from_le_bytes([entry[2], entry[3]]);
         let object = u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
 
-        if shown
-            && i32::from(scene_no) == current_scene
-            && let Some(linked) = layer_draw_link(read, object)
-        {
-            if linked {
-                active_linked += 1;
-            } else {
-                active_unlinked += 1;
+        if shown && i32::from(scene_no) == current_scene {
+            match layer_draw_link(read, object) {
+                Some(true) => active_linked += 1,
+                Some(false) => active_unlinked += 1,
+                None => active_unknown += 1,
             }
         }
 
@@ -273,7 +272,9 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
         return false;
     }
     let yn_hidden = yn_visible == Some(false);
-    if yn_hidden || (active_unlinked > 0 && active_linked == 0) {
+    let all_active_unlinked =
+        written == count && active_unlinked > 0 && active_linked == 0 && active_unknown == 0;
+    if yn_hidden || all_active_unlinked {
         flags |= FLAG_LAYERS_UNLINKED;
         out[8..12].copy_from_slice(&flags.to_le_bytes());
     }
@@ -803,5 +804,95 @@ mod tests {
         kept.record(&|a, b| read_mem(&mem, a, b), 15);
         assert_eq!(flags_of(&kept, 15) & FLAG_LAYERS_UNLINKED, 0, "Native_802c restoring rcbgScene bit 0 shows layers again");
         assert_eq!(version(), v0.wrapping_add(4), "restoring rcbgScene bit 0 bumps version");
+    }
+
+    /// Review (lane B341): a room with no shown active layers, only some shown layers unlinked, an
+    /// unreadable draw record, or a table read truncated mid-room-change must not set
+    /// `FLAG_LAYERS_UNLINKED` (false positive would blank the whole room's 2D background).
+    #[test]
+    fn partial_or_unreadable_table_does_not_mark_layers_unlinked() {
+        let mut mem: HashMap<u32, u8> = HashMap::new();
+        let write = |m: &mut HashMap<u32, u8>, addr: u32, bytes: &[u8]| {
+            for (i, &b) in bytes.iter().enumerate() {
+                m.insert(addr + i as u32, b);
+            }
+        };
+        let scene = 0x1000_0000u32;
+        let table = 0x1002_0000u32;
+        let obj0 = 0x1003_0000u32;
+        let rec0 = 0x1003_2000u32;
+        let obj1 = 0x1003_4000u32;
+        let rec1 = 0x1003_6000u32;
+
+        write(&mut mem, G_PHYRE_SCENE, &scene.to_le_bytes());
+        write(&mut mem, scene + SCENE_2D_LOADED, &[1]);
+        write(&mut mem, scene + SCENE_2D_UI_PRERENDER, &[0]);
+        write(&mut mem, scene + SCENE_2D_CURRENT, &0i32.to_le_bytes());
+        write(&mut mem, scene + SCENE_2D_LAYERS, &1u32.to_le_bytes());
+        write(&mut mem, scene + SCENE_2D_COUNT, &2u32.to_le_bytes());
+        write(&mut mem, scene + SCENE_2D_TABLE, &table.to_le_bytes());
+
+        let read_flags = |m: &HashMap<u32, u8>| -> u32 {
+            let mut out = Vec::new();
+            assert!(read_into(
+                &|addr, buf| {
+                    for (i, slot) in buf.iter_mut().enumerate() {
+                        let Some(&b) = m.get(&(addr + i as u32)) else {
+                            return false;
+                        };
+                        *slot = b;
+                    }
+                    true
+                },
+                1,
+                &mut out,
+            ));
+            u32::from_le_bytes(out[8..12].try_into().unwrap())
+        };
+
+        // Case 1: room with no shown active layers (entry 0 hidden, entry 1 in inactive scene)
+        write(&mut mem, table, &[0, 0, 0, 0]);
+        write(&mut mem, table + 4, &obj0.to_le_bytes());
+        write(&mut mem, obj0 + 0x1c, &rec0.to_le_bytes());
+        write(&mut mem, rec0 + 0x1c, &0u32.to_le_bytes());
+        write(&mut mem, table + 8, &[1, 1, 0, 0]);
+        write(&mut mem, table + 12, &obj1.to_le_bytes());
+        write(&mut mem, obj1 + 0x1c, &rec1.to_le_bytes());
+        write(&mut mem, rec1 + 0x1c, &0u32.to_le_bytes());
+        assert_eq!(
+            read_flags(&mem) & FLAG_LAYERS_UNLINKED,
+            0,
+            "room with no shown active layers must not count as unlinked"
+        );
+
+        // Case 2: one shown active layer unlinked, second shown active layer still linked
+        write(&mut mem, table, &[1, 0, 0, 0]);
+        write(&mut mem, table + 8, &[1, 0, 1, 0]);
+        write(&mut mem, rec1 + 0x1c, &obj1.to_le_bytes());
+        assert_eq!(
+            read_flags(&mem) & FLAG_LAYERS_UNLINKED,
+            0,
+            "partially unlinked scene must stay drawn"
+        );
+
+        // Case 3: one shown active layer unlinked, second shown active layer has unreadable draw record (e.g. unmapped mid-transition)
+        for off in 0..4u32 {
+            mem.remove(&(rec1 + 0x1c + off));
+        }
+        assert_eq!(
+            read_flags(&mem) & FLAG_LAYERS_UNLINKED,
+            0,
+            "unreadable draw record on another shown active layer must not count as all-unlinked"
+        );
+
+        // Case 4: table read truncated mid-room-change (entry 0 unlinked, entry 1 unmapped)
+        for off in 0..8u32 {
+            mem.remove(&(table + 8 + off));
+        }
+        assert_eq!(
+            read_flags(&mem) & FLAG_LAYERS_UNLINKED,
+            0,
+            "truncated table read must not count as all-unlinked"
+        );
     }
 }
