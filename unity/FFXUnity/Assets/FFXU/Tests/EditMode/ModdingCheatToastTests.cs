@@ -19,7 +19,7 @@ namespace FFXU.Tests
     public sealed partial class ModdingTests
     {
         /// <summary>What a refusal's toast says after the mod's name while Allow cheat mods is off.</summary>
-        private const string CheatOffToast = "turn on Allow cheat mods";
+        private const string CheatOffToast = "cheats are off";
 
         /// <summary>Every cheat service, so each of the four <c>ffxu.cheats</c> calls reaches its own gate.</summary>
         private sealed class EveryCheatServices : Services, IModCheats, IModItemCheats, IModAirshipCheats, IModPrimerCheats, IModPrimers
@@ -182,7 +182,7 @@ namespace FFXU.Tests
 
         /// <summary>The number in brackets at the end of a button's label: "Learn all 26 (24 left)" has 24.</summary>
         private static int InBrackets(string label) =>
-            int.Parse(Regex.Match(label, @"\((\d+)\)").Groups[1].Value, CultureInfo.InvariantCulture);
+            int.Parse(Regex.Match(label, @"\((\d+)").Groups[1].Value, CultureInfo.InvariantCulture);
 
         /// <summary>
         /// One toast against the rule (lane B370): it is the expected text, which leads with the reason (or, for a
@@ -192,7 +192,7 @@ namespace FFXU.Tests
         /// <paramref name="problems"/>.
         /// </summary>
         private static void JudgeToast(string where, string toast, string expected, int? button, FeedMeasure feed,
-            List<string> problems, bool mustFit = true)
+            List<string> problems, bool mustFit = true, bool bold = true)
         {
             if (toast == null) { problems.Add($"{where}: no toast was shown, wanted '{expected}'"); return; }
             if (toast != expected) problems.Add($"{where}: the toast is '{toast}', wanted '{expected}'");
@@ -201,7 +201,7 @@ namespace FFXU.Tests
                     if (int.Parse(m.Value, CultureInfo.InvariantCulture) != n)
                         problems.Add($"{where}: '{toast}' says {m.Value} where the button says {n}");
             if (!mustFit) return;
-            float width = feed.Width(toast);
+            float width = feed.Width(toast, bold);
             if (width > PickupFeed.TextMaxWidth)
                 problems.Add($"{where}: '{toast}' is {width:0} px wide, and a pickup feed row shows {PickupFeed.TextMaxWidth:0} px");
         }
@@ -238,12 +238,13 @@ namespace FFXU.Tests
                 // Before a scan: Esc › Mods' Learn all primers from my saves (the gate is passed, so this is its own reason)
                 svc.Allowed = true;
                 Run("learn-saves");
-                JudgeToast("Esc › Mods before a scan", LastToast(svc, modId), name + "no saves were scanned yet", null, feed, problems);
+                JudgeToast("Esc › Mods before a scan", LastToast(svc, modId), name + "no saves scanned yet", null, feed, problems);
+                Assert.That(svc.Logs(modId), Has.Some.Contain("cheat learn primers from my saves: refused: " + ModHost.NoScanReason), "the log keeps the whole reason");
 
                 // A scan the runtime refuses (the mod's own toast, from Lua)
                 svc.ScanRefusal = "a scan is already running";
                 Run("scan-saves");
-                JudgeToast("Esc › Mods scan refused", LastToast(svc, modId), name + "a scan is already running", null, feed, problems);
+                JudgeToast("Esc › Mods scan refused", LastToast(svc, modId), name + "a scan is already running", null, feed, problems, bold: false);
                 svc.ScanRefusal = null;
 
                 // The saves hold Primer I..XXV: 23 are missing (the button's number), 25 in their union
@@ -291,7 +292,8 @@ namespace FFXU.Tests
                 svc.Known = 0x03ff_ffff;   // everything the saves hold is known already
                 Run("learn-saves");
                 JudgeToast("Esc › Mods with nothing new in the saves", LastToast(svc, modId),
-                    name + "your saves hold no primer you do not know yet", fromSaves, feed, problems, mustFit: false);
+                    name + "nothing new in saves", fromSaves, feed, problems);
+                Assert.That(svc.Logs(modId), Has.Some.Contain("cheat learn 0 primers from my saves: refused: " + ModHost.NothingNewReason));
                 svc.Known = 0x3;
 
                 // The game is not running: the service's refusal at once
@@ -322,6 +324,14 @@ namespace FFXU.Tests
                 string lead = name + "learned " + fromSaves + " primers";
                 Assert.That(learned, Does.StartWith(lead + " ("), "the toast counts what was learned");
                 Assert.That(feed.Fits(lead, error: false), Is.True, $"'{lead}' is cut: {feed.Width(lead, false):0} px");
+
+                // A scan that found no primer at all
+                svc.Result = ScanOf(("Autosave", "Anywhere", 0, 0x0));
+                svc.Fresh = 1;
+                Assert.That(host.FinishPrimerScan(), Is.True);
+                Run("learn-saves");
+                JudgeToast("Esc › Mods with no primer in any save", LastToast(svc, modId), name + "no primers in saves", null, feed, problems);
+                Assert.That(svc.Logs(modId), Has.Some.Contain("cheat learn primers from my saves: refused: " + ModHost.NoPrimersReason));
             }
 
             Assert.That(problems, Is.Empty);
