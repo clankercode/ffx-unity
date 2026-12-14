@@ -380,5 +380,23 @@ namespace FFXU.Tests
             Assert.That(CloisterSelfTest.ValidatePostSkipTarget(317, 2767, 317, 2775, 2779, out err), Is.False);
             Assert.That(err, Does.Contain("2775").And.Contain("2767"));
         }
+
+        [Test]
+        public void CheckFlagsRefuseValuesThatWouldOtherwisePassAsNoCheck()
+        {
+            // B321 review: a mistyped --cloister-expect-room=31x must fail the run, not be read as "no room check".
+            Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-room", null, 1, out int v, out string err), Is.True);
+            Assert.That(v, Is.Zero, "an absent flag is no check");
+            Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-room", "317", 1, out v, out err), Is.True);
+            Assert.That(v, Is.EqualTo(317));
+            Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-battle", "60", 1, out v, out err), Is.True);
+            Assert.That(v, Is.EqualTo(60));
+            foreach (string bad in new[] { "31x", "", "0", "-5", "317.0", "99999999999", "sixty", "+ 317" })
+            {
+                Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-room", bad, 1, out v, out err), Is.False, $"value '{bad}'");
+                Assert.That(v, Is.Zero, $"value '{bad}' leaves no check value behind");
+                Assert.That(err, Does.Contain("--cloister-expect-room=" + bad).And.Contain("at least 1"), $"value '{bad}'");
+            }
+        }
     }
 }
