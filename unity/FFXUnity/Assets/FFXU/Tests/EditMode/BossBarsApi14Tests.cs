@@ -1,0 +1,510 @@
+// FFXU (lane B320, boss-bars): EditMode tests for Mod API 14 (ffxu.draw, battler ownership/priority, Settings › Mods
+// rows, read-only battle fields), real-time animations, zero steady-state allocations, and the bundled boss-bars mod.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Modding;
+using FFXU.Runtime.Allocation;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests.EditMode
+{
+    public class BossBarsApi14Tests
+    {
+        private sealed class FakeServices : IModServices
+        {
+            public readonly Dictionary<string, List<string>> LogsByMod = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            public void Log(string modId, string message, bool error)
+            {
+                if (!LogsByMod.TryGetValue(modId, out var list)) { list = new List<string>(); LogsByMod[modId] = list; }
+                list.Add(message);
+            }
+            public void Toast(string modId, string text, bool error) { }
+            public void SetPanel(string modId, string title, IReadOnlyList<string> lines) { }
+            public string RequestSpeed(double speed) => null;
+            public string RequestPause(object owner, bool on) => null;
+            public string RequestQuickSave() => null;
+            public string BindKey(string modId, string modName, string name, string key, string label) => null;
+            public void ReleaseKeys(string modId) { }
+            public string ReadMonsterJson(int id) => null;
+            public string ReadKernelJson(string table, int id, out string error) { error = "n/a"; return null; }
+            public string ReadMessage(string document, string key, out string error) { error = "n/a"; return null; }
+            public string RegisterFileOverride(string modId, string archivePath, string hostPath) => null;
+            public bool ClearFileOverride(string modId, string archivePath) => false;
+            public void ClearFileOverrides(string modId) { }
+            public ModFireState ReadFireState() => default;
+            public FFXU.Runtime.UI.Blitz.BlitzState ReadBlitzState() => null;
+            public FFXU.Runtime.UI.FieldMenu.ExtraMenusState ReadExtraMenusState() => null;
+            public string SetFireTuning(string modId, float? brightness, float? warmth, bool? weaponFire, bool? bladeFire = null, bool? gearFire = null, string bladeStyle = null) => null;
+            public void ClearFireTuning(string modId) { }
+            public int RegisterClipOverride(string modId, ModClipRequest request, out string error) { error = "n/a"; return 0; }
+            public bool ClearClipOverride(string modId, int id) => false;
+            public void ClearClipOverrides(string modId) { }
+            public bool ReadRig(string model, out IReadOnlyList<string> bones, out IReadOnlyList<string> sockets, out string kind, out string error)
+            { bones = null; sockets = null; kind = null; error = "n/a"; return false; }
+            public bool ReadSocket(int slot, string name, out ModSocket frame, out string error)
+            { frame = default; error = "n/a"; return false; }
+        }
+
+        private string _tempDir, _modsDir, _bundledDir, _settingsDir;
+        private FakeServices _services;
+        private ModState _state;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "ffxu-bossbars-test-" + Guid.NewGuid().ToString("N"));
+            _modsDir = Path.Combine(_tempDir, "mods");
+            _bundledDir = Path.Combine(_tempDir, "bundled");
+            _settingsDir = Path.Combine(_tempDir, "mod-settings");
+            Directory.CreateDirectory(_modsDir);
+            Directory.CreateDirectory(_bundledDir);
+            Directory.CreateDirectory(_settingsDir);
+            _services = new FakeServices();
+            _state = new ModState();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            try { if (Directory.Exists(_tempDir)) Directory.Delete(_tempDir, true); } catch { }
+        }
+
+        private static string BundledBossBarsSource() =>
+            Path.GetFullPath(Path.Combine(Application.dataPath, "StreamingAssets", "mods", "boss-bars"));
+
+        private static void CopyDir(string src, string dst)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (var f in Directory.GetFiles(src))
+            {
+                if (f.EndsWith(".meta", StringComparison.Ordinal)) continue;
+                File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+            }
+            foreach (var d in Directory.GetDirectories(src))
+                CopyDir(d, Path.Combine(dst, Path.GetFileName(d)));
+        }
+
+        private void WriteMod(string id, int api, string lua, string extraToml = "")
+        {
+            string dir = Path.Combine(_modsDir, id);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "mod.toml"),
+                $"id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\napi = {api}\nenabled = true\n{extraToml}");
+            File.WriteAllText(Path.Combine(dir, "main.lua"), lua);
+        }
+
+        private ModHost CreateHost(bool includeBundledBossBars = false)
+        {
+            if (includeBundledBossBars)
+                CopyDir(BundledBossBarsSource(), Path.Combine(_bundledDir, "boss-bars"));
+            var host = new ModHost(_services, _state) { SettingsFolder = _settingsDir };
+            host.LoadAll(_modsDir, _bundledDir);
+            return host;
+        }
+
+        private void SetBattleState(uint battleScene, params ModBattler[] battlers)
+        {
+            _state.Battle = true;
+            _state.BattleScene = battleScene;
+            _state.BattleHelp = true;
+            _state.GameTime = 10.0;
+            _state.Speed = 1f;
+            _state.Battlers.Clear();
+            _state.Battlers.AddRange(battlers);
+        }
+
+        // ---- 1. API 14 gating, draw CRUD & cleanup ------------------------------------------------------------------
+
+        [Test]
+        public void Api13ModDoesNotSeeApi14DrawOrRawFields()
+        {
+            WriteMod("old13", 13, @"
+ffxu.on('update', function()
+  local b = ffxu.state.battlers[1]
+  ffxu.log(tostring(ffxu.draw) .. '|' .. tostring(ffxu.ui.claim) .. '|' .. tostring(ffxu.ui.settings) .. '|' .. tostring(ffxu.state.battle_scene) .. '|' .. tostring(b and b.monster_id) .. '|' .. tostring(b and b.raw_hp) .. '|' .. tostring(b and b.overkill))
+end)
+");
+            var host = CreateHost();
+            var m = host.Find("old13");
+            Assert.That(m.Running, Is.True, m.Error);
+            SetBattleState(0x012F0047u, new ModBattler
+            {
+                Index = 20, Enemy = true, Name = "Sin", MonsterId = 0x1000 + 138,
+                Hp = 50000, MaxHp = 140000, Revealed = false, Targetable = true, Overkill = true,
+            });
+            host.Fire(ModEvent.Update);
+            var logs = _services.LogsByMod["old13"];
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("nil|nil|nil|nil|nil|nil|nil"));
+        }
+
+        [Test]
+        public void DrawElementsCreateUpdateRemoveAndCleanUpOnReloadAndStop()
+        {
+            WriteMod("hud", 14, @"
+ffxu.draw.group('g1', { anchor = 'top', show = 'battle', y = 140, width = 700, height = 100, visible = true, owns = { battler = 20, kind = 'all', priority = 10 } })
+ffxu.draw.bar('b1', { group = 'g1', shape = 'tapered', y = 77, height = 16, hp = 500, max_hp = 1000, value = 0.5, hide_fill = true })
+ffxu.draw.plate('p1', { group = 'g1', style = 'ink', width = 200, height = 26, name = 'Guard', hp = 200, max_hp = 400, value = 0.5 })
+ffxu.draw.text('t1', { group = 'g1', text = 'SIN', font = 'cinzel', size = 36, flourish = true })
+ffxu.draw.float('g1', { value = 9999, kind = 'overkill', overkill_style = 2 })
+ffxu.draw.update('b1', { hp = 250, value = 0.25, hide_fill = false })
+");
+            var host = CreateHost();
+            var m = host.Find("hud");
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(host.HudGroups.Count, Is.EqualTo(1));
+            Assert.That(host.HudBars.Count, Is.EqualTo(1));
+            Assert.That(host.HudPlates.Count, Is.EqualTo(1));
+            Assert.That(host.HudTexts.Count, Is.EqualTo(1));
+            Assert.That(host.HudFloats.Count, Is.EqualTo(1));
+            Assert.That(host.HudBars[0].Hp, Is.EqualTo(250));
+            Assert.That(host.HudBars[0].HideFill, Is.False);
+            Assert.That(host.Claims.AnyClaim(20, ModClaimKind.Hp, out string owner, out int prio), Is.True);
+            Assert.That(owner, Is.EqualTo("hud"));
+            Assert.That(prio, Is.EqualTo(10));
+
+            // Disabling the mod cleans up all draw elements and claims
+            host.SetEnabled("hud", false);
+            Assert.That(host.HudGroups.Count, Is.EqualTo(0));
+            Assert.That(host.HudBars.Count, Is.EqualTo(0));
+            Assert.That(host.HudPlates.Count, Is.EqualTo(0));
+            Assert.That(host.HudTexts.Count, Is.EqualTo(0));
+            Assert.That(host.Claims.AnyClaim(20, ModClaimKind.Hp, out _, out _), Is.False);
+        }
+
+        // ---- 2. Priority / Ownership suppression of encounters HP labels --------------------------------------------
+
+        [Test]
+        public void PriorityClaimSuppressesBarOnlyFollowWindowsWithoutAffectingOtherWindows()
+        {
+            WriteMod("encounters", 2, @"
+ffxu.ui.window('counter', { title = 'Encounters', anchor = 'top_right', show = 'field', items = { {'row', 'Battles', '1'} } })
+ffxu.ui.window('hp20', { follow = 20, show = 'battle', items = { {'bar', 0.5, label = 'HP', value = '500/1000'} } })
+ffxu.ui.window('hint20', { follow = 20, show = 'battle', items = { {'text', 'Captured 3/10'} } })
+");
+            WriteMod("boss", 14, @"
+ffxu.ui.claim(20, 'all', 10)
+");
+            var host = CreateHost();
+            Assert.That(host.Find("encounters").Running, Is.True);
+            Assert.That(host.Find("boss").Running, Is.True);
+
+            ModWindow counter = null, hp = null, hint = null;
+            foreach (var w in host.Windows)
+            {
+                if (w.Id == "counter") counter = w;
+                else if (w.Id == "hp20") hp = w;
+                else if (w.Id == "hint20") hint = w;
+            }
+            Assert.That(host.IsBarWindowSuppressed(counter), Is.False, "field counter is never suppressed");
+            Assert.That(host.IsBarWindowSuppressed(hp), Is.True, "encounters HP follow bar is suppressed when boss-bars claims battler 20");
+            Assert.That(host.IsBarWindowSuppressed(hint), Is.False, "non-bar follow window (capture-helper/ronso-hint) is never suppressed");
+
+            // Turning boss mod off immediately restores encounters HP label
+            host.SetEnabled("boss", false);
+            Assert.That(host.IsBarWindowSuppressed(hp), Is.False, "disabling claiming mod restores encounters HP bar");
+        }
+
+        // ---- 3. Declarative Settings › Mods rows & persistence ------------------------------------------------------
+
+        [Test]
+        public void SettingsDeclarationStepsPersistsAndInvokesOnChange()
+        {
+            WriteMod("cfgmod", 14, @"
+ffxu.ui.settings({
+  { key = 'hp_visibility', label = 'HP visibility', kind = 'choice', choices = {'all', 'sensor'}, labels = {'Show all HP', 'Only with Sensor/Scan'}, default = 'all', on_change = function(k, v) ffxu.log('changed:' .. k .. '=' .. tostring(v)) end },
+  { key = 'fiend_compact', label = 'Compact', kind = 'int', min = 0, max = 8, step = 1, default = 4, on_change = function(k, v) ffxu.log('changed:' .. k .. '=' .. tostring(v)) end },
+})
+");
+            var host = CreateHost();
+            Assert.That(host.FormatModSetting("cfgmod", "hp_visibility"), Is.EqualTo("Show all HP"));
+            Assert.That(host.StepModSetting("cfgmod", "hp_visibility", +1), Is.True);
+            Assert.That(host.FormatModSetting("cfgmod", "hp_visibility"), Is.EqualTo("Only with Sensor/Scan"));
+            Assert.That(_services.LogsByMod["cfgmod"], Does.Contain("changed:hp_visibility=sensor"));
+
+            // Saved file persists across fresh host load
+            Assert.That(File.Exists(Path.Combine(_settingsDir, "cfgmod.toml")), Is.True);
+            var host2 = CreateHost();
+            Assert.That(host2.FormatModSetting("cfgmod", "hp_visibility"), Is.EqualTo("Only with Sensor/Scan"));
+        }
+
+        // ---- 4. Real-time animation determinism ---------------------------------------------------------------------
+
+        [Test]
+        public void BarAnimChipHealAndFormRefillAreDeterministicOnRealClock()
+        {
+            var anim = new HudBarAnim();
+            // First value snaps immediately
+            var f0 = anim.Update(1.0f, 0.0, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(f0.Fill, Is.EqualTo(1f).Within(1e-4f));
+            Assert.That(f0.Chip, Is.EqualTo(1f).Within(1e-4f));
+
+            // Hit drops fill immediately, holds chip for 0.60 s, then drains over 0.50 s
+            var f1 = anim.Update(0.5f, 1.0, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(f1.Fill, Is.EqualTo(0.5f).Within(1e-4f));
+            Assert.That(f1.Chip, Is.EqualTo(1.0f).Within(1e-4f));
+
+            var fHold = anim.Update(0.5f, 1.50, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(fHold.Chip, Is.EqualTo(1.0f).Within(1e-4f), "chip holds for 600 ms");
+
+            var fMid = anim.Update(0.5f, 1.85, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(fMid.Chip, Is.EqualTo(0.75f).Within(0.02f), "chip drains linearly over 500 ms");
+
+            var fDone = anim.Update(0.5f, 2.20, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(fDone.Chip, Is.EqualTo(0.5f).Within(1e-4f));
+
+            // Heal eases upward with mint lead preview
+            var fHeal = anim.Update(0.8f, 2.30, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(fHeal.Lead, Is.EqualTo(0.8f).Within(1e-4f));
+            Assert.That(fHeal.Fill, Is.GreaterThan(0.49f).And.LessThan(0.8f));
+
+            // New form triggers 900 ms empty hold, then 1700 ms slow climb
+            anim.StartRefill(1.0f, 5.0);
+            var fForm0 = anim.Update(1.0f, 5.0, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(fForm0.Fill, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(fForm0.FormRising, Is.True);
+
+            var fFormDelay = anim.Update(1.0f, 5.8, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(fFormDelay.Fill, Is.EqualTo(0f).Within(1e-4f), "blade stays empty during 900 ms delay");
+
+            var fFormMid = anim.Update(1.0f, 6.75, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(fFormMid.Fill, Is.EqualTo(0.5f).Within(0.05f), "blade climbs smoothly mid-refill");
+
+            // Hit below drawn fill during climb cuts the climb and drops with chip
+            var fCut = anim.Update(0.1f, 6.76, chipEnabled: true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(anim.FormCut, Is.True);
+            Assert.That(fCut.Fill, Is.EqualTo(0.1f).Within(1e-4f));
+            Assert.That(fCut.Chip, Is.GreaterThan(0.45f));
+        }
+
+        [Test]
+        public void FloatChannelMergesFastHitsAndSupportsAllFourOverkillStyles()
+        {
+            var ch = new HudFloatChannel();
+            ch.Spawn(1200, ModHudFloatKind.Hit, 0, 1f, 0f, 0f, 1.0);
+            ch.Spawn(800, ModHudFloatKind.Hit, 0, 1f, 0f, 0f, 1.10); // within 150 ms -> merges to 2000
+            int live = 0, mergedVal = 0;
+            for (int i = 0; i < HudFloatChannel.Slots; i++)
+                if (ch.Sample(i, 1.12, out var s)) { live++; mergedVal = s.Value; }
+            Assert.That(live, Is.EqualTo(1));
+            Assert.That(mergedVal, Is.EqualTo(2000));
+
+            ch.Spawn(9999, ModHudFloatKind.Overkill, 2, 1f, 0f, 0f, 1.50);
+            Assert.That(ch.Remaining(1.50), Is.GreaterThan(1.5));
+
+            for (int style = 0; style < 4; style++)
+            {
+                var ov = HudOverkillStyle.Of(style);
+                Assert.That(ov.ScaleAt(0.25), Is.GreaterThan(0.8f), $"style {style} active at 250 ms");
+                Assert.That(ov.TotalSec, Is.GreaterThan(1.5), $"style {style} total duration > 1.5 s");
+            }
+        }
+
+        [Test]
+        public void FollowLayoutDepthSortsStacksAndAvoidsHudAndBossBand()
+        {
+            var inputs = new HudFollowLayout.Input[]
+            {
+                new HudFollowLayout.Input { Slot = 0, HeadX = 500, HeadY = 300, Width = 200, Height = 26, Depth = 10f },
+                new HudFollowLayout.Input { Slot = 1, HeadX = 505, HeadY = 300, Width = 200, Height = 26, Depth = 20f }, // closer (higher depth)
+            };
+            var hud = new Rect[] { new Rect(400, 250, 240, 40) }; // overlaps anchor at y=266..292
+            var bossBand = new Rect(200, 120, 800, 110);
+            var outputs = new HudFollowLayout.Output[2];
+            int placed = HudFollowLayout.Place(inputs, 2, hud, 1, true, bossBand, 1280, 720, 8, 8,
+                ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 1f, outputs);
+
+            Assert.That(placed, Is.EqualTo(2));
+            Assert.That(outputs[0].Slot, Is.EqualTo(0), "closer depth (smaller camera Z) placed first");
+            // Both plates must clear the HUD rect and not overlap each other
+            Assert.That(outputs[0].Rect.Overlaps(hud[0]), Is.False);
+            Assert.That(outputs[1].Rect.Overlaps(hud[0]), Is.False);
+            Assert.That(outputs[0].Rect.Overlaps(outputs[1].Rect), Is.False);
+        }
+
+        // ---- 5. Bundled boss-bars Lua mod tests (catalog, multi-form, multi-boss, HP visibility) --------------------
+
+        [Test]
+        public void BundledBossBarsShowsHeraldBarAndRespectsOwnerHpVisibilitySetting()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            var mod = host.Find("boss-bars");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            Assert.That(host.FormatModSetting("boss-bars", "hp_visibility"), Is.EqualTo("Show all HP"));
+
+            // Unrevealed Yunalesca (m130, 3 forms) + unrevealed ordinary fiend (m001)
+            SetBattleState(0x00100000u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 24000, MaxHp = 24000, Revealed = false, Targetable = true, OnScreen = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Dingo", MonsterId = 0x1000 + 1, Hp = 125, MaxHp = 125, Revealed = false, Targetable = true, OnScreen = true });
+
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            // Default: Show all HP -> fill & numbers shown on both boss and fiend
+            ModHudBar blade = null;
+            ModHudText nameTxt = null, epithetTxt = null, numsTxt = null;
+            ModHudPlate fiendPlate = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_blade") blade = b;
+            foreach (var t in host.HudTexts) { if (t.Id == "boss_name") nameTxt = t; if (t.Id == "boss_epithet") epithetTxt = t; if (t.Id == "boss_nums") numsTxt = t; }
+            foreach (var p in host.HudPlates) if (p.Id == "fiend_p_21") fiendPlate = p;
+
+            Assert.That(blade, Is.Not.Null);
+            Assert.That(blade.Stages, Is.EqualTo(3));
+            Assert.That(blade.Stage, Is.EqualTo(1));
+            Assert.That(blade.HideFill, Is.False, "Show all HP shows boss fill");
+            Assert.That(nameTxt.Text, Is.EqualTo("Yunalesca"));
+            Assert.That(epithetTxt.Text, Is.EqualTo("FIRST HIGH SUMMONER"));
+            Assert.That(numsTxt.Visible, Is.True, "Show all HP shows boss HP numbers");
+            Assert.That(fiendPlate, Is.Not.Null);
+            Assert.That(fiendPlate.HideFill, Is.False, "Show all HP shows fiend fill");
+            Assert.That(fiendPlate.ShowHp, Is.True);
+            Assert.That(host.Claims.AnyClaim(20, ModClaimKind.All, out string owner, out _), Is.True);
+            Assert.That(owner, Is.EqualTo("boss-bars"));
+
+            // Owner decision: switch to "Only with Sensor/Scan" -> unrevealed foes keep name, frame, phase gems, NO fill/numbers!
+            Assert.That(host.StepModSetting("boss-bars", "hp_visibility", +1), Is.True);
+            Assert.That(host.FormatModSetting("boss-bars", "hp_visibility"), Is.EqualTo("Only with Sensor/Scan"));
+
+            Assert.That(blade.Visible, Is.True, "boss bar frame stays visible when hidden");
+            Assert.That(blade.HideFill, Is.True, "boss bar fill is hidden without Sensor/Scan");
+            Assert.That(blade.Stages, Is.EqualTo(3), "phase marks stay visible when HP hidden");
+            Assert.That(nameTxt.Visible, Is.True, "boss name stays visible when HP hidden");
+            Assert.That(epithetTxt.Visible, Is.True, "boss epithet stays visible when HP hidden");
+            Assert.That(numsTxt.Visible, Is.False, "boss HP numbers hidden without Sensor/Scan");
+            Assert.That(fiendPlate.Visible, Is.True, "fiend plate frame stays visible when hidden");
+            Assert.That(fiendPlate.HideFill, Is.True, "fiend plate fill hidden without Sensor/Scan");
+            Assert.That(fiendPlate.ShowName, Is.True, "fiend name stays visible when hidden");
+            Assert.That(fiendPlate.ShowHp, Is.False, "fiend HP numbers hidden without Sensor/Scan");
+
+            // Now Scan / Sensor reveals Yunalesca -> boss HP immediately appears while unrevealed fiend stays hidden!
+            var b0 = _state.Battlers[0]; b0.Revealed = true; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(blade.HideFill, Is.False, "revealed boss shows fill under Only with Sensor/Scan");
+            Assert.That(numsTxt.Visible, Is.True, "revealed boss shows HP numbers");
+            Assert.That(fiendPlate.HideFill, Is.True, "unrevealed fiend still hides fill");
+
+            // Advance Yunalesca to form 2 (48,000) and form 3 (60,000, Final Form)
+            b0.Hp = 48000; b0.MaxHp = 48000; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(blade.Stage, Is.EqualTo(2));
+            Assert.That(epithetTxt.Text, Is.EqualTo("WARDEN OF THE FINAL SUMMONING"));
+            Assert.That(blade.FinalForm, Is.False);
+
+            b0.Hp = 60000; b0.MaxHp = 60000; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(blade.Stage, Is.EqualTo(3));
+            Assert.That(blade.FinalForm, Is.True);
+            Assert.That(epithetTxt.Text, Is.EqualTo("MOTHER OF THE CALM"));
+            Assert.That(blade.Fill.Mid, Is.EqualTo(0xD81E3Cu), "final form uses BLOOD crimson palette");
+        }
+
+        [Test]
+        public void BundledBossBarsHandlesMultiBossR7SwapAndPeersLayout()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Biran Ronso", MonsterId = 0x1000 + 134, Hp = 5000, MaxHp = 5000, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yenke Ronso", MonsterId = 0x1000 + 135, Hp = 5000, MaxHp = 5000, Targetable = true },
+                new ModBattler { Index = 0, Enemy = false, Name = "Kimahri", Hp = 1200, MaxHp = 1200, Revealed = true, Targetable = true });
+
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            ModHudText nameTxt = null;
+            foreach (var t in host.HudTexts) if (t.Id == "boss_name") nameTxt = t;
+            Assert.That(nameTxt.Text, Is.EqualTo("Biran Ronso"));
+            Assert.That(host.HudPlates.Count, Is.EqualTo(1), "Yenke sits in the co-boss row");
+
+            // Yenke deals heavy damage after 6s hold -> R7 swaps Yenke onto the lead bar
+            _state.ActingActor = 21;
+            _state.GameTime = 17.0;
+            host.Fire(ModEvent.Damage, 0, 600, "hp");
+            host.Fire(ModEvent.Update);
+
+            Assert.That(nameTxt.Text, Is.EqualTo("Yenke Ronso"), "R7 promotes Yenke to lead bar after clear threat lead + 6s hold");
+
+            // Switch to Peers layout -> both bosses get equal peer blades under group title
+            Assert.That(host.StepModSetting("boss-bars", "multiboss_layout", +1), Is.True);
+            Assert.That(host.FormatModSetting("boss-bars", "multiboss_layout"), Is.EqualTo("Peers"));
+            int peerBlades = 0;
+            foreach (var b in host.HudBars) if (b.Id.StartsWith("peer_", StringComparison.Ordinal)) peerBlades++;
+            Assert.That(peerBlades, Is.EqualTo(2));
+            nameTxt = null;
+            foreach (var t in host.HudTexts) if (t.Id == "boss_name") nameTxt = t;
+            Assert.That(nameTxt, Is.Not.Null);
+            Assert.That(nameTxt.Text, Is.EqualTo("BIRAN & YENKE"));
+        }
+
+        [Test]
+        public void PureLuaCatalogAndModelHandleEncountersDeltaAttackAndInsideSinPagodas()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            // Dark Ixion re-encounter override (scene 0x012F0047 -> "LIGHTNING STRIKES TWICE")
+            SetBattleState(0x012F0047u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Dark Ixion", MonsterId = 0x1000 + 336, Hp = 1200000, MaxHp = 1200000, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            ModHudText ep = null;
+            foreach (var t in host.HudTexts) if (t.Id == "boss_epithet") ep = t;
+            Assert.That(ep.Text, Is.EqualTo("LIGHTNING STRIKES TWICE"));
+
+            // Inside Sin: Braska's Final Aeon (m132, 2 forms) + Yu Pagoda Left (m174) + Yu Pagoda Right (m173)
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 60000, MaxHp = 60000, Targetable = true },
+                new ModBattler { Index = 21, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 174, Hp = 5000, MaxHp = 5000, Targetable = true },
+                new ModBattler { Index = 22, Enemy = true, Name = "Yu Pagoda", MonsterId = 0x1000 + 173, Hp = 5000, MaxHp = 5000, Targetable = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            ModHudBar blade = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_blade") blade = b;
+            Assert.That(blade.Stages, Is.EqualTo(2));
+            Assert.That(host.HudPlates.Count, Is.EqualTo(2), "both Yu Pagodas appear as helper plates");
+            Assert.That(host.HudPlates[0].Name, Is.EqualTo("Yu Pagoda (left)"));
+            Assert.That(host.HudPlates[1].Name, Is.EqualTo("Yu Pagoda (right)"));
+        }
+
+        // ---- 6. Zero per-frame heap allocation check on steady-state host animation ---------------------------------
+
+        [Test]
+        public void SteadyStateHostAnimationAllocatesZeroBytes()
+        {
+            var anim = new HudBarAnim();
+            var phase = new HudPhaseAnim();
+            var fade = new HudFadeAnim();
+            var floats = new HudFloatChannel();
+            var inputs = new HudFollowLayout.Input[4];
+            var outputs = new HudFollowLayout.Output[4];
+            var hud = new Rect[2];
+            for (int i = 0; i < 4; i++)
+                inputs[i] = new HudFollowLayout.Input { Slot = i, HeadX = 300 + i * 120, HeadY = 320, Width = 200, Height = 26, Depth = 10 + i };
+
+            // Warm up JIT & static tables
+            for (int i = 0; i < 8; i++)
+            {
+                anim.Update(0.5f, i * 0.016, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+                phase.Active(i * 0.016);
+                fade.Update(true, false, i * 0.016, 0.3f, 1.5f, 0.0);
+                floats.Sample(0, i * 0.016, out _);
+                HudFollowLayout.Place(inputs, 4, hud, 2, false, default, 1280, 720, 8, 8, ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 0.5f, outputs);
+            }
+
+            if (!AllocCounter.Available) Assert.Inconclusive("AllocCounter unavailable on this runtime");
+
+            long before = AllocCounter.TotalBytes();
+            for (int i = 0; i < 120; i++)
+            {
+                double now = 1.0 + i * (1.0 / 60.0);
+                anim.Update(0.5f, now, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+                phase.Active(now);
+                fade.Update(true, false, now, 0.3f, 1.5f, 0.0);
+                for (int k = 0; k < HudFloatChannel.Slots; k++) floats.Sample(k, now, out _);
+                HudFollowLayout.Place(inputs, 4, hud, 2, false, default, 1280, 720, 8, 8, ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 0.5f, outputs);
+            }
+            long alloc = AllocCounter.TotalBytes() - before;
+            Assert.That(alloc, Is.EqualTo(0), $"steady-state 120-frame host HUD tick must allocate 0 bytes (allocated {alloc} B)");
+        }
+    }
+}

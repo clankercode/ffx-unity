@@ -35,6 +35,7 @@ namespace FFXU.Modding
         private ModHost _host;
         private ModPanels _panels;
         private ModWindows _windows;
+        private ModHudView _hudView;
         private FileSystemWatcher _watcher;
         private readonly object _changedLock = new object();
         private readonly HashSet<string> _changed = new HashSet<string>(StringComparer.Ordinal);
@@ -45,7 +46,8 @@ namespace FFXU.Modding
         private double _nextPoll;
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
-        private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1;
+        private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
+        private readonly HashSet<string> _expandedSettings = new HashSet<string>(StringComparer.Ordinal);
         private bool _wasBattle, _readFirst;
         private double _battleStarted;
         private string _mapNameLanguage = "";
@@ -100,6 +102,23 @@ namespace FFXU.Modding
         public readonly List<string> Logs = new List<string>();
         /// <summary>The windows shown now (for the self-test).</summary>
         public int WindowsShown => _windows?.Shown ?? 0;
+        /// <summary>Lane B320 (API 14): retained HUD groups / bars / plates shown now (for the self-test).</summary>
+        internal ModHudView HudView => _hudView;
+        public int HudGroupsShown => _hudView?.ShownGroups ?? 0;
+        public int HudBarsShown => _hudView?.ShownBars ?? 0;
+        public int HudPlatesShown => _hudView?.ShownPlates ?? 0;
+        public bool TryGetHudBarState(string modId, string barId, out float fill, out float chip, out bool hideFill)
+        {
+            fill = chip = 0f; hideFill = false;
+            return _hudView != null && _hudView.TryGetBarState(modId, barId, out fill, out chip, out hideFill);
+        }
+        public bool TryGetHudGroupShown(string modId, string groupId, out Rect drawn, out float alpha)
+        {
+            drawn = default; alpha = 0f;
+            return _hudView != null && _hudView.TryGetGroupShown(modId, groupId, out drawn, out alpha);
+        }
+        public bool IsWindowShown(string modId, string windowId) =>
+            _windows != null && Window(modId, windowId) is { } w && _windows.IsShown(w);
         /// <summary>The pointer is over a mod's window that takes clicks (click-to-move leaves the click alone).</summary>
         public static bool PointerOverWindow => Instance != null && Instance._windows is { PointerOver: true };
         /// <summary>Toasts shown, in order, for the self-test.</summary>
@@ -123,7 +142,11 @@ namespace FFXU.Modding
         private void Awake()
         {
             Instance = this;
-            _host = new ModHost(this, _state, Choice, () => Time.realtimeSinceStartupAsDouble) { StoreFolder = StoreOverride ?? Path.Combine(Paths.Data, "mod-stores") };
+            _host = new ModHost(this, _state, Choice, () => Time.realtimeSinceStartupAsDouble)
+            {
+                StoreFolder = StoreOverride ?? Path.Combine(Paths.Data, "mod-stores"),
+                SettingsFolder = StoreOverride != null ? Path.Combine(StoreOverride, "settings") : Path.Combine(Paths.Data, "mod-settings"),
+            };
             BattleHudView.EnemyOverdriveCoveredByMod = HasVisibleEnemyOverdriveWindow;
             PublishPage();
         }
@@ -175,7 +198,7 @@ namespace FFXU.Modding
 
         private void Tick()
         {
-            if (_pageVersion != _host.Version) PublishPage();
+            if (_pageVersion != _host.Version || _settingsVersion != _host.SettingsVersion) PublishPage();
             if (_actionsVersion != _host.ActionsVersion || _actionsHostVersion != _host.Version) PublishActions(); // lane B290
             _host.PollCheats(); // lane B290: one count check while no grant waits; runs with the Esc menu holding the game
             bool wanted = Wanted();
@@ -237,6 +260,8 @@ namespace FFXU.Modding
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
             _windows?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu);
+            _hudView ??= _host.HudGroups.Count > 0 ? new ModHudView(_host) : null;
+            _hudView?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu, now);
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
@@ -319,6 +344,8 @@ namespace FFXU.Modding
             _panels = null;
             _windows?.Dispose();
             _windows = null;
+            _hudView?.Dispose();
+            _hudView = null;
             _lastMap = -1;
             _lastTurn = -1;
             _wasBattle = false;
@@ -350,6 +377,7 @@ namespace FFXU.Modding
             if (_host != null) _host.UnloadAll();
             _panels?.Dispose();
             _windows?.Dispose();
+            _hudView?.Dispose();
             if (Instance == this)
             {
                 BattleHudView.EnemyOverdriveCoveredByMod = null;
@@ -372,7 +400,9 @@ namespace FFXU.Modding
         /// </summary>
         private bool HasVisibleEnemyOverdriveWindow(int battlerIndex)
         {
-            if (!_on || _windows == null || _host == null || (uint)battlerIndex >= (uint)HpWindowIds.Length) return false;
+            if (!_on || _host == null || (uint)battlerIndex >= (uint)HpWindowIds.Length) return false;
+            if (_host.Claims.AnyClaim(battlerIndex, ModClaimKind.Od, out _, out _)) return true;
+            if (_windows == null) return false;
             var mod = _host.Find("encounters");
             if (mod == null || !mod.Running) return false;
             string id = HpWindowIds[battlerIndex];
@@ -456,6 +486,7 @@ namespace FFXU.Modding
             // API 13 (lane B291): the arena's captures and list, the first three's Capture weapons, the enemies' fiends;
             // read only while a running mod asks for API 13
             CaptureRead(game);
+            _state.BattleScene = w.Battle && RunningApi(14) ? game.BattleScene() : 0u;
             Battlers(s);
             Motions(s);
             _state.HasLeader = false;
@@ -553,6 +584,10 @@ namespace FFXU.Modding
             {
                 if (list.Count > 0) list.Clear();
                 _state.Turn = -1;
+                _state.ActingActor = -1;
+                _state.ActingCommand = -1;
+                _state.BattleMenu = false;
+                _state.BattleHelp = false;
                 Array.Clear(_scanned, 0, _scanned.Length);
                 return;
             }
@@ -566,6 +601,12 @@ namespace FFXU.Modding
             _outcome.EndUpdate(s.Menus.BattleEnd.Open);
             int n = 0;
             var v = data.View;
+            _state.ActingActor = data.Available && v.InBattle && v.ActingActor != BattleView.NoActor ? v.ActingActor : -1;
+            _state.ActingCommand = data.Available && v.InBattle && v.ActingCommand != 0xffff ? v.ActingCommand : -1;
+            _state.BattleMenu = s.Menus.BattleWindow != 0 || (data.Available && v.List.Open);
+            _state.BattleHelp = sensor.ShowHelp || (text != null && text.BattleStatus(s).Length != 0);
+            int targetActor = sensor.TargetActor != 0xff ? sensor.TargetActor : -1;
+            uint targetMask = s.Menus.BattleTarget.Open ? s.Menus.BattleTarget.Mask : 0u;
             if (data.Available && v.InBattle)
             {
                 var target = s.Menus.BattleTarget;
@@ -579,6 +620,9 @@ namespace FFXU.Modding
                     mb.StatusMask = info.StatusMask; mb.HasStatusMask = info.HasStatusMask;
                     mb.Limit = info.Limit; mb.LimitMax = info.LimitMax;
                     mb.LimitBar = EnemyLimitRules.ShouldShow(info, v.BattleActive, s.Effects.Magic);
+                    mb.MonsterId = info.Monster ? info.Id : 0;
+                    mb.Overkill = info.Monster && info.Overkill;
+                    mb.Targeted = info.Index == targetActor || (target.Open && info.Index < 32 && (targetMask & (1u << info.Index)) != 0);
                     mb.Letter = data.Letter(info.Index);
                     mb.Targetable = v.BattleActive && (target.Open
                         ? TargetList.IsTargetable(v, target, s.Battlers, info.Index)
@@ -597,6 +641,7 @@ namespace FFXU.Modding
                     Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead);
                     mb.Ctb = b.Ctb; mb.Haste = mb.Slow = false; mb.Letter = ""; mb.Targetable = false;
                     mb.StatusMask = 0; mb.HasStatusMask = false; mb.Limit = 0; mb.LimitMax = 0; mb.LimitBar = false;
+                    mb.MonsterId = 0; mb.Overkill = false; mb.Targeted = false;
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
                 }
@@ -708,7 +753,7 @@ namespace FFXU.Modding
             {
                 var mb = list[i];
                 bool on = false, front = false;
-                float x = 0f, y = 0f;
+                float x = 0f, y = 0f, depth = 0f;
                 if (cam != null)
                 {
                     var actor = BattleHudView.ActorOf(s, mb.Index);
@@ -716,6 +761,7 @@ namespace FFXU.Modding
                     if (visible && BattlerPoints.Head(s, mb.Index, out var headAt))
                     {
                         var headVp = cam.WorldToViewportPoint(headAt);
+                        depth = headVp.z;
                         bool hasBody = actor != null;
                         Vector3 bodyVp = default;
                         if (hasBody)
@@ -727,9 +773,9 @@ namespace FFXU.Modding
                         BattlerVisibility(true, true, headVp, hasBody, bodyVp, out on, out front, out x, out y);
                     }
                 }
-                if (mb.OnScreen != on || mb.X != x || mb.Y != y || mb.InFront != front)
+                if (mb.OnScreen != on || mb.X != x || mb.Y != y || mb.InFront != front || mb.Depth != depth)
                 {
-                    mb.OnScreen = on; mb.X = x; mb.Y = y; mb.InFront = front; list[i] = mb;
+                    mb.OnScreen = on; mb.X = x; mb.Y = y; mb.InFront = front; mb.Depth = depth; list[i] = mb;
                 }
             }
         }
@@ -1410,6 +1456,7 @@ namespace FFXU.Modding
         private void PublishPage()
         {
             _pageVersion = _host.Version;
+            _settingsVersion = _host.SettingsVersion;
             var rows = new List<ModsPage.Row>();
             foreach (var m in _host.Mods)
             {
@@ -1439,6 +1486,38 @@ namespace FFXU.Modding
                         return note;
                     },
                 });
+                // API 14 (lane B320): expandable per-mod settings declared via ffxu.ui.settings(...)
+                if (m.Running && m.DeclaredSettings.Count > 0)
+                {
+                    bool open = _expandedSettings.Contains(id);
+                    string modId = id;
+                    string countText = open ? "Hide" : $"{m.DeclaredSettings.Count} options";
+                    rows.Add(new ModsPage.Row
+                    {
+                        Name = $"  {m.Name} settings",
+                        Read = () => countText,
+                        Change = _ =>
+                        {
+                            if (_expandedSettings.Contains(modId)) _expandedSettings.Remove(modId);
+                            else _expandedSettings.Add(modId);
+                            PublishPage();
+                        },
+                    });
+                    if (open)
+                    {
+                        for (int k = 0; k < m.DeclaredSettings.Count; k++)
+                        {
+                            var def = m.DeclaredSettings[k];
+                            string key = def.Key;
+                            rows.Add(new ModsPage.Row
+                            {
+                                Name = "    " + def.Label,
+                                Read = () => _host.FormatModSetting(modId, key),
+                                Change = dir => _host.StepModSetting(modId, key, dir),
+                            });
+                        }
+                    }
+                }
             }
             rows.Add(new ModsPage.Row { Name = "Reload all mods", Read = () => _on ? "Reload" : "Mods are off", Change = _ => ReloadAll() });
             rows.Add(new ModsPage.Row

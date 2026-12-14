@@ -614,6 +614,7 @@ namespace FFXU.Modding
                 t.Set("ronso_rage", b.Enemy && b.RonsoRage > 0 ? DynValue.NewNumber(b.RonsoRage) : DynValue.Nil);
             if (battleInfo) BattlerLimit(t, b, was, all);
             if (api >= 13) BattlerArena(t, b, was, all);
+            if (api >= 14) Battler14(t, b, was, all);
         }
 
         /// <summary>

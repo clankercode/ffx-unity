@@ -1410,6 +1410,20 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
 
+`--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus [--boss-bars-shots=DIR]
+[--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor] [--boss-bars-peers] [--boss-bars-clip=S]
+[--boss-bars-cost=S]` (lane B320) runs the bundled `boss-bars` mod (API 14) alongside `encounters` in an isolated folder
+and checks:
+- `boss` / `classic`: the Herald boss bar group and blade appear with live HP, `boss-bars` claims the boss battler and
+  suppresses `encounters`'s floating HP bar, and no per-frame Lua handler is registered (`classic` switches to Classic look);
+- `fiends`: ordinary enemy head-anchored plates appear over living fiends;
+- `--boss-bars-sensor`: toggles Settings › Mods › HP visibility to `Only with Sensor/Scan` live, verifies fill/numbers
+  hide while the frame/name/phase marks stay visible, and captures `TAG-sensor.png`;
+- `--boss-bars-attack` / `--boss-bars-clip=S`: executes an attack in battle to verify HP drain and chip trail, and
+  optionally captures S seconds of consecutive 60 fps frames (`TAG-clip/0000.jpg...`);
+- `--boss-bars-cost=S`: A/B/A/B measurement (S seconds each of `boss-bars` off, on, off, on) of mod CPU/alloc, frame GC
+  alloc, main-thread work minus waits, render thread, and GPU frame time.
+
 ### Followers on the drawn model (lane B146)
 
 `--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
