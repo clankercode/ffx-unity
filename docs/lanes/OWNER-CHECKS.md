@@ -2172,6 +2172,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      field models (Settings › Graphics) keep their own smooth blinks and don't get the crying face (a follow-up).
      Result:
 
+298. **Flickering lights at normal speed** (B331 light-flicker-1x, 37fa82394). At ×4 with Settings › Game ›
+     "Flickering lights at normal speed" on, in both looks: Gagazet's submerged passage (`mtgz07`), the Port Kilika dock
+     (`ptkl10`), the Besaid Crusaders' lodge (`bsvr03`) and Seymour's banquet room (`guad06`). The pulsing crystal
+     lights, torches, lantern pools and candelabra glows run at ×1 like the fire does, while water ripples, bubbles,
+     NPCs and Save Spheres stay at ×4; no double draws or frame drops. Turn the setting off and the lights go back to ×4.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
