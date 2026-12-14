@@ -1,9 +1,12 @@
 #nullable enable
+using System;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Arena;
 using FFXU.Runtime.UI.Battle.Overdrive;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace FFXU.Tests.EditMode
 {
@@ -104,6 +107,92 @@ namespace FFXU.Tests.EditMode
             Assert.That(SlotsLogic.TexturePath(0, 0, 10), Does.Contain("/magic_0697/tex_cn/d3d11/"));
             Assert.That(SlotsLogic.TexturePath(691, 0, 10), Does.Contain("/magic_0691/tex/d3d11/"));
             Assert.That(SlotsLogic.TexturePath(565, 0, 10), Does.Contain("/magic_0565/tex1/d3d11/"));
+        }
+
+        [Test]
+        public void SlotsAtlasSameLanguageSheetsTracksChineseTexCnSwitch()
+        {
+            Assert.That(SlotsAtlas.SameLanguageSheets(697, 1, 698, 1), Is.True);
+            Assert.That(SlotsAtlas.SameLanguageSheets(697, 1, 697, 10), Is.False);
+            Assert.That(SlotsAtlas.SameLanguageSheets(698, 1, 698, 11), Is.False);
+            Assert.That(SlotsAtlas.SameLanguageSheets(697, 10, 698, 11), Is.True);
+            Assert.That(SlotsAtlas.SameLanguageSheets(691, 1, 691, 10), Is.True);
+            Assert.That(SlotsAtlas.SameLanguageSheets(565, 1, 565, 10), Is.True);
+        }
+
+        private static long MinAllocatedBytes(Func<long> measureOnce, int attempts = 5)
+        {
+            Assert.That(AllocCounter.Available, Is.True, "EditMode requires a working AllocCounter source");
+            long best = long.MaxValue;
+            for (int i = 0; i < attempts && best > 0; i++)
+            {
+                long bytes = measureOnce();
+                Assert.That(bytes, Is.GreaterThanOrEqualTo(0), "AllocCounter.Since must succeed");
+                if (bytes < best) best = bytes;
+            }
+            return best;
+        }
+
+        [Test]
+        public void HotPathLookupsAllocateZeroBytes()
+        {
+            int[] langs = { 0, 1, 2, 3, 4, 5, 9, 10, 11, 18, 6, LocalizedAssets.UnknownLanguage };
+            // Warm up JIT and statics before measuring.
+            foreach (int lang in langs)
+            {
+                _ = LocalizedAssets.MapLevel("/map/hiku/hiku21/", lang);
+                _ = LocalizedAssets.MapLevel("/map/bsil/bsil00/", lang);
+                _ = LocalizedAssets.MenuFolderForLanguage(lang);
+                _ = LocalizedAssets.HelpFolderForLanguage(lang);
+                _ = LocalizedAssets.UseChineseMagicTextures(697, lang);
+            }
+
+            long mapLevelBytes = MinAllocatedBytes(() =>
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < langs.Length; i++)
+                {
+                    int lang = langs[i];
+                    _ = LocalizedAssets.MapLevel("/map/hiku/hiku21/", lang);
+                    _ = LocalizedAssets.MapLevel("/map/bsil/bsil00/", lang);
+                    _ = LocalizedAssets.MenuFolderForLanguage(lang);
+                    _ = LocalizedAssets.HelpFolderForLanguage(lang);
+                    _ = LocalizedAssets.UseChineseMagicTextures(697, lang);
+                }
+                return AllocCounter.Since(before);
+            });
+            Assert.That(mapLevelBytes, Is.EqualTo(0L), "LocalizedAssets hot-path lookups must not allocate");
+
+            var dummy = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+            var atlas = new SlotsAtlas();
+            using var helpCache = new HelpDiagramCache();
+            try
+            {
+                ItemIcons.SetForTest(dummy, null);
+                atlas.SetForTest(dummy);
+                ItemIcons.Tick();
+                atlas.EnsureLoading(697, 1);
+                helpCache.TryGetOrRequest(1, 5, out _);
+
+                long uiBytes = MinAllocatedBytes(() =>
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int i = 0; i < 64; i++)
+                    {
+                        ItemIcons.Tick();
+                        atlas.EnsureLoading(697, 1);
+                        helpCache.TryGetOrRequest(1, 5, out _);
+                    }
+                    return AllocCounter.Since(before);
+                });
+                Assert.That(uiBytes, Is.EqualTo(0L), "ItemIcons.Tick, SlotsAtlas.EnsureLoading, and HelpDiagramCache steady-state calls must not allocate");
+            }
+            finally
+            {
+                ItemIcons.ResetForTest();
+                atlas.Dispose();
+                UnityEngine.Object.DestroyImmediate(dummy);
+            }
         }
     }
 }

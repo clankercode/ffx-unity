@@ -498,7 +498,7 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             }
         }
 
-        private static bool SameLanguageSheets(int a, int langA, int b, int langB) =>
+        internal static bool SameLanguageSheets(int a, int langA, int b, int langB) =>
             a > 0 && b > 0 && LanguageGroup(a) == LanguageGroup(b)
             && LocalizedAssets.UseChineseMagicTextures(a, langA) == LocalizedAssets.UseChineseMagicTextures(b, langB);
 
