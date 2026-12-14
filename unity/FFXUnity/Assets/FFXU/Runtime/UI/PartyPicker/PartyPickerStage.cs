@@ -1408,9 +1408,12 @@ namespace FFXU.Runtime.UI.PartyPicker
             for (int i = 0; i < all.Length; i++)
             {
                 var t = all[i];
-                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem)) continue;
-                if (!m.AllBones.ContainsKey(elem)) m.AllBones.Add(elem, t);
-                if (m.Bones != null && m.Bones.ElementTransform(elem) == null)
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem, out bool isPrimary)) continue;
+                if (!m.AllBones.TryGetValue(elem, out var existing))
+                    m.AllBones.Add(elem, t);
+                else if (isPrimary && (!StateView3D.BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    m.AllBones[elem] = t;
+                if (m.Bones != null && !m.Bones.TryMappedElement(t, out _))
                     m.ExtraBones.Add((t, elem));
             }
             // Wakka (c005): Phyre prunes unskinned leaf bones 56 and 57 under right palm SkeletonNode_50; recreate them
@@ -1478,8 +1481,13 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             into.Clear();
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e) && !into.ContainsKey(e))
+            {
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e, out bool isPrimary)) continue;
+                if (!into.TryGetValue(e, out var existing))
                     into.Add(e, t);
+                else if (isPrimary && (!StateView3D.BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    into[e] = t;
+            }
         }
 
         /// <summary>

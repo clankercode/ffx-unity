@@ -901,10 +901,14 @@ namespace FFXU.Runtime.Looks.ModelDetail
             return minDot;
         }
 
-        private static Dictionary<int, GltfBone> ReadGltfSkeleton(string glbPath)
+        private static Dictionary<int, GltfBone> ReadGltfSkeleton(string glbPath) =>
+            ReadGltfSkeletonJson(ReadGlbJson(glbPath));
+
+        internal static Dictionary<int, GltfBone> ReadGltfSkeletonJson(string json) =>
+            ReadGltfSkeleton(JObject.Parse(json));
+
+        private static Dictionary<int, GltfBone> ReadGltfSkeleton(JObject root)
         {
-            string json = ReadGlbJson(glbPath);
-            var root = JObject.Parse(json);
             var nodes = root["nodes"] as JArray;
             if (nodes == null || nodes.Count == 0) return new Dictionary<int, GltfBone>();
 
@@ -915,6 +919,7 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var localTrans = new Vector3[count];
             var localRots = new Quaternion[count];
             var elems = new int[count];
+            var primaries = new bool[count];
 
             for (int i = 0; i < count; i++)
             {
@@ -922,8 +927,11 @@ namespace FFXU.Runtime.Looks.ModelDetail
                 localRots[i] = Quaternion.identity;
                 if (nodes[i] is not JObject obj) { locals[i] = Matrix4x4.identity; continue; }
                 string? name = GltfExtras.Str(obj["name"]);
-                if (StateView3D.BoneDriver.TryParseSkeletonElement(name, out int e))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(name, out int e, out bool primary))
+                {
                     elems[i] = e;
+                    primaries[i] = primary;
+                }
 
                 locals[i] = ReadNodeLocalMatrix(obj, out localTrans[i], out localRots[i]);
                 if (obj["children"] is JArray kids)
@@ -960,15 +968,26 @@ namespace FFXU.Runtime.Looks.ModelDetail
             for (int i = 0; i < count; i++) ComputeWorld(i);
 
             var result = new Dictionary<int, GltfBone>();
+            var chosenPrimary = new Dictionary<int, bool>();
             for (int i = 0; i < count; i++)
             {
                 if (elems[i] < 0) continue;
+                int elem = elems[i];
+                bool isPrimary = primaries[i];
+                bool isSkinned = skinnedNodes.Contains(i);
+                if (result.TryGetValue(elem, out var existing))
+                {
+                    bool existingPrimary = chosenPrimary[elem];
+                    if (existingPrimary && !isPrimary) continue;
+                    if (existingPrimary == isPrimary && (existing.Skinned || !isSkinned)) continue;
+                }
                 int pe = -1;
                 for (int p = parentIdx[i]; p >= 0; p = parentIdx[p])
                 {
                     if (elems[p] >= 0) { pe = elems[p]; break; }
                 }
-                result[elems[i]] = new GltfBone(elems[i], pe, localTrans[i], localRots[i], locals[i], worlds[i], skinnedNodes.Contains(i));
+                result[elem] = new GltfBone(elem, pe, localTrans[i], localRots[i], locals[i], worlds[i], isSkinned);
+                chosenPrimary[elem] = isPrimary;
             }
             return result;
         }
