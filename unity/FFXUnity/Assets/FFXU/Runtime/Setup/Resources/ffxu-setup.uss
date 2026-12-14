@@ -13,12 +13,6 @@
 .setup-body { flex-shrink: 1; max-height: 470px; }
 .setup-body-filled { min-height: 120px; }
 .setup-body .unity-scroll-view__content-container { padding-right: 8px; }
-.setup-body .unity-scroller--vertical { width: 8px; margin-left: 4px; border-width: 0; background-color: rgba(0, 0, 0, 0); }
-.setup-body .unity-scroller__low-button, .setup-body .unity-scroller__high-button { display: none; }
-.setup-body .unity-scroller__slider { margin: 0; }
-.setup-body .unity-base-slider__tracker { background-color: rgba(148, 196, 177, 0.10); border-width: 0; border-radius: 4px; }
-.setup-body .unity-base-slider__dragger { background-color: #4f8a90; border-width: 0; border-radius: 4px; }
-.setup-body .unity-base-slider__dragger-border { display: none; }
 .setup-footer { flex-shrink: 0; margin-top: 4px; padding-top: 6px; border-top-width: 1px; border-top-color: rgba(148, 196, 177, 0.25); }
 .setup-section { font-size: 13px; color: #94c4b1; -unity-font-style: bold; letter-spacing: 1px; margin-top: 12px; margin-bottom: 4px; }
 

@@ -9,6 +9,7 @@ namespace FFXU.Runtime.UI.Shop
     public interface IShopTextResolver
     {
         string Kernel(int id);
+        string KernelHelp(int id);
         string GearName(long record);
         string Member(int index);
         string Raw(byte[] bytes);
@@ -247,7 +248,7 @@ namespace FFXU.Runtime.UI.Shop
         public string DialogNoLabel = "No";
 
         /// <summary>Updates this model in place from <paramref name="state"/>.</summary>
-        public void Build(ShopState state, IShopTextResolver text)
+        public void Build(ShopState state, IShopTextResolver text, int hoveredIndex = -1)
         {
             Visible = state.Open && state.Ready && state.Page != ShopPage.Closed;
             IsWeaponShop = state.IsWeaponShop;
@@ -307,7 +308,7 @@ namespace FFXU.Runtime.UI.Shop
             }
 
             BuildListRows(state, sellTab, text);
-            BuildSelectionDetail(state, sellTab, text);
+            BuildSelectionDetail(state, sellTab, text, hoveredIndex);
             BuildModals(state, text);
         }
 
@@ -411,10 +412,20 @@ namespace FFXU.Runtime.UI.Shop
             }
         }
 
-        private void BuildSelectionDetail(ShopState state, bool sellTab, IShopTextResolver text)
+        private void BuildSelectionDetail(ShopState state, bool sellTab, IShopTextResolver text, int hoveredIndex)
         {
             var source = sellTab ? state.Sell : state.Buy;
-            int idx = state.ListCursor;
+            int cursorIdx = state.ListCursor;
+            if (cursorIdx >= 0 && cursorIdx < source.Count && !source[cursorIdx].IsEmpty)
+            {
+                var curEntry = source[cursorIdx];
+                CanConfirmSelected = ListFocused && (sellTab ? curEntry.Sellable : curEntry.CanBuy);
+            }
+
+            bool hoverValid = !state.DialogOpen
+                && state.Page is ShopPage.BuyList or ShopPage.SellList or ShopPage.Command
+                && hoveredIndex >= 0 && hoveredIndex < source.Count && !source[hoveredIndex].IsEmpty;
+            int idx = hoverValid ? hoveredIndex : cursorIdx;
             if (idx < 0 || idx >= source.Count)
             {
                 // When previewing on Command tab, highlight row 0 if present so the player sees what's in stock.
@@ -426,7 +437,6 @@ namespace FFXU.Runtime.UI.Shop
 
             HasSelection = true;
             SelectedTitle = EntryName(entry, text);
-            CanConfirmSelected = ListFocused && (sellTab ? entry.Sellable : entry.CanBuy);
 
             if (state.IsWeaponShop)
             {
@@ -462,6 +472,11 @@ namespace FFXU.Runtime.UI.Shop
                 {
                     if (entry.Held >= 99) SelectedWarning = "Already carrying the maximum (99).";
                     else if (entry.Price > state.Gil) SelectedWarning = "Not enough gil.";
+                }
+                if (hoverValid && hoveredIndex != cursorIdx && entry.Id != 0)
+                {
+                    string hoverHelp = text.KernelHelp(entry.Id).Trim();
+                    if (hoverHelp.Length > 0) HelpText = hoverHelp;
                 }
             }
         }

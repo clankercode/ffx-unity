@@ -23,7 +23,12 @@ namespace FFXU.Tests
                 AbilitiesModel.NameSpecial => "Special",
                 _ => $"k{id:x4}",
             };
-            public string KernelHelp(int id) => id == Cure ? "Restores HP." : "";
+            public string KernelHelp(int id) => id switch
+            {
+                Cure => "Restores HP.",
+                Cheer => "Raises party Strength and Defense.",
+                _ => "",
+            };
             public string Raw(byte[] bytes, int length) => length <= 0 ? "" : Encoding.UTF8.GetString(bytes, 0, length);
             public string Member(int chr) => chr switch { 0 => "Tidus", 1 => "Yuna", 2 => "Auron", 8 => "Valefor", _ => $"#{chr}" };
         }
@@ -491,6 +496,27 @@ namespace FFXU.Tests
             page.RenderStagedForTest(s, Snap(), new FakeText(), classic: false);
             Assert.That(page.PickerCards, Is.False);
             Assert.That(page.OwnTargetsShown, Is.True);
+        }
+
+        [Test]
+        public void HoverShowsAbilityDetailAndLeavingReturnsToSelected()
+        {
+            var root = new VisualElement();
+            var page = new AbilitiesPage(root, null);
+            var s = Yuna(); // row 0 = Cure (selected), row 3 = Cheer
+            page.RenderStagedForTest(s, Snap(), new FakeText(), classic: false);
+
+            Assert.That(page.DetailNameLabelForTest.text, Is.EqualTo("k3021"));
+            Assert.That(page.DescriptionLabelForTest.text, Is.EqualTo("Restores HP."));
+
+            page.SetHoverAbilityForTest(3);
+            Assert.That(page.DetailNameLabelForTest.text, Is.EqualTo("k302b"));
+            Assert.That(page.DescriptionLabelForTest.text, Is.EqualTo("Raises party Strength and Defense."));
+            Assert.That(page.Driver.Busy, Is.False);
+
+            page.ClearHoverAbilityForTest();
+            Assert.That(page.DetailNameLabelForTest.text, Is.EqualTo("k3021"));
+            Assert.That(page.DescriptionLabelForTest.text, Is.EqualTo("Restores HP."));
         }
     }
 }

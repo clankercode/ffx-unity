@@ -34,6 +34,13 @@ namespace FFXU.Tests
             };
 
             public string Kernel(int id) => Kernels.TryGetValue(id, out var s) ? s : $"0x{id:x4}";
+            public string KernelHelp(int id) => id switch
+            {
+                0x2000 => "Restores 200 HP to one ally.",
+                0x2001 => "Restores 1000 HP to one ally.",
+                0x2006 => "Revives a KO'd ally.",
+                _ => "",
+            };
             public string GearName(long record) => Gears.TryGetValue(record, out var s) ? s : $"Gear#{record:x}";
             public string Member(int index) => index >= 0 && index < Members.Length ? Members[index] : $"#{index}";
             public string Raw(byte[] bytes) => bytes.Length == 0 ? "" : Encoding.UTF8.GetString(bytes);
@@ -620,6 +627,45 @@ namespace FFXU.Tests
             weaponShop.Page = ShopPage.Closed;
             view.RenderStagedForTest(weaponShop, text, classic: false);
             Assert.That(view.Open, Is.False);
+        }
+
+        [Test]
+        public void HoverPreviewsItemDescriptionAndWeaponCompareWithoutMovingCursor()
+        {
+            var root = new VisualElement();
+            var view = new ShopView(root, null);
+            var text = new FakeText();
+
+            var itemShop = SampleItemShop(ShopPage.BuyList, activeTab: 0);
+            itemShop.Help = Encoding.UTF8.GetBytes("Restores 200 HP to one ally.");
+            view.RenderStagedForTest(itemShop, text, classic: false);
+            Assert.That(view.SelectedTitleLabelForTest.text, Is.EqualTo("Potion"));
+            Assert.That(view.HelpLabelForTest.text, Is.EqualTo("Restores 200 HP to one ally."));
+
+            // Hovering row 2 (Phoenix Down) updates detail title and help without moving cursor or triggering driver.
+            view.SetHoverForTest(2);
+            Assert.That(view.SelectedTitleLabelForTest.text, Is.EqualTo("Phoenix Down"));
+            Assert.That(view.HelpLabelForTest.text, Is.EqualTo("Revives a KO'd ally."));
+            Assert.That(view.Driver.Busy, Is.False);
+
+            view.ClearHoverForTest();
+            Assert.That(view.SelectedTitleLabelForTest.text, Is.EqualTo("Potion"));
+            Assert.That(view.HelpLabelForTest.text, Is.EqualTo("Restores 200 HP to one ally."));
+
+            // Weapon shop: hovering row 1 (Astral Rod) previews its comparison card; leaving returns to row 0 (Flame Saber).
+            var weaponShop = SampleWeaponShop(ShopPage.BuyList, activeTab: 0);
+            view.RenderStagedForTest(weaponShop, text, classic: false);
+            string selectedTitle = view.SelectedTitleLabelForTest.text;
+            Assert.That(selectedTitle, Is.EqualTo("Flame Saber"));
+
+            view.SetHoverForTest(1);
+            Assert.That(view.SelectedTitleLabelForTest.text, Is.EqualTo("Astral Rod"));
+            Assert.That(view.Model.Compare.SelectedName, Is.EqualTo("Astral Rod"));
+            Assert.That(view.Driver.Busy, Is.False);
+
+            view.ClearHoverForTest();
+            Assert.That(view.SelectedTitleLabelForTest.text, Is.EqualTo(selectedTitle));
+            Assert.That(view.Model.Compare.SelectedName, Is.EqualTo(selectedTitle));
         }
     }
 }

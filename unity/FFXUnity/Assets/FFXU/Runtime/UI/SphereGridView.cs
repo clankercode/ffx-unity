@@ -137,6 +137,14 @@ namespace FFXU.Runtime.UI
         private readonly VisualElement _toolbar;
         private readonly Button _btnZoomReadout;
         private readonly Button _btnRegions;
+        private readonly Button _btnBack;
+        private double _backHoldUntil;
+        private const double BackHoldSeconds = 0.35;
+        internal Button BackButton => _btnBack;
+        /// <summary>EditMode test seam: intercepts Back button Cancel taps (scan, updates) when no GameHost is running.</summary>
+        internal Action<int, int>? BackTapForTest;
+        internal bool ClickBackForTest(double now = -1.0) =>
+            RequestBack(now < 0.0 ? Time.realtimeSinceStartupAsDouble : now);
 
         // Pooled world-space floating labels (zero per-frame alloc)
         private readonly ChrTag[] _chrTags = new ChrTag[SphereGridBoard.MaxCharacters];
@@ -581,6 +589,14 @@ namespace FFXU.Runtime.UI
             _btnRegions.AddToClassList("sg-tool-btn");
             _toolbar.Add(_btnRegions);
 
+            var sep3 = new VisualElement { pickingMode = PickingMode.Ignore };
+            sep3.AddToClassList("sg-tool-sep");
+            _toolbar.Add(sep3);
+
+            _btnBack = new Button(OnBackClicked) { name = "sphere-back-btn", text = "Back", focusable = false };
+            _btnBack.AddToClassList("sg-tool-btn");
+            _toolbar.Add(_btnBack);
+
             _root.Add(_toolbar);
 
             Ui.Show(_root, false);
@@ -739,6 +755,26 @@ namespace FFXU.Runtime.UI
             _driver.Cancel();
             ShowToast("Cancelled", Time.realtimeSinceStartupAsDouble);
             return true;
+        }
+
+        private void OnBackClicked() => RequestBack(Time.realtimeSinceStartupAsDouble);
+
+        private bool RequestBack(double now)
+        {
+            if (!_open || now < _backHoldUntil) return false;
+            _backHoldUntil = now + BackHoldSeconds;
+            if (HandleEscape()) return true;
+            if (BackTapForTest != null)
+            {
+                BackTapForTest(PcMenuRouting.CancelScan, 2);
+                return true;
+            }
+            if (GameHost.Instance is { } host && !host.Captured && !RoomMap.MapView.Active && !StateOverlay.FullOpen)
+            {
+                host.TapUpdates(PcMenuRouting.CancelScan, 2);
+                return true;
+            }
+            return false;
         }
 
         /// <summary>

@@ -56,6 +56,11 @@ namespace FFXU.Runtime.UI.Shop
         private bool _wasOpenLogged;
         private ulong _lastChangeKey;
         private double _lastWheelAt;
+        private int _hoveredGameIndex = -1;
+        private int _lastTab = -1;
+        private int _lastCursor = -1;
+        private ShopPage _lastPage;
+        private IShopTextResolver? _lastText;
 
         internal bool Open => _open;
         internal ShopState State => _state;
@@ -66,6 +71,11 @@ namespace FFXU.Runtime.UI.Shop
         internal bool ClassicClassActive => _layer.ClassListContains("shop-classic");
         internal Button TabElement(int index) => _tabButtons[index];
         internal Button ActionButton => _actionBtn;
+        internal Label HelpLabelForTest => _help;
+        internal Label SelectedTitleLabelForTest => _selTitle;
+        internal int HoveredGameIndexForTest => _hoveredGameIndex;
+        internal void SetHoverForTest(int gameIndex) => SetHover(gameIndex);
+        internal void ClearHoverForTest() => ClearHover();
         internal Button DialogButton(bool yes) => yes ? _dialogYes : _dialogNo;
 
         internal Button? QtyButton(string kind) => kind switch
@@ -155,13 +165,15 @@ namespace FFXU.Runtime.UI.Shop
             _listHost = new VisualElement { name = "shop-list-host" };
             _listHost.AddToClassList("shop-list-host");
             _listHost.RegisterCallback<WheelEvent>(OnListWheel);
+            _listHost.RegisterCallback<PointerLeaveEvent>(_ => ClearHover());
             listPane.Add(_listHost);
 
             _rowList = ui != null
                 ? ui.Menu(_listHost, "shop-rows")
                 : new MenuList(_listHost, "shop-rows", false);
-            // B70/B85 rule: hover highlights visually only (CSS :hover); first click selects, second confirms.
+            // B70/B85 rule: hover highlights visually only (CSS :hover) and previews detail/help (B350); first click selects, second confirms.
             _rowList.HoverSelects = false;
+            _rowList.HoverChanged = OnRowHover;
             _rowList.GameMenuOpen = () => _open && _state.Open && _state.Ready;
             _onRowClick = OnRowClick;
 
@@ -362,8 +374,17 @@ namespace FFXU.Runtime.UI.Shop
                 return;
             }
 
+            if (_state.ActiveTab != _lastTab || _state.Page != _lastPage || _state.ListCursor != _lastCursor
+                || _state.DialogOpen || _state.Page is ShopPage.BuyQty or ShopPage.SellQty)
+            {
+                _hoveredGameIndex = -1;
+                _lastTab = _state.ActiveTab;
+                _lastCursor = _state.ListCursor;
+                _lastPage = _state.Page;
+            }
             _textAdapter.Bind(text, s);
-            _model.Build(_state, _textAdapter);
+            _lastText = _textAdapter;
+            _model.Build(_state, _textAdapter, _hoveredGameIndex);
             if (!_model.Visible)
             {
                 Hide(_state.Gil);
@@ -378,7 +399,12 @@ namespace FFXU.Runtime.UI.Shop
         {
             _layer.EnableInClassList("shop-classic", classic);
             _state.CopyFrom(state);
-            _model.Build(_state, text);
+            _hoveredGameIndex = -1;
+            _lastTab = _state.ActiveTab;
+            _lastCursor = _state.ListCursor;
+            _lastPage = _state.Page;
+            _lastText = text;
+            _model.Build(_state, text, _hoveredGameIndex);
             if (!_model.Visible)
             {
                 _open = false;
@@ -386,6 +412,40 @@ namespace FFXU.Runtime.UI.Shop
                 return;
             }
             ApplyModel(text, log: false);
+        }
+
+        private void OnRowHover(int localRow)
+        {
+            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen || localRow < 0)
+            {
+                ClearHover();
+                return;
+            }
+            SetHover(_model.WindowBase + localRow);
+        }
+
+        private void SetHover(int gameIndex)
+        {
+            if (!_open || _model.QtyModalOpen || _model.DialogModalOpen) return;
+            var source = _state.ActiveTab == 1 ? _state.Sell : _state.Buy;
+            if (gameIndex < 0 || gameIndex >= source.Count || source[gameIndex].IsEmpty) gameIndex = -1;
+            if (gameIndex == _hoveredGameIndex) return;
+            _hoveredGameIndex = gameIndex;
+            RefreshHover();
+        }
+
+        private void ClearHover()
+        {
+            if (_hoveredGameIndex < 0) return;
+            _hoveredGameIndex = -1;
+            RefreshHover();
+        }
+
+        private void RefreshHover()
+        {
+            if (!_open || _lastText == null) return;
+            _model.Build(_state, _lastText, _hoveredGameIndex);
+            if (_model.Visible) ApplyModel(_lastText, log: false);
         }
 
         /// <summary>Pumps planned mouse-click scan codes into the game (B29: only while open and not blocked).</summary>
@@ -412,6 +472,10 @@ namespace FFXU.Runtime.UI.Shop
             if (_open)
             {
                 _open = false;
+                _hoveredGameIndex = -1;
+                _lastTab = -1;
+                _lastCursor = -1;
+                _lastText = null;
                 _driver.Clear();
                 Ui.Show(_modalScrim, false);
                 Ui.Show(_layer, false);
@@ -735,6 +799,7 @@ namespace FFXU.Runtime.UI.Shop
             }
 
             public string Kernel(int id) => _text != null ? _text.Kernel(id) : "";
+            public string KernelHelp(int id) => _text != null ? _text.KernelHelp(id) : "";
             public string GearName(long record) => _text != null ? _text.GearName(record) : "";
             public string Member(int index) => _text != null && _snapshot != null ? _text.Member(_snapshot, index) : $"#{index}";
             public string Raw(byte[] bytes) => _text != null ? _text.Raw(bytes) : "";

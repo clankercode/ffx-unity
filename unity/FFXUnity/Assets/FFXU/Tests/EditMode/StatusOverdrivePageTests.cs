@@ -26,7 +26,12 @@ namespace FFXU.Tests
                 0x3010 => "Cheer",
                 _ => $"k{id:x4}",
             };
-            public string KernelHelp(int id) => id == 0x3010 ? "Raises party Strength." : "";
+            public string KernelHelp(int id) => id switch
+            {
+                0x3001 => "Strikes one enemy with a spinning slash.",
+                0x3010 => "Raises party Strength.",
+                _ => "",
+            };
             public string Member(Snapshot? s, int index) => index switch
             {
                 0 => "Tidus",
@@ -635,6 +640,61 @@ namespace FFXU.Tests
                     stuck, stageLimit, 0.0, "open Triangle menu", tick, stall, stageLimit, () => "Triangle menu open"),
                 Is.True, "stage limit must stop a ticking hang");
             Assert.That(stuck.Message, Does.Contain("open Triangle menu"));
+        }
+
+        [Test]
+        public void OverdriveHoverShowsModeAndTechDescriptionsAndRestoresSelectedOnLeave()
+        {
+            var st = MakeOverdriveState(OverdriveFocus.ModesList);
+            st.Modes[0].Name = Encoding.UTF8.GetBytes("Warrior");
+            st.Modes[0].Help = Encoding.UTF8.GetBytes("Charges when character damages enemy.");
+            st.Modes[1].Name = Encoding.UTF8.GetBytes("Comrade");
+            st.Modes[1].Help = Encoding.UTF8.GetBytes("Charges when ally takes damage.");
+            st.Modes[2].Name = Encoding.UTF8.GetBytes("Stoic");
+            st.Modes[2].Help = Encoding.UTF8.GetBytes("Charges when character takes damage.");
+            st.Modes[2].Flags = OverdriveModeRecord.FlagLearnable; // unlearned
+            st.Modes[2].GameListIndex = -1;
+            st.Modes[2].Required = 100;
+            st.Modes[2].Remaining = 85; // 15/100
+            st.ListCursor = 0; // Warrior focused
+
+            var root = new VisualElement();
+            var page = new OverdrivePage(root, null);
+            var text = new FakeText();
+            page.RenderStagedForTest(st, null, text, classic: false);
+
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Charges when character damages enemy."));
+
+            // Hovering another learned mode shows its description immediately without driving the game.
+            page.SetHoverModeForTest(1);
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Charges when ally takes damage."));
+            Assert.That(page.Driver.Busy, Is.False);
+
+            // Hovering an unlearned mode shows the same progress + description format a click shows.
+            page.SetHoverModeForTest(2);
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Stoic (15/100): Charges when character takes damage."));
+            Assert.That(page.Driver.Busy, Is.False);
+
+            // Moving off returns to the selected/focused mode's description.
+            page.ClearHoverModeForTest();
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Charges when character damages enemy."));
+
+            // Overdrives (View) tab: hovering another learned technique previews its description; leaving restores focused.
+            st.Focus = OverdriveFocus.OverdrivesList;
+            st.BarCursor = 0;
+            st.ListCursor = 0;
+            st.TechCount = 2;
+            st.Techs[0] = new OverdriveTechRecord { Id = 0x3001, Learned = 1, Kind = OverdriveTechRecord.KindCommand };
+            st.Techs[1] = new OverdriveTechRecord { Id = 0x3010, Learned = 1, Kind = OverdriveTechRecord.KindCommand };
+            page.RenderStagedForTest(st, null, text, classic: false);
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Strikes one enemy with a spinning slash."));
+
+            page.SetHoverTechForTest(1);
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Raises party Strength."));
+            Assert.That(page.Driver.Busy, Is.False);
+
+            page.ClearHoverTechForTest();
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Strikes one enemy with a spinning slash."));
         }
     }
 }

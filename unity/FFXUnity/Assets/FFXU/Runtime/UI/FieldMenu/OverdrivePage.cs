@@ -61,14 +61,22 @@ namespace FFXU.Runtime.UI.FieldMenu
         private bool _sectionOpen;
         private bool _visible;
         private int _inspectedModeId = -1;
+        private int _hoveredModeId = -1;
+        private int _hoveredTechIndex = -1;
         private int _lastFocusKey = -1;
+        private byte _lastChrId = 0xff;
+        private int _lastActiveTab = -1;
         private int _scrollOverride = -1;
         private int _fitModeLines = 6;
         private int _fitTechLines = 7;
         private ListWindow _window;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
+        private bool _lastClassic;
         private bool _lastCompact;
+        private OverdriveMenuState? _lastState;
+        private Snapshot? _lastSnap;
+        private IStatusOverdriveText? _lastText;
         private GameHost? _lastHost;
         private byte _ownedTapMask;
 
@@ -82,6 +90,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public MenuList? Rows => null;
         /// <summary>Lane B150/B162: hosts the member strip atop the Overdrive page (L1/R1 switches member).</summary>
         public VisualElement? StripHost => _stripSlot;
+        public bool HasOwnBackButton => true;
 
         internal OverdriveMenuState State => _state;
         internal OverdrivePageModel Model => _model;
@@ -91,6 +100,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal bool CompactClassActive => _layer.ClassListContains(StatusOverdriveTheme.CompactClass);
         internal Button BackButton => _backBtn;
         internal Button TabButton(int index) => _tabButtons[index];
+        internal Label HelpLabelForTest => _helpLabel;
+        internal int HoveredModeIdForTest => _hoveredModeId;
+        internal int HoveredTechIndexForTest => _hoveredTechIndex;
+        internal void SetHoverModeForTest(int cardIndex) => OnModeHoverEnter(cardIndex);
+        internal void ClearHoverModeForTest() => ClearModeHover();
+        internal void SetHoverTechForTest(int techIndex) => OnTechHoverEnter(techIndex);
+        internal void ClearHoverTechForTest() => ClearTechHover();
         internal ListWindow WindowForTest => _window;
         internal void ScrollForTest(int deltaLines) => StepScroll(deltaLines);
         internal void SeekForTest(int line) => SeekLine(line);
@@ -328,15 +344,17 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             _modesGrid = new VisualElement { name = "overdrive-modes-grid" };
             _modesGrid.AddToClassList("so-modes-grid");
+            _modesGrid.RegisterCallback<PointerLeaveEvent>(_ => ClearModeHover());
             _gridHost.Add(_modesGrid);
             for (int i = 0; i < _modeCards.Length; i++)
-                _modeCards[i] = new ModeCard(_modesGrid, i, OnModeClick);
+                _modeCards[i] = new ModeCard(_modesGrid, i, OnModeClick, OnModeHoverEnter, OnModeHoverLeave);
 
             _techsGrid = new VisualElement { name = "overdrive-techs-grid" };
             _techsGrid.AddToClassList("so-modes-grid");
+            _techsGrid.RegisterCallback<PointerLeaveEvent>(_ => ClearTechHover());
             _gridHost.Add(_techsGrid);
             for (int i = 0; i < _techCells.Length; i++)
-                _techCells[i] = new TechCell(_techsGrid, i, OnTechClick);
+                _techCells[i] = new TechCell(_techsGrid, i, OnTechClick, OnTechHoverEnter, OnTechHoverLeave);
 
             _emptyNote = Ui.Label(_gridHost, "so-muted", "");
             Ui.Show(_emptyNote, false);
@@ -375,9 +393,16 @@ namespace FFXU.Runtime.UI.FieldMenu
                 _visible = false;
                 _hasChangeKey = false;
                 _inspectedModeId = -1;
+                _hoveredModeId = -1;
+                _hoveredTechIndex = -1;
                 _lastFocusKey = -1;
+                _lastChrId = 0xff;
+                _lastActiveTab = -1;
                 _scrollOverride = -1;
                 _window = default;
+                _lastState = null;
+                _lastSnap = null;
+                _lastText = null;
                 ResetLayoutNav();
                 _driver.Reset();
                 ClearOwnedTaps(_lastHost, TapAll);
@@ -434,7 +459,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal void RenderStagedForTest(OverdriveMenuState state, Snapshot? snapshot, IStatusOverdriveText text, bool classic, bool compact = false)
         {
             _sectionOpen = state.Open;
-            if (!state.Open) { _visible = false; Ui.Show(_layer, false); return; }
+            if (!state.Open) { _visible = false; _hoveredModeId = -1; _hoveredTechIndex = -1; _lastState = null; Ui.Show(_layer, false); return; }
             Present(state, snapshot, text, classic, compact);
         }
 
@@ -449,7 +474,21 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             _layer.EnableInClassList(StatusOverdriveTheme.ClassicClass, classic);
             _layer.EnableInClassList(StatusOverdriveTheme.CompactClass, compact);
+            _lastClassic = classic;
             _lastCompact = compact;
+            _lastState = st;
+            _lastSnap = snap;
+            _lastText = text;
+
+            int activeTab = st.Focus == OverdriveFocus.ModesList ? 1
+                : (st.Focus == OverdriveFocus.OverdrivesList ? 0 : (st.BarCursor == 1 ? 1 : 0));
+            if (st.ChrId != _lastChrId || activeTab != _lastActiveTab)
+            {
+                _lastChrId = st.ChrId;
+                _lastActiveTab = activeTab;
+                _hoveredModeId = -1;
+                _hoveredTechIndex = -1;
+            }
 
             int focusKey = (st.ChrId << 16) | ((int)st.Focus << 12) | ((st.BarCursor & 0xf) << 8)
                 | (st.ListCursor & 0xff);
@@ -457,16 +496,23 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 _lastFocusKey = focusKey;
                 _scrollOverride = -1;
+                _hoveredModeId = -1;
+                _hoveredTechIndex = -1;
             }
 
-            ulong key = OverdrivePageModel.ChangeKey(st, snap, classic, compact, _inspectedModeId)
+            int effectiveModeId = activeTab == 1
+                ? (_hoveredModeId >= 0 ? _hoveredModeId : _inspectedModeId)
+                : -1;
+            int effectiveTechIdx = activeTab == 0 ? _hoveredTechIndex : -1;
+
+            ulong key = OverdrivePageModel.ChangeKey(st, snap, classic, compact, effectiveModeId, effectiveTechIdx)
                 ^ ((ulong)(uint)(_scrollOverride + 2) * 1099511628211UL)
                 ^ ((ulong)(uint)(_fitModeLines * 31 + _fitTechLines) * 14695981039346656037UL);
             if (_hasChangeKey && key == _lastChangeKey) return;
             _lastChangeKey = key;
             _hasChangeKey = true;
 
-            _model.Build(st, snap, text, _inspectedModeId);
+            _model.Build(st, snap, text, effectiveModeId, effectiveTechIdx);
 
             Ui.Text(_title, _model.Title);
             Ui.Text(_categoryBadge, _model.CategoryName);
@@ -614,8 +660,61 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             if (!_visible || _state.IsFallback) return;
             _inspectedModeId = -1;
+            _hoveredModeId = -1;
+            _hoveredTechIndex = -1;
             _hasChangeKey = false;
             _driver.ClickTab(tab, _state, Time.realtimeSinceStartupAsDouble);
+        }
+
+        private void OnModeHoverEnter(int cardIndex)
+        {
+            if (!_visible || (uint)cardIndex >= (uint)_model.Modes.Count) return;
+            int modeId = _model.Modes[cardIndex].ModeId;
+            if (modeId == _hoveredModeId) return;
+            _hoveredModeId = modeId;
+            RefreshHover();
+        }
+
+        private void OnModeHoverLeave(int cardIndex)
+        {
+            if (_hoveredModeId < 0) return;
+            if ((uint)cardIndex < (uint)_model.Modes.Count && _model.Modes[cardIndex].ModeId != _hoveredModeId) return;
+            ClearModeHover();
+        }
+
+        private void ClearModeHover()
+        {
+            if (_hoveredModeId < 0) return;
+            _hoveredModeId = -1;
+            RefreshHover();
+        }
+
+        private void OnTechHoverEnter(int techIndex)
+        {
+            if (!_visible || (uint)techIndex >= (uint)_model.Techs.Count) return;
+            if (techIndex == _hoveredTechIndex) return;
+            _hoveredTechIndex = techIndex;
+            RefreshHover();
+        }
+
+        private void OnTechHoverLeave(int techIndex)
+        {
+            if (_hoveredTechIndex != techIndex) return;
+            ClearTechHover();
+        }
+
+        private void ClearTechHover()
+        {
+            if (_hoveredTechIndex < 0) return;
+            _hoveredTechIndex = -1;
+            RefreshHover();
+        }
+
+        private void RefreshHover()
+        {
+            _hasChangeKey = false;
+            if (_visible && _lastState != null && _lastText != null)
+                Present(_lastState, _lastSnap, _lastText, _lastClassic, _lastCompact);
         }
 
         private void OnModeClick(int cardIndex)
@@ -690,6 +789,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             if (!_visible || _state.IsFallback) return;
             _inspectedModeId = -1;
+            _hoveredModeId = -1;
+            _hoveredTechIndex = -1;
             _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -748,10 +849,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             private readonly Label _mark, _name, _prog;
             private int _modelIndex = -1;
 
-            internal ModeCard(VisualElement parent, int index, Action<int> onClick)
+            internal ModeCard(VisualElement parent, int index, Action<int> onClick, Action<int> onHoverEnter, Action<int> onHoverLeave)
             {
                 Root = new VisualElement { name = "overdrive-mode-" + index };
                 Root.AddToClassList("so-mode-card");
+                Root.RegisterCallback<PointerEnterEvent>(_ => { if (_modelIndex >= 0) onHoverEnter(_modelIndex); });
+                Root.RegisterCallback<PointerLeaveEvent>(_ => { if (_modelIndex >= 0) onHoverLeave(_modelIndex); });
                 Root.RegisterCallback<ClickEvent>(e =>
                 {
                     if (e.button != 0 || e.clickCount > 1 || _modelIndex < 0) return;
@@ -812,10 +915,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             private readonly Label _mark, _name;
             private int _modelIndex = -1;
 
-            internal TechCell(VisualElement parent, int index, Action<int> onClick)
+            internal TechCell(VisualElement parent, int index, Action<int> onClick, Action<int> onHoverEnter, Action<int> onHoverLeave)
             {
                 Root = new VisualElement { name = "overdrive-tech-" + index };
                 Root.AddToClassList("so-tech-cell");
+                Root.RegisterCallback<PointerEnterEvent>(_ => { if (_modelIndex >= 0) onHoverEnter(_modelIndex); });
+                Root.RegisterCallback<PointerLeaveEvent>(_ => { if (_modelIndex >= 0) onHoverLeave(_modelIndex); });
                 Root.RegisterCallback<ClickEvent>(e =>
                 {
                     if (e.button != 0 || e.clickCount > 1 || _modelIndex < 0) return;

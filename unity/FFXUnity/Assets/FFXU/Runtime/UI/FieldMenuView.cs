@@ -22,7 +22,9 @@ namespace FFXU.Runtime.UI
         internal const int SphereGridBit = 19;
         /// <summary>Lane B196: the story tutorial controller's bit (slot 0x16, <c>TkMenuCtrlTuto</c>).</summary>
         internal const int TutorialBit = 0x16;
+        private const double BackHoldSeconds = 0.35;
         private readonly VisualElement _party, _menu;
+        private readonly Button _backBtn;
         private readonly PartyTable _partyTable;
         private readonly List<CachedName> _optionNames = new();
         private readonly MenuList _choices;
@@ -38,10 +40,19 @@ namespace FFXU.Runtime.UI
         /// <summary>The pages, in the order their bits are tested (the first open one wins).</summary>
         private readonly IFieldMenuPage[] _pages;
         private bool _main;
+        private bool _backShown;
+        private bool _backRequested;
+        private double _backHoldUntil;
         private bool _classic;
         /// <summary>Lane B277: optional main-thread cost hook (stopwatch ticks and managed bytes per party-table Render).</summary>
         internal static Action<long, long> PartyTableRenderCost;
         internal VisualElement PartyPanel => _party;
+        internal Button BackButton => _backBtn;
+        internal bool BackShown => _backShown;
+        /// <summary>EditMode test seam: intercepts Back button Cancel taps (scan, updates) when no GameHost is running.</summary>
+        internal Action<int, int> BackTapForTest;
+        internal bool ClickBackForTest(double now = -1.0) =>
+            RequestBack(now < 0.0 ? UnityEngine.Time.realtimeSinceStartupAsDouble : now);
         internal bool MainOpen => _main;
         internal MenuList Choices => _choices;
         internal FormationView Formation => _formation;
@@ -126,7 +137,8 @@ namespace FFXU.Runtime.UI
             _partyTable = new PartyTable(_party);
             _menu = Ui.Panel(safe, "field-menu", 280);
             _menu.style.left = Length.Percent(6); _menu.style.bottom = Length.Percent(6);
-            Ui.Label(_menu, "ui-title", "Menu"); _choices = ui.Menu(_menu, "field-choices");
+            Ui.Label(_menu, "ui-title", "Menu");
+            _choices = ui != null ? ui.Menu(_menu, "field-choices") : new MenuList(_menu, "field-choices", false);
             _equipment = new EquipmentPage(safe, ui);
             _aeons = new AeonsPage(safe, ui);
             _customize = new CustomizePage(safe, ui);
@@ -139,12 +151,18 @@ namespace FFXU.Runtime.UI
                 // (slot 0x16, under them)
                 _aeons, _customize, new TutorialPage(safe, ui),
             };
+            // Lane B350: small noninvasive lower-right Back button on the Triangle main menu and plain FieldMenuPage
+            // screens (placed after _pages so it stays clickable above centered plain panels on narrow viewports).
+            _backBtn = new Button(OnBackClick) { name = "field-back-btn", text = "‹ Back", focusable = false };
+            _backBtn.AddToClassList("field-back-btn");
+            safe.Add(_backBtn);
             _grid = new SphereGridView(root);
             _formation = new FormationView(root);
             _picker = new PartyPickerView(root);
-            Ui.Show(_menu, false); Ui.Show(_party, false);
+            Ui.Show(_menu, false); Ui.Show(_party, false); Ui.Show(_backBtn, false);
             _classic = Looks.LiveLook.Classic;
             _party.EnableInClassList("field-party-classic", _classic);
+            _backBtn.EnableInClassList("field-back-classic", _classic);
             // lane B29: a row drives the game only while the game's own menu is up (its mask), not whenever drawn
             _choices.GameMenuOpen = () => _main;
         }
@@ -153,10 +171,26 @@ namespace FFXU.Runtime.UI
         {
             _classic = Looks.LiveLook.Classic;
             _party.EnableInClassList("field-party-classic", _classic);
+            _backBtn.EnableInClassList("field-back-classic", _classic);
             _grid.SyncLook();
             _formation.SyncLook();
             _picker.SyncLook();
             foreach (var p in _pages) p.SyncLook();
+        }
+
+        private void OnBackClick() => RequestBack(UnityEngine.Time.realtimeSinceStartupAsDouble);
+
+        private bool RequestBack(double now)
+        {
+            if (!_backShown || now < _backHoldUntil) return false;
+            if (BackTapForTest != null)
+            {
+                _backHoldUntil = now + BackHoldSeconds;
+                BackTapForTest(PcMenuRouting.CancelScan, 2);
+                return true;
+            }
+            _backRequested = true;
+            return true;
         }
 
         internal void Pump(GameHost host, Snapshot s, bool blocked, double now)
@@ -167,6 +201,18 @@ namespace FFXU.Runtime.UI
             // lane B29: a page never drives the game while the picker's cards own the input (B150 merge note)
             bool cards = blocked || _picker.CardsOpen;
             foreach (var p in _pages) p.Pump(host, s, cards, now);
+            if (_backRequested)
+            {
+                _backRequested = false;
+                if (_backShown && !blocked && !cards && host != null && !host.Captured && !RoomMap.MapView.Active
+                    && !StateOverlay.FullOpen && s != null && s.Save.Valid && !s.World.Battle && !s.World.MapLoading
+                    && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+                    && !s.Menus.EscMenu && s.Menus.MainMask != 0 && now >= _backHoldUntil)
+                {
+                    _backHoldUntil = now + BackHoldSeconds;
+                    host.TapUpdates(PcMenuRouting.CancelScan, 2);
+                }
+            }
         }
 
         /// <summary>Destroys the picker's and sphere grid's native/GPU resources (the UI going away).</summary>
@@ -222,15 +268,20 @@ namespace FFXU.Runtime.UI
             foreach (var p in _pages) p.Show(p == open && !cards);
             // the option list drives the game only while the game takes its input (not while it asks for a member)
             _main = main && bit == 0 && !formationOpen && !cards;
-            if (formationOpen) return;
-            if (open != null) { if (!cards) open.Render(s, game, text); return; }
-            if (!_main) return;
+            bool showBack = (_main || (open != null && !cards && !open.HasOwnBackButton)) && !formationOpen;
+            Ui.Show(_backBtn, showBack);
+            _backShown = showBack;
+            if (!showBack) _backRequested = false;
             bool classic = Looks.LiveLook.Classic;
             if (classic != _classic)
             {
                 _classic = classic;
                 _party.EnableInClassList("field-party-classic", classic);
+                _backBtn.EnableInClassList("field-back-classic", classic);
             }
+            if (formationOpen) return;
+            if (open != null) { if (!cards) open.Render(s, game, text); return; }
+            if (!_main) return;
             if (PartyTableRenderCost == null)
             {
                 _partyTable.Render(s, game, text);
