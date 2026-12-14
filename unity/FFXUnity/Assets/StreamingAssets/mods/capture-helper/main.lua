@@ -14,7 +14,8 @@ local function close_panel()
 end
 
 local function base_name(e)
-  local name = e.name or "?"
+  local name = e.name
+  if not name or name == "" then return "?" end
   local letter = e.letter
   if letter and letter ~= "" then
     local suffix = " " .. letter
@@ -64,6 +65,7 @@ local function refresh()
     anchor = "top_left",
     y = 56,
     width = 230,
+    avoid_hud = true,
     show = "battle",
     items = items,
   })

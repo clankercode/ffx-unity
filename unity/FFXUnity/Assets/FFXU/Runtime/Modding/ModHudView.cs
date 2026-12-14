@@ -458,6 +458,8 @@ namespace FFXU.Modding
                             PrevOffset = gs.FollowOffset,
                             PrevOffsetX = gs.FollowOffsetX,
                             WasPlaced = gs.FollowPlaced,
+                            AvoidHud = g.AvoidHud,
+                            HasAvoidHud = true,
                         };
                         followCount++;
                     }
@@ -2141,14 +2143,17 @@ namespace FFXU.Modding
                 // Keep centered between left margin and CTB bar on the right (matching HpBarLayout)
                 float leftBound = 24f * s;
                 float rightBound = _canvasW * (1630f / 1920f) - 12f * s;
-                for (int i = 0; i < _hudKeepOuts.Count; i++)
+                if (g.AvoidHud != ModHudAvoidHud.None)
                 {
-                    var k = _hudKeepOuts[i];
-                    var r = k.Bounds;
-                    if (k.Dir == HudAvoidDir.Left && r.xMin > _canvasW * 0.65f && r.yMin < _canvasH * 0.35f)
-                        rightBound = Mathf.Min(rightBound, r.xMin - 12f * s);
-                    else if (k.Dir == HudAvoidDir.Right && r.xMax < _canvasW * 0.35f && r.yMin < _canvasH * 0.35f && r.yMax > g.Y * s)
-                        leftBound = Mathf.Max(leftBound, r.xMax + 12f * s);
+                    for (int i = 0; i < _hudKeepOuts.Count; i++)
+                    {
+                        var k = _hudKeepOuts[i];
+                        var r = k.Bounds;
+                        if (k.Dir == HudAvoidDir.Left && r.xMin > _canvasW * 0.65f && r.yMin < _canvasH * 0.35f)
+                            rightBound = Mathf.Min(rightBound, r.xMin - 12f * s);
+                        else if (k.Dir == HudAvoidDir.Right && r.xMax < _canvasW * 0.35f && r.yMin < _canvasH * 0.35f && r.yMax > g.Y * s)
+                            leftBound = Mathf.Max(leftBound, r.xMax + 12f * s);
+                    }
                 }
                 float cx = _canvasW * 0.5f;
                 float half = Mathf.Min(cx - leftBound, rightBound - cx);
@@ -2161,13 +2166,16 @@ namespace FFXU.Modding
             {
                 case ModHudAnchor.Top:
                     x = (_canvasW - w) * 0.5f + g.X * s;
-                    // Stay below the battle camera bar if drawn at top-center
+                    // Stay below the battle camera bar if drawn at top-center (unless the mod opted out of HUD avoidance)
                     float topY = g.Y * s;
-                    var camBound = FFXU.Runtime.UI.Battle.BattleCameraBar.DrawnBound;
-                    if (camBound.width > 1f && _rootLayer != null)
+                    if (g.AvoidHud != ModHudAvoidHud.None)
                     {
-                        var localCam = _rootLayer.WorldToLocal(camBound);
-                        if (localCam.yMax + 4f * s > topY) topY = localCam.yMax + 4f * s;
+                        var camBound = FFXU.Runtime.UI.Battle.BattleCameraBar.DrawnBound;
+                        if (camBound.width > 1f && _rootLayer != null)
+                        {
+                            var localCam = _rootLayer.WorldToLocal(camBound);
+                            if (localCam.yMax + 4f * s > topY) topY = localCam.yMax + 4f * s;
+                        }
                     }
                     y = topY;
                     break;

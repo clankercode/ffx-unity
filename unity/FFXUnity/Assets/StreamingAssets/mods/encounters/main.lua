@@ -35,6 +35,7 @@ local function draw()
   ffxu.ui.window("counter", {
     title = TITLE,
     anchor = "top_left", y = 56, width = 230,
+    avoid_hud = true,
     show = "field",
     items = {
       {"row", "Battles", tostring(store.battles), id = "battles"},

@@ -41,7 +41,9 @@ namespace FFXU.Modding
             internal float W, H;
             /// <summary>Lane B349: temporally eased avoidance offset in the parent layer's local coordinates.</summary>
             internal Vector2 AvoidOffset;
+            internal Vector2 AppliedAvoidOffset;
             internal bool AvoidPlaced;
+            internal bool HasAppliedAvoid;
             internal Rect PlacedLocal;
         }
 
@@ -126,12 +128,20 @@ namespace FFXU.Modding
                 {
                     v.Shown = want;
                     v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None;
-                    if (!want) { v.AvoidPlaced = false; v.AvoidOffset = default; v.PlacedLocal = default; }
+                    if (!want) { v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default; }
                     SyncHover();
                 }
                 if (want)
                 {
-                    AvoidAnchored(v, battle);
+                    if (w.AvoidHud)
+                    {
+                        AvoidAnchored(v, battle);
+                    }
+                    else
+                    {
+                        var wb = v.Root.worldBound;
+                        if (wb.width > 1f && wb.height > 1f) _placedAnchored.Add(wb);
+                    }
                     shown++;
                 }
             }
@@ -196,16 +206,38 @@ namespace FFXU.Modding
             }
         }
 
+        internal static Rect AnchoredBaseRect(ModAnchor anchor, Rect layoutRect)
+        {
+            bool under = anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)anchor % 3, row = under ? 0 : (int)anchor / 3;
+            float bx = layoutRect.x - (col == 1 ? layoutRect.width * 0.5f : 0f);
+            float by = layoutRect.y - (row == 1 ? layoutRect.height * 0.5f : 0f);
+            return new Rect(bx, by, layoutRect.width, layoutRect.height);
+        }
+
+        internal static Translate AnchoredTranslate(ModAnchor anchor, Vector2 size, Vector2 offset)
+        {
+            bool under = anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)anchor % 3, row = under ? 0 : (int)anchor / 3;
+            Length tx = col == 1
+                ? (Mathf.Abs(offset.x) < 0.01f ? Length.Percent(-50) : new Length(-size.x * 0.5f + offset.x))
+                : new Length(offset.x);
+            Length ty = row == 1
+                ? (Mathf.Abs(offset.y) < 0.01f ? Length.Percent(-50) : new Length(-size.y * 0.5f + offset.y))
+                : new Length(offset.y);
+            return new Translate(tx, ty);
+        }
+
         private void AvoidAnchored(View v, bool battle)
         {
             var w = v.Window;
             var layer = w.Full ? _full : _safe;
             if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return;
-            var wb = v.Root.worldBound;
-            if (wb.width <= 1f || wb.height <= 1f) return;
+            // v.Root.layout is the un-translated Yoga rect in layer-local coordinates (never mutates when style.translate changes).
+            var ly = v.Root.layout;
+            if (float.IsNaN(ly.width) || float.IsNaN(ly.height) || ly.width <= 1f || ly.height <= 1f) return;
 
-            var drawn = layer.WorldToLocal(wb);
-            var baseRect = new Rect(drawn.x - v.AvoidOffset.x, drawn.y - v.AvoidOffset.y, drawn.width, drawn.height);
+            var baseRect = AnchoredBaseRect(w.Anchor, ly);
             _keepOuts.Clear();
             HudAvoidance.CollectChromeKeepOuts(layer, battle, includeMinimap: w.Anchor != ModAnchor.UnderMinimap, _keepOuts);
             for (int i = 0; i < _placedAnchored.Count; i++)
@@ -220,19 +252,19 @@ namespace FFXU.Modding
             Vector2 targetOff = HudAvoidance.Resolve(baseRect, new ReadOnlySpan<HudKeepOut>(_keepOutArr, 0, kc),
                 viewport, gap, margin, v.AvoidOffset.y, v.AvoidPlaced);
             Vector2 newOff = HudAvoidance.StepOffset(v.AvoidOffset, targetOff, v.AvoidPlaced, _frameMotion);
+            if (Mathf.Abs(newOff.x - targetOff.x) < 0.05f) newOff.x = targetOff.x;
+            if (Mathf.Abs(newOff.y - targetOff.y) < 0.05f) newOff.y = targetOff.y;
+            var clamped = HudAvoidance.ClampToViewport(new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height), viewport);
+            newOff = new Vector2(clamped.x - baseRect.x, clamped.y - baseRect.y);
 
-            if (!v.AvoidPlaced || Mathf.Abs(newOff.x - v.AvoidOffset.x) > 0.05f || Mathf.Abs(newOff.y - v.AvoidOffset.y) > 0.05f)
+            bool settledDiff = newOff == targetOff
+                && (Mathf.Abs(newOff.x - v.AppliedAvoidOffset.x) > 1e-4f || Mathf.Abs(newOff.y - v.AppliedAvoidOffset.y) > 1e-4f);
+            if (!v.HasAppliedAvoid || settledDiff
+                || Mathf.Abs(newOff.x - v.AppliedAvoidOffset.x) > 0.05f || Mathf.Abs(newOff.y - v.AppliedAvoidOffset.y) > 0.05f)
             {
-                bool under = w.Anchor == ModAnchor.UnderMinimap;
-                int col = under ? 0 : (int)w.Anchor % 3, row = under ? 0 : (int)w.Anchor / 3;
-                var st = v.Root.style;
-                if (col != 1 && row != 1)
-                    st.translate = new Translate(newOff.x, newOff.y);
-                else
-                {
-                    st.marginLeft = (col == 1 ? w.X : 0f) + newOff.x;
-                    st.marginTop = (row == 1 ? w.Y : 0f) + newOff.y;
-                }
+                v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
+                v.AppliedAvoidOffset = newOff;
+                v.HasAppliedAvoid = true;
             }
             v.AvoidOffset = newOff;
             v.AvoidPlaced = true;
@@ -343,6 +375,8 @@ namespace FFXU.Modding
             w.LayoutDirty = false;
             v.AvoidOffset = default;
             v.AvoidPlaced = false;
+            v.AppliedAvoidOffset = default;
+            v.HasAppliedAvoid = false;
             var layer = w.Full ? _full : _safe;
             if (v.Root.parent != layer) layer.Add(v.Root);
             var st = v.Root.style;
@@ -370,7 +404,7 @@ namespace FFXU.Modding
                 st.translate = new Translate(0, 0);
                 st.marginLeft = 0; st.marginTop = 0;
             }
-            var hints = w.Follow >= 0 ? UsageHints.DynamicTransform : UsageHints.None;
+            var hints = w.Follow >= 0 || w.AvoidHud ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             ModWindowFrame.Apply(v.Root, w.Bare, w.Width);
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
@@ -648,15 +682,19 @@ namespace FFXU.Modding
             if (v.Root.layout.width > 0f && v.Root.layout.height > 0f) { v.W = v.Root.layout.width; v.H = v.Root.layout.height; }
 
             // Lane B349: shared smooth keep-out avoidance against battle HUD, anchored mod windows, boss/fiend bars,
-            // and earlier follow windows (zero allocations).
-            _keepOuts.Clear();
-            HudAvoidance.CollectChromeKeepOuts(layer, battle, includeMinimap: false, _keepOuts);
-            CollectAnchoredKeepOuts(layer, _keepOuts);
-            hudView?.CollectDrawnKeepOuts(layer, _keepOuts);
-            for (int i = 0; i < _placedFollow.Count; i++)
-                _keepOuts.Add(new HudKeepOut(layer.WorldToLocal(_placedFollow[i]), HudAvoidDir.Vertical, screenEdge: false));
-            int kc = Math.Min(_keepOuts.Count, _keepOutArr.Length);
-            for (int i = 0; i < kc; i++) _keepOutArr[i] = _keepOuts[i];
+            // and earlier follow windows (zero allocations; skipped when the mod opted out with avoid_hud = false).
+            int kc = 0;
+            if (v.Window.AvoidHud)
+            {
+                _keepOuts.Clear();
+                HudAvoidance.CollectChromeKeepOuts(layer, battle, includeMinimap: false, _keepOuts);
+                CollectAnchoredKeepOuts(layer, _keepOuts);
+                hudView?.CollectDrawnKeepOuts(layer, _keepOuts);
+                for (int i = 0; i < _placedFollow.Count; i++)
+                    _keepOuts.Add(new HudKeepOut(layer.WorldToLocal(_placedFollow[i]), HudAvoidDir.Vertical, screenEdge: false));
+                kc = Math.Min(_keepOuts.Count, _keepOutArr.Length);
+                for (int i = 0; i < kc; i++) _keepOutArr[i] = _keepOuts[i];
+            }
 
             var p = FollowPlacement.Place(true, at.X * rootW + insetX + v.Window.X, at.Y * rootH + insetY + v.Window.Y,
                 at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height,
