@@ -124,10 +124,12 @@ namespace FFXU.Runtime.Looks
                 PelvisId = Shader.PropertyToID("_GSPelvis"),
                 TorsoId = Shader.PropertyToID("_GSTorso"),
                 HeadId = Shader.PropertyToID("_GSHead"),
-                ParamsId = Shader.PropertyToID("_GSParams");
+                ParamsId = Shader.PropertyToID("_GSParams"),
+                StencilRefId = Shader.PropertyToID("_GSStencilRef");
 
             private readonly bool _cliDisabled = GameSettings.Flag("no-blob-shadows");
             private readonly Caster[] _casters = new Caster[GroundShadowRule.MaxCasters];
+            private readonly Material?[] _slotMaterials = new Material?[GroundShadowRule.MaxCasters];
             private readonly Candidate[] _candidates = new Candidate[64];
             private readonly Dictionary<ushort, CasterCache> _cache = new Dictionary<ushort, CasterCache>(32);
             private readonly List<Transform> _bones = new List<Transform>(96);
@@ -197,6 +199,11 @@ namespace FFXU.Runtime.Looks
                 _cache.Clear();
                 _level = "";
                 if (_material != null) Destroy(_material);
+                for (int i = 0; i < _slotMaterials.Length; i++)
+                {
+                    if (_slotMaterials[i] != null) Destroy(_slotMaterials[i]);
+                    _slotMaterials[i] = null;
+                }
                 if (_box != null) Destroy(_box);
                 _material = null;
                 _box = null;
@@ -424,9 +431,23 @@ namespace FFXU.Runtime.Looks
                 bool hasFloor = world.RebuiltRoom != null && world.RebuiltRoom.TryGetActiveFloor(out _floorMesh, out _floorMatrix);
                 if (!hasFloor) _floorMesh = null;
                 GroundShadowRule.ProjectionTargets(hasFloor, world.MapParts.Count > 0, out _drawBoxes, out _drawFloorMesh);
+                if (_drawFloorMesh && built > 0) EnsureSlotMaterials(built);
                 CasterCount = built;
                 Active = built > 0;
                 SetRegistered(built > 0);
+            }
+
+            private void EnsureSlotMaterials(int count)
+            {
+                if (_material == null) return;
+                int limit = Math.Min(count, _slotMaterials.Length);
+                for (int i = 0; i < limit; i++)
+                {
+                    if (_slotMaterials[i] != null) continue;
+                    var slotMat = new Material(_material) { name = $"FFXU ground shadow slot {i + 1}", hideFlags = HideFlags.HideAndDontSave };
+                    slotMat.SetInt(StencilRefId, GroundShadowRule.CasterStencilRef(i));
+                    _slotMaterials[i] = slotMat;
+                }
             }
 
             private void SampleCasterModel(StateView3D world, ushort slot, Vector3 rootPos, Vector3 rootRight, CasterCache entry)
@@ -551,7 +572,7 @@ namespace FFXU.Runtime.Looks
                 return any ? combined : (Bounds?)null;
             }
 
-            private void Draw(RasterCommandBuffer cmd, bool drawBoxes, int boxPassIndex, bool drawFloorMesh, Mesh? floorMesh, Matrix4x4 floorMatrix)
+            private void Draw(RasterCommandBuffer cmd, bool drawBoxes, int boxPassIndex, bool drawFloorMesh, Mesh? floorMesh, Matrix4x4 floorMatrix, bool useSlotStencil)
             {
                 if (_count <= 0 || _material == null || _box == null) return;
                 GroundShadowRule.RoomStrengths(new ShadowLight(_travel, _strength), out float dirStrength, out float contactStrength);
@@ -588,14 +609,15 @@ namespace FFXU.Runtime.Looks
                         entry.BlockDirStrength = dirStrength;
                         entry.BlockContactStrength = contactStrength;
                     }
+                    var mat = useSlotStencil && i < _slotMaterials.Length && _slotMaterials[i] != null ? _slotMaterials[i]! : _material;
                     if (drawBoxes)
                     {
-                        cmd.DrawMesh(_box, entry.Box.ToWorld, _material, 0, boxPassIndex, block);
+                        cmd.DrawMesh(_box, entry.Box.ToWorld, mat, 0, boxPassIndex, block);
                         BoxesDrawn++;
                     }
                     if (drawFloorMesh && floorMesh != null)
                     {
-                        cmd.DrawMesh(floorMesh, floorMatrix, _material, 0, 2, block);
+                        cmd.DrawMesh(floorMesh, floorMatrix, mat, 0, 2, block);
                         BoxesDrawn++;
                     }
                 }
@@ -644,6 +666,7 @@ namespace FFXU.Runtime.Looks
                     public bool DrawBoxes;
                     public int BoxPassIndex;
                     public bool DrawFloorMesh;
+                    public bool UseSlotStencil;
                     public Mesh? FloorMesh;
                     public Matrix4x4 FloorMatrix;
                 }
@@ -656,29 +679,50 @@ namespace FFXU.Runtime.Looks
                     var sampleDepth = resources.cameraDepthTexture.IsValid() ? resources.cameraDepthTexture : activeDepth;
                     bool drawBoxes = _driver._drawBoxes && sampleDepth.IsValid();
                     bool drawFloorMesh = _driver._drawFloorMesh && _driver._floorMesh != null && activeDepth.IsValid();
-                    bool useDepthAttach = activeDepth.IsValid() && (!drawBoxes || !activeDepth.Equals(sampleDepth));
-                    if (drawBoxes && !useDepthAttach) drawFloorMesh = false;
+                    bool canAttachDepthWithBoxes = activeDepth.IsValid() && !activeDepth.Equals(sampleDepth);
                     if (!drawBoxes && !drawFloorMesh) return;
 
+                    if (drawBoxes && drawFloorMesh && !canAttachDepthWithBoxes)
+                    {
+                        // Rare fallback when URP provides no separate _CameraDepthTexture alongside activeDepthTexture:
+                        // split boxes (sampling activeDepth) and floor mesh (attaching activeDepth for ZTest + stencil).
+                        RecordPass(graph, resources.activeColorTexture, default, sampleDepth,
+                            drawBoxes: true, boxPassIndex: 1, drawFloorMesh: false, useSlotStencil: false, writeStencil: false);
+                        RecordPass(graph, resources.activeColorTexture, activeDepth, default,
+                            drawBoxes: false, boxPassIndex: 0, drawFloorMesh: true, useSlotStencil: true, writeStencil: true);
+                        return;
+                    }
+
+                    bool attachDepth = activeDepth.IsValid() && (!drawBoxes || canAttachDepthWithBoxes);
+                    int boxPassIndex = !attachDepth ? 1 : (drawFloorMesh ? 3 : 0);
+                    RecordPass(graph, resources.activeColorTexture, attachDepth ? activeDepth : default, drawBoxes ? sampleDepth : default,
+                        drawBoxes, boxPassIndex, drawFloorMesh, useSlotStencil: drawFloorMesh, writeStencil: drawFloorMesh);
+                }
+
+                private void RecordPass(
+                    RenderGraph graph, TextureHandle color, TextureHandle depthAttach, TextureHandle sampleDepth,
+                    bool drawBoxes, int boxPassIndex, bool drawFloorMesh, bool useSlotStencil, bool writeStencil)
+                {
                     using var builder = graph.AddRasterRenderPass<Data>("FFXU ground shadows", out var pass);
                     pass.Driver = _driver;
                     pass.Depth = sampleDepth;
                     pass.DrawBoxes = drawBoxes;
-                    pass.BoxPassIndex = useDepthAttach ? 0 : 1;
+                    pass.BoxPassIndex = boxPassIndex;
                     pass.DrawFloorMesh = drawFloorMesh;
+                    pass.UseSlotStencil = useSlotStencil;
                     pass.FloorMesh = drawFloorMesh ? _driver._floorMesh : null;
                     pass.FloorMatrix = _driver._floorMatrix;
-                    builder.SetRenderAttachment(resources.activeColorTexture, 0, AccessFlags.ReadWrite);
-                    if (useDepthAttach)
-                        builder.SetRenderAttachmentDepth(activeDepth, AccessFlags.Read);
-                    if (drawBoxes)
+                    builder.SetRenderAttachment(color, 0, AccessFlags.ReadWrite);
+                    if (depthAttach.IsValid())
+                        builder.SetRenderAttachmentDepth(depthAttach, writeStencil ? AccessFlags.ReadWrite : AccessFlags.Read);
+                    if (drawBoxes && sampleDepth.IsValid())
                         builder.UseTexture(sampleDepth, AccessFlags.Read);
                     builder.AllowGlobalStateModification(true);
                     builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                     {
                         if (p.DrawBoxes)
                             ctx.cmd.SetGlobalTexture(SceneDepthId, p.Depth);
-                        p.Driver.Draw(ctx.cmd, p.DrawBoxes, p.BoxPassIndex, p.DrawFloorMesh, p.FloorMesh, p.FloorMatrix);
+                        p.Driver.Draw(ctx.cmd, p.DrawBoxes, p.BoxPassIndex, p.DrawFloorMesh, p.FloorMesh, p.FloorMatrix, p.UseSlotStencil);
                     });
                 }
             }

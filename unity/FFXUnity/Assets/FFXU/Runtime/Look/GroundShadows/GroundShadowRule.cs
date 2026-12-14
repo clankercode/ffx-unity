@@ -103,6 +103,10 @@ namespace FFXU.Runtime.Looks
     public static class GroundShadowRule
     {
         public const int MaxCasters = 24;
+        /// <summary>Stencil bits 0..5 reserved for per-caster floor/hybrid deduplication (1..63; 24 casters fit with headroom).</summary>
+        public const int StencilSlotMask = 63;
+        /// <summary>Stencil read mask for floor/hybrid deduplication: character bit 128 + slot bits 0..5, ignoring FfxuRoomFloor bit 64.</summary>
+        public const int StencilReadMask = 128 | StencilSlotMask;
         public const float MaxDistance = 450f;
         public const float FadeStartDistance = 340f;
         public const float MinContactStrength = 0.26f;
@@ -198,6 +202,27 @@ namespace FFXU.Runtime.Looks
             drawFloorMesh = rebuiltHasActiveFloor;
             drawBoxes = !rebuiltHasActiveFloor || has3DMap;
         }
+
+        /// <summary>
+        /// B352 review: per-caster stencil slot reference (1..63) used with <c>ReadMask 191</c>, <c>WriteMask 63</c>,
+        /// <c>Comp Greater</c>, <c>Pass Replace</c> so overlapping walk-mesh skirts and hybrid 3D+2D box+floor pairs
+        /// shade each pixel at most once per caster while always rejecting characters (bit 128) and never touching
+        /// <c>FfxuRoomFloor</c>'s bit 64.
+        /// </summary>
+        public static int CasterStencilRef(int casterIndex)
+        {
+            int slot = casterIndex + 1;
+            if (slot < 1) return 1;
+            if (slot > StencilSlotMask) return StencilSlotMask;
+            return slot;
+        }
+
+        /// <summary>
+        /// Evaluates the GPU stencil test <c>(casterRef &amp; StencilReadMask) &gt; (existingStencil &amp; StencilReadMask)</c>
+        /// used by <c>GroundShadowHybridBox</c> and <c>GroundShadowFloor</c>.
+        /// </summary>
+        public static bool StencilPasses(byte existingStencil, int casterRef) =>
+            (casterRef & StencilReadMask) > (existingStencil & StencilReadMask);
 
         /// <summary>
         /// Whether a snapshot actor is an independent ground-shadow caster: party (0), monster (1), NPC (2), or
