@@ -6,11 +6,13 @@
 # x-boss at a time. Every player holds ~/.ffxu-mp-hold.lock (fd 7, until it exits):
 # - Outside a HOLDS: no ticket is taken and the queue dir is untouched; the player takes flock -s 7 (shared).
 # - Under a HOLDS: a waiter takes a monotonic ticket in ~/.ffxu-mp-hold.q/ named <prio>-<10-digit-seq> (0- for
-#   FFXU_XBOSS_PRIORITY=release, 1- for others) under a short flock on .counter.lock, containing "<pid> <start> <note>".
-#   The lowest live ticket (PID alive, non-zombie, same /proc start time) takes flock -n -x 7 (exclusive, so it still
-#   waits for any player that started before the hold), records itself as .holder, and drops its ticket. Dead tickets
-#   are skipped and removed; EXIT/HUP/INT/TERM traps remove our ticket and holder record. If RELEASED lands while
-#   waiting, the waiter drops its ticket and falls back to flock -s 7.
+#   FFXU_XBOSS_PRIORITY=release, 1- for others) under a short flock on .counter.lock, containing "<pid> <start> <note>"
+#   (plus optional key=value metadata lines for data_dir/player_pid).
+#   The lowest live ticket (PID alive, non-zombie, same /proc start time, and its tmc instance or player PID not exited
+#   past FFXU_XBOSS_HOLD_GRACE) takes flock -n -x 7 (exclusive, so it still waits for any player that started before the
+#   hold), records itself as .holder, and drops its ticket. Dead or exited-past-grace tickets and .holder records are
+#   skipped and removed; EXIT/HUP/INT/TERM traps remove our ticket and holder record and close fd 7. If RELEASED lands
+#   while waiting, the waiter drops its ticket and falls back to flock -s 7.
 
 xboss_mp_holds() {
     local mpq=${FFXU_MP_QUEUE_FILE:-/data/ff33-wt/notes/mp-common/queue-when-24-25-free.md}
@@ -61,6 +63,198 @@ _xboss_ordinal() {
     fi
 }
 
+_xboss_log_stderr() {
+    local msg=$1
+    if [[ -f /dev/fd/2 || -c /dev/fd/2 ]]; then
+        printf '%s\n' "$msg" >&2
+    else
+        timeout --kill-after=1 2 printf '%s\n' "$msg" >&2 7>&- 2>/dev/null || true
+    fi
+}
+
+_xboss_write_entry_body() {
+    local note=$1 acquired=${2:-}
+    printf '%s %s %s\n' "$_XBOSS_HOLD_PID" "$_XBOSS_HOLD_START" "$note"
+    if [[ -n $acquired ]]; then
+        printf 'acquired=%s\n' "$acquired"
+    fi
+    if [[ -n ${_XBOSS_HOLD_DATA_DIR:-} ]]; then
+        printf 'data_dir=%s\n' "$_XBOSS_HOLD_DATA_DIR"
+    fi
+    if [[ -n ${_XBOSS_HOLD_PLAYER_PID:-} ]]; then
+        printf 'player_pid=%s\n' "$_XBOSS_HOLD_PLAYER_PID"
+        if [[ -n ${_XBOSS_HOLD_PLAYER_START:-} ]]; then
+            printf 'player_start=%s\n' "$_XBOSS_HOLD_PLAYER_START"
+        fi
+    fi
+}
+
+_xboss_parse_entry() {
+    local f=$1 line key val
+    _xboss_entry_pid=""
+    _xboss_entry_start=""
+    _xboss_entry_note=""
+    _xboss_entry_data_dir=""
+    _xboss_entry_player_pid=""
+    _xboss_entry_player_start=""
+    {
+        IFS=' ' read -r _xboss_entry_pid _xboss_entry_start _xboss_entry_note || return 1
+        while IFS= read -r line || [[ -n $line ]]; do
+            [[ $line == *=* ]] || continue
+            key=${line%%=*}
+            val=${line#*=}
+            case $key in
+                data_dir) _xboss_entry_data_dir=$val ;;
+                player_pid) _xboss_entry_player_pid=$val ;;
+                player_start) _xboss_entry_player_start=$val ;;
+            esac
+        done
+    } < "$f" 2>/dev/null || return 1
+    [[ -n $_xboss_entry_pid ]]
+}
+
+_xboss_tmc_state_check() {
+    local tmc_dir=$1 data_dir=$2
+    [[ -n $data_dir && -d $tmc_dir ]] || return 1
+    python3 -I - "$tmc_dir" "$data_dir" 7>&- 2>/dev/null <<'PY'
+import glob, json, os, sys, time
+
+tmc_dir, data_dir = sys.argv[1], sys.argv[2]
+want = "--data-dir=" + data_dir
+best = None
+best_key = (-1.0, "")
+for path in sorted(glob.glob(os.path.join(tmc_dir, "state-*.json"))):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        continue
+    if not isinstance(d, dict):
+        continue
+    argv = d.get("argv") or []
+    if want not in argv:
+        continue
+    launched = d.get("launched_epoch")
+    try:
+        lval = float(launched) if launched is not None else os.path.getmtime(path)
+    except (TypeError, ValueError, OSError):
+        lval = 0.0
+    key = (lval, path)
+    if key >= best_key:
+        best_key = key
+        best = (path, d)
+
+if best is None:
+    print("none")
+    sys.exit(0)
+
+path, d = best
+inst = os.path.basename(path)
+phase = d.get("phase") or ""
+if "exit_code" in d or "stopped_at" in d or phase in ("exited", "stopped"):
+    exit_ep = None
+    if isinstance(d.get("ended_epoch"), (int, float)):
+        exit_ep = float(d["ended_epoch"])
+    else:
+        for fld in ("ended_at", "stopped_at"):
+            ts = d.get(fld)
+            if isinstance(ts, str) and ts:
+                try:
+                    exit_ep = time.mktime(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))
+                    break
+                except ValueError:
+                    pass
+    if exit_ep is None:
+        try:
+            exit_ep = os.path.getmtime(path)
+        except OSError:
+            exit_ep = time.time()
+    age = int(max(0.0, time.time() - exit_ep))
+    print(f"exited {age} {inst}")
+    sys.exit(0)
+
+gpid = d.get("game_pid")
+if phase == "running" and isinstance(gpid, int) and gpid > 0:
+    alive = False
+    try:
+        with open(f"/proc/{gpid}/stat", encoding="utf-8") as fh:
+            stat_line = fh.read()
+        rest = stat_line.rsplit(") ", 1)[1].split()
+        if rest and rest[0] not in ("Z", "X", "x"):
+            alive = True
+    except (OSError, IndexError):
+        alive = False
+    if not alive:
+        print(f"game_dead {gpid} {inst}")
+        sys.exit(0)
+
+print("active")
+PY
+}
+
+_xboss_dead_age_check() {
+    local dead_file=$1 grace=$2 now first_dead
+    now=$(date +%s)
+    if [[ -f $dead_file ]]; then
+        IFS= read -r first_dead < "$dead_file" 2>/dev/null || first_dead=$now
+    else
+        first_dead=$now
+        printf '%s\n' "$first_dead" > "$dead_file" 2>/dev/null || true
+    fi
+    [[ $first_dead =~ ^[0-9]+$ ]] || first_dead=$now
+    _xboss_dead_age=$(( now - first_dead ))
+    (( _xboss_dead_age >= grace ))
+}
+
+_xboss_entry_exited_past_grace() {
+    local qdir=$1 epid=$2 estart=$3 data_dir=$4 player_pid=$5 player_start=$6
+    local grace=${FFXU_XBOSS_HOLD_GRACE:-15}
+    local tmc_dir=${FFXU_XBOSS_TMC_STATE_DIR:-$HOME/.local/share/ffxu-multibox}
+    local st kind a b
+    _xboss_stale_reason=""
+    [[ $grace =~ ^[0-9]+$ ]] || grace=15
+
+    if [[ -n $player_pid ]]; then
+        if _xboss_pid_alive "$player_pid" "$player_start"; then
+            rm -f -- "$qdir/.dead.${epid}.${estart}.pid" 2>/dev/null || true
+            return 1
+        fi
+        if _xboss_dead_age_check "$qdir/.dead.${epid}.${estart}.pid" "$grace"; then
+            _xboss_stale_reason="player pid $player_pid exited ${_xboss_dead_age}s ago"
+            return 0
+        fi
+        return 1
+    fi
+
+    if [[ -n $data_dir && -d $tmc_dir ]]; then
+        st=$(_xboss_tmc_state_check "$tmc_dir" "$data_dir" || true)
+        kind=${st%% *}
+        case $kind in
+            exited)
+                read -r _ a b <<< "$st"
+                if [[ $a =~ ^[0-9]+$ ]] && (( a >= grace )); then
+                    _xboss_stale_reason="tmc $b exited ${a}s ago"
+                    return 0
+                fi
+                return 1
+                ;;
+            game_dead)
+                read -r _ a b <<< "$st"
+                if _xboss_dead_age_check "$qdir/.dead.${epid}.${estart}.tmc" "$grace"; then
+                    _xboss_stale_reason="tmc $b player pid $a exited ${_xboss_dead_age}s ago"
+                    return 0
+                fi
+                return 1
+                ;;
+            *)
+                rm -f -- "$qdir/.dead.${epid}.${estart}.tmc" 2>/dev/null || true
+                return 1
+                ;;
+        esac
+    fi
+    return 1
+}
+
 _xboss_take_ticket() {
     local qdir=$1 prio=$2 note=$3
     local cfd seq ticket tmp
@@ -76,7 +270,7 @@ _xboss_take_ticket() {
     printf '%s\n' "$seq" > "$qdir/.counter"
     printf -v ticket '%s/%d-%010d' "$qdir" "$prio" "$seq"
     tmp="$qdir/.tmp.${_XBOSS_HOLD_PID}"
-    printf '%s %s %s\n' "$_XBOSS_HOLD_PID" "$_XBOSS_HOLD_START" "$note" > "$tmp"
+    _xboss_write_entry_body "$note" > "$tmp"
     mv -f -- "$tmp" "$ticket"
     flock -u "$cfd"
     exec {cfd}>&-
@@ -84,25 +278,47 @@ _xboss_take_ticket() {
 }
 
 _xboss_write_holder() {
-    local qdir=$1 note=$2 tmp
+    local qdir=$1 note=$2 tmp acquired
     tmp="$qdir/.holder.tmp.${_XBOSS_HOLD_PID}"
-    printf '%s %s %s\n' "$_XBOSS_HOLD_PID" "$_XBOSS_HOLD_START" "$note" > "$tmp"
+    acquired=$(date +%s 2>/dev/null || echo 0)
+    _xboss_write_entry_body "$note" "$acquired" > "$tmp"
     mv -f -- "$tmp" "$qdir/.holder"
     _XBOSS_HOLD_HOLDER_FILE="$qdir/.holder"
 }
 
+xboss_hold_set_player_pid() {
+    local ppid=${1:-}
+    _XBOSS_HOLD_PLAYER_PID=$ppid
+    _XBOSS_HOLD_PLAYER_START=""
+    if [[ -n $ppid ]] && _xboss_pid_info "$ppid"; then
+        _XBOSS_HOLD_PLAYER_START=$_xboss_proc_start
+    fi
+    if [[ -n ${_XBOSS_HOLD_HOLDER_FILE:-} && -n ${_XBOSS_HOLD_QDIR:-} && -n ${_XBOSS_HOLD_NOTE:-} ]]; then
+        _xboss_write_holder "$_XBOSS_HOLD_QDIR" "$_XBOSS_HOLD_NOTE"
+    fi
+}
+
 _xboss_read_holder() {
-    local qdir=$1 hpid="" hstart="" hnote=""
+    local qdir=$1
     _xboss_current_holder=""
+    _xboss_stale_holder=""
     [[ -f $qdir/.holder ]] || return 0
-    if ! { IFS=' ' read -r hpid hstart hnote < "$qdir/.holder"; } 2>/dev/null; then
+    if ! _xboss_parse_entry "$qdir/.holder"; then
         return 0
     fi
-    if _xboss_pid_alive "$hpid" "$hstart"; then
-        _xboss_current_holder=${hnote:-pid-$hpid}
-    else
-        rm -f -- "$qdir/.holder" 2>/dev/null || true
+    if ! _xboss_pid_alive "$_xboss_entry_pid" "$_xboss_entry_start"; then
+        rm -f -- "$qdir/.holder" "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
+            "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.tmc" 2>/dev/null || true
+        return 0
     fi
+    if _xboss_entry_exited_past_grace "$qdir" "$_xboss_entry_pid" "$_xboss_entry_start" \
+        "$_xboss_entry_data_dir" "$_xboss_entry_player_pid" "$_xboss_entry_player_start"; then
+        _xboss_stale_holder="${_xboss_entry_note:-pid-$_xboss_entry_pid} (pid $_xboss_entry_pid, $_xboss_stale_reason)"
+        rm -f -- "$qdir/.holder" "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
+            "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.tmc" 2>/dev/null || true
+        return 0
+    fi
+    _xboss_current_holder=${_xboss_entry_note:-pid-$_xboss_entry_pid}
 }
 
 xboss_hold_drop_ticket() {
@@ -119,7 +335,9 @@ xboss_hold_cleanup() {
     fi
     xboss_hold_drop_ticket
     if [[ -n ${_XBOSS_HOLD_QDIR:-} && -n ${_XBOSS_HOLD_PID:-} ]]; then
-        rm -f -- "$_XBOSS_HOLD_QDIR/.tmp.${_XBOSS_HOLD_PID}" "$_XBOSS_HOLD_QDIR/.holder.tmp.${_XBOSS_HOLD_PID}" 2>/dev/null || true
+        rm -f -- "$_XBOSS_HOLD_QDIR/.tmp.${_XBOSS_HOLD_PID}" "$_XBOSS_HOLD_QDIR/.holder.tmp.${_XBOSS_HOLD_PID}" \
+            "$_XBOSS_HOLD_QDIR/.dead.${_XBOSS_HOLD_PID}.${_XBOSS_HOLD_START:-0}.pid" \
+            "$_XBOSS_HOLD_QDIR/.dead.${_XBOSS_HOLD_PID}.${_XBOSS_HOLD_START:-0}.tmc" 2>/dev/null || true
     fi
     if [[ -n ${_XBOSS_HOLD_HOLDER_FILE:-} && -f $_XBOSS_HOLD_HOLDER_FILE ]]; then
         local hpid="" hstart="" hnote=""
@@ -134,12 +352,12 @@ xboss_hold_cleanup() {
 
 xboss_hold_release() {
     xboss_hold_cleanup
-    exec 7>&- 2>/dev/null || true
+    exec 7>&- || true
 }
 
 _xboss_scan_queue() {
     local qdir=$1 my_ticket=$2
-    local f tpid tstart tnote live=0 saved_nullglob=0 saved_lc_all
+    local f live=0 saved_nullglob=0 saved_lc_all
     local -a files=()
     shopt -q nullglob && saved_nullglob=1
     shopt -s nullglob
@@ -155,18 +373,22 @@ _xboss_scan_queue() {
     _xboss_first_note=""
     for f in "${files[@]}"; do
         [[ -f $f ]] || continue
-        tpid="" tstart="" tnote=""
-        if ! { IFS=' ' read -r tpid tstart tnote < "$f"; } 2>/dev/null; then
+        if ! _xboss_parse_entry "$f"; then
             [[ $f == "$my_ticket" ]] || rm -f -- "$f" 2>/dev/null || true
             continue
         fi
-        if [[ $f != "$my_ticket" ]] && ! _xboss_pid_alive "$tpid" "$tstart"; then
-            rm -f -- "$f" 2>/dev/null || true
-            continue
+        if [[ $f != "$my_ticket" ]]; then
+            if ! _xboss_pid_alive "$_xboss_entry_pid" "$_xboss_entry_start" || \
+                _xboss_entry_exited_past_grace "$qdir" "$_xboss_entry_pid" "$_xboss_entry_start" \
+                    "$_xboss_entry_data_dir" "$_xboss_entry_player_pid" "$_xboss_entry_player_start"; then
+                rm -f -- "$f" "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
+                    "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.tmc" 2>/dev/null || true
+                continue
+            fi
         fi
         live=$((live + 1))
         if (( live == 1 )); then
-            _xboss_first_note=${tnote:-pid-$tpid}
+            _xboss_first_note=${_xboss_entry_note:-pid-$_xboss_entry_pid}
         fi
         if [[ $f == "$my_ticket" ]]; then
             _xboss_my_pos=$live
@@ -196,22 +418,29 @@ xboss_hold_acquire() {
     _XBOSS_HOLD_TICKET=""
     _XBOSS_HOLD_HOLDER_FILE=""
     _XBOSS_SLEEP_PID=""
+    _XBOSS_HOLD_DATA_DIR=${FFXU_XBOSS_HOLD_DATA_DIR:-}
+    _XBOSS_HOLD_PLAYER_PID=${FFXU_XBOSS_HOLD_PLAYER_PID:-}
+    _XBOSS_HOLD_PLAYER_START=""
+    if [[ -n $_XBOSS_HOLD_PLAYER_PID ]] && _xboss_pid_info "$_XBOSS_HOLD_PLAYER_PID"; then
+        _XBOSS_HOLD_PLAYER_START=$_xboss_proc_start
+    fi
 
     note=${note//$'\n'/ }
     note=${note//$'\r'/ }
     [[ -n $note ]] || note="pid-$_XBOSS_HOLD_PID"
+    _XBOSS_HOLD_NOTE=$note
 
     exec 7>"$lockf"
     local alone=0
     if xboss_mp_holds; then
-        trap 'xboss_hold_cleanup' EXIT
-        trap 'xboss_hold_cleanup; exit 129' HUP
-        trap 'xboss_hold_cleanup; exit 130' INT
-        trap 'xboss_hold_cleanup; exit 143' TERM
+        trap 'xboss_hold_release' EXIT
+        trap 'xboss_hold_release; exit 129' HUP
+        trap 'xboss_hold_release; exit 130' INT
+        trap 'xboss_hold_release; exit 143' TERM
 
         _xboss_take_ticket "$qdir" "$prio" "$note"
 
-        local waits=0 last_pos="" last_next="" ord next_label
+        local waits=0 last_pos="" last_next="" stale_note="" last_stale="" ord next_label msg
         while :; do
             if ! xboss_mp_holds; then
                 xboss_hold_drop_ticket
@@ -221,6 +450,12 @@ xboss_hold_acquire() {
             if (( _xboss_my_pos == 0 )); then
                 _xboss_take_ticket "$qdir" "$prio" "$note"
                 continue
+            fi
+            _xboss_read_holder "$qdir"
+            if [[ -n $_xboss_stale_holder ]]; then
+                stale_note=$_xboss_stale_holder
+            elif [[ -n $_xboss_current_holder ]]; then
+                stale_note=""
             fi
             if (( _xboss_my_pos == 1 )) && flock -n -x 7; then
                 alone=1
@@ -233,26 +468,26 @@ xboss_hold_acquire() {
                 break
             fi
             next_label=$_xboss_first_note
-            if (( waits == 0 || waits % log_every == 0 )) || [[ $_xboss_my_pos != "$last_pos" || $next_label != "$last_next" ]]; then
+            if (( waits == 0 || waits % log_every == 0 )) || [[ $_xboss_my_pos != "$last_pos" || $next_label != "$last_next" || $stale_note != "$last_stale" ]]; then
                 ord=$(_xboss_ordinal "$_xboss_my_pos")
                 if (( _xboss_my_pos == 1 )); then
-                    _xboss_read_holder "$qdir"
                     if [[ -n $_xboss_current_holder ]]; then
-                        printf 'ffx-multiplayer holds x-boss: one FFXU player at a time; you are %s in line (next: %s; running: %s)\n' \
-                            "$ord" "$next_label" "$_xboss_current_holder" >&2
+                        msg="ffx-multiplayer holds x-boss: one FFXU player at a time; you are $ord in line (next: $next_label; running: $_xboss_current_holder)"
+                    elif [[ -n $stale_note ]]; then
+                        msg="ffx-multiplayer holds x-boss: one FFXU player at a time; you are $ord in line (next: $next_label; stuck holder skipped: $stale_note, kernel flock still held)"
                     else
-                        printf 'ffx-multiplayer holds x-boss: one FFXU player at a time; you are %s in line (next: %s)\n' \
-                            "$ord" "$next_label" >&2
+                        msg="ffx-multiplayer holds x-boss: one FFXU player at a time; you are $ord in line (next: $next_label)"
                     fi
                 else
-                    printf 'ffx-multiplayer holds x-boss: one FFXU player at a time; you are %s in line (next: %s)\n' \
-                        "$ord" "$next_label" >&2
+                    msg="ffx-multiplayer holds x-boss: one FFXU player at a time; you are $ord in line (next: $next_label)"
                 fi
+                _xboss_log_stderr "$msg"
                 last_pos=$_xboss_my_pos
                 last_next=$next_label
+                last_stale=$stale_note
             fi
             waits=$((waits + 1))
-            sleep "$poll" &
+            sleep "$poll" 7>&- &
             _XBOSS_SLEEP_PID=$!
             wait "$_XBOSS_SLEEP_PID" 2>/dev/null || true
             _XBOSS_SLEEP_PID=""
