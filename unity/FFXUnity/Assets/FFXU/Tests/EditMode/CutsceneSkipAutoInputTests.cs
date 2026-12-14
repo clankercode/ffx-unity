@@ -202,6 +202,73 @@ namespace FFXU.Tests
             Assert.That(BackgroundPolicy.Lifted(WindowState.Unfocused, true, 30, false), Is.False, "nobody sending input");
         }
 
+        // ---- the frame's keys (review of lane B322): Poll's own decision, apart from the native game ----
+
+        [Test]
+        public void WhileOnlyFfxuSendsInputItsTapGoesAndNoPlayersKeyIsSent()
+        {
+            int confirm = CutsceneSkip.ConfirmScan;
+            var input = new GameInput();
+            input.TapUpdates(confirm, 2);
+            // unfocused, FFXU sending input: the queued Confirm goes down at once and is up again two updates later
+            Assert.That(input.KeyThisFrame(confirm, playerDown: false, taps: true, update: 10, now: 0, paused: false), Is.True);
+            Assert.That(input.KeyThisFrame(confirm, playerDown: false, taps: true, update: 11, now: 0.001, paused: false), Is.True);
+            Assert.That(input.KeyThisFrame(confirm, playerDown: false, taps: true, update: 12, now: 0.002, paused: false), Is.False);
+
+            // unfocused with nobody sending input (no skip): the press waits in its queue and goes when one does
+            input.TapUpdates(confirm, 2);
+            Assert.That(input.KeyThisFrame(confirm, playerDown: false, taps: false, update: 13, now: 0.003, paused: false), Is.False);
+            Assert.That(input.KeyThisFrame(confirm, playerDown: false, taps: false, update: 14, now: 0.004, paused: false), Is.False);
+            Assert.That(input.KeyThisFrame(confirm, playerDown: false, taps: true, update: 15, now: 0.005, paused: false), Is.True);
+
+            // a wall-timed tap is FFXU's too: it goes while FFXU sends input, until its time
+            const int start = 0x30;
+            input.Tap(start, 9.0);
+            Assert.That(input.KeyThisFrame(start, playerDown: false, taps: false, update: 16, now: 8.0, paused: false), Is.False);
+            Assert.That(input.KeyThisFrame(start, playerDown: false, taps: true, update: 16, now: 8.5, paused: false), Is.True);
+            Assert.That(input.KeyThisFrame(start, playerDown: false, taps: true, update: 17, now: 9.5, paused: false), Is.False);
+
+            // the player's key is Poll's to let go (Gates keeps it out of an unfocused window); once Poll passes it, it goes
+            Assert.That(GameInput.Gates(focused: false, captured: false, pcCaptured: false, holdAll: false, ffxuInput: true).Player, Is.False);
+            Assert.That(input.KeyThisFrame(0xd0, playerDown: true, taps: false, update: 18, now: 10, paused: false), Is.True);
+        }
+
+        [Test]
+        public void PollKeepsThePlayersKeysMouseAndPadsBehindThePlayersGate()
+        {
+            // Poll itself calls the native game, so EditMode cannot run it: its wiring is read from the source, as
+            // EffectsWireTests reads the shaders'. While FFXU sends input in an unfocused window only the player's gate
+            // (Gates.Player) lets the player's own keys, WASD, mouse and pads go; FFXU's taps are the keys' own answer.
+            string src = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/GameInput.cs"));
+            int a = src.IndexOf("public void Poll(FfxGame game", StringComparison.Ordinal);
+            int b = src.IndexOf("internal bool KeyThisFrame(", a, StringComparison.Ordinal);
+            Assert.That(a, Is.GreaterThanOrEqualTo(0), "Poll is where the test reads");
+            Assert.That(b, Is.GreaterThan(a), "and KeyThisFrame follows it");
+            string poll = Regex.Replace(src.Substring(a, b - a), @"//[^\n]*", ""); // no comments in what is counted
+
+            Assert.That(poll, Does.Contain("var (player, taps) = Gates(focused, captured, _pcCaptured, HoldAll, ffxuInput);"));
+            Assert.That(poll, Does.Contain("bool canSend = player;"), "the player's gate is the only way in");
+            Assert.That(poll, Does.Contain("if (canSend && key.isPressed && !_blockedKeys[source])"), "the keys");
+            Assert.That(poll, Does.Contain("if (canSend && keyboard != null)"), "WASD");
+            Assert.That(poll, Does.Contain("MousePoll(game, canSend ? Mouse.current : null);"), "the mouse");
+            Assert.That(poll, Does.Contain("PadPoll(game, canSend);"), "the pads");
+            Assert.That(poll, Does.Contain("KeyThisFrame(i, down[i], taps, update, now, paused);"), "the keys' answer");
+            // each read once, in those lines: nothing else in the frame's turn reads a device or one of the gates
+            Assert.That(Count(poll, "Mouse.current"), Is.EqualTo(1));
+            Assert.That(Count(poll, "MousePoll("), Is.EqualTo(1));
+            Assert.That(Count(poll, "PadPoll("), Is.EqualTo(1));
+            Assert.That(Count(poll, "canSend"), Is.EqualTo(7), "the gate, the keys, WASD, three later checks, mouse, pads");
+            Assert.That(Count(poll, "taps"), Is.EqualTo(2), "Gates' answer and the keys' use of it");
+            Assert.That(Count(poll, "player"), Is.EqualTo(2), "Gates' answer and the gate");
+        }
+
+        private static int Count(string text, string part)
+        {
+            int n = 0;
+            for (int i = text.IndexOf(part, StringComparison.Ordinal); i >= 0; i = text.IndexOf(part, i + part.Length, StringComparison.Ordinal)) n++;
+            return n;
+        }
+
         // ---- the host fails (review of lane B322): it does not tick again, so it lets the hold go itself ----
 
         [Test]
