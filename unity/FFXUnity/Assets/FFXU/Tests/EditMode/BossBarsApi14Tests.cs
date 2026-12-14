@@ -731,5 +731,115 @@ end)
             if (AllocCounter.Available)
                 Assert.That(jitterAlloc, Is.LessThan(4096), $"sub-threshold battler jitter must avoid full 18-field rewrite (allocated {jitterAlloc} B)");
         }
+
+        // ---- 9. Herald text style table & fill-over-outline / gradient rules ----------------------------------------
+
+        [Test]
+        public void HeraldTextStyleTableAndLuaBossTextMatchSpec()
+        {
+            // Canonical style table matches HpHerald.Pure.cs / BarRenderer.HpBars.cs / BarRenderer.FiendBars.cs
+            Assert.That(HudHeraldStyle.EpithetFont, Is.EqualTo("cinzel"));
+            Assert.That(HudHeraldStyle.EpithetSize, Is.EqualTo(15.6f).Within(0.01f));
+            Assert.That(HudHeraldStyle.EpithetLetterSpacing, Is.EqualTo(5.0f).Within(0.01f));
+            Assert.That(HudHeraldStyle.EpithetGold, Is.EqualTo(0xD8C28Cu));
+            Assert.That(HudHeraldStyle.FinalEpithet, Is.EqualTo(0xFF9C86u));
+
+            Assert.That(HudHeraldStyle.NameFont, Is.EqualTo("cinzel"));
+            Assert.That(HudHeraldStyle.NameSize, Is.EqualTo(36.0f).Within(0.01f));
+            Assert.That(HudHeraldStyle.NameLetterSpacing, Is.EqualTo(3.6f).Within(0.01f));
+
+            Assert.That(HudHeraldStyle.NumFont, Is.EqualTo("barlow"));
+            Assert.That(HudHeraldStyle.NumSize, Is.EqualTo(21.0f).Within(0.01f));
+            Assert.That(HudHeraldStyle.MaxFont, Is.EqualTo("barlow-semibold"));
+            Assert.That(HudHeraldStyle.MaxSize, Is.EqualTo(15.0f).Within(0.01f));
+
+            Assert.That(HudHeraldStyle.FiendNameFont, Is.EqualTo("cinzel"));
+            Assert.That(HudHeraldStyle.FiendNameSize, Is.EqualTo(12.5f).Within(0.01f));
+            Assert.That(HudHeraldStyle.FiendHpFont, Is.EqualTo("barlow"));
+            Assert.That(HudHeraldStyle.FiendHpSize, Is.EqualTo(14.5f).Within(0.01f));
+
+            // Fill pass must never apply inward-eating SDF outline; backing outline handles contrast behind glyphs
+            Assert.That(HudHeraldStyle.FillOutlineWidth, Is.EqualTo(0f));
+            Assert.That(HudHeraldStyle.BackingOutlineWidth(36f, true, false), Is.GreaterThan(1.5f));
+            Assert.That(HudHeraldStyle.BackingOutlineWidth(12.5f, true, false), Is.GreaterThan(1.0f));
+            Assert.That(HudHeraldStyle.BackingOutlineWidth(54f, true, true), Is.EqualTo(0f));
+            Assert.That(HudHeraldStyle.BackingOutlineWidth(36f, false, false), Is.EqualTo(0f));
+
+            // 4-stop silver-to-theme boss name gradient (Yunalesca form 1 orchid: top 0xE2B4FF, mid 0xA85CEC)
+            HudHeraldStyle.NameGradient(0xE2B4FF, 0xA85CEC, out uint g0, out uint g1, out uint g2, out uint g3);
+            Assert.That(g0, Is.EqualTo(0xFFFFFFu));
+            Assert.That(g1, Is.EqualTo(0xE6E9F6u));
+            Assert.That(g2, Is.EqualTo(HudGeom.MixRgb(0xC8CDE6, 0xE2B4FF, 0.22f)));
+            Assert.That(g3, Is.EqualTo(HudGeom.MixRgb(0xAEB5D6, 0xA85CEC, 0.42f)));
+            Assert.That(HudHeraldStyle.SampleFourStop(0f, g0, g1, g2, g3), Is.EqualTo(g0));
+            Assert.That(HudHeraldStyle.SampleFourStop(0.55f, g0, g1, g2, g3), Is.EqualTo(g1));
+            Assert.That(HudHeraldStyle.SampleFourStop(0.80f, g0, g1, g2, g3), Is.EqualTo(g2));
+            Assert.That(HudHeraldStyle.SampleFourStop(1f, g0, g1, g2, g3), Is.EqualTo(g3));
+
+            // Bundled boss-bars Lua mod emits matching Herald styles for Yunalesca form 1 and final form 3
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 24000, MaxHp = 24000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.BattleStart);
+
+            ModHudText FindText(string id)
+            {
+                foreach (var t in host.HudTexts) if (t.Id == id) return t;
+                return null;
+            }
+            ModHudBar FindBar(string id)
+            {
+                foreach (var b in host.HudBars) if (b.Id == id) return b;
+                return null;
+            }
+
+            var name1 = FindText("boss_name");
+            var epi1 = FindText("boss_epithet");
+            var nums1 = FindText("boss_nums");
+            var wm1 = FindText("boss_watermark");
+            var blade1 = FindBar("boss_blade");
+            Assert.That(name1, Is.Not.Null);
+            Assert.That(name1.Font, Is.EqualTo("cinzel"));
+            Assert.That(name1.Size, Is.EqualTo(36f).Within(0.01f));
+            Assert.That(name1.LetterSpacing, Is.EqualTo(3.6f).Within(0.01f));
+            Assert.That(name1.Color, Is.EqualTo(0xFFFFFFu));
+            Assert.That(name1.ColorMid, Is.EqualTo(0xE6E9F6u));
+            Assert.That(name1.ColorLow, Is.EqualTo(g2));
+            Assert.That(name1.ColorBottom, Is.EqualTo(g3));
+            Assert.That(name1.FlourishColor, Is.EqualTo(HudHeraldStyle.Gold));
+            Assert.That(epi1.Font, Is.EqualTo("cinzel"));
+            Assert.That(epi1.Size, Is.EqualTo(15.6f).Within(0.01f));
+            Assert.That(epi1.Color, Is.EqualTo(HudHeraldStyle.EpithetGold));
+            Assert.That(epi1.Text, Is.EqualTo("FIRST HIGH SUMMONER"));
+            Assert.That(nums1.Font, Is.EqualTo("barlow"));
+            Assert.That(nums1.Size, Is.EqualTo(21f).Within(0.01f));
+            Assert.That(nums1.SuffixFont, Is.EqualTo("barlow-semibold"));
+            Assert.That(nums1.SuffixSize, Is.EqualTo(15f).Within(0.01f));
+            Assert.That(nums1.Color, Is.EqualTo(HudHeraldStyle.Ink));
+            Assert.That(nums1.SuffixColor, Is.EqualTo(HudHeraldStyle.Mute));
+            Assert.That(blade1.RimColor, Is.EqualTo(HudHeraldStyle.RimSteel));
+            Assert.That(wm1.Visible, Is.False);
+
+            // Advance Yunalesca to form 2 (48,000) then final form 3 (60,000) -> crimson rules/epithet/rim/watermark
+            _state.GameTime = 5.0;
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 48000, MaxHp = 48000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.Update);
+            _state.GameTime = 10.0;
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 60000, MaxHp = 60000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.Update);
+
+            HudHeraldStyle.NameGradient(0xFF8FA0, 0xD81E3C, out _, out _, out uint fLow, out uint fBot);
+            Assert.That(epi1.Text, Is.EqualTo("MOTHER OF THE CALM"));
+            Assert.That(epi1.Color, Is.EqualTo(HudHeraldStyle.FinalEpithet));
+            Assert.That(name1.FlourishColor, Is.EqualTo(HudHeraldStyle.Crimson));
+            Assert.That(name1.ColorLow, Is.EqualTo(fLow));
+            Assert.That(name1.ColorBottom, Is.EqualTo(fBot));
+            Assert.That(blade1.RimColor, Is.EqualTo(HudHeraldStyle.RimFinal));
+            Assert.That(wm1.Visible, Is.True);
+            Assert.That(wm1.Color, Is.EqualTo(HudHeraldStyle.Crimson));
+        }
     }
 }
