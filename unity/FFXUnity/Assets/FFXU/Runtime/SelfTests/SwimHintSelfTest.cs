@@ -53,7 +53,7 @@ namespace FFXU.Runtime.SelfTests
         private double _seconds, _deadline, _nextTap, _lastDump, _hintSince, _phaseUntil;
         private string _lastLabels = "";
         private int _cycle, _device, _settle, _hintWindow = -1;
-        private bool _done, _dump, _capturing, _classicShot, _blocksOk = true;
+        private bool _done, _dump, _capturing, _classicShot, _shotQueued, _blocksOk = true;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -196,6 +196,29 @@ namespace FFXU.Runtime.SelfTests
                 ButtonGlyphs.UseForTest(Devices[0]);
                 Debug.Log($"{Tag}u={s.Update} hint open {now - _hintSince:F2} s: the labels per device follow");
             }
+            if (_shotQueued)
+            {
+                _shotQueued = false;
+                if (_classicShot)
+                {
+                    FFXU.Runtime.Looks.LiveLook.Set(false, "swim-hint");
+                    Finish(_blocksOk, _blocksOk
+                        ? $"{Devices.Length} device picture(s) + classic of window {_hintWindow}: its keys per device, left-aligned, white fill, corner margin"
+                        : "the hint failed a layout, colour or margin check (see the key block lines)");
+                    return;
+                }
+                if (++_device >= Devices.Length)
+                {
+                    _classicShot = true;
+                    ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+                    FFXU.Runtime.Looks.LiveLook.Set(true, "swim-hint");
+                    _settle = 0;
+                    return;
+                }
+                ButtonGlyphs.UseForTest(Devices[_device]);
+                _settle = 0;
+                return;
+            }
             if (_classicShot)
             {
                 if (!ClassicReady(ui) && ++_settle <= 6) return;
@@ -204,10 +227,7 @@ namespace FFXU.Runtime.SelfTests
                 Debug.Log($"{Tag}u={s.Update} device=keyboard-classic {Placed(ui, _hintWindow)} {cblock}");
                 ScreenCapture.CaptureScreenshot(Path.Combine(_dir, "swim-hint-classic.png"));
                 Debug.Log($"{Tag}u={s.Update} shot swim-hint-classic.png");
-                FFXU.Runtime.Looks.LiveLook.Set(false, "swim-hint");
-                Finish(_blocksOk, _blocksOk
-                    ? $"{Devices.Length} device picture(s) + classic of window {_hintWindow}: its keys per device, left-aligned, white fill, corner margin"
-                    : "the hint failed a layout, colour or margin check (see the key block lines)");
+                _shotQueued = true;
                 return;
             }
             device = Devices[_device];
@@ -219,16 +239,7 @@ namespace FFXU.Runtime.SelfTests
             Dump(ui, AreaOf(ui, _hintWindow), s.Update, _hintWindow);
             ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"swim-hint-{name}.png"));
             Debug.Log($"{Tag}u={s.Update} shot swim-hint-{name}.png");
-            if (++_device >= Devices.Length)
-            {
-                _classicShot = true;
-                ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
-                FFXU.Runtime.Looks.LiveLook.Set(true, "swim-hint");
-                _settle = 0;
-                return;
-            }
-            ButtonGlyphs.UseForTest(Devices[_device]);
-            _settle = 0;
+            _shotQueued = true;
         }
 
         private bool ClassicReady(Ui ui) =>
