@@ -38,6 +38,10 @@ Shader "FFXU/Classic/ScreenEffects"
         float4 Ripple(Varyings i):SV_Target {
             return float4(SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,i.uv).rgb * SRGBToLinear(saturate(i.c.rgb)),1);
         }
+        TEXTURE2D_X_FLOAT(_ffx_depth_src);
+        float CopyDepthFrag(float4 p:SV_POSITION):SV_Depth {
+            return LOAD_TEXTURE2D_X(_ffx_depth_src, uint2(p.xy)).r;
+        }
         ENDHLSL
         Pass {
             HLSLPROGRAM
@@ -64,6 +68,17 @@ Shader "FFXU/Classic/ScreenEffects"
             HLSLPROGRAM
             #pragma vertex Grid
             #pragma fragment Ripple
+            ENDHLSL
+        }
+        Pass {
+            Name "CopyDepth"
+            ColorMask 0
+            ZTest Always
+            ZWrite On
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Quad
+            #pragma fragment CopyDepthFrag
             ENDHLSL
         }
     }
