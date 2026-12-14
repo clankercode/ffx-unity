@@ -1022,3 +1022,23 @@ Checks: `AutoInputRunTests` (EditMode); live, `--selftest-sphere-grid=upgrade --
 `--selftest-cloister=skip --cloister-unfocused` (`--grid-plant-hold`, `--cloister-plant-hold` plant the old
 behaviour). The host logs `ffx input: FFXU's own input held by ...` and `... let go by ...` on each change, and F12's
 input line names who holds.
+
+## Menu directional hold-repeat (lane B359)
+
+Every FFXU menu (`PauseView`, `OptionsPanel`, `Ui` Saves/Stopped, `MenuNavRepeat`, `StatusPage`, `NameEntryView`,
+`OperationsMenu`, `DebugLauncher`, `TestHelper`, `AtelView`, `RoomGraphView`) and every native FFX repeat path
+(`Pad_RepeatButton`, `TOMenuGetPadStatus`, `TOGetPadStatus`, `AbmapReadPad`, `InputManager_UpdateHoldTimers` /
+`Virtuos_InputManager_isRepButton`) shares one real-time repeat profile (`Runtime/MenuRepeat.cs` mirrored in
+`native/ffx-unity-core/src/input_timing.rs` via `ffxu_set_menu_repeat_speed`), keeping B333's single-tap invariance
+across ×1–×16 while accelerating on long holds:
+
+- **Normal** (`0`): 233 ms delay, 100 ms base (10.0 Hz), after 1.00 s -> 50 ms (20.0 Hz).
+- **Fast** (`1`, default): 200 ms delay, 75 ms base (13.3 Hz), after 0.90 s -> 37.5 ms (26.7 Hz).
+- **Fastest** (`2`): 170 ms delay, 50 ms base (20.0 Hz), after 0.75 s -> 33.3 ms (30.0 Hz).
+
+Settings › Controls › **Menu repeat speed** (`PcMenuChoiceRow`, live-applied, persisted in `UserSettings.MenuRepeatSpeed`,
+overridden by `--menu-repeat=normal|fast|fastest`). On the real clock, `TkMenuListWindowCtrl`, `TkMn2CtrlSelItemsWindow`,
+and `MenuItem_ListWindowCtrl` cut short their 1-row scroll timer when a vertical repeat arrives so held repeats are not
+dropped at ×1. Virtual-clock runs (sweep, replays) remain untouched.
+
+Checks: `MenuHoldRepeatTests` (EditMode); native `input_timing::tests` and `platform::tests::bridge_key_and_pad_latches_add_at_most_one_poll_to_first_repeat`; live `--selftest-hold-repeat`.

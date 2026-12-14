@@ -32,7 +32,6 @@ namespace FFXU.Runtime.DebugTools
         /// <summary>The helper's window is open (or its closing keys are still held).</summary>
         public static bool Open => Instance != null && (Instance._open || Instance._captured);
         private const int MaxLog = 7;
-        private const double RepeatDelay = .4, RepeatEvery = .11;
         private static readonly Color InfoColour = new Color32(0xac, 0xe0, 0xd4, 255), OkColour = new Color32(0x9c, 0xe6, 0x8f, 255),
             ErrorColour = new Color32(0xff, 0x6b, 0x5e, 255);
 
@@ -48,8 +47,9 @@ namespace FFXU.Runtime.DebugTools
         private readonly List<TestRow> _current = new List<TestRow>();
         private readonly List<(string Text, Level Level)> _lines = new List<(string, Level)>();
         private readonly List<Label> _logLabels = new List<Label>();
-        private int _tab, _cursor, _tabsVersion = -1, _repeatDir;
-        private double _repeatAt, _nextRefresh;
+        private int _tab, _cursor, _tabsVersion = -1;
+        private double _nextRefresh;
+        private MenuRepeatState _repeat;
         private Coroutine? _job;
         private string _jobName = "";
         private bool _cancel;
@@ -164,7 +164,7 @@ namespace FFXU.Runtime.DebugTools
             Ui.Show(_layer, true);
             // lane B280: the box follows the Interface scale
             if (_box != null) UI.ScaledBox.FitCorner(_box, 0.44f, 0.88f);
-            _tabsVersion = -1; _repeatDir = 0;
+            _tabsVersion = -1; _repeat.Reset();
             Present();
             PresentLog();
             Debug.Log("ffx test helper: opened");
@@ -236,9 +236,7 @@ namespace FFXU.Runtime.DebugTools
             bool right = keys != null && (keys.rightArrowKey.isPressed || keys.dKey.isPressed) || pad != null && (pad.dpad.right.isPressed || pad.rightShoulder.isPressed);
             int dir = up ? 1 : down ? 2 : left ? 3 : right ? 4 : 0;
             double now = Time.realtimeSinceStartupAsDouble;
-            bool fire = false;
-            if (dir != _repeatDir) { _repeatDir = dir; _repeatAt = now + RepeatDelay; fire = dir != 0; }
-            else if (dir != 0 && now >= _repeatAt) { _repeatAt = now + RepeatEvery; fire = true; }
+            bool fire = _repeat.Step(dir, now);
             if (tabKey) SelectTab(_tab + 1);
             else if (fire)
                 switch (dir)

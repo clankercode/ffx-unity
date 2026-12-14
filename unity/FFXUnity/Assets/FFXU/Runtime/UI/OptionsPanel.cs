@@ -48,6 +48,7 @@ namespace FFXU.Runtime.UI
         private PcMenuScaleRow _scale; // lane B273
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
         private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
+        private PcMenuChoiceRow _repeatSpeed; // lane B359: Settings › Controls › Menu repeat speed buttons
         private readonly List<DisplayInfo> _monitors = new();
         private readonly List<Vector2Int> _resolutions = new();
         private readonly UserSettings _prefs = UserSettings.Current;
@@ -422,6 +423,15 @@ namespace FFXU.Runtime.UI
             Choice(4, "Click to move", () => Field.ClickToMove.ClickToMoveController.Forced is { } clickForced
                 ? OnOff(clickForced) + " (this run)" : OnOff(_prefs.ClickToMove),
                 _ => _prefs.ClickToMove = !_prefs.ClickToMove, "click-to-move");
+            // lane B359 (hold-repeat): button row (Normal / Fast / Fastest, default Fast) live-applied to every FFXU and native menu
+            _repeatSpeed = ChoiceRow(ControlsPage, "Menu repeat speed", MenuRepeat.Labels,
+                () => (int)(MenuRepeat.CliOverride ?? MenuRepeat.Clamp(_prefs.MenuRepeatSpeed)),
+                index =>
+                {
+                    if (MenuRepeat.CliOverride.HasValue) return;
+                    _prefs.MenuRepeatSpeed = (int)MenuRepeat.Clamp(index);
+                    MenuRepeat.Apply(_prefs.MenuRepeatSpeed);
+                }, -1, "menu-repeat");
             BuildControlColumns();
             // lane B273/B280: the window's range (InterfaceScale), 100% = 0.8x of the size before
             ScaleRow(InterfacePage, "Interface scale");
@@ -868,6 +878,8 @@ namespace FFXU.Runtime.UI
 
         internal int ControlRowsForTest(int column) { int n = 0; foreach (var r in _rows[ControlsPage]) if (r.Column == column) n++; return n; }
         internal int SelectedColumnForTest => _inRows && _row < _rows[_page].Count ? _rows[_page][_row].Column : -2;
+        internal int SelectedRowForTest => _inRows ? _row : -1;
+        internal int RowCountForTest => _rows[_page].Count;
 
         /// <summary>Left or right on a binding row: the row at the same height in the other column.</summary>
         private bool SwitchColumn(int step)
@@ -984,6 +996,8 @@ namespace FFXU.Runtime.UI
         internal PcMenuSubtitleScaleRow SubtitleScaleRowForTest => _subtitleScale;
         /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
         internal PcMenuChoiceRow SpeedRowForTest => _speed;
+        /// <summary>Lane B359: the Menu repeat speed button row on Controls, for tests.</summary>
+        internal PcMenuChoiceRow RepeatSpeedRowForTest => _repeatSpeed;
         internal string SpeedRowLayout(out bool fits) => _speed.LayoutReport(out fits);
         internal void ToggleCursorForTest() => Change(_rows[InterfacePage][1], 1);
         internal static bool? ParseRagdollArg(string arg) => arg is "on" or "On" or "true" ? true : arg is "off" or "Off" or "false" ? false : (bool?)null;
@@ -1299,6 +1313,7 @@ namespace FFXU.Runtime.UI
         internal static void ApplyBeforeGame(UserSettings settings)
         {
             ApplyFrameLimit(settings); ApplyGraphics(settings); ApplyAudio(settings);
+            MenuRepeat.Apply(settings.MenuRepeatSpeed);
         }
 
         /// <summary>The native per-channel levels; call once the game runs, and on change only.</summary>
