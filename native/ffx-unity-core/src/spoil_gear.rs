@@ -32,8 +32,8 @@ const GEAR_IDS: u32 = 0x0231_0f8e;
 pub const MAX_GEAR: usize = 6;
 /// One record's bytes in [`encode_into`]: see [`SpoilGear`].
 pub const RECORD: usize = 24;
-/// [`SpoilGear::sell`] before the weapon shop has opened this game: the game's ability price table is not in
-/// memory until the shop reads it, so no price can be given.
+/// [`SpoilGear::sell`] when neither the game archive (`arms_rate.bin`) nor a weapon shop has provided
+/// ability prices.
 pub const SELL_UNKNOWN: u32 = u32::MAX;
 
 /// One piece of gear won, as its save record (`MsGetSaveWeapon`'s 22 bytes) says.
@@ -57,7 +57,8 @@ pub struct SpoilGear {
     /// `+0xe`..: four auto-abilities (`0x8000 +` an `a_ability` id; `0xff` or 0 empty).
     pub abilities: [u16; 4],
     /// What the weapon shop would pay for it (`MenuShop_WeaponSellPrice`; 0 when it cannot be sold), from the
-    /// prices the shop kept ([`crate::shop::with_gear_prices`]); [`SELL_UNKNOWN`] before the shop opened.
+    /// ability prices loaded from `arms_rate.bin` at boot (and refreshed if a weapon shop opens;
+    /// [`crate::shop::with_gear_prices`]); [`SELL_UNKNOWN`] only if no price table is available.
     pub sell: u32,
 }
 

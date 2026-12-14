@@ -139,8 +139,8 @@ int32_t ffxu_battle_aeons(ffxu_game *g, ffxu_buf *out);
  *      6 u8 formula   7 u8 power   8 u8 crit   9 u8 ability slots   10 4 x u16 auto-abilities (0x8000 + a_ability;
  *      0xff or 0 empty)   18 u16 0
  *     20 u32 sell price (lane B360): what the weapon shop's Sell list pays (a quarter of the piece's value, at
- *      least 1; 0 when its flags refuse); 0xffffffff until the shop has opened this game (it is the only menu
- *      that reads the ability price table)
+ *      least 1; 0 when its flags refuse), computed from arms_rate.bin loaded read-only from data/FFX_Data.vbf
+ *      at boot (and refreshed if a weapon shop opens); 0xffffffff only if no price table could be loaded
  * Read at each update boundary while the screen runs (g_TkMenuMainActiveMask bit 0x20000). Returns how many
  * records, 0 while the screen is closed or without a game, -1 when out is null or cap is below 24. */
 int32_t ffxu_battle_end_gear(ffxu_game *g, uint8_t *out, uint32_t cap);
