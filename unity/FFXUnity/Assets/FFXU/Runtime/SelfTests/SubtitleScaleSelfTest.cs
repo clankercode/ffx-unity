@@ -123,12 +123,19 @@ namespace FFXU.Runtime.SelfTests
                 if (parts.Length != 2 || !int.TryParse(parts[0], out int width) || !int.TryParse(parts[1], out int height)
                     || width < 320 || height < 240)
                 { Finish(false, $"--subtitle-window wants WxH, got '{windowArg}'"); yield break; }
-                Screen.SetResolution(width, height, FullScreenMode.Windowed);
-                double resized = Time.realtimeSinceStartupAsDouble + 10;
+                double resized = Time.realtimeSinceStartupAsDouble + 10, askAgain = 0;
                 while (Screen.width != width || Screen.height != height)
                 {
-                    if (Time.realtimeSinceStartupAsDouble > resized)
+                    double t = Time.realtimeSinceStartupAsDouble;
+                    if (t > resized)
                     { Finish(false, $"--subtitle-window={windowArg}: the window is {Screen.width}x{Screen.height}"); yield break; }
+                    // The player's own start-up resize (to the saved size) can land after the first ask: ask again
+                    // until it holds.
+                    if (t >= askAgain)
+                    {
+                        Screen.SetResolution(width, height, FullScreenMode.Windowed);
+                        askAgain = t + 2;
+                    }
                     yield return null;
                 }
                 for (int i = 0; i < 10; i++) yield return null; // the panels lay themselves out over the next frames
