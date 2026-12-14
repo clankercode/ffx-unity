@@ -159,10 +159,18 @@ namespace FFXU.Tests
             var inspector = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
                 root, "sphere-inspector");
 
+            var subRow = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-topbar-subrow");
+            var extraStock = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-extra-stock-bar");
             Assert.That(column, Is.Not.Null, "HUD needs a flex-column container so docks never overlap the stats row");
             Assert.That(dockArea, Is.Not.Null, "dock panels need a flex-flow area below the top bar");
             Assert.That(topBar.parent, Is.SameAs(column), "top bar is a direct child of the HUD column");
-            Assert.That(stats.parent, Is.SameAs(topBar), "stats row sits inside the top bar");
+            Assert.That(subRow, Is.Not.Null, "top bar has a second row shared by stats and extra sphere stock");
+            Assert.That(subRow.parent, Is.SameAs(topBar), "sub-row sits directly inside the top bar");
+            Assert.That(stats.parent, Is.SameAs(subRow), "stats row sits inside the top bar's sub-row");
+            Assert.That(extraStock, Is.Not.Null, "extra sphere stock row exists");
+            Assert.That(extraStock.parent, Is.SameAs(subRow), "extra sphere stock sits beside stats in the top bar's sub-row");
             Assert.That(dockArea.parent, Is.SameAs(column), "dock area is a sibling of the top bar in the HUD column");
             Assert.That(column.IndexOf(dockArea), Is.GreaterThan(column.IndexOf(topBar)),
                 "dock area flows below the top bar on Frame 0 and at every aspect ratio");

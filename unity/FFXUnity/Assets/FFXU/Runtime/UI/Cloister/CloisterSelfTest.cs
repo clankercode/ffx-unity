@@ -679,7 +679,7 @@ namespace FFXU.Runtime.UI.Cloister
                         if (Math.Abs(g.Speed - 1.0) > 1e-4) g.SetSpeed(1.0);
                         break;
                     }
-                    if (!s.World.Battle && Math.Abs(g.Speed - CutsceneSkip.SkipSpeed) > 1e-4) g.SetSpeed(CutsceneSkip.SkipSpeed);
+                    if (!s.World.Battle && Math.Abs(g.Speed - CutsceneSkip.CloisterSkipSpeed) > 1e-4) g.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                     if (!CutsceneSkip.HasChoice(s))
                     {
                         uint hidden = PickupToasts.Active ? g.PickupHidden(s.Update) : 0u;
@@ -761,7 +761,7 @@ namespace FFXU.Runtime.UI.Cloister
                             yield return null;
                             continue;
                         }
-                        if (Math.Abs(g.Speed - CutsceneSkip.SkipSpeed) > 1e-4) g.SetSpeed(CutsceneSkip.SkipSpeed);
+                        if (Math.Abs(g.Speed - CutsceneSkip.CloisterSkipSpeed) > 1e-4) g.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                         if (CutsceneSkip.HasChoice(s))
                         {
                             if (pickChoice)
@@ -916,7 +916,7 @@ namespace FFXU.Runtime.UI.Cloister
                             yield return null;
                             continue;
                         }
-                        if (Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) game.SetSpeed(CutsceneSkip.SkipSpeed);
+                        if (Math.Abs(game.Speed - CutsceneSkip.CloisterSkipSpeed) > 1e-4) game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                         bool hasChoice = CutsceneSkip.HasChoice(s);
                         if (!hasChoice)
                         {
@@ -1039,7 +1039,7 @@ namespace FFXU.Runtime.UI.Cloister
                             continue;
                         }
                         actedSince = -1;
-                        if (Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) game.SetSpeed(CutsceneSkip.SkipSpeed);
+                        if (Math.Abs(game.Speed - CutsceneSkip.CloisterSkipSpeed) > 1e-4) game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                         bool hasChoice = CutsceneSkip.HasChoice(s);
                         if (!hasChoice)
                         {

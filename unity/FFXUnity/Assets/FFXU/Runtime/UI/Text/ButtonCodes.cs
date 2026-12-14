@@ -40,15 +40,18 @@ namespace FFXU.Runtime.UI.Text
         /// </summary>
         internal static string Label(byte code) => Label(code, ButtonGlyphs.Current);
 
-        internal static string Label(byte code, PromptDevice device)
+        internal static string Label(byte code, PromptDevice device) => Label(code, UserSettings.Current, device);
+
+        /// <summary>The same with the bindings in <paramref name="prefs"/> (lane B361).</summary>
+        internal static string Label(byte code, UserSettings prefs, PromptDevice device)
         {
-            if (Button(code) is { } button) return ButtonGlyphs.Label(button, device);
+            if (Button(code) is { } button) return ButtonGlyphs.Label(prefs, button, device);
             if (code < (byte)'@' || code > (byte)'O') return null;
             int bits = code & 0xf;
             if (bits == 0) return device == PromptDevice.Keyboard ? "Arrows" : "D-pad";
             var label = new System.Text.StringBuilder(4);
             for (int i = 0; i < 4; i++)
-                if ((bits & (1 << i)) != 0) label.Append(ButtonGlyphs.Label(Directions[i], device));
+                if ((bits & (1 << i)) != 0) label.Append(ButtonGlyphs.Label(prefs, Directions[i], device));
             return label.ToString();
         }
     }

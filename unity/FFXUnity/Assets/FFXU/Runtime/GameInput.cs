@@ -604,6 +604,42 @@ namespace FFXU.Runtime
             return pad.buttonNorth.wasPressedThisFrame ? 32768 : 0;
         }
 
+        /// <summary>Held directional input from D-pad or left stick (1 Up, 2 Down, 4 Left, 8 Right, 0 None; lane B359).</summary>
+        internal static int HeldPadDir(Gamepad pad)
+        {
+            int mask = HeldPadDirMask(pad);
+            if ((mask & 1) != 0) return 1;
+            if ((mask & 2) != 0) return 2;
+            if ((mask & 4) != 0) return 4;
+            if ((mask & 8) != 0) return 8;
+            return 0;
+        }
+
+        /// <summary>Bitmask of held directional inputs from D-pad or left stick (1 Up, 2 Down, 4 Left, 8 Right; lane B359).</summary>
+        internal static int HeldPadDirMask(Gamepad pad)
+        {
+            if (pad == null) return 0;
+            int mask = 0;
+            var stick = pad.leftStick.ReadValue();
+            if (pad.dpad.up.isPressed || stick.y > 0.55f) mask |= 1;
+            else if (pad.dpad.down.isPressed || stick.y < -0.55f) mask |= 2;
+            if (pad.dpad.left.isPressed || stick.x < -0.55f) mask |= 4;
+            else if (pad.dpad.right.isPressed || stick.x > 0.55f) mask |= 8;
+            return mask;
+        }
+
+        /// <summary>Bitmask of freshly pressed directional inputs from D-pad or left stick (1 Up, 2 Down, 4 Left, 8 Right; lane B359).</summary>
+        internal static int FreshPadDirMask(Gamepad pad)
+        {
+            if (pad == null) return 0;
+            int mask = 0;
+            if (pad.dpad.up.wasPressedThisFrame || pad.leftStick.up.wasPressedThisFrame) mask |= 1;
+            if (pad.dpad.down.wasPressedThisFrame || pad.leftStick.down.wasPressedThisFrame) mask |= 2;
+            if (pad.dpad.left.wasPressedThisFrame || pad.leftStick.left.wasPressedThisFrame) mask |= 4;
+            if (pad.dpad.right.wasPressedThisFrame || pad.leftStick.right.wasPressedThisFrame) mask |= 8;
+            return mask;
+        }
+
         /// <summary>The game's actions on the Controls page's Gameplay column, by their default key (harness.md, "Input
         /// facts"): the scan code each sends.</summary>
         internal static readonly (int Action, string Name)[] KeyActions =
@@ -622,6 +658,22 @@ namespace FFXU.Runtime
         // 0 its own default, -1 nothing, else the action's control. Bind keeps one control per action: an action moved
         // onto a control that another action held swaps them, so no action is ever left without its control.
         private const int KeyCount = 256, PadCount = 16;
+        // Release 185: a negative action reached Index, and a pad row shifted -1 right forever (the EditMode run hung for an
+        // hour); a key row read table[-1]. Every entry point checks Valid first: a key is a scan code 1..255, a pad
+        // control one of the 16 bits. An out-of-range value reads as unbound and is reported once.
+        private static bool Valid(int control, bool pad) =>
+            pad ? control > 0 && control <= 0x8000 && (control & (control - 1)) == 0 : control > 0 && control < KeyCount;
+        private static bool _invalidReported;
+        private static bool Check(int control, bool pad, string where)
+        {
+            if (Valid(control, pad)) return true;
+            if (control != 0 && !_invalidReported) // 0 is "none", not a fault
+            {
+                _invalidReported = true;
+                Debug.LogWarning($"ffx input: {where} got an out-of-range {(pad ? "pad" : "key")} value {control}; treated as unbound");
+            }
+            return false;
+        }
         private static int Index(int control, bool pad) { if (!pad) return control; int i = 0; while ((control >>= 1) != 0) i++; return i; }
         private static int ControlAt(int index, bool pad) => pad ? 1 << index : index;
         private static int[] Table(UserSettings prefs, bool pad)
@@ -638,6 +690,7 @@ namespace FFXU.Runtime
         /// <summary>The action a physical control sends with these settings (0: nothing).</summary>
         internal static int ActionOf(UserSettings prefs, int control, bool pad)
         {
+            if (!Check(control, pad, "ActionOf")) return 0;
             var table = pad ? prefs.PadButtons : prefs.Keys;
             int index = Index(control, pad);
             int value = index < table.Length ? table[index] : 0;
@@ -646,6 +699,7 @@ namespace FFXU.Runtime
         /// <summary>The control that sends <paramref name="action"/> (0: none).</summary>
         internal static int ControlOf(UserSettings prefs, int action, bool pad)
         {
+            if (!Check(action, pad, "ControlOf")) return 0;
             var table = pad ? prefs.PadButtons : prefs.Keys;
             for (int i = 0; i < table.Length; i++) if (table[i] == action) return ControlAt(i, pad);
             int own = Index(action, pad);
@@ -658,7 +712,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal static void Bind(UserSettings prefs, int action, int control, bool pad)
         {
-            if (action <= 0 || control <= 0) return;
+            if (!Check(action, pad, "Bind") || !Check(control, pad, "Bind")) return;
             var table = Table(prefs, pad);
             int from = ControlOf(prefs, action, pad);
             int displaced = ActionOf(prefs, control, pad);

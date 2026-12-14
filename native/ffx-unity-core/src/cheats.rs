@@ -42,6 +42,21 @@ pub const ITEM_ID_MAX: u32 = ITEM_ID_MIN + SAVE_ITEM_SLOTS - 1;
 pub const ITEM_MAX_COUNT: u32 = 99;
 /// Maximum number of items one batch grant may add.
 pub const MAX_GRANT_ITEMS: usize = 16;
+
+/// `SaveData` base (`MsGetSaveEventAddress`, `0x00785240`). ATEL storage-0 starts at `+0x1ec` (`0x0112cc7c`).
+pub const SAVE_DATA_BASE: u32 = 0x0112_ca90;
+/// `hiku2100` `v3` (`save+0xa95`, `u8[2]` at `SaveData + 0xc81`): airship additional destination flags.
+pub const AIRSHIP_DEST_FLAGS: u32 = SAVE_DATA_BASE + 0x0c81;
+/// `hiku2100` `v5` (`save+0x265`, `u8[2]` at `SaveData + 0x451`): password-deciphered and visited-location flags.
+pub const AIRSHIP_PASSWORD_FLAGS: u32 = SAVE_DATA_BASE + 0x0451;
+/// The 9 discoverable airship destination bits in `v3` (Search: 0, 2, 7, 8, 9, 10; Password: 4, 5, 6).
+/// Story/superboss bits (1 Sin, 3 Highbridge, 11 Penance) are excluded.
+pub const AIRSHIP_DISCOVERABLE_MASK: u32 =
+    (1 << 0) | (1 << 2) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10);
+/// Map ID of the airship NavMap (`hi/hiku2100`).
+pub const AIRSHIP_NAVMAP_MAP: u32 = 382;
+/// `TkMenuMain` bit for name/password entry (`0x4000`).
+const MENU_NAME_ENTRY_MASK: u32 = 0x4000;
 /// `g_SaveData`'s `ply_save` array (stride `0x94`).
 const PLY_SAVE: u32 = 0x0113_205c;
 const PLY_SAVE_SIZE: u32 = 0x94;
@@ -291,6 +306,198 @@ pub fn check_item_request(items: &[(u32, u32)]) -> Result<(), String> {
     Ok(())
 }
 
+// ---- airship destinations -------------------------------------------------------------------------------------
+
+/// What an airship destination unlock did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AirshipUnlock {
+    pub mask_asked: u32,
+    pub mask_before: u32,
+    pub mask_after: u32,
+    pub added: u32,
+    pub already: u32,
+}
+
+/// The save bytes `unlock_airship` reads and writes (`v3` at `+0xc81`, `v5` at `+0x451`).
+pub trait AirshipSave {
+    fn dest_flags(&mut self) -> u16;
+    fn set_dest_flags(&mut self, value: u16);
+    fn password_flags(&mut self) -> u16;
+    fn set_password_flags(&mut self, value: u16);
+}
+
+#[cfg(test)]
+impl<M: Mem> AirshipSave for MemSave<M> {
+    fn dest_flags(&mut self) -> u16 {
+        let lo: u8 = self.0.read(AIRSHIP_DEST_FLAGS);
+        let hi: u8 = self.0.read(AIRSHIP_DEST_FLAGS + 1);
+        u16::from_le_bytes([lo, hi])
+    }
+    fn set_dest_flags(&mut self, value: u16) {
+        let [lo, hi] = value.to_le_bytes();
+        self.0.write(AIRSHIP_DEST_FLAGS, lo);
+        self.0.write(AIRSHIP_DEST_FLAGS + 1, hi);
+    }
+    fn password_flags(&mut self) -> u16 {
+        let lo: u8 = self.0.read(AIRSHIP_PASSWORD_FLAGS);
+        let hi: u8 = self.0.read(AIRSHIP_PASSWORD_FLAGS + 1);
+        u16::from_le_bytes([lo, hi])
+    }
+    fn set_password_flags(&mut self, value: u16) {
+        let [lo, hi] = value.to_le_bytes();
+        self.0.write(AIRSHIP_PASSWORD_FLAGS, lo);
+        self.0.write(AIRSHIP_PASSWORD_FLAGS + 1, hi);
+    }
+}
+
+impl AirshipSave for ExecSave<'_> {
+    fn dest_flags(&mut self) -> u16 {
+        let mem = self.0.mem();
+        let lo: u8 = mem.read(AIRSHIP_DEST_FLAGS);
+        let hi: u8 = mem.read(AIRSHIP_DEST_FLAGS + 1);
+        u16::from_le_bytes([lo, hi])
+    }
+    fn set_dest_flags(&mut self, value: u16) {
+        let [lo, hi] = value.to_le_bytes();
+        let mut mem = self.0.mem();
+        mem.write(AIRSHIP_DEST_FLAGS, lo);
+        mem.write(AIRSHIP_DEST_FLAGS + 1, hi);
+    }
+    fn password_flags(&mut self) -> u16 {
+        let mem = self.0.mem();
+        let lo: u8 = mem.read(AIRSHIP_PASSWORD_FLAGS);
+        let hi: u8 = mem.read(AIRSHIP_PASSWORD_FLAGS + 1);
+        u16::from_le_bytes([lo, hi])
+    }
+    fn set_password_flags(&mut self, value: u16) {
+        let [lo, hi] = value.to_le_bytes();
+        let mut mem = self.0.mem();
+        mem.write(AIRSHIP_PASSWORD_FLAGS, lo);
+        mem.write(AIRSHIP_PASSWORD_FLAGS + 1, hi);
+    }
+}
+
+/// Checks an airship unlock mask before it is queued.
+pub fn check_airship_request(mask: u32) -> Result<(), String> {
+    if mask == 0 || (mask & !AIRSHIP_DISCOVERABLE_MASK) != 0 {
+        return Err(format!(
+            "invalid airship destination mask 0x{mask:x} (discoverable bits: 0x{AIRSHIP_DISCOVERABLE_MASK:x})"
+        ));
+    }
+    Ok(())
+}
+
+/// Reads the discoverable airship destination bits (`0..=0x07f5`), or `None` when no game is loaded.
+#[must_use]
+pub fn read_airship_destinations(src: &impl Source) -> Option<u32> {
+    use crate::map_jump::CURRENT_MAP;
+    let map = read_u32(src, CURRENT_MAP)?;
+    if map == 0 || map == 23 || map == 0x15c || map == 0x15d {
+        return None;
+    }
+    let lo = read_u8(src, AIRSHIP_DEST_FLAGS)?;
+    let hi = read_u8(src, AIRSHIP_DEST_FLAGS + 1)?;
+    let raw = u32::from(u16::from_le_bytes([lo, hi]));
+    Some(raw & AIRSHIP_DISCOVERABLE_MASK)
+}
+
+/// Matching `hiku2100` `v5` (`SaveData + 0x451..0x452`) password-deciphered bits for the 3 password destinations:
+/// - Password #1 (`v3` bit 5): `v5[0] |= 0x80` (`0x0080`)
+/// - Password #2 (`v3` bit 4): `v5[1] |= 0x01` (`0x0100`)
+/// - Password #3 (`v3` bit 6): `v5[1] |= 0x02` (`0x0200`)
+fn airship_password_v5_mask(dest_mask: u32) -> u16 {
+    let mut bits = 0u16;
+    if dest_mask & (1 << 5) != 0 {
+        bits |= 0x0080;
+    }
+    if dest_mask & (1 << 4) != 0 {
+        bits |= 0x0100;
+    }
+    if dest_mask & (1 << 6) != 0 {
+        bits |= 0x0200;
+    }
+    bits
+}
+
+/// Sets the game's own destination-found flags (`v3` and, for password destinations, `v5`).
+pub fn unlock_airship(save: &mut impl AirshipSave, mask: u32) -> Result<AirshipUnlock, String> {
+    check_airship_request(mask)?;
+    let raw_before = save.dest_flags();
+    let mask_before = u32::from(raw_before) & AIRSHIP_DISCOVERABLE_MASK;
+    let added = mask & !mask_before;
+    let already = mask & mask_before;
+    let raw_after = raw_before | (mask as u16);
+    if raw_after != raw_before {
+        save.set_dest_flags(raw_after);
+    }
+    let pw_bits = airship_password_v5_mask(mask);
+    if pw_bits != 0 {
+        let pw_before = save.password_flags();
+        let pw_after = pw_before | pw_bits;
+        if pw_after != pw_before {
+            save.set_password_flags(pw_after);
+        }
+    }
+    let mask_after = u32::from(raw_after) & AIRSHIP_DISCOVERABLE_MASK;
+    Ok(AirshipUnlock { mask_asked: mask, mask_before, mask_after, added, already })
+}
+
+/// Dev-only test helper (not exposed to Lua mods): clears only the 9 discoverable bits in `v3` and the 3 matching
+/// password-deciphered bits in `v5` so live self-tests on pre-unlocked developer saves (e.g. devsave 108) can verify
+/// real `0x000 -> 0x004 -> 0x7f5` unlocks end-to-end without touching Sin/Highbridge/Penance or visited flags.
+pub fn clear_airship_discoverable(save: &mut impl AirshipSave) {
+    let raw_after = save.dest_flags() & !(AIRSHIP_DISCOVERABLE_MASK as u16);
+    save.set_dest_flags(raw_after);
+    let pw_mask = airship_password_v5_mask(AIRSHIP_DISCOVERABLE_MASK);
+    let pw_after = save.password_flags() & !pw_mask;
+    save.set_password_flags(pw_after);
+}
+
+/// Why airship destinations can't be unlocked now, or `None` when they can.
+#[must_use]
+pub fn gate_airship(src: &impl Source) -> Option<&'static str> {
+    gate_inner(src, "not in battle", true)
+}
+
+/// Dev-only frame-boundary job that clears discoverable airship flags for `--selftest-airship-helper`.
+pub(crate) fn run_airship_clear_for_test(exec: &mut ffx_host::exec::Exec) -> String {
+    if let Some(why) = gate_airship(exec.arena()) {
+        return json!({ "ok": false, "error": why }).to_string();
+    }
+    let save = &mut ExecSave(&mut *exec);
+    let before = u32::from(save.dest_flags()) & AIRSHIP_DISCOVERABLE_MASK;
+    clear_airship_discoverable(save);
+    let after = u32::from(save.dest_flags()) & AIRSHIP_DISCOVERABLE_MASK;
+    eprintln!("ffx cheats: dev clear airship discoverable: before=0x{before:03x} after=0x{after:03x}");
+    json!({ "ok": true, "mask_before": before, "mask_after": after }).to_string()
+}
+
+/// The airship-unlock job: the gate, then writes `v3` (and `v5` for password entries) on the game thread.
+pub(crate) fn run_airship_unlock(exec: &mut ffx_host::exec::Exec, mask: u32) -> String {
+    if let Some(why) = gate_airship(exec.arena()) {
+        return json!({ "ok": false, "error": why }).to_string();
+    }
+    let save = &mut ExecSave(&mut *exec);
+    match unlock_airship(save, mask) {
+        Ok(u) => {
+            eprintln!(
+                "ffx cheats: unlock airship mask=0x{:03x}: before=0x{:03x} after=0x{:03x} added=0x{:03x} already=0x{:03x}",
+                u.mask_asked, u.mask_before, u.mask_after, u.added, u.already
+            );
+            json!({
+                "ok": true,
+                "mask_asked": u.mask_asked,
+                "mask_before": u.mask_before,
+                "mask_after": u.mask_after,
+                "added": u.added,
+                "already": u.already,
+            })
+            .to_string()
+        }
+        Err(e) => json!({ "ok": false, "error": e }).to_string(),
+    }
+}
+
 // ---- the gate -------------------------------------------------------------------------------------------------
 
 fn read_u8(src: &impl Source, at: u32) -> Option<u8> {
@@ -306,16 +513,16 @@ fn read_u32(src: &impl Source, at: u32) -> Option<u32> {
 /// Why AP can't be granted now, or `None` when they can: read on the game thread before the adds.
 #[must_use]
 pub fn gate(src: &impl Source) -> Option<&'static str> {
-    gate_inner(src, "not in battle (the results pay AP there)")
+    gate_inner(src, "not in battle (the results pay AP there)", false)
 }
 
 /// Why items can't be granted now, or `None` when they can: read on the game thread before the adds.
 #[must_use]
 pub fn gate_items(src: &impl Source) -> Option<&'static str> {
-    gate_inner(src, "not in battle")
+    gate_inner(src, "not in battle", false)
 }
 
-fn gate_inner(src: &impl Source, battle_reason: &'static str) -> Option<&'static str> {
+fn gate_inner(src: &impl Source, battle_reason: &'static str, allow_airship_password: bool) -> Option<&'static str> {
     use crate::map_jump::{BATTLE, BATTLE_PENDING, CURRENT_MAP, JUMP_REQUEST, MENU_ACTIVE_MASK, MENU_RESERVE};
     let Some(map) = read_u32(src, CURRENT_MAP) else {
         return Some("the game is not running");
@@ -327,9 +534,13 @@ fn gate_inner(src: &impl Source, battle_reason: &'static str) -> Option<&'static
     if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
         return Some(battle_reason);
     }
-    if read_u32(src, MENU_ACTIVE_MASK).is_some_and(|v| v != 0)
-        || read_u32(src, MENU_RESERVE).is_some_and(|v| v != u32::MAX)
-    {
+    let menu_mask = read_u32(src, MENU_ACTIVE_MASK).unwrap_or(0);
+    let menu_reserve = read_u32(src, MENU_RESERVE).unwrap_or(u32::MAX);
+    let is_airship_password = allow_airship_password
+        && map == AIRSHIP_NAVMAP_MAP
+        && menu_mask == MENU_NAME_ENTRY_MASK
+        && menu_reserve == u32::MAX;
+    if !is_airship_password && (menu_mask != 0 || menu_reserve != u32::MAX) {
         return Some("not while a game menu is open");
     }
     if read_u32(src, SPHERE_GRID_RUNNING).is_some_and(|v| v != 0) {
@@ -816,5 +1027,123 @@ mod tests {
         let mut f = Fake::field();
         f.put32(SPHERE_GRID_RUNNING, 1);
         assert!(gate_items(&f).unwrap().contains("sphere grid"));
+    }
+
+    #[test]
+    fn airship_requests_accept_only_discoverable_bits() {
+        assert_eq!(AIRSHIP_DISCOVERABLE_MASK, 0x07f5);
+        for bit in [0u32, 2, 4, 5, 6, 7, 8, 9, 10] {
+            assert!(check_airship_request(1 << bit).is_ok(), "bit {bit}");
+        }
+        assert!(check_airship_request(AIRSHIP_DISCOVERABLE_MASK).is_ok());
+        assert!(check_airship_request(0).is_err());
+        for forbidden in [1u32, 3, 11, 12, 15, 31] {
+            assert!(check_airship_request(1 << forbidden).is_err(), "forbidden bit {forbidden}");
+            assert!(check_airship_request(AIRSHIP_DISCOVERABLE_MASK | (1 << forbidden)).is_err());
+        }
+    }
+
+    #[test]
+    fn unlock_airship_search_sets_v3_and_leaves_v5_and_story_bits_alone() {
+        let mut s = save(0, 0, 1, 2, 10);
+        // Pre-set Sin (bit 1), Highbridge (bit 3), and Penance (bit 11) in v3, plus a visited bit in v5
+        s.set_dest_flags((1 << 1) | (1 << 3) | (1 << 11));
+        s.set_password_flags(0x0001); // visited Baaj bit in v5[0]
+        let search_mask = (1 << 0) | (1 << 2) | (1 << 7) | (1 << 8) | (1 << 9) | (1 << 10);
+        let u = unlock_airship(&mut s, search_mask).unwrap();
+        assert_eq!(u.mask_before, 0);
+        assert_eq!(u.mask_after, search_mask);
+        assert_eq!(u.added, search_mask);
+        assert_eq!(u.already, 0);
+        assert_eq!(s.dest_flags(), (search_mask as u16) | (1 << 1) | (1 << 3) | (1 << 11));
+        assert_eq!(s.password_flags(), 0x0001, "Search destinations must not touch v5");
+        // Idempotent repeat reports already found
+        let u2 = unlock_airship(&mut s, 1 << 2).unwrap();
+        assert_eq!((u2.added, u2.already), (0, 1 << 2));
+        // Dev test clear removes only discoverable bits and preserves Sin/Highbridge/Penance + visited bits
+        clear_airship_discoverable(&mut s);
+        assert_eq!(s.dest_flags(), (1 << 1) | (1 << 3) | (1 << 11));
+        assert_eq!(s.password_flags(), 0x0001);
+    }
+
+    #[test]
+    fn unlock_airship_passwords_set_both_v3_and_v5_like_hiku2100() {
+        let mut s = save(0, 0, 1, 2, 10);
+        // Existing visited bits in v5 (0x003f in v5[0], 0x007c in v5[1]) must survive
+        s.set_password_flags(0x7c3f);
+        // Password #1 (bit 5 -> v3[0] |= 32, v5[0] |= 128)
+        let u1 = unlock_airship(&mut s, 1 << 5).unwrap();
+        assert_eq!((u1.added, s.dest_flags(), s.password_flags()), (1 << 5, 1 << 5, 0x7cbf));
+        // Password #2 (bit 4 -> v3[0] |= 16, v5[1] |= 1)
+        let u2 = unlock_airship(&mut s, 1 << 4).unwrap();
+        assert_eq!((u2.added, s.dest_flags(), s.password_flags()), (1 << 4, (1 << 5) | (1 << 4), 0x7dbf));
+        // Password #3 (bit 6 -> v3[0] |= 64, v5[1] |= 2)
+        let u3 = unlock_airship(&mut s, 1 << 6).unwrap();
+        assert_eq!(
+            (u3.added, s.dest_flags(), s.password_flags()),
+            (1 << 6, (1 << 5) | (1 << 4) | (1 << 6), 0x7fbf)
+        );
+    }
+
+    #[test]
+    fn read_airship_destinations_returns_discoverable_bits_only() {
+        let mut f = Fake::field();
+        f.put32(AIRSHIP_DEST_FLAGS, (1 << 1) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 11));
+        assert_eq!(read_airship_destinations(&f), Some((1 << 2) | (1 << 5)));
+        let mut title = Fake::field();
+        title.put32(crate::map_jump::CURRENT_MAP, 23);
+        assert_eq!(read_airship_destinations(&title), None);
+    }
+
+    #[test]
+    fn airship_gate_refuses_unsafe_states_and_allows_hiku21_password() {
+        assert_eq!(gate_airship(&Fake::field()), None);
+        let mut f = Fake::field();
+        f.0.insert(crate::map_jump::BATTLE, 1);
+        assert_eq!(gate_airship(&f), Some("not in battle"));
+        let mut f = Fake::field();
+        f.put32(crate::map_jump::JUMP_REQUEST, 1);
+        assert!(gate_airship(&f).unwrap().contains("room"));
+        let mut f = Fake::field();
+        f.put32(SAVE_MACHINE_STATE, 2);
+        assert!(gate_airship(&f).unwrap().contains("save"));
+        let mut f = Fake::field();
+        f.put32(SPHERE_GRID_RUNNING, 1);
+        assert!(gate_airship(&f).unwrap().contains("sphere grid"));
+        let mut f = Fake::field();
+        f.put32(crate::map_jump::MENU_ACTIVE_MASK, 2);
+        assert!(gate_airship(&f).unwrap().contains("menu"));
+        // Name entry on a non-airship map (character/aeon rename) is still refused
+        let mut f = Fake::field();
+        f.put32(crate::map_jump::MENU_ACTIVE_MASK, MENU_NAME_ENTRY_MASK);
+        assert!(gate_airship(&f).unwrap().contains("menu"));
+        // Airship password screen on hiku21 (map 382, menu mask 0x4000) is allowed
+        let mut nav_pw = Fake::field();
+        nav_pw.put32(crate::map_jump::CURRENT_MAP, AIRSHIP_NAVMAP_MAP);
+        nav_pw.put32(crate::map_jump::MENU_ACTIVE_MASK, MENU_NAME_ENTRY_MASK);
+        assert_eq!(gate_airship(&nav_pw), None);
+    }
+
+    #[test]
+    fn hiku2100_script_variables_match_airship_save_offsets() {
+        let Some(dir) = crate::test_support::game_dir("cheats::hiku2100_script_variables_match_airship_save_offsets") else {
+            return;
+        };
+        use ffx_script::vm::var;
+        let imp = ffx_import::Importer::open(&dir).expect("open importer");
+        let table = imp.map_table();
+        let e = table
+            .levels
+            .iter()
+            .flat_map(|l| l.events.iter())
+            .find(|e| e.name.eq_ignore_ascii_case("hiku2100"))
+            .expect("hiku2100 in map table");
+        let c = ffx_script::Container::parse(imp.read(&e.script).expect("hiku2100.ebp")).expect("container");
+        let v3 = c.script.variable(0, 3).expect("v3").0;
+        let v5 = c.script.variable(0, 5).expect("v5").0;
+        assert_eq!((var::storage(v3), var::kind(v3), var::offset(v3)), (0, var::U8, 0x0a95));
+        assert_eq!((var::storage(v5), var::kind(v5), var::offset(v5)), (0, var::U8, 0x0265));
+        assert_eq!(SAVE_DATA_BASE + 0x1ec + var::offset(v3), AIRSHIP_DEST_FLAGS);
+        assert_eq!(SAVE_DATA_BASE + 0x1ec + var::offset(v5), AIRSHIP_PASSWORD_FLAGS);
     }
 }

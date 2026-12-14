@@ -1,0 +1,563 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using FFXU.Runtime;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.Looks.AntiAliasing;
+using FFXU.Runtime.Looks.FallingWater;
+using FFXU.Runtime.Looks.Foliage;
+using FFXU.Runtime.Looks.Underwater;
+using FFXU.Runtime.Looks.Upscale;
+using FFXU.Runtime.Looks.Water;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+using FontAsset = UnityEngine.TextCore.Text.FontAsset;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B357 (mods-ui), Slice 2: button groups (<see cref="PcMenuChoiceRow"/>) for mod Choice/Bool settings
+    /// and across all Settings pages, command-line locking, and real Yoga <see cref="PcMenuChoiceRow.LayoutReport"/>
+    /// checks at 1280x720 and 1920x1080 for every page.
+    /// </summary>
+    public sealed class SettingsChoiceGroupsTests
+    {
+        private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+        private GameObject _hostGo;
+        private PauseView _view;
+        private VisualElement _root;
+
+        [SetUp]
+        public void SetUp()
+        {
+            LiveLook.ResetForTest(classic: false, pinned: false);
+            _hostGo = new GameObject("settings choice groups test");
+            var ui = _hostGo.AddComponent<Ui>();
+            _root = new VisualElement();
+            _view = new PauseView(_root, ui);
+            _view.OpenForTest();
+            _view.Options.SuppressSaveForTest = true;
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            ModsPage.SetCards(Array.Empty<ModsPage.ModCard>(), Array.Empty<ModsPage.Row>(), "");
+            OptionsPanel.ApShareArgForTest = null;
+            OptionsPanel.ApShareFlagForTest = false;
+            OptionsPanel.AlwaysSensorArgForTest = null;
+            OptionsPanel.AlwaysSensorFlagForTest = false;
+            OptionsPanel.MessageSkipArgForTest = null;
+            OptionsPanel.SkipFmvArgForTest = null;
+            OptionsPanel.SkipCutsceneArgForTest = null;
+            OptionsPanel.EscMusicArgForTest = null;
+            OptionsPanel.BlitzAutoTechCopyArgForTest = null;
+            OptionsPanel.BlitzAutoTechCopyFlagForTest = false;
+            _view?.Dispose();
+            _view = null;
+            if (_hostGo != null) UnityEngine.Object.DestroyImmediate(_hostGo);
+        }
+
+        [Test]
+        public void ModChoiceAndBoolSettingsAreButtonGroupsAndIntStaysStepper()
+        {
+            int hpIdx = 0;
+            bool barOn = true;
+            int crowd = 4;
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    Version = "1.0.0",
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting
+                        {
+                            Key = "hp_visibility",
+                            Label = "HP visibility",
+                            Kind = ModsPage.SettingKind.Choice,
+                            Labels = new[] { "Show all HP", "Only with Sensor/Scan" },
+                            ReadIndex = () => hpIdx,
+                            WriteIndex = i => hpIdx = i,
+                            ReadText = () => hpIdx == 0 ? "Show all HP" : "Only with Sensor/Scan",
+                            Step = d => hpIdx = (hpIdx + 2 + Math.Sign(d)) % 2,
+                        },
+                        new ModsPage.ModSetting
+                        {
+                            Key = "boss_bar",
+                            Label = "Boss bar",
+                            Kind = ModsPage.SettingKind.Bool,
+                            Labels = new[] { "Off", "On" },
+                            ReadIndex = () => barOn ? 1 : 0,
+                            WriteIndex = i => barOn = i != 0,
+                            ReadText = () => barOn ? "On" : "Off",
+                            Step = _ => barOn = !barOn,
+                        },
+                        new ModsPage.ModSetting
+                        {
+                            Key = "fiend_compact",
+                            Label = "Compact crowd size",
+                            Kind = ModsPage.SettingKind.Int,
+                            ReadText = () => crowd.ToString(),
+                            Step = d => crowd = Math.Max(0, Math.Min(8, crowd + Math.Sign(d))),
+                        },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            var card = options.ModCardsForTest[0];
+            var choiceRows = card.DrawerClip.Query<VisualElement>(className: "pc-choice-row").ToList();
+            Assert.That(choiceRows.Count, Is.EqualTo(2), "Choice and Bool mod settings must render as PcMenuChoiceRow button groups");
+
+            var hpButtons = choiceRows[0].Query<Button>(className: "pc-choice").ToList();
+            Assert.That(hpButtons.Count, Is.EqualTo(2));
+            Assert.That(hpButtons[0].text, Is.EqualTo("Show all HP"));
+            Assert.That(hpButtons[1].text, Is.EqualTo("Only with Sensor/Scan"));
+            Assert.That(hpButtons[0].ClassListContains("pc-choice-on"), Is.True);
+
+            var boolButtons = choiceRows[1].Query<Button>(className: "pc-choice").ToList();
+            Assert.That(boolButtons.Count, Is.EqualTo(2));
+            Assert.That(boolButtons[0].text, Is.EqualTo("Off"), "Bool order must be [ Off ] [ On ]");
+            Assert.That(boolButtons[1].text, Is.EqualTo("On"));
+            Assert.That(boolButtons[1].ClassListContains("pc-choice-on"), Is.True);
+
+            // Int setting stays a stepper button (not a choice row)
+            var stepperButtons = card.DrawerClip.Query<Button>(className: "pc-mod-setting-row").ToList();
+            Assert.That(stepperButtons.Count, Is.EqualTo(1));
+            Assert.That(stepperButtons[0].text, Does.Contain("Compact crowd size").And.Contain("4"));
+        }
+
+        [Test]
+        public void ChoiceRowSelectionChangeAnimatesOver120MsAndIdleAllocatesZero()
+        {
+            int chosen = 0;
+            var row = new PcMenuChoiceRow(new VisualElement(), "Mode", new[] { "Alpha", "Beta", "Gamma" }, () => chosen, i => chosen = i);
+            Assert.That(row.IsAnimating, Is.False, "initial build snaps without animating");
+            row.Tick(1.0);
+            row.Pick(2);
+            Assert.That(row.IsAnimating, Is.True, "switching choice starts the ~120 ms transition");
+            Assert.That(row.Tick(1.0), Is.True, "anchors start on first tick");
+            Assert.That(row.Tick(1.05), Is.True, "still animating mid-flight");
+            Assert.That(row.Tick(1.15), Is.False, "settles after 120 ms");
+            Assert.That(row.IsAnimating, Is.False);
+            Assert.That(Allocations.Least(() => row.Tick(2.0)), Is.Zero, "settled ChoiceRow Tick allocates 0 bytes");
+
+            // Regression (review Finding 1): a later pick after an idle gap must still animate over 120 ms, not snap in 0 frames.
+            row.Pick(1);
+            Assert.That(row.IsAnimating, Is.True);
+            Assert.That(row.Tick(5.0), Is.True, "first tick after idle gap anchors _animStart to 5.0");
+            Assert.That(row.Tick(5.06), Is.True, "mid-flight 60 ms later");
+            Assert.That(row.Tick(5.15), Is.False, "settles after 120 ms");
+
+            // Regression (review Finding 2): rapid A -> B -> C -> A mid-flight leaves no button stuck with inline opacity.
+            row.Pick(0); row.Tick(6.0); row.Tick(6.04);
+            row.Pick(1); row.Tick(6.06);
+            row.Pick(2); row.Tick(6.08);
+            row.Pick(0); row.Tick(6.10);
+            row.Tick(6.30);
+            for (int i = 0; i < row.Buttons.Count; i++)
+                Assert.That(row.Buttons[i].style.opacity.keyword, Is.EqualTo(StyleKeyword.Null), $"button {i} must not keep dimmed inline opacity");
+        }
+
+        private static readonly object[][] MigratedRowsTable =
+        {
+            new object[] { OptionsPanel.DisplayPage, "Window mode", 3 },
+            new object[] { OptionsPanel.DisplayPage, "VSync", 2 },
+            new object[] { OptionsPanel.DisplayPage, "In the background", 2 },
+            new object[] { OptionsPanel.DisplayPage, "Pause while minimized", 2 },
+            new object[] { OptionsPanel.DisplayPage, "Frame limit when unfocused", 5 },
+            new object[] { OptionsPanel.DisplayPage, "Cutscene width", 3 },
+            new object[] { OptionsPanel.DisplayPage, "UI layout", 4 },
+
+            new object[] { OptionsPanel.GraphicsPage, "Look", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Glow", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Pyreflies", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Foliage", 3 },
+            new object[] { OptionsPanel.GraphicsPage, "Vines", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Path detail", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Shadows", 3 },
+            new object[] { OptionsPanel.GraphicsPage, "Ambient occlusion", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Underwater", 3 },
+            new object[] { OptionsPanel.GraphicsPage, "Falling water", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Water", 3 },
+            new object[] { OptionsPanel.GraphicsPage, "Smooth hands", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "High-detail field models", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Yuna", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Rikku", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Anti-aliasing", -1 },
+            new object[] { OptionsPanel.GraphicsPage, "Upscaler", 5 },
+            new object[] { OptionsPanel.GraphicsPage, "Anime4K quality", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Apply to", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Skip FMV button", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Skip cutscene button", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "60 fps movies", 2 },
+
+            new object[] { OptionsPanel.AudioPage, "Music speed", 2 },
+            new object[] { OptionsPanel.AudioPage, "Ambience speed", 2 },
+            new object[] { OptionsPanel.AudioPage, "Music in the Esc menu", 2 },
+
+            new object[] { OptionsPanel.GamePage, "Game speed", 10 },
+            new object[] { OptionsPanel.GamePage, "Flickering lights at normal speed", 2 },
+            new object[] { OptionsPanel.GamePage, "KO'd fighters", 2 },
+            new object[] { OptionsPanel.GamePage, "Battle camera controls", 2 },
+            new object[] { OptionsPanel.GamePage, "AP share", 2 },
+            new object[] { OptionsPanel.GamePage, "Sensor", 2 },
+            new object[] { OptionsPanel.GamePage, "Item pickups", 2 },
+            new object[] { OptionsPanel.GamePage, "Message skip", 2 },
+            new object[] { OptionsPanel.GamePage, "Cloister of Trials", 2 },
+            new object[] { OptionsPanel.GamePage, "Story tutorials", 2 },
+            new object[] { OptionsPanel.GamePage, "Lightning dodge", 2 },
+            new object[] { OptionsPanel.GamePage, "Auto Tech Copy", 2 },
+            new object[] { OptionsPanel.GamePage, "Skip intro · next launch", 2 },
+            new object[] { OptionsPanel.GamePage, "Save anywhere", 2 },
+
+            new object[] { OptionsPanel.ControlsPage, "First person turns the leader", 2 },
+            new object[] { OptionsPanel.ControlsPage, "Click to move", 2 },
+            new object[] { OptionsPanel.ControlsPage, "Menu repeat speed", 3 },
+
+            new object[] { OptionsPanel.InterfacePage, "Auto-hide cursor", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Show FPS", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Menu background", 3 },
+            new object[] { OptionsPanel.InterfacePage, "3D spoils", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Show room number", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Vanilla sphere grid bg", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Subtitle background", 2 },
+            new object[] { OptionsPanel.InterfacePage, "Subtitle speaker", 4 },
+            new object[] { OptionsPanel.InterfacePage, "Autosave indicator", 3 },
+
+            new object[] { OptionsPanel.ModsPageIndex, "Lua mods", 2 },
+            new object[] { OptionsPanel.ModsPageIndex, "Allow cheat mods", 2 },
+        };
+
+        [TestCaseSource(nameof(MigratedRowsTable))]
+        public void EachMigratedSettingsRowIsAButtonGroup(int page, string name, int expectedButtons)
+        {
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(page);
+
+            string slug = "choice-" + name.ToLowerInvariant().Replace(' ', '-');
+            var el = _root.Q<VisualElement>(slug);
+            Assert.That(el, Is.Not.Null, $"Settings page {page} row '{name}' should be a PcMenuChoiceRow (element '{slug}')");
+            Assert.That(el.ClassListContains("pc-choice-row"), Is.True);
+            var buttons = el.Query<Button>(className: "pc-choice").ToList();
+            if (expectedButtons > 0)
+                Assert.That(buttons.Count, Is.EqualTo(expectedButtons), $"'{name}' button count");
+            else
+                Assert.That(buttons.Count, Is.GreaterThanOrEqualTo(3), $"'{name}' button count");
+
+            // Read/write round-trip check for every enabled/visible migrated row (rows like Look or
+            // environment-gated Graphics rows that need live hardware/scene stay verified if enabled).
+            if (name == "Anime4K quality")
+            {
+                UserSettings.Current.Upscale.Kind = UpscalerKind.Anime4k;
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(page);
+            }
+            else if (name == "Allow cheat mods")
+            {
+                UserSettings.Current.Mods = true;
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(page);
+            }
+            if (_view.Options.TryRowEnabledForTest(page, name, out bool enabled, out _) && enabled
+                && name != "Look" && name != "Window mode" && name != "Game speed")
+            {
+                Assert.That(_view.Options.TryRowTextForTest(page, name, out string before), Is.True);
+                Assert.That(_view.Options.FocusAndStepRowForTest(page, name, 1), Is.True, $"stepping '{name}'");
+                Assert.That(_view.Options.TryRowTextForTest(page, name, out string after), Is.True);
+                Assert.That(after, Is.Not.EqualTo(before), $"'{name}' should change value when stepped");
+                Assert.That(_view.Options.FocusAndStepRowForTest(page, name, -1), Is.True, $"restoring '{name}'");
+                Assert.That(_view.Options.TryRowTextForTest(page, name, out string restored), Is.True);
+                Assert.That(restored, Is.EqualTo(before), $"'{name}' should restore when stepped back");
+            }
+        }
+
+        [Test]
+        public void MigratedRowsReadAndWriteTheirSettingsAndRespectCommandLineLocks()
+        {
+            var prefs = UserSettings.Current;
+            var options = _view.Options;
+            options.Show(null, null);
+
+            // Sample across every page: verify stepping changes the underlying setting and ChoiceRow reflects it.
+            bool vsyncBefore = prefs.VSync;
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "VSync", 1), Is.True);
+            Assert.That(prefs.VSync, Is.EqualTo(!vsyncBefore));
+
+            var foliageBefore = prefs.Foliage;
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Foliage", 1), Is.True);
+            Assert.That(prefs.Foliage, Is.Not.EqualTo(foliageBefore));
+
+            bool musicBefore = prefs.MusicAtGameSpeed;
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.AudioPage, "Music speed", 1), Is.True);
+            Assert.That(prefs.MusicAtGameSpeed, Is.EqualTo(!musicBefore));
+
+            bool apBefore = prefs.ApShare;
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.GamePage, "AP share", 1), Is.True);
+            Assert.That(prefs.ApShare, Is.EqualTo(!apBefore));
+
+            bool fpBefore = prefs.FirstPersonTurnsLeader;
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.ControlsPage, "First person turns the leader", 1), Is.True);
+            Assert.That(prefs.FirstPersonTurnsLeader, Is.EqualTo(!fpBefore));
+
+            int autosaveBefore = prefs.AutosaveIndicator;
+            Assert.That(options.FocusAndStepRowForTest(OptionsPanel.InterfacePage, "Autosave indicator", 1), Is.True);
+            Assert.That(prefs.AutosaveIndicator, Is.Not.EqualTo(autosaveBefore));
+
+            // Command-line override still locks a migrated ChoiceRow.
+            OptionsPanel.ApShareArgForTest = "on";
+            prefs.ApShare = false;
+            var cliGo = new GameObject("cli choice test");
+            PauseView cliView = null;
+            try
+            {
+                var cliUi = cliGo.AddComponent<Ui>();
+                var cliRoot = new VisualElement();
+                cliView = new PauseView(cliRoot, cliUi);
+                cliView.OpenForTest();
+                cliView.Options.SuppressSaveForTest = true;
+                cliView.Options.Show(null, null);
+                cliView.Options.SetCategory(OptionsPanel.GamePage);
+                Assert.That(cliView.Options.TryRowEnabledForTest(OptionsPanel.GamePage, "AP share", out _, out bool greyed), Is.True);
+                Assert.That(greyed, Is.True, "CLI override must grey the ChoiceRow");
+                Assert.That(cliView.Options.TryRowTextForTest(OptionsPanel.GamePage, "AP share", out string txt), Is.True);
+                Assert.That(txt, Does.Contain("(command line)").And.Contain("On"));
+                cliView.Options.FocusAndStepRowForTest(OptionsPanel.GamePage, "AP share", 1);
+                Assert.That(prefs.ApShare, Is.False, "CLI override must prevent mutating the saved preference");
+            }
+            finally
+            {
+                cliView?.Dispose();
+                UnityEngine.Object.DestroyImmediate(cliGo);
+            }
+        }
+
+        [Test]
+        public void AntiAliasingShowsMsaaUnavailableNoteWhenDeviceLacksMsaa()
+        {
+            if (AntiAliasingSettings.MsaaSupported) Assert.Ignore("requires non-MSAA device (batchmode/Null or OpenGL without depth resolve)");
+            UserSettings.Current.AntiAliasing = (int)AntiAliasingMode.Msaa4x;
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.GraphicsPage);
+            Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Anti-aliasing", out string text), Is.True);
+            Assert.That(text, Does.Contain("MSAA unavailable"));
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: true, effective: false, commandLinePinned: false), Is.EqualTo("Off (this run)"));
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: false, effective: true, commandLinePinned: false), Is.EqualTo("On (this run)"));
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: true, effective: true, commandLinePinned: false), Is.Null);
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: true, effective: false, commandLinePinned: true), Is.Null);
+        }
+
+        [Test]
+        public void ChoiceRowWithCommandLineSuffixWrapsInsteadOfOverflowingAtMaxScale()
+        {
+            // Reproduces live 1280x720 @ 162% scale overflow when "(command line)" widens .pc-choice-header so
+            // header + button group barely exceeds the row width: .pc-choice-line must wrap under the header
+            // rather than shrinking and letting its flex-shrink:0 button group protrude past the row's right edge.
+            OptionsPanel.SetRunDisplayForTest(new DisplayChoice(1280, 720, 1, -1, true, true, false));
+            InterfaceScale.WindowForTest = new Vector2Int(1280, 720);
+            UserSettings.Current.UiScale = InterfaceScale.Max;
+            float panelScale = InterfaceScale.Panel(InterfaceScale.Max, 1280, 720);
+            float ppu = InterfaceScale.PixelsPerUnit(1280, 720);
+            int logicalW = Mathf.RoundToInt(1280f / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(720f / (ppu * panelScale));
+
+            using var panel = new MenuPanel(logicalW, logicalH);
+            var go = new GameObject("cli wrap layout test");
+            PauseView view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(panel.Root, ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                options.Show(null, null);
+                options.SetCategory(OptionsPanel.DisplayPage);
+                view.FitShell();
+                panel.Layout();
+
+                foreach (var row in options.ChoiceRowsOnPageForTest(OptionsPanel.DisplayPage))
+                {
+                    if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
+                    string report = row.LayoutReport(out bool fits);
+                    Assert.That(fits, Is.True, $"Display / {row.Name} overflowed at 1280x720@162%: {report}");
+                }
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = default;
+                OptionsPanel.ResetDisplayForTest();
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [TestCase(1024, 768, 1.0f, false)]
+        [TestCase(1024, 768, 1.62f, false)]
+        [TestCase(1024, 768, 1.62f, true)]
+        [TestCase(1280, 720, 1.0f, false)]
+        [TestCase(1280, 720, 1.62f, false)]
+        [TestCase(1280, 720, 1.62f, true)]
+        [TestCase(1920, 1080, 1.0f, false)]
+        [TestCase(1920, 1080, 1.62f, false)]
+        [TestCase(1920, 1080, 1.62f, true)]
+        [TestCase(2560, 1080, 1.0f, false)]
+        [TestCase(2560, 1080, 1.62f, false)]
+        [TestCase(2560, 1080, 1.62f, true)]
+        public void EveryChoiceRowFitsItsLabelsWithoutTruncationOnEveryPage(int width, int height, float uiScale, bool classic)
+        {
+            LiveLook.ResetForTest(classic: classic, pinned: classic);
+            InterfaceScale.WindowForTest = new Vector2Int(width, height);
+            UserSettings.Current.UiScale = uiScale;
+            float panelScale = InterfaceScale.Panel(uiScale, width, height);
+            float ppu = InterfaceScale.PixelsPerUnit(width, height);
+            int logicalW = Mathf.RoundToInt(width / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(height / (ppu * panelScale));
+
+            // Seed Mods page with boss-bars' real settings (including long labels like "Only with Sensor/Scan" and "Crimson Radiance")
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    Version = "1.0.0",
+                    Description = "Herald boss HP bars, phase transitions, Overdrive gauges, helper plates, and anchored fiend plates.",
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting { Key = "hp_visibility", Label = "HP visibility", Kind = ModsPage.SettingKind.Choice, Labels = new[] { "Show all HP", "Only with Sensor/Scan" } },
+                        new ModsPage.ModSetting { Key = "multiboss_layout", Label = "Multi-boss layout", Kind = ModsPage.SettingKind.Choice, Labels = new[] { "Lead + row", "Peers" } },
+                        new ModsPage.ModSetting { Key = "overkill_style", Label = "Overkill banner", Kind = ModsPage.SettingKind.Choice, Labels = new[] { "Crimson Radiance", "Gilded Break", "Crimson Shatter", "Radiant" } },
+                        new ModsPage.ModSetting { Key = "fiend_theme", Label = "Fiend plate style", Kind = ModsPage.SettingKind.Choice, Labels = new[] { "Ink", "Tile", "Numbers", "Bare" } },
+                        new ModsPage.ModSetting { Key = "fiend_visibility", Label = "Fiend visibility", Kind = ModsPage.SettingKind.Choice, Labels = new[] { "Always", "After hit / target", "Targeted only" } },
+                        new ModsPage.ModSetting { Key = "fiend_hud", Label = "Fiend HUD collision", Kind = ModsPage.SettingKind.Choice, Labels = new[] { "Move up", "Fade", "Hide" } },
+                        new ModsPage.ModSetting { Key = "boss_bar", Label = "Boss bar", Kind = ModsPage.SettingKind.Bool, Labels = new[] { "Off", "On" } },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 of 1 mods running.");
+
+            using var panel = new MenuPanel(logicalW, logicalH);
+            var go = new GameObject("layout test");
+            PauseView view = null;
+            try
+            {
+                var ui = go.AddComponent<Ui>();
+                view = new PauseView(panel.Root, ui);
+                view.OpenForTest();
+                var options = view.Options;
+                options.SuppressSaveForTest = true;
+                // Show Anime4K quality row too so even conditional visible: rows are checked
+                UserSettings.Current.Upscale.Kind = UpscalerKind.Anime4k;
+                options.Show(null, null);
+                view.FitShell();
+
+                // Expand boss-bars so its choice rows are laid out too
+                options.SetCategory(OptionsPanel.ModsPageIndex);
+                options.Tick(true, 1.0);
+                options.ModCardsForTest[0].SetExpanded(true, 1.0, animate: false);
+
+                var failures = new List<string>();
+                int checkedRows = 0;
+                for (int page = 0; page < options.PageCount; page++)
+                {
+                    options.SetCategory(page);
+                    view.FitShell();
+                    panel.Layout();
+                    foreach (var row in options.ChoiceRowsOnPageForTest(page))
+                    {
+                        if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
+                        checkedRows++;
+                        string report = row.LayoutReport(out bool fits);
+                        if (!fits) failures.Add($"[{width}x{height}@{uiScale:0.##} {(classic ? "Classic" : "Remastered")} ({logicalW}x{logicalH}) {OptionsPanel.Categories[page]} / {row.Name}] {report}");
+                    }
+                }
+                Assert.That(checkedRows, Is.GreaterThanOrEqualTo(50), "expected all migrated Settings + mod choice rows to be laid out and verified");
+                Assert.That(failures, Is.Empty, string.Join("\n", failures));
+            }
+            finally
+            {
+                InterfaceScale.WindowForTest = default;
+                view?.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        private sealed class MenuPanel : IDisposable
+        {
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly MethodInfo _updatePhase;
+            private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
+            private readonly FontAsset _font;
+
+            internal readonly VisualElement Root;
+
+            internal MenuPanel(int width, int height)
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                _panel = create.Invoke(null, new object[] { _owner });
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = _panel.GetType().GetField("m_VisualTreeUpdater", Any).GetValue(_panel);
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null);
+                _phaseStyles = Enum.Parse(phaseType, "Styles");
+                _phaseLayout = Enum.Parse(phaseType, "Layout");
+                _phaseTransform = Enum.Parse(phaseType, "TransformClip");
+
+                Root = (VisualElement)_panel.GetType().GetProperty("visualTree", Any).GetValue(_panel);
+                Root.AddToClassList("ui-game");
+                Root.style.width = width;
+                Root.style.height = height;
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var ffxu = Resources.Load<StyleSheet>("ffxu");
+                if (ffxu != null) Root.styleSheets.Add(ffxu);
+                var pcMenu = Resources.Load<StyleSheet>("pc-menu");
+                if (pcMenu != null) Root.styleSheets.Add(pcMenu);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    _font = FontAsset.CreateFontAsset(font);
+                    if (_font != null)
+                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
+                }
+            }
+
+            internal void Layout()
+            {
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                }
+            }
+
+            public void Dispose()
+            {
+                (_panel as IDisposable)?.Dispose();
+                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+                if (_owner != null) UnityEngine.Object.DestroyImmediate(_owner);
+            }
+        }
+    }
+}

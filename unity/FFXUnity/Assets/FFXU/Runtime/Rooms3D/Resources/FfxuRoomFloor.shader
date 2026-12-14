@@ -1,16 +1,19 @@
-// FFXU (lane R13, rooms-3d; lane B149, room-shadows): the walk-mesh floor of a painted 2D room rebuilt in 3D (Remastered
-// only). It draws no picture of its own (the painted layers stay what the player sees). Drawn after the layer planes,
-// inside the painting's screen bounds (B51's side fill draws outside them): first it multiplies the main light's real-time
-// shadow into the painting where the floor is in view (with stencil deduplication across soft-faded boundary skirts and a
-// slight back-offset so boots, foreground planes and coplanar 3D floors win depth), then writes depth for the core floor
-// and inner collar so water and ground shadows read real floor depth without extending over open drop-offs.
+// FFXU (lane R13, rooms-3d; lane B149, room-shadows; lane B352, sin-water): the walk-mesh floor of a painted 2D room
+// rebuilt in 3D (Remastered only). It draws no picture of its own (the painted layers stay what the player sees). Drawn
+// after the layer planes, inside the painting's screen bounds (B51's side fill draws outside them): it multiplies the
+// main light's real-time shadow into the painting where the floor is in view (with stencil deduplication across
+// soft-faded boundary skirts and a slight back-offset so boots, foreground planes and coplanar 3D floors win depth).
+// It intentionally never writes into activeDepthTexture (no UniversalForward/DepthOnly floor depth pass), so 3D FXDR
+// floor effects (water, clouds, caustics, floor glow in sins00, mtgz03, znkd12, znkd13, bvyt03, guad03, bsvr06, etc.)
+// keep Classic's depth buffer and never clip to the walk-mesh polygon; GroundShadowView projects onto the floor mesh
+// directly when Shadows are Off or falling back.
 Shader "FFXU/Rooms3D/Floor"
 {
     Properties
     {
         _FloorPull("Pull towards the camera for the depth test (share of the distance)", Float) = 0
         _FloorLit("Shadow strength on the painted floor", Float) = .85
-        _DepthCut("Minimum skirt alpha that writes floor depth", Float) = .85
+        _DepthCut("Minimum skirt alpha that writes depth normals", Float) = .85
     }
     SubShader
     {
@@ -65,48 +68,6 @@ Shader "FFXU/Rooms3D/Floor"
                 return 1;
             #endif
             }
-            ENDHLSL
-        }
-        Pass
-        {
-            Name "FloorDepth"
-            Tags { "LightMode"="UniversalForward" }
-            ZWrite On
-            ZTest LEqual
-            Offset 1, 1
-            Cull Off
-            ColorMask 0
-            HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment Frag
-            #pragma target 3.5
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            CBUFFER_START(UnityPerMaterial)
-            float _FloorPull, _FloorLit, _DepthCut;
-            CBUFFER_END
-            #include "RoomFloorCommon.hlsl"
-            half4 Frag(V i) : SV_Target { InPainting(i); clip(i.edgeAlpha - _DepthCut); return 0; }
-            ENDHLSL
-        }
-        Pass
-        {
-            Name "DepthOnly"
-            Tags { "LightMode"="DepthOnly" }
-            ZWrite On
-            ZTest LEqual
-            Offset 1, 1
-            Cull Off
-            ColorMask 0
-            HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment Frag
-            #pragma target 3.5
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            CBUFFER_START(UnityPerMaterial)
-            float _FloorPull, _FloorLit, _DepthCut;
-            CBUFFER_END
-            #include "RoomFloorCommon.hlsl"
-            half4 Frag(V i) : SV_Target { InPainting(i); clip(i.edgeAlpha - _DepthCut); return 0; }
             ENDHLSL
         }
         Pass
