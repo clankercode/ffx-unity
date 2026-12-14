@@ -3590,3 +3590,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   code kept the freed arrays. Tests only: the check reads the initialiser's IL, a census bans static-constructor
   re-runs in FFXU code, and `StaticTablesGuard` fails any test that swaps GameInput's tables. 3 full runs 4131/0,
   review run 4154/0. Open: the MessageViewBare 1440 B allocation flake has another cause.
+- **B366 blitz-diagonals landed bc9705d92** (77786a515; agy Neon review: land with follow-ups, no fixes). The owner's
+  odd diagonals are the game's Manual B mode (`PlayerSetDirFix(0, 0)`: camera-relative, yaw re-latched on a turn over
+  0.349 rad); Manual A (`PlayerSetDirFix(1, 0)`) gives exact 45°. FFXU input and the radar frame are right (32/32 live,
+  0.0° arrow error). Added: 5 EditMode tests, `--blitz-diagonals` probe, read-only `GameInput` test hooks. Owner
+  check 331. Follow-up B368 blitz-mode-badge: mode label + Manual B camera-forward mark, Lua `movement`, probe gate.

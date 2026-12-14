@@ -2357,6 +2357,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      (`●`/`○`) and its sell value right-aligned by the owner (`9,999 G`, `10k G`, `123k G`, `1.2M G`); hovering the row
      shows the exact gil.
      Result:
+331. **Blitzball diagonals: Manual A gives 45°** (B366 blitz-diagonals, bc9705d92; no product change). Your diagonals
+     were the game's own Manual B mode, which steers relative to the orbiting camera. In a match, when your team has the
+     ball, press Triangle (`V` on keyboard), pick Movement › Manual A, then hold Left+Down and Left+Up: the radar
+     arrow and your swimmer move at 45°. The game keeps the choice for later matches. (B368 adds a mode label.)
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
