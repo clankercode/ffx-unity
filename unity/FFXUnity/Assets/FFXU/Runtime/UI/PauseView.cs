@@ -277,7 +277,7 @@ namespace FFXU.Runtime.UI
         /// (review of B250). UiWarmGlyphsTests fails on a UI symbol missing from here and from FallbackGlyphs.
         /// </summary>
         internal const string WarmGlyphs =
-            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×…·↑↓←→○—±Δ–‘’“”•↕−□●°";
+            " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~‹›×…·↑↓←→○—±Δ–‘’“”•↕−□●°¼½";
 
         /// <summary>
         /// The menus' symbols Lato lacks: UI Toolkit draws them from its text settings' fallback font, which FFXU does

@@ -917,12 +917,49 @@ mod tests {
             let mut feed = Feed::new([220.0, 330.0, 150.0, 990.0, 440.0]);
             let caps = |m: &BusMix| (m.out.capacity(), m.lanes.iter().map(|l| l.queue.capacity()).collect::<Vec<_>>());
             let before = caps(&m);
-            for &rate in [1.0, 2.0, 4.0, 1.5, 0.5, 0.25, 8.0, 1.0].iter().cycle().take(200) {
+            for &rate in [1.0, 2.0, 4.0, 1.5, 0.5, 0.25, 8.0, 12.0, 16.0, 1.0].iter().cycle().take(200) {
                 let plan = m.plan(rate);
                 let bufs = feed.block(&plan).clone();
                 m.push(&bufs);
             }
             assert_eq!(caps(&m), before);
+        });
+    }
+
+    /// Lane B318 review: voice and effects buses stretched at ×12 and ×16 alongside real-time music and ambience
+    /// produce finite samples with no dropped frames, no silent stalls, and no buffer growth.
+    #[test]
+    fn voice_and_effects_stretch_at_12x_and_16x_alongside_realtime_music() {
+        with_settings(true, true, || {
+            for rate in [12.0, 16.0] {
+                let mut m = BusMix::new();
+                let mut feed = Feed::new([220.0, 330.0, 150.0, 990.0, 0.0]);
+                let caps = |m: &BusMix| (m.out.capacity(), m.lanes.iter().map(|l| l.queue.capacity()).collect::<Vec<_>>());
+                let before = caps(&m);
+                let (mut out_frames, mut music_frames) = (0usize, 0usize);
+                for k in 0..120 {
+                    let r = if k < 100 { rate } else { 1.0 };
+                    let plan = m.plan(r);
+                    if k < 100 {
+                        music_frames += plan[MUSIC];
+                        assert_eq!(plan[VOICE], BLOCK);
+                        assert_eq!(plan[EFFECTS], BLOCK);
+                    }
+                    let bufs = feed.block(&plan).clone();
+                    m.push(&bufs);
+                    assert!(m.out.iter().all(|x| x.is_finite()), "×{rate} block {k}: non-finite sample");
+                    if k < 100 {
+                        out_frames += m.out.len() / 2;
+                    }
+                }
+                assert_eq!(caps(&m), before, "×{rate}: buffers grew");
+                for (b, s) in m.stats().iter().enumerate() {
+                    assert_eq!(s.dropped, 0, "×{rate} {} dropped frames", NAMES[b]);
+                    assert_eq!(s.worst_quiet, 0, "×{rate} {} went silent", NAMES[b]);
+                }
+                assert!(music_frames >= out_frames && music_frames - out_frames <= RESERVE + 2 * MAX_PERIOD,
+                    "×{rate}: music {music_frames}, out {out_frames}");
+            }
         });
     }
 }

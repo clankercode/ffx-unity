@@ -284,6 +284,7 @@ namespace FFXU.Runtime.SelfTests
                         if (queued == 1)
                         {
                             _presses = 1;
+                            // deliberate-retap: the first press of the double press this test is about
                             host.TapUpdates(ConfirmScan, DoublePressHoldUpdates);
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
                                 "ffx msg-skip-test: DOUBLE_PRESS 1 at +{0:F1}ms holdUpd={1} upd={2} sent={3}",
@@ -293,6 +294,7 @@ namespace FFXU.Runtime.SelfTests
                         {
                             _presses = 2;
                             _secondPressAt = now;
+                            // deliberate-retap: the second press of that double press, timed by the game's read of the first
                             host.TapUpdates(ConfirmScan, DoublePressHoldUpdates);
                             Debug.Log(string.Format(CultureInfo.InvariantCulture,
                                 "ffx msg-skip-test: DOUBLE_PRESS 2 at +{0:F1}ms (gap={1:F1}ms holdUpd={2}) upd={3} sent={4}",
@@ -398,10 +400,9 @@ namespace FFXU.Runtime.SelfTests
                         _phaseAt = now;
                         return;
                     }
-                    if (now >= _nextPressAt)
+                    if (now >= _nextPressAt && SelfTestInput.TapIfIdle(host, ConfirmScan, DoublePressHoldUpdates))
                     {
                         _presses++;
-                        host.TapUpdates(ConfirmScan, DoublePressHoldUpdates);
                         _nextPressAt = now + 0.25;
                     }
                     return;

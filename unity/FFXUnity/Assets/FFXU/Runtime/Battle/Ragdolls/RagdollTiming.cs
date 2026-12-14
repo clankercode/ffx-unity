@@ -13,8 +13,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
     {
         public const float Step = 1f / 60;
         /// <summary>
-        /// The most steps one call gives for the game time since the last, 0.8 s: an update at ×8, the fastest speed (0.8 s
-        /// of game time at 10 updates a second), keeps pace; past that (a long hitch) the rest of the time is dropped. Steps
+        /// The most steps one call gives for the game time since the last, 0.8 s: an update at ×8 (0.8 s of game time at 10
+        /// updates a second) keeps pace, and one at ×12 or ×16 too (lane B318) while frames take under 0.8 s (20 a second at
+        /// ×16); past that (a long hitch) the rest of the time is dropped. Steps
         /// put off are made up on top (<see cref="MostMadeUp"/>): one call gives at most MostSteps + MostMadeUp, 54.
         /// </summary>
         public const int MostSteps = 48;

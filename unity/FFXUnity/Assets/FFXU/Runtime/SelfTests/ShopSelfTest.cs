@@ -762,18 +762,18 @@ namespace FFXU.Runtime.SelfTests
                         if (want >= choices.ShownRows) want = Math.Max(0, choices.ShownRows - 1);
                         if (choices.Cursor < want)
                         {
-                            host.TapUpdates(DownScan, 2);
-                            nextTap = now + 0.25;
+                            if (SelfTestInput.TapIfIdle(host, DownScan, 2))
+                                nextTap = now + 0.25;
                         }
                         else if (choices.Cursor > want)
                         {
-                            host.TapUpdates(UpScan, 2);
-                            nextTap = now + 0.25;
+                            if (SelfTestInput.TapIfIdle(host, UpScan, 2))
+                                nextTap = now + 0.25;
                         }
                         else
                         {
-                            host.TapUpdates(ConfirmScan, 2);
-                            nextTap = now + 0.55;
+                            if (SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+                                nextTap = now + 0.55;
                         }
                     }
                 }
@@ -785,10 +785,10 @@ namespace FFXU.Runtime.SelfTests
                         lastChoiceSig = "";
                         choiceStep++;
                     }
-                    if (now >= nextTap)
+                    if (now >= nextTap
+                        && SelfTestInput.TapIfIdle(host, snap.Messages.Count > 0 ? ConfirmScan : TalkScan, 2))
                     {
                         // Talk to merchant or advance greeting text.
-                        host.TapUpdates(snap.Messages.Count > 0 ? ConfirmScan : TalkScan, 2);
                         nextTap = now + 0.4;
                     }
                 }
@@ -807,9 +807,9 @@ namespace FFXU.Runtime.SelfTests
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now - start > StallSeconds)
                 { Finish(false, $"shop did not close via Cancel (page={ui.Shop.State.Page}, mask=0x{host.View.Current?.Menus.MainMask:x})"); yield break; }
-                if (now >= nextTap && (!ui.Shop.Open || ui.Shop.State.InputReady))
+                if (now >= nextTap && (!ui.Shop.Open || ui.Shop.State.InputReady)
+                    && SelfTestInput.TapIfIdle(host, CancelScan, 2))
                 {
-                    host.TapUpdates(CancelScan, 2);
                     nextTap = now + 0.35;
                 }
                 yield return null;

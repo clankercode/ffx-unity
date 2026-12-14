@@ -576,6 +576,7 @@ namespace FFXU.Runtime.Media
             // The opening story movie is part of the story, not of the start-up "intro": the owner's "Skip intro" left
             // the Otherworld match unseen (2026-12-04). Only runs that end themselves (checks, devsaves) skip it now.
             if (state.playing && (FfxuKeys.PressedFree(GameHost.Instance, FfxuAction.SkipMovie)
+                || UI.IntroSkipRules.PadMovieSkipPressed(GameHost.Instance, Gamepad.current)
                 || (state.id == OpeningMovieId && SkipsOpening)) && Skip()) return;
             if (_failed)
             {
@@ -1385,7 +1386,7 @@ namespace FFXU.Runtime.Media
                 if (elapsed >= .25)
                 {
                     double sample = (frame - _frame) * SecondsPerFrame / elapsed;
-                    _rate += .5 * (Math.Clamp(sample, .125, 8) - _rate);
+                    _rate += .5 * (Math.Clamp(sample, .125, UserSettings.MaxSpeed) - _rate); // lane B318: the speeds the game takes
                     _at = now;
                     _frame = frame;
                 }

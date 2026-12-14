@@ -403,6 +403,8 @@ render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines a
 measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
 sets the campfire's reach for a whole run.
 
+`--selftest-intro-skip-hint` (lane B323, `Runtime/SelfTests/IntroSkipHintSelfTest.cs`): with `--skip-intro=off --language=en --assume-focus [--intro-hint-wait-campfire] [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the cold-start intro (`0x15c`/`0x15d`), verifies the bottom-right hint is hidden until a non-skip press, shows the live keyboard (`B`) and pad (`Menu`) badges, refreshes without stacking, and skips cleanly to the idle Title menu with zero leaked input; with `--devsave=7 --language=en --assume-focus` triggers Game Over (`SavesTestHook(1)` / `AtelJumpGameOver`) and verifies the same flow on the re-entered intro; with `--intro-hint-fmv --devsave=22 --language=en --assume-focus [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the FMV phase (keyboard badge `End`, mouse-click suffix with `Skip FMV` visible bottom-left, and pad Start skip).
+
 `--selftest-torch-bob=DIR` (dev builds, lane B97) logs per-frame Remastered fire bases and raw capture bounds across
 game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--torch-bob-frames=N`,
 `--torch-bob-map=M,E`, `--torch-bob-campfire`) to `DIR/frames.jsonl` and `DIR/summary.txt`. Add `--torch-bob-clip` to
@@ -624,7 +626,10 @@ Lane B76 added:
 - **`--fx-verify`.** Runs the effects capture's steps as they were before lane B76 beside the fast ones on every
   capture (the decode, each draw's primitives, Sanitise, the blend's starts) and compares them bit for bit. It logs
   `ffx fx-verify: N captures, M blended starts, K mismatches` every 120 captures and `ffx fx-verify: MISMATCH ...`
-  for the first 20 that differ. A check, not a bench: it costs what the old paths did.
+  for the first 20 that differ. The same total is logged once more when the player ends (a self-test's finish, a
+  window's close, the PC menu's quit), followed by ` at the end of the run`, and with 0 for every count when no
+  capture was compared: the last `ffx fx-verify:` line of a log always sums up the run (lane B315). A check, not a
+  bench: it costs what the old paths did.
 
 ## Developer-save sweep
 
@@ -995,6 +1000,13 @@ The game's message windows fade by the game's own opening and closing: the drawn
 - `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`).
 - `--results-glass-cost` measures 3 rounds × 4 s of gradient baseline (`off`), `glass-x1` and `glass-x9` uncapped on the live results screen (run on x-left with `--exclusive` for GPU times).
 
+`--selftest-results-smooth --devsave=79 --battle=17,0,1 --language=en --assume-focus` (lane B314, `ResultsSmoothSelfTest`) checks that the battle results screen animates every size, row and page change smoothly with `ResultsSizeAnimator` (no single-frame pop larger than 1/8 of a row's height outside an active curve), across both a live battle end and staged member join/leave, dense/tight, gil-counting, spoils-tray, and gear-exchange transitions (works in both Remastered and `--look=classic`):
+
+- `--results-smooth-clip=DIR` and `--results-smooth-staged-clip=DIR` capture 60 fps `FrameClip` sequences (`frames.csv` + JPEGs).
+- `--results-smooth-log=FILE` writes per-frame rect deltas and pop flags to CSV.
+- `--results-smooth-observe` logs every jump without failing (for baseline before/after comparisons).
+- `--results-smooth-cost` runs 3 rounds × 4 s uncapped for settled and animating states, reporting `BattleEndView` own time, main-thread work minus waits, render/GPU times (mean/p95/p99), and managed bytes/frame.
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.
@@ -1009,6 +1021,7 @@ Run two player processes sequentially under `timeout` in private GUI isolation. 
 - `--selftest-sensor=always-toggle --devsave=7 --battle=6,0,0`: aims without Sensor (asserts hidden), cancels aim, opens Settings › Game, toggles the Sensor row from Off to Always on, resumes, and aims again (asserts HP and Sensor help show live without a restart).
 - `--selftest-sensor=on`: verifies Sensor on a battle that already has a Sensor weapon (e.g. `--devsave=12 --battle=34,0,0`) or a `--loadpack` save (e.g. save 51 `bsil05_50` Valefor vs Garuda, with `--sensor-walk`).
 - `--selftest-sensor=scan --devsave=52 --battle=34,0,0 --party=03010504ff000206`: casts Kimahri's Scan, checks the Scan popup window, closes it, and checks that aiming at the scanned fiend afterwards shows HP, affinities, active status and help.
+- Overkill line (lane B319): wherever the checks read the HP they also read the overkill line. Each aim's `ffx sensor:` log line carries `overkill=<threshold> line='Overkill <n>' noOverkill=<bool> monster=<id> kernel=<n> box=<w>x<h>`, and the Scan popup's carries `overkill=<n> line='Overkill <n>'`. The check fails when the line is not what the state formats, when the overkill row's visibility disagrees with whether a line is shown, and, unless the battle has `NO_OVERKILL`, when the threshold differs from the aimed fiend's monster record: its `overkill` value is read from the game's files by the enemy editor's reader (`FfxGame.EditorMonsterGet`, on a worker, at most 15 s). Pass `--sensor-cycle` to step the aim to a second fiend, verify its overkill and assert the box width stays unchanged (`sensor-on-2-<look>.png`). A `--loadpack` that edits that record therefore fails the check.
 
 Pictures go to `--sensor-shots=DIR` (under the data folder). Fails in about 5 s if updates freeze or an open menu stalls.
 

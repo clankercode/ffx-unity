@@ -52,7 +52,14 @@ intro still wins. Self-ending runs (`Boot.IsSelfEnding`) and `--devsave` skip
 it unless `--skip-intro=off`, a run override that is never saved. Skip intro
 skips only the start-up: the opening story movie (the Otherworld match,
 `OPN_us`) is part of the story and plays unless the run is automated,
-`--skip-intro=on` or `--skip-opening` (`MovieView.SkipsOpeningMovie`). `[` / `]`
+`--skip-intro=on` or `--skip-opening` (`MovieView.SkipsOpeningMovie`). During
+skippable intro phases (the startup autosave notice, `0x15c` `memochek` logo,
+`0x15d` `loopdemo` campfire opening/attract after launch, Game Over, Soft Reset,
+or title idle) and skippable FMVs, pressing a non-skip key, pad button, or mouse
+click shows a bottom-right skip hint (`IntroSkipHintView`, lane B323) naming the
+player's live skip binding and device (`B` / `Menu` / `Options` for intro,
+`FfxuAction.SkipMovie` / pad Start for FMVs) and withholds the non-skip press so
+nothing leaks into the Title menu. `[` / `]`
 and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
 and show it for about 1.5 s. Ctrl+Shift+Right skips a playing movie (via
 `MovieView.Skip()`) or fast-forwards an in-engine cutscene at top game speed
@@ -543,6 +550,14 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     (`LIBRA_STATE` 2..=6), the Scan popup shows name, HP / Max HP, STR, MAG, all
     four elemental rows, status immunities (`g_LibraLines`) and full Scan help
     (`MsGetMenuChrInfo(chr, 2)`), styled for both Remastered and Classic looks.
+    The overkill threshold (lane B319): wherever that HP shows, the help box's
+    first row shows the fiend's overkill threshold (`Overkill 1234`, the
+    monster record's `overkill` value: the killing action's HP damage must
+    reach at least it; `MsCalcCommand` resets a counter to it per action, so
+    the line shows the fixed threshold, not the counter). Hidden when the
+    threshold is 0 or the battle runs with `NO_OVERKILL` (`0x0112a914`) set,
+    so no blank gap or empty box appears. The Scan popup lists the same number
+    as a third stat (`OVERKILL`) after STR and MAG.
     Self-check: `--selftest-sensor[=none|on|scan]` (`Battle/SensorSelfTest.cs`).
   - **Hover highlights only, exact pixel picking, click-to-aim and confirm lock (lane B85).**
     Hovering a 3D battler, a target-list row or a CTB row highlights that battler in ice-white
@@ -612,7 +627,11 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 - **The results** (`BattleEndView`) follow the game's own count, so Confirm, a
   click or a tap skips it as in the game. Each character has the bar to the
   next sphere level with a pip per level gained; "+N AP" and "+N gil" stay on
-  screen and fill as they are counted. Before the results open, `MsBattleProcess`
+  screen and fill as they are counted. Size, row, spoils-tray, and page
+  changes (member joins/leaves, dense/tight switches, gil counting, and the
+  gear exchange) animate smoothly in real time with `ResultsSizeAnimator` (one
+  cubic Hermite ease-in-out curve, C1 retargeting, frame-drop `dt` clamping,
+  fixed numeric widths, zero settled layout rebuilds). Before the results open, `MsBattleProcess`
   fades the battle to black (`Sg_FadeOut(10)`, held as an opaque black screen
   filter until `TkBtlEndCtrl` state 8 calls `Sg_FadeIn(15)`) and frees the
   battle (`MS_BATTLE_FREE`). While `TkBtlEnd` runs inside `TkMenuMainLoop`,
