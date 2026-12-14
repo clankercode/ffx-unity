@@ -317,5 +317,49 @@ ffxu.log('rm:' .. tostring(ffxu.menu.remove('shared')))
             Assert.That(m.Actions, Is.Empty);
             Assert.That(m.Sections, Is.Empty);
         }
+
+        [Test]
+        public void Api16RunActionAndButtonPushFreshStateBeforeInvoking()
+        {
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            Write("state-check", @"
+ffxu.menu.action('plain', 'Plain', function() ffxu.log('plain:' .. tostring(ffxu.state.battle) .. ':' .. tostring(ffxu.state.map)) end)
+ffxu.menu.row('row', 'Row', {
+  { id = 'b1', label = 'Btn', fn = function() ffxu.log('btn:' .. tostring(ffxu.state.battle) .. ':' .. tostring(ffxu.state.map)) end },
+})
+ffxu.cheats.grant_item('power_sphere', 1, function() ffxu.log('cb:' .. tostring(ffxu.state.map)) end)
+", Api16Toml("state-check", true));
+            _state.Battle = false;
+            _state.Map = 66;
+            var host = new ModHost(_services, _state, id => id == "grant-ap" || id == "state-check" ? true : (bool?)false);
+            host.LoadAll(_dir, bundledDir);
+            Assert.That(host.Find("grant-ap").Running, Is.True);
+            Assert.That(host.Find("state-check").Running, Is.True);
+            int grantsAtLoad = cheats.ItemGrants.Count;
+
+            // State changes while no update/battle_start handler exists on either mod
+            _state.Battle = true;
+            _state.Map = 131;
+
+            Assert.That(host.RunAction("state-check", "plain"), Is.Null);
+            Assert.That(host.RunActionButton("state-check", "row", "b1"), Is.Null);
+            Assert.That(cheats.Logs("state-check"), Does.Contain("plain:true:131"));
+            Assert.That(cheats.Logs("state-check"), Does.Contain("btn:true:131"));
+
+            // Bundled grant-ap sees ffxu.state.battle == true and refuses synchronously without queuing native grants
+            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "power"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "100"), Is.Null);
+            Assert.That(cheats.ItemGrants.Count, Is.EqualTo(grantsAtLoad), "grant-ap must refuse spheres synchronously in battle");
+            Assert.That(cheats.ApGrants, Is.Empty, "grant-ap must refuse AP synchronously in battle");
+            Assert.That(cheats.Calls, Has.Some.Contains("toast grant-ap: Grant AP & Spheres: not in battle"));
+
+            // Pending grant callback also sees fresh state
+            _state.Map = 225;
+            cheats.Answers[1] = "{\"ok\":true,\"items\":[{\"item\":8262,\"asked\":1,\"added\":1,\"dropped\":0,\"count_before\":0,\"count_after\":1}]}";
+            host.PollCheats();
+            Assert.That(cheats.Logs("state-check"), Does.Contain("cb:225"));
+        }
     }
 }

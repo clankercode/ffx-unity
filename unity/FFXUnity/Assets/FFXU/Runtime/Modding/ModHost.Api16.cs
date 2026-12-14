@@ -255,6 +255,7 @@ namespace FFXU.Modding
             ModMenuButton button = null;
             foreach (var b in action.Buttons) if (b.Id == buttonId) { button = b; break; }
             if (button == null) return "the mod no longer has that button";
+            PushState(m);
             Invoke(m, button.Fn, m.Args0, EventBudgetMs, $"menu action '{actionId}:{buttonId}'");
             return m.Running ? null : m.Error;
         }
@@ -415,6 +416,7 @@ namespace FFXU.Modding
             }
             t.Set("items", DynValue.NewTable(items));
             m.Args1[0] = DynValue.NewTable(t);
+            PushState(m);
             Invoke(m, g.Done, m.Args1, EventBudgetMs, "grant_item callback");
         }
 
