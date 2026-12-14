@@ -1250,6 +1250,7 @@ mod tests {
             error: String::new(),
             held: Vec::new(),
             texanim: Vec::new(),
+            char_texanim: Vec::new(),
             layer_state: Vec::new(),
             dream: Vec::new(),
             shatter: Vec::new(),
