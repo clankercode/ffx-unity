@@ -403,6 +403,8 @@ render thread and the GPU (mean/p95/p99), as `ffxu intro-fire bench` log lines a
 measures the fire on once per firelight reach (lane B65; 56 is the old pass, 30 the default). `--fire-light-reach=N`
 sets the campfire's reach for a whole run.
 
+`--selftest-intro-skip-hint` (lane B323, `Runtime/SelfTests/IntroSkipHintSelfTest.cs`): with `--skip-intro=off --language=en --assume-focus [--intro-hint-wait-campfire] [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the cold-start intro (`0x15c`/`0x15d`), verifies the bottom-right hint is hidden until a non-skip press, shows the live keyboard (`B`) and pad (`Menu`) badges, refreshes without stacking, and skips cleanly to the idle Title menu with zero leaked input; with `--devsave=7 --language=en --assume-focus` triggers Game Over (`SavesTestHook(1)` / `AtelJumpGameOver`) and verifies the same flow on the re-entered intro; with `--intro-hint-fmv --devsave=22 --language=en --assume-focus [--intro-hint-ui-scale=PCT] [--intro-hint-shot-dir=DIR]` tests the FMV phase (keyboard badge `End`, mouse-click suffix with `Skip FMV` visible bottom-left, and pad Start skip).
+
 `--selftest-torch-bob=DIR` (dev builds, lane B97) logs per-frame Remastered fire bases and raw capture bounds across
 game speeds (`--torch-bob-speeds=1,2,4`, `--torch-bob-always1x=both|on|off`, `--torch-bob-frames=N`,
 `--torch-bob-map=M,E`, `--torch-bob-campfire`) to `DIR/frames.jsonl` and `DIR/summary.txt`. Add `--torch-bob-clip` to
