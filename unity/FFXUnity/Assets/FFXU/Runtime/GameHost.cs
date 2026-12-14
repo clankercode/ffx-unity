@@ -633,6 +633,23 @@ namespace FFXU.Runtime
             TellGameFocus();
             return true;
         }
+        /// <summary>
+        /// Lane B322 review: every owner's auto-input hold lets go at once, as the last owner's release would, without
+        /// asking the owners: for <see cref="Fail"/>, after which nothing ticks that could (an exception in a frame's
+        /// work while a cutscene skip ran unfocused left the game told active and the unfocused frame limit lifted for
+        /// as long as the window stayed open). Returns whether anything was held.
+        /// </summary>
+        internal bool DropAutoInput()
+        {
+            if (!_autoInput.Clear()) return false;
+            if (!_focused && !StartupPackPending) ReleaseHeldGame();
+            TellGameFocus();
+            return true;
+        }
+        /// <summary>The EditMode tests' way in to <see cref="Fail"/> (it logs an error, as a failed host does).</summary>
+        internal void FailForTest(string why) => Fail(why);
+        /// <summary>The EditMode tests' way in to <see cref="StopGame"/> (without a game it only lets the holds go).</summary>
+        internal void StopGameForTest() => StopGame();
         /// <summary>The focus the native game is told it has: the window's, or FFXU's own input standing in.</summary>
         private bool GameFocused => _focused || StartupPackPending || _autoInput.Held;
         /// <summary>Raised when the window gains or loses focus (after <c>--assume-focus</c> is applied).</summary>
@@ -654,6 +671,9 @@ namespace FFXU.Runtime
         private bool Fail(string why)
         {
             Error = why;
+            // The host does not tick again after a failure, so no view would let go of FFXU's own input hold (a cutscene
+            // skip that was running): it goes here (lane B322 review, <see cref="DropAutoInput"/>).
+            DropAutoInput();
             if (_selfTest != null) _selfTest.Finish(false, why);
             else Debug.LogError($"ffx: {why}");
             return false;
@@ -682,6 +702,8 @@ namespace FFXU.Runtime
         private void StopGame()
         {
             _audio?.Detach();
+            // Lane B322 review: nobody sends input to a game that is going (a cutscene skip's auto-input hold goes with it)
+            _autoInput.Clear();
             if (Game == null) return;
             try { _input.ReleaseHeld(Game); }
             finally

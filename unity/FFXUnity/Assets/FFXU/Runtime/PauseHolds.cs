@@ -39,6 +39,17 @@ namespace FFXU.Runtime
         public bool HeldBy(object owner) => _owners.Contains(owner);
 
         /// <summary>
+        /// Every owner lets go at once, without asking them (lane B322 review: the host failed, so no view ticks to let
+        /// go of its auto-input hold). Returns whether anything was held.
+        /// </summary>
+        public bool Clear()
+        {
+            bool held = _owners.Count != 0;
+            _owners.Clear();
+            return held;
+        }
+
+        /// <summary>
         /// Who holds it apart from <paramref name="except"/>: the named owners in no fixed order, then "another view" (or
         /// "N other views") for anonymous ones; "" when nobody else does.
         /// </summary>

@@ -1,9 +1,13 @@
 // FFXU (lane B322, subtitle-skip-focus): FFXU's own input reaches the game while the window is unfocused.
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace FFXU.Tests
 {
@@ -196,6 +200,59 @@ namespace FFXU.Tests
             Assert.That(BackgroundPolicy.Lifted(WindowState.Unfocused, false, 30, true), Is.False, "Full speed lifts nothing");
             Assert.That(BackgroundPolicy.Lifted(WindowState.Unfocused, true, -1, true), Is.False, "Unlimited lifts nothing");
             Assert.That(BackgroundPolicy.Lifted(WindowState.Unfocused, true, 30, false), Is.False, "nobody sending input");
+        }
+
+        // ---- the host fails (review of lane B322): it does not tick again, so it lets the hold go itself ----
+
+        [Test]
+        public void AFailedHostLetsAnUnfocusedWindowsAutoInputGo()
+        {
+            var host = UnfocusedHost();
+            object skip = new object(), other = new object();
+            host.HoldAutoInput(skip, true);
+            host.HoldAutoInput(other, true);
+            _told.Clear();
+
+            host.FailForTest("a test's failure");
+            LogAssert.Expect(LogType.Error, "ffx: a test's failure");
+            Assert.That(host.Error, Is.EqualTo("a test's failure"));
+            Assert.That(host.AutoInputHeld, Is.False, "no owner is left: no view ticks again to let its own hold go");
+            Assert.That(_told, Is.EqualTo(new[] { false }), "the game is told the focus the window really has");
+            // and a host that has nothing held tells the game nothing
+            host.FailForTest("once more");
+            LogAssert.Expect(LogType.Error, "ffx: once more");
+            Assert.That(_told.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AFailedHostKeepsAFocusedWindowsGameToldActive()
+        {
+            var host = _go!.AddComponent<GameHost>();
+            host.ForceFocusForTest(true);
+            host.HoldAutoInput(new object(), true);
+            _told.Clear();
+
+            host.FailForTest("a focused failure");
+            LogAssert.Expect(LogType.Error, "ffx: a focused failure");
+            Assert.That(host.AutoInputHeld, Is.False);
+            Assert.That(_told, Is.EqualTo(new[] { true }), "a focused window keeps the focus it has");
+
+            // the drop is no plant: a hold asked for afterwards is taken again
+            Assert.That(host.HoldAutoInput(new object(), true), Is.True);
+            Assert.That(host.AutoInputHeld, Is.True);
+            Assert.That(_told, Is.EqualTo(new[] { true, true }));
+        }
+
+        [Test]
+        public void AHostThatStopsItsGameLetsTheHoldGo()
+        {
+            var host = UnfocusedHost();
+            host.HoldAutoInput(new object(), true);
+            _told.Clear();
+
+            host.StopGameForTest(); // these tests have no game: only the holds go
+            Assert.That(host.AutoInputHeld, Is.False, "nobody sends input to a game that is going");
+            Assert.That(_told, Is.Empty, "and nothing is told to it");
         }
     }
 }
