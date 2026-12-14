@@ -1054,25 +1054,124 @@ namespace FFXU.Tests.EditMode
             }
         }
 
-        [TestCase("SkeletonNode_0", true, 0)]
-        [TestCase("SkeletonNode_22", true, 22)]
-        [TestCase("SkeletonNode2_0", true, 0)]
-        [TestCase("SkeletonNode2_22", true, 22)]
-        [TestCase("SkeletonNode2_25", true, 25)]
-        [TestCase("SkeletonNode12_480", true, 480)]
-        [TestCase("SkeletonNode_", false, -1)]
-        [TestCase("SkeletonNode2_", false, -1)]
-        [TestCase("SkeletonNode_-1", false, -1)]
-        [TestCase("SkeletonNode_ 1", false, -1)]
-        [TestCase("SkeletonNodeA_1", false, -1)]
-        [TestCase("MeshNode2Shape", false, -1)]
-        [TestCase("", false, -1)]
-        [TestCase(null, false, -1)]
-        public void TryParseSkeletonElementMatchesPrimaryAndNumberedCopyNames(string name, bool expectedOk, int expectedElement)
+        [TestCase("SkeletonNode_0", true, 0, true)]
+        [TestCase("SkeletonNode_22", true, 22, true)]
+        [TestCase("SkeletonNode_2147483647", true, int.MaxValue, true)]
+        [TestCase("SkeletonNode2_0", true, 0, false)]
+        [TestCase("SkeletonNode2_22", true, 22, false)]
+        [TestCase("SkeletonNode2_25", true, 25, false)]
+        [TestCase("SkeletonNode12_480", true, 480, false)]
+        [TestCase("SkeletonNode_", false, -1, false)]
+        [TestCase("SkeletonNode2_", false, -1, false)]
+        [TestCase("SkeletonNode_-1", false, -1, false)]
+        [TestCase("SkeletonNode_ 1", false, -1, false)]
+        [TestCase("SkeletonNode_2147483648", false, -1, false)]
+        [TestCase("SkeletonNode_9999999999", false, -1, false)]
+        [TestCase("SkeletonNodeA_1", false, -1, false)]
+        [TestCase("MeshNode2Shape", false, -1, false)]
+        [TestCase("", false, -1, false)]
+        [TestCase(null, false, -1, false)]
+        public void TryParseSkeletonElementMatchesPrimaryAndNumberedCopyNames(
+            string name, bool expectedOk, int expectedElement, bool expectedPrimary)
         {
-            bool ok = StateView3D.BoneDriver.TryParseSkeletonElement(name, out int element);
+            bool ok = StateView3D.BoneDriver.TryParseSkeletonElement(name, out int element, out bool isPrimary);
             Assert.That(ok, Is.EqualTo(expectedOk));
             Assert.That(element, Is.EqualTo(expectedElement));
+            Assert.That(isPrimary, Is.EqualTo(expectedPrimary));
+        }
+
+        [Test]
+        public void TryParseSkeletonElementAndDualSkeletonPosingAllocateZeroBytes()
+        {
+            long probe = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            if (probe < 0) Assert.Ignore(FFXU.Runtime.Allocation.AllocCounter.NotMeasurable);
+
+            string[] samples =
+            {
+                "SkeletonNode_0", "SkeletonNode_22", "SkeletonNode2_25", "SkeletonNode12_480",
+                "SkeletonNode_", "SkeletonNode_9999999999", "MeshNode2Shape", "persp", ""
+            };
+            // Warm up JIT
+            for (int i = 0; i < samples.Length; i++)
+                StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out _, out _);
+
+            long beforeParse = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            int sum = 0;
+            for (int rep = 0; rep < 200; rep++)
+                for (int i = 0; i < samples.Length; i++)
+                    if (StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out int e, out _)) sum += e;
+            long parseBytes = FFXU.Runtime.Allocation.AllocCounter.Since(beforeParse);
+            Assert.That(sum, Is.GreaterThan(0));
+            Assert.That(parseBytes, Is.EqualTo(0L), "TryParseSkeletonElement must allocate 0 bytes");
+
+            var rootGo = new GameObject("m130-alloc");
+            var mesh0 = new Mesh();
+            var mesh2 = new Mesh();
+            try
+            {
+                Transform[] MakeTree(string prefix)
+                {
+                    var b0 = new GameObject(prefix + "0").transform; b0.SetParent(rootGo.transform, false);
+                    var b1 = new GameObject(prefix + "1").transform; b1.SetParent(b0, false); b1.localPosition = new Vector3(0.5f, 0.25f, -0.5f);
+                    var b2 = new GameObject(prefix + "2").transform; b2.SetParent(b1, false); b2.localPosition = new Vector3(-0.25f, 0.75f, 0.25f);
+                    return new[] { b0, b1, b2 };
+                }
+                var primary = MakeTree("SkeletonNode_");
+                var secondary = MakeTree("SkeletonNode2_");
+                var go0 = new GameObject("MeshNode0Shape"); go0.transform.SetParent(rootGo.transform, false);
+                var skin0 = go0.AddComponent<SkinnedMeshRenderer>(); skin0.bones = primary;
+                var go2 = new GameObject("MeshNode2Shape"); go2.transform.SetParent(rootGo.transform, false);
+                var skin2 = go2.AddComponent<SkinnedMeshRenderer>(); skin2.bones = secondary;
+                var inst = new ClassicLibrary.Instance(rootGo);
+                inst.Parts.Add(new ClassicLibrary.Part(skin0, mesh0, default, 0, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(skin2, mesh2, default, 1, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                var a1 = SkinnedActor(
+                    GameElement(new Vector3(1f, 15f, -4f), Quaternion.Euler(10f, 25f, -5f)),
+                    GameElement(new Vector3(3f, 22f, -6f), Quaternion.Euler(-15f, 45f, 20f)),
+                    GameElement(new Vector3(5f, 30f, -8f), Quaternion.Euler(20f, -30f, 15f)));
+                var a2 = SkinnedActor(
+                    GameElement(new Vector3(2f, 16f, -3f), Quaternion.Euler(15f, 35f, 0f)),
+                    GameElement(new Vector3(4f, 24f, -5f), Quaternion.Euler(-10f, 60f, 10f)),
+                    GameElement(new Vector3(7f, 32f, -7f), Quaternion.Euler(25f, -15f, 5f)));
+
+                // Warm up managed Tick
+                driver.Tick(a1, null, 1, 1f);
+                driver.Tick(a2, a1, 2, 0.5f);
+                long beforeTick = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                for (int f = 0; f < 20; f++)
+                    driver.Tick(a2, a1, 2, (f & 1) == 0 ? 0.25f : 0.75f);
+                Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeTick), Is.EqualTo(0L),
+                    "steady-state dual-skeleton BoneDriver.Tick must allocate 0 bytes");
+
+                // Warm up Burst PoseBatch (roster + scratch buffers)
+                using (var batch = new PoseBatch())
+                {
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a1, null, decoded: 3, alpha: 1f, over: null);
+                    batch.Execute();
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a2, a1, decoded: 4, alpha: 0.5f, over: null);
+                    batch.Execute();
+
+                    long beforeBatch = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int f = 0; f < 20; f++)
+                    {
+                        batch.BeginFrame();
+                        batch.Enqueue(driver, a2, a1, decoded: 4, alpha: (f & 1) == 0 ? 0.25f : 0.75f, over: null);
+                        batch.Execute();
+                    }
+                    Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeBatch), Is.EqualTo(0L),
+                        "steady-state dual-skeleton PoseBatch.Execute must allocate 0 bytes");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh0);
+                Object.DestroyImmediate(mesh2);
+            }
         }
 
         [Test]
