@@ -8,6 +8,7 @@ using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI.SphereGrid;
+using FFXU.Runtime.UI.Text;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -227,6 +228,7 @@ namespace FFXU.Runtime.UI
         private int _footerMode = int.MinValue;
         private int _footerActMask = int.MinValue;
         private string _footerLang = "";
+        private int _footerKeys = -1;
         private bool _hoverVisible;
         private float _lastHoverTx = float.NaN;
         private float _lastHoverTy = float.NaN;
@@ -625,7 +627,7 @@ namespace FFXU.Runtime.UI
             _footerLeft.Add(_footerUnlockedWrap);
             _footerChipRow = new UnlockedChipRow(_footerLeft, _footerUnlockedWrap, _footerUnlockChips, _footerUnlockedLabel);
 
-            _footerHints = new Label("Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  L1/R1: Switch  ·  Esc: Back")
+            _footerHints = new Label(FooterHints(choosing: false))
             {
                 pickingMode = PickingMode.Ignore,
             };
@@ -1565,6 +1567,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _board.SphereCount; i++)
                 h = Mix(h, ((ulong)_board.Spheres[i].ItemId << 8) | _board.Spheres[i].Count);
             h = Mix(h, _driver.Active ? 1UL : 0UL);
+            h = Mix(h, (ulong)ButtonGlyphs.Version);
             return h;
         }
 
@@ -1702,7 +1705,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_btnSweep, sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable);
             if (sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable)
             {
-                string keyHint = fromMoveMode ? "[Z/□] " : "";
+                string keyHint = fromMoveMode ? "[" + ButtonGlyphs.Label(GameButton.Square) + "] " : "";
                 string verb = standingHere ? "Sweep Here" : "Move & Sweep";
                 _btnSweep.text = $"{keyHint}{verb} (+{sweepLights}, {_previewSweep.TotalSlv} S.Lv)";
                 bool enabled = canSweep && !_driver.Active && !confirmBlocking;
@@ -1979,6 +1982,19 @@ namespace FFXU.Runtime.UI
             _stockTooltip.style.translate = new Translate(tx, ty);
         }
 
+        /// <summary>
+        /// The footer's hint line. Its game keys are named by <see cref="ButtonGlyphs"/> (lane B361), so they follow
+        /// the player's device and bindings; the other words are fixed.
+        /// </summary>
+        private static string FooterHints(bool choosing) => choosing
+            ? "Confirm: Move  ·  " + ButtonGlyphs.Label(GameButton.Square)
+                + ": Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  Esc: Cancel"
+            : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  " + FooterMemberKeys()
+                + ": Switch  ·  Esc: Back";
+
+        private static string FooterMemberKeys() =>
+            ButtonGlyphs.Label(GameButton.L1) + "/" + ButtonGlyphs.Label(GameButton.R1);
+
         private void RenderFooter(Snapshot s, UiText text, int activeChr, int cursorNode, bool panelRead)
         {
             var node = cursorNode >= 0 && cursorNode < _board.NodeCount ? _board.Nodes[cursorNode] : default;
@@ -1986,7 +2002,8 @@ namespace FFXU.Runtime.UI
             int actMask = cursorNode >= 0 && cursorNode < _board.NodeCount ? node.ActMask : 0;
             string lang = text.Language ?? "";
             if (activeChr != _footerMember || kind != _footerKind || cursorNode != _footerCursor
-                || (int)_mode != _footerMode || actMask != _footerActMask || lang != _footerLang)
+                || (int)_mode != _footerMode || actMask != _footerActMask || lang != _footerLang
+                || ButtonGlyphs.Version != _footerKeys)
             {
                 _footerMember = activeChr;
                 _footerKind = kind;
@@ -1994,6 +2011,7 @@ namespace FFXU.Runtime.UI
                 _footerMode = (int)_mode;
                 _footerActMask = actMask;
                 _footerLang = lang;
+                _footerKeys = ButtonGlyphs.Version;
 
                 bool hasKind = _board.TryGetKind((ushort)kind, out var bkind);
                 string named = NodeDisplayName(text, (ushort)kind, hasKind, bkind);
@@ -2002,10 +2020,7 @@ namespace FFXU.Runtime.UI
                 PopulateUnlockedRow(_footerUnlockedWrap, _footerUnlockedLabel, null,
                     _footerUnlockChips, _footerChipRow, cursorNode, activeChr);
 
-                string hints = _mode == SphereGridMode.ChooseMoveTarget
-                    ? "Confirm: Move  ·  Z / □: Move & Sweep  ·  Drag: Pan  ·  Scroll: Zoom  ·  Esc: Cancel"
-                    : "Drag: Pan  ·  Scroll: Zoom  ·  Click Node: Route & Sweep  ·  L1/R1: Switch  ·  Esc: Back";
-                Ui.Text(_footerHints, hints);
+                Ui.Text(_footerHints, FooterHints(_mode == SphereGridMode.ChooseMoveTarget));
             }
 
             if (panelRead)
