@@ -310,5 +310,457 @@ namespace FFXU.Tests
             Assert.That((bool)shouldMenu.Invoke(null, new object[] { "explore", tutorial }), Is.False,
                 "explore on the Al Bhed ship tutorial save keeps walking to Rikku");
         }
+
+        [Test]
+        public void ArcTessellationKeepsChordErrorUnderQuarterPixelAtAnyZoom()
+        {
+            float[] scales = new float[] { 0.18f, 0.26f, 0.62f, 1.25f, 2.40f, 3.20f };
+            float[] worldRadii = new float[] { 40f, 95f, 145f };
+            float[] sweeps = new float[] { 0.6f, 1.5707963f, 2.6f };
+            float[] halfWidths = new float[] { 2.0f, 8.0f };
+            var pts = new UnityEngine.Vector2[FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxArcSegments + 1];
+
+            foreach (float scale in scales)
+            {
+                foreach (float worldR in worldRadii)
+                {
+                    float r = worldR * scale;
+                    foreach (float halfW in halfWidths)
+                    {
+                        // Full cluster circle rule
+                        int ringSegs = FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.ArcSegmentCount(
+                            r, UnityEngine.Mathf.PI * 2f, halfW,
+                            FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxChordErrorPx,
+                            FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxRingSegments);
+                        float ringStep = (UnityEngine.Mathf.PI * 2f) / ringSegs;
+                        float ringSagitta = (r + halfW) * (1f - UnityEngine.Mathf.Cos(ringStep * 0.5f));
+                        Assert.That(ringSagitta, Is.LessThanOrEqualTo(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxChordErrorPx + 0.01f),
+                            $"ring sagitta at scale={scale} worldR={worldR} halfW={halfW} segs={ringSegs}");
+
+                        // Link arc rule
+                        foreach (float sweep in sweeps)
+                        {
+                            var sc = new UnityEngine.Vector2(500f, 400f);
+                            var sa = sc + new UnityEngine.Vector2(r, 0f);
+                            var sb = sc + new UnityEngine.Vector2(UnityEngine.Mathf.Cos(sweep) * r, UnityEngine.Mathf.Sin(sweep) * r);
+                            int count = FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildArcPoints(sa, sb, sc, halfW, pts);
+                            Assert.That(count, Is.GreaterThanOrEqualTo(3));
+
+                            for (int k = 0; k < count - 1; k++)
+                            {
+                                var mid = (pts[k] + pts[k + 1]) * 0.5f;
+                                float err = UnityEngine.Mathf.Abs((mid - sc).magnitude - r);
+                                Assert.That(err, Is.LessThanOrEqualTo(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxChordErrorPx + 0.01f),
+                                    $"arc chord error at scale={scale} worldR={worldR} sweep={sweep:F2} seg={k}/{count - 1}");
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Zoomed-in large arc must exceed the old 8-segment cap so no facet edges show.
+            var center = UnityEngine.Vector2.zero;
+            float zoomedR = 130f * 3.20f;
+            int zoomedCount = FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildArcPoints(
+                new UnityEngine.Vector2(zoomedR, 0f),
+                new UnityEngine.Vector2(0f, zoomedR),
+                center, 8f, pts);
+            Assert.That(zoomedCount - 1, Is.GreaterThan(16), "zoomed-in 90-deg arc must adaptively subdivide beyond 8 segments");
+        }
+
+        [Test]
+        public void StripJoinsShareVerticesWithZeroGapAndUniformWidth()
+        {
+            const float halfW = 6.5f;
+            var sc = new UnityEngine.Vector2(200f, 200f);
+            float r = 180f;
+            var arcPts = new UnityEngine.Vector2[FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxArcSegments + 1];
+            int arcCount = FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildArcPoints(
+                sc + new UnityEngine.Vector2(r, 0f),
+                sc + new UnityEngine.Vector2(-r * 0.5f, r * 0.8660254f),
+                sc, halfW, arcPts);
+
+            var verts = new UnityEngine.Vector2[arcCount * 2];
+            var indices = new ushort[(arcCount - 1) * 6];
+            FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildStripGeometry(
+                arcPts, arcCount, halfW, closed: false, verts, indices, out int vCount, out int iCount);
+
+            Assert.That(vCount, Is.EqualTo(arcCount * 2));
+            Assert.That(iCount, Is.EqualTo((arcCount - 1) * 6));
+
+            // Every consecutive pair of segments must share the exact same join vertex indices and positions (zero gap).
+            for (int seg = 0; seg < arcCount - 2; seg++)
+            {
+                // Segment `seg` quad: (a0, b0, b1) + (a0, b1, a1) -> trailing edge is (b0, b1)
+                ushort prevTrailLeft = indices[seg * 6 + 1];
+                ushort prevTrailRight = indices[seg * 6 + 2];
+                // Segment `seg + 1` quad: leading edge is (a0, a1)
+                ushort nextLeadLeft = indices[(seg + 1) * 6 + 0];
+                ushort nextLeadRight = indices[(seg + 1) * 6 + 5];
+
+                Assert.That(nextLeadLeft, Is.EqualTo(prevTrailLeft), $"left edge index continuity at join {seg}");
+                Assert.That(nextLeadRight, Is.EqualTo(prevTrailRight), $"right edge index continuity at join {seg}");
+                Assert.That(UnityEngine.Vector2.Distance(verts[prevTrailLeft], verts[nextLeadLeft]), Is.EqualTo(0f));
+                Assert.That(UnityEngine.Vector2.Distance(verts[prevTrailRight], verts[nextLeadRight]), Is.EqualTo(0f));
+
+                // Perpendicular distance from each join vertex to both adjacent segment centerlines equals halfW.
+                var dPrev = (arcPts[seg + 1] - arcPts[seg]).normalized;
+                var nPrev = new UnityEngine.Vector2(-dPrev.y, dPrev.x);
+                var dNext = (arcPts[seg + 2] - arcPts[seg + 1]).normalized;
+                var nNext = new UnityEngine.Vector2(-dNext.y, dNext.x);
+                var offRight = verts[prevTrailRight] - arcPts[seg + 1];
+                Assert.That(UnityEngine.Mathf.Abs(UnityEngine.Vector2.Dot(offRight, nPrev) - halfW), Is.LessThan(1e-3f));
+                Assert.That(UnityEngine.Mathf.Abs(UnityEngine.Vector2.Dot(offRight, nNext) - halfW), Is.LessThan(1e-3f));
+            }
+
+            // Closed ring: final segment wraps seamlessly back onto vertex 0/1 with zero gap.
+            const int ringN = 36;
+            var ringPts = new UnityEngine.Vector2[ringN];
+            for (int k = 0; k < ringN; k++)
+            {
+                float a = k * (UnityEngine.Mathf.PI * 2f / ringN);
+                ringPts[k] = new UnityEngine.Vector2(UnityEngine.Mathf.Cos(a) * 100f, UnityEngine.Mathf.Sin(a) * 100f);
+            }
+            var rVerts = new UnityEngine.Vector2[ringN * 2];
+            var rIndices = new ushort[ringN * 6];
+            FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildStripGeometry(
+                ringPts, ringN, 2.5f, closed: true, rVerts, rIndices, out int rvCount, out int riCount);
+            Assert.That(rvCount, Is.EqualTo(ringN * 2));
+            Assert.That(riCount, Is.EqualTo(ringN * 6));
+            int lastBase = (ringN - 1) * 6;
+            Assert.That(rIndices[lastBase + 1], Is.EqualTo(rIndices[0]), "closed ring left seam wraps to vertex 0");
+            Assert.That(rIndices[lastBase + 2], Is.EqualTo(rIndices[5]), "closed ring right seam wraps to vertex 1");
+        }
+
+        [Test]
+        public void StripMiterCapsSharpTurnsWithoutSpikes()
+        {
+            const float halfW = 8f;
+            float maxAllowed = halfW * FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.MaxMiterRatio + 1e-3f;
+            var verts = new UnityEngine.Vector2[6];
+            var indices = new ushort[12];
+
+            // 90-degree turn: exact miter length is sqrt(2) * halfW (< MaxMiterRatio * halfW).
+            var rightAngle = new[]
+            {
+                new UnityEngine.Vector2(0f, 0f),
+                new UnityEngine.Vector2(100f, 0f),
+                new UnityEngine.Vector2(100f, 100f),
+            };
+            FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildStripGeometry(
+                rightAngle, 3, halfW, closed: false, verts, indices, out int v90, out _);
+            Assert.That(v90, Is.EqualTo(6));
+            float off90 = UnityEngine.Vector2.Distance(verts[2], rightAngle[1]);
+            Assert.That(off90, Is.EqualTo(halfW * UnityEngine.Mathf.Sqrt(2f)).Within(1e-3f));
+
+            // Sharp turns (20 deg, 5 deg interior angle) and exact 180 deg hairpin reversal must not shoot out.
+            float[] interiorAnglesDeg = new[] { 40f, 20f, 5f, 0f };
+            foreach (float deg in interiorAnglesDeg)
+            {
+                float rad = deg * UnityEngine.Mathf.Deg2Rad;
+                var hairpin = new[]
+                {
+                    new UnityEngine.Vector2(0f, 0f),
+                    new UnityEngine.Vector2(100f, 0f),
+                    new UnityEngine.Vector2(100f - 100f * UnityEngine.Mathf.Cos(rad), 100f * UnityEngine.Mathf.Sin(rad)),
+                };
+                FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.BuildStripGeometry(
+                    hairpin, 3, halfW, closed: false, verts, indices, out int vc, out _);
+                Assert.That(vc, Is.EqualTo(6));
+                for (int i = 2; i <= 3; i++)
+                {
+                    Assert.That(float.IsNaN(verts[i].x) || float.IsNaN(verts[i].y), Is.False);
+                    float dist = UnityEngine.Vector2.Distance(verts[i], hairpin[1]);
+                    Assert.That(dist, Is.LessThanOrEqualTo(maxAllowed),
+                        $"sharp turn {deg} deg miter vertex {i} spiked to {dist:F2}px (limit {maxAllowed:F2}px)");
+                }
+            }
+        }
+
+        [Test]
+        public void LinkColorsAndOutlinedAtlasCellMaintainContrastInBothLooks()
+        {
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.EdgeLockColor.r, Is.GreaterThanOrEqualTo(0.90f));
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.EdgeLockColor.a, Is.GreaterThanOrEqualTo(0.90f));
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.EdgeClassicLockColor.r, Is.GreaterThanOrEqualTo(0.90f));
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.EdgeClassicLockColor.a, Is.GreaterThanOrEqualTo(0.90f));
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.EdgeBaseColor.a, Is.GreaterThanOrEqualTo(0.85f));
+            Assert.That(FFXU.Runtime.UI.SphereGrid.SphereGridCanvas.EdgeClassicBaseColor.a, Is.GreaterThanOrEqualTo(0.85f));
+
+            var renderLink = typeof(FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas).GetMethod(
+                "RenderEdgeLinkCell", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.That(renderLink, Is.Not.Null);
+            var pixels = new UnityEngine.Color32[FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.AtlasSize
+                * FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.AtlasSize];
+            renderLink.Invoke(null, new object[] { pixels, FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.CellEdgeLink });
+
+            int cx = (FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.CellEdgeLink % FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.GridCols)
+                * FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.CellSize;
+            int cy = (FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.CellEdgeLink / FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.GridCols)
+                * FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.CellSize;
+            int stride = FFXU.Runtime.UI.SphereGrid.SphereGridIconAtlas.AtlasSize;
+
+            // Center row (ly = 32, av = 0.0) is bright core; outer casing row (ly = 12, av = 0.61) is dark framing outline.
+            var corePx = pixels[(cy + 32) * stride + (cx + 32)];
+            var borderPx = pixels[(cy + 12) * stride + (cx + 32)];
+            Assert.That(corePx.r, Is.GreaterThanOrEqualTo(240), "link ribbon core must stay bright");
+            Assert.That(corePx.a, Is.GreaterThanOrEqualTo(245), "link ribbon core must be opaque");
+            Assert.That(borderPx.r, Is.LessThanOrEqualTo(40), "link ribbon outer casing must be dark for bright-background contrast");
+            Assert.That(borderPx.a, Is.GreaterThanOrEqualTo(180), "link ribbon outer casing must be clearly visible");
+        }
+
+        [Test]
+        public void UnlockedCharactersLookupReadsGameActMaskFromBuiltBoard()
+        {
+            var src = new FFXU.Runtime.UI.SphereGrid.SphereGridBoard();
+            src.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            src.SetKind(0, bits: 0x0000, amount: 0, glyph: 0x01); // Empty
+            src.SetKind(1, bits: 0x0100, amount: 4, glyph: 0x0a); // HP +200
+            src.SetKind(2, bits: 0x0400, amount: 0, command: 0x3001, glyph: 0x0e); // Ability
+            src.SetKind(3, bits: 0x8000, amount: 0, glyph: 0x00); // Lv.3 Lock
+
+            src.AddNode(0, 0, kind: 1, actMask: 0x55);   // node 0: Tidus(0), Auron(2), Wakka(4), Rikku(6)
+            src.AddNode(40, 0, kind: 2, actMask: 0x02);  // node 1: Yuna(1)
+            src.AddNode(80, 0, kind: 1, actMask: 0x00);  // node 2: unactivated
+            src.AddNode(120, 0, kind: 3, actMask: 0x7f); // node 3: lock (ignored)
+            src.AddNode(160, 0, kind: 0, actMask: 0x01); // node 4: empty (ignored)
+            src.AddNode(200, 0, kind: 0xffff, actMask: 0x7f); // node 5: invalid
+
+            // Round-trip through FXSB binary snapshot to verify end-to-end board state.
+            var buf = new byte[FFXU.Runtime.UI.SphereGrid.SphereGridBoard.Bytes];
+            Assert.That(src.Encode(buf), Is.EqualTo(FFXU.Runtime.UI.SphereGrid.SphereGridBoard.Bytes));
+            var board = new FFXU.Runtime.UI.SphereGrid.SphereGridBoard();
+            Assert.That(board.Parse(buf, buf.Length), Is.True);
+
+            var dst = new int[FFXU.Runtime.UI.SphereGrid.SphereGridBoard.MaxCharacters];
+            int n0 = board.UnlockedCharactersOf(0, dst);
+            Assert.That(n0, Is.EqualTo(4));
+            Assert.That(new[] { dst[0], dst[1], dst[2], dst[3] }, Is.EqualTo(new[] { 0, 2, 4, 6 }));
+
+            int n1 = board.UnlockedCharactersOf(1, dst);
+            Assert.That(n1, Is.EqualTo(1));
+            Assert.That(dst[0], Is.EqualTo(1));
+
+            Assert.That(board.UnlockedCharactersOf(2, dst), Is.EqualTo(0));
+            Assert.That(board.UnlockedCharactersOf(3, dst), Is.EqualTo(0));
+            Assert.That(board.UnlockedCharactersOf(4, dst), Is.EqualTo(0));
+            Assert.That(board.UnlockedCharactersOf(5, dst), Is.EqualTo(0));
+            Assert.That(board.UnlockedCharactersOf(-1, dst), Is.EqualTo(0));
+            Assert.That(board.UnlockedCharactersOf(99, dst), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void HoverAndCursorCardsDisplayUnlockedCharactersForActiveNode()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.SetKind(0, bits: 0x0000, amount: 0, glyph: 0x01); // Empty
+            board.SetKind(1, bits: 0x0100, amount: 4, glyph: 0x0a); // HP +200
+            board.SetKind(2, bits: 0x8000, amount: 0, glyph: 0x00); // Lv.3 Lock
+            board.AddNode(0, 0, kind: 1, actMask: 0x45);   // node 0: Tidus(0), Auron(2), Rikku(6)
+            board.AddNode(40, 0, kind: 1, actMask: 0x00);  // node 1: unactivated
+            board.AddNode(80, 0, kind: 2, actMask: 0x00);  // node 2: lock
+            board.CursorNode = 0;
+
+            var text = new UiText();
+            var names = (System.Collections.Generic.Dictionary<int, string>)typeof(UiText)
+                .GetField("_grid", Flags).GetValue(text);
+            names.Add(1, "HP +200");
+            names.Add(2, "Lv.3 Lock");
+
+            var update = type.GetMethod("UpdateHoverTooltip", Flags);
+            var hoverBox = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-hover");
+            var hoverTitle = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(root, "sphere-hover-title");
+            var unlockedWrap = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-hover-unlocked");
+            var unlockedLabel = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(root, "sphere-hover-unlocked-label");
+
+            // 1. Pointer hover on multi-character unlocked node.
+            type.GetField("_pointerInside", Flags).SetValue(view, true);
+            type.GetField("_hoveredNode", Flags).SetValue(view, 0);
+            update.Invoke(view, new object[] { text, 0 });
+            Assert.That(hoverBox.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            Assert.That(hoverTitle.text, Is.EqualTo("HP +200"));
+            Assert.That(unlockedWrap.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            Assert.That(unlockedLabel.text, Is.EqualTo("Unlocked by"));
+            for (int c = 0; c < FFXU.Runtime.UI.SphereGrid.SphereGridBoard.MaxCharacters; c++)
+            {
+                var chip = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, $"sphere-hover-unlock-{c}");
+                bool expect = c == 0 || c == 2 || c == 6;
+                Assert.That(chip.style.display.value != UnityEngine.UIElements.DisplayStyle.None, Is.EqualTo(expect),
+                    $"pointer hover chip {c} visibility");
+            }
+
+            // 2. Pointer hover on unactivated stat node shows "Not yet unlocked".
+            type.GetField("_hoveredNode", Flags).SetValue(view, 1);
+            update.Invoke(view, new object[] { text, 0 });
+            Assert.That(unlockedLabel.text, Is.EqualTo("Not yet unlocked"));
+
+            // 3. Pointer hover on lock node hides unlocked row.
+            type.GetField("_hoveredNode", Flags).SetValue(view, 2);
+            update.Invoke(view, new object[] { text, 0 });
+            Assert.That(unlockedWrap.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+
+            // 4. Keys/pad cursor (no pointer hover) shows hover card for CursorNode with unlocked chips.
+            type.GetField("_pointerInside", Flags).SetValue(view, false);
+            type.GetField("_hoveredNode", Flags).SetValue(view, -1);
+            board.CursorNode = 0;
+            update.Invoke(view, new object[] { text, 6 });
+            Assert.That(hoverBox.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            Assert.That(hoverTitle.text, Is.EqualTo("HP +200"));
+            Assert.That(unlockedLabel.text, Is.EqualTo("Unlocked by"));
+            var rikkuChip = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-hover-unlock-6");
+            Assert.That(rikkuChip.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
+            Assert.That(rikkuChip.ClassListContains("sg-unlock-chip-active"), Is.True, "active character chip highlighted");
+
+            // 5. Settled hover allocates 0 bytes when hovered node and position do not change.
+            update.Invoke(view, new object[] { text, 6 });
+            long beforeAlloc = System.GC.GetAllocatedBytesForCurrentThread();
+            update.Invoke(view, new object[] { text, 6 });
+            long settledAlloc = System.GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
+            Assert.That(settledAlloc, Is.EqualTo(0L), "settled cursor card update must allocate 0 bytes");
+
+            // 6. Fit zoom hides the floating cursor card (footer already shows it), while pointer hover still shows it.
+            type.GetField("_scale", Flags).SetValue(view, 0.26f);
+            update.Invoke(view, new object[] { text, 6 });
+            Assert.That(hoverBox.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "floating cursor card should hide at Fit zoom");
+            type.GetField("_pointerInside", Flags).SetValue(view, true);
+            type.GetField("_hoveredNode", Flags).SetValue(view, 0);
+            update.Invoke(view, new object[] { text, 6 });
+            Assert.That(hoverBox.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "pointer hover card must remain visible at Fit zoom");
+
+            // 7. Unjoined character in ActMask and Japanese language switch refresh both hover card and footer chips.
+            var langProp = typeof(UiText).GetProperty("Language", Flags);
+            var renderFooter = type.GetMethod("RenderFooter", Flags);
+            langProp.SetValue(text, "en");
+            renderFooter.Invoke(view, new object[] { new FFXU.Api.Snapshot(), text, 0, 0, false });
+            var footerNode = (UnityEngine.UIElements.Label)type.GetField("_footerNode", Flags).GetValue(view);
+            Assert.That(footerNode.text, Does.Contain("Tidus").And.Contain("HP +200"));
+
+            board.JoinedMask = 0x01; // only Tidus joined; Auron(2) and Rikku(6) not yet in party
+            var chrNames = (string[])type.GetField("_chrNames", Flags).GetValue(view);
+            chrNames[0] = "ティーダ";
+            chrNames[2] = "アーロン";
+            chrNames[6] = "リュック";
+            names[1] = "ＨＰ＋２００";
+            langProp.SetValue(text, "jp");
+            renderFooter.Invoke(view, new object[] { new FFXU.Api.Snapshot(), text, 0, 0, false });
+            update.Invoke(view, new object[] { text, 0 });
+            Assert.That(hoverTitle.text, Is.EqualTo("ＨＰ＋２００"));
+            Assert.That(footerNode.text, Does.Contain("ティーダ").And.Contain("ＨＰ＋２００"));
+            var footerRikku = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-footer-unlock-6");
+            Assert.That(footerRikku.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "unjoined character present in ActMask still displays its name chip");
+            var footerRikkuLbl = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.Label>(footerRikku);
+            Assert.That(footerRikkuLbl.text, Is.EqualTo("リュック"));
+        }
+
+        [Test]
+        public void LinkTessellationCacheReusesGeometryWhileZoomUnchangedAndInvalidatesOnScaleOrBoardChange()
+        {
+            var board = new FFXU.Runtime.UI.SphereGrid.SphereGridBoard();
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.SetKind(1, bits: 0x0100, amount: 4, glyph: 0x0a);
+            board.AddNode(100, 0, kind: 1);   // 0
+            board.AddNode(0, 100, kind: 1);   // 1
+            board.AddNode(0, 0, kind: 1);     // 2 (arc anchor)
+            board.AddLink(0, 1, anchor: 2);   // 0: curved arc
+            board.AddLink(0, 2);              // 1: straight
+            board.RebuildAdjacencyIfNeeded();
+
+            using var canvas = new FFXU.Runtime.UI.SphereGrid.SphereGridCanvas();
+            canvas.BeginLinkCacheFrame(board, 1.25f);
+            canvas.ResolveLinkStrip(board, 0, 1.25f, 4f, out var pts0, out var mit0, out int s0, out int c0);
+            canvas.ResolveLinkStrip(board, 1, 1.25f, 4f, out _, out _, out _, out int c1);
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(2));
+            Assert.That(canvas.LastLinkCacheHits, Is.EqualTo(0));
+            Assert.That(c0, Is.GreaterThan(4));
+            Assert.That(c1, Is.EqualTo(2));
+
+            // Panning frame at same zoom: 100% cache hits, identical cached buffers, zero allocations.
+            canvas.BeginLinkCacheFrame(board, 1.25f);
+            long beforeAlloc = System.GC.GetAllocatedBytesForCurrentThread();
+            canvas.ResolveLinkStrip(board, 0, 1.25f, 4f, out var pts0Hit, out var mit0Hit, out int s0Hit, out int c0Hit);
+            canvas.ResolveLinkStrip(board, 1, 1.25f, 4f, out _, out _, out _, out _);
+            long allocBytes = System.GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
+            Assert.That(canvas.LastLinkCacheHits, Is.EqualTo(2));
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(2));
+            Assert.That(pts0Hit, Is.SameAs(pts0));
+            Assert.That(mit0Hit, Is.SameAs(mit0));
+            Assert.That(s0Hit, Is.EqualTo(s0));
+            Assert.That(c0Hit, Is.EqualTo(c0));
+            Assert.That(allocBytes, Is.EqualTo(0L), "cached link lookup during panning must allocate 0 bytes");
+
+            // Zoom change invalidates cache and re-tessellates at new scale.
+            canvas.BeginLinkCacheFrame(board, 2.50f);
+            canvas.ResolveLinkStrip(board, 0, 2.50f, 4f, out _, out _, out _, out int cZoomed);
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(3));
+            Assert.That(cZoomed, Is.GreaterThan(c0), "zooming in must increase adaptive arc subdivisions");
+
+            // Board geometry change invalidates cache at the same scale.
+            board.AddNode(200, 0, kind: 1);
+            board.RebuildAdjacencyIfNeeded();
+            canvas.BeginLinkCacheFrame(board, 2.50f);
+            canvas.ResolveLinkStrip(board, 0, 2.50f, 4f, out _, out _, out _, out _);
+            Assert.That(canvas.LastLinkCacheMisses, Is.EqualTo(4));
+        }
+
+        [Test]
+        public void ZoomWhileDraggingKeepsCursorAnchoredAndFooterAvoidsToolbarOverlap()
+        {
+            const System.Reflection.BindingFlags Flags = System.Reflection.BindingFlags.Instance
+                | System.Reflection.BindingFlags.NonPublic;
+            var root = new UnityEngine.UIElements.VisualElement();
+            using var view = new SphereGridView(root);
+            var type = typeof(SphereGridView);
+            var board = (FFXU.Runtime.UI.SphereGrid.SphereGridBoard)type.GetField("_board", Flags).GetValue(view);
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.AddNode(-1000, -1000, kind: 1);
+            board.AddNode(1000, 1000, kind: 1);
+            board.RebuildAdjacencyIfNeeded();
+
+            // Simulate active drag at scale 1.0, centered at (0, 0), pointer at (800, 400) on 1280x720.
+            var area = new UnityEngine.Rect(0f, 0f, 1280f, 720f);
+            var pointer = new UnityEngine.Vector2(800f, 400f);
+            type.GetField("_scale", Flags).SetValue(view, 1.0f);
+            type.GetField("_targetScale", Flags).SetValue(view, 1.0f);
+            type.GetField("_center", Flags).SetValue(view, UnityEngine.Vector2.zero);
+            type.GetField("_targetCenter", Flags).SetValue(view, UnityEngine.Vector2.zero);
+            type.GetField("_dragging", Flags).SetValue(view, true);
+            type.GetField("_lastPointerPos", Flags).SetValue(view, pointer);
+            type.GetField("_lastDragPos", Flags).SetValue(view, pointer);
+
+            var originMethod = type.GetMethod("CanvasOrigin", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            var origin = (UnityEngine.Vector2)originMethod.Invoke(null, new object[] { area });
+            var worldBefore = view.ViewCenter + (pointer - origin) / view.ViewScale;
+
+            var zoomMethod = type.GetMethod("ZoomAroundPoint", Flags, null,
+                new[] { typeof(UnityEngine.Vector2), typeof(float), typeof(UnityEngine.Rect) }, null);
+            Assert.That(zoomMethod, Is.Not.Null);
+            zoomMethod.Invoke(view, new object[] { pointer, 1.5f, area });
+
+            // Immediate scale & anchor update while dragging keeps the world point under the cursor fixed.
+            Assert.That(view.ViewScale, Is.EqualTo(1.5f).Within(1e-3f));
+            var worldAfter = view.ViewCenter + (pointer - origin) / view.ViewScale;
+            Assert.That(UnityEngine.Vector2.Distance(worldAfter, worldBefore), Is.LessThan(1e-2f),
+                "zooming while dragging must keep the world point under the pointer anchored");
+
+            // Footer responsive max-width keeps clear of bottom-right zoom toolbar at 4:3, 150%-scaled, and 21:9 widths.
+            var syncFooter = type.GetMethod("SyncFooterMaxWidth", Flags);
+            var footer = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(root, "sphere-title");
+            foreach (float width in new[] { 682f, 853f, 1024f, 1280f, 1920f })
+            {
+                syncFooter.Invoke(view, new object[] { width });
+                float maxW = footer.style.maxWidth.value.value;
+                Assert.That(maxW, Is.LessThanOrEqualTo(width - 379f).Or.EqualTo(220f).Within(1f),
+                    $"footer max-width ({maxW:F0}px) must leave room for toolbar at width {width:F0}px");
+            }
+        }
     }
 }

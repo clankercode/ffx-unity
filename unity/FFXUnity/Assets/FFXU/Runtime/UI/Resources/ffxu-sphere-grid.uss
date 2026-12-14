@@ -748,17 +748,17 @@
     opacity: 0.42;
 }
 
-/* ---- Hover Tooltip (lightweight floating card near cursor) ---- */
+/* ---- Hover Tooltip (lightweight floating card near pointer or keyboard/pad cursor) ---- */
 .sg-hover {
     position: absolute;
     left: 0;
     top: 0;
-    max-width: 280px;
-    padding: 5px 10px;
-    background-color: rgba(7, 16, 26, 0.92);
+    max-width: 300px;
+    padding: 6px 10px;
+    background-color: rgba(7, 16, 26, 0.94);
     border-width: 1px;
-    border-color: rgba(132, 200, 186, 0.52);
-    border-radius: 5px;
+    border-color: rgba(132, 200, 186, 0.56);
+    border-radius: 6px;
 }
 
 .sg-hover-title {
@@ -767,7 +767,7 @@
     font-size: 14px;
     -unity-font-style: bold;
     color: #f6e6c4;
-    white-space: nowrap;
+    white-space: normal;
 }
 
 .sg-hover-sub {
@@ -776,6 +776,78 @@
     font-size: 12px;
     color: #a8d4ce;
     white-space: normal;
+}
+
+.sg-hover-unlocked {
+    margin-top: 5px;
+    padding-top: 4px;
+    border-top-width: 1px;
+    border-top-color: rgba(132, 200, 186, 0.24);
+    flex-direction: column;
+}
+
+.sg-footer-unlocked {
+    margin-top: 4px;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.sg-hover-unlocked-label {
+    margin: 0 6px 2px 0;
+    padding: 0;
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #88bcb4;
+    white-space: nowrap;
+}
+
+.sg-hover-unlocked-none {
+    -unity-font-style: normal;
+    color: #7ea0a2;
+}
+
+.sg-hover-unlocked-chips {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.sg-unlock-chip {
+    flex-direction: row;
+    align-items: center;
+    margin: 2px 4px 1px 0;
+    padding: 1px 6px 1px 5px;
+    background-color: rgba(14, 34, 48, 0.84);
+    border-width: 1px;
+    border-color: rgba(124, 182, 188, 0.36);
+    border-radius: 9px;
+}
+
+.sg-unlock-chip-active {
+    background-color: rgba(34, 62, 76, 0.94);
+    border-color: #f0c97a;
+}
+
+.sg-unlock-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 4px;
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.sg-unlock-name {
+    margin: 0;
+    padding: 0;
+    font-size: 11px;
+    color: #e4f2ee;
+    white-space: nowrap;
+}
+
+.sg-unlock-chip-active > .sg-unlock-name {
+    color: #ffe6b3;
+    -unity-font-style: bold;
 }
 
 /* ---- Bottom-Left Cursor Info & Hints Strip ---- */
@@ -899,7 +971,8 @@
 .sg-classic .sg-mode-pill,
 .sg-classic .sg-insp-close,
 .sg-classic .sg-panel-row,
-.sg-classic .sg-region-tag {
+.sg-classic .sg-region-tag,
+.sg-classic .sg-unlock-chip {
     border-radius: 0;
 }
 
@@ -1052,8 +1125,31 @@
 }
 
 .sg-classic .sg-party-name,
-.sg-classic .sg-stock-text {
+.sg-classic .sg-stock-text,
+.sg-classic .sg-unlock-name {
     color: #e2e6fa;
+}
+
+.sg-classic .sg-hover-unlocked {
+    border-top-color: rgba(124, 132, 180, 0.36);
+}
+
+.sg-classic .sg-hover-unlocked-label {
+    color: #b4bce2;
+}
+
+.sg-classic .sg-unlock-chip {
+    background-color: rgba(18, 26, 72, 0.92);
+    border-color: #6c76ab;
+}
+
+.sg-classic .sg-unlock-chip-active {
+    background-color: rgba(34, 46, 112, 0.96);
+    border-color: #fff27a;
+}
+
+.sg-classic .sg-unlock-chip-active > .sg-unlock-name {
+    color: #fff27a;
 }
 
 .sg-classic .sg-party-slv {
