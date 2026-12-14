@@ -45,6 +45,9 @@ mirrored land: 2 parts, hidden while the mirror drew until lane B296) and `mcyt0
 | Gagazet pools | `mtgz06/07` | small pools | yes | none |
 | Domes and skies | `lchb08` | water shaders on domes or cylinders (not level) | n/a | none: Clear only, no mirror |
 | S.S. Liki, Luca harbour | `slik00`, `lchb18` | a level sea or harbour sheet beside non-level domes | n/a | none; the level sheet gets the planar mirror |
+| Sin — Near Airship | `sins00` | no `PhyreWaterShader` (2D-only painted room, 19 layers); the water and clouds on Sin's back are 3D FXDR field effects (`fp/tex/trxtex_0..31`) around y 0. Lane B352 stopped `RebuiltRoom`'s `FfxuRoomFloor` from writing walk-mesh depth into `activeDepthTexture`, fixing both the harsh walk-mesh cutout edges and the exposed sky/Airship background behind clipped FXDR water/clouds (same class fixed across 12 rebuilt 2D rooms: `sins00`, `mtgz03`, `znkd12`, `znkd13`, `bvyt01–04`, `azit00/05/07`, `djyt05`) | n/a (2D room) | none |
+| Sin — Sea of Sorrow | `sins02` | 2 `PhyreWaterShader` materials (`Znkd08_Water_01/03a`), 13 sloping channel meshes across y −4.2..+5.1 (import units; −42..+51 world) | yes | none |
+| Sin — interior & tower | `sins03`, `sins04`, `sins05`, `sins06`, `sins07` | no `PhyreWaterShader` / `PhyreWaveShader` materials | n/a | none |
 
 The game's water: two scrolling textures, two scrolling normal maps that tilt the reflection cube, a specular term,
 and with `REFRACTION_ENABLED` a premultiplied layer drawn after the transparent queue (3800) that shifts the picture

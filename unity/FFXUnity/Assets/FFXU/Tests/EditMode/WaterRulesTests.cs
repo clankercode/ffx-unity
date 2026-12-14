@@ -622,5 +622,21 @@ namespace FFXU.Tests
                     }
             }
         }
+
+        // ---- lane B352 (sin-water): rebuilt 2D room floors must never write active depth over FXDR water/floor effects ----
+
+        [Test]
+        public void RebuiltTwoDRoomFloorNeverWritesDepthOverFxdrWaterEffects()
+        {
+            // sins00 (Sin - Near Airship), znkd12, znkd13, bvyt03, guad03, bsvr06: 2D painted rooms whose water, clouds,
+            // caustics or floor glow are 3D FXDR effects at/below y=0. Writing walk-mesh depth in UniversalForward or
+            // DepthOnly into activeDepthTexture clips those effects to the sharp walk-mesh polygon.
+            string shaderPath = System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "Rooms3D", "Resources", "FfxuRoomFloor.shader");
+            string text = System.IO.File.ReadAllText(shaderPath);
+            Assert.That(text, Does.Contain("Name \"FloorShadow\""), "real-time shadow receiver pass stays");
+            Assert.That(text, Does.Not.Contain("Name \"FloorDepth\""), "walk-mesh floor must not write active depth in UniversalForward");
+            Assert.That(text, Does.Not.Contain("\"LightMode\"=\"UniversalForward\""), "no UniversalForward depth write on walk-mesh floor");
+            Assert.That(text, Does.Not.Contain("\"LightMode\"=\"DepthOnly\""), "no DepthOnly prepass depth write on walk-mesh floor");
+        }
     }
 }

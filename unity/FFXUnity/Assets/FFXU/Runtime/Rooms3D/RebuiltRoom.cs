@@ -121,6 +121,23 @@ namespace FFXU.Runtime.Rooms3D
         internal MeshRenderer? FloorOf(int scene) => _floors.TryGetValue(scene, out var f) ? f.Renderer : null;
         /// <summary>Lane B149: true while the rebuild is drawing and the shown 2D scene has an active walk-mesh floor.</summary>
         internal bool HasActiveFloor => _drawing && _floors.TryGetValue(Scene, out var f) && f.Renderer != null && f.Renderer.enabled;
+        /// <summary>
+        /// Lane B352: active walk-mesh floor mesh and transform while the rebuild is drawing, so
+        /// <see cref="Looks.GroundShadowView"/> can project soft shadows directly onto the walk-mesh floor without
+        /// writing walk-mesh depth into <c>activeDepthTexture</c>.
+        /// </summary>
+        internal bool TryGetActiveFloor(out Mesh mesh, out Matrix4x4 localToWorld)
+        {
+            if (_drawing && _floors.TryGetValue(Scene, out var f) && f.Renderer != null && f.Renderer.enabled && f.Mesh != null)
+            {
+                mesh = f.Mesh;
+                localToWorld = f.Renderer.localToWorldMatrix;
+                return true;
+            }
+            mesh = null!;
+            localToWorld = Matrix4x4.identity;
+            return false;
+        }
         /// <summary>Lane B149: census/test audit of all built plane materials.</summary>
         internal void AuditPlanes(out int undressedReceiving, out int undressedDepthNormals, out int maskDepthPrepass)
         {
