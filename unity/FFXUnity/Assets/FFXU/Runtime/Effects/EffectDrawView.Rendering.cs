@@ -43,6 +43,17 @@ namespace FFXU.Runtime.Effects
         private readonly GrowthHold _growth = new();
         private int _growthAppliedRevision = -1;
         private uint _growthAppliedUpdate;
+        // lane B331: track the (Revision, lookRevision) for which EffectReplacements.CaptureDraws ran so AtOneTake and
+        // Build share one per-capture filter pass without running it twice
+        private int _drawFilterRevision = -1;
+        private int _drawFilterLookRevision = -1;
+        private void EnsureDrawFiltersCaptured()
+        {
+            if (_drawFilterRevision == Revision && _drawFilterLookRevision == _lookRevision) return;
+            _drawFilterRevision = Revision;
+            _drawFilterLookRevision = _lookRevision;
+            Remaster.EffectReplacements.CaptureDraws(Capture, _idOfFn ??= IdOf, _level);
+        }
         /// <summary>Lane B248 review: draws of the shown capture drawn without the vertices they gained this update.</summary>
         internal int GrowthHeld => _growth.Held;
         /// <summary>Lane B296: draws of the shown capture the quad-by-quad exception drew whole (indices into its draws).</summary>
@@ -60,6 +71,8 @@ namespace FFXU.Runtime.Effects
             _growth.Reset();
             _growthAppliedRevision = -1;
             _growthAppliedUpdate = 0;
+            _drawFilterRevision = -1;
+            _drawFilterLookRevision = -1;
         }
         /// <summary>Lane R8/B93: the shown capture's draws of the game's underwater overlay (listed + found by kind).</summary>
         internal int UnderwaterDraws { get; private set; }
@@ -131,7 +144,7 @@ namespace FFXU.Runtime.Effects
         private byte[] _topologies = new byte[256];
         private static readonly int TexPropId = Shader.PropertyToID("_Tex");
 
-        internal EffectDrawView() => _mesh.MarkDynamic();
+        internal EffectDrawView() { _mesh.MarkDynamic(); _atMesh.MarkDynamic(); }
 
         /// <summary>
         /// Lane B27: the update whose capture is drawn. Updates come in bursts above 1× (two between drawn frames, then
@@ -217,6 +230,7 @@ namespace FFXU.Runtime.Effects
                 _seen = -1;
                 _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
                 _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
+                FlickerReset();
                 AtOneReset();
                 Shown = (0, 0, 0);
                 return;
@@ -231,18 +245,27 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = false;
                 _seen = -1;
             }
-            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); }
+            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); FlickerReset(); }
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
             // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)
             bool hidesFalls = Looks.FallingWater.FallingWaterRuntime.Hides;
             bool fallsChanged = _fallsHidden != hidesFalls;
             _fallsHidden = hidesFalls;
             if (fallsChanged) _pending = true;
+            // lane B67 / B331: a look switch decides again which draws a recreated effect stands in for (a paused game too),
+            // so AtOne resets/retakes on the same frame when F7 toggles Classic <-> Remastered
+            bool lookChanged = _lookRevision != Looks.LiveLook.Revision;
+            if (lookChanged)
+            {
+                _lookRevision = Looks.LiveLook.Revision;
+                _pending = true;
+                if (!levelChanged && Capture.Draws.Count > 0) EnsureDrawFiltersCaptured();
+            }
             // lane B43: the always-1x list's effects on their own clock above 1x (held under the Esc menu, as the
             // texture animations are; a paused game hands over no newer state, so they stop at the one shown)
             _atFetch = fetch;
             long atOne = BenchProbe.Begin();
-            AtOneFrame(state, speed, levelChanged, state.Menus.EscMenu, fallsChanged);
+            AtOneFrame(state, speed, levelChanged, state.Menus.EscMenu, fallsChanged || lookChanged);
             BenchProbe.End("fx.atone-frame", atOne);
             bool blend = Blends(speed);
             // back at 1× with --no-smooth-3d (or the blend switched off): the mesh may hold a blended moment of the shown capture, so it
@@ -255,9 +278,6 @@ namespace FFXU.Runtime.Effects
             if (uw != null && !levelChanged) uw.PrepareWet(GameHost.Instance, state, StateView3D.Instance, DistortionView.HasGrid(Capture));
             bool wet = uw?.Sense.WetByFlags ?? false;
             if (wet != _underwaterWet) { _underwaterWet = wet; _pending = true; }
-            // lane B67: a look switch decides again which draws a recreated effect stands in for (a paused game too)
-            bool lookChanged = _lookRevision != Looks.LiveLook.Revision;
-            if (lookChanged) { _lookRevision = Looks.LiveLook.Revision; _pending = true; }
             _newest = state.Update;
             long wanted = NoCursor ? state.Update : _cursor.Next(state.Update, speed);
             bool fresh = decoded != _seen || _level != state.World.Level || wanted != _wanted;
@@ -297,20 +317,30 @@ namespace FFXU.Runtime.Effects
                 Revision++;
                 // lane B261: stamp GrowthHold once on the capture before AtOneTake, EffectBlend.Begin and Build so
                 // every consumer sees the exact same held vertex counts and withholds held slots
-                if (valid) ApplyGrowthHold();
-                probe = BenchProbe.Begin();
-                if (valid) AtOneTake(state);
-                BenchProbe.End("fx.atone-take", probe);
-                Remaster.EffectReplacements.BeginCapture();
-                probe = BenchProbe.Begin();
-                if (valid) _blend.Begin(Capture, blend, WarpDistance * Mathf.Max(span, 1)); else _blend.Reset();
-                BenchProbe.End("fx.blend-begin", probe);
-                // lane B93: refresh wet flags against the newly decoded capture (and new room) before Build runs
+                if (valid)
+                {
+                    ApplyGrowthHold();
+                    // lane B331: capture per-draw replacement filters (e.g. FieldPyreflies) before AtOneTake so
+                    // AtOneReplaced skips replaced pyrefly cards and never double-draws them at >1x
+                    EnsureDrawFiltersCaptured();
+                }
+                // lane B93: refresh wet flags against the newly decoded capture (and new room) before AtOneTake and Build run
                 if (uw != null)
                 {
                     uw.PrepareWet(GameHost.Instance, state, StateView3D.Instance, valid && DistortionView.HasGrid(Capture));
                     _underwaterWet = uw.Sense.WetByFlags;
                 }
+                // lane B331: classify flickering-light field programs (zero allocations) before AtOneTake
+                probe = BenchProbe.Begin();
+                if (valid) FlickerObserve();
+                BenchProbe.End("fx.flicker", probe);
+                probe = BenchProbe.Begin();
+                if (valid) AtOneTake(state, _flicker.Changed);
+                BenchProbe.End("fx.atone-take", probe);
+                Remaster.EffectReplacements.BeginCapture();
+                probe = BenchProbe.Begin();
+                if (valid) _blend.Begin(Capture, blend, WarpDistance * Mathf.Max(span, 1)); else _blend.Reset();
+                BenchProbe.End("fx.blend-begin", probe);
             }
             else if (!_pending)
             {
@@ -402,8 +432,8 @@ namespace FFXU.Runtime.Effects
                 ApplyGrowthHold();
                 if (_growth.Held > 0) _blend.WithholdHeld(Capture.Draws);
             }
-            // lane B197: the per-draw replacements see the capture after GrowthHold, before its draws are gone through
-            Remaster.EffectReplacements.CaptureDraws(Capture, _idOfFn ??= IdOf, _level);
+            // lane B197 / B331: the per-draw replacements see the capture after GrowthHold, before its draws are gone through
+            EnsureDrawFiltersCaptured();
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
@@ -417,8 +447,6 @@ namespace FFXU.Runtime.Effects
                 if (falls != null && Looks.FallingWater.FallingWaterRules.Effect(id, out var fallPart)
                     && NoteFall(falls, id, fallPart, d, update, fetch))
                     continue;
-                // lane B43: drawn on its own clock (EffectDrawView.AtOne)
-                if (AtOneSkips(id)) continue;
                 // lanes R8 and B93: the game's underwater overlay, listed or found by kind; FFXU's underwater look stands
                 // in for it (Remastered, setting On)
                 if (IsUnderwaterOverlay(id, d, out bool listedOverlay))
@@ -434,6 +462,9 @@ namespace FFXU.Runtime.Effects
                 }
                 // lane B197: a per-draw replacement stands in for this one draw (a field pyrefly's card), not its effect
                 if (Remaster.EffectReplacements.SkipsDraw(i)) continue;
+                // lane B43 / B331: drawn on its own 1x clock (EffectDrawView.AtOne), after Remastered replacements so
+                // replaced fires/water keep priority and never double-draw
+                if (AtOneSkips(id, d.Key)) continue;
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;
