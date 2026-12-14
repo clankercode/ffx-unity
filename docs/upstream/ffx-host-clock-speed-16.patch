@@ -1,0 +1,35 @@
+diff --git a/crates/ffx-host/src/clock.rs b/crates/ffx-host/src/clock.rs
+--- a/crates/ffx-host/src/clock.rs
++++ b/crates/ffx-host/src/clock.rs
+@@ -257,8 +257,8 @@
+     }
+ }
+ 
+-/// The game speeds [`Clock::set_speed`] takes.
+-pub const SPEEDS: std::ops::RangeInclusive<f64> = 0.25..=8.0;
++/// The game speeds [`Clock::set_speed`] takes: 0.25 to 16 (FFXU's Settings page offers up to ×16; 8 upstream).
++pub const SPEEDS: std::ops::RangeInclusive<f64> = 0.25..=16.0;
+ 
+ impl Clock {
+     /// The game time now, in seconds: [`VIRTUAL_START`] plus the time
+diff --git a/docs/host.md b/docs/host.md
+--- a/docs/host.md
++++ b/docs/host.md
+@@ -123,7 +123,7 @@
+ - `--audio-wav FILE`: the mix in FMOD's WAV writer format (below, "FMOD").
+ - `--clock real|virtual`: the clock (below, "The clock").
+ - `--speed X` (else `FFX_HOST_SPEED`): the real clock runs X times as fast,
+-  0.25 to 8, for debugging (below, "The clock", "Game speed").
++  0.25 to 16, for debugging (below, "The clock", "Game speed").
+ - `--skip-opening`: on the real clock the start-up logos end on their first
+   frame too, as on the virtual clock (`Options::skip_opening`, below, "The
+   clock"). A build without the `swf` feature needs it on the real clock:
+@@ -1088,7 +1088,7 @@
+ round). On the real clock the game can run faster or slower than the
+ host: `Options::speed`, `--speed X` (else `FFX_HOST_SPEED`), and at run
+ time `shared.clock.set_speed(x)` from any thread (`Clock::set_speed`,
+-`Clock::speed`), 0.25 to 8 (clamped; not a number: 1). Game time (every
++`Clock::speed`), 0.25 to 16 (clamped; not a number: 1). Game time (every
+ clock the game reads: `Phyre_PTimerWin32_GetTime`,
+ `QueryPerformanceCounter`, `GetTickCount`, `timeGetTime`) runs `x` times
+ as fast as the host's; a change re-anchors it, so game time goes on from

@@ -95,3 +95,16 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-mods-scroll { flex-basis: 0; }
 .pc-mods-description { min-height: 22px; margin-top: 8px; color: #ace0d4; white-space: normal; flex-shrink: 0; }
 .pc-mods-note { margin-top: 4px; color: #f1e9cd; white-space: normal; flex-shrink: 0; }
+/* Lane B318 (speed-16x): a Settings row with a button per choice (PcMenuChoiceRow), the chosen one marked. The buttons
+   share the line after the name; where they don't fit beside it they go under it, and where they don't fit on one line
+   there, the second group goes under the first. A button is never narrower than its label. (No sibling combinators
+   here: Unity's USS has none, and a sheet with an import error imports empty; UssStyleSheetTests guards it.) */
+.pc-choice-row { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 4px 12px 4px 13px; background-color: #1c414b; border-width: 1px; border-color: #4c777a; }
+.pc-choice-row.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
+.pc-choice-name { flex-shrink: 0; min-width: 170px; margin: 0 10px 0 0; padding: 0; color: #f4f5ec; -unity-text-align: middle-left; }
+.pc-choice-line { flex-direction: row; flex-wrap: wrap; align-items: center; flex-grow: 1; flex-shrink: 1; flex-basis: auto; min-width: 0; margin: 0 -2px; }
+.pc-choice-group { flex-direction: row; flex-grow: 1; flex-shrink: 0; flex-basis: auto; margin: 2px 0; }
+.pc-choice { flex-grow: 1; flex-shrink: 0; flex-basis: auto; min-width: 44px; height: 30px; margin: 0 2px; padding: 0 5px; font-size: 16px; color: #ace0d4; background-color: #143944; border-width: 1px; border-color: #4c777a; border-radius: 3px; }
+.pc-choice:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
+.pc-choice-on, .pc-choice-on:hover { background-color: #10404c; border-color: #f3c787; color: #f1e9cd; -unity-font-style: bold; } /* darker than its row, also where the row is selected */
+.pc-binding-fixed .pc-choice { color: #8fa9a8; }
