@@ -224,6 +224,8 @@ double ffxu_movie_heard(double *rate);
  * lets it go on (0): voices, music and a movie's stream resume from where
  * they stopped. Returns 1 when there was an output to hold. */
 int ffxu_audio_set_paused(int on);
+/* Per-bus pause bitmask (bit b holds bus b: 0 music, 1 ambience, 2 voice, 3 effects, 4 movie). Returns 1 when ready. */
+int ffxu_audio_set_paused_buses(uint32_t mask);
 /* Allows the game mix's time-stretch at speeds other than 1x (the default),
  * or turns it off (the mix as it is at every speed). Process-wide. */
 int32_t ffxu_audio_set_stretch(int32_t on);

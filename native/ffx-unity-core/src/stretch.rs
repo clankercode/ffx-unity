@@ -495,6 +495,23 @@ impl GameRate {
         self.rate
     }
 
+    /// Re-bases the window and stall clock after an audio pause held game updates still, preserving the pre-pause
+    /// measured speed so the first block after resume does not dip to 1× on a false stall (lane B356).
+    pub fn resume(&mut self, updates: u32, now: f64) {
+        if !self.started {
+            return;
+        }
+        self.at = now;
+        self.at_last = now;
+        self.updates = updates;
+        self.seen = updates;
+        self.last_change = now;
+        self.quiet = 0.0;
+        self.anchor = None;
+        self.gap = 0.0;
+        self.trim = 0.0;
+    }
+
     /// The rate now, from the requested speed, the game's update count `updates` (wrapping), the seconds of mix
     /// stretched so far `mixed`, and the time `now` in seconds.
     #[must_use]

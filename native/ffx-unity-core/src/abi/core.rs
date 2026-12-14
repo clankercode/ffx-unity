@@ -405,6 +405,17 @@ pub extern "C" fn ffxu_audio_set_paused(on: i32) -> i32 {
     })
 }
 
+/// Per-bus pause mask (lane B356): bit `b` (`buses::MUSIC..buses::MOVIE`) holds bus `b` in place (5 ms fade out,
+/// nothing taken or mixed while held, 5 ms fade in on resume) while unpaused buses continue without dipping.
+/// Returns 1 when the audio bridge exists.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_audio_set_paused_buses(mask: u32) -> i32 {
+    BRIDGE.get().map_or(0, |b| {
+        b.audio.set_paused_buses(mask);
+        1
+    })
+}
+
 /// The manager movie's sound as heard (movie seconds; -1: no sound track, -2: not playing yet) and in `rate` (if not
 /// null) the mix's stretch rate now.
 #[unsafe(no_mangle)]
