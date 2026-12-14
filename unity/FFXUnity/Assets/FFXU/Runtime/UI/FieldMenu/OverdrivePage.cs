@@ -117,9 +117,24 @@ namespace FFXU.Runtime.UI.FieldMenu
             _hasChangeKey = false;
         }
 
-        internal bool ClickTabForTest(int tab) => _visible && _driver.ClickTab(tab, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickModeForTest(int gameListIndex, byte modeId) => _visible && _driver.ClickMode(gameListIndex, modeId, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickTabForTest(int tab)
+        {
+            if (!_visible) return false;
+            ClearAllHover();
+            return _driver.ClickTab(tab, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickModeForTest(int gameListIndex, byte modeId)
+        {
+            if (!_visible) return false;
+            ClearAllHover();
+            return _driver.ClickMode(gameListIndex, modeId, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickBackForTest()
+        {
+            if (!_visible) return false;
+            ClearAllHover();
+            return _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        }
         internal bool LayoutNavActive => _navActive;
 
         /// <summary>
@@ -496,6 +511,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             {
                 _lastFocusKey = focusKey;
                 _scrollOverride = -1;
+                _inspectedModeId = -1;
                 _hoveredModeId = -1;
                 _hoveredTechIndex = -1;
             }
@@ -710,6 +726,14 @@ namespace FFXU.Runtime.UI.FieldMenu
             RefreshHover();
         }
 
+        private void ClearAllHover()
+        {
+            if (_hoveredModeId < 0 && _hoveredTechIndex < 0) return;
+            _hoveredModeId = -1;
+            _hoveredTechIndex = -1;
+            RefreshHover();
+        }
+
         private void RefreshHover()
         {
             _hasChangeKey = false;
@@ -724,14 +748,17 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (item.Learned && item.GameListIndex >= 0)
             {
                 _inspectedModeId = -1;
-                _hasChangeKey = false;
+                _hoveredModeId = -1;
+                _hoveredTechIndex = -1;
+                RefreshHover();
                 _driver.ClickMode(item.GameListIndex, item.ModeId, _state, Time.realtimeSinceStartupAsDouble);
             }
             else
             {
                 // Unlearned mode: inspect its description & learning progress in the help box (no invalid input).
                 _inspectedModeId = item.ModeId;
-                _hasChangeKey = false;
+                _hoveredModeId = -1;
+                RefreshHover();
             }
         }
 
@@ -739,6 +766,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             if (!_visible || _state.IsFallback || (uint)techIndex >= (uint)_model.Techs.Count) return;
             _inspectedModeId = -1;
+            ClearAllHover();
             _driver.ClickTech(techIndex, _state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -774,7 +802,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             int clamped = ListWindow.Step(line, 0, _window.TotalLines, _window.VisibleLines);
             if (clamped == _scrollOverride) return;
             _scrollOverride = clamped;
-            _hasChangeKey = false;
+            _hoveredModeId = -1;
+            _hoveredTechIndex = -1;
+            RefreshHover();
         }
 
         private void OnBodyWheel(WheelEvent e)

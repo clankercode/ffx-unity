@@ -694,6 +694,7 @@ namespace FFXU.Runtime.UI.Shop
         private void OnTabClick(int tab)
         {
             if (!_open) return;
+            ClearHover();
             double now = Time.realtimeSinceStartupAsDouble;
             if (tab == 2) _driver.ExitShop(_state, now);
             else _driver.SwitchTab(tab, _state, now);
@@ -702,6 +703,7 @@ namespace FFXU.Runtime.UI.Shop
         private void OnRowClick(int localRow, bool allowConfirm)
         {
             if (!_open || _model.QtyModalOpen || _model.DialogModalOpen) return;
+            ClearHover();
             int gameIndex = _model.WindowBase + localRow;
             _driver.ClickRow(gameIndex, allowConfirm, _state, Time.realtimeSinceStartupAsDouble);
         }
@@ -709,6 +711,7 @@ namespace FFXU.Runtime.UI.Shop
         private void OnActionClick()
         {
             if (!_open || !_model.CanConfirmSelected) return;
+            ClearHover();
             _driver.ConfirmSelected(_state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -731,6 +734,7 @@ namespace FFXU.Runtime.UI.Shop
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _lastWheelAt < 0.08) return;
             _lastWheelAt = now;
+            ClearHover();
             if (e.delta.y > 0.01f) { _driver.TapOnPage(ShopDriver.ScanDown, _state, now); e.StopPropagation(); }
             else if (e.delta.y < -0.01f) { _driver.TapOnPage(ShopDriver.ScanUp, _state, now); e.StopPropagation(); }
         }

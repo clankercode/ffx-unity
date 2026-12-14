@@ -696,5 +696,42 @@ namespace FFXU.Tests
             page.ClearHoverTechForTest();
             Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Strikes one enemy with a spinning slash."));
         }
+
+        [Test]
+        public void OverdriveHoverClearsOnClickScrollAndClose()
+        {
+            var st = MakeOverdriveState(OverdriveFocus.ModesList);
+            st.Modes[0].Name = Encoding.UTF8.GetBytes("Warrior");
+            st.Modes[0].Help = Encoding.UTF8.GetBytes("Charges when character damages enemy.");
+            st.Modes[1].Name = Encoding.UTF8.GetBytes("Comrade");
+            st.Modes[1].Help = Encoding.UTF8.GetBytes("Charges when ally takes damage.");
+            st.ListCursor = 0;
+
+            var root = new VisualElement();
+            var page = new OverdrivePage(root, null);
+            var text = new FakeText();
+            page.SetFitLinesForTest(1, 1); // make mode grid scrollable
+            page.RenderStagedForTest(st, null, text, classic: false);
+
+            // Scrolling clears hover and restores selected mode's help.
+            page.SetHoverModeForTest(1);
+            Assert.That(page.HoveredModeIdForTest, Is.GreaterThanOrEqualTo(0));
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Charges when ally takes damage."));
+            page.ScrollForTest(1);
+            Assert.That(page.HoveredModeIdForTest, Is.EqualTo(-1), "scrolling must clear hovered mode");
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Charges when character damages enemy."));
+
+            // Clicking a learned mode clears hover and restores selected mode's help.
+            page.SetHoverModeForTest(1);
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Charges when ally takes damage."));
+            page.ClickModeForTest(st.Modes[0].GameListIndex, st.Modes[0].ModeId);
+            Assert.That(page.HoveredModeIdForTest, Is.EqualTo(-1), "clicking a mode must clear hover");
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Charges when character damages enemy."));
+
+            // Closing the page clears hover.
+            page.SetHoverModeForTest(1);
+            page.Show(false);
+            Assert.That(page.HoveredModeIdForTest, Is.EqualTo(-1));
+        }
     }
 }
