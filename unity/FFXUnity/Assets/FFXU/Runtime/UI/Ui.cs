@@ -184,6 +184,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B217: the bottom-right autosave indicator (for self-tests and checks).</summary>
         internal AutosaveChocobo Autosave => _opening?.Autosave;
         private BoosterView _boosters;
+        internal BoosterView Boosters => _boosters;
         private PickupFeed _pickups;
         internal PickupFeed Pickups => _pickups;
         private bool? _pickupToasts;
