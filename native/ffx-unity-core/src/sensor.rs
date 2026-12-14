@@ -37,13 +37,34 @@
 //!   Magic (`+0x5aa`), all four element rows, status immunities (`g_LibraLines`
 //!   `0x0133f6b2[0..g_LibraLineCount]` -> `MsMenuGetText(1, id, 1)`), and full
 //!   Scan description (`MsGetMenuChrInfo(chr, 2)`).
+//! - **Overkill (`MsCalcCommand` `0x007892e0`, `AfterDamageProcess`
+//!   `0x0078f060`, `MsDamageCheckDeath` `0x0078c740`; lane B319):** a fiend's
+//!   threshold is its monster record's `overkill` word (kernel stat, record
+//!   `+0x1c`; `ffx-kernel/src/schema.rs`), which `MsSetRamChr` (`0x0079b4f0`,
+//!   `ffx-battle/src/save_param.rs`, `ram_monster_data`) copies into the actor's
+//!   `+0x5a4` and into the overkill HP counter `+0xf60`. `MsCalcCommand`
+//!   (`ffx-battle/src/stat.rs`) sets `+0xf60` back to `+0x5a4` for every target
+//!   a command hits, right before that target's damage is calculated, and
+//!   `after_damage_process` (`ffx-battle/src/after_damage.rs`) takes each HP
+//!   damage figure of that action off it (its hits add up; the figure is the
+//!   damage dealt, whatever HP was left). A fiend that dies rewarding the kill
+//!   is an overkill when `+0xf60` is `<= 0` and `NO_OVERKILL` (`0x0112a914`: a
+//!   battle flag, battle option `0xd1` of `ffx-menu/src/l8_mbs.rs`, reached by
+//!   battle script calls) is 0. The counter is therefore per action: between
+//!   two actions it holds the last action's leftover, not what the next blow
+//!   needs, which starts from the threshold again. Sensor and Scan show the
+//!   threshold: the action that kills must deal that much HP damage in all.
+//!   They read it (`+0x5a4`) only where they read the HP, and show nothing
+//!   when `NO_OVERKILL` is set or the word is not positive (both pack 0).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ffx_battle::actor::bridge::{
-    CHR_TOP, ms_get_ram_chr_hp, ms_get_ram_chr_hp_max, ms_get_ram_chr_mag, ms_get_ram_chr_name,
+    CHR_TOP, ms_get_chr, ms_get_ram_chr_hp, ms_get_ram_chr_hp_max, ms_get_ram_chr_mag,
+    ms_get_ram_chr_name,
 };
+use ffx_battle::death::bridge::NO_OVERKILL;
 use ffx_battle::flow::bridge::{ms_menu_check_chr_look, ms_menu_check_look};
 use ffx_battle::menu::bridge::{ms_get_chr_status_bits, ms_get_menu_chr_info, ms_menu_get_text};
 use ffx_battle::minor::bridge::{
@@ -77,6 +98,8 @@ const LIBRA_STATE: u32 = 0x0133_f6a8;
 const LIBRA_CHR: u32 = 0x0133_f6aa;
 const LIBRA_LINE_COUNT: u32 = 0x0133_f6b0;
 const LIBRA_LINES: u32 = 0x0133_f6b2;
+/// Actor `+0x5a4`: the overkill threshold (a monster's kernel `overkill` word).
+const CHR_OVERKILL: u32 = 0x5a4;
 
 /// Number of monster actor slots (`0x14..=0x1b`).
 const MONSTERS: u32 = 8;
@@ -87,9 +110,12 @@ const MAX_STATUS_BYTES: u32 = 64;
 const MAX_STATUSES: usize = 40;
 
 /// Binary header magic, version, and byte length (`native/include/ffx_unity_battle.h`).
+/// The header was 52 bytes until lane B319 grew it at its end (two overkill
+/// words and a second flags byte); the version stays 1 because the length is
+/// in the header and the payload follows it.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXSN");
 pub const VERSION: u16 = 1;
-pub const HEADER: usize = 52;
+pub const HEADER: usize = 61;
 
 /// Flag bits in header byte 12.
 pub const FLAG_IN_BATTLE: u8 = 1 << 0;
@@ -100,6 +126,10 @@ pub const FLAG_TARGET_SCANNED: u8 = 1 << 4;
 pub const FLAG_TARGET_HIDDEN: u8 = 1 << 5;
 pub const FLAG_SCAN_OPEN: u8 = 1 << 6;
 pub const FLAG_HELP_ENABLED: u8 = 1 << 7;
+
+/// Flag bits in header byte 60 (lane B319).
+/// The battle allows no overkill (`NO_OVERKILL` set): every threshold packs 0.
+pub const FLAG_NO_OVERKILL: u8 = 1 << 0;
 
 /// Elemental affinity masks (low 4 bits: bit 0 Fire, 1 Ice, 2 Lightning, 3 Water).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -121,11 +151,18 @@ pub struct State {
     pub target_scanned: bool,
     pub target_hidden: bool,
     pub help_enabled: bool,
+    /// The battle allows no overkill (`NO_OVERKILL` set; lane B319): then both
+    /// thresholds below are 0 whatever the actors hold.
+    pub no_overkill: bool,
     /// Targeted monster index (`0x14..=0x1b`), or `0xff` when not aiming at a
     /// single monster.
     pub target_actor: u8,
     pub target_hp: i32,
     pub target_max_hp: i32,
+    /// Overkill threshold of the targeted monster (`+0x5a4`; lane B319): the
+    /// HP damage the action that kills it must deal in all. 0 when hidden, the
+    /// threshold is not positive, or the battle has no overkills.
+    pub target_overkill: i32,
     pub target_elements: Elements,
     /// Raw FFX-encoded bytes of `MsGetMenuChrInfo(target, 1)` when `show_help`.
     pub target_help: Vec<u8>,
@@ -139,6 +176,9 @@ pub struct State {
     pub scan_max_hp: i32,
     pub scan_str: u8,
     pub scan_mag: u8,
+    /// Overkill threshold of the scanned monster (`+0x5a4`; lane B319), as
+    /// [`State::target_overkill`]; 0 for a party member or when there is none.
+    pub scan_overkill: i32,
     pub scan_elements: Elements,
     pub scan_name: Vec<u8>,
     pub scan_help: Vec<u8>,
@@ -156,9 +196,11 @@ impl Default for State {
             target_scanned: false,
             target_hidden: false,
             help_enabled: false,
+            no_overkill: false,
             target_actor: 0xff,
             target_hp: 0,
             target_max_hp: 0,
+            target_overkill: 0,
             target_elements: Elements::default(),
             target_help: Vec::new(),
             target_statuses: Vec::new(),
@@ -169,6 +211,7 @@ impl Default for State {
             scan_max_hp: 0,
             scan_str: 0,
             scan_mag: 0,
+            scan_overkill: 0,
             scan_elements: Elements::default(),
             scan_name: Vec::new(),
             scan_help: Vec::new(),
@@ -278,6 +321,23 @@ fn is_targeting(mem: &impl Mem) -> bool {
     mem.read::<u8>(at) == 1
 }
 
+/// Whether `actor` is one of the monster slots (`0x14..=0x1b`).
+fn is_monster(actor: u32) -> bool {
+    (FIRST_MONSTER..FIRST_MONSTER + MONSTERS).contains(&actor)
+}
+
+/// The overkill threshold Sensor and Scan show for the monster `chr`: its
+/// `+0x5a4` when the battle allows overkills and it is positive; 0 when there
+/// is no line to show.
+fn read_overkill(mem: &impl Mem, chr: u32, no_overkill: bool) -> i32 {
+    let threshold = mem.read::<i32>(ms_get_chr(mem, chr).wrapping_add(CHR_OVERKILL));
+    if !no_overkill && threshold > 0 {
+        threshold
+    } else {
+        0
+    }
+}
+
 static ALWAYS_SENSOR: AtomicBool = AtomicBool::new(false);
 
 /// Enables or disables always-on Sensor (display-only, default false).
@@ -314,6 +374,7 @@ pub fn read_with_always_sensor<S: Source>(source: &S, update: u32, always: bool)
         return st;
     }
     st.in_battle = true;
+    st.no_overkill = NO_OVERKILL.get(&mem) != 0;
     let libra_auto = mem.read::<i32>(LIBRA_AUTO) == 1;
     st.help_enabled = (mem.read::<u32>(SAVE_MENU) & HELP_TOGGLE) != 0;
     st.party_sensor = always || ms_menu_check_look(&mem) == -1;
@@ -321,7 +382,7 @@ pub fn read_with_always_sensor<S: Source>(source: &S, update: u32, always: bool)
     // Aiming at a single monster (`TOBtlCtrlInfoWin` + `TOBtlCtrlInfoWinMes`).
     if !libra_auto && is_targeting(&mem) {
         let target = u32::from(mem.read::<u16>(TARGET_CHR));
-        if (FIRST_MONSTER..FIRST_MONSTER + MONSTERS).contains(&target) {
+        if is_monster(target) {
             st.target_actor = target.to_le_bytes()[0];
             let chr_look = ms_menu_check_chr_look(&mem, target) == 1;
             let scanned = ms_menu_check_chr_live(&mem, target) == 1;
@@ -333,6 +394,7 @@ pub fn read_with_always_sensor<S: Source>(source: &S, update: u32, always: bool)
             if st.show_info {
                 st.target_hp = ms_get_ram_chr_hp(&mem, target).cast_signed();
                 st.target_max_hp = ms_get_ram_chr_hp_max(&mem, target).cast_signed();
+                st.target_overkill = read_overkill(&mem, target, st.no_overkill);
                 st.target_elements = read_elements(&mem, target);
                 st.target_statuses = read_active_statuses(&mem, target);
             }
@@ -358,6 +420,11 @@ pub fn read_with_always_sensor<S: Source>(source: &S, update: u32, always: bool)
         st.scan_max_hp = ms_get_ram_chr_hp_max(&mem, chr).cast_signed();
         st.scan_str = ms_get_ram_chr_str(&mem, chr).min(255) as u8;
         st.scan_mag = ms_get_ram_chr_mag(&mem, chr).min(255) as u8;
+        st.scan_overkill = if is_monster(chr) {
+            read_overkill(&mem, chr, st.no_overkill)
+        } else {
+            0
+        };
         st.scan_elements = read_elements(&mem, chr);
         let name_addr = ms_get_ram_chr_name(&mem, chr);
         st.scan_name = read_ffx_text(&mem, name_addr, MAX_NAME_BYTES);
@@ -425,6 +492,12 @@ pub fn encode(s: &State) -> Vec<u8> {
     #[allow(clippy::cast_possible_truncation)] // clamped above
     b.extend((scan_help_len as u16).to_le_bytes());
     b.extend([0u8; 2]);
+    // lane B319: the header grew from 52 to 61 bytes, at its end (two overkill words, then a second
+    // flags byte). The version stays 1: a reader that honours the header length finds the payload after
+    // these.
+    b.extend(s.target_overkill.to_le_bytes());
+    b.extend(s.scan_overkill.to_le_bytes());
+    b.push(bit(s.no_overkill, FLAG_NO_OVERKILL));
     debug_assert_eq!(b.len(), HEADER);
 
     b.extend_from_slice(&s.target_help[..target_help_len]);
@@ -727,6 +800,132 @@ mod tests {
         assert_eq!((st.target_hp, st.target_max_hp), (1400, 1800));
     }
 
+    /// The overkill threshold (`+0x5a4`) follows the HP's rule: read only when
+    /// Sensor or a Scan reveals the fiend, so it stays 0 (no line) without.
+    #[test]
+    fn overkill_threshold_reads_with_the_hp_and_stays_hidden_without_sensor() {
+        let m = battle_fixture(false);
+        m.i32(actor(20) + 0x5a4, 1234);
+        let hidden = read(&m, 90);
+        assert!(!hidden.show_info);
+        assert_eq!(hidden.target_overkill, 0, "no Sensor: the threshold never leaked");
+        // Scan reveals it without Sensor
+        m.u16(actor(20) + 0x616, 1);
+        let scanned = read(&m, 91);
+        assert!(scanned.show_info);
+        assert_eq!((scanned.target_hp, scanned.target_max_hp, scanned.target_overkill), (1400, 1800, 1234));
+        m.u16(actor(20) + 0x616, 0);
+
+        // With Sensor, unless the fiend is hidden from Sensor
+        m.put(actor(8) + 0xdc8, &[1]);
+        m.u16(actor(8) + 0x6bc, 1);
+        m.u16(actor(20) + 0x5b8, 1 << 3);
+        let veiled = read(&m, 92);
+        assert!(veiled.party_sensor && veiled.target_hidden && !veiled.show_info);
+        assert_eq!(veiled.target_overkill, 0, "hidden from Sensor: no threshold either");
+        m.u16(actor(20) + 0x5b8, 0);
+        let shown = read(&m, 93);
+        assert_eq!(shown.target_overkill, 1234);
+
+        // What hides the HP hides the threshold: a group target, auto-battle, no target pick.
+        m.u16(TARGET_CHR, 0xff);
+        assert_eq!(read(&m, 94).target_overkill, 0, "group target");
+        m.u16(TARGET_CHR, 20);
+        m.i32(LIBRA_AUTO, 1);
+        assert_eq!(read(&m, 95).target_overkill, 0, "auto-battle");
+        m.i32(LIBRA_AUTO, 0);
+        m.put(BTL_LEVEL_KIND + BTL_LEVEL, &[2]);
+        assert_eq!(read(&m, 96).target_overkill, 0, "not a target pick");
+        m.put(BTL_LEVEL_KIND + BTL_LEVEL, &[1]);
+        let before = m.0.borrow().clone();
+        assert_eq!(read(&m, 97).target_overkill, 1234);
+        assert_eq!(*m.0.borrow(), before, "read must not mutate game memory");
+    }
+
+    /// No line when the battle has no overkills (`NO_OVERKILL` nonzero) or the
+    /// threshold is not positive; a positive one is read as it is.
+    #[test]
+    fn overkill_threshold_is_none_for_no_overkill_or_a_non_positive_threshold() {
+        let m = battle_fixture(true);
+        for (threshold, shown) in [(0, 0), (-5, 0), (1, 1), (1234, 1234), (99_999, 99_999)] {
+            m.i32(actor(20) + 0x5a4, threshold);
+            assert_eq!(read(&m, 98).target_overkill, shown, "threshold {threshold}");
+        }
+        m.i32(actor(20) + 0x5a4, 1234);
+        for flag in [1u8, 2, 255] {
+            m.put(0x0112_a914, &[flag]);
+            let st = read(&m, 99);
+            assert_eq!(st.target_overkill, 0, "NO_OVERKILL {flag}: HP still shows");
+            assert!(st.show_info);
+            assert!(st.no_overkill, "NO_OVERKILL {flag} is reported as such");
+        }
+        m.put(0x0112_a914, &[0]);
+        let st = read(&m, 100);
+        assert_eq!(st.target_overkill, 1234, "NO_OVERKILL cleared");
+        assert!(!st.no_overkill);
+        let wire = encode(&st);
+        assert_eq!(wire[60], 0, "no overkill flag on the wire");
+    }
+
+    /// The Scan popup reads the scanned monster's threshold; a party member
+    /// has no overkill (its `+0x5a4` is another stat), and `NO_OVERKILL` hides
+    /// it there too.
+    #[test]
+    fn scan_popup_reads_the_overkill_threshold_of_a_monster_only() {
+        let m = battle_fixture(false);
+        m.i32(actor(20) + 0x5a4, 1234);
+        m.i32(actor(0) + 0x5a4, 777);
+        m.u16(LIBRA_STATE, 4);
+        m.u16(LIBRA_CHR, 20);
+        let st = read(&m, 101);
+        assert!(st.scan_open);
+        assert_eq!(st.scan_overkill, 1234);
+        assert_eq!(st.target_overkill, 0, "the aim shows nothing without Sensor");
+
+        m.u16(LIBRA_CHR, 0);
+        assert_eq!(read(&m, 102).scan_overkill, 0, "a party member has no overkill threshold");
+        m.u16(LIBRA_CHR, 0x1b);
+        assert_eq!(read(&m, 103).scan_overkill, 0, "a monster slot with no threshold");
+
+        m.put(0x0112_a914, &[1]);
+        m.u16(LIBRA_CHR, 20);
+        let st = read(&m, 104);
+        assert!(st.scan_open);
+        assert_eq!((st.scan_hp, st.scan_overkill), (1400, 0), "no overkills: the popup still opens");
+        assert!(st.no_overkill);
+        m.put(0x0112_a914, &[0]);
+        m.i32(LIBRA_AUTO, 1);
+        assert_eq!(read(&m, 105).scan_overkill, 0, "auto-battle: no popup, nothing read");
+    }
+
+    /// Lane B319: the two overkill words and the second flags byte sit at the
+    /// end of the (grown) header, after the reserved word; the rest of the
+    /// layout is where it was.
+    #[test]
+    fn overkill_words_pack_at_the_end_of_the_header() {
+        let mut st = State {
+            target_overkill: 1234,
+            scan_overkill: 56_789,
+            ..State::default()
+        };
+        let wire = encode(&st);
+        assert_eq!(wire.len(), HEADER, "no payload: the header alone");
+        assert_eq!(u16::from_le_bytes([wire[4], wire[5]]), VERSION);
+        assert_eq!(u16::from_le_bytes([wire[6], wire[7]]) as usize, HEADER);
+        assert_eq!(&wire[50..52], &[0, 0], "the reserved word is still 0");
+        assert_eq!(i32::from_le_bytes(wire[52..56].try_into().unwrap()), 1234);
+        assert_eq!(i32::from_le_bytes(wire[56..60].try_into().unwrap()), 56_789);
+        assert_eq!(wire[60], 0, "no NO_OVERKILL flag");
+        let plain = encode(&State::default());
+        assert_eq!(i32::from_le_bytes(plain[52..56].try_into().unwrap()), 0, "a default state packs 0");
+        assert_eq!(i32::from_le_bytes(plain[56..60].try_into().unwrap()), 0);
+        assert_eq!(plain[60], 0);
+        st.no_overkill = true;
+        let wire = encode(&st);
+        assert_eq!(wire[60], FLAG_NO_OVERKILL, "the flag is bit 0 of byte 60 and nothing else");
+        assert_eq!(&wire[..52], &plain[..52], "the first 52 bytes are unchanged by the new fields");
+    }
+
     /// Only actors `0..0x12` give the party Sensor: one in slot 0x12 or a
     /// fiend with the bit does not; the bit is bit 0 of `+0x6bc`, no other.
     #[test]
@@ -811,10 +1010,12 @@ mod tests {
         m.u16(LIBRA_CHR, 20);
         m.u16(LIBRA_LINE_COUNT, 1);
         m.u16(LIBRA_LINES, 0x1009);
+        m.i32(actor(20) + 0x5a4, 1234);
         let st = read(&m, 20);
         assert!(st.scan_open);
         assert_eq!((st.scan_actor, st.scan_state), (20, 4));
         assert_eq!((st.scan_hp, st.scan_max_hp, st.scan_str, st.scan_mag), (1400, 1800, 18, 12));
+        assert_eq!(st.scan_overkill, 1234);
         assert_eq!(st.scan_name, vec![0x56, 0x70, 0x81]);
         assert_eq!(st.scan_help, vec![0x71, 0x72, 0x73, 0x74]);
         assert_eq!(st.scan_immunities, vec![vec![0x50, 0x51]]);
@@ -832,6 +1033,9 @@ mod tests {
         assert_eq!((wire[40], wire[41]), (18, 12));
         assert_eq!((wire[46], wire[47]), (3, 1));
         assert_eq!(u16::from_le_bytes([wire[48], wire[49]]), 4);
+        // lane B319: the overkill words end the header; the payload starts after them
+        assert_eq!(i32::from_le_bytes(wire[52..56].try_into().unwrap()), 0, "no aim shown without Sensor");
+        assert_eq!(i32::from_le_bytes(wire[56..60].try_into().unwrap()), 1234);
         // payload: scan_name (3) + scan_help (4) + 1 immunity (1 len + 2 bytes) = 10 bytes
         assert_eq!(wire.len(), HEADER + 10);
         assert_eq!(&wire[HEADER..HEADER + 3], &[0x56, 0x70, 0x81]);
