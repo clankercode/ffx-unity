@@ -241,18 +241,23 @@ namespace FFXU.Runtime.Battle.Ragdolls
         private bool RestPlaces(IReadOnlyList<Transform> bones, IReadOnlyList<Matrix4x4> rest, Vector3[] at, Quaternion[] turn)
         {
             int n = bones.Count;
-            var savedAt = new Vector3[n]; var savedTurn = new Quaternion[n];
-            for (int i = 0; i < n; i++) bones[i].GetLocalPositionAndRotation(out savedAt[i], out savedTurn[i]);
+            var savedAt = new Vector3[n]; var savedTurn = new Quaternion[n]; var savedScale = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                bones[i].GetLocalPositionAndRotation(out savedAt[i], out savedTurn[i]);
+                savedScale[i] = bones[i].localScale;
+            }
             bool ok = true;
             try
             {
                 for (int i = 0; i < n; i++)
                 {
                     // the local rest as the bone driver keeps it (a TRS of the bone's local pose at load; a mirrored scale
-                    // decomposed as StateView3D does)
+                    // decomposed as StateView3D does, so its paired Scale must be applied alongside Rotation)
                     var pose = new StateView3D.Pose(rest[i]);
-                    if (!pose.Solid || !RagdollGuard.Finite(pose.Position) || !RagdollGuard.Turn(pose.Rotation)) continue;
+                    if (!pose.Solid || !RagdollGuard.Finite(pose.Position) || !RagdollGuard.Turn(pose.Rotation) || !RagdollGuard.Finite(pose.Scale)) continue;
                     bones[i].SetLocalPositionAndRotation(pose.Position, pose.Rotation);
+                    bones[i].localScale = pose.Scale;
                 }
                 for (int b = 0; b < Parts.Length; b++)
                 {
@@ -262,7 +267,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             finally
             {
-                for (int i = 0; i < n; i++) bones[i].SetLocalPositionAndRotation(savedAt[i], savedTurn[i]);
+                for (int i = 0; i < n; i++)
+                {
+                    bones[i].SetLocalPositionAndRotation(savedAt[i], savedTurn[i]);
+                    bones[i].localScale = savedScale[i];
+                }
             }
             return ok;
         }
