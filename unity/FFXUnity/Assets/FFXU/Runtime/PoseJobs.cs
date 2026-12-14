@@ -242,6 +242,9 @@ namespace FFXU.Runtime
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Buf1;
         [WriteOnly] public NativeArray<int> SolidCounts;
 
+        internal const int MirroredBit = 1 << 30;
+        internal const int SolidCountMask = MirroredBit - 1;
+
         // Matches UnityEngine.Matrix4x4.operator== (Vector4.operator== uses sqrMagnitude < 9.99999944e-11f per column).
         private const float IdentityEpsSq = 9.99999944e-11f;
 
@@ -253,6 +256,7 @@ namespace FFXU.Runtime
             int scratchBase = task.ScratchStart;
             bool toBuf1 = task.WriteToBuf1 != 0;
             int solidCount = 0;
+            byte mirrored = 0;
 
             for (int i = 0; i < task.BoneCount; i++)
             {
@@ -326,6 +330,8 @@ namespace FFXU.Runtime
                         {
                             if (collapsed || parentSnap || PoseBlend.NeedsSnapDet(gDet))
                                 local.Solid = NativePose.SnapOnly;
+                            if (gDet < 0f || local.Scale.x * local.Scale.y * local.Scale.z < 0f)
+                                mirrored = 1;
                             outPose = local;
                             GlobalsScratch[scratchBase + i] = math.mul(p, float4x4.TRS(local.Position, local.Rotation, local.Scale));
                             solidCount++;
@@ -338,10 +344,14 @@ namespace FFXU.Runtime
                 else Buf0[descIdx] = outPose;
 
                 if (!posed)
+                {
+                    float3 rs = desc.RestPose.Scale;
+                    if (rs.x * rs.y * rs.z < 0f) mirrored = 1;
                     GlobalsScratch[scratchBase + i] = math.mul(p, desc.RestMatrix);
+                }
             }
 
-            SolidCounts[taskIndex] = solidCount;
+            SolidCounts[taskIndex] = (solidCount & SolidCountMask) | (mirrored != 0 ? MirroredBit : 0);
         }
     }
 
@@ -613,6 +623,9 @@ namespace FFXU.Runtime
                         int tmp = d.PastSolidCount;
                         d.PastSolidCount = d.PresentSolidCount;
                         d.PresentSolidCount = tmp;
+                        bool tmpMir = d.PastHasMirroredBone;
+                        d.PastHasMirroredBone = d.PresentHasMirroredBone;
+                        d.PresentHasMirroredBone = tmpMir;
                     }
                     _pendingDecodes.Add(new PendingDecode
                     {
@@ -702,8 +715,19 @@ namespace FFXU.Runtime
                 for (int t = 0; t < taskCount; t++)
                 {
                     var pd = _pendingDecodes[t];
-                    if (pd.IsPresent) pd.Driver.PresentSolidCount = _solidCounts[t];
-                    else pd.Driver.PastSolidCount = _solidCounts[t];
+                    int packed = _solidCounts[t];
+                    int count = packed & ComputeLocalsJob.SolidCountMask;
+                    bool mirrored = (packed & ComputeLocalsJob.MirroredBit) != 0;
+                    if (pd.IsPresent)
+                    {
+                        pd.Driver.PresentSolidCount = count;
+                        pd.Driver.PresentHasMirroredBone = mirrored;
+                    }
+                    else
+                    {
+                        pd.Driver.PastSolidCount = count;
+                        pd.Driver.PastHasMirroredBone = mirrored;
+                    }
                 }
 
                 if (probe)
@@ -726,6 +750,7 @@ namespace FFXU.Runtime
                 d.DirectOverride = direct;
                 int overrideOffset = -1;
                 float overrideWeight = 0f;
+                bool overrideMirrored = false;
                 if (!direct && over != null && over.Weight > 0f && over.Position.Length == d.BoneCount)
                 {
                     overrideOffset = overrideCursor;
@@ -734,12 +759,15 @@ namespace FFXU.Runtime
                     for (int b = 0; b < count; b++)
                     {
                         float3 s = over.Scale[b];
+                        float det = s.x * s.y * s.z;
+                        if (det < 0f) overrideMirrored = true;
                         var op = new NativePose(over.Position[b], s, over.Rotation[b]);
-                        if (PoseBlend.NeedsSnapDet(s.x * s.y * s.z)) op.Solid = NativePose.SnapOnly;
+                        if (PoseBlend.NeedsSnapDet(det)) op.Solid = NativePose.SnapOnly;
                         _overridePoses[overrideCursor + b] = op;
                     }
                     overrideCursor += count;
                 }
+                d.OverrideHasMirroredBone = overrideMirrored;
                 _actorParams[i] = new ActorApplyParams
                 {
                     BoneStart = d.BatchOffset,

@@ -5,6 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **x-boss hold lock outlives its run** (lead, 2026-12-14 20:5x; found by the B336 review). The remote `bash -s`
+  runner of `tools/xleft.sh --host x-boss` keeps fd 7 on `~/.ffxu-mp-hold.lock` after tmc exits. When the ssh client
+  goes away first, the runner stays, blocked writing to a dead pipe, and holds the lock: three finished runs
+  (spectral-keeper-review, double-input-speed-review, speaker-names-2) held it for ~50 min, every later x-boss run
+  waited, and the lead killed them by PID. Fix: close fd 7 (`exec 7>&-`) as soon as tmc exits, cap the runner with
+  a timeout, and have the queue drop a holder whose tmc instance has exited; a test with a dropped ssh client.
+
 - **`fast_paths_battle_ab` fails on a loaded machine** (lead, 2026-12-10 17:1x, B219 post-land) → **lane B222
   `battle-ab-load`** (Sonnet medium, started 17:1x). At load 85-87 on 32 cores it failed twice in a row. In run 1 the
   control (fast paths on, twice) differed from event 0, so the battle did not repeat itself at all; in run 2 the control
@@ -3086,6 +3093,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Visible fiends off by default** (ffx-multiplayer, 2026-12-14, mod main a047f03): the multiplayer mod's visible
+  fiends start off; Hunt still forces them on. No FFXU change.
 - **Batch 33: late per-turn hash compare follows the host's battle** (ffx-multiplayer, 2026-12-13, mod main e2f0857;
   no wire change). A guest's late compare waits ≤180 s with no host End, closes 60 s after End, caps at 240 s, and
   stops on host change; the overworld fiend flee/overkill toast waits for results to close. Only once FFXU hashes.
@@ -3444,3 +3453,74 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   on `rep`. Owner check 302.
 - **Batch land 2** (B332 + B330 + B333, one combined check, Max 2026-12-14): POSTLAND OK (native
   clippy/build/install/test, Unity check, one EditMode run with the union filter).
+- **B336 x2-hair-see-through landed 498a8ff0a** (d555bdce5; agy Neon review: land with follow-ups): FFX-2 Yuna and
+  Rikku hair no longer punches background holes. Follow-ups: one Party Picker shot with `--x2-yuna --x2-rikku` on
+  x-boss; the x-boss hold lock that outlives its run is B342. Owner check 303.
+- **B337 speaker-names-2 landed 08772f6c8** (da5f5e3fb; agy Neon review: land, 3 fixes: movie mode, unmarked windows,
+  centred blitzball subtitles keep the game's pitch): fayth and `mtgz02` Window 1 speakers get their own styled line.
+  Owner check 304.
+- **Batch land 3** (B336 + B337, one combined check): POSTLAND OK (Unity check, one EditMode run with the union
+  filter).
+- **B338 bossbar-kill-overkill landed 42331d239** (d59bdc075; agy Neon review: land, 2 fix rounds): the killing damage
+  plays out over the dead bar and plate; four Overkill looks in Settings › Mods › Boss bars. POSTLAND OK (Unity check,
+  EditMode `BossBar|Modding|HudAnim|BattleInfo|Lua`). Follow-up: pre-warm 8 `_underLabels` in `ModHudView.Attach()`
+  to drop the one-time 3-5 ms spike on the first look-D overkill of a session. Owner check 305. B340 builds on it.
+- **B342 xboss-hold-release landed 742177472** (a79ac4cbb; agy Neon review: land, 3 fix commits): the x-boss hold
+  lock (fd 7) is let go as soon as the player exits, the remote runner is capped, and the queue skips holders whose
+  player has gone. POSTLAND OK (batch 5). Tooling only, no owner check.
+- **B346 tint-glass-default landed 5e803befd** (03706c806; lead quick review): boss bars' "Tint glass to boss" is on
+  by default (row, `cfg` fallback, `mod.toml`); saved choices are kept. POSTLAND OK (batch 5, Unity check + EditMode
+  `BossBar|Modding|HudAnim`). Owner check 306.
+- **B343 ops-tap-regression landed 8afa6266b** (422abf31c; agy Neon review: land, 2 commits: glossary text, pad
+  sub-frame withhold + legacy `\` bind tests). Release 180's cameras failure was box load (5-8 fps put the old double
+  tap outside its 0.35 s window), not B332/B333. Owner's call: `\` is now one tap and a fixed FFXU key, kept from the
+  game. Also fixes three real GameInput bugs (same-frame release + re-press on keys and pad, a new keyboard's first
+  event). Live x-left: ops-cameras quick PASS at 60 and 8 fps, input-speed 58/58, resume-control PASS. POSTLAND OK
+  (Unity check + EditMode `GameInput|FfxuKeys|OpsCameras|SelfTestInput|Operations|AutoInput`). Owner check 307. The
+  release's cameras check is back in for 182.
+- **B347 movie-ask-stuck** (started 21:5x, Opus medium): owner's "missing" BMB_us/SIN_us after the Overdrive Sin
+  fight (build 179). A movie closed mid-read (a quick load at 0.5 s) parks its read in `MovieView._left`, and
+  `AskStock()` drops it without `_asks.Ended()`: the one-ask gate stays live, so no later movie is ever asked for
+  (name card, ended at 10 s). From B226 movie-watch (2871994f9, 12-11), in every build since.
+- **grant-ap-spheres review landed 7c242c30e** (d5e7662ac was the owner's request; agy Neon quick review: land, 3
+  fixes: AP/item grants refused during an active save load, fresh state pushed before menu action and cheat
+  callbacks, the filter box loses focus on rich clicks). Batch 6 POSTLAND OK (native + compile + union EditMode).
+  Owner check 310.
+- **B339 sin-airship landed 3b577de47** (96fe6a296; agy Neon review: land with follow-ups, 5 fix commits; 235/235,
+  sweep 3/3): mirrored actor roots (det < 0) no longer turn a left/right mirror into an up/down flip (Sin's Right
+  Fin, Gemini B: owner 2154); per-actor winding on mirrored skinned bones (`SkinMirrorCull`, O(1) when nothing is
+  mirrored); Cid's CTB slot shows the airship (icon type 0x17). Follow-ups: Overdrive Sin attack live check plus the
+  boss-bars gallery; a single submesh mixing both bone parities would need splitting. Owner check 308.
+- **B340 final-form-blur landed 4dce11290** (5ff69bcad; agy Neon quick review: land, 2 fixes: mod/watermark SDF
+  atlases freed on HUD teardown and quit, pooled labels refresh metrics when switching watermark/normal). Owner
+  check 309.
+- **Owner reports 2026-12-14 21:21-22:33 (build 179, 20):** movies → B347 (ready, in review); Gemini B upside down →
+  B339 (landed); Sphere Grid labels (2214/2218/2227) → **B348 sphere-grid-labels** (agy); fiend bar vs command
+  menu jitter, capture counter overlaps (2147/2157 + the build-171 counter/minimap note) → **B349 hud-overlaps**
+  (agy); Triangle-menu mouse Back, scroll bars, overdrive hover text (2121/2133/2205) → **B350 menu-chrome** (agy).
+  Queued: Sin water harsh edges and too reflective in Remastered (sins00 2143 x2); game speed has no effect in the
+  sins02 field (2211, cause unproven); Leaping Swing ground-effect texture error and similar moves (2233); Anima's
+  CTB avatar too wide from her chains (2148); map fog of war + forced-direction waterfalls (2150, feature); recheck
+  Sinspawn Genais kill/overkill on bars after B338 (1919, build 177).
+- **B341 keeper-battlefield landed 8e5e6d4c9** (62097a78c; agy Neon review: land, 3 fixes: truncated 2D layer link
+  reads never set the flag, `LayerStates.Reset` clears Flags/Update, an active rebuilt room hides on camera-less
+  frames). The game unlinks dome02's 2D layers for the fight (`rcbgScene +0` bit 0 via Native 0x802c/0x802d);
+  `FLAG_LAYERS_UNLINKED` now hides them, their fills and SSAO. Native 747/0/4, 36/36, sweep 3/3; POSTLAND OK. Owner
+  check 311 (also the owner's "mines don't show" in this fight). Follow-up: `ClassicProjectedLayer.shader` doesn't
+  read per-layer `_LayerAlpha` for rooms that fade single 2D layers with `MapPartSetAlpha`.
+- **B347 movie-ask-stuck landed 112fd255e** (effe4f902; agy Neon review: land, 3 fixes: a read failing to start
+  twice fails the movie, the self-test blames the gate on zero asks, a delivered stock file satisfies any queued
+  ask so no redundant second read). The one-ask gate keeps the parked read and frees on every close; a 3 s watchdog
+  logs the gate state once and asks. 201/201, live reload-over-movie PASS (picture at 6.09 s), sweep 3/3; POSTLAND
+  OK. Owner check 312 (the owner's "missing" BMB_us/SIN_us, build 179).
+- **B348 sphere-grid-labels landed 479e18ed3** (54402050b; agy Neon review: land, 3 fixes: inspector buttons at
+  panel 0.80, inspector vs the wide panel, sweep banner and toast clamped to the dock). 79/79, live 2 sizes, sweep
+  3/3. Owner check 313. B358 sphere-stock builds on it.
+- **B349 hud-overlaps landed 3f51b9320** (8e42d45f9; agy Neon review: land, opt-in anchored `avoid_hud` and
+  translate-only placement). Shared `HudAvoidance` keep-out; capture panel top left; encounter counter off the
+  minimap. Lead resolved a `ModHudView.cs` conflict with B338 (both sides; `TryGetGroupShown` stays public). Owner
+  check 314. Follow-up: player-dragged mod windows (if added) keep `AvoidHud = false`.
+- **B350 menu-chrome landed ada948170** (99c5b7bc6; agy Neon review: land with follow-ups, 2 fix rounds: Back guards
+  and no double cancel, hover cleared on click/scroll, Shop hover). 207/207, live 2 sizes, sweep 3/3. Owner check
+  315. Follow-up: hover footer descriptions for Customize/Aeons ability rows, Equipment auto-abilities, the Sphere
+  Grid Use-Sphere rows and Arena/Help rows.

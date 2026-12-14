@@ -234,9 +234,12 @@ namespace FFXU.Runtime.Animation
             if (previous != null && alpha < 1f)
             {
                 var prevTf = GameStateView.FieldTransform(previous.World);
+                var prevScale = StateView3D.RootScale(previous.World);
                 gameRootPos = Vector3.Lerp(prevTf.Origin, gameRootPos, alpha);
                 gameRootRot = Quaternion.Slerp(prevTf.Rotation, gameRootRot, alpha);
-                gameRootScale = Vector3.Lerp(StateView3D.RootScale(previous.World), gameRootScale, alpha);
+                gameRootScale = PoseBlend.OtherHand(prevScale, gameRootScale)
+                    ? (PoseBlend.PickFirst(alpha) ? prevScale : gameRootScale)
+                    : Vector3.Lerp(prevScale, gameRootScale, alpha);
             }
 
             // InstanceRoot sits under the actor root with its alignment TRS (e.g. Euler(0, 180, 0), scale 10)

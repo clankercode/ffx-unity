@@ -28,6 +28,7 @@
 #   linux64/    the player, without *_BurstDebugInformation_DoNotShip and .scratch
 #
 # Environment: FFXU_RELEASE_BOX_DIR is the run folder on the boxes (default /data/shared/ffxu-runs/release-NNN).
+#   FFXU_RELEASE_SKIP=name[,name] leaves checks out (an owner-accepted break for one build); logged and listed.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 FFXU_LOCK_COMMAND="$0 $*"
@@ -148,6 +149,20 @@ if [[ -n ${FFXU_RELEASE_BOX:-} ]]; then
         checks[$i]="$c_name|$FFXU_RELEASE_BOX|$c_args"
     done
 fi
+# FFXU_RELEASE_SKIP=name[,name] leaves those checks out, when the owner accepts a known break for one build (the owner,
+# 2026-12-14: the \ double tap may be broken for a build). Each skipped name is logged; an unknown name stops the build.
+skipped=()
+if [[ -n ${FFXU_RELEASE_SKIP:-} ]]; then
+    IFS=',' read -r -a skip_names <<< "$FFXU_RELEASE_SKIP"
+    for s in "${skip_names[@]}"; do
+        found=0 kept=()
+        for c in "${checks[@]}"; do
+            if [[ ${c%%|*} == "$s" ]]; then found=1; else kept+=("$c"); fi
+        done
+        [[ $found == 1 ]] || { printf 'FFXU_RELEASE_SKIP: no check named %s\n' "$s" >&2; exit 2; }
+        checks=("${kept[@]}") skipped+=("$s")
+    done
+fi
 
 # what can be reused: native_plan is run, install or skip; editmode_plan is run or skip
 native_plan=run editmode_plan=run why_native="" why_editmode=""
@@ -200,6 +215,7 @@ if [[ $dry == 1 ]]; then
         IFS='|' read -r name host pargs <<<"$c"
         printf '  check %-9s on %-6s: %s\n' "$name" "$host" "$pargs"
     done
+    [[ ${#skipped[@]} == 0 ]] || printf '  skipped:  %s (FFXU_RELEASE_SKIP)\n' "${skipped[*]}"
     printf '  box folder: %s\n  log: %s\n' "$box" "$log"
     exit 0
 fi
@@ -372,6 +388,7 @@ run_check() {
 }
 # the checks all at once, each its own process, waited on by exact PID
 begin "checks (${#checks[@]} at once)"
+[[ ${#skipped[@]} == 0 ]] || step "SKIPPED checks (FFXU_RELEASE_SKIP, owner-accepted for this build): ${skipped[*]}"
 names=() pids=()
 for c in "${checks[@]}"; do
     IFS='|' read -r name host pargs <<<"$c"

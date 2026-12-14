@@ -684,6 +684,150 @@ namespace FFXU.Tests.EditMode
             Assert.That(asks.Count, Is.EqualTo(1), "counted in the next movie");
         }
 
+        // lane B347 (movie-ask-stuck): a movie closed while its file was read (a quick load over SIN_us at 0.5 s) left the
+        // gate shut for the rest of the session: every later movie showed its name card and was ended at 10 s
+
+        [Test]
+        public void AMovieClosedWhileItsFileIsReadLetsTheNextAskOnceThatReadEnds()
+        {
+            var asks = new MovieView.OneAsk();
+            var read = new TaskCompletionSource<string>();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.Park(read.Task, "SIN_us"); // the view closed over the read: it hands the read to the gate
+            asks.NewMovie();
+            asks.Want(); // the next movie, BMB_us
+            Assert.That(asks.TakeTurn(), Is.False, "not beside the read still going on");
+            read.SetResult("cache path");
+            Assert.That(asks.TakeTurn(), Is.True, "the first turn after the parked read ended");
+            Assert.That(asks.Count, Is.EqualTo(1));
+            asks.Ended(again: false);
+            asks.NewMovie();
+            asks.Want(); // and every movie after it
+            Assert.That(asks.TakeTurn(), Is.True);
+        }
+
+        [Test]
+        public void TwoClosesInARowKeepTheReadParkedAndThenLetGo()
+        {
+            var asks = new MovieView.OneAsk();
+            var read = new TaskCompletionSource<string>();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.Park(read.Task, "SIN_us");
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.False);
+            asks.Park(null, "BMB_us"); // closed again before its own read could begin
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.False, "the second close does not drop the first read");
+            read.SetResult("cache path");
+            Assert.That(asks.TakeTurn(), Is.True);
+        }
+
+        [Test]
+        public void AParkedReadThatThrowsStillLetsTheNextAsk()
+        {
+            var asks = new MovieView.OneAsk();
+            var read = new TaskCompletionSource<string>();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.Park(read.Task, "SIN_us");
+            asks.NewMovie();
+            asks.Want();
+            read.SetException(new OperationCanceledException("cancelled: the read was stopped"));
+            Assert.That(asks.TakeTurn(), Is.True, "a read that failed has ended as well");
+        }
+
+        [Test]
+        public void ACloseWithNoReadRunningLeavesTheGateOpen()
+        {
+            var asks = new MovieView.OneAsk();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.Park(null, "SIN_us"); // the view closes holding no read (one that dropped it without Ended)
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True, "nothing runs, so nothing may hold the next movie back");
+        }
+
+        [Test]
+        public void TheWatchdogFreesAGateNoReadHoldsButNeverStartsASecondRead()
+        {
+            var asks = new MovieView.OneAsk();
+            var read = new TaskCompletionSource<string>();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.Park(read.Task, "SIN_us");
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.WaitsOnParked, Is.True, "a long parked read is a right wait: the watchdog holds off");
+            Assert.That(asks.Unstick(out string waiting), Is.False, "a read still runs: no second one beside it");
+            StringAssert.Contains("SIN_us", waiting);
+            Assert.That(asks.TakeTurn(), Is.False);
+            read.SetResult("cache path");
+            Assert.That(asks.WaitsOnParked, Is.False);
+            Assert.That(asks.TakeTurn(), Is.True, "the watchdog's ask goes as soon as that read has ended");
+            // a gate shut with nothing behind it (a path that took its turn and never began or ended a read)
+            asks.NewMovie();
+            Assert.That(asks.Unstick(out string state), Is.True);
+            StringAssert.Contains("live", state);
+            Assert.That(asks.TakeTurn(), Is.True, "asked within the same frame");
+            Assert.That(asks.Live, Is.True);
+        }
+
+        [Test]
+        public void AStockReadThatFailsToStartTwiceFailsTheMovieAndLeavesTheGateOpen()
+        {
+            var asks = new MovieView.OneAsk();
+            var watch = new MovieView.NoPictureWatch();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            Assert.That(MovieView.StockStartFailed(asks, watch), Is.False, "first failure retries once");
+            Assert.That(asks.Live, Is.False);
+            Assert.That(asks.TakeTurn(), Is.True, "second attempt takes its turn");
+            Assert.That(MovieView.StockStartFailed(asks, watch), Is.True, "second failure marks the movie failed");
+            Assert.That(asks.Live, Is.False, "gate is open");
+            Assert.That(asks.TakeTurn(), Is.False, "no third ask for the same movie");
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True, "next movie asks freely");
+        }
+
+        [Test]
+        public void MovieCloseTestZeroStockAsksBlamesTheGateNotTheRead()
+        {
+            string afterReload = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: true, asks: 0, stops: 0);
+            Assert.That(afterReload, Does.Contain("gate").And.Contain("never asked"));
+            Assert.That(afterReload, Does.Not.Contain("read was slow").And.Not.Contain("left alone"));
+            string reloadOnly = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: false, reloaded: true, asks: 0, stops: 0);
+            Assert.That(reloadOnly, Does.Contain("gate").And.Contain("never asked"));
+            string slowOnly = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: false, asks: 0, stops: 0);
+            Assert.That(slowOnly, Does.Contain("gate").And.Contain("never asked"));
+            string interrupted = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: false, asks: 2, stops: 1);
+            Assert.That(interrupted, Does.Contain("read was slow").And.Contain("left alone"));
+            Assert.That(MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: true, asks: 1, stops: 0), Is.Empty);
+            Assert.That(MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: false, reloaded: false, asks: 0, stops: 0), Is.Empty);
+        }
+
+        [Test]
+        public void ASuccessfulReadSatisfiesAnyQueuedWantInsteadOfStartingARedundantRead()
+        {
+            var asks = new MovieView.OneAsk();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.Want(); // e.g. skip refused or replacement fallback while this movie's read still runs
+            Assert.That(asks.TakeTurn(), Is.False);
+            asks.Satisfied(); // the running read delivered the stock file
+            Assert.That(asks.Live, Is.False);
+            Assert.That(asks.TakeTurn(), Is.False, "no redundant second read once the file arrived");
+            Assert.That(asks.Count, Is.EqualTo(1));
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True, "next movie asks freely");
+        }
+
         // lane B226: what the native side tells of a read
 
         [Test]

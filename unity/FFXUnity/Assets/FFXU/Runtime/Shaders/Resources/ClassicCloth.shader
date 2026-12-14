@@ -17,6 +17,7 @@ Shader "FFXU/Classic/Cloth"
         _Emissiveness("Emissiveness", Vector) = (0,0,0,0)
         _FogEffect("Fog", Float) = 1
         _AlphaThreshold("Cut", Float) = 0
+        _CardCoreCut("Two-pass card core cut (lane B336)", Float) = 2
         _Scroll("Scroll", Vector) = (0,0,0,0)
         _UvMorphSet("Morph set", Float) = 1
         _Morph("Weight", Float) = 0
@@ -76,7 +77,9 @@ Shader "FFXU/Classic/Cloth"
             Cull [_Cull]
             ZTest [_ZTest]
             ZWrite [_ZWrite]
-            Blend [_SrcBlend] [_DstBlend]
+            // review (B336): separate Porter-Duff alpha blend keeps interior coverage 1.0 across stacked ZWrite Off
+            // card fringes and exact coverage over clear offscreen canvases (PartyPickerStage, BattlePortraits).
+            Blend [_SrcBlend] [_DstBlend], One [_DstBlend]
             BlendOp [_BlendOp]
             AlphaToMask [_AlphaToMask]
             // lane B185: mark bit 128 on rendered character cloth pixels so FfxuGroundShadow never projects
@@ -208,6 +211,34 @@ Shader "FFXU/Classic/Cloth"
             #pragma fragment Frag
             #pragma target 3.5
             #define FFXU_TARGET_ID 1
+            #define FFX_CHARACTER 1
+            #define FFX_CLOTH 1
+            #include "../ClassicSurface.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            // lane B336: solid core of ordered cloth-bound character cards (see ClassicCharacter FFXU_CardCore). Placed last to preserve pass indices 0..6.
+            Name "FFXU_CardCore"
+            Tags { "LightMode"="FFXU_CardCore" }
+            Cull [_Cull]
+            ZTest [_ZTest]
+            ZWrite On
+            Blend One Zero
+            Stencil
+            {
+                Ref 128
+                WriteMask 128
+                Comp Always
+                Pass Replace
+            }
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 3.5
+            #pragma multi_compile_fragment _ FFXU_SHADOWS
+            #pragma multi_compile_local_fragment _ FFX_CHAR_CTA
+            #define FFXU_CARD_CORE 1
             #define FFX_CHARACTER 1
             #define FFX_CLOTH 1
             #include "../ClassicSurface.hlsl"

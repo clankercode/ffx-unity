@@ -178,7 +178,7 @@ namespace FFXU.Modding
             Log($"10 filter rebuilds over {ModActions.Count} actions: {watch.Elapsed.TotalMilliseconds / 10:F3} ms each");
             page.TypeFilter("tidus next");
             yield return null;
-            if (page.Current != ModActionsView.Level.Filter || page.RowCount != 1 || !page.RowText(0).Contains("Tidus: AP for the next S.Lv"))
+            if (page.Current != ModActionsView.Level.Filter || page.RowCount != 1 || !page.RowText(0).Contains("Tidus: +1 S.Lv"))
             { Finish(false, $"the filter found {page.RowCount} rows: '{page.RowText(0)}'"); yield break; }
             yield return Shot("03-filter");
 
@@ -203,7 +203,28 @@ namespace FFXU.Modding
             Log("granted: " + ModActions.Note);
             yield return Shot("05-granted");
 
-            // 5. Close; the snapshot shows the grant.
+            // 4b. Open Grant AP & Spheres directly: verify collapsible sections + button rows, and grant all 4 spheres.
+            page.TypeFilter("");
+            yield return null;
+            int grantIdx = -1;
+            for (int i = 0; i < page.RowCount; i++)
+                if (page.RowText(i).Contains("Grant AP")) { grantIdx = i; break; }
+            if (grantIdx < 0) { Finish(false, "Grant AP & Spheres mod row not found"); yield break; }
+            page.Select(grantIdx, true);
+            yield return null;
+            if (!page.IsRichActions || !page.IsSectionCollapsed("members") || page.RowCount != 5)
+            { Finish(false, $"Grant AP rich layout unexpected: rich={page.IsRichActions}, membersCollapsed={page.IsSectionCollapsed("members")}, rows={page.RowCount}"); yield break; }
+            yield return Shot("05b-grant-ap-sections");
+            // Click "All 4 ×99" button (row 3 = Add 99 spheres row, button index 4 = All 4 ×99)
+            if (!page.ClickButtonForTest(3, 4))
+            { Finish(false, "failed to click All 4 spheres button"); yield break; }
+            yield return Wait(() => ModActions.Note.Contains("Power Sphere") || ModActions.Note.Contains("refused"), 5.0);
+            if (!ModActions.Note.Contains("Power Sphere"))
+            { Finish(false, "sphere grant did not answer: '" + ModActions.Note + "'"); yield break; }
+            Log("spheres granted: " + ModActions.Note);
+            yield return Shot("05c-spheres-granted");
+
+            // 5. Close; the snapshot shows both the AP grant and all 4 spheres at 99.
             yield return CloseMenu(ui);
             if (_done) yield break;
             yield return WaitUpdates(host, 4);
@@ -213,6 +234,12 @@ namespace FFXU.Modding
             // "AP for the next S.Lv" pays exactly one sphere level (below 99), as the battle results would
             if (total1 <= total0) { Finish(false, $"Tidus's total AP {total0} -> {total1}: nothing paid"); yield break; }
             if (level0 < 99 && level1 != level0 + 1) { Finish(false, $"S.Lv {level0} -> {level1}, not one more"); yield break; }
+            foreach (ushort sphereId in new ushort[] { 0x2046, 0x2047, 0x2048, 0x2049 })
+            {
+                int held = ItemCount(host, sphereId);
+                if (held != 99) { Finish(false, $"sphere 0x{sphereId:x4} count is {held}, expected 99"); yield break; }
+            }
+            Log("inventory verified: Power/Mana/Speed/Ability Spheres all at 99");
 
             // 6. F10 › Settings › Mods › Mod actions opens the same page; back returns to Settings.
             yield return _input.TapAndWait(Key.F10, () => ui.Pause.Blocking && ui.Pause.Screen == "Options", 5.0);
@@ -270,6 +297,13 @@ namespace FFXU.Modding
         private static uint TotalAp(GameHost host) => host.View.Current is { } s && s.Save.Members.Count > 0 ? s.Save.Members[0].TotalAp : 0;
         private static uint Ap(GameHost host) => host.View.Current is { } s && s.Save.Members.Count > 0 ? s.Save.Members[0].Ap : 0;
         private static byte Level(GameHost host) => host.View.Current is { } s && s.Save.Members.Count > 0 ? s.Save.Members[0].SphereLevels : (byte)0;
+        private static int ItemCount(GameHost host, ushort id)
+        {
+            if (host.View.Current is not { } s) return 0;
+            for (int i = 0; i < s.Save.Items.Count; i++)
+                if (s.Save.Items[i].Id == id) return s.Save.Items[i].Count;
+            return 0;
+        }
 
         private static int CountLogs(ModRuntime mods, string what)
         {
