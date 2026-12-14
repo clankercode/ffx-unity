@@ -352,10 +352,12 @@ namespace FFXU.Tests
             {
                 var joint = rig.Parts[b].Joint;
                 if (joint == null) continue;
-                float bend = Quaternion.Angle(rig.Parts[b].RestTurn,
-                    Quaternion.Inverse(rig.Parts[plan.Bodies[b].Parent].Body.rotation) * rig.Parts[b].Body.rotation);
-                Assert.That(joint.angularYLimit.limit, Is.GreaterThanOrEqualTo(Mathf.Min(bend, 177f) - 1e-3f), $"body {b}: swing holds the fall's {bend:F0}°");
-                if (joint.angularYLimit.limit > plan.Bodies[b].Swing + 1e-3f) widened++;
+                var delta = Quaternion.Inverse(rig.Parts[b].RestTurn)
+                    * (Quaternion.Inverse(rig.Parts[plan.Bodies[b].Parent].Body.rotation) * rig.Parts[b].Body.rotation);
+                RagdollRig.SwingTwist(delta, joint.axis, out float swing, out float twist);
+                Assert.That(joint.angularYLimit.limit, Is.GreaterThanOrEqualTo(Mathf.Min(swing, 177f) - 1e-3f), $"body {b}: swing holds the fall's {swing:F0}°");
+                Assert.That(joint.highAngularXLimit.limit, Is.GreaterThanOrEqualTo(Mathf.Min(twist, 177f) - 1e-3f), $"body {b}: twist holds the fall's {twist:F0}°");
+                if (joint.angularYLimit.limit > plan.Bodies[b].Swing + 1e-3f || joint.highAngularXLimit.limit > plan.Bodies[b].Twist + 1e-3f) widened++;
             }
             Assert.That(widened, Is.GreaterThan(0), $"some joint widened (bent at most {bentMost:F0}°)");
             // the bones were left as they were drawn
@@ -615,6 +617,48 @@ namespace FFXU.Tests
                 "mirrored rest matrix must keep its paired negative Scale during RestPlaces");
             Assert.That(mirrorBones[spineIdx].localScale, Is.EqualTo(Vector3.one), "original fall localScale restored");
             mirrorRig.Destroy();
+        }
+
+        [Test]
+        public void WideningSplitsSwingAndTwistAndEasingWakesSleepingBodies()
+        {
+            // B345 review: Widen() must widen SwingFrom from the fall pose's swing and TwistFrom from its twist
+            // independently (matching Over() and PhysX's ConfigurableJoint limits), rather than widening TwistFrom
+            // by the full swing angle and allowing limbs/spine to corkscrew during the ease window. Easing must also
+            // wake sleeping bodies so narrowing limits still unfold a body that settled gently early.
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var rest = new List<Matrix4x4>(bones.Count);
+            foreach (var t in bones) rest.Add(Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+
+            // Bend a shin 100° at the knee (pure swing around X, ~0° twist about the vertical shin axis).
+            int bentBody = Array.FindIndex(plan.Bodies, b => b.Parent >= 0 && bones[b.Lead].name == "shin");
+            Assert.That(bentBody, Is.GreaterThan(0), "plan has a jointed shin body");
+            bones[plan.Bodies[bentBody].Lead].localRotation = Quaternion.Euler(100f, 0f, 0f);
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            Assert.That(rig.FromRest && rig.Easing, Is.True);
+            var joint = rig.Parts[bentBody].Joint!;
+            var bodyPlan = plan.Bodies[bentBody];
+            Assert.That(joint.angularYLimit.limit, Is.GreaterThan(bodyPlan.Swing + 30f),
+                "swing limit widened to hold the 100° knee bend");
+            Assert.That(joint.highAngularXLimit.limit, Is.LessThanOrEqualTo(bodyPlan.Twist + 10f),
+                $"pure swing bend must not widen twist limit (expected near {bodyPlan.Twist}°, got {joint.highAngularXLimit.limit:F1}°)");
+
+            // Force every part to sleep mid-ease (adrift, no gravity) and verify Ease wakes them so limits unfold the rig.
+            foreach (var part in rig.Parts) part.Body.useGravity = false;
+            var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+            rig.Sample(before, turn);
+            rig.Pose(before, turn, 1f / 30, 50);
+            Physics.SyncTransforms();
+            for (int step = 0; step < 15; step++) { rig.Ease(RagdollClock.Step); Physics.Simulate(RagdollClock.Step); }
+            foreach (var part in rig.Parts) { part.Body.linearVelocity = Vector3.zero; part.Body.angularVelocity = Vector3.zero; part.Body.Sleep(); }
+            Assert.That(rig.Easing, Is.True, "still mid-ease when put to sleep");
+            for (int step = 0; step < 60 * 3; step++) { rig.Ease(RagdollClock.Step); Physics.Simulate(RagdollClock.Step); }
+            Assert.That(rig.Over(out int worst), Is.LessThan(10f), $"sleeping body woke and unfolded during ease (worst {rig.PartName(worst)})");
+            rig.Destroy();
         }
 
         // ---- time: physics on the game's clock ----------------------------------------------------------------------

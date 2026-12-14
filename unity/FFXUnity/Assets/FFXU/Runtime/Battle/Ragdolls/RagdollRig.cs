@@ -288,7 +288,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// Lane B345: a joint the pose now (<paramref name="turn"/>) bends further from the rest pose than its limits starts
-        /// with them widened to hold it (plus a margin); <see cref="Ease"/> brings them to the plan's.
+        /// with them widened to hold it (plus a margin); <see cref="Ease"/> brings them to the plan's. Swing and twist are
+        /// widened independently about the joint's own axis (matching <see cref="Over"/> and PhysX's limits), so a pure
+        /// swing bend (a kneel or crouch) never widens twist.
         /// </summary>
         private void Widen(RagdollPlan plan, Quaternion[] turn)
         {
@@ -297,11 +299,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 ref var part = ref Parts[b];
                 var body = plan.Bodies[b];
                 if (part.Joint == null || body.Parent < 0) continue;
-                float bend = Quaternion.Angle(part.RestTurn, Quaternion.Inverse(turn[body.Parent]) * turn[b]);
-                if (!RagdollGuard.Finite(bend)) bend = 0;
-                float need = Mathf.Min(bend + EaseMargin, WidestLimit);
-                part.SwingFrom = Mathf.Max(body.Swing, need);
-                part.TwistFrom = Mathf.Max(body.Twist, need);
+                var delta = Quaternion.Inverse(part.RestTurn) * (Quaternion.Inverse(turn[body.Parent]) * turn[b]);
+                SwingTwist(delta, part.Joint.axis, out float swing, out float twist);
+                if (!RagdollGuard.Finite(swing)) swing = 0;
+                if (!RagdollGuard.Finite(twist)) twist = 0;
+                part.SwingFrom = swing > body.Swing ? Mathf.Min(swing + EaseMargin, WidestLimit) : body.Swing;
+                part.TwistFrom = twist > body.Twist ? Mathf.Min(twist + EaseMargin, WidestLimit) : body.Twist;
                 if (part.SwingFrom > body.Swing || part.TwistFrom > body.Twist)
                 {
                     Limits(part.Joint, part.SwingFrom, part.TwistFrom);
@@ -335,6 +338,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var body = Plan.Bodies[b];
                 if (part.Joint == null || part.SwingFrom <= body.Swing && part.TwistFrom <= body.Twist) continue;
                 Limits(part.Joint, Mathf.Lerp(part.SwingFrom, body.Swing, k), Mathf.Lerp(part.TwistFrom, body.Twist, k));
+                if (part.Body.IsSleeping()) part.Body.WakeUp();
+                if (body.Parent >= 0 && Parts[body.Parent].Body.IsSleeping()) Parts[body.Parent].Body.WakeUp();
             }
         }
 
