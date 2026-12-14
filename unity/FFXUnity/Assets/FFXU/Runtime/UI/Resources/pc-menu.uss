@@ -95,6 +95,40 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-mods-scroll { flex-basis: 0; }
 .pc-mods-description { min-height: 22px; margin-top: 8px; color: #ace0d4; white-space: normal; flex-shrink: 0; }
 .pc-mods-note { margin-top: 4px; color: #f1e9cd; white-space: normal; flex-shrink: 0; }
+/* API 16: collapsible sections and inline button rows on the Mods page (ModActionsView). */
+.pc-mod-rich { flex-direction: column; padding-right: 12px; }
+.pc-mod-section {
+    flex-direction: row; align-items: center; justify-content: space-between;
+    margin: 8px 0 3px 0; padding: 7px 12px; min-height: 36px; flex-shrink: 0;
+    background-color: #143944; border-width: 1px; border-color: #4c777a;
+    border-left-width: 3px; border-left-color: #87cec0; border-radius: 3px;
+}
+.pc-mod-section:hover, .pc-mod-section.ui-row-selected { background-color: #214c56; border-color: #f3c787; border-left-color: #f3c787; }
+.pc-mod-section-title { color: #f1e9cd; font-size: 18px; -unity-font-style: bold; flex-shrink: 1; white-space: normal; }
+.pc-mod-section-count { color: #87cec0; font-size: 14px; flex-shrink: 0; margin-left: 10px; }
+.pc-mod-in-section { margin-left: 14px; }
+.pc-mod-action-row {
+    flex-direction: row; align-items: center; margin: 2px 0; padding: 7px 12px; min-height: 38px; flex-shrink: 0;
+    background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 3px;
+}
+.pc-mod-action-row:hover, .pc-mod-action-row.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
+.pc-mod-action-label { color: #f4f5ec; font-size: 17px; white-space: normal; }
+.pc-mod-btn-row {
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    margin: 2px 0; padding: 5px 10px 5px 12px; min-height: 42px; flex-shrink: 0;
+    background-color: #1c414b; border-width: 1px; border-color: #4c777a; border-radius: 3px;
+}
+.pc-mod-btn-row.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
+.pc-mod-btn-name { min-width: 120px; max-width: 100%; margin: 0 10px 0 0; padding: 0; color: #f4f5ec; font-size: 17px; flex-shrink: 1; white-space: normal; -unity-text-align: middle-left; }
+.pc-mod-btn-line { flex-direction: row; flex-wrap: wrap; align-items: center; flex-grow: 1; flex-shrink: 1; min-width: 0; margin: 0 -3px; }
+.pc-mod-btn {
+    flex-shrink: 0; min-width: 64px; height: 30px; margin: 2px 3px; padding: 0 10px;
+    font-size: 15px; color: #d8eee8; background-color: #143944;
+    border-width: 1px; border-color: #4c777a; border-radius: 3px;
+}
+.pc-mod-btn:hover { background-color: #225460; border-color: #f3c787; color: #f1e9cd; }
+.pc-mod-btn-focused, .pc-mod-btn-focused:hover { background-color: #10404c; border-color: #f3c787; color: #f1e9cd; -unity-font-style: bold; }
+.pc-mod-btn:active { background-color: #346a72; }
 /* Lane B318 (speed-16x): a Settings row with a button per choice (PcMenuChoiceRow), the chosen one marked. The buttons
    share the line after the name; where they don't fit beside it they go under it, and where they don't fit on one line
    there, the second group goes under the first. A button is never narrower than its label. (No sibling combinators

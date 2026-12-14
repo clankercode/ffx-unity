@@ -53,8 +53,8 @@ namespace FFXU.Tests
             ModActions.Set(groups);
         }
 
-        private static PauseView.MenuKeys Keys(bool up = false, bool down = false, bool confirm = false, bool back = false, bool toggle = false) =>
-            new PauseView.MenuKeys { Up = up, Down = down, Confirm = confirm, Back = back, Escape = back, Toggle = toggle, Enter = confirm };
+        private static PauseView.MenuKeys Keys(bool up = false, bool down = false, bool confirm = false, bool back = false, bool toggle = false, bool left = false, bool right = false) =>
+            new PauseView.MenuKeys { Up = up, Down = down, Left = left, Right = right, Confirm = confirm, Back = back, Escape = back, Toggle = toggle, Enter = confirm };
 
         [Test]
         public void HomeHasAModsRowBeforeQuitThatIsOffWithoutActions()
@@ -277,6 +277,131 @@ namespace FFXU.Tests
             Publish(5, 1); // a republish while shut is not rebuilt until the page opens
             page.Tick();
             Assert.That(page.RowCount, Is.EqualTo(rows), "nothing runs while the page is not shown");
+        }
+
+        private ModActionGroup MakeRichGroup()
+        {
+            var g = new ModActionGroup { ModId = "grant-ap", Name = "Grant AP & Spheres" };
+            g.Sections.Add(new ModActionSection { Id = "party", Label = "Party AP", Description = "Whole party AP", Collapsed = false });
+            g.Sections.Add(new ModActionSection { Id = "members", Label = "Party Members", Description = "Per member AP", Collapsed = true });
+            var party = new ModAction { Id = "party-row", Label = "Party", Description = "Party fallback", SectionId = "party" };
+            party.Buttons.Add(new ModActionButton { Id = "100", Label = "+100 AP", Description = "Party gets 100 AP", Run = () => { _ran.Add("party/100"); return null; } });
+            party.Buttons.Add(new ModActionButton { Id = "1000", Label = "+1,000 AP", Description = "Party gets 1,000 AP", Run = () => { _ran.Add("party/1000"); return null; } });
+            party.Buttons.Add(new ModActionButton { Id = "next", Label = "+1 S.Lv", Description = "Party gets next S.Lv", Run = () => { _ran.Add("party/next"); return null; } });
+            g.Actions.Add(party);
+            var tidus = new ModAction { Id = "m0", Label = "Tidus", SectionId = "members" };
+            tidus.Buttons.Add(new ModActionButton { Id = "100", Label = "+100 AP", Description = "Tidus gets 100 AP", Run = () => { _ran.Add("tidus/100"); return null; } });
+            tidus.Buttons.Add(new ModActionButton { Id = "next", Label = "+1 S.Lv", Description = "Tidus gets AP for the next S.Lv.", Run = () => { _ran.Add("tidus/next"); return null; } });
+            g.Actions.Add(tidus);
+            return g;
+        }
+
+        [Test]
+        public void CollapsibleSectionsAndButtonRowsNavigateToggleAndPersist()
+        {
+            ModActions.Set(new[] { MakeRichGroup() });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+
+            Assert.That(page.IsRichActions, Is.True);
+            Assert.That(ModActions.Count, Is.EqualTo(5), "counts every inline button");
+            // Expanded 'party' (header + Party row) + collapsed 'members' (header only) = 3 visible rows
+            Assert.That(page.RowCount, Is.EqualTo(3));
+            Assert.That(page.RowText(0), Is.EqualTo("▾ Party AP"));
+            Assert.That(page.RowText(1), Is.EqualTo("Party"));
+            Assert.That(page.RowText(2), Is.EqualTo("▸ Party Members"));
+            Assert.That(page.IsSectionCollapsed("party"), Is.False);
+            Assert.That(page.IsSectionCollapsed("members"), Is.True);
+            Assert.That(page.Description, Is.EqualTo("Whole party AP"));
+
+            // Move to Party button row: Left/Right steps inline buttons & updates description, Enter runs focused button
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(1));
+            Assert.That(page.Description, Is.EqualTo("Party gets 100 AP"));
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.ButtonCursor, Is.EqualTo(1));
+            Assert.That(page.Description, Is.EqualTo("Party gets 1,000 AP"));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "party/1000" }));
+            // Click a specific button directly
+            Assert.That(page.ClickButtonForTest(1, 2), Is.True);
+            Assert.That(_ran, Is.EqualTo(new[] { "party/1000", "party/next" }));
+
+            // Move to collapsed 'Party Members' header: Right expands it; Left collapses; Enter toggles
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(2));
+            _view.HandleOpenInput(Keys(right: true));
+            Assert.That(page.IsSectionCollapsed("members"), Is.False);
+            Assert.That(page.RowCount, Is.EqualTo(4), "Tidus row now visible");
+            Assert.That(page.RowText(3), Is.EqualTo("Tidus"));
+
+            // Republish keeps user's expanded state
+            ModActions.Set(new[] { MakeRichGroup() });
+            _view.TickOpen(null, false);
+            Assert.That(page.IsSectionCollapsed("members"), Is.False, "expanded state persists across republish");
+            Assert.That(page.RowCount, Is.EqualTo(4));
+
+            // Move down to Tidus row: button cursor clamps from 2 to 1 (+1 S.Lv), Enter runs it
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(3));
+            Assert.That(page.Description, Is.EqualTo("Tidus gets AP for the next S.Lv."));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "party/1000", "party/next", "tidus/next" }));
+
+            // Collapse members with Left on its header
+            _view.HandleOpenInput(Keys(up: true));
+            _view.HandleOpenInput(Keys(left: true));
+            Assert.That(page.IsSectionCollapsed("members"), Is.True);
+            Assert.That(page.RowCount, Is.EqualTo(3));
+        }
+
+        [Test]
+        public void FilterFindsInlineButtonsInsideCollapsedSectionsAndRunsThem()
+        {
+            ModActions.Set(new[] { MakeRichGroup() });
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            // Even though 'members' is collapsed, filtering finds Tidus's +1 S.Lv button directly
+            page.SetFilter("tidus next");
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Filter));
+            Assert.That(page.RowCount, Is.EqualTo(1));
+            Assert.That(page.RowText(0), Is.EqualTo("Grant AP & Spheres  ›  Tidus: +1 S.Lv"));
+            Assert.That(page.Description, Is.EqualTo("Tidus gets AP for the next S.Lv."));
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(_ran, Is.EqualTo(new[] { "tidus/next" }));
+        }
+
+        [Test]
+        public void ReopeningModsPageAfterHideResetsToModsListAndSkipsEmptySections()
+        {
+            var g1 = MakeRichGroup();
+            g1.Sections.Add(new ModActionSection { Id = "empty-sec", Label = "Empty Section" });
+            g1.Actions.Add(new ModAction { Id = "orphan", Label = "Orphan Action", SectionId = "missing-sec", Run = () => { _ran.Add("orphan"); return null; } });
+            var g2 = new ModActionGroup { ModId = "other", Name = "Other Mod" };
+            g2.Actions.Add(new ModAction { Id = "o1", Label = "Other 1", Run = () => null });
+            ModActions.Set(new[] { g1, g2 });
+
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods));
+            // Open Grant AP & Spheres (sorted first)
+            _view.HandleOpenInput(Keys(confirm: true));
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Actions));
+            // Orphan action appears first (unsectioned), empty section is skipped: Orphan + Party header + Party row + Members header = 4
+            Assert.That(page.RowCount, Is.EqualTo(4));
+            Assert.That(page.RowText(0), Is.EqualTo("Orphan Action"));
+            // Hide via Resume without pressing Back, then reopen: must start at Level.Mods (not stale Level.Actions)
+            _view.Resume();
+            _view.OpenForTest();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "reopening with multiple mods must start on the Mods list");
         }
     }
 }
