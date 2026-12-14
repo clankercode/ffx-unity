@@ -611,5 +611,67 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(tex);
             }
         }
+
+        private sealed class SkipFirstDrawFilter : FFXU.Runtime.Effects.Remaster.EffectDrawFilter
+        {
+            public int CapturedCount { get; private set; }
+            public override void Capture(EffectDrawView.Frame frame, Func<int, string> idOf, string level) => CapturedCount++;
+            public override bool SkipsDraw(int draw) => draw == 0;
+            public override bool IsDrawSkipped(int draw) => draw == 0;
+        }
+
+        [Test]
+        public void PerDrawReplacementFilterPreventsAtOneDoubleDraw()
+        {
+            // A draw hidden by a per-draw replacement filter (such as FieldPyreflies) must not be copied into AtOne,
+            // even when its parent field program is classified as a flickering light.
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            var filter = new SkipFirstDrawFilter();
+            uint[] owners = { FieldOwner(7), FieldOwner(7) };
+            FFXU.Runtime.Effects.Remaster.EffectReplacements.RegisterDrawFilter(filter, "test-pyrefly-filter");
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u,
+                        new SyntheticDraw // draw 0: replaced by per-draw filter
+                        {
+                            Key = 0x6301ul,
+                            Flags = 0xA,
+                            Texture = "pyrefly_card",
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 6f,
+                            Height = 6f,
+                            Colour = new Color(0.7f * pulse, 0.7f * pulse, 0.9f * pulse, 0.5f),
+                        },
+                        new SyntheticDraw // draw 1: ordinary light glow of same program
+                        {
+                            Key = 0x6302ul,
+                            Flags = 0xA,
+                            Texture = "lamp_glow",
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 10f,
+                            Height = 10f,
+                            Colour = new Color(0.7f * pulse, 0.5f * pulse, 0.2f * pulse, 0.5f),
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/mtgz/mtgz07/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True, "parent field program still qualifies");
+                Assert.That(filter.CapturedCount, Is.GreaterThan(0), "draw filter must have seen captures before AtOneTake");
+                var (draws, _) = view.AtOneShown();
+                Assert.That(draws, Is.EqualTo(1), "only the non-replaced draw may be kept in AtOne (no double-draw of replaced pyrefly card)");
+            }
+            finally
+            {
+                FFXU.Runtime.Effects.Remaster.EffectReplacements.UnregisterDrawFilter(filter);
+                filter.Dispose();
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
     }
 }

@@ -43,6 +43,17 @@ namespace FFXU.Runtime.Effects
         private readonly GrowthHold _growth = new();
         private int _growthAppliedRevision = -1;
         private uint _growthAppliedUpdate;
+        // lane B331: track the (Revision, lookRevision) for which EffectReplacements.CaptureDraws ran so AtOneTake and
+        // Build share one per-capture filter pass without running it twice
+        private int _drawFilterRevision = -1;
+        private int _drawFilterLookRevision = -1;
+        private void EnsureDrawFiltersCaptured()
+        {
+            if (_drawFilterRevision == Revision && _drawFilterLookRevision == _lookRevision) return;
+            _drawFilterRevision = Revision;
+            _drawFilterLookRevision = _lookRevision;
+            Remaster.EffectReplacements.CaptureDraws(Capture, _idOfFn ??= IdOf, _level);
+        }
         /// <summary>Lane B248 review: draws of the shown capture drawn without the vertices they gained this update.</summary>
         internal int GrowthHeld => _growth.Held;
         /// <summary>Lane B296: draws of the shown capture the quad-by-quad exception drew whole (indices into its draws).</summary>
@@ -60,6 +71,8 @@ namespace FFXU.Runtime.Effects
             _growth.Reset();
             _growthAppliedRevision = -1;
             _growthAppliedUpdate = 0;
+            _drawFilterRevision = -1;
+            _drawFilterLookRevision = -1;
         }
         /// <summary>Lane R8/B93: the shown capture's draws of the game's underwater overlay (listed + found by kind).</summary>
         internal int UnderwaterDraws { get; private set; }
@@ -242,7 +255,12 @@ namespace FFXU.Runtime.Effects
             // lane B67 / B331: a look switch decides again which draws a recreated effect stands in for (a paused game too),
             // so AtOne resets/retakes on the same frame when F7 toggles Classic <-> Remastered
             bool lookChanged = _lookRevision != Looks.LiveLook.Revision;
-            if (lookChanged) { _lookRevision = Looks.LiveLook.Revision; _pending = true; }
+            if (lookChanged)
+            {
+                _lookRevision = Looks.LiveLook.Revision;
+                _pending = true;
+                if (!levelChanged && Capture.Draws.Count > 0) EnsureDrawFiltersCaptured();
+            }
             // lane B43: the always-1x list's effects on their own clock above 1x (held under the Esc menu, as the
             // texture animations are; a paused game hands over no newer state, so they stop at the one shown)
             _atFetch = fetch;
@@ -299,7 +317,13 @@ namespace FFXU.Runtime.Effects
                 Revision++;
                 // lane B261: stamp GrowthHold once on the capture before AtOneTake, EffectBlend.Begin and Build so
                 // every consumer sees the exact same held vertex counts and withholds held slots
-                if (valid) ApplyGrowthHold();
+                if (valid)
+                {
+                    ApplyGrowthHold();
+                    // lane B331: capture per-draw replacement filters (e.g. FieldPyreflies) before AtOneTake so
+                    // AtOneReplaced skips replaced pyrefly cards and never double-draws them at >1x
+                    EnsureDrawFiltersCaptured();
+                }
                 // lane B93: refresh wet flags against the newly decoded capture (and new room) before AtOneTake and Build run
                 if (uw != null)
                 {
@@ -406,8 +430,8 @@ namespace FFXU.Runtime.Effects
                 ApplyGrowthHold();
                 if (_growth.Held > 0) _blend.WithholdHeld(Capture.Draws);
             }
-            // lane B197: the per-draw replacements see the capture after GrowthHold, before its draws are gone through
-            Remaster.EffectReplacements.CaptureDraws(Capture, _idOfFn ??= IdOf, _level);
+            // lane B197 / B331: the per-draw replacements see the capture after GrowthHold, before its draws are gone through
+            EnsureDrawFiltersCaptured();
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 var d = Capture.Draws[i];
