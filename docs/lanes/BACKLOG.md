@@ -3559,3 +3559,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **B357 mods-ui landed df8b04e1e** (agy Neon review: land, rich-text and newline injection in mod labels fixed
   f51b681dd; reviewer merged ffxu-dev and moved the new B344/B355/B356/B359 rows and the Airship card to button
   groups). Owner check 325. No follow-ups.
+- **B361 swim-hint landed 040e28b4f** (agy Neon review: land with follow-ups, 5 fixes incl. census false catches,
+  white fill and margin, 30 Hz rebuild, menu hints redraw). 270/270, live PASS, sweep 3/3. Owner check 326.
+  Follow-ups: `AnywhereLoadView` static key/pad hint arrays and ~12 views' `[Esc] Close` bracket help lines;
+  Equipment member strip still labels its arrows `L1`/`R1` on keyboard.
+- **Build 185 held (2026-12-15):** full EditMode runs since build 184 fail 3 of 4 times in different ways (a hang then
+  an audio-thread segfault; `table[-1]` in `GameInput.ControlOf` from a negative binding action; SIGABRT). Guard
+  1d3fa4b3c makes the binding lookups safe; the writer is B363 editmode-corruption's job (Opus high).
