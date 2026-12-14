@@ -367,6 +367,7 @@ namespace FFXU.Runtime
         /// <summary>Lane B322: <c>--selftest-cutscene-skip --skip-plant-cap</c> keeps the unfocused limit during a skip, to
         /// measure what the limit costs the skip.</summary>
         internal static bool PlantNoLift;
+        /// <summary>Whether the lift was in force last frame (its two log lines are written at its changes only).</summary>
         private bool _liftLogged;
 
         private void Update()
@@ -377,13 +378,6 @@ namespace FFXU.Runtime
             bool savePower = !FullSpeed, pauseMinimized = PauseWhileMinimized;
             int unfocusedCap = UnfocusedFps;
             bool autoInput = AutoInput;
-            if (autoInput != _liftLogged)
-            {
-                _liftLogged = autoInput;
-                Debug.Log(autoInput
-                    ? $"ffx: background: FFXU is sending input to the game (a cutscene skip): the unfocused frame limit is lifted until it stops"
-                    : $"ffx: background: FFXU's input stopped: the window's own pace applies again (unfocused limit {BackgroundPolicy.UnfocusedLabel(unfocusedCap)})");
-            }
             // while the player's pace is in force, a pace someone else set (a bench, a check) becomes the one to come back to
             if (_applied.Equals(BackgroundPolicy.Plan(State, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized, autoInput)) && _applied.Equals(_player))
             {
@@ -403,6 +397,7 @@ namespace FFXU.Runtime
                 TellPause(BackgroundPolicy.GamePaused(state, pauseMinimized));
                 TellGame(BackgroundPolicy.GameHidden(state, savePower, pauseMinimized));
             }
+            bool lifted = BackgroundPolicy.Lifted(state, savePower, unfocusedCap, autoInput);
             if (state != State)
             {
                 State = state;
@@ -410,8 +405,17 @@ namespace FFXU.Runtime
                 ChangedAt = leavingHidden ? Time.realtimeSinceStartupAsDouble : now;
                 var pace = BackgroundPolicy.Plan(state, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized, autoInput);
                 string pauseNote = BackgroundPolicy.GamePaused(state, pauseMinimized) ? "; game paused" : "";
-                string liftNote = BackgroundPolicy.Lifted(state, savePower, unfocusedCap, autoInput) ? "; limit lifted (FFXU is sending input)" : "";
+                string liftNote = lifted ? "; limit lifted (FFXU is sending input)" : "";
                 Debug.Log($"ffx: background: {state} at frame {Time.frameCount} (focus {unityFocused}, window {probe}) -> {pace}{pauseNote}{liftNote}");
+            }
+            // Lane B322: the lift is said when it starts and ends for this window. Not for every skip: a focused or hidden
+            // window, Full speed and an Unlimited limit have none to lift (review: it was said for each of those too).
+            if (lifted != _liftLogged)
+            {
+                _liftLogged = lifted;
+                Debug.Log(lifted
+                    ? $"ffx: background: FFXU is sending input to the game (a cutscene skip): the unfocused frame limit is lifted until it stops (the window's own pace {_player})"
+                    : $"ffx: background: the limit lifted for FFXU's input is over: the window's own pace applies again (unfocused limit {BackgroundPolicy.UnfocusedLabel(unfocusedCap)})");
             }
             // every frame: changes to the Display rows take effect at once; Apply/Tell* return when unchanged
             Apply(BackgroundPolicy.Plan(State, savePower, _player, MovieOpen, unfocusedCap, pauseMinimized, autoInput));
