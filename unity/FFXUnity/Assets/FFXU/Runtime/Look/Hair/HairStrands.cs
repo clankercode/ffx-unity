@@ -491,12 +491,14 @@ namespace FFXU.Runtime.Looks.Hair
 
             if (dt <= 1e-6f)
             {
-                // Paused: the strands hold their shape, carried by their roots.
+                // Paused (the game clock stands still, the skeleton may not: a battle close-up): each node keeps its
+                // offset from its own target, so the strand moves and turns with the head (a root-only carry left
+                // Yuna's beaded tie pointing the old way, inside her hair).
                 for (int s = 0; s < st.Count; s++)
                 {
                     int b = s * K;
-                    Vector3 carry = st.Rest[b] - st.Pos[b];
-                    for (int k = 0; k < K; k++) st.Pos[b + k] += carry;
+                    for (int k = 0; k < K; k++) st.Pos[b + k] += st.Target[b + k] - st.PrevTarget[b + k];
+                    st.Pos[b] = st.Rest[b];
                     KeepLengths(st, b);
                 }
                 // Review (B305): the next step starts from here, not from where the targets were before the pause.
