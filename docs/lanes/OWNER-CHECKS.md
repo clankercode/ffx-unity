@@ -2091,6 +2091,14 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      in a tutorial panel: it should not hang on after a sound ends.
      Result:
 
+284. **Sphere Grid lines** (B317 grid-lines, 450aef31d). Open the Sphere Grid in both looks, once over a bright room.
+     (1) Red lock lines and links not yet travelled read clearly at the default zoom and at Fit. (2) Zoom in on a
+     curved, glowing travelled path: a smooth curve, no notches or gaps where lines meet, no spikes on sharp turns.
+     (3) Drag the grid and scroll to zoom while dragging: it zooms where you point and doesn't snap back. (4) Point
+     at, or move the cursor onto, an activated node: the card and the footer show which characters unlocked it. At
+     Fit, no floating card covers the overview.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
