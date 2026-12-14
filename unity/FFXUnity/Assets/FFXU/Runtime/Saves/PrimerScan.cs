@@ -83,7 +83,7 @@ namespace FFXU.Runtime.Saves
         public int[][] Holders { get; set; } = Array.Empty<int[]>();
         /// <summary>How long the scan took.</summary>
         public long Milliseconds { get; set; }
-        /// <summary>How many bytes of the saves it read (4 a save: the primer word).</summary>
+        /// <summary>How many bytes of the saves it read (the whole file a save: its check word is verified before the primer word is trusted).</summary>
         public long BytesRead { get; set; }
         /// <summary>Why part of the saves could not be read, when one could not (the rest is still in here).</summary>
         public string? Error { get; set; }
@@ -123,7 +123,7 @@ namespace FFXU.Runtime.Saves
     /// <summary>
     /// Reads the primer word of every save a <see cref="SaveLibrary"/> can see: both books' slots, whatever their number
     /// (the game's own compilation-sphere list stops at 199), the autosaves and the quick saves. File operations only
-    /// and one 4-byte read a save, so call it from a worker (<see cref="ScanAsync"/>). Nothing is written.
+    /// and one read a save (the check word, then the primer word), so call it from a worker (<see cref="ScanAsync"/>). Nothing is written.
     /// </summary>
     public sealed class PrimerScanner
     {
@@ -173,8 +173,15 @@ namespace FFXU.Runtime.Saves
             }
         }
 
-        private readonly byte[] _word = new byte[4];
+        /// <summary>One save's bytes, reused for every save of the scan (no allocation a save).</summary>
+        private readonly byte[] _save = new byte[SaveLibrary.SaveSize];
 
+        /// <summary>
+        /// Adds the save when it is one the game would load: the whole file is read once into <see cref="_save"/> and its
+        /// check word (<c>TkCRC</c> over the data block, <see cref="SaveLibrary.IsGood"/>) must hold. A file of the right
+        /// size that fails it (a torn write, a disk error, a hand edit) has a primer word that is noise, and is skipped
+        /// like a short one (review of B365). Only the primer word is decoded.
+        /// </summary>
         private void Add(List<PrimerSaveRow> rows, SaveEntry entry, string book, int slot, long ticks, ref long read)
         {
             if (entry.Damaged || string.IsNullOrEmpty(entry.File)) return;
@@ -182,15 +189,15 @@ namespace FFXU.Runtime.Saves
             {
                 using var stream = new FileStream(entry.File, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None);
                 if (stream.Length != SaveLibrary.SaveSize) return;
-                stream.Seek(Primers.Offset, SeekOrigin.Begin);
-                int n = stream.Read(_word, 0, _word.Length);
+                int n = 0, got;
+                while (n < _save.Length && (got = stream.Read(_save, n, _save.Length - n)) > 0) n += got;
                 read += n;
-                if (n != _word.Length) return;
+                if (n != _save.Length || !SaveLibrary.IsGood(_save)) return;
                 string shortName = entry.ShortName;
                 rows.Add(new PrimerSaveRow
                 {
                     Name = entry.Stock || shortName.Length == 0 ? entry.label : shortName,
-                    Book = book, Slot = slot, Bits = Primers.Decode(_word, 0), Ticks = ticks,
+                    Book = book, Slot = slot, Bits = Primers.Decode(_save), Ticks = ticks,
                 });
             }
             catch (IOException) { }

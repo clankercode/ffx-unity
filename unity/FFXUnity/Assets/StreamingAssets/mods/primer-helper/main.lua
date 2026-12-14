@@ -2,7 +2,7 @@
 -- the autosaves and the quick saves) for the 26 Al Bhed primers, shows the primers known now, the missing ones (Primer
 -- I..XXVI) and which save holds each, and with cheat mods allowed learns them the way picking a primer up does. The
 -- window shows on the compilation sphere's own screen (the game's list stops at slot 199) and can be toggled from
--- Esc › Mods. The scan reads 4 bytes of each save and writes nothing.
+-- Esc › Mods. The scan reads each save once and writes nothing.
 
 local WINDOW_ID = "primer-helper"
 local LINE = 8            -- primers a line
@@ -252,7 +252,7 @@ ffxu.menu.action("scan-saves", "Scan all my saves for primers", function()
   start_scan()
 end, {
   section = "primer-helper",
-  description = "Read the primers in every save (4 bytes each); nothing is written.",
+  description = "Read the primers in every save; nothing is written.",
 })
 
 ffxu.menu.action("learn-saves", "Learn all primers from my saves", function()

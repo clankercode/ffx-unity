@@ -972,8 +972,9 @@ additions.
 ### Read-only Al Bhed primer state (`ffxu.primers`)
 
 The game's compilation sphere lists saves 1 to 199 only. API 18 reads the primer word (`g_SaveData + 0x3d10`, save
-file `+0x3d50`: bit n is the nth letter's primer) of **every** save FFXU can see, on a worker thread, 4 bytes a save:
-both books' slots whatever their number, the autosaves and the quick saves. Nothing is written.
+file `+0x3d50`: bit n is the nth letter's primer) of **every** save FFXU can see, on a worker thread, one read a
+save: both books' slots whatever their number, the autosaves and the quick saves. A file whose check word fails
+is skipped, as the game would refuse it. Nothing is written.
 
 | Name | What it does |
 | --- | --- |
@@ -1057,8 +1058,8 @@ end)
 
 - EditMode `PrimerScanTests` & `ModdingTests` (API 18, `ModdingApi18Tests.cs`): the primer bits decoded from a save
   file (none, some, all, only the 26 letter bits), the scan's union over both books, the autosaves and the quick saves
-  at slots 200, 250, 472 and 1000 (newest first, the save holding the most, which saves hold each primer, 4 bytes read
-  a save), `ffxu.primers.known/list/scan/last` (read-only cached tables, the `primers_scanned` event and callback, no
+  at slots 200, 250, 472 and 1000 (newest first, the save holding the most, which saves hold each primer, one read a
+  save, a full-size file with a bad check word skipped), `ffxu.primers.known/list/scan/last` (read-only cached tables, the `primers_scanned` event and callback, no
   game), `ffxu.cheats.learn_primers` (`"scanned"`, `"all"`, numbers, tables, cheat gates, no game, battle, one
   log/toast per grant, callback, the game thread's refusal, the waiting cap), `show = "sphere"` and
   `ffxu.state.compilation_sphere` (API 17 isolation, only sphere windows on that screen, the layer's place), and the
