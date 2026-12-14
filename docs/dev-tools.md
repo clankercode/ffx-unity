@@ -1672,6 +1672,30 @@ The lead's listing: `tools/bug-reports.py --data DIR` prints the reports not lis
 - `--selftest-bug-report [--bug-report-when=field|battle|menu|cutscene] [--battle=F,G,N] [--bug-report-text=…]`: with a save (`--devsave=N` or `--loadpack=SAVE`; without one the run stands at the title and fails after 120 s with `the field never came`), opens the box where asked, four seconds after the player first has control (a room's first seconds are the look's set-up; `battle` asks for the battle itself: `--battle=F,G,N`, default 3,0,0, Besaid's ordinary one, because 8,0,4 is Yuna's scripted battle, whose command window waits on its intro; `menu` opens the game's field menu and presses half a second later, when it is drawn; `cutscene` wants a save that plays one, `--devsave=22` (Luca's movie and the scene after it): two seconds after its room's map is in, since a cutscene room's first second can be black), types the text, files the report as the player would, and ends the run with PASS or FAIL (FAIL too when the screenshot is dark outside a cutscene, or the report names another room than the key's frame) and a line (`ffx: selftest: bug report: …`) naming the folder's files, the place, the quick save and the cost: the key's frame, the box's first frame and the submit frame, and over the frames from the key to the toast the longest, mean and p95 of the main thread's work, the render thread and the GPU. It keeps a picture of the box, `bug-report-box-<when>.png`, in the data folder. With `--pc-menu-metrics --pc-menu-alloc-trace` it also logs `ffx pc-menu slow: report key|box|map ...`: the player loop's systems over 0.5 ms in the key's frame, the box's first and the map's, for finding where a heavy frame's work went.
 - The player build writes `ffxu-build.txt` (number, commit, whether the tree was clean) and the game logs it once at start: `ffx: build 069 (`a1b2c3d4`, release)` (a dev build's: `dev (`c6fb1356`, dev, with uncommitted changes)`).
 
+## Game speed folds ticks in every room (lane B351)
+
+Above x1 the game runs the frames that are due as one tick of several frames (`Sg_FrameSync`), but only when
+`Sg_CanSpeedUp` (`0x0081fd30`) says yes. The PC port's booster makes it say yes at once; FFXU's speed is the host
+clock, not the booster, so the game's own refusals stayed and those rooms ran one frame per update whatever the speed
+(the owner, 2026-12-14, inside Sin's `sins02`: "game speed doesn't affect this room"). `native/ffx-unity-core/src/
+speed_up.rs` chains `Sg_CanSpeedUp` and answers yes while the clock runs above x1, as the booster does; at x1 and below
+the game answers. The booster's own exclusions are already mini-game holds (reasons 3 and 4 below), which bring the
+clock to x1 first.
+
+The refusals the chain overrides (`speed_up::refusal`, checked against the game's port on 50,000 random inputs): a video
+without the movie's camera; battle magic `0x132`, `0xa9`, `0x1b5`, `0x1b6`, `0xcd` (and `0x14a`, `0x14c`, `0x17d` on
+map 0xd0, stbv01); nine story points (maca00, mihn06, bsvr00 Valefor, ssbt03, lmyt01, stbv01, sins07 (hash 6991,
+the dream's end, while a window is busy), slik02 (hash 1761, the Liki's deck in battle), and maps 95/120/127, the
+Mi'ihen Highroad's mihn00/07/08); the movie fade; eight levels while the player has control (`getUCStatus`): klyt00,
+sins02, mtgz00, guad00, kino02, bika04, bsil01, guad06; and the three shatter-effect buffers.
+
+Each change of the game's refusal is logged once: `ffxu speed-up: the game refuses catch-up (REASON, level hash H
+ROOM); xS folds the ticks as the booster does` (ROOM `-` for a level the tables don't list), or `... kept at x1.00`,
+and `ffxu speed-up: the game allows catch-up again`.
+`--speed-up-refusals` (sets `FFXU_SPEED_UP_REFUSALS=1`, which a player run through `tools/test-box.sh (not published)` can't be given)
+keeps the game's answer at every speed (the before of an A/B). Measure a room with
+`--selftest-host-cost=SAVE@1,SAVE@2,SAVE@4` (`speed_up_yes` / `speed_up_no` count the answers the game's sync got).
+
 ## Mini-games at x1 (lanes B163, B170, B177; blitzball out since B190)
 
 Blitzball runs at the player's speed (lane B190, the owner, 2026-12-10: "the player probably wants it fast"): while
