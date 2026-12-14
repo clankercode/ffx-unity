@@ -68,6 +68,9 @@ namespace FFXU.Runtime.UI.FieldMenu
         private bool _lastTargetOpen;
         private Snapshot? _lastSnap;
         private IAbilitiesText? _lastText;
+        private bool _lastClassic;
+        private string? _lastLanguage;
+        private int _lastGlyphVersion;
 
         /// <summary>Main-thread cost hooks for the self-test (stopwatch ticks per Render / Pump).</summary>
         internal static Action<long>? RenderCost;
@@ -102,11 +105,31 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal void SetHoverAbilityForTest(int index) => SetHoverAbility(index);
         internal void ClearHoverAbilityForTest() => ClearHoverAbility();
 
-        internal bool ClickCellForTest(int index) => _visible && _driver.ClickCell(index, _state, Now);
-        internal bool ClickTabForTest(int tab) => _visible && _driver.ClickTab(tab, _state, Now);
+        internal bool ClickCellForTest(int index)
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.ClickCell(index, _state, Now);
+        }
+        internal bool ClickTabForTest(int tab)
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.ClickTab(tab, _state, Now);
+        }
         internal bool ClickTargetForTest(int row) => _visible && _driver.ClickTarget(row, _state, Now);
-        internal bool ClickMemberForTest(int pos) => _visible && _driver.ClickMember(pos, _state, Now);
-        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Now);
+        internal bool ClickMemberForTest(int pos)
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.ClickMember(pos, _state, Now);
+        }
+        internal bool ClickBackForTest()
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.RequestCancel(_state, Now);
+        }
         internal bool WheelForTest(int scan) => _visible && _driver.Tap(scan, _state, Now);
 
         private static double Now => Time.realtimeSinceStartupAsDouble;
@@ -265,7 +288,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
             if (clamped == _listScrollOverride) return;
             _listScrollOverride = clamped;
-            _hasKey = false;
+            _hoveredIndex = -1;
+            RefreshHover();
         }
 
         private void SeekTargetLine(int line)
@@ -363,6 +387,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             _text.Bind(text, s);
             _lastSnap = s;
             _lastText = _text;
+            _lastClassic = classic;
+            _lastLanguage = text.Language;
+            _lastGlyphVersion = Text.ButtonGlyphs.Version;
             _model.Build(_state, s, _text, _listScrollOverride, _targetScrollOverride, _hoveredIndex);
             if (!_model.Visible) { Hide(); return; }
             Apply(log: true);
@@ -376,6 +403,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             _hoveredIndex = -1;
             _lastSnap = snapshot;
             _lastText = text;
+            _lastClassic = classic;
+            _lastLanguage = null;
+            _lastGlyphVersion = 0;
             _model.Build(_state, snapshot, text, _listScrollOverride, _targetScrollOverride, _hoveredIndex);
             if (!_model.Visible)
             {
@@ -404,8 +434,10 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void RefreshHover()
         {
-            _hasKey = false;
-            if (!_visible || _lastText == null) return;
+            if (!_visible || _lastText == null) { _hasKey = false; return; }
+            _key = AbilitiesModel.ChangeKey(_state, _lastSnap, _lastClassic, _lastLanguage, _lastGlyphVersion,
+                _listScrollOverride, _targetScrollOverride, _hoveredIndex);
+            _hasKey = true;
             _model.Build(_state, _lastSnap, _lastText, _listScrollOverride, _targetScrollOverride, _hoveredIndex);
             if (_model.Visible) Apply(log: false);
         }
@@ -535,19 +567,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_logged) { _logged = false; Debug.Log("ffx: abilities: closed"); }
         }
 
-        private void OnCell(int index) { if (_visible && index >= 0) _driver.ClickCell(index, _state, Now); }
+        private void OnCell(int index) { if (_visible && index >= 0) { ClearHoverAbility(); _driver.ClickCell(index, _state, Now); } }
         private void OnTarget(int row) { if (_visible && row >= 0) _driver.ClickTarget(row, _state, Now); }
-        private void OnBack() { if (_visible) _driver.RequestCancel(_state, Now); }
+        private void OnBack() { if (_visible) { ClearHoverAbility(); _driver.RequestCancel(_state, Now); } }
 
         private void OnTab(int slot)
         {
             if (!_visible || _tabCategory[slot] < 0) return;
+            ClearHoverAbility();
             _driver.ClickTab(_tabCategory[slot], _state, Now);
         }
 
         private void StepMember(int dir)
         {
             if (!_visible || _state.Members <= 1) return;
+            ClearHoverAbility();
             int pos = (_state.PlayerPos + dir + _state.Members) % _state.Members;
             _driver.ClickMember(pos, _state, Now);
         }
@@ -561,6 +595,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (now - _lastWheelAt < 0.06) return;
             _lastWheelAt = now;
             _listScrollOverride = -1;
+            ClearHoverAbility();
             if (e.delta.y > 0.01f) _driver.Tap(AbilitiesDriver.ScanDown, _state, now);
             else if (e.delta.y < -0.01f) _driver.Tap(AbilitiesDriver.ScanUp, _state, now);
         }

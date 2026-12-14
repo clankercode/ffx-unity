@@ -109,12 +109,37 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal VisualElement GearRowElement(int index) => _gearSlots[index].Root;
         internal VisualElement TargetRowElement(int index) => _targetSlots[index].Root;
 
-        internal bool ClickBarTabForTest(int tab) => _visible && _driver.ClickBarTab(tab, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickSortChoiceForTest(int choice) => _visible && _driver.ClickSortChoice(choice, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickGridCellForTest(int flatIndex) => _visible && _driver.ClickGridCell(flatIndex, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickGearRowForTest(int row) => _visible && _driver.ClickGearRow(row, _state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickBarTabForTest(int tab)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickBarTab(tab, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickSortChoiceForTest(int choice)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickSortChoice(choice, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickGridCellForTest(int flatIndex)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickGridCell(flatIndex, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickGearRowForTest(int row)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickGearRow(row, _state, Time.realtimeSinceStartupAsDouble);
+        }
         internal bool ClickTargetRowForTest(int row) => _visible && _driver.ClickTargetRow(row, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickBackForTest()
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        }
         internal bool WheelForTest(int scan) => _visible && _driver.TapOnFocus(scan, _state, Time.realtimeSinceStartupAsDouble);
 
         internal ItemsPage(VisualElement safe, Ui? ui)
@@ -350,7 +375,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
             if (clamped == _listScrollOverride) return;
             _listScrollOverride = clamped;
-            _hasChangeKey = false;
+            _hoveredFlatIndex = -1;
+            RefreshHover();
         }
 
         private void SeekTargetLine(int line)
@@ -481,8 +507,9 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void RefreshHover()
         {
-            _hasChangeKey = false;
-            if (!_visible || _lastText == null) return;
+            if (!_visible || _lastText == null) { _hasChangeKey = false; return; }
+            _lastChangeKey = ItemsModel.ChangeKey(_state, _lastSnap, _lastClassic, _listScrollOverride, _targetScrollOverride, _hoveredFlatIndex);
+            _hasChangeKey = true;
             _model.Build(_state, _lastSnap, _lastText, _listScrollOverride, _targetScrollOverride, _hoveredFlatIndex);
             if (_model.Visible) ApplyModel(log: false);
         }
@@ -741,24 +768,28 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnBarClick(int tab)
         {
             if (!_visible) return;
+            ClearHoverItem();
             _driver.ClickBarTab(tab, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnSortClick(int choice)
         {
             if (!_visible) return;
+            ClearHoverItem();
             _driver.ClickSortChoice(choice, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnGridCellClick(int flatIndex)
         {
             if (!_visible || flatIndex < 0) return;
+            ClearHoverItem();
             _driver.ClickGridCell(flatIndex, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnGearRowClick(int row)
         {
             if (!_visible || row < 0) return;
+            ClearHoverItem();
             _driver.ClickGearRow(row, _state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -771,6 +802,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnBackClick()
         {
             if (!_visible) return;
+            ClearHoverItem();
             _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -781,6 +813,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (now - _lastWheelAt < 0.06) { e.StopPropagation(); return; }
             _lastWheelAt = now;
             _listScrollOverride = -1;
+            ClearHoverItem();
             if (e.delta.y > 0.01f) { _driver.TapOnFocus(ItemsDriver.ScanDown, _state, now); e.StopPropagation(); }
             else if (e.delta.y < -0.01f) { _driver.TapOnFocus(ItemsDriver.ScanUp, _state, now); e.StopPropagation(); }
         }

@@ -667,5 +667,34 @@ namespace FFXU.Tests
             Assert.That(view.SelectedTitleLabelForTest.text, Is.EqualTo(selectedTitle));
             Assert.That(view.Model.Compare.SelectedName, Is.EqualTo(selectedTitle));
         }
+
+        [Test]
+        public void HoverOnCommandTabPreviewsRowZeroHelpAndCloseClearsHover()
+        {
+            var root = new VisualElement();
+            var view = new ShopView(root, null);
+            var text = new FakeText();
+
+            var itemShop = SampleItemShop(ShopPage.Command, activeTab: 0);
+            itemShop.ListCursor = 0;
+            itemShop.Help = Encoding.UTF8.GetBytes("Buy items.");
+            view.RenderStagedForTest(itemShop, text, classic: false);
+            Assert.That(view.HelpLabelForTest.text, Is.EqualTo("Buy items."));
+
+            // Hovering row 0 while Command tab is focused must show row 0's item help (not the command prompt).
+            view.SetHoverForTest(0);
+            Assert.That(view.HelpLabelForTest.text, Is.EqualTo("Restores 200 HP to one ally."));
+
+            view.ClearHoverForTest();
+            Assert.That(view.HelpLabelForTest.text, Is.EqualTo("Buy items."));
+
+            // Closing the shop clears hover.
+            view.SetHoverForTest(2);
+            Assert.That(view.HoveredGameIndexForTest, Is.EqualTo(2));
+            itemShop.Flags = 0;
+            itemShop.Page = ShopPage.Closed;
+            view.RenderStagedForTest(itemShop, text, classic: false);
+            Assert.That(view.HoveredGameIndexForTest, Is.EqualTo(-1));
+        }
     }
 }

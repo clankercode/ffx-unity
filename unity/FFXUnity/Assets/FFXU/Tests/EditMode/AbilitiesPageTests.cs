@@ -518,5 +518,30 @@ namespace FFXU.Tests
             Assert.That(page.DetailNameLabelForTest.text, Is.EqualTo("k3021"));
             Assert.That(page.DescriptionLabelForTest.text, Is.EqualTo("Restores HP."));
         }
+
+        [Test]
+        public void HoverClearsOnClickAndCloseRestoringSelectedDetail()
+        {
+            var root = new VisualElement();
+            var page = new AbilitiesPage(root, null);
+            var s = Yuna(); // row 0 = Cure (selected), row 3 = Cheer
+            page.RenderStagedForTest(s, Snap(), new FakeText(), classic: false);
+
+            page.SetHoverAbilityForTest(3);
+            Assert.That(page.DescriptionLabelForTest.text, Is.EqualTo("Raises party Strength and Defense."));
+
+            page.ClickCellForTest(0);
+            Assert.That(page.HoveredIndexForTest, Is.EqualTo(-1), "clicking an ability cell must clear hover");
+            Assert.That(page.DescriptionLabelForTest.text, Is.EqualTo("Restores HP."));
+
+            page.SetHoverAbilityForTest(3);
+            page.ClickTabForTest(0);
+            Assert.That(page.HoveredIndexForTest, Is.EqualTo(-1), "clicking an ability tab must clear hover");
+            Assert.That(page.DescriptionLabelForTest.text, Is.EqualTo("Restores HP."));
+
+            page.SetHoverAbilityForTest(3);
+            page.Show(false);
+            Assert.That(page.HoveredIndexForTest, Is.EqualTo(-1), "closing Abilities page must clear hover");
+        }
     }
 }

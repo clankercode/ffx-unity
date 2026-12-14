@@ -473,7 +473,7 @@ namespace FFXU.Runtime.UI.Shop
                     if (entry.Held >= 99) SelectedWarning = "Already carrying the maximum (99).";
                     else if (entry.Price > state.Gil) SelectedWarning = "Not enough gil.";
                 }
-                if (hoverValid && hoveredIndex != cursorIdx && entry.Id != 0)
+                if (hoverValid && (hoveredIndex != cursorIdx || state.Page == ShopPage.Command) && entry.Id != 0)
                 {
                     string hoverHelp = text.KernelHelp(entry.Id).Trim();
                     if (hoverHelp.Length > 0) HelpText = hoverHelp;
