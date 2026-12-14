@@ -2323,6 +2323,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Input (Enter Password): click **Show passwords** on the helper at the right while typing, then unlock one or all
      destinations, fly to one, and quick-save and reload: the unlocks stay.
      Result:
+325. **Settings › Mods as cards; button groups across Settings** (B357 mods-ui, df8b04e1e). Open Esc › Settings ›
+     Mods: each mod is a card with a checkbox; open a card's drawer, change a setting, turn the mod off and on again
+     (and after a restart): its settings come back. Esc inside an open drawer closes the drawer first. Browse every
+     Settings page at Interface scale 100% and the largest: rows are button groups (including "Skip cutscene
+     button", "Music in the Esc menu" and "Menu repeat speed") with nothing clipped or overlapping, by keyboard, pad
+     and mouse.
+     Result:
 
 ## Done
 

@@ -3556,3 +3556,6 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **B355 airship-unlocks landed 458da50cf** (agy Neon review: land, 2 fixes: password overlay z-order and clicks,
   idle `update` 0 B via API 17 `airship_changed`). 228/228, live x-left, sweep 3/3. Owner check 324. Polish: password
   destinations #2/#3 are named from `macrodic` with " #1/#2" suffixes, not the NavMap list's wording.
+- **B357 mods-ui landed df8b04e1e** (agy Neon review: land, rich-text and newline injection in mod labels fixed
+  f51b681dd; reviewer merged ffxu-dev and moved the new B344/B355/B356/B359 rows and the Airship card to button
+  groups). Owner check 325. No follow-ups.
