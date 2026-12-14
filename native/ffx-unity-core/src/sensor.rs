@@ -50,12 +50,15 @@
 //!   damage dealt, whatever HP was left). A fiend that dies rewarding the kill
 //!   is an overkill when `+0xf60` is `<= 0` and `NO_OVERKILL` (`0x0112a914`: a
 //!   battle flag, battle option `0xd1` of `ffx-menu/src/l8_mbs.rs`, reached by
-//!   battle script calls) is 0. The counter is therefore per action: between
-//!   two actions it holds the last action's leftover, not what the next blow
-//!   needs, which starts from the threshold again. Sensor and Scan show the
-//!   threshold: the action that kills must deal that much HP damage in all.
-//!   They read it (`+0x5a4`) only where they read the HP, and show nothing
-//!   when `NO_OVERKILL` is set or the word is not positive (both pack 0).
+//!   battle script calls) is 0. Because the comparison is `<= 0` (`threshold -
+//!   dealt <= 0`, also in `dmg_calc` `ffx-battle/src/damage.rs`), dealing at
+//!   least `threshold` (not `threshold + 1`) triggers an overkill. The counter
+//!   is per action: between two actions it holds the last action's leftover,
+//!   not what the next blow needs, which starts from the threshold again.
+//!   Sensor and Scan show the threshold: the action that kills must deal at
+//!   least that much HP damage in all. They read it (`+0x5a4`) only where they
+//!   read the HP, and show nothing when `NO_OVERKILL` is set or the word is
+//!   not positive (both pack 0).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -330,12 +333,11 @@ fn is_monster(actor: u32) -> bool {
 /// `+0x5a4` when the battle allows overkills and it is positive; 0 when there
 /// is no line to show.
 fn read_overkill(mem: &impl Mem, chr: u32, no_overkill: bool) -> i32 {
-    let threshold = mem.read::<i32>(ms_get_chr(mem, chr).wrapping_add(CHR_OVERKILL));
-    if !no_overkill && threshold > 0 {
-        threshold
-    } else {
-        0
+    if no_overkill {
+        return 0;
     }
+    let threshold = mem.read::<i32>(ms_get_chr(mem, chr).wrapping_add(CHR_OVERKILL));
+    if threshold > 0 { threshold } else { 0 }
 }
 
 static ALWAYS_SENSOR: AtomicBool = AtomicBool::new(false);
@@ -827,9 +829,17 @@ mod tests {
         let shown = read(&m, 93);
         assert_eq!(shown.target_overkill, 1234);
 
-        // What hides the HP hides the threshold: a group target, auto-battle, no target pick.
+        // What hides the HP hides the threshold: a group target, a party aim, auto-battle, no target pick.
         m.u16(TARGET_CHR, 0xff);
         assert_eq!(read(&m, 94).target_overkill, 0, "group target");
+        m.i32(actor(0) + 0x5a4, 777);
+        m.i32(actor(8) + 0x5a4, 888);
+        for party in [0u16, 8, 0x13] {
+            m.u16(TARGET_CHR, party);
+            let st = read(&m, 94);
+            assert!(!st.show_info, "party aim {party} shows no info");
+            assert_eq!(st.target_overkill, 0, "party aim {party} never leaks +0x5a4");
+        }
         m.u16(TARGET_CHR, 20);
         m.i32(LIBRA_AUTO, 1);
         assert_eq!(read(&m, 95).target_overkill, 0, "auto-battle");
