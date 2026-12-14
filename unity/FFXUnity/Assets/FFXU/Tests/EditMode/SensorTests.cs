@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
@@ -10,7 +12,7 @@ using UnityEngine.UIElements;
 
 namespace FFXU.Tests
 {
-    /// <summary>Lane B48: Sensor and Scan (Libra) native wire decoding, rules, and formatting.</summary>
+    /// <summary>Lane B48: Sensor and Scan (Libra) native wire decoding, rules, and formatting; lane B319: the overkill line.</summary>
     public sealed class SensorTests
     {
         private static byte[] BuildRecord(
@@ -23,6 +25,9 @@ namespace FFXU.Tests
             byte targetAbsorb = SensorState.ElemLightning,
             byte targetImmune = SensorState.ElemWater,
             byte targetHalf = 0,
+            int targetOverkill = 0,
+            int scanOverkill = 0,
+            byte flags2 = 0,
             byte[] targetHelp = null,
             byte[][] targetStatuses = null,
             byte scanActor = 0xff,
@@ -74,6 +79,10 @@ namespace FFXU.Tests
             hdr[46] = (byte)scanName.Length;
             hdr[47] = (byte)scanImmunities.Length;
             BitConverter.GetBytes((ushort)scanHelp.Length).CopyTo(hdr, 48);
+            // lane B319: the header's last two words and its second flags byte
+            BitConverter.GetBytes(targetOverkill).CopyTo(hdr, 52);
+            BitConverter.GetBytes(scanOverkill).CopyTo(hdr, 56);
+            hdr[60] = flags2;
             buf.AddRange(hdr);
 
             buf.AddRange(targetHelp);
@@ -507,6 +516,279 @@ namespace FFXU.Tests
             });
             Assert.AreEqual("HP 1400 / 1800", hp);
             Assert.That(active, Is.EqualTo(AlwaysSensor.Active));
+        }
+
+        // ---- lane B319: the overkill threshold ----
+
+        private static (SensorView view, VisualElement helpBox) NewView()
+        {
+            var helpBox = new VisualElement();
+            var helpLabel = new Label();
+            helpBox.Add(helpLabel);
+            return (new SensorView(new VisualElement(), helpBox, helpLabel, false), helpBox);
+        }
+
+        [Test]
+        public void OverkillWordsUnpackWithTheNoOverkillFlag()
+        {
+            var raw = BuildRecord(
+                flags: SensorState.FlagInBattle | SensorState.FlagShowInfo | SensorState.FlagScanOpen,
+                targetOverkill: 1234,
+                scanOverkill: 56_789,
+                flags2: SensorState.FlagNoOverkill);
+            var st = new SensorState();
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            Assert.AreEqual((1234, 56_789), (st.TargetOverkill, st.ScanOverkill));
+            Assert.IsTrue(st.NoOverkill, "bit 0 of the second flags byte: the battle has no overkills");
+
+            var otherBits = BuildRecord(targetOverkill: 1, flags2: 0xfe);
+            Assert.IsTrue(st.Parse(otherBits, otherBits.Length));
+            Assert.AreEqual((1, 0), (st.TargetOverkill, st.ScanOverkill));
+            Assert.IsFalse(st.NoOverkill, "no other bit of the second flags byte means NO_OVERKILL");
+
+            var bad = (byte[])raw.Clone();
+            bad[0] = (byte)'X';
+            Assert.IsFalse(st.Parse(bad, bad.Length));
+            Assert.AreEqual((0, 0), (st.TargetOverkill, st.ScanOverkill), "a refused buffer clears the thresholds");
+            Assert.IsFalse(st.NoOverkill);
+        }
+
+        [Test]
+        public void ASensorBufferFromBeforeTheOverkillWordsIsRefusedWhole()
+        {
+            // an older library writes a 52-byte header: nothing after its reserved word
+            var old = BuildRecord(targetHelp: new byte[] { 0x61 });
+            var raw = new byte[SensorState.HeaderBytes];
+            Array.Copy(old, raw, raw.Length);
+            BitConverter.GetBytes((ushort)52).CopyTo(raw, 6);
+            var st = new SensorState();
+            Assert.IsFalse(st.Parse(raw, raw.Length), "a 52-byte header has no overkill words: refused, not guessed at");
+            Assert.IsFalse(st.ShowInfo, "nothing of a refused buffer is trusted, the HP neither");
+            Assert.AreEqual(0, st.TargetOverkill);
+
+            var current = BuildRecord(targetOverkill: 1234, targetHelp: new byte[] { 0x61, 0x62 });
+            Assert.IsFalse(st.Parse(current, SensorState.HeaderBytes - 1), "a buffer shorter than the header is refused");
+            Assert.AreEqual(0, st.TargetOverkill);
+            Assert.IsFalse(st.Parse(current, current.Length + 1), "a length past the buffer is refused");
+            Assert.AreEqual(0, st.TargetOverkill);
+
+            // a longer header (a later lane's) is read: the payload follows the length the header gives, not 61
+            var longer = new byte[SensorState.HeaderBytes + 4 + 2];
+            Array.Copy(current, longer, SensorState.HeaderBytes);
+            BitConverter.GetBytes((ushort)(SensorState.HeaderBytes + 4)).CopyTo(longer, 6);
+            longer[SensorState.HeaderBytes + 4] = 0x61;
+            longer[SensorState.HeaderBytes + 5] = 0x62;
+            Assert.IsTrue(st.Parse(longer, longer.Length));
+            Assert.AreEqual(1234, st.TargetOverkill);
+            CollectionAssert.AreEqual(new byte[] { 0x61, 0x62 }, st.TargetHelp, "payload starts at the header length");
+        }
+
+        [Test]
+        public void OverkillLinePrintsTheNumberAsTheHpDoesAndNothingForNone()
+        {
+            Assert.AreEqual("Overkill 1234", SensorModel.FormatOverkill(1234));
+            Assert.AreEqual("Overkill 1000", SensorModel.FormatOverkill(1000), "four digits: plain, as the HP line");
+            Assert.AreEqual("Overkill 12345", SensorModel.FormatOverkill(12_345), "five digits: no separator, as the HP line");
+            Assert.AreEqual("Overkill 99999", SensorModel.FormatOverkill(99_999));
+            Assert.AreEqual("Overkill 1", SensorModel.FormatOverkill(1));
+            Assert.AreEqual("", SensorModel.FormatOverkill(0), "a threshold of 0: no line");
+            Assert.AreEqual("", SensorModel.FormatOverkill(-1), "below 0: no line");
+            Assert.AreEqual("1234", SensorModel.FormatNumber(1234));
+            Assert.AreEqual("HP 1234 / 99999", SensorModel.FormatHp(1234, 99_999), "HP and overkill share one number format");
+        }
+
+        [Test]
+        public void AimingBoxShowsTheOverkillLineWhereTheHpShows()
+        {
+            var (view, helpBox) = NewView();
+            var text = new FFXU.Runtime.UI.UiText();
+            var st = new SensorState();
+            var row = helpBox.Q(className: "sensor-overkill");
+            Assert.IsNotNull(row, "the Sensor strip has its overkill row");
+            var tag = (Label)helpBox.Q(className: "sensor-overkill-tag");
+            var val = (Label)helpBox.Q(className: "sensor-overkill-val");
+            Assert.AreSame(helpBox.Q(className: "sensor-meta")[0], row, "it is the strip's first row");
+
+            // with Sensor: the line
+            var shown = BuildRecord(targetOverkill: 1234);
+            Assert.IsTrue(st.Parse(shown, shown.Length));
+            view.ClearTargetHelp();
+            Assert.IsTrue(view.RenderTargetHelp(text, st));
+            Assert.AreEqual("Overkill 1234", view.ShownOverkill);
+            Assert.AreEqual(DisplayStyle.Flex, row.style.display.value);
+            Assert.AreEqual(("Overkill", "1234"), (tag.text, val.text));
+
+            // without Sensor, hidden from Sensor, party aim, or multi-target aim: nothing, as the HP
+            byte noSensor = SensorState.FlagInBattle | SensorState.FlagHelpEnabled;
+            byte veiled = SensorState.FlagInBattle | SensorState.FlagPartySensor | SensorState.FlagTargetHidden | SensorState.FlagHelpEnabled;
+            byte partyOrGroup = SensorState.FlagInBattle | SensorState.FlagPartySensor | SensorState.FlagHelpEnabled;
+            foreach (var (flags, actor, leaked) in new[] {
+                (noSensor, (byte)20, 0),
+                (veiled, (byte)20, 0),
+                (partyOrGroup, (byte)0, 777),
+                (partyOrGroup, (byte)0xff, 999),
+            })
+            {
+                var hidden = BuildRecord(flags: flags, targetActor: actor, targetHp: 0, targetMaxHp: 0, targetOverkill: leaked);
+                Assert.IsTrue(st.Parse(hidden, hidden.Length));
+                view.ClearTargetHelp();
+                Assert.IsFalse(view.RenderTargetHelp(text, st), $"actor={actor} flags={flags}: nothing shown");
+                Assert.AreEqual("", view.ShownOverkill);
+                Assert.AreEqual(DisplayStyle.None, row.style.display.value);
+            }
+
+            // Sensor info that shows, and a fiend with no threshold (NO_OVERKILL or 0): no overkill row,
+            // and when there are no affinities/statuses/help either, no phantom empty box appears
+            var noneEmpty = BuildRecord(
+                targetOverkill: 0, flags2: SensorState.FlagNoOverkill,
+                targetWeak: 0, targetAbsorb: 0, targetImmune: 0);
+            Assert.IsTrue(st.Parse(noneEmpty, noneEmpty.Length));
+            Assert.IsTrue(st.NoOverkill);
+            view.ClearTargetHelp();
+            Assert.IsFalse(view.RenderTargetHelp(text, st), "NO_OVERKILL with no other content: no empty box");
+            Assert.AreEqual("", view.ShownOverkill);
+            Assert.AreEqual(DisplayStyle.None, row.style.display.value);
+            Assert.AreEqual(("", ""), (tag.text, val.text));
+
+            // NO_OVERKILL with affinities still shows the box, with the overkill row hidden (even if a stale
+            // threshold were packed)
+            var noneWithWeak = BuildRecord(
+                targetOverkill: 1234, flags2: SensorState.FlagNoOverkill,
+                targetWeak: SensorState.ElemFire, targetAbsorb: 0, targetImmune: 0);
+            Assert.IsTrue(st.Parse(noneWithWeak, noneWithWeak.Length));
+            Assert.IsTrue(view.RenderTargetHelp(text, st));
+            Assert.AreEqual("", view.ShownOverkill);
+            Assert.AreEqual(DisplayStyle.None, row.style.display.value);
+
+            // another fiend's threshold replaces it; leaving the aim hides the row and shows nothing
+            var other = BuildRecord(targetOverkill: 99999);
+            Assert.IsTrue(st.Parse(other, other.Length));
+            Assert.IsTrue(view.RenderTargetHelp(text, st));
+            Assert.AreEqual("Overkill 99999", view.ShownOverkill);
+            Assert.AreEqual(DisplayStyle.Flex, row.style.display.value);
+            view.ClearTargetHelp();
+            Assert.AreEqual("", view.ShownOverkill);
+            Assert.AreEqual(DisplayStyle.None, row.style.display.value);
+        }
+
+        [Test]
+        public void ScanPopupShowsTheOverkillNextToStrAndMagicForAMonsterWithAThreshold()
+        {
+            var (view, _) = NewView();
+            var text = new FFXU.Runtime.UI.UiText { DecodeOverrideForTest = (_, _) => "Dingo" };
+            var s = new Snapshot { World = new World { Battle = true } };
+            var st = new SensorState();
+            byte open = SensorState.FlagInBattle | SensorState.FlagScanOpen;
+            var raw = BuildRecord(flags: open, targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0,
+                targetImmune: 0, scanActor: 20, scanState: 4, scanName: new byte[] { 0x56 }, scanOverkill: 1500);
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            view.RenderScan(s, text, st);
+            Assert.IsTrue(view.ScanShown);
+            Assert.AreEqual("Overkill 1500", view.ShownScanOverkill);
+            var stats = view.ScanPanel.Query(className: "scan-stat").ToList();
+            Assert.AreEqual(3, stats.Count, "STR, MAG and overkill");
+            Assert.AreEqual(DisplayStyle.Flex, stats[2].style.display.value);
+
+            // a party member has no overkill; a battle without overkills shows none either
+            raw = BuildRecord(flags: open, targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0,
+                targetImmune: 0, scanActor: 0, scanState: 4, scanName: new byte[] { 0x57 });
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            view.RenderScan(s, text, st);
+            Assert.AreEqual("", view.ShownScanOverkill, "a party member: no stat");
+            Assert.AreEqual(DisplayStyle.None, stats[2].style.display.value);
+
+            raw = BuildRecord(flags: open, targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0,
+                targetImmune: 0, scanActor: 20, scanState: 4, scanName: new byte[] { 0x56 }, flags2: SensorState.FlagNoOverkill);
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            view.RenderScan(s, text, st);
+            Assert.AreEqual("", view.ShownScanOverkill, "NO_OVERKILL: no stat");
+            Assert.AreEqual(DisplayStyle.None, stats[2].style.display.value);
+        }
+
+        [Test]
+        public void OverkillSteadyAimFrameAllocatesNothing()
+        {
+            var (view, _) = NewView();
+            var text = new FFXU.Runtime.UI.UiText();
+            var st = new SensorState();
+
+            // the line built, then the aim held: every frame re-renders with the same numbers
+            var raw = BuildRecord(targetOverkill: 1234);
+            Assert.IsTrue(st.Parse(raw, raw.Length));
+            view.ClearTargetHelp();
+            Assert.IsTrue(view.RenderTargetHelp(text, st), "the first frame draws the line");
+            Allocations.None("SensorState.Parse + SensorView.RenderTargetHelp with the overkill line, steady aim frame", () =>
+            {
+                st.Parse(raw, raw.Length);
+                view.RenderTargetHelp(text, st);
+            });
+            Assert.AreEqual("Overkill 1234", view.ShownOverkill);
+
+            // and with NO_OVERKILL (hidden overkill row)
+            var none = BuildRecord(targetOverkill: 0, flags2: SensorState.FlagNoOverkill);
+            Assert.IsTrue(st.Parse(none, none.Length));
+            view.ClearTargetHelp();
+            Assert.IsTrue(view.RenderTargetHelp(text, st));
+            Allocations.None("SensorView.RenderTargetHelp with NO_OVERKILL, steady aim frame", () =>
+            {
+                st.Parse(none, none.Length);
+                view.RenderTargetHelp(text, st);
+            });
+            Assert.AreEqual("", view.ShownOverkill);
+
+            // steady Scan popup frame with overkill allocates nothing either
+            var scanText = new FFXU.Runtime.UI.UiText { DecodeOverrideForTest = (_, _) => "Larva" };
+            var snap = new Snapshot { World = new World { Battle = true } };
+            var scanRaw = BuildRecord(
+                flags: SensorState.FlagInBattle | SensorState.FlagScanOpen,
+                targetActor: 0xff, targetHp: 0, targetMaxHp: 0, targetWeak: 0, targetAbsorb: 0, targetImmune: 0,
+                scanActor: 20, scanState: 4, scanName: new byte[] { 0x56 }, scanOverkill: 924);
+            Assert.IsTrue(st.Parse(scanRaw, scanRaw.Length));
+            view.RenderScan(snap, scanText, st);
+            Allocations.None("SensorState.Parse + SensorView.RenderScan with overkill, steady frame", () =>
+            {
+                st.Parse(scanRaw, scanRaw.Length);
+                view.RenderScan(snap, scanText, st);
+            });
+            Assert.AreEqual("Overkill 924", view.ShownScanOverkill);
+        }
+
+        [Test]
+        public void KernelOverkillReadsTheMonsterRecordsStatOverkill()
+        {
+            // the enemy editor's record keys its values "group.field": the kernel monster stat is "stats.overkill"
+            Assert.AreEqual(188, SensorSelfTest.KernelOverkill(
+                "{\"id\":9,\"values\":{\"name\":\"Dingo\",\"stats.hp\":125,\"stats.overkill\":188}}", out string note));
+            Assert.AreEqual("", note);
+
+            Assert.IsNull(SensorSelfTest.KernelOverkill("{\"values\":{\"name\":\"Dingo\",\"stats.hp\":125}}", out note),
+                "a record without the value");
+            StringAssert.Contains("no overkill value", note);
+            Assert.IsNull(SensorSelfTest.KernelOverkill("{\"values\":{\"stats.overkill\":\"many\"}}", out note),
+                "the value must be a whole number");
+            Assert.IsNull(SensorSelfTest.KernelOverkill("no kernel record for monster 9", out note),
+                "the reader's error text is not a record");
+            StringAssert.StartsWith("unreadable", note);
+
+            // the real record the self-test holds the line against (monster 9, the fiend of its battle), when the
+            // game's files are here
+            string? gameDir = Paths.Game;
+            if (string.IsNullOrEmpty(gameDir) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
+                Assert.Ignore("FFX_GAME_DIR not available in this test environment");
+            string mods = Path.Combine(Path.GetTempPath(), "ffxu-sensor-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string json = FfxGame.EditorMonsterGet(gameDir!, mods, "en", 9);
+                int? overkill = SensorSelfTest.KernelOverkill(json, out note);
+                Assert.IsNotNull(overkill, note);
+                Assert.Greater(overkill!.Value, 0, "the fiend's record holds an overkill threshold");
+                // read straight off the reader's own text, so the parse is not checked against itself
+                StringAssert.Contains("\"stats.overkill\":" + overkill.Value, json);
+            }
+            finally
+            {
+                if (Directory.Exists(mods)) Directory.Delete(mods, true);
+            }
         }
     }
 }

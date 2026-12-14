@@ -180,8 +180,8 @@ int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
  * update, read from the game's own rules (MsMenuCheckLook, MsMenuCheckChrLook,
  * MsMenuCheckChrLive, TOBtlCtrlInfoWin, TOBtlCtrlInfoWinMes, TOBtlDrawLibraWindow).
  * Held bytes (copy before the next call), little-endian:
- *   header (52 bytes)
- *      0 u32 magic "FXSN"        4 u16 version (1)       6 u16 header bytes (52)
+ *   header (61 bytes; 52 until lane B319 added its last two words and flags byte)
+ *      0 u32 magic "FXSN"        4 u16 version (1)       6 u16 header bytes (61)
  *      8 u32 update             12 u8 flags:
  *        bit 0: in_battle        bit 1: party_sensor (MsMenuCheckLook == -1, or always-on Sensor)
  *        bit 2: show_info        bit 3: show_help (MsGetSaveMenu & 0x400)
@@ -194,7 +194,15 @@ int32_t ffxu_battle_overdrive(ffxu_game *g, uint8_t *out, uint32_t cap);
  *     40 u8 scan_str            41 u8 scan_mag          42 u8 scan_weak         43 u8 scan_absorb
  *     44 u8 scan_immune         45 u8 scan_half         46 u8 scan_name_len     47 u8 scan_immunity_count
  *     48 u16 scan_help_len      50 u16 reserved (0)
+ *     52 i32 target_overkill    56 i32 scan_overkill   60 u8 flags2   (lane B319)
  *   Element bits: 0 Fire, 1 Ice, 2 Lightning, 3 Water.
+ *   flags2 bit 0: no_overkill (NO_OVERKILL 0x0112a914 is set: no kill in this battle counts
+ *   as an overkill); the other bits are 0.
+ *   Overkill (lane B319): the monster's threshold (actor +0x5a4: the HP damage the action that
+ *   kills it must deal in all). target_overkill is read only where the HP shows (show_info);
+ *   scan_overkill is the Scan window's monster's. Each is 0 (no line) when no_overkill is set
+ *   or the threshold is not positive. The version stays 1: a reader that honours the header
+ *   length (6) finds the payload after all of it.
  *   Payload (all raw FFX bytes; decode with ffxu_decode_text):
  *     target_help[target_help_len]
  *     target_status_count entries of [u8 len, bytes[len]]
