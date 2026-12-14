@@ -529,6 +529,8 @@ namespace FFXU.Runtime.UI
         private bool GamePage(Ui ui, GameHost host, Snapshot s, double now)
         {
             var row = ui.Pause.Options.SpeedRowForTest;
+            // The steps that wait for their time stay where they are (the step after the switch must not move past them).
+            if (_gamePageStep == 6 && now - _entered <= 0.3 || _gamePageStep == 7 && now - _entered <= 0.8) return true;
             switch (_gamePageStep)
             {
                 case 0:
@@ -556,7 +558,7 @@ namespace FFXU.Runtime.UI
                     _entered = now;
                     break;
                 }
-                case 6 when now - _entered > 0.3:
+                case 6:
                 {
                     if (_clickedSpeed >= 0)
                     {
@@ -575,7 +577,7 @@ namespace FFXU.Runtime.UI
                     _entered = now;
                     break;
                 }
-                case 7 when now - _entered > 0.8: // the restored speed is written 0.5 s after: before the page's picture
+                case 7: // 0.8 s: the restored speed is written 0.5 s after, before the page's picture
                     _gamePageDone = true; _gamePageStep = 0; return false;
             }
             _gamePageStep++;

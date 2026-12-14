@@ -169,7 +169,8 @@ namespace FFXU.Runtime.UI
                 // the label as the style draws it (its font, size and weight), and the room the button's box leaves it
                 Vector2 need = b.MeasureTextSize(b.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
                 float room = b.layout.width - style.paddingLeft - style.paddingRight - style.borderLeftWidth - style.borderRightWidth;
-                bool whole = need.x <= room + 0.5f && bound.xMin >= row.xMin - 0.5f && bound.xMax <= row.xMax + 0.5f
+                // the layout rounds a box to whole pixels and the measure does not: a pixel and a half of difference is rounding
+                bool whole = need.x <= room + 1.5f && bound.xMin >= row.xMin - 0.5f && bound.xMax <= row.xMax + 0.5f
                     && bound.yMin >= row.yMin - 0.5f && bound.yMax <= row.yMax + 0.5f;
                 narrowest = Math.Min(narrowest, b.layout.width);
                 widest = Math.Max(widest, b.layout.width);
@@ -181,6 +182,7 @@ namespace FFXU.Runtime.UI
                     text.Append($" button {i} '{b.text}': its label {need.x:0.0} px in {room:0.0} px, {bound.width:0.0} px wide at {bound.xMin:0.0}..{bound.xMax:0.0} of the row {row.xMin:0.0}..{row.xMax:0.0};");
                 }
             }
+            if (lines > 2) { fits = false; text.Append($" the buttons take {lines} lines (at most 2 do)"); }
             var name = _name.worldBound;
             var first = _buttons[0].worldBound;
             bool beside = name.xMax <= first.xMin + 0.5f && name.yMax >= first.yMin - 0.5f && name.yMin <= first.yMax + 0.5f;
