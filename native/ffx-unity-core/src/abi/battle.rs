@@ -106,7 +106,8 @@ pub unsafe extern "C" fn ffxu_battle_aeons(g: *mut Game, out: *mut Buf) -> i32 {
 }
 
 /// Lane B182: the battle results screen's gear won as `spoil_gear::RECORD`-byte records (owner, kind, slots,
-/// abilities, power, crit, formula; `spoil_gear::encode_into`), at most `cap` bytes into `out`. Returns how many
+/// abilities, power, crit, formula, and lane B360's sell price; `spoil_gear::encode_into`), at most `cap` bytes
+/// into `out`. Returns how many
 /// records were written, 0 while the screen is closed, -1 for a bad buffer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battle_end_gear(g: *mut Game, out: *mut u8, cap: u32) -> i32 {
@@ -171,8 +172,8 @@ mod tests {
     fn battle_end_gear_rejects_bad_buffers_and_never_writes_partial_records() {
         let mut buf = [0xaau8; RECORD * 2 - 1];
         assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), ptr::null_mut(), 120) }, -1);
-        assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), buf.as_mut_ptr(), 19) }, -1);
-        assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), buf.as_mut_ptr(), 20) }, 0);
+        assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), buf.as_mut_ptr(), 23) }, -1);
+        assert_eq!(unsafe { ffxu_battle_end_gear(ptr::null_mut(), buf.as_mut_ptr(), 24) }, 0);
         assert!(buf.iter().all(|&b| b == 0xaa), "null game writes nothing");
 
         let mut list = SpoilGearList::default();
@@ -186,6 +187,7 @@ mod tests {
             crit: 3,
             slots: 1,
             abilities: [0x801e, 0xff, 0xff, 0xff],
+            sell: 0,
         };
         let mut encoded = [0u8; RECORD * 2];
         assert_eq!(crate::spoil_gear::encode_into(&[g, g], &mut encoded), 2);
