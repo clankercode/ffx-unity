@@ -29,11 +29,23 @@ namespace FFXU.Tests
             if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
         }
 
+        /// <summary>A good save (its check word right) whose primer word is <paramref name="bits"/>.</summary>
         private static byte[] Save(int seed, uint bits)
         {
             byte[] bytes = TestSaves.Good(seed);
             for (int i = 0; i < 4; i++) bytes[Primers.Offset + i] = (byte)(bits >> (8 * i));
+            Stamp(bytes);
             return bytes;
+        }
+
+        /// <summary>The game's check word (<c>TkCRC</c> over the data block) written into the header and the block.</summary>
+        private static void Stamp(byte[] bytes)
+        {
+            const int word = 0x64f4;
+            Array.Clear(bytes, word, 4);
+            ushort crc = SaveLibrary.Crc(bytes, 0x40, 0x64b8);
+            bytes[0x1a] = (byte)crc; bytes[0x1b] = (byte)(crc >> 8);
+            bytes[word] = (byte)crc; bytes[word + 1] = (byte)(crc >> 8);
         }
 
         private string Anywhere(int slot, uint bits, int seed = 1)
@@ -139,7 +151,7 @@ namespace FFXU.Tests
             Assert.That(result.Union, Is.EqualTo(Primers.All), "the 26 letters are all in the saves together");
             Assert.That(result.UnionCount, Is.EqualTo(26));
             Assert.That(result.Missing, Is.EqualTo(0));
-            Assert.That(result.BytesRead, Is.EqualTo(4 * 8), "4 bytes a save: the primer word, nothing else");
+            Assert.That(result.BytesRead, Is.EqualTo((long)SaveLibrary.SaveSize * 8), "each save read once, whole, for its check word; nothing else read");
 
             string[] listed = result.Saves.Select(s => s.Book + ":" + s.Slot).OrderBy(s => s, StringComparer.Ordinal).ToArray();
             Assert.That(listed, Is.EqualTo(new[] { "Anywhere:0", "Anywhere:1000", "Anywhere:200", "Anywhere:250", "Classic:0", "Classic:3", "Classic:472", "Quick:-1" }.OrderBy(s => s, StringComparer.Ordinal).ToArray()));
@@ -202,6 +214,30 @@ namespace FFXU.Tests
                 Is.EqualTo(new[] { "Anywhere:2", "Classic:5", "Anywhere:1" }));
         }
 
+        // Review of B365: a file of the right size whose check word is wrong (a torn write, a disk error, a file
+        // edited by hand) is not a save the game would load; its primer word is noise and must not reach "learn from my
+        // saves". The game's own check (TkCRC over the data block, SaveLibrary.IsGood) decides, as for a load.
+        [Test]
+        public void PrimerScanSkipsFullSizeSavesWhoseCheckWordIsWrong()
+        {
+            Anywhere(10, 0x0000_0003);                     // good: I, II
+            string torn = Anywhere(11, Primers.All);       // all 26, then one data byte changes: the check fails
+            byte[] bytes = File.ReadAllBytes(torn);
+            bytes[0x2000] ^= 0x5a;
+            File.WriteAllBytes(torn, bytes);
+            string bad = Classic(12, 0x0000_0100);          // IX, then the primer word itself changes: the check fails
+            bytes = File.ReadAllBytes(bad);
+            bytes[Primers.Offset + 2] = 0xff;
+            File.WriteAllBytes(bad, bytes);
+
+            var result = new PrimerScanner(new SaveLibrary(_dir)).Scan();
+
+            Assert.That(result.Error, Is.Null);
+            Assert.That(result.Saves.Select(s => s.Book + ":" + s.Slot).ToArray(), Is.EqualTo(new[] { "Anywhere:10" }),
+                "only the save the game would load is listed");
+            Assert.That(result.Union, Is.EqualTo(0x3u), "a save that fails its check gives no primers");
+        }
+
         // The developer saves (the game's own savesforviewer folder, 110 saves): FFXU_PRIMER_SCAN_DIR points at a
         // folder of copies. Never owner saves.
         [Test]
@@ -241,11 +277,11 @@ namespace FFXU.Tests
             Assert.That(result.Error, Is.Null);
             Assert.That(result.Scanned, Is.EqualTo(files.Length));
             Assert.That(result.Union, Is.EqualTo(union));
-            Assert.That(result.BytesRead, Is.EqualTo(4L * files.Length));
+            Assert.That(result.BytesRead, Is.EqualTo((long)SaveLibrary.SaveSize * files.Length));
             for (int i = 0; i < files.Length; i++)
                 Assert.That(result.Saves[IndexOf(result, "Anywhere", i + 1)].Bits, Is.EqualTo(expected[i]), "developer save " + (i + 1));
             TestContext.Out.WriteLine($"primer scan: {files.Length} developer saves: first scan {warm.Milliseconds} ms, second {result.Milliseconds} ms, {result.BytesRead} bytes read, union 0x{union:x7} ({Primers.Count(union)} letters)");
-            Assert.That(result.Milliseconds, Is.LessThan(2000), "110 saves of 27 KB must not take seconds: 4 bytes a save are read");
+            Assert.That(result.Milliseconds, Is.LessThan(2000), "110 saves of 27 KB must not take seconds: one read a save");
         }
     }
 }
