@@ -964,8 +964,17 @@ end)
             ModHudBar blade = null;
             foreach (var b in host.HudBars) if (b.Id == "boss_blade") { blade = b; break; }
             Assert.That(blade, Is.Not.Null);
-            Assert.That(blade.Track, Is.EqualTo(ModHudTrackStyle.Glass), "Classic look must preserve frosted glass track when track_glass=true");
+            // track_tint is on by default (B346), so the frosted track is the tinted one
+            Assert.That(blade.Track, Is.EqualTo(ModHudTrackStyle.TintedGlass), "Classic look must preserve frosted glass track when track_glass=true");
             Assert.That(blade.RimColor, Is.EqualTo(HudHeraldStyle.RimSteel));
+
+            // turning the row off gives the plain frosted glass again
+            Assert.That(host.SetModSettingValue("boss-bars", "track_tint", false), Is.True);
+            host.Fire(ModEvent.BattleStart);
+            blade = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_blade") { blade = b; break; }
+            Assert.That(blade, Is.Not.Null);
+            Assert.That(blade.Track, Is.EqualTo(ModHudTrackStyle.Glass), "track_tint=false gives plain glass");
 
             // Ordinary fiends use Cinzel Bold 12.5 px names, Barlow Bold 14.5 px HP, Ink theme, steel rim
             _state.Classic = false;
