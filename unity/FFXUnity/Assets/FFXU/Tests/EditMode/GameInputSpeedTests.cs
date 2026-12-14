@@ -4,6 +4,7 @@ using System;
 using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.Operations;
 using NUnit.Framework;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.LowLevel;
@@ -477,6 +478,60 @@ namespace FFXU.Tests.EditMode
             _input.Poll(_game, focused: true, captured: false, update: ++update);
             Assert.That(_input.SentPadButtonsForTest(0) & PadSouth, Is.EqualTo(PadSouth),
                 "same-frame release + re-press on a previously withheld pad button must clear the block and deliver the new press");
+        }
+
+        [Test]
+        public void WithholdPadButtonUntilReleasedBlocksSubframePadPress()
+        {
+            long update = 1075;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Press and release South within the same frame while WithholdPadButtonUntilReleased(PadSouth) is pending:
+            // raw.Buttons is 0 at frame end, so withholdPad must also exclude the button from subframeRaw.
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { buttons = 1u << (int)GamepadButton.South }, time: t + 0.001);
+            InputSystem.QueueStateEvent(_gamepad, new GamepadState { buttons = 0 }, time: t + 0.002);
+            InputSystem.Update();
+            GameInput.WithholdPadButtonUntilReleased(PadSouth);
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(_input.SentPadButtonsForTest(0) & PadSouth, Is.EqualTo(0),
+                "WithholdPadButtonUntilReleased must also block a sub-frame press+release on that frame");
+        }
+
+        [Test]
+        public void BackslashNeverReachesGameEvenWithLegacyGameplayBinding()
+        {
+            // Even if a pre-B343 settings.json mapped Confirm (0x2e) to Backslash (0x2b), OwnKey keeps \ from the game
+            // on held presses and sub-frame taps while leaving the key visible to FFXU hotkey readers.
+            GameInput.Bind(UserSettings.Current, ScanConfirm, OperationsMenu.BackslashScan, pad: false);
+            long update = 1090;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.Backslash));
+            InputSystem.Update();
+            Assert.That(FfxuKeys.Held(_keyboard, FfxuAction.OperationsMenu), Is.True, "\\ stays visible to FFXU");
+            for (int f = 0; f < 3; f++)
+            {
+                _input.Poll(_game, focused: true, captured: false, update: ++update);
+                InputSystem.Update();
+            }
+            Assert.That(GameInput.PressesSent[OperationsMenu.BackslashScan], Is.EqualTo(0));
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(0));
+
+            // Release, then sub-frame tap of \ -> still never reaches the game.
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.Backslash), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[OperationsMenu.BackslashScan], Is.EqualTo(0));
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(0));
         }
 
         [Test]
