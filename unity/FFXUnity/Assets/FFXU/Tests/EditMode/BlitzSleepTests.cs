@@ -1,5 +1,6 @@
 // FFXU (lane B362, blitz-sleep-marker): the record's sleep block and the radar's darkened marker.
 using System;
+using FFXU.Interop;
 using FFXU.Runtime.SelfTests;
 using FFXU.Runtime.UI.Blitz;
 using NUnit.Framework;
@@ -55,6 +56,8 @@ namespace FFXU.Tests
             var s = new BlitzState();
             Assert.That(BlitzState.WireVersion, Is.EqualTo(3));
             Assert.That(BlitzState.WireBytes, Is.EqualTo(848), "the native side asserts the same (abi/blitz.rs)");
+            Assert.That(FfxGame.BlitzRecordBytes, Is.EqualTo(BlitzState.WireBytes),
+                "Interop and Runtime agree on v3 size");
             Assert.That(Ticks + sizeof(ushort) * BlitzState.Slots, Is.EqualTo(BlitzState.WireBytes),
                 "the block ends the record");
             Assert.That(s.Decode(Record((1, 800), (9, 1)), BlitzState.WireBytes), Is.True);
@@ -73,6 +76,10 @@ namespace FFXU.Tests
             Assert.That(s.Decode(old, 800), Is.False,
                 "a v2 record (an older native library) is refused, not read as awake");
             Assert.That((s.Active, s.Asleep(1)), Is.EqualTo((false, false)), "and the state is cleared");
+            Assert.That(s.Decode(Record((1, 800)), BlitzState.WireBytes), Is.True);
+            Assert.That(s.Decode(old, BlitzState.WireBytes), Is.False,
+                "a v2 header in an 848-byte buffer is also refused");
+            Assert.That((s.Active, s.Asleep(1)), Is.EqualTo((false, false)));
         }
 
         [Test]
@@ -187,6 +194,27 @@ namespace FFXU.Tests
             Assert.That(picked, Has.Some.InRange(0, 4), "one field swimmer of ours");
             Assert.That(picked, Has.Some.InRange(8, 12), "one field swimmer of theirs");
             Assert.That(picked, Has.Member(5), "a keeper square");
+        }
+
+        [Test]
+        public void DecodeAndMarkerColourAllocateNothing()
+        {
+            var s = new BlitzState();
+            var rec = Record((1, 800), (9, 400));
+            // Warm up JIT
+            Assert.That(s.Decode(rec, rec.Length), Is.True);
+            _ = BlitzRadar.MarkerColour(true, s.Asleep(1));
+            _ = BlitzRadar.MarkerColour(false, s.Asleep(9));
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int n = 0; n < 100; n++)
+            {
+                s.Decode(rec, rec.Length);
+                for (int i = 0; i < BlitzState.Slots; i++)
+                    _ = BlitzRadar.MarkerColour(i < BlitzState.TeamSize, s.Asleep(i));
+            }
+            long after = GC.GetAllocatedBytesForCurrentThread();
+            Assert.That(after - before, Is.EqualTo(0L), "in-place decode and marker colour must allocate 0 bytes");
         }
     }
 }

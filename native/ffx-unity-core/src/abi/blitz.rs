@@ -118,4 +118,15 @@ mod tests {
         let n = unsafe { ffxu_blitz_state(std::ptr::null_mut(), out.as_mut_ptr(), cap) };
         assert_eq!(n, 0);
     }
+
+    #[test]
+    fn refuses_v2_buffer_null_out_and_null_game() {
+        let mut out = [0u8; BYTES];
+        let v2_cap = u32::try_from(crate::blitz::BYTES_V2).unwrap_or(0);
+        let v3_cap = u32::try_from(BYTES).unwrap_or(0);
+        // SAFETY: null game and null out are refused cleanly; `out` has `v3_cap` writable bytes.
+        assert_eq!(unsafe { ffxu_blitz_state(std::ptr::null_mut(), out.as_mut_ptr(), v2_cap) }, 0);
+        assert_eq!(unsafe { ffxu_blitz_state(std::ptr::null_mut(), std::ptr::null_mut(), v3_cap) }, 0);
+        assert_eq!(unsafe { ffxu_blitz_state(std::ptr::null_mut(), out.as_mut_ptr(), v3_cap) }, 0);
+    }
 }
