@@ -33,13 +33,13 @@ namespace FFXU.Runtime.UI.Battle
     {
         private int _phase, _frame;
         private int _jumpMap = -1, _jumpEntrance;
-        private bool _jumpRequested, _captureTarget;
+        private bool _jumpRequested, _captureTarget, _enemyAct;
         private double _started, _entered, _readySince = -1, _progressAt;
         private uint _lastUpdate;
         private string _dir = "", _label = "";
         private bool _finish, _summon;
         private int _aeon;
-        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0;
+        private const int Confirm = 0x1c, Up = 0xc8, Down = 0xd0, Defend = 0x2f;
         private string _menuSeen = "";
         private double _nextTap;
         private uint _tapAt;
@@ -70,6 +70,7 @@ namespace FFXU.Runtime.UI.Battle
             _summon = GameSettings.Flag("portrait-summon") || GameSettings.Arg("portrait-summon") != null;
             _aeon = int.TryParse(GameSettings.Arg("portrait-summon"), out int aeon) ? Math.Max(0, aeon) : 0;
             _captureTarget = GameSettings.Flag("portrait-target");
+            _enemyAct = GameSettings.Flag("portrait-enemy-act");
             if (GameSettings.Arg("portrait-map-jump") is { Length: > 0 } jumpArg)
             {
                 var jp = jumpArg.Split(',');
@@ -187,6 +188,12 @@ namespace FFXU.Runtime.UI.Battle
                     _phase = 2; _entered = now;
                     StartCoroutine(Save(s, hud, data));
                     break;
+                // dismiss intro battle dialogue (e.g., Evrae on hiku15) before the first command menu opens
+                case 1 when s.World.Battle && s.Messages.Count > 0 && now >= _nextTap && unchecked(s.Update - _tapAt) >= 10:
+                    host.TapUpdates(Confirm, 1);
+                    _tapAt = s.Update;
+                    _nextTap = now + 0.4;
+                    break;
                 // --portrait-summon: the Summon row, then the first aeon; one press at a time, a row confirmed once
                 // the cursor has been seen on it twice (as the pose check)
                 case 1 when _summon && s.World.Battle && Aeon(s, data) < 0 && now >= _nextTap && unchecked(s.Update - _tapAt) >= 10:
@@ -292,11 +299,61 @@ namespace FFXU.Runtime.UI.Battle
                 double until = Time.realtimeSinceStartupAsDouble + 1.5;
                 while (Time.realtimeSinceStartupAsDouble < until) yield return null;
                 yield return new WaitForEndOfFrame();
-                var targetShot = ScreenCapture.CaptureScreenshotAsTexture();
-                try { File.WriteAllBytes(Path.Combine(_dir, $"{_label}-target.png"), targetShot.EncodeToPNG()); }
-                finally { Destroy(targetShot); }
+                ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"{_label}-target.png"));
+                yield return null;
+            }
+            if (_enemyAct && GameHost.Instance is { } actHost && Ui.Instance is { } actUi)
+            {
+                yield return CaptureEnemyActions(actHost, actUi, data);
             }
             Finish(missing == 0, $"battle {_label}: {saved} avatar(s) saved, {missing} without a picture, in {_dir}");
+        }
+
+        private IEnumerator CaptureEnemyActions(GameHost host, Ui ui, BattleData data)
+        {
+            double deadline = Time.realtimeSinceStartupAsDouble + 45.0;
+            double nextTap = 0;
+            int captured = 0;
+            bool inEnemyAct = false;
+            double enemyActStart = 0;
+            bool shotThisAct = false;
+            while (Time.realtimeSinceStartupAsDouble < deadline && captured < 2 && !_finish)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (host.View.Current is not { } cur || !cur.World.Battle) break;
+                int acting = data.View.ActingActor;
+                if (acting >= 20)
+                {
+                    if (!inEnemyAct) { inEnemyAct = true; enemyActStart = now; shotThisAct = false; }
+                    else if (!shotThisAct && now - enemyActStart >= 1.2)
+                    {
+                        shotThisAct = true;
+                        captured++;
+                        yield return new WaitForEndOfFrame();
+                        ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"{_label}-enemy-act-{captured}.png"));
+                        yield return null;
+                        Debug.Log($"ffx portraits: enemy-act-{captured} captured (actor={acting})");
+                    }
+                }
+                else
+                {
+                    inEnemyAct = false;
+                    if (now >= nextTap)
+                    {
+                        if (cur.Messages.Count > 0)
+                        {
+                            host.TapUpdates(Confirm, 1);
+                            nextTap = now + 0.35;
+                        }
+                        else if (ui.Battle.Commands.Cursor >= 0 && acting == BattleView.NoActor)
+                        {
+                            host.TapUpdates(Defend, 1);
+                            nextTap = now + 0.35;
+                        }
+                    }
+                }
+                yield return null;
+            }
         }
 
         private static void LogMaterials(string name, BattlerInfo b)
