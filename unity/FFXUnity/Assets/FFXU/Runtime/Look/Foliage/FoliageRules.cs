@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using FFXU.Runtime.Effects;
 using UnityEngine;
 
 namespace FFXU.Runtime.Looks.Foliage
@@ -247,7 +248,7 @@ namespace FFXU.Runtime.Looks.Foliage
                         normLum[i] = meanNorm;
                     }
                 }
-                Array.Sort(keptLum);
+                FloatSort.Sort(keptLum, kept); // lane B315: the order of Array.Sort, no comparer a call
                 float p10 = keptLum[Mathf.Clamp((int)(kept * .10f), 0, kept - 1)];
                 float p50 = keptLum[kept / 2];
                 m.DarkTailRatio = p50 > 1e-4f ? p10 / p50 : 1f;

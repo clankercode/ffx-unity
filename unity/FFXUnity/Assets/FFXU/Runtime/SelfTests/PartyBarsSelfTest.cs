@@ -430,7 +430,7 @@ namespace FFXU.Runtime.SelfTests
                     break;
                 if (cs.Messages.Count > 0)
                 {
-                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.15; }
+                    if (now >= nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan)) nextTap = now + 0.15;
                     yield return null;
                     continue;
                 }
@@ -452,9 +452,8 @@ namespace FFXU.Runtime.SelfTests
                 {
                     int actor = data.View.List.Actor;
                     victim = PickAllyTarget(cs, actor);
-                    if (victim >= 0)
+                    if (victim >= 0 && SelfTestInput.TapIfIdle(host, ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan))
                     {
-                        host.TapUpdates(ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan);
                         nextTap = now + 0.15;
                     }
                 }
@@ -474,9 +473,9 @@ namespace FFXU.Runtime.SelfTests
                     break;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > returnDeadline) { host.Game.SetSpeed(1.0); Finish(false, "timed out returning to field after battle"); yield break; }
-                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.2)
+                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.2
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
-                    host.TapUpdates(ConfirmScan, 2);
                     lastTap = now;
                 }
                 yield return null;

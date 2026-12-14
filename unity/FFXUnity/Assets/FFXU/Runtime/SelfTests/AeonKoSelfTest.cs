@@ -114,9 +114,9 @@ namespace FFXU.Runtime
                         _menuSeen = "";
                         break;
                     }
-                    if (s.Menus.BattleWindow == 0 && now >= _nextTap && now - _since > 1.5)
+                    if (s.Menus.BattleWindow == 0 && now >= _nextTap && now - _since > 1.5
+                        && SelfTestInput.TapIfIdle(host, Confirm, 1))
                     {
-                        host.TapUpdates(Confirm, 1);
                         _tapAt = s.Update;
                         _nextTap = now + 0.6;
                     }
@@ -149,9 +149,9 @@ namespace FFXU.Runtime
                     if (s.Menus.BattleWindow == 0)
                     {
                         // Dismiss Belgemine's Shield/Boost tutorial or dialogue prompts while no command menu is open.
-                        if (now >= _nextTap && BattleData.Shared.View.ActingActor == BattleView.NoActor && now - _since > 1.0)
+                        if (now >= _nextTap && BattleData.Shared.View.ActingActor == BattleView.NoActor && now - _since > 1.0
+                            && SelfTestInput.TapIfIdle(host, Confirm, 1))
                         {
-                            host.TapUpdates(Confirm, 1);
                             _tapAt = s.Update;
                             _nextTap = now + 0.5;
                         }

@@ -369,7 +369,7 @@ namespace FFXU.Runtime.SelfTests
                     }
                     yield return WaitSeconds(0.4);
                     if (host.View.Current is { } cs2 && (cs2.Menus.MainMask & (1u << 3)) != 0)
-                        host.TapUpdates(CancelScan);
+                        SelfTestInput.TapIfIdle(host, CancelScan);
                 }
                 yield return WaitUpdates(host, 6);
             }
