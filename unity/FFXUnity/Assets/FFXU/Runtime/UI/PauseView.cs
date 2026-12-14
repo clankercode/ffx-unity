@@ -723,9 +723,11 @@ namespace FFXU.Runtime.UI
             bool want = _skip.Active && _host != null;
             if (want == _skipInput) return;
             _skipInput = want;
-            _host?.HoldAutoInput(this, want);
+            _host?.HoldAutoInput(_skipOwner, want);
         }
         private bool _skipInput;
+        /// <summary>Lane B332: the skip's auto-input hold, named for the host's log lines ("held by the cutscene skip").</summary>
+        private readonly PauseHolds.Owner _skipOwner = new("the cutscene skip");
 
         /// <summary>
         /// Lane B196: "Skip tutorial" (its button, End, L3, or the auto-skip setting). Starts the cutscene skip's tutorial
@@ -1190,7 +1192,7 @@ namespace FFXU.Runtime.UI
         public void Dispose()
         {
             if (_skip.Active) _skip.Cancel(_setSpeed, CutsceneSkip.StopReason.GameStopped, _clearTap);
-            if (_skipInput) { _skipInput = false; _host?.HoldAutoInput(this, false); }
+            if (_skipInput) { _skipInput = false; _host?.HoldAutoInput(_skipOwner, false); }
             if (_open) Resume();
             _background.Dispose();
             Measurements?.Dispose();

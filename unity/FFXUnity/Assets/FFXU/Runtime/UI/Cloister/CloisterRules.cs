@@ -11,6 +11,17 @@ namespace FFXU.Runtime.UI.Cloister
     /// </summary>
     internal static class CloisterRules
     {
+        /// <summary>
+        /// Lane B332: whether the cloister skip sends its Confirm this tick: while it runs and nothing stops it (the
+        /// view blocked by a menu, a battle, the game paused, a map or scene change, a blocking menu, name entry). The
+        /// window's focus is not an input here: unfocused, the skip holds the host's auto-input
+        /// (<see cref="CloisterView"/>) and its taps go on as in a focused window.
+        /// </summary>
+        internal static bool SendsInput(bool skipActive, FFXU.Api.Snapshot s, bool uiBlocked) =>
+            skipActive && !uiBlocked
+            && !s.World.Battle && !s.World.Paused && !s.World.MapChange && !s.World.SceneLoading
+            && !CutsceneSkip.HasBlockingMenu(s) && !CutsceneSkip.HasNameEntry(s);
+
         internal const string PanelTitle = "Cloister of Trials";
         internal const string ChoicePrize = "Skip it + Destruction Sphere";
         internal const string ChoiceTrialOnly = "Skip it";

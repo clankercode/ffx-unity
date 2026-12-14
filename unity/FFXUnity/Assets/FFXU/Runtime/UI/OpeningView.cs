@@ -40,7 +40,10 @@ namespace FFXU.Runtime.UI
             Ui.Show(_notice, false);
         }
 
-        internal void Dispose() => _autosave.Dispose();
+        /// <summary>Lane B332: the logo's Start taps are FFXU's own input, sent seconds after launch with nobody at the
+        /// window: while the view sends them it holds the host's auto-input, so they go in an unfocused window too.</summary>
+        private readonly AutoInputHold _input = new("the opening's logo skip");
+        internal void Dispose() { _input.Release(); _autosave.Dispose(); }
 
         /// <summary>Lane B235: whether the boot curtain should cover the window. The curtain lives on Ui's panel
         /// (sort order 10), above MovieView (5) and SkipFmvButton (7): while a movie is showing its picture or still
@@ -53,6 +56,9 @@ namespace FFXU.Runtime.UI
         /// <c>--skip-opening</c>, or automated runs) and neither a devsave nor a startup loadpack owns boot.</summary>
         internal static bool ShouldAutoSkipLogo(bool bootsToDevSave, bool startupPackPending, bool skipIntro) =>
             !bootsToDevSave && !startupPackPending && skipIntro;
+        /// <summary>Lane B332: the view sends Start while the project logo is up and being skipped, and only then holds the
+        /// host's auto-input (the window's focus is not an input to this rule).</summary>
+        internal static bool HoldsInputForLogo(bool onProjectLogo, bool autoSkipLogo) => onProjectLogo && autoSkipLogo;
 
         /// <summary>Lane B323: whether the boot curtain may lift for the loaded room. When the logo is auto-skipped
         /// (or a devsave / loadpack boots directly), <c>0x15c</c> (<c>/map/titl/titl02/</c>) stays covered so it never
@@ -83,6 +89,8 @@ namespace FFXU.Runtime.UI
             var s = host.View.Current;
             bool onProjectLogo = s?.World.Map == ProjectLogoMap;
             bool autoSkipLogo = ShouldAutoSkipLogo(host.BootsToDevSave, host.StartupPackPending, _skipIntro);
+            // Lane B332: held while the logo is up and being skipped (until the map leaves it), let go by every later tick
+            _input.Sync(host, HoldsInputForLogo(onProjectLogo, autoSkipLogo));
             if (onProjectLogo)
             {
                 _passedLogo = true;
@@ -96,6 +104,7 @@ namespace FFXU.Runtime.UI
             bool hideLogoMap = _skipIntro || host.BootsToDevSave || host.StartupPackPending;
             if (s != null && ShouldRevealMap(_passedLogo, s.World.Map, s.World.Level, StateView3D.Instance?.MapLevel, hideLogoMap))
             {
+                _input.Release(); // revealed: nothing more is sent
                 _revealed = true;
                 Ui.Show(_curtain, false);
                 return;
