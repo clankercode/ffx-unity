@@ -25,12 +25,38 @@ namespace FFXU.Runtime.Media
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install() => new GameObject("AudioReplacementView").AddComponent<AudioReplacementView>();
-        private void Awake() => Instance = this;
+        private void Awake()
+        {
+            Instance = this;
+            AudioPause.MaskChanged += ApplyPauseMask;
+        }
         private void OnDestroy()
         {
+            AudioPause.MaskChanged -= ApplyPauseMask;
             if (Instance == this) Instance = null;
             if (_game != null && _game.IsRunning)
                 for (int i = 0; i < 3; i++) _game.SetAudioReplaced(i, Array.Empty<int>());
+        }
+
+        /// <summary>Lane B356: maps a replacement clip channel to its native bus equivalent (looping SFX are ambience).</summary>
+        internal static AudioBusMask ChannelBus(AudioKind kind, bool loop) => kind switch
+        {
+            AudioKind.Music => AudioBusMask.Music,
+            AudioKind.Voice => AudioBusMask.Voice,
+            AudioKind.Sfx => loop ? AudioBusMask.Ambience : AudioBusMask.Effects,
+            _ => AudioBusMask.Effects,
+        };
+
+        /// <summary>Lane B356: whether a replacement clip should bypass <see cref="AudioListener.pause"/> under
+        /// <paramref name="pausedMask"/> (true for music and looping ambience while only non-music buses are paused).</summary>
+        internal static bool ShouldIgnoreListenerPause(AudioKind kind, bool loop, AudioBusMask pausedMask) =>
+            pausedMask != AudioBusMask.None && (pausedMask & ChannelBus(kind, loop)) == AudioBusMask.None;
+
+        private void ApplyPauseMask(AudioBusMask mask)
+        {
+            foreach (var c in _channels)
+                if (c.Cue is Cue cue && c.Sound is { } sound)
+                    c.Source.ignoreListenerPause = ShouldIgnoreListenerPause(cue.Kind, sound.Loop, mask);
         }
 
         public bool TryGetSfx(int id, out float volume)
@@ -174,6 +200,7 @@ namespace FFXU.Runtime.Media
             c.Sound = sound;
             c.Source.clip = sound.Clip;
             c.Source.loop = sound.Loop;
+            c.Source.ignoreListenerPause = ShouldIgnoreListenerPause(cue.Kind, sound.Loop, AudioPause.Mask);
             if (_game != null) RefreshLevels(_game);
             c.Source.volume = Mathf.Clamp01(cue.Volume * _master * _levels[(int)cue.Kind] * sound.Gain);
             c.Source.Play();
@@ -189,7 +216,7 @@ namespace FFXU.Runtime.Media
             public Cue? Cue;
             public AudioReplacements.Sound? Sound;
             public Channel(AudioSource source) => Source = source;
-            public void Stop() { Source.Stop(); Source.clip = null; Cue = null; Sound = null; }
+            public void Stop() { Source.Stop(); Source.clip = null; Source.ignoreListenerPause = false; Cue = null; Sound = null; }
         }
 
         private sealed class Cue

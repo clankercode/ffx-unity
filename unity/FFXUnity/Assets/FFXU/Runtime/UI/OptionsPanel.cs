@@ -33,6 +33,7 @@ namespace FFXU.Runtime.UI
         private static readonly string[] OutfitLabels = { "FFX", "FFX-2" };
         private static readonly string[] AaNoMsaaLabels = { "Off", "FXAA", "SMAA" };
         private static readonly string[] BusSpeedLabels = { "Normal", "Game speed" };
+        private static readonly string[] EscMusicLabels = { "Keeps playing", "Pauses" };
         private static readonly string[] RagdollLabels = { "Classic", "Ragdoll" };
         private static readonly string[] SensorLabels = { "Off", "Always on" };
         private static readonly string[] PickupsLabels = { "Classic message", "Toast" };
@@ -70,6 +71,7 @@ namespace FFXU.Runtime.UI
         private PcMenuScaleRow _scale; // lane B273
         private PcMenuSubtitleScaleRow _subtitleScale; // lane B282
         private PcMenuChoiceRow _speed; // lane B318: the Game speed buttons
+        private PcMenuChoiceRow _repeatSpeed; // lane B359: Settings › Controls › Menu repeat speed buttons
         private readonly List<DisplayInfo> _monitors = new();
         private readonly List<Vector2Int> _resolutions = new();
         private readonly UserSettings _prefs = UserSettings.Current;
@@ -82,6 +84,8 @@ namespace FFXU.Runtime.UI
         private Action _closeMenu;
         /// <summary>Lane B290: opens the Mods page (Settings › Mods › Mod actions); the Esc menu sets it.</summary>
         internal Action OpenModActions;
+        /// <summary>Lane B356: raised when "Music in the Esc menu" changes so an open Esc menu updates its audio hold live.</summary>
+        internal Action EscMusicChanged;
         private Row _modActionsRow;
         private static float _brightness = 1;
         private static bool _pipelineCopied;
@@ -379,6 +383,10 @@ namespace FFXU.Runtime.UI
             ChoiceRow(GraphicsPage, "Skip FMV button", OffOnLabels, () => SkipFmvEffective() ? 1 : 0,
                 i => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = i != 0; },
                 commandLine: SkipFmvOverridden);
+            // lane B344 (cutscene-skip-fast): "Skip cutscene" button over in-engine cutscenes (after 4 s, while the mouse moves)
+            ChoiceRow(GraphicsPage, "Skip cutscene button", OffOnLabels, () => SkipCutsceneEffective() ? 1 : 0,
+                i => { if (SkipCutsceneOverridden) return; _prefs.SkipCutsceneButton = i != 0; },
+                commandLine: SkipCutsceneOverridden);
             // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default On, Remastered only)
             bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
             ChoiceRow(GraphicsPage, "60 fps movies", OffOnLabels,
@@ -404,8 +412,20 @@ namespace FFXU.Runtime.UI
                 i => { _prefs.MusicAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "music-speed");
             ChoiceRow(AudioPage, "Ambience speed", BusSpeedLabels, () => Run().AmbienceAtGameSpeed ? 1 : 0,
                 i => { _prefs.AmbienceAtGameSpeed = i != 0; ApplyBusSpeeds(Run()); }, overrideArg: "ambience-speed");
+            // lane B356 (esc-music): music and ambience keep playing in the Esc menu by default; live
+            ChoiceRow(AudioPage, "Music in the Esc menu", EscMusicLabels, () => EscMusicPausedEffective() ? 1 : 0,
+                i =>
+                {
+                    if (EscMusicOverridden) return;
+                    bool pause = i != 0;
+                    if (_prefs.PauseMusicInEscMenu == pause) return;
+                    _prefs.PauseMusicInEscMenu = pause;
+                    EscMusicChanged?.Invoke();
+                }, commandLine: EscMusicOverridden,
+                statusText: () => EscMusicOverridden ? EscMusicText(EscMusicPausedEffective(), true) : null);
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
-                + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed.");
+                + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed. "
+                + "Keeps playing leaves background music and ambience playing in the Esc menu while voices, sound effects and movies pause.");
             // lane B318 (speed-16x): a button per speed instead of the left/right cycle (the owner, 2026-12-14: "we should
             // have buttons for 1/4x, 1/2x, 1x, 1.5x, 2x, 3x, 4x, 8x, 12x, 16x. Easier with buttons"). The buttons are
             // UserSettings.Speeds, the speed keys' list; the marked one is the entry nearest the saved speed.
@@ -482,6 +502,15 @@ namespace FFXU.Runtime.UI
             ChoiceRow(4, "Click to move", OffOnLabels,
                 () => (Field.ClickToMove.ClickToMoveController.Forced ?? _prefs.ClickToMove) ? 1 : 0,
                 i => _prefs.ClickToMove = i != 0, overrideArg: "click-to-move");
+            // lane B359 (hold-repeat): button row (Normal / Fast / Fastest, default Fast) live-applied to every FFXU and native menu
+            _repeatSpeed = ChoiceRow(ControlsPage, "Menu repeat speed", MenuRepeat.Labels,
+                () => (int)(MenuRepeat.CliOverride ?? MenuRepeat.Clamp(_prefs.MenuRepeatSpeed)),
+                index =>
+                {
+                    if (MenuRepeat.CliOverride.HasValue) return;
+                    _prefs.MenuRepeatSpeed = (int)MenuRepeat.Clamp(index);
+                    MenuRepeat.Apply(_prefs.MenuRepeatSpeed);
+                }, -1, overrideArg: "menu-repeat", commandLine: MenuRepeat.CliOverride.HasValue);
             BuildControlColumns();
             // lane B273/B280: the window's range (InterfaceScale), 100% = 0.8x of the size before
             ScaleRow(InterfacePage, "Interface scale");
@@ -578,10 +607,27 @@ namespace FFXU.Runtime.UI
         private UserSettings Run() => _run = UserSettings.Effective();
 
         internal static string SkipFmvArgForTest;
+        internal static string EscMusicArgForTest;
+        private static bool EscMusicOverridden =>
+            UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest ?? GameSettings.Arg("esc-music")).HasValue;
+        private bool EscMusicPausedEffective() => EscMusicArgForTest != null
+            ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? _prefs.PauseMusicInEscMenu)
+            : Run().PauseMusicInEscMenu;
+        internal static bool EscMusicPausedForRun() => EscMusicArgForTest != null
+            ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? UserSettings.Current.PauseMusicInEscMenu)
+            : UserSettings.Effective().PauseMusicInEscMenu;
+        internal static string EscMusicText(bool pauseInEsc, bool overridden) =>
+            (pauseInEsc ? "Pauses" : "Keeps playing") + (overridden ? " (this run)" : "");
         private static bool SkipFmvOverridden => (SkipFmvArgForTest ?? GameSettings.Arg("skip-fmv")) != null;
         private bool SkipFmvEffective() => SkipFmvArgForTest != null
             ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
             : Run().SkipFmvButton;
+
+        internal static string SkipCutsceneArgForTest;
+        private static bool SkipCutsceneOverridden => (SkipCutsceneArgForTest ?? GameSettings.Arg("skip-cutscene-button")) != null;
+        private bool SkipCutsceneEffective() => SkipCutsceneArgForTest != null
+            ? SkipCutsceneButton.SettingEnabled(_prefs.SkipCutsceneButton, SkipCutsceneArgForTest)
+            : Run().SkipCutsceneButton;
 
         internal static string MessageSkipArgForTest;
         private static bool MessageSkipOverridden => MessageSkip.ParseClassic(MessageSkipArgForTest ?? GameSettings.Arg("message-skip")).HasValue;
@@ -974,6 +1020,8 @@ namespace FFXU.Runtime.UI
 
         internal int ControlRowsForTest(int column) { int n = 0; foreach (var r in _rows[ControlsPage]) if (r.Column == column) n++; return n; }
         internal int SelectedColumnForTest => _inRows && _row < _rows[_page].Count ? _rows[_page][_row].Column : -2;
+        internal int SelectedRowForTest => _inRows ? _row : -1;
+        internal int RowCountForTest => _rows[_page].Count;
 
         /// <summary>Left or right on a binding row: the row at the same height in the other column.</summary>
         private bool SwitchColumn(int step)
@@ -1125,6 +1173,8 @@ namespace FFXU.Runtime.UI
         internal PcMenuSubtitleScaleRow SubtitleScaleRowForTest => _subtitleScale;
         /// <summary>Lane B318: the Game speed button row, for tests and the self-check.</summary>
         internal PcMenuChoiceRow SpeedRowForTest => _speed;
+        /// <summary>Lane B359: the Menu repeat speed button row on Controls, for tests.</summary>
+        internal PcMenuChoiceRow RepeatSpeedRowForTest => _repeatSpeed;
         internal string SpeedRowLayout(out bool fits) => _speed.LayoutReport(out fits);
         internal IReadOnlyList<PcMenuChoiceRow> ChoiceRowsOnPageForTest(int page)
         {
@@ -1476,6 +1526,7 @@ namespace FFXU.Runtime.UI
         internal static void ApplyBeforeGame(UserSettings settings)
         {
             ApplyFrameLimit(settings); ApplyGraphics(settings); ApplyAudio(settings);
+            MenuRepeat.Apply(settings.MenuRepeatSpeed);
         }
 
         /// <summary>The native per-channel levels; call once the game runs, and on change only.</summary>
@@ -2390,6 +2441,21 @@ namespace FFXU.Runtime.UI
                 return true;
             return UnityEngine.InputSystem.Pen.current is { } pen && pen.tip.isPressed;
         }
+
+        /// <summary>EditMode test helper: steps a named row on <paramref name="page"/> by <paramref name="delta"/>.</summary>
+        internal void StepRowForTest(int page, string name, int delta)
+        {
+            if (page < 0 || page >= _rows.Length) return;
+            foreach (var r in _rows[page])
+            {
+                if (string.Equals(r.Name, name, StringComparison.Ordinal))
+                {
+                    if (!r.CommandLine && r.Enabled) { r.Change?.Invoke(delta); Refresh(page, false); }
+                    return;
+                }
+            }
+        }
+        internal void RefreshForTest(int page) => Refresh(page, false);
 
         /// <summary>Applies the levels at game start, once (later changes apply from the menu).</summary>
         internal static void ApplyStartedGame(FfxGame game)

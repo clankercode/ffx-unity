@@ -135,6 +135,7 @@ namespace FFXU.Runtime.UI
         private int _openedAt;
         private long _pending;
         private string _note = "";
+        private MenuRepeatDirections _navRepeat;
         internal bool Blocking => _open;
         internal bool UsingPad => _pad;
         internal bool UsingPlayStation => _playStation;
@@ -220,6 +221,7 @@ namespace FFXU.Runtime.UI
             _options = new OptionsPanel(pages, ui);
             _mods = new ModActionsView(pages, ui); // lane B290
             _options.OpenModActions = () => OpenMods(true);
+            _options.EscMusicChanged = RefreshAudioHold; // lane B356
             // The selection recolours rows (background, border, label): with DynamicColor that is a colour update, not a
             // new mesh, so moving the cursor does not allocate in the repaint.
             foreach (var list in new[] { _menu.Root, _categories.Root })
@@ -538,7 +540,7 @@ namespace FFXU.Runtime.UI
             // The Escape route and the open branch's reads (keys, pads, the parameters query): no side effects.
             var route = PcMenuRouting.Route(host.View.Current, host.Captured);
             _ = PcMenuRouting.PadOpens(route) && PcMenuRouting.Claimed;
-            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), false, false, false);
+            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), 0, false, false, false);
             if (host.Game is { } game) _ = game.IsPaused && PcMenuCore.ParametersEnabled(game);
             PcMenuJit.Prepare();
             Open(host, host.Game, false, false, null, true);
@@ -639,6 +641,7 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Rename && RenameModalOpen?.Invoke() == true) return;
             if (_options.Editing)
             {
+                _navRepeat.Reset();
                 // lane B54: any key but Esc (which stops) goes to the row; the Controls page refuses one another
                 // column holds and says which
                 var pressed = Key.None;
@@ -649,19 +652,73 @@ namespace FFXU.Runtime.UI
                 return;
             }
             int pad = GameInput.PressedPad(p);
-            if (view || pad != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
-            HandleOpenInput(OpenKeys(k, pad, escape, view, settings));
+            int padHeld = GameInput.HeldPadDirMask(p);
+            int heldMask = ReadHeldDirMask(k, padHeld);
+            int freshMask = ReadFreshDirMask(k, p, pad);
+            int steppedMask = _navRepeat.StepMask(heldMask, freshMask, Time.realtimeSinceStartupAsDouble);
+            if (view || pad != 0 || padHeld != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            HandleOpenInput(OpenKeys(k, pad, steppedMask, escape, view, settings));
         }
 
-        private static MenuKeys OpenKeys(Keyboard k, int pad, bool escape, bool view, bool settings) => new MenuKeys
+        private static int ReadHeldDirMask(Keyboard k, int padHeldMask)
+        {
+            int mask = padHeldMask;
+            if (k != null)
+            {
+                if (k.upArrowKey.isPressed) mask |= 1;
+                if (k.downArrowKey.isPressed) mask |= 2;
+                if (k.leftArrowKey.isPressed) mask |= 4;
+                if (k.rightArrowKey.isPressed) mask |= 8;
+            }
+            return mask;
+        }
+
+        private static int ReadFreshDirMask(Keyboard k, Gamepad p, int pad)
+        {
+            int mask = GameInput.FreshPadDirMask(p) | (pad & 0x0f);
+            if (k != null)
+            {
+                if (k.upArrowKey.wasPressedThisFrame) mask |= 1;
+                if (k.downArrowKey.wasPressedThisFrame) mask |= 2;
+                if (k.leftArrowKey.wasPressedThisFrame) mask |= 4;
+                if (k.rightArrowKey.wasPressedThisFrame) mask |= 8;
+            }
+            return mask;
+        }
+
+        /// <summary>Lane B359: drives PauseView directional hold-repeat in EditMode tests without hardware input.</summary>
+        internal void StepHeldDirectionForTest(int heldDir, double now)
+        {
+            int steppedMask = _navRepeat.StepMask(heldDir, 0, now);
+            HandleOpenInput(new MenuKeys
+            {
+                Up = (steppedMask & 1) != 0,
+                Down = (steppedMask & 2) != 0,
+                Left = (steppedMask & 4) != 0,
+                Right = (steppedMask & 8) != 0,
+            });
+        }
+
+        /// <summary>Lane B359 review: polls PauseView's live Keyboard/Gamepad open-keys path in EditMode tests.</summary>
+        internal void PollOpenKeysForTest(Keyboard k, Gamepad p, double now)
+        {
+            int pad = GameInput.PressedPad(p);
+            int padHeld = GameInput.HeldPadDirMask(p);
+            int heldMask = ReadHeldDirMask(k, padHeld);
+            int freshMask = ReadFreshDirMask(k, p, pad);
+            int steppedMask = _navRepeat.StepMask(heldMask, freshMask, now);
+            HandleOpenInput(OpenKeys(k, pad, steppedMask, false, false, false));
+        }
+
+        private static MenuKeys OpenKeys(Keyboard k, int pad, int steppedMask, bool escape, bool view, bool settings) => new MenuKeys
         {
             Escape = escape, View = view, Settings = settings, Pad = pad,
             Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true
                 || PcMenuRouting.MouseBack,
-            Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true,
-            Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true,
-            Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
-            Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
+            Up = (steppedMask & 1) != 0,
+            Down = (steppedMask & 2) != 0,
+            Left = (steppedMask & 4) != 0,
+            Right = (steppedMask & 8) != 0,
             Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
             Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
             AnyKey = k?.anyKey.wasPressedThisFrame == true,
@@ -689,14 +746,23 @@ namespace FFXU.Runtime.UI
             StepSpeed(game, step);
         }
 
-        private CutsceneSkip.TriggerResult TriggerCutsceneSkip(GameHost host, FfxGame game, bool tutorialOnly = false)
+        private CutsceneSkip.TriggerResult TriggerCutsceneSkip(GameHost host, FfxGame game, bool tutorialOnly = false, bool fromButton = false)
         {
             _host = host; _game = game;
             if (game == null) return CutsceneSkip.TriggerResult.Ignored;
             bool movieActive = Media.MovieView.Instance?.IsActive == true;
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
-            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap, tutorialOnly: tutorialOnly);
+            var result = _skip.OnChord(host.View.Current, movieActive, _skipMovie, uiBlocked, game.Speed, _setSpeed, _clearTap,
+                tutorialOnly: tutorialOnly, fromButton: fromButton, frame: Time.frameCount);
+            // lane B344: the native pacer starts (or stops) with the skip itself, not a frame later through Ui's push,
+            // so a cancel and a restart in one frame still start a new count
+            if (result == CutsceneSkip.TriggerResult.Cancelled) game.SetCutsceneSkipActive(false);
+            if (result == CutsceneSkip.TriggerResult.Started)
+            {
+                game.SetCutsceneSkipUiHold(false);
+                game.SetCutsceneSkipActive(true);
+            }
             if (result == CutsceneSkip.TriggerResult.Started)
             {
                 _speedNoticeUntil = 0;
@@ -738,12 +804,24 @@ namespace FFXU.Runtime.UI
             return TriggerCutsceneSkip(host, game, tutorialOnly: true);
         }
 
+        /// <summary>
+        /// Lane B344: the "Skip cutscene" button's start: exactly the chord's (<see cref="TriggerCutsceneSkip"/>), but it
+        /// never cancels a running skip (the button hides while one runs).
+        /// </summary>
+        internal CutsceneSkip.TriggerResult StartCutsceneSkipFromButton(GameHost host, FfxGame game)
+        {
+            if (_skip.Active || host == null || game == null) return CutsceneSkip.TriggerResult.Ignored;
+            return TriggerCutsceneSkip(host, game, fromButton: true);
+        }
+
         internal bool CancelSkip(FfxGame game, CutsceneSkip.StopReason reason)
         {
             if (game != null) _game = game;
             double? currentSpeed = game != null ? game.Speed : (double?)null;
             bool cancelled = _skip.Cancel(_setSpeed, reason, _clearTap, currentSpeed);
             if (cancelled) Shown(_skipNotice, false);
+            // lane B344: the pacer stops now (also with the game stopped: the flag outlives a game otherwise)
+            if (cancelled && game != null) game.SetCutsceneSkipActive(false);
             SyncSkipInput();
             return cancelled;
         }
@@ -842,14 +920,14 @@ namespace FFXU.Runtime.UI
             long began = Measurements != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
             _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
-            _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
+            _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0; _navRepeat.Reset();
             if (!dry)
             {
                 if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 host.CapturePcMenu(true);
-                // Shared sound hold (lane B81): pauses Unity's listener and holds the native mix in place without
-                // releasing another holder (e.g. Pause while minimized).
-                AudioPause.Hold(_audioOwner, true);
+                // Shared per-bus sound hold (lanes B81, B356): pauses voice, effects and movie (or everything when
+                // "Music in the Esc menu" is set to Pauses) without releasing another holder (e.g. Pause while minimized).
+                AudioPause.Hold(_audioOwner, EscMenuAudioMask());
                 _audioHeld = true;
                 PcMenuCore.Pause(host, true);
                 _background.Start();
@@ -887,7 +965,13 @@ namespace FFXU.Runtime.UI
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
             uint hiddenMessages = s != null && PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
-            _skip.Tick(s, movieActive, uiBlocked, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed);
+            game.SetCutsceneSkipUiHold(movieActive || uiBlocked); // lane B344 review: no press under FFXU's screens
+            // lane B344: the native pacer's presses for this skip and its choice check on the game's own update
+            long nativePresses = game.CutsceneSkipPresses();
+            bool nativeChoice = nativePresses >= 0 && game.CutsceneSkipChoiceSeen();
+            _skip.Tick(s, movieActive, uiBlocked, hiddenMessages, _setSpeed, _tapConfirm, _clearTap, _skipMovie, game.Speed,
+                nativePresses: nativePresses, nativeChoice: nativeChoice);
+            if (!_skip.Active) game.SetCutsceneSkipActive(false);
             // the skip may have ended in that tick (control, a choice, a menu): its input hold goes with it
             SyncSkipInput();
             Shown(_skipNotice, _skip.Active && !_open);
@@ -1161,9 +1245,17 @@ namespace FFXU.Runtime.UI
         /// <summary>The menu holds the game's sound (it took a hold and has not let it go).</summary>
         private bool _audioHeld;
 
+        private static AudioBusMask EscMenuAudioMask() =>
+            OptionsPanel.EscMusicPausedForRun() ? AudioBusMask.All : AudioBusMask.NonMusic;
+
+        private void RefreshAudioHold()
+        {
+            if (_open && _audioHeld) AudioPause.Hold(_audioOwner, EscMenuAudioMask());
+        }
+
         private void ReleaseAudio()
         {
-            AudioPause.Hold(_audioOwner, false);
+            AudioPause.Hold(_audioOwner, AudioBusMask.None);
             _audioHeld = false;
         }
 
@@ -1176,7 +1268,7 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Rename) { RenamePage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
-            _open = false; _options.Hide(); _mods.Hide(); _dim.pickingMode = PickingMode.Ignore;
+            _open = false; _navRepeat.Reset(); _options.Hide(); _mods.Hide(); _dim.pickingMode = PickingMode.Ignore;
             if (!dry) _background.Stop();
             _wasLive = false;
             _presentHome = true; _closedAt = Time.frameCount;
@@ -1188,7 +1280,7 @@ namespace FFXU.Runtime.UI
         }
         public void Dispose()
         {
-            if (_skip.Active) _skip.Cancel(_setSpeed, CutsceneSkip.StopReason.GameStopped, _clearTap);
+            if (_skip.Active) CancelSkip(_game, CutsceneSkip.StopReason.GameStopped);
             _skipInput.Release();
             if (_open) Resume();
             _background.Dispose();

@@ -55,9 +55,9 @@ namespace FFXU.Modding
         private readonly HudKeepOut[] _keepOutArr = new HudKeepOut[32];
         private readonly List<Rect> _placedAnchored = new List<Rect>(8);
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
-        private VisualElement _safe, _full;
+        private VisualElement _safe, _full, _overPassword;
         private int _version = -1;
-        private bool _hidden;
+        private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive;
         private View _hover;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
@@ -83,19 +83,33 @@ namespace FFXU.Modding
             _safe = new VisualElement { name = "mod-windows-safe", pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_safe, root);
             UiOrder.PlaceUnderGameUi(_safe);
+            _overPassword = new VisualElement { name = UiOrder.PasswordOverlayLayerName, pickingMode = PickingMode.Ignore };
+            SafeArea.Attach(_overPassword, root);
+            UiOrder.PlaceUnderFront(_overPassword);
+            if (ui.NameEntry?.Layer is { } neLayer && neLayer.parent == root)
+                UiOrder.PlaceAfter(_overPassword, neLayer);
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
             _views.Clear();
             _version = -1;
             return true;
         }
 
-        /// <summary>Each frame: the windows' list, their place and what of them changed, then their visibility.</summary>
-        /// <param name="hidden">FFXU's overlays are hidden (the Esc menu, a movie, the map, a save screen, the name entry).</param>
-        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu)
+        internal void SetNameEntry(bool nameEntryOpen, bool passwordOpen)
         {
+            _nameEntryOpen = nameEntryOpen;
+            _passwordOpen = passwordOpen;
+        }
+
+        /// <summary>Each frame: the windows' list, their place and what of them changed, then their visibility.</summary>
+        /// <param name="baseHidden">FFXU's overlays are hidden (the Esc menu, a movie, the map, the developer panel, a save screen).</param>
+        /// <param name="nameEntryOpen">True while FFXU's name/password entry dialog is open.</param>
+        /// <param name="passwordOpen">True while the open name entry dialog is the airship password screen (<c>target &lt; 0</c>).</param>
+        internal void Tick(Snapshot s, bool baseHidden, bool nameEntryOpen, bool passwordOpen, bool battle, bool gameMenu)
+        {
+            SetNameEntry(nameEntryOpen, passwordOpen);
             double now = Time.realtimeSinceStartupAsDouble;
-            TickAnchored(s, hidden, battle, gameMenu, now, false);
-            TickFollow(s, hidden, battle, gameMenu, null);
+            TickAnchored(s, baseHidden, battle, gameMenu, now, false);
+            TickFollow(s, baseHidden, battle, gameMenu, null);
         }
 
         /// <summary>
@@ -106,7 +120,10 @@ namespace FFXU.Modding
         internal void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
         {
             if (!Attach()) return;
-            _hidden = hidden;
+            _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
+            _passwordActive = _passwordOpen && !hidden;
+            if (_passwordActive && _overPassword != null && Ui.Instance?.NameEntry?.Layer is { } neLayer)
+                UiOrder.PlaceAfter(_overPassword, neLayer);
             double dt = 0.0;
             if (!double.IsNaN(_lastNow)) dt = paused ? 0.0 : Math.Max(0.0, Math.Min(0.25, now - _lastNow));
             _lastNow = now;
@@ -120,7 +137,12 @@ namespace FFXU.Modding
             {
                 var w = windows[i];
                 if (w.Follow >= 0 || !_views.TryGetValue(w, out var v)) continue;
-                bool want = !hidden && Wanted(w.Show, battle, gameMenu);
+                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu);
+                if (want)
+                {
+                    var targetLayer = LayerFor(w);
+                    if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
+                }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
                 if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
@@ -163,8 +185,13 @@ namespace FFXU.Modding
             {
                 var w = windows[i];
                 if (w.Follow < 0 || !_views.TryGetValue(w, out var v)) continue;
-                bool want = !hidden && Wanted(w.Show, battle, gameMenu);
+                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu);
                 if (want && IsBarWindowSuppressed(w)) want = false;
+                if (want)
+                {
+                    var targetLayer = LayerFor(w);
+                    if (v.Root.parent != targetLayer) targetLayer.Add(v.Root);
+                }
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
                 if (want) want = Follow(v, s, battle, hudView);
@@ -180,6 +207,9 @@ namespace FFXU.Modding
             Shown = shown;
             Keys();
         }
+
+        private VisualElement LayerFor(ModWindow w) =>
+            _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword : (w.Full ? _full : _safe);
 
         /// <summary>
         /// Lane B349: appends live keep-out rectangles of all shown screen-anchored mod windows in
@@ -231,7 +261,7 @@ namespace FFXU.Modding
         private void AvoidAnchored(View v, bool battle)
         {
             var w = v.Window;
-            var layer = w.Full ? _full : _safe;
+            var layer = LayerFor(w);
             if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return;
             // v.Root.layout is the un-translated Yoga rect in layer-local coordinates (never mutates when style.translate changes).
             var ly = v.Root.layout;
@@ -271,9 +301,6 @@ namespace FFXU.Modding
             v.PlacedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
             _placedAnchored.Add(layer.LocalToWorld(v.PlacedLocal));
         }
-
-        private static bool Wanted(ModShow show, bool battle, bool gameMenu) =>
-            gameMenu ? (show & ModShow.Menus) != 0 : battle ? (show & ModShow.Battle) != 0 : (show & ModShow.Field) != 0;
 
         /// <summary>
         /// Lane B320 (API 14): a battler-following window made of bar items (e.g. <c>encounters</c>'s Sensor HP / OD
@@ -316,12 +343,13 @@ namespace FFXU.Modding
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
                     root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
+                    root.RegisterCallback<PointerUpEvent>(_ => { if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick(); });
                     _views[w] = v;
                     w.LayoutDirty = true;
                     w.Dirty = true;
                 }
             // the windows' order: as opened (later ones over earlier ones)
-            foreach (var w in _host.Windows) if (_views.TryGetValue(w, out var v)) (w.Full ? _full : _safe).Add(v.Root);
+            foreach (var w in _host.Windows) if (_views.TryGetValue(w, out var v)) LayerFor(w).Add(v.Root);
         }
 
         private static bool Contains(IReadOnlyList<ModWindow> list, ModWindow w)
@@ -377,7 +405,7 @@ namespace FFXU.Modding
             v.AvoidPlaced = false;
             v.AppliedAvoidOffset = default;
             v.HasAppliedAvoid = false;
-            var layer = w.Full ? _full : _safe;
+            var layer = LayerFor(w);
             if (v.Root.parent != layer) layer.Add(v.Root);
             var st = v.Root.style;
             var auto = new StyleLength(StyleKeyword.Auto);
@@ -526,6 +554,7 @@ namespace FFXU.Modding
             if (!_views.TryGetValue(w, out var v)) return;
             int index = v.Items.IndexOf(e);
             if (index >= 0) _host.Click(w, index, row);
+            if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick();
         }
 
         // ---- content -------------------------------------------------------------------------------------------------
@@ -763,6 +792,7 @@ namespace FFXU.Modding
 
         private void Keys()
         {
+            if (_nameEntryOpen) return;
             if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || Keyboard.current is not { } k) return;
             if (!k.anyKey.wasPressedThisFrame) return;
             var w = _hover.Window;
@@ -828,11 +858,28 @@ namespace FFXU.Modding
             _views.Clear();
             _full?.RemoveFromHierarchy();
             _safe?.RemoveFromHierarchy();
-            _full = _safe = null;
+            _overPassword?.RemoveFromHierarchy();
+            _full = _safe = _overPassword = null;
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;
             ModKeys.PointerOverWindow = false;
+        }
+    }
+
+    /// <summary>Window visibility rules (public so EditMode tests check them without a panel).</summary>
+    public static class ModWindowVisibility
+    {
+        /// <summary>
+        /// True when a window with <paramref name="show"/> should be visible this frame.
+        /// While <paramref name="nameEntryOpen"/> is true, only windows with <see cref="ModShow.Password"/> show,
+        /// and only on the airship password screen (<paramref name="passwordOpen"/>), never during character/aeon rename.
+        /// </summary>
+        public static bool ShouldShow(ModShow show, bool baseHidden, bool nameEntryOpen, bool passwordOpen, bool battle, bool gameMenu)
+        {
+            if (baseHidden) return false;
+            if (nameEntryOpen) return passwordOpen && (show & ModShow.Password) != 0;
+            return gameMenu ? (show & ModShow.Menus) != 0 : battle ? (show & ModShow.Battle) != 0 : (show & ModShow.Field) != 0;
         }
     }
 

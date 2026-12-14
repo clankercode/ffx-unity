@@ -66,7 +66,6 @@ namespace FFXU.Runtime.UI.FieldMenu
         private const byte TapConfirm = 1 << 0, TapCancel = 1 << 1, TapAll = TapConfirm | TapCancel;
         private const float SubLinePixels = 52f;
         private const float SubLinePixelsCompact = 44f;
-        private const double SubKeyRepeatSeconds = 0.14;
 
         private bool _sectionOpen;
         private bool _visible;
@@ -74,7 +73,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private int _subFitLines = 6;
         private int _subScrollLine;
         private int _lastSubKey = -1;
-        private double _nextSubScrollAt;
+        private MenuRepeatState _subScrollRepeat;
         private ListWindow _subWindow;
         private ulong _lastChangeKey;
         private bool _hasChangeKey;
@@ -543,34 +542,30 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void PollSubScrollInput(double now)
         {
-            int delta = 0;
-            bool fresh = false;
             var kb = Keyboard.current;
             if (kb != null)
             {
-                if (kb.upArrowKey.wasPressedThisFrame || kb.wKey.wasPressedThisFrame) { delta = -1; fresh = true; }
-                else if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame) { delta = 1; fresh = true; }
-                else if (kb.pageUpKey.wasPressedThisFrame) { delta = -Math.Max(1, _subWindow.VisibleLines - 1); fresh = true; }
-                else if (kb.pageDownKey.wasPressedThisFrame) { delta = Math.Max(1, _subWindow.VisibleLines - 1); fresh = true; }
-                else if (kb.upArrowKey.isPressed || kb.wKey.isPressed) delta = -1;
-                else if (kb.downArrowKey.isPressed || kb.sKey.isPressed) delta = 1;
+                if (kb.pageUpKey.wasPressedThisFrame) { _subScrollRepeat.Reset(); StepSubScroll(-Math.Max(1, _subWindow.VisibleLines - 1)); return; }
+                if (kb.pageDownKey.wasPressedThisFrame) { _subScrollRepeat.Reset(); StepSubScroll(Math.Max(1, _subWindow.VisibleLines - 1)); return; }
             }
-            if (delta == 0)
+            int dir = 0;
+            if (kb != null)
+            {
+                if (kb.upArrowKey.isPressed || kb.wKey.isPressed) dir = -1;
+                else if (kb.downArrowKey.isPressed || kb.sKey.isPressed) dir = 1;
+            }
+            if (dir == 0)
             {
                 var pad = Gamepad.current;
                 if (pad != null)
                 {
-                    float ly = pad.leftStick.y.ReadValue();
-                    if (pad.dpad.up.wasPressedThisFrame) { delta = -1; fresh = true; }
-                    else if (pad.dpad.down.wasPressedThisFrame) { delta = 1; fresh = true; }
-                    else if (pad.dpad.up.isPressed || ly > 0.55f) delta = -1;
-                    else if (pad.dpad.down.isPressed || ly < -0.55f) delta = 1;
+                    int padDir = GameInput.HeldPadDir(pad);
+                    if (padDir == 1) dir = -1;
+                    else if (padDir == 2) dir = 1;
                 }
             }
-            if (delta == 0) { _nextSubScrollAt = 0; return; }
-            if (!fresh && now < _nextSubScrollAt) return;
-            _nextSubScrollAt = now + (fresh ? 0.24 : SubKeyRepeatSeconds);
-            StepSubScroll(delta);
+            if (_subScrollRepeat.Step(dir, now))
+                StepSubScroll(dir);
         }
 
         private void FitSubList()

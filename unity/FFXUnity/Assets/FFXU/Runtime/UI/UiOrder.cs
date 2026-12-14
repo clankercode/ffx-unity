@@ -27,6 +27,10 @@ namespace FFXU.Runtime.UI
 
         /// <summary>Safe-area layer that hosts modal in-battle game windows such as Scan, above every battle overlay and feedback pop.</summary>
         internal const string ScanLayerName = "battle-scan-safe";
+        /// <summary>Full-screen modal layer for <see cref="NameEntryView"/>.</summary>
+        internal const string NameEntryLayerName = "name-entry-layer";
+        /// <summary>Safe-area layer for API 17 <c>show = "password"</c> mod windows sitting beside the airship password dialog.</summary>
+        internal const string PasswordOverlayLayerName = "mod-windows-password";
 
         /// <summary>
         /// Every front-tier layer on the game UI root, in one place. Elements with these names (or marked with
@@ -199,10 +203,12 @@ namespace FFXU.Runtime.UI
             var root = anchor?.parent;
             if (root == null) return 0;
             int moved = 0;
+            bool keepPasswordOverlay = anchor.name == NameEntryLayerName;
             for (int i = root.IndexOf(anchor) + 1; i < root.childCount; i++)
             {
                 var child = root[i];
                 if (IsFront(child)) continue;
+                if (keepPasswordOverlay && child.name == PasswordOverlayLayerName) continue;
                 child.PlaceBehind(anchor); // one small element: only its own render data is rebuilt
                 moved++;
             }
