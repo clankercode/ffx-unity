@@ -264,20 +264,17 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
     }
 
-    /// <summary>Key-repeat pacing state for layout-driven directional presses (value type, zero allocation).</summary>
+    /// <summary>Key-repeat pacing state for layout-driven directional presses (value type, zero allocation),
+    /// backed by the single shared <see cref="MenuRepeatState"/> (lane B359).</summary>
     public struct MenuNavRepeat
     {
-        public const double InitialDelay = 0.30;
-        public const double RepeatInterval = 0.11;
+        private MenuRepeatState _state;
 
-        public MenuNavDirection Held;
-        public double NextAt;
+        public MenuNavDirection Held => (MenuNavDirection)_state.Held;
 
-        public void Reset()
-        {
-            Held = MenuNavDirection.None;
-            NextAt = 0.0;
-        }
+        public void Reset() => _state.Reset();
+
+        internal bool Step(MenuNavDirection held, double now) => _state.Step((int)held, now);
     }
 
     /// <summary>
@@ -388,28 +385,10 @@ namespace FFXU.Runtime.UI.FieldMenu
         }
 
         /// <summary>
-        /// Steps key-repeat state for a held direction: fires immediately on initial press or direction change, then
-        /// after <see cref="MenuNavRepeat.InitialDelay"/> every <see cref="MenuNavRepeat.RepeatInterval"/> seconds.
+        /// Steps key-repeat state for a held direction using the shared <see cref="MenuRepeat"/> profile:
+        /// fires immediately on initial press or direction change, then repeats and accelerates on long holds.
         /// </summary>
-        public static MenuNavDirection StepRepeat(ref MenuNavRepeat state, MenuNavDirection held, double now)
-        {
-            if (held == MenuNavDirection.None)
-            {
-                state.Reset();
-                return MenuNavDirection.None;
-            }
-            if (held != state.Held)
-            {
-                state.Held = held;
-                state.NextAt = now + MenuNavRepeat.InitialDelay;
-                return held;
-            }
-            if (now >= state.NextAt)
-            {
-                state.NextAt = now + MenuNavRepeat.RepeatInterval;
-                return held;
-            }
-            return MenuNavDirection.None;
-        }
+        public static MenuNavDirection StepRepeat(ref MenuNavRepeat state, MenuNavDirection held, double now) =>
+            state.Step(held, now) ? held : MenuNavDirection.None;
     }
 }

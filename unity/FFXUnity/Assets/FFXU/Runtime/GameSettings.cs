@@ -70,6 +70,20 @@ namespace FFXU.Runtime
         /// <summary><see cref="FastLoadEnv(string[])"/> for this process's command line.</summary>
         internal static (string Name, string Value)[] FastLoadEnv() => FastLoadEnv(Args);
 
+        /// <summary>
+        /// Lane B351's speed-up chain (<c>speed_up.rs</c>) reads <c>FFXU_SPEED_UP_REFUSALS</c> once when the game
+        /// starts: <c>1</c> keeps the game's own <c>Sg_CanSpeedUp</c> answer above x1 (one tick per update in the rooms
+        /// it refuses, as before B351). A player can't be given environment variables through <c>tools/xleft.sh</c>,
+        /// so <c>--speed-up-refusals</c> sets it (the "before" of the A/B). Empty without the flag.
+        /// </summary>
+        internal static (string Name, string Value)[] SpeedUpEnv(string[] args) =>
+            HasFlag(args, "speed-up-refusals")
+                ? new[] { ("FFXU_SPEED_UP_REFUSALS", "1") }
+                : Array.Empty<(string, string)>();
+
+        /// <summary><see cref="SpeedUpEnv(string[])"/> for this process's command line.</summary>
+        internal static (string Name, string Value)[] SpeedUpEnv() => SpeedUpEnv(Args);
+
         public static int Int(string name, int fallback) => int.TryParse(Arg(name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : fallback;
 
         /// <summary>A command line's <c>--name=value</c> as a number with a decimal point (invariant; the fallback when absent or not a number).</summary>

@@ -159,10 +159,18 @@ namespace FFXU.Tests
             var inspector = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
                 root, "sphere-inspector");
 
+            var subRow = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-topbar-subrow");
+            var extraStock = UnityEngine.UIElements.UQueryExtensions.Q<UnityEngine.UIElements.VisualElement>(
+                root, "sphere-extra-stock-bar");
             Assert.That(column, Is.Not.Null, "HUD needs a flex-column container so docks never overlap the stats row");
             Assert.That(dockArea, Is.Not.Null, "dock panels need a flex-flow area below the top bar");
             Assert.That(topBar.parent, Is.SameAs(column), "top bar is a direct child of the HUD column");
-            Assert.That(stats.parent, Is.SameAs(topBar), "stats row sits inside the top bar");
+            Assert.That(subRow, Is.Not.Null, "top bar has a second row shared by stats and extra sphere stock");
+            Assert.That(subRow.parent, Is.SameAs(topBar), "sub-row sits directly inside the top bar");
+            Assert.That(stats.parent, Is.SameAs(subRow), "stats row sits inside the top bar's sub-row");
+            Assert.That(extraStock, Is.Not.Null, "extra sphere stock row exists");
+            Assert.That(extraStock.parent, Is.SameAs(subRow), "extra sphere stock sits beside stats in the top bar's sub-row");
             Assert.That(dockArea.parent, Is.SameAs(column), "dock area is a sibling of the top bar in the HUD column");
             Assert.That(column.IndexOf(dockArea), Is.GreaterThan(column.IndexOf(topBar)),
                 "dock area flows below the top bar on Frame 0 and at every aspect ratio");
@@ -605,10 +613,17 @@ namespace FFXU.Tests
             update.Invoke(view, new object[] { text, 0 });
             Assert.That(unlockedWrap.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
 
-            // 4. Keys/pad cursor (no pointer hover) shows hover card for CursorNode with unlocked chips.
+            // 4. Keys/pad cursor with no pointer hover keeps the floating box hidden (current node details live in the footer).
             type.GetField("_pointerInside", Flags).SetValue(view, false);
             type.GetField("_hoveredNode", Flags).SetValue(view, -1);
             board.CursorNode = 0;
+            update.Invoke(view, new object[] { text, 6 });
+            Assert.That(hoverBox.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "passive floating cursor box next to character must stay hidden without pointer hover");
+
+            // Pointer hover over the cursor node still displays the hover card with active character chip highlighted.
+            type.GetField("_pointerInside", Flags).SetValue(view, true);
+            type.GetField("_hoveredNode", Flags).SetValue(view, 0);
             update.Invoke(view, new object[] { text, 6 });
             Assert.That(hoverBox.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
             Assert.That(hoverTitle.text, Is.EqualTo("HP +200"));
@@ -617,18 +632,20 @@ namespace FFXU.Tests
             Assert.That(rikkuChip.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
             Assert.That(rikkuChip.ClassListContains("sg-unlock-chip-active"), Is.True, "active character chip highlighted");
 
-            // 5. Settled hover allocates 0 bytes when hovered node and position do not change.
+            // 5. Settled pointer hover allocates 0 bytes when hovered node and position do not change.
             update.Invoke(view, new object[] { text, 6 });
             long beforeAlloc = System.GC.GetAllocatedBytesForCurrentThread();
             update.Invoke(view, new object[] { text, 6 });
             long settledAlloc = System.GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
-            Assert.That(settledAlloc, Is.EqualTo(0L), "settled cursor card update must allocate 0 bytes");
+            Assert.That(settledAlloc, Is.EqualTo(0L), "settled hover card update must allocate 0 bytes");
 
-            // 6. Fit zoom hides the floating cursor card (footer already shows it), while pointer hover still shows it.
+            // 6. Fit zoom keeps pointer hover visible while non-hovered cursor remains hidden.
             type.GetField("_scale", Flags).SetValue(view, 0.26f);
+            type.GetField("_pointerInside", Flags).SetValue(view, false);
+            type.GetField("_hoveredNode", Flags).SetValue(view, -1);
             update.Invoke(view, new object[] { text, 6 });
             Assert.That(hoverBox.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
-                "floating cursor card should hide at Fit zoom");
+                "floating box stays hidden without pointer hover at Fit zoom");
             type.GetField("_pointerInside", Flags).SetValue(view, true);
             type.GetField("_hoveredNode", Flags).SetValue(view, 0);
             update.Invoke(view, new object[] { text, 6 });

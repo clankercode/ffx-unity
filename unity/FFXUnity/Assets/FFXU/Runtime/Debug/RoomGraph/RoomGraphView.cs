@@ -35,10 +35,6 @@ namespace FFXU.Runtime.DebugTools
         private const int MaxSearchResults = 10;
         private const int MaxRoomLabelPool = 72;
         private const int MaxHoverExits = 10;
-        private const double NavRepeatDelay = 0.36;
-        private const double NavRepeatEvery = 0.11;
-        private const double ZoomRepeatDelay = 0.25;
-        private const double ZoomRepeatEvery = 0.08;
         private const float KeyZoomFactor = 1.20f;
         private const float TriggerZoomRate = 2.6f;
         private const float RightStickPanSpeedPx = 680f;
@@ -136,10 +132,8 @@ namespace FFXU.Runtime.DebugTools
         private int _cursorMap = -1;
         private bool _hoverByMouse;
         private RoomGraphInputState _inputState = RoomGraphInputState.Graph;
-        private int _navRepeatBucket;
-        private double _navRepeatAt;
-        private int _zoomRepeatDir;
-        private double _zoomRepeatAt;
+        private MenuRepeatState _navRepeat;
+        private MenuRepeatState _zoomRepeat;
         private int _slashFocusFrame = -100;
         private int _lastGlyphVersion = -1;
         private PromptDevice _promptDevice = PromptDevice.Keyboard;
@@ -320,8 +314,8 @@ namespace FFXU.Runtime.DebugTools
             _selectedMap = -1;
             _cursorMap = -1;
             _hoverByMouse = false;
-            _navRepeatBucket = 0;
-            _zoomRepeatDir = 0;
+            _navRepeat.Reset();
+            _zoomRepeat.Reset();
             _inputState = RoomGraphInputState.Graph;
             _promptDevice = ButtonGlyphs.Current;
             _lastGlyphVersion = ButtonGlyphs.Version;
@@ -373,8 +367,8 @@ namespace FFXU.Runtime.DebugTools
             _dragOrbit3D = false;
             _dragPointerId = -1;
             _hoveredMap = -1;
-            _navRepeatBucket = 0;
-            _zoomRepeatDir = 0;
+            _navRepeat.Reset();
+            _zoomRepeat.Reset();
             _scene3D.SetActive(false);
             UpdateHoverCard();
             ClearSearch();
@@ -511,8 +505,8 @@ namespace FFXU.Runtime.DebugTools
             ClearCardRows();
             if (_detailsCard != null) Ui.Show(_detailsCard, false);
             _inputState = RoomGraphInputState.Graph;
-            _navRepeatBucket = 0;
-            _zoomRepeatDir = 0;
+            _navRepeat.Reset();
+            _zoomRepeat.Reset();
             _hoverByMouse = false;
             _cursorMap = RoomGraphNavigation.InitialSelectionMap(_model, _layout, _currentMap);
             SyncCursorHoverCard();
@@ -732,14 +726,14 @@ namespace FFXU.Runtime.DebugTools
             {
                 _searchActive = true;
                 _inputState = RoomGraphInputState.Search;
-                _navRepeatBucket = 0;
+                _navRepeat.Reset();
                 UpdateHintLabel();
             }
             else if (!searchFocused && _inputState == RoomGraphInputState.Search)
             {
                 _searchActive = false;
                 _inputState = DetailsCardVisible ? RoomGraphInputState.Card : RoomGraphInputState.Graph;
-                _navRepeatBucket = 0;
+                _navRepeat.Reset();
                 UpdateHintLabel();
             }
 
@@ -983,37 +977,9 @@ namespace FFXU.Runtime.DebugTools
             return false;
         }
 
-        private bool PollNavRepeat(int bucket, double now)
-        {
-            if (bucket != _navRepeatBucket)
-            {
-                _navRepeatBucket = bucket;
-                _navRepeatAt = now + NavRepeatDelay;
-                return bucket != 0;
-            }
-            if (bucket != 0 && now >= _navRepeatAt)
-            {
-                _navRepeatAt = now + NavRepeatEvery;
-                return true;
-            }
-            return false;
-        }
+        private bool PollNavRepeat(int bucket, double now) => _navRepeat.Step(bucket, now);
 
-        private bool PollZoomRepeat(int dir, double now)
-        {
-            if (dir != _zoomRepeatDir)
-            {
-                _zoomRepeatDir = dir;
-                _zoomRepeatAt = now + ZoomRepeatDelay;
-                return dir != 0;
-            }
-            if (dir != 0 && now >= _zoomRepeatAt)
-            {
-                _zoomRepeatAt = now + ZoomRepeatEvery;
-                return true;
-            }
-            return false;
-        }
+        private bool PollZoomRepeat(int dir, double now) => _zoomRepeat.Step(dir, now);
 
         private static Vector2 ReadSelectionDirection(Keyboard? kb, Gamepad? gp)
         {
@@ -1146,13 +1112,13 @@ namespace FFXU.Runtime.DebugTools
             _hoverByMouse = false;
             _hoveredMap = -1;
             UpdateHoverCard();
-            _navRepeatBucket = 0;
+            _navRepeat.Reset();
             SelectRoom(target);
         }
 
         internal void UnpinCard()
         {
-            _navRepeatBucket = 0;
+            _navRepeat.Reset();
             SelectRoom(-1);
         }
 
@@ -2019,7 +1985,7 @@ namespace FFXU.Runtime.DebugTools
             SetSearchFocusable(true);
             _searchActive = true;
             _inputState = RoomGraphInputState.Search;
-            _navRepeatBucket = 0;
+            _navRepeat.Reset();
             if (fromSlash) _slashFocusFrame = Time.frameCount;
             _searchField.Focus();
             int len = (_searchField.value ?? "").Length;
@@ -2033,7 +1999,7 @@ namespace FFXU.Runtime.DebugTools
         {
             ClearSearch();
             _inputState = DetailsCardVisible ? RoomGraphInputState.Card : RoomGraphInputState.Graph;
-            _navRepeatBucket = 0;
+            _navRepeat.Reset();
             if (!DetailsCardVisible) SyncCursorHoverCard();
             UpdateHintLabel();
         }

@@ -32,6 +32,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public MenuList? Rows => null;
         /// <summary>Lane B150: Equipment draws its own member strip (L1/R1), so it embeds none of the picker's.</summary>
         public VisualElement? StripHost => null;
+        public bool HasOwnBackButton => true;
 
         private readonly VisualElement _layer, _panel;
         private readonly Label _title, _inventoryBadge, _help, _hint;

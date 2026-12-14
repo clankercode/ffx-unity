@@ -160,6 +160,7 @@ public sealed class RealDataIsolation
     private static void ResetRuntime()
     {
         UserSettings.ResetForTest();
+        MenuRepeat.ResetForTest();
         LiveLook.ResetForTest(classic: false, pinned: false);
         FfxuKeys.ResetForTest();
         ModKeys.ClearForTest();
@@ -181,6 +182,7 @@ public sealed class RealDataIsolation
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
         OptionsPanel.SkipFmvArgForTest = null;
+        OptionsPanel.EscMusicArgForTest = null;
         OptionsPanel.MessageSkipArgForTest = null;
         OptionsPanel.ApShareArgForTest = null;
         OptionsPanel.ApShareFlagForTest = false;

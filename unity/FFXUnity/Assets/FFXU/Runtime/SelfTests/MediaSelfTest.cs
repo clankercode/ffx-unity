@@ -909,11 +909,24 @@ namespace FFXU.Runtime
                     _menuAt = now; _menuStep++;
                     break;
                 case 3:
-                    _menuPeakIn = Math.Max(_menuPeakIn, level);
+                    bool pauseAll = UI.OptionsPanel.EscMusicPausedForRun();
+                    if (pauseAll)
+                    {
+                        _menuPeakIn = Math.Max(_menuPeakIn, level);
+                    }
+                    else
+                    {
+                        var buses = s.AudioBusLevelOut;
+                        if (buses != null)
+                            for (int b = 2; b < Math.Min(5, buses.Length); b++)
+                                _menuPeakIn = Math.Max(_menuPeakIn, (float)buses[b]);
+                    }
                     if (now - _menuAt < 2) break;
                     long pulled = (GameHost.Instance?.AudioFrames ?? 0) - _menuPulled, mixed = s.AudioStretchIn - _menuMixed;
-                    _menuIn = FormattableString.Invariant($"in the menu {now - _menuAt:F1} s: output peak RMS {_menuPeakIn:F5}, {pulled} frames pulled, {mixed} mixed, queue {_menuQueued} → {s.AudioQueued} frames");
-                    _menuOk = _menuPeakIn < 1e-4 && mixed == 0 && Math.Abs(s.AudioQueued - _menuQueued) <= 1;
+                    _menuIn = FormattableString.Invariant($"in the menu {now - _menuAt:F1} s: {(pauseAll ? "output" : "held-bus")} peak RMS {_menuPeakIn:F5}, {pulled} frames pulled, {mixed} mixed, queue {_menuQueued} → {s.AudioQueued} frames");
+                    _menuOk = pauseAll
+                        ? _menuPeakIn < 1e-4 && mixed == 0 && Math.Abs(s.AudioQueued - _menuQueued) <= 1
+                        : _menuPeakIn < 1e-4 && mixed == 0;
                     _keys.Press(UnityEngine.InputSystem.Key.Escape);
                     _menuAt = now; _menuStep++;
                     break;

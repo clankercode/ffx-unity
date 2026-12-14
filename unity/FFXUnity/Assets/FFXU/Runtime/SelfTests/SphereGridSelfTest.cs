@@ -32,8 +32,8 @@ namespace FFXU.Runtime
         private readonly SphereGridPanel _panel = new();
         private string? _shots;
         private string _mode = "explore";
-        private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _clipMode, _costMode, _panelOnly;
-        private bool _gridLinesStarted;
+        private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _labelsRun, _stockRun, _clipMode, _costMode, _panelOnly;
+        private bool _gridLinesStarted, _labelsStarted, _stockStarted;
         private int _upgradeStep;
         private int _upgradeTarget = -1;
         private int _upgradeChr = -1;
@@ -87,7 +87,9 @@ namespace FFXU.Runtime
             _tutorialTrace = _mode is "explore" or "tutorial-trace" or "skip" or "skip-grid";
             _upgradeRun = _mode == "upgrade";
             _gridLinesRun = _mode == "grid-lines";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines";
+            _labelsRun = _mode == "labels";
+            _stockRun = _mode == "stock";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels" or "stock";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -480,6 +482,8 @@ namespace FFXU.Runtime
             if (_phase == 23)
             {
                 if (now < _nextAction) return;
+                if (_labelsRun) { LabelsLateUpdate(host, ui, now); return; }
+                if (_stockRun) { StockLateUpdate(host, ui, now); return; }
                 if (_gridLinesRun) { GridLinesLateUpdate(ui, now); return; }
                 if (_upgradeRun) { UpgradeLateUpdate(host, ui, game, s, now); return; }
                 if (_clipMode) { StartClip(now); return; }
@@ -769,6 +773,490 @@ namespace FFXU.Runtime
                 ui.Field.SyncLook();
                 Finish(true, $"upgrade pass: nodes={board.NodeCount} links={board.LinkCount} sweepStarted={_upgradeSweepStarted} litDelta={(CountActivated(board, _upgradeChr) - _upgradeLitBefore)}");
             }
+        }
+
+        private void LabelsLateUpdate(GameHost host, Ui ui, double now)
+        {
+            if (_labelsStarted) return;
+            var grid = ui.Field.Grid;
+            var board = grid.Board;
+            if (!board.Open || board.NodeCount == 0)
+            {
+                if (now - _phaseAt > 15) Finish(false, "labels check: FXSB board never populated");
+                return;
+            }
+            if (board.Fading || board.Busy) return;
+            _labelsStarted = true;
+            StartCoroutine(RunLabelsCheck(host, ui, grid, board));
+        }
+
+        private void StockLateUpdate(GameHost host, Ui ui, double now)
+        {
+            if (_stockStarted) return;
+            var grid = ui.Field.Grid;
+            var board = grid.Board;
+            if (!board.Open || board.NodeCount == 0)
+            {
+                if (now - _phaseAt > 15) Finish(false, "stock check: FXSB board never populated");
+                return;
+            }
+            if (board.Fading || board.Busy) return;
+            _stockStarted = true;
+            StartCoroutine(RunStockCheck(host, ui, grid, board));
+        }
+
+        private IEnumerator RunStockCheck(GameHost host, Ui ui, SphereGridView grid, SphereGridBoard board)
+        {
+            yield return WaitFrames(10);
+
+            var sb = new StringBuilder();
+            int heldNonBasic = 0;
+            for (int i = 0; i < board.SphereCount; i++)
+            {
+                BoardSphere sp = board.Spheres[i];
+                if (sp.Count == 0) continue;
+                if (sb.Length > 0) sb.Append(", ");
+                sb.AppendFormat(CultureInfo.InvariantCulture, "0x{0:x4}(sid={1},b={2},r=0x{3:x},sp={4})={5}",
+                    sp.ItemId, sp.SphereId, sp.Behaviour, sp.Range, sp.Special, sp.Count);
+                if (!sp.IsOrdinaryActivator) heldNonBasic++;
+            }
+            Debug.Log($"ffx selftest sphere-grid: stock board spheres total={board.SphereCount} heldNonBasic={heldNonBasic} extraChips={grid.ExtraStockCount} list=[{sb}]");
+
+            var chipLabels = new StringBuilder();
+            for (int i = 0; i < grid.ExtraStockCount; i++)
+            {
+                if (i > 0) chipLabels.Append(" | ");
+                chipLabels.Append(grid.ExtraStockLabelAt(i));
+            }
+            Debug.Log($"ffx selftest sphere-grid: stock extra chips=[{chipLabels}]");
+
+            if (grid.ExtraStockCount != heldNonBasic)
+            {
+                Finish(false, $"stock check: expected {heldNonBasic} extra chips, saw {grid.ExtraStockCount}");
+                yield break;
+            }
+
+            // 1. Remastered look: clean board + extra sphere stock chips beside stats.
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            grid.ClearStockHoverForTest();
+            yield return WaitFrames(10);
+            yield return CaptureShot("01-stock-remastered");
+
+            // 2. Remastered look: hover first held extra sphere chip to verify full-name + count tooltip.
+            int hoverItemId = grid.ExtraStockCount > 0 ? grid.ExtraStockItemIdAt(0) : 0x2046;
+            grid.HoverStockChipForTest(hoverItemId);
+            yield return WaitFrames(8);
+            yield return CaptureShot("02-stock-tooltip-remastered");
+            grid.ClearStockHoverForTest();
+
+            // 3. Remastered look: open Use Sphere panel (Confirm -> select Use -> Confirm) to prove zero overlap.
+            host.TapUpdates(C, 2);
+            yield return WaitFrames(20);
+            if (grid.Panel.Open && grid.Panel.Panel == SphereGridPanel.CommandPanel && grid.Panel.Cursor == 0)
+            {
+                host.TapUpdates(Down, 2);
+                yield return WaitFrames(15);
+            }
+            host.TapUpdates(C, 2);
+            yield return WaitFrames(24);
+            yield return CaptureShot("03-stock-use-panel-remastered");
+            // Close only active interactive panels (ItemsPanel / CommandPanel) so we never open Quit Confirm.
+            for (int closeStep = 0; closeStep < 2; closeStep++)
+            {
+                if (!grid.Panel.Open || grid.Panel.Handler == 0) break;
+                host.TapUpdates(X, 2);
+                yield return WaitFrames(18);
+            }
+
+            // 4. Classic look: extra sphere stock chips + tooltip.
+            FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+            ui.Field.SyncLook();
+            grid.HoverStockChipForTest(hoverItemId);
+            yield return WaitFrames(10);
+            yield return CaptureShot("04-stock-classic");
+            grid.ClearStockHoverForTest();
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            yield return WaitFrames(8);
+
+            // 5. Use a sphere live and verify its count drops in the board and top bar.
+            int useChr = -1;
+            int useItem = 0;
+            int useNode = -1;
+            TryPickUsableExtraSphere(board, out useChr, out useItem, out useNode);
+
+            bool usedSphere = false;
+            int countBefore = 0;
+            int countAfter = 0;
+            string usedLabelBefore = "";
+            string usedLabelAfter = "";
+
+            if (useItem > 0 && useChr >= 0 && useNode >= 0)
+            {
+                countBefore = board.SphereHeldCount(useItem);
+                usedLabelBefore = FindExtraLabel(grid, useItem);
+                Debug.Log($"ffx selftest sphere-grid: stock using extra sphere 0x{useItem:x4} (countBefore={countBefore}, label='{usedLabelBefore}') chr={useChr} node=#{useNode}");
+                if (grid.Driver.StartUseSphere(useChr, useItem, useNode))
+                {
+                    double t0 = Time.realtimeSinceStartupAsDouble;
+                    while (grid.DriverActive && Time.realtimeSinceStartupAsDouble - t0 < 30.0)
+                        yield return null;
+                    if (grid.DriverActive) grid.Driver.Cancel();
+                    yield return WaitFrames(12);
+                    countAfter = board.SphereHeldCount(useItem);
+                    usedLabelAfter = FindExtraLabel(grid, useItem);
+                    bool chipUpdated = countAfter == 0
+                        ? usedLabelAfter == "(hidden)"
+                        : usedLabelAfter.EndsWith(" " + countAfter.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+                    usedSphere = countAfter < countBefore && chipUpdated;
+                    Debug.Log($"ffx selftest sphere-grid: stock after extra use 0x{useItem:x4} count={countBefore}->{countAfter} label='{usedLabelBefore}'->'{usedLabelAfter}' chipUpdated={chipUpdated} notice='{grid.Driver.LastNotice}'");
+                }
+            }
+
+            if (!usedSphere)
+            {
+                // Fall back to a reachable Move & Sweep (spends basic sphere) if no non-basic sphere target was adjacent.
+                int sweepChr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+                int sweepNode = FindBestSweepTarget(board, sweepChr, out var sweepPlan);
+                if (sweepNode < 0 || sweepPlan == null || sweepPlan.SphereNeeds.Count == 0)
+                {
+                    for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                    {
+                        if (!board.IsJoined(c)) continue;
+                        sweepNode = FindBestSweepTarget(board, c, out sweepPlan);
+                        if (sweepNode >= 0 && sweepPlan != null && sweepPlan.SphereNeeds.Count > 0)
+                        {
+                            sweepChr = c;
+                            break;
+                        }
+                    }
+                }
+                if (sweepNode >= 0 && sweepPlan != null && sweepPlan.SphereNeeds.Count > 0)
+                {
+                    useItem = sweepPlan.SphereNeeds[0].ItemId;
+                    countBefore = board.SphereHeldCount(useItem);
+                    Debug.Log($"ffx selftest sphere-grid: stock fallback sweep chr={sweepChr} target=#{sweepNode} sphere=0x{useItem:x4} countBefore={countBefore}");
+                    if (grid.Driver.StartSweep(sweepPlan))
+                    {
+                        double t0 = Time.realtimeSinceStartupAsDouble;
+                        while (grid.DriverActive && Time.realtimeSinceStartupAsDouble - t0 < 45.0)
+                            yield return null;
+                        if (grid.DriverActive) grid.Driver.Cancel();
+                        yield return WaitFrames(12);
+                        countAfter = board.SphereHeldCount(useItem);
+                        usedSphere = countAfter < countBefore;
+                        Debug.Log($"ffx selftest sphere-grid: stock after sweep sphere=0x{useItem:x4} count={countBefore}->{countAfter} notice='{grid.Driver.LastNotice}'");
+                    }
+                }
+            }
+
+            if (!usedSphere)
+            {
+                Finish(false, "stock check: could not use a sphere and observe its count drop");
+                yield break;
+            }
+
+            yield return CaptureShot("05-stock-after-use");
+            Finish(true, $"stock pass: extraChips={grid.ExtraStockCount} heldNonBasic={heldNonBasic} used=0x{useItem:x4} count={countBefore}->{countAfter} shots={_shotsTaken}");
+        }
+
+        private static string FindExtraLabel(SphereGridView grid, int itemId)
+        {
+            for (int i = 0; i < grid.ExtraStockCount; i++)
+                if (grid.ExtraStockItemIdAt(i) == itemId) return grid.ExtraStockLabelAt(i);
+            return "(hidden)";
+        }
+
+        private static bool TryPickUsableExtraSphere(SphereGridBoard board, out int chrOut, out int itemOut, out int nodeOut)
+        {
+            chrOut = -1;
+            itemOut = 0;
+            nodeOut = -1;
+
+            // 1. Prefer a held Key sphere (Special 1..4) next to any joined character's standing node.
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                int home = board.Characters[c].Node;
+                if (home < 0 || home >= board.NodeCount) continue;
+                int deg = board.NeighborLinkCount(home);
+                for (int k = 0; k < deg; k++)
+                {
+                    int nb = board.OtherEnd(board.NeighborLinkAt(home, k), home);
+                    if (nb < 0 || nb >= board.NodeCount) continue;
+                    if (!board.TryGetKind(board.Nodes[nb].Kind, out var bk)) continue;
+                    if (bk.IsLock && bk.LockLevel >= 1 && bk.LockLevel <= 4)
+                    {
+                        for (int s = 0; s < board.SphereCount; s++)
+                        {
+                            BoardSphere sp = board.Spheres[s];
+                            if (sp.Count > 0 && sp.Behaviour == 2 && sp.Special == bk.LockLevel)
+                            {
+                                chrOut = c;
+                                itemOut = sp.ItemId;
+                                nodeOut = nb;
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Otherwise prefer a held stat-creating sphere (Special 5..7, 16..22) on an empty node at/beside a joined character.
+            for (int s = 0; s < board.SphereCount; s++)
+            {
+                BoardSphere sp = board.Spheres[s];
+                bool isStatCreator = sp.Behaviour == 2 && ((sp.Special >= 5 && sp.Special <= 7) || (sp.Special >= 16 && sp.Special <= 22));
+                if (sp.Count == 0 || !isStatCreator) continue;
+                for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                {
+                    if (!board.IsJoined(c)) continue;
+                    int home = board.Characters[c].Node;
+                    if (home < 0 || home >= board.NodeCount) continue;
+                    if (board.TryGetKind(board.Nodes[home].Kind, out var hk) && hk.IsEmpty)
+                    {
+                        chrOut = c;
+                        itemOut = sp.ItemId;
+                        nodeOut = home;
+                        return true;
+                    }
+                    int deg = board.NeighborLinkCount(home);
+                    for (int k = 0; k < deg; k++)
+                    {
+                        int nb = board.OtherEnd(board.NeighborLinkAt(home, k), home);
+                        if (nb >= 0 && nb < board.NodeCount && board.TryGetKind(board.Nodes[nb].Kind, out var nk) && nk.IsEmpty)
+                        {
+                            chrOut = c;
+                            itemOut = sp.ItemId;
+                            nodeOut = nb;
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            // 3. Otherwise prefer a held Special / Skill / Wht Magic / Blk Magic / Attribute / Master sphere
+            //    (Behaviour 1, Range 0x20) on any node another character has already activated (or any basic gain for Master).
+            int activeChr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+            for (int s = 0; s < board.SphereCount; s++)
+            {
+                BoardSphere sp = board.Spheres[s];
+                if (sp.Count == 0 || sp.Behaviour != 1 || sp.Range != 0x20) continue;
+                for (int i = 0; i < board.NodeCount; i++)
+                {
+                    var node = board.Nodes[i];
+                    if (!node.Valid || node.IsActivatedBy(activeChr)) continue;
+                    if (!board.TryGetKind(node.Kind, out var bk) || bk.IsLock || bk.IsEmpty) continue;
+                    bool match = false;
+                    if (sp.Special == 0) // Master
+                        match = SphereGridPlanner.HasBasicGain(board, activeChr, i, out _);
+                    else if (sp.Special == 24) // Attribute
+                        match = (bk.Bits & 0x03ff) != 0 && bk.Amount > 0 && node.IsActivatedByOther(activeChr);
+                    else if (sp.Special == 8) // Special
+                        match = bk.IsAbility && bk.Glyph == 0x0f && node.IsActivatedByOther(activeChr);
+                    else if (sp.Special == 9) // Skill
+                        match = bk.IsAbility && bk.Glyph == 0x0e && node.IsActivatedByOther(activeChr);
+                    else if (sp.Special == 10) // Wht Magic
+                        match = bk.IsAbility && bk.Glyph == 0x0c && node.IsActivatedByOther(activeChr);
+                    else if (sp.Special == 11) // Blk Magic
+                        match = bk.IsAbility && bk.Glyph == 0x0d && node.IsActivatedByOther(activeChr);
+                    if (match)
+                    {
+                        chrOut = activeChr;
+                        itemOut = sp.ItemId;
+                        nodeOut = i;
+                        return true;
+                    }
+                }
+            }
+
+            // 4. Otherwise prefer a held Return / Friend / Teleport / Warp sphere (Special 12..15).
+            int activeHome = board.Characters[activeChr].Node;
+            for (int s = 0; s < board.SphereCount; s++)
+            {
+                BoardSphere sp = board.Spheres[s];
+                if (sp.Count == 0 || sp.Behaviour != 2 || sp.Special < 12 || sp.Special > 15) continue;
+                for (int i = 0; i < board.NodeCount; i++)
+                {
+                    if (i == activeHome || !board.Nodes[i].Valid || SphereGridPlanner.BlocksMove(board, i)) continue;
+                    bool match = false;
+                    if (sp.Special == 12) // Return: any node activeChr already activated
+                        match = board.Nodes[i].IsActivatedBy(activeChr);
+                    else if (sp.Special == 14) // Friend: another joined character's standing node
+                    {
+                        for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                            if (c != activeChr && board.IsJoined(c) && board.Characters[c].Node == i) { match = true; break; }
+                    }
+                    else if (sp.Special == 13) // Teleport: any node activated by another character
+                        match = board.Nodes[i].IsActivatedByOther(activeChr);
+                    else if (sp.Special == 15) // Warp: any non-lock node
+                        match = true;
+                    if (match)
+                    {
+                        chrOut = activeChr;
+                        itemOut = sp.ItemId;
+                        nodeOut = i;
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static int CountNodeUnlocks(SphereGridBoard board, int nodeIdx)
+        {
+            if ((uint)nodeIdx >= (uint)board.NodeCount) return 0;
+            var n = board.Nodes[nodeIdx];
+            if (!n.Valid) return 0;
+            if (board.TryGetKind(n.Kind, out var k) && (k.IsLock || k.IsEmpty)) return 0;
+            int cnt = 0;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                if ((n.ActMask & (1 << c)) != 0) cnt++;
+            return cnt;
+        }
+
+        private IEnumerator RunLabelsCheck(GameHost host, Ui ui, SphereGridView grid, SphereGridBoard board)
+        {
+            // Log every joined character's standing node unlock count and find the best multi-unlocked node on the board.
+            int bestChr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+            int bestChrUnlocks = CountNodeUnlocks(board, board.CursorNode);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                int u = CountNodeUnlocks(board, board.Characters[c].Node);
+                Debug.Log($"ffx selftest sphere-grid: labels chr={c} node=#{board.Characters[c].Node} unlocks={u} actMask=0x{(board.Characters[c].Node < board.NodeCount ? board.Nodes[board.Characters[c].Node].ActMask : 0):x2}");
+                if (u > bestChrUnlocks)
+                {
+                    bestChrUnlocks = u;
+                    bestChr = c;
+                }
+            }
+
+            // Switch via real R1 taps to the joined character standing on the most-unlocked node if better than current.
+            if (bestChr != board.CurrentChr)
+            {
+                for (int tries = 0; tries < 8 && board.CurrentChr != bestChr; tries++)
+                {
+                    int before = board.CurrentChr;
+                    host.TapUpdates(R1, 2);
+                    double t0 = Time.realtimeSinceStartupAsDouble;
+                    while (board.CurrentChr == before && Time.realtimeSinceStartupAsDouble - t0 < 2.5)
+                        yield return null;
+                    yield return WaitFrames(8);
+                }
+            }
+
+            // Find the node on the board unlocked by the most characters (preferring >= 2) and nearest to current cursor.
+            int bestNode = board.CursorNode < board.NodeCount ? board.CursorNode : 0;
+            int bestNodeUnlocks = CountNodeUnlocks(board, bestNode);
+            Vector2 startPos = bestNode < board.NodeCount ? new Vector2(board.Nodes[bestNode].X, board.Nodes[bestNode].Y) : Vector2.zero;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < board.NodeCount; i++)
+            {
+                int u = CountNodeUnlocks(board, i);
+                if (u < 2) continue;
+                float d = Vector2.Distance(new Vector2(board.Nodes[i].X, board.Nodes[i].Y), startPos);
+                if (u > bestNodeUnlocks || (u == bestNodeUnlocks && d < bestDist))
+                {
+                    bestNodeUnlocks = u;
+                    bestNode = i;
+                    bestDist = d;
+                }
+            }
+
+            // If cursor node has fewer than 2 unlocked characters and a multi-unlocked node exists, steer the real Browse
+            // cursor toward it with directional taps (capped at 5s stall / 30 steps).
+            if (CountNodeUnlocks(board, board.CursorNode) < 2 && bestNodeUnlocks >= 2 && bestNode != board.CursorNode)
+            {
+                Vector2 targetPos = new Vector2(board.Nodes[bestNode].X, board.Nodes[bestNode].Y);
+                double lastMoveAt = Time.realtimeSinceStartupAsDouble;
+                for (int step = 0; step < 30 && CountNodeUnlocks(board, board.CursorNode) < 2; step++)
+                {
+                    int cur = board.CursorNode;
+                    if (cur < 0 || cur >= board.NodeCount) break;
+                    Vector2 curPos = new Vector2(board.Nodes[cur].X, board.Nodes[cur].Y);
+                    Vector2 delta = targetPos - curPos;
+                    if (delta.sqrMagnitude < 1f) break;
+                    int scan = Mathf.Abs(delta.x) >= Mathf.Abs(delta.y)
+                        ? (delta.x >= 0f ? Right : Left)
+                        : (delta.y >= 0f ? Down : Up);
+                    host.TapUpdates(scan, 2);
+                    double waitStart = Time.realtimeSinceStartupAsDouble;
+                    while (board.CursorNode == cur && Time.realtimeSinceStartupAsDouble - waitStart < 0.6)
+                        yield return null;
+                    if (board.CursorNode != cur)
+                        lastMoveAt = Time.realtimeSinceStartupAsDouble;
+                    else if (Time.realtimeSinceStartupAsDouble - lastMoveAt > 5.0)
+                        break;
+                }
+                yield return WaitFrames(8);
+            }
+
+            int finalCursor = board.CursorNode < board.NodeCount ? board.CursorNode : 0;
+            int finalCursorUnlocks = CountNodeUnlocks(board, finalCursor);
+            int hoverTarget = finalCursorUnlocks >= bestNodeUnlocks ? finalCursor : bestNode;
+            Vector2 cursorPos = new Vector2(board.Nodes[finalCursor].X, board.Nodes[finalCursor].Y);
+            Vector2 hoverPos = new Vector2(board.Nodes[hoverTarget].X, board.Nodes[hoverTarget].Y);
+
+            Debug.Log($"ffx selftest sphere-grid: labels final chr={board.CurrentChr} cursor=#{finalCursor} cursorUnlocks={finalCursorUnlocks} actMask=0x{board.Nodes[finalCursor].ActMask:x2} hover=#{hoverTarget} hoverUnlocks={CountNodeUnlocks(board, hoverTarget)}");
+
+            // 1. Remastered: no pointer hover -> no passive floating box; footer shows multi-unlocked node.
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            grid.SetCameraForTest(cursorPos, 1.45f);
+            yield return WaitFrames(10);
+            if (grid.HoverVisible)
+            {
+                Finish(false, "labels check: passive floating box was visible in Remastered with no pointer hover");
+                yield break;
+            }
+            yield return CaptureShot("01-footer-nofloat-remastered");
+
+            // 2. Remastered: explicit pointer hover over multi-unlocked node shows hover box cleanly.
+            grid.SetCameraForTest(hoverPos, 1.45f);
+            yield return WaitFrames(6);
+            grid.HoverNodeForTest(hoverTarget);
+            yield return WaitFrames(10);
+            if (!grid.HoverVisible)
+            {
+                Finish(false, "labels check: pointer hover box did not show in Remastered");
+                yield break;
+            }
+            yield return CaptureShot("02-hover-unlocked-remastered");
+
+            // 3. Classic: no pointer hover -> no passive floating box; footer shows multi-unlocked node.
+            FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            grid.SetCameraForTest(cursorPos, 1.45f);
+            yield return WaitFrames(10);
+            if (grid.HoverVisible)
+            {
+                Finish(false, "labels check: passive floating box was visible in Classic with no pointer hover");
+                yield break;
+            }
+            yield return CaptureShot("03-footer-nofloat-classic");
+
+            // 4. Classic: explicit pointer hover over multi-unlocked node shows hover box cleanly.
+            grid.SetCameraForTest(hoverPos, 1.45f);
+            yield return WaitFrames(6);
+            grid.HoverNodeForTest(hoverTarget);
+            yield return WaitFrames(10);
+            if (!grid.HoverVisible)
+            {
+                Finish(false, "labels check: pointer hover box did not show in Classic");
+                yield break;
+            }
+            yield return CaptureShot("04-hover-unlocked-classic");
+
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            Finish(true, $"labels pass: cursor=#{finalCursor} unlocks={finalCursorUnlocks} hover=#{hoverTarget} hoverUnlocks={CountNodeUnlocks(board, hoverTarget)} shots={_shotsTaken}");
         }
 
         private void GridLinesLateUpdate(Ui ui, double now)
