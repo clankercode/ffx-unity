@@ -29,6 +29,23 @@ namespace FFXU.Tests
         private static readonly PauseHolds.Owner Map = new PauseHolds.Owner("the room map");
 
         [Test]
+        public void ClearLetsEveryOwnerGoAtOnce()
+        {
+            // lane B322 review: the host failed, so no view will let go of its auto-input hold; the host does for all
+            var holds = new PauseHolds();
+            holds.Set(FreeCamera, true, out _);
+            holds.Set(F12, true, out _);
+            Assert.That(holds.Clear(), Is.True, "something was held");
+            Assert.That(holds.Held, Is.False);
+            Assert.That(holds.Count, Is.Zero);
+            Assert.That(holds.Others(null), Is.EqualTo(""), "the status line names nobody");
+            Assert.That(holds.Clear(), Is.False, "nothing is left to let go");
+            // a hold taken afterwards is the first again: it flips the flag
+            Assert.That(holds.Set(Map, true, out bool flip), Is.True);
+            Assert.That(flip, Is.True, "the first hold after a clear sets the flag again");
+        }
+
+        [Test]
         public void F12ReleasingDoesNotResumeTheFreeCamerasHold()
         {
             var game = new FakeGame();
