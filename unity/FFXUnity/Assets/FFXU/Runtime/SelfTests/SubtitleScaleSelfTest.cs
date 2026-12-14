@@ -115,6 +115,25 @@ namespace FFXU.Runtime.SelfTests
             }
             if (host?.View.Current == null || ui?.Messages == null) { Finish(false, "game did not reach field"); yield break; }
 
+            if (GameSettings.Arg("subtitle-window") is { Length: > 0 } windowArg)
+            {
+                // Lane B322: --subtitle-window=WxH takes the pictures in a window of that shape (4:3: 960x720). The
+                // saved window size beats -screen-width at start-up, as Unity's player reads it first.
+                string[] parts = windowArg.ToLowerInvariant().Split('x');
+                if (parts.Length != 2 || !int.TryParse(parts[0], out int width) || !int.TryParse(parts[1], out int height)
+                    || width < 320 || height < 240)
+                { Finish(false, $"--subtitle-window wants WxH, got '{windowArg}'"); yield break; }
+                Screen.SetResolution(width, height, FullScreenMode.Windowed);
+                double resized = Time.realtimeSinceStartupAsDouble + 10;
+                while (Screen.width != width || Screen.height != height)
+                {
+                    if (Time.realtimeSinceStartupAsDouble > resized)
+                    { Finish(false, $"--subtitle-window={windowArg}: the window is {Screen.width}x{Screen.height}"); yield break; }
+                    yield return null;
+                }
+                for (int i = 0; i < 10; i++) yield return null; // the panels lay themselves out over the next frames
+            }
+
             if (_mode == "settings")
             {
                 yield return RunSettings(host, ui);
