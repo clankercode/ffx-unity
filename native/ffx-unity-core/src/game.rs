@@ -487,6 +487,7 @@ impl Game {
         crate::cloister::reset();
         crate::map_jump::reset();
         crate::msg_skip::reset();
+        crate::cutscene_skip::reset();
         crate::hidden::reset();
         crate::vfx_cull::reset();
         crate::shop::reset();
@@ -1169,6 +1170,8 @@ fn run_game(
     crate::actor_hsv::observe(s);
     // before the snapshot is published: the windows it hides are known when Unity reads it (lane B16)
     crate::abi::pickups::observe(s);
+    // lane B344: the cutscene skip's Confirm for the next update (after the toasts' windows it leaves alone)
+    crate::cutscene_skip::observe(s);
     // lane B28: the Overdrive mini-game's window, stored before the snapshot it goes with is published
     crate::overdrive::observe(s);
     // lane B163: whether a timed mini-game runs (after the Overdrive window it reads)

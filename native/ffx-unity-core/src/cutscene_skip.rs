@@ -1,0 +1,411 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B344, cutscene-skip-fast): the cutscene skip's Confirm, paced by the game's own updates.
+//
+// Header block: native/include/ffx_unity_msg_skip.h (`ffxu_cutscene_skip_presses`, `ffxu_cutscene_skip_choice_seen`).
+
+//! While FFXU's cutscene skip runs (`msg_skip::set_cutscene_skip_active`, pushed by C#'s `PauseView`), this holds the
+//! game's Confirm key (Enter, the scan code C#'s skip tapped) in the keyboard state the game polls, the way a
+//! player's press arrives, on every other update: down one update, up the next, so every press is a new edge and
+//! none is a held key a window reads as one press. Before lane B344 the skip queued its taps from Unity's frame
+//! (`GameInput.TapUpdates`), one every 8 updates after two snapshots of the same waiting line; at ×16 several
+//! updates pass in one Unity frame, so most of the lines the game could have closed waited for the next tap.
+//!
+//! Every update, before it presses, the pacer reads the game's windows again and refuses the press when:
+//! - any open window (state 1 or 2) of the current bank is a choice or a number entry: `g_AtelMsgWindows +0x1d`
+//!   bits `0x62`, a choice count in `+0x16 >> 8`, a text box record that lays out rows (`g_MsgTable[w] +4/+5`),
+//!   or the window's pad handler is `TOFuncPadMessageSelect` / `TOFuncPadMessageInputValue`. One Confirm on a
+//!   choice picks the cursor's row (`TOFuncPadMessageSelect`, trigger bit 0x20), so this is checked on the update
+//!   itself, never from an older snapshot; it is also reported (`choice_seen`) so C# stops the skip with
+//!   `StopReason.Choice` and hands the choice back;
+//! - a battle runs or is pending, a menu slot is open (`g_TkMenuMainActiveMask`: name entry, save points, the
+//!   tutorial's screens, which C#'s own tutorial path taps), the Triangle-menu loop, the Esc menu or the pause runs,
+//!   the message bank is not the field's (0), or the player has control;
+//! - no plain field line waits for Confirm (state 2 with the waiting bit `0x10`; a window a pickup toast hides is
+//!   FFXU's own and never pressed).
+//!
+//! Off (no skip running) the observer returns after one atomic load: no guest reads and no key.
+
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+
+use ffx_host::arena::Arena;
+use ffx_host::exec::Shared;
+
+use crate::battle::Source;
+
+/// The game's Confirm on the keyboard (`DirectInput` scan code of Enter, the key C#'s skip tapped).
+pub const CONFIRM_SCAN: u8 = 0x1c;
+
+const ATEL_MSG_WINDOWS: u32 = 0x0132_6d70;
+const ATEL_MSG_STRIDE: u32 = 0x2c;
+const ATEL_BANK: u32 = 0x0132_6b82;
+/// `g_MsgTable`: per script window, the text box record (`+4` first row, `+5` end row for a choice).
+const MSG_TABLE: u32 = 0x0186_8a90;
+/// `TOGetTable` window records (`+0xfc` the window's pad handler).
+const TO_MSG_WINDOWS: u32 = 0x0186_76f0;
+const TO_FUNC_PAD_MESSAGE_SELECT: u32 = 0x008b_64e0;
+const TO_FUNC_PAD_MESSAGE_INPUT_VALUE: u32 = 0x008b_62b0;
+/// The control work byte (`& 2`: the player has control; the snapshot's `player_control`).
+const CTRL_WORK: u32 = 0x0132_5ba0;
+const CTRL_CONTROL: u8 = 0x02;
+const BTL_STATUS: u32 = 0x0112_a8e0;
+const BATTLE_PENDING: u32 = 0x0112_a8e2;
+const MENU_MAIN_MASK: u32 = 0x0184_08ec;
+/// The Triangle-menu loop (`g_MovieFading`), the pause (`g_PauseOn`) and the Esc menu's pointer.
+const MENU_OPEN: u32 = 0x0134_0824;
+const PAUSE_ON: u32 = 0x0134_0828;
+const ESC_MENU: u32 = 0x00cc_c870;
+
+/// `g_AtelMsgWindows +0x1d` bits for a choice (`0x20`/`0x02`) and a number entry (`0x40`).
+pub const MODE_CHOICE_OR_NUMBER: u8 = 0x62;
+/// `g_AtelMsgWindows +0x1d` bit set while the script waits for Confirm (`Native_MsgWait`).
+pub const MODE_WAITING: u8 = 0x10;
+
+/// What the pacer reads from the game on one update.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sample {
+    /// Bits of the plain field lines waiting for Confirm (window `i`: bit `i`).
+    pub waiting: u8,
+    /// A choice or a number entry is open (or opening).
+    pub choice: bool,
+    /// Something a press must never reach: a battle, a menu, the pause, another bank, the player's control.
+    pub blocked: bool,
+}
+
+fn read<S: Source, const N: usize>(src: &S, addr: u32) -> Option<[u8; N]> {
+    let mut b = [0u8; N];
+    src.read(addr, &mut b).then_some(b)
+}
+
+fn u8_at<S: Source>(src: &S, addr: u32) -> u8 {
+    read::<S, 1>(src, addr).map_or(0, |b| b[0])
+}
+
+fn u16_at<S: Source>(src: &S, addr: u32) -> u16 {
+    read::<S, 2>(src, addr).map_or(0, u16::from_le_bytes)
+}
+
+fn u32_at<S: Source>(src: &S, addr: u32) -> u32 {
+    read::<S, 4>(src, addr).map_or(0, u32::from_le_bytes)
+}
+
+/// Whether window `w`'s records say it is a choice or a number entry.
+fn is_choice<S: Source>(src: &S, w: u32, mode: u8, flags: u16) -> bool {
+    if mode & MODE_CHOICE_OR_NUMBER != 0 || (flags >> 8) != 0 {
+        return true;
+    }
+    let rec = u32_at(src, MSG_TABLE + 4 * w);
+    if rec != 0
+        && let Some(b) = read::<S, 2>(src, rec.wrapping_add(4))
+        && b[1].cast_signed() > b[0].cast_signed()
+    {
+        return true;
+    }
+    let to = u32_at(src, TO_MSG_WINDOWS + 4 * w);
+    if to != 0 {
+        let pad = u32_at(src, to.wrapping_add(0xfc));
+        if pad == TO_FUNC_PAD_MESSAGE_SELECT || pad == TO_FUNC_PAD_MESSAGE_INPUT_VALUE {
+            return true;
+        }
+    }
+    false
+}
+
+/// Reads the game's state for one update; `hidden` are the windows a pickup toast hides (bit `i`: window `i`).
+#[must_use]
+pub fn sample<S: Source>(src: &S, hidden: u32) -> Sample {
+    let mut s = Sample::default();
+    let bank = u8_at(src, ATEL_BANK).cast_signed().clamp(0, 1).cast_unsigned();
+    for w in 0..8u32 {
+        let at = ATEL_MSG_WINDOWS + (u32::from(bank) * 8 + w) * ATEL_MSG_STRIDE;
+        let state = u16_at(src, at + 0x14);
+        if state != 1 && state != 2 {
+            continue;
+        }
+        let mode = u8_at(src, at + 0x1d);
+        let flags = u16_at(src, at + 0x16);
+        if is_choice(src, w, mode, flags) {
+            s.choice = true;
+            continue;
+        }
+        let text = u32_at(src, at + 8);
+        if state == 2 && mode & MODE_WAITING != 0 && text != 0 && hidden & (1 << w) == 0 {
+            s.waiting |= 1 << w;
+        }
+    }
+    let esc = u32_at(src, ESC_MENU);
+    let esc_up = esc != 0
+        && (u8_at(src, esc.wrapping_add(0x70)) != 0 || u32_at(src, esc.wrapping_add(0xe4)).cast_signed() >= 0);
+    s.blocked = bank != 0
+        || u8_at(src, BTL_STATUS) != 0
+        || u8_at(src, BATTLE_PENDING) != 0
+        || u32_at(src, MENU_MAIN_MASK) != 0
+        || u32_at(src, MENU_OPEN) != 0
+        || u8_at(src, PAUSE_ON) != 0
+        || esc_up
+        || u8_at(src, CTRL_WORK) & CTRL_CONTROL != 0;
+    s
+}
+
+/// The pacer's state across updates.
+#[derive(Debug, Default)]
+pub struct Pacer {
+    active: bool,
+    held: bool,
+    presses: u32,
+}
+
+impl Pacer {
+    /// One update: whether Confirm is down for the game's next update. A press is one update down and at least one
+    /// up, so every press the game reads is a new edge; the count starts again when a skip starts and stays after it
+    /// ends (C#'s check reads it then).
+    pub fn step(&mut self, active: bool, s: Sample) -> bool {
+        if !active {
+            self.active = false;
+            self.held = false;
+            return false;
+        }
+        if !self.active {
+            self.active = true;
+            self.presses = 0;
+        }
+        let press = !self.held && s.waiting != 0 && !s.choice && !s.blocked;
+        if press {
+            self.presses = self.presses.saturating_add(1);
+        }
+        self.held = press;
+        press
+    }
+
+    #[must_use]
+    pub const fn presses(&self) -> u32 {
+        self.presses
+    }
+}
+
+fn tracker() -> &'static Mutex<Pacer> {
+    static T: OnceLock<Mutex<Pacer>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(Pacer::default()))
+}
+
+/// The scan code held for the game (`0x100 | scan`), 0 none: the platform merges it into the keyboard state.
+static HELD: AtomicU16 = AtomicU16::new(0);
+/// The pacer ran on the last update (so it is cleared once after the skip ends).
+static LIVE: AtomicBool = AtomicBool::new(false);
+/// Presses since the running skip started (kept after it ends).
+static PRESSES: AtomicU32 = AtomicU32::new(0);
+/// A choice or number entry was open on the last update the skip ran.
+static CHOICE_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// The key held for the game now, if any (read by the platform's keyboard state).
+#[must_use]
+pub fn held_key() -> Option<u8> {
+    let h = HELD.load(Ordering::Acquire);
+    #[allow(clippy::cast_possible_truncation)] // the low byte
+    (h & 0x100 != 0).then_some(h as u8)
+}
+
+fn hold(on: bool) {
+    HELD.store(if on { 0x100 | u16::from(CONFIRM_SCAN) } else { 0 }, Ordering::Release);
+}
+
+/// Presses since the running (or last) skip started.
+#[must_use]
+pub fn presses() -> u32 {
+    PRESSES.load(Ordering::Acquire)
+}
+
+/// Whether the pacer saw a choice or a number entry on the last update the skip ran.
+#[must_use]
+pub fn choice_seen() -> bool {
+    CHOICE_SEEN.load(Ordering::Acquire)
+}
+
+/// A skip starts (`msg_skip::set_cutscene_skip_active` false to true): the count and the choice flag C# reads belong to
+/// the new skip from now on (the pacer's own count starts again on its first update of it).
+pub fn started() {
+    CHOICE_SEEN.store(false, Ordering::Release);
+    PRESSES.store(0, Ordering::Release);
+}
+
+/// Clears everything on game stop.
+pub fn reset() {
+    hold(false);
+    LIVE.store(false, Ordering::Release);
+    CHOICE_SEEN.store(false, Ordering::Release);
+    PRESSES.store(0, Ordering::Release);
+    *tracker().lock().unwrap_or_else(PoisonError::into_inner) = Pacer::default();
+}
+
+/// Registers the update-boundary observer. Off: one atomic load an update.
+pub fn observe(shared: &Arc<Shared>) {
+    let weak: Weak<Arena> = Arc::downgrade(shared.arena());
+    shared.observers.add(Arc::new(move |snap| {
+        let active = crate::msg_skip::cutscene_skip_active();
+        if !active && !LIVE.load(Ordering::Acquire) {
+            return;
+        }
+        let s = if active {
+            let Some(arena) = weak.upgrade() else { return };
+            let hidden = crate::abi::pickups::hidden_windows(snap.update);
+            // a read that fails is never a press
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sample(&arena, hidden)))
+                .unwrap_or(Sample { blocked: true, ..Sample::default() })
+        } else {
+            Sample::default()
+        };
+        let mut t = tracker().lock().unwrap_or_else(PoisonError::into_inner);
+        let press = t.step(active, s);
+        PRESSES.store(t.presses(), Ordering::Release);
+        CHOICE_SEEN.store(active && s.choice, Ordering::Release);
+        LIVE.store(active, Ordering::Release);
+        hold(press);
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct Fake(RefCell<HashMap<u32, u8>>);
+
+    impl Fake {
+        fn put(&self, addr: u32, bytes: &[u8]) {
+            let mut m = self.0.borrow_mut();
+            for (i, b) in (0u32..).zip(bytes) {
+                m.insert(addr + i, *b);
+            }
+        }
+        fn window(&self, w: u32, state: u16, mode: u8, flags: u16) {
+            let at = ATEL_MSG_WINDOWS + w * ATEL_MSG_STRIDE;
+            self.put(at + 8, &0x0200_0000u32.to_le_bytes());
+            self.put(at + 0x14, &state.to_le_bytes());
+            self.put(at + 0x16, &flags.to_le_bytes());
+            self.put(at + 0x1d, &[mode]);
+        }
+    }
+
+    impl Source for Fake {
+        fn read(&self, addr: u32, out: &mut [u8]) -> bool {
+            let m = self.0.borrow();
+            for (i, b) in (0u32..).zip(out.iter_mut()) {
+                *b = m.get(&addr.wrapping_add(i)).copied().unwrap_or(0);
+            }
+            true
+        }
+    }
+
+    fn plain() -> Sample {
+        Sample { waiting: 1, ..Sample::default() }
+    }
+
+    #[test]
+    fn a_waiting_plain_line_is_pressed_one_update_down_one_up() {
+        let mut p = Pacer::default();
+        let held: Vec<bool> = (0..6).map(|_| p.step(true, plain())).collect();
+        assert_eq!(held, [true, false, true, false, true, false]);
+        assert_eq!(p.presses(), 3);
+    }
+
+    #[test]
+    fn a_choice_on_the_update_itself_stops_the_press() {
+        let mut p = Pacer::default();
+        assert!(p.step(true, plain()));
+        assert!(!p.step(true, plain()));
+        // the next update a choice is open beside the plain line: never pressed, however long it stays
+        for _ in 0..4 {
+            assert!(!p.step(true, Sample { choice: true, ..plain() }));
+        }
+        assert_eq!(p.presses(), 1);
+    }
+
+    #[test]
+    fn nothing_is_pressed_while_blocked_or_without_a_waiting_line_or_off() {
+        let mut p = Pacer::default();
+        assert!(!p.step(true, Sample::default()));
+        assert!(!p.step(true, Sample { blocked: true, ..plain() }));
+        assert!(!p.step(false, plain()));
+        assert_eq!(p.presses(), 0);
+    }
+
+    #[test]
+    fn the_count_starts_with_each_skip_and_stays_after_it() {
+        let mut p = Pacer::default();
+        assert!(p.step(true, plain()));
+        assert!(!p.step(false, plain()));
+        assert_eq!(p.presses(), 1, "kept after the skip ends");
+        assert!(p.step(true, plain()), "a new skip presses at once (the key went up when the last one ended)");
+        assert_eq!(p.presses(), 1, "counted from the new start");
+    }
+
+    #[test]
+    fn sample_reads_a_waiting_plain_line() {
+        let f = Fake::default();
+        f.window(2, 2, MODE_WAITING, 0x0080);
+        assert_eq!(sample(&f, 0), Sample { waiting: 0b100, choice: false, blocked: false });
+        // a pickup toast's window is FFXU's own
+        assert_eq!(sample(&f, 0b100).waiting, 0);
+        // still opening, or not waiting: no press
+        f.window(2, 1, MODE_WAITING, 0);
+        assert_eq!(sample(&f, 0).waiting, 0);
+        f.window(2, 2, 0, 0);
+        assert_eq!(sample(&f, 0).waiting, 0);
+    }
+
+    #[test]
+    fn sample_sees_every_kind_of_choice_and_number_entry() {
+        for (mode, flags) in [(0x02u8, 0u16), (0x20, 0), (0x40, 0), (MODE_WAITING | 0x40, 0), (0, 0x0200)] {
+            let f = Fake::default();
+            f.window(0, 2, mode, flags);
+            let s = sample(&f, 0);
+            assert!(s.choice, "mode {mode:#x} flags {flags:#x}");
+            assert_eq!(s.waiting, 0);
+        }
+        // opening (state 1) counts too: the press must never land on the update it becomes live
+        let f = Fake::default();
+        f.window(0, 1, 0x40, 0);
+        assert!(sample(&f, 0).choice);
+        // the text box record lays out rows
+        let f = Fake::default();
+        f.window(1, 2, MODE_WAITING, 0);
+        f.put(MSG_TABLE + 4, &0x0300_0000u32.to_le_bytes());
+        f.put(0x0300_0004, &[0, 3]);
+        assert!(sample(&f, 0).choice);
+        // the window's pad handler is the choice's or the number entry's
+        for pad in [TO_FUNC_PAD_MESSAGE_SELECT, TO_FUNC_PAD_MESSAGE_INPUT_VALUE] {
+            let f = Fake::default();
+            f.window(3, 2, MODE_WAITING, 0);
+            f.put(TO_MSG_WINDOWS + 12, &0x0400_0000u32.to_le_bytes());
+            f.put(0x0400_00fc, &pad.to_le_bytes());
+            assert!(sample(&f, 0).choice, "pad {pad:#x}");
+        }
+    }
+
+    #[test]
+    fn sample_blocks_battles_menus_pause_control_and_the_menu_bank() {
+        let cases: [(u32, &[u8]); 7] = [
+            (BTL_STATUS, &[1]),
+            (BATTLE_PENDING, &[1]),
+            (MENU_MAIN_MASK, &0x4000u32.to_le_bytes()), // name entry
+            (MENU_OPEN, &1u32.to_le_bytes()),
+            (PAUSE_ON, &[1]),
+            (CTRL_WORK, &[CTRL_CONTROL]),
+            (ATEL_BANK, &[1]),
+        ];
+        for (addr, bytes) in cases {
+            let f = Fake::default();
+            f.window(0, 2, MODE_WAITING, 0);
+            f.put(addr, bytes);
+            assert!(sample(&f, 0).blocked, "{addr:#x}");
+        }
+        let f = Fake::default();
+        f.put(ESC_MENU, &0x0500_0000u32.to_le_bytes());
+        f.put(0x0500_00e4, &(-1i32).to_le_bytes());
+        assert!(!sample(&f, 0).blocked, "an Esc menu object that is down");
+        f.put(0x0500_0070, &[1]);
+        assert!(sample(&f, 0).blocked, "the Esc menu up");
+    }
+}

@@ -25,4 +25,10 @@ void ffxu_set_cutscene_skip_active(ffxu_game *g, int32_t active);
  * closed/turned slot (cleared on room change and save load). Safe with NULL g. */
 int32_t ffxu_message_voice_x1_ms(ffxu_game *g, uint32_t window, int32_t closed);
 
+/* Lane B344: while the cutscene skip runs, the native pacer presses Confirm (Enter) on a waiting plain field line every
+ * other game update and never on an update a choice or number entry is open. Presses since the running (or last)
+ * skip started; and 1 when a choice or number entry was open on the last update the skip ran. Safe with NULL g. */
+uint32_t ffxu_cutscene_skip_presses(ffxu_game *g);
+int32_t ffxu_cutscene_skip_choice_seen(ffxu_game *g);
+
 #endif

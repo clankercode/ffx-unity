@@ -27,3 +27,17 @@ pub extern "C" fn ffxu_set_cutscene_skip_active(_: *mut Game, active: i32) {
 pub extern "C" fn ffxu_message_voice_x1_ms(_: *mut Game, window: u32, closed: i32) -> i32 {
     crate::msg_skip::voice_x1_ms(window, closed != 0)
 }
+
+/// Lane B344: the cutscene skip's Confirm presses since the running (or last) skip started: the native pacer presses
+/// Confirm on a waiting plain field line every other game update while the skip runs. Safe with NULL `g`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_cutscene_skip_presses(_: *mut Game) -> u32 {
+    crate::cutscene_skip::presses()
+}
+
+/// Lane B344: 1 when the pacer saw a choice or a number entry open on the last update the skip ran (it never presses
+/// one; FFXU stops the skip and hands it back), else 0. Safe with NULL `g`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_cutscene_skip_choice_seen(_: *mut Game) -> i32 {
+    i32::from(crate::cutscene_skip::choice_seen())
+}

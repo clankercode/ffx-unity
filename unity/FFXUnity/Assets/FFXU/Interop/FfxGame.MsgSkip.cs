@@ -16,6 +16,13 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_message_voice_x1_ms(IntPtr g, uint window, int closed);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern uint ffxu_cutscene_skip_presses(IntPtr g);
+
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_cutscene_skip_choice_seen(IntPtr g);
+
+        private bool _noCutsceneSkipPacer;
         private bool _noMessageSkip;
         private bool _noCutsceneSkipActive;
         private bool _noMessageVoiceX1Ms;
@@ -40,6 +47,28 @@ namespace FFXU.Interop
             if (_noCutsceneSkipActive) return;
             try { ffxu_set_cutscene_skip_active(_game, active ? 1 : 0); }
             catch (EntryPointNotFoundException) { _noCutsceneSkipActive = true; }
+        }
+
+        /// <summary>
+        /// Lane B344: the native pacer's Confirm presses since the running (or last) cutscene skip started, or <c>-1</c>
+        /// when the plug-in has no pacer (an older plug-in: the skip then taps from C# as before).
+        /// </summary>
+        public long CutsceneSkipPresses()
+        {
+            if (_noCutsceneSkipPacer) return -1;
+            try { return ffxu_cutscene_skip_presses(_game); }
+            catch (EntryPointNotFoundException) { _noCutsceneSkipPacer = true; return -1; }
+        }
+
+        /// <summary>
+        /// Lane B344: whether the native pacer saw a choice or a number entry open on the last update the skip ran (it
+        /// never presses Confirm then); the skip stops with <c>StopReason.Choice</c> and hands it back.
+        /// </summary>
+        public bool CutsceneSkipChoiceSeen()
+        {
+            if (_noCutsceneSkipPacer) return false;
+            try { return ffxu_cutscene_skip_choice_seen(_game) != 0; }
+            catch (EntryPointNotFoundException) { _noCutsceneSkipPacer = true; return false; }
         }
 
         /// <summary>

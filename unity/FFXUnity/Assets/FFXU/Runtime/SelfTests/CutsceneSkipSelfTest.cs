@@ -11,6 +11,7 @@ using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 
 namespace FFXU.Runtime
 {
@@ -18,7 +19,7 @@ namespace FFXU.Runtime
     /// Cutscene skip self-check:
     /// <list type="bullet">
     /// <item><c>--selftest-cutscene-skip [--skip-walk=MAP] [--skip-shot=PATH]</c>: reaches a cutscene, verifies
-    /// start, "Skipping…" notice, speed 8×, cancel + restore to 1.5×, restart, and automatic stop with speed
+    /// start, "Skipping…" notice, speed ×16, cancel + restore to 1.5×, restart, and automatic stop with speed
     /// restoration when control returns.</item>
     /// <item><c>--selftest-cutscene-skip=natural [--skip-walk=MAP]</c>: plays the same scene naturally at 1×
     /// confirming plain dialogue, logging the same final state line (map, story, party) for comparison;
@@ -26,7 +27,7 @@ namespace FFXU.Runtime
     /// <item><c>--selftest-cutscene-skip=movie</c>: triggers the skip chord during a playing movie and verifies
     /// <see cref="MovieView.Skip"/> ends it without starting fast-forward.</item>
     /// <item><c>--selftest-cutscene-skip=choice</c>: talks to an NPC / save sphere that displays a plain waiting line
-    /// followed by a choice, starts skip on the plain line at 8×, and verifies skip stops with
+    /// followed by a choice, starts skip on the plain line at ×16, and verifies skip stops with
     /// <see cref="CutsceneSkip.StopReason.Choice"/> with <c>Picked == -1</c> and <c>Choice == InitialChoice</c>.</item>
     /// <item>With <c>--devsave=N</c> the scene is the one the developer save opens in (<c>--devsave=6</c>, Besaid's
     /// arrival): the check waits for the save to leave the title's map and skips a movie that plays before the scene.
@@ -44,12 +45,19 @@ namespace FFXU.Runtime
     /// run) the check also sees the 30 fps limit lifted for the skip and back within 1.5 s after it.
     /// <c>--skip-plant-hold</c> refuses the host's auto-input hold, as before lane B322, so the check must fail;
     /// <c>--skip-plant-cap</c> keeps the unfocused frame limit during the skip (to measure what it costs).</item>
+    /// <item><c>--selftest-cutscene-skip=button</c> (lane B344): the "Skip cutscene" button. In the developer save's scene
+    /// a virtual mouse moves before the scene has run 4 s (the button must stay hidden), then after (it must show, in
+    /// the lower left, with no Skip FMV or Skip tutorial button up); it is clicked once, and the skip must start at
+    /// ×16 with the button hidden, end on control and give back the 1.5× it started from. The PASS line says when it
+    /// showed, where, and the skip's time and presses.</item>
     /// </list>
+    /// <para>Lane B344: the skip runs at ×16 and its Confirm comes from the native pacer, so a PASS line's <c>taps</c> are
+    /// the pacer's presses plus C#'s own.</para>
     /// </summary>
     [DefaultExecutionOrder(200)]
     internal sealed class CutsceneSkipSelfTest : MonoBehaviour
     {
-        private enum Mode { Skip, Natural, Movie, Choice }
+        private enum Mode { Skip, Natural, Movie, Choice, Button }
         private const int Confirm = CutsceneSkip.ConfirmScan;
         private const int FieldTalkConfirm = 0x2e; // C key: field confirm
         private const double TestBaseSpeed = 1.5;
@@ -104,6 +112,7 @@ namespace FFXU.Runtime
             _mode = string.Equals(arg, "natural", StringComparison.OrdinalIgnoreCase) ? Mode.Natural
                 : string.Equals(arg, "movie", StringComparison.OrdinalIgnoreCase) ? Mode.Movie
                 : string.Equals(arg, "choice", StringComparison.OrdinalIgnoreCase) ? Mode.Choice
+                : string.Equals(arg, "button", StringComparison.OrdinalIgnoreCase) ? Mode.Button
                 : Mode.Skip;
             _walkTarget = GameSettings.Int("skip-walk", 0);
             // Review B294: natural mode at another speed, to compare a scene's time before/after a speed change.
@@ -127,6 +136,8 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
+            if (_mouse != null) { InputSystem.RemoveDevice(_mouse); _mouse = null; }
+            if (_savedBackground) InputSystem.settings.backgroundBehavior = _prevBackground;
             GameInput.DroppedTapScan = -1;
             GameHost.PlantNoAutoInput = false;
             BackgroundPower.PlantNoLift = false;
@@ -165,6 +176,7 @@ namespace FFXU.Runtime
             }
 
             if (_mode == Mode.Choice) { TickChoice(host, game, ui, s, now); return; }
+            if (_mode == Mode.Button) { TickButton(host, game, ui, s, now); return; }
             if (_mode == Mode.Natural) { TickNatural(host, game, ui, s, now); return; }
             TickSkip(host, game, ui, s, now);
         }
@@ -370,7 +382,7 @@ namespace FFXU.Runtime
                         Finish(false, $"no plain waiting line opened {StallSeconds:F0}s after talk on map {s.World.Map} (worker={_choiceWorker}, control={s.World.PlayerControl})");
                     }
                     return;
-                case 2: // skip taps the plain line at 8× and must stop cleanly on the following choice
+                case 2: // skip taps the plain line at ×16 and must stop cleanly on the following choice
                     if (CheckProgressStall(s, now, "choice skip phase 2")) return;
                     if (ui.Pause.Skipping)
                     {
@@ -431,6 +443,127 @@ namespace FFXU.Runtime
                     return;
             }
         }
+
+        // Lane B344: --selftest-cutscene-skip=button
+        private Mouse? _mouse;
+        private InputSettings.BackgroundBehavior _prevBackground;
+        private bool _savedBackground;
+        private bool _buttonRunning;
+
+        private void TickButton(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
+        {
+            if (_buttonRunning) return;
+            if (SkipMovieBeforeScene(now)) return;
+            bool inScene = InTheScene(ui, s);
+            if (inScene && SkipCutsceneButton.InEngineCutscene(s, false, false))
+            {
+                game.SetSpeed(TestBaseSpeed);
+                _sceneStarted = now;
+                _buttonRunning = true;
+                StartCoroutine(ButtonRun(host, game, ui));
+                return;
+            }
+            if (inScene)
+            {
+                if (_waitSceneAt < 0) _waitSceneAt = now;
+                else if (now - _waitSceneAt > StallSeconds)
+                    Finish(false, $"button mode: no in-engine cutscene within {StallSeconds:F0}s ({Describe(s)})");
+            }
+        }
+
+        private void MoveMouse(Vector2 to, Vector2 delta, int buttons = 0) =>
+            InputSystem.QueueStateEvent(_mouse!, new MouseState { position = to, delta = delta, buttons = (ushort)buttons });
+
+        private IEnumerator ButtonRun(GameHost host, Interop.FfxGame game, Ui ui)
+        {
+            _prevBackground = InputSystem.settings.backgroundBehavior;
+            _savedBackground = true;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            _mouse = InputSystem.AddDevice<Mouse>();
+            _mouse.MakeCurrent();
+            var button = SkipCutsceneButton.Instance;
+            if (button == null) { Finish(false, "SkipCutsceneButton.Instance is null"); yield break; }
+            var centre = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+            double min = SkipCutsceneButton.Controller.MinSceneSeconds;
+
+            // 1. The mouse moves while the scene is younger than 4 s: hidden throughout.
+            int step = 0;
+            while (Time.realtimeSinceStartupAsDouble - _sceneStarted < min - 0.5)
+            {
+                MoveMouse(centre + new Vector2(step % 2 == 0 ? 8 : -8, 0), new Vector2(step % 2 == 0 ? 8 : -8, 0));
+                step++;
+                yield return null;
+                if (button.IsVisible)
+                { Finish(false, $"button shown {Time.realtimeSinceStartupAsDouble - _sceneStarted:F2}s into the cutscene (before {min:F0}s)"); yield break; }
+                if (!InScene(host)) { Finish(false, $"the cutscene ended {Time.realtimeSinceStartupAsDouble - _sceneStarted:F2}s in, before {min:F0}s ({Describe(host.View.Current!)})"); yield break; }
+            }
+
+            // 2. Past 4 s with the mouse moving: shown, lower left, nothing else in that corner.
+            double shownAt = -1;
+            double limit = Time.realtimeSinceStartupAsDouble + 5;
+            while (Time.realtimeSinceStartupAsDouble < limit)
+            {
+                MoveMouse(centre + new Vector2(step % 2 == 0 ? 8 : -8, 4), new Vector2(step % 2 == 0 ? 8 : -8, 4));
+                step++;
+                yield return null;
+                if (button.IsVisible && button.ButtonElement?.panel != null) { shownAt = Time.realtimeSinceStartupAsDouble - _sceneStarted; break; }
+                if (!InScene(host)) { Finish(false, "the cutscene ended before the button showed"); yield break; }
+            }
+            if (shownAt < 0) { Finish(false, $"button not shown {min:F0}+5 s into the cutscene with the mouse moving ({Describe(host.View.Current!)})"); yield break; }
+            if (shownAt < min) { Finish(false, $"button shown at {shownAt:F2}s, before {min:F0}s"); yield break; }
+            if (SkipFmvButton.Instance is { IsVisible: true } || SkipTutorialButton.Instance is { IsVisible: true })
+            { Finish(false, "another Skip button is up in the same corner"); yield break; }
+            yield return null; // a frame for the layout
+            var bound = button.ButtonElement!.worldBound;
+            var root = button.ButtonElement.panel.visualTree.worldBound;
+            if (bound.width <= 0 || bound.height <= 0 || bound.center.x >= root.width * 0.5f || bound.center.y <= root.height * 0.5f)
+            { Finish(false, $"button bounds {bound} not in the lower left of {root}"); yield break; }
+            if (_shotPath != null) yield return CaptureShot(_shotPath);
+
+            // 3. Click it once (the pointer moves onto it, as Skip FMV's check does).
+            var at = new Vector2(bound.center.x * Screen.width / root.width, Screen.height - bound.center.y * Screen.height / root.height);
+            for (int k = 3; k >= 0; k--)
+            {
+                MoveMouse(at + new Vector2(k * 10, 0), new Vector2(-10, 0));
+                yield return null;
+                yield return null;
+            }
+            double clickAt = Time.realtimeSinceStartupAsDouble;
+            MoveMouse(at, Vector2.zero, 1);
+            for (int i = 0; i < 4; i++) yield return null;
+            MoveMouse(at, Vector2.zero);
+            yield return null;
+            yield return null;
+            if (button.ClickCount != 1 || !button.LastClickAccepted)
+            { Finish(false, $"click not accepted (clicks={button.ClickCount}, accepted={button.LastClickAccepted}, skipping={ui.Pause.Skipping})"); yield break; }
+            if (!ui.Pause.Skipping && ui.Pause.LastSkipStop == CutsceneSkip.StopReason.None)
+            { Finish(false, "the click started no skip"); yield break; }
+            if (ui.Pause.Skipping && Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6)
+            { Finish(false, $"skip speed {game.Speed}, expected x{CutsceneSkip.SkipSpeed}"); yield break; }
+            if (button.IsVisible) { Finish(false, "button still shown while the skip runs"); yield break; }
+
+            // 4. The skip runs to control and gives the 1.5x back.
+            double end = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
+            while (ui.Pause.Skipping && Time.realtimeSinceStartupAsDouble < end)
+            {
+                if (button.IsVisible) { Finish(false, "button shown while the skip runs"); yield break; }
+                yield return null;
+            }
+            var s = host.View.Current!;
+            if (ui.Pause.Skipping) { Finish(false, $"skip still running ({Describe(s)})"); yield break; }
+            if (ui.Pause.LastSkipStop != CutsceneSkip.StopReason.Control)
+            { Finish(false, $"skip stopped for {ui.Pause.LastSkipStop}, expected Control"); yield break; }
+            if (Math.Abs(game.Speed - TestBaseSpeed) > 1e-6)
+            { Finish(false, $"speed after the skip {game.Speed}, expected {TestBaseSpeed}"); yield break; }
+            double skipFor = Time.realtimeSinceStartupAsDouble - clickAt;
+            Finish(true, $"button shown at {shownAt:F2}s at ({bound.x:F0},{bound.y:F0},{bound.width:F0}x{bound.height:F0}) of {root.width:F0}x{root.height:F0}, "
+                + $"clicked once; skip x{CutsceneSkip.SkipSpeed:0.##} {skipFor:F2}s to control, taps={ui.Pause.SkipTaps}, speed back {game.Speed:0.##}; "
+                + FormatState("button", s, game.Speed, ui.Pause.SkipTaps, Time.realtimeSinceStartupAsDouble - _sceneStarted));
+        }
+
+        /// <summary>Still the in-engine cutscene (no control back, nothing the skip refuses): a choice or a line keeps it.</summary>
+        private static bool InScene(GameHost host) =>
+            host.View.Current is { } s && !s.World.PlayerControl && !s.World.Battle;
 
         private void TickSkip(GameHost host, Interop.FfxGame game, Ui ui, Snapshot s, double now)
         {

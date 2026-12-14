@@ -234,6 +234,11 @@ namespace FFXU.Runtime
         // Command line: --skip-fmv=on|off.
         public bool SkipFmvButton = true;
 
+        // lane B344 (cutscene-skip-fast): "Skip cutscene button" on the Graphics page beside "Skip FMV button". True (the
+        // default): a "Skip cutscene" button in the lower left over an in-engine cutscene that has run 4 s, shown while
+        // the mouse moves; it starts the same skip as Ctrl+Shift+Right. Command line: --skip-cutscene-button=on|off.
+        public bool SkipCutsceneButton = true;
+
         // lane B196 (aeon-tutorial): "Story tutorials: Show / Skip" on the Game page. True (the default, "Skip"): a story
         // tutorial (the game's tutorial controller, menu slot 0x16: the sphere grid, aeons, customize) is skipped as it
         // opens, leaving the state the tutorial leaves; false ("Show"): it plays, with a "Skip tutorial" button (End, L3).
@@ -458,6 +463,7 @@ namespace FFXU.Runtime
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
+            run.SkipCutsceneButton = Switch(arg("skip-cutscene-button"), SkipCutsceneButton);
             run.AutoSkipTutorials = Switch(arg("tutorial-skip"), !automated && AutoSkipTutorials);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;

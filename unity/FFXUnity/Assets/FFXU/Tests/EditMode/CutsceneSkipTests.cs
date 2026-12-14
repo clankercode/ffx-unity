@@ -71,14 +71,132 @@ namespace FFXU.Tests
             Assert.That(speed, Is.EqualTo(1.0));
         }
 
-        /// <summary>Lane B318 (speed-16x): the skip keeps its own top speed, x8, now that the speed list goes to x16. Its taps
-        /// and holds are counted in game updates and were tried at x8; x12 and x16 have not been shown to work in cutscenes.</summary>
+        /// <summary>Lane B344 (cutscene-skip-fast, owner report 1010): the skip runs at x16 (at least), the top of the speed
+        /// list, now that the native pacer presses Confirm on the game's own updates. Lane B318 kept it at x8.</summary>
         [Test]
-        public void TheSkipSpeedStaysAtEightWhateverTheSpeedListsTopIs()
+        public void TheSkipRunsAtSixteenTheTopOfTheSpeedList()
         {
-            Assert.That(CutsceneSkip.SkipSpeed, Is.EqualTo(8.0));
+            Assert.That(CutsceneSkip.SkipSpeed, Is.GreaterThanOrEqualTo(16.0));
             Assert.That(UserSettings.Speeds, Does.Contain(CutsceneSkip.SkipSpeed), "a speed the game takes");
-            Assert.That(UserSettings.MaxSpeed, Is.GreaterThan(CutsceneSkip.SkipSpeed), "the list has faster speeds, which the skip leaves alone");
+            Assert.That(CutsceneSkip.SkipSpeed, Is.EqualTo(UserSettings.MaxSpeed), "the top of the list");
+            Assert.That(CutsceneSkip.CloisterSkipSpeed, Is.EqualTo(8.0), "the cloister keeps the speed it was tried at");
+        }
+
+        /// <summary>Lane B344: every speed the player may pick comes back exactly when the skip ends, whichever way it ends.</summary>
+        [Test]
+        public void EverySpeedComesBackExactlyAfterTheSkip()
+        {
+            foreach (double before in UserSettings.Speeds)
+            {
+                foreach (var stop in new[] { CutsceneSkip.StopReason.Control, CutsceneSkip.StopReason.Choice, CutsceneSkip.StopReason.UserCancel })
+                {
+                    var skip = new CutsceneSkip();
+                    double speed = before;
+                    Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+                    Assert.That(speed, Is.EqualTo(16.0), $"skip speed from x{before}");
+                    if (stop == CutsceneSkip.StopReason.UserCancel)
+                    {
+                        Assert.That(skip.OnChord(CutsceneSnapshot(101), false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Cancelled));
+                    }
+                    else
+                    {
+                        var s = stop == CutsceneSkip.StopReason.Control ? CutsceneSnapshot(101, playerControl: true) : CutsceneSnapshot(101);
+                        if (stop == CutsceneSkip.StopReason.Choice) s.Messages.Add(ChoiceDialog());
+                        for (uint u = 0; u <= CutsceneSkip.ControlHoldUpdates && skip.Active; u++)
+                        {
+                            s.Update = 101 + u;
+                            skip.Tick(s, false, false, 0, v => speed = v, null, currentSpeed: speed);
+                        }
+                        Assert.That(skip.LastStop, Is.EqualTo(stop));
+                    }
+                    Assert.That(skip.Active, Is.False);
+                    Assert.That(speed, Is.EqualTo(before), $"x{before} after {stop}");
+                }
+            }
+        }
+
+        /// <summary>Lane B344: a number entry (mode bit 0x40, no choice count, no cursor) is never answered: it stops the
+        /// skip as a choice does and hands it back. Before lane B344 only 0x22 counted, so the skip tapped it.</summary>
+        [Test]
+        public void ANumberEntryStopsTheSkipLikeAChoice()
+        {
+            var number = new Message { Window = 1, State = 2, Mode = 0x40 | CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 0x50 } };
+            Assert.That(CutsceneSkip.IsChoice(number), Is.True);
+
+            var skip = new CutsceneSkip();
+            double speed = 1.5;
+            int taps = 0;
+            skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v);
+            var s = CutsceneSnapshot(101);
+            s.Messages.Add(number);
+            Assert.That(CutsceneSkip.FindWaitingPlainWindow(s, 0), Is.EqualTo(-1), "never a plain line to tap");
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed), Is.EqualTo(CutsceneSkip.StopReason.Choice));
+            Assert.That(taps, Is.Zero);
+            Assert.That(speed, Is.EqualTo(1.5));
+        }
+
+        /// <summary>Lane B344: the native pacer saw a choice on the game's own update (between two Unity frames): the skip
+        /// stops as Choice at once, even when the frame's snapshot has no choice yet, and C# taps nothing.</summary>
+        [Test]
+        public void TheNativePacersChoiceStopsTheSkipAndNothingIsTapped()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 2;
+            int taps = 0;
+            skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v);
+            var s = CutsceneSnapshot(101);
+            s.Messages.Add(PlainDialog());
+            Assert.That(skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: 3, nativeChoice: true),
+                Is.EqualTo(CutsceneSkip.StopReason.Choice));
+            Assert.That(taps, Is.Zero);
+            Assert.That(speed, Is.EqualTo(2));
+            Assert.That(skip.Taps, Is.EqualTo(3), "the native presses count as the skip's taps");
+        }
+
+        /// <summary>Lane B344: with the native pacer C# never taps a plain line the pacer is pressing (no double press); only a
+        /// line that waits <see cref="CutsceneSkip.NativeFallbackUpdates"/> with no native press gets C#'s own tap.</summary>
+        [Test]
+        public void WithTheNativePacerCSharpTapsOnlyALineThePacerLeaves()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1;
+            int taps = 0;
+            skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v);
+            var s = CutsceneSnapshot(100);
+            s.Messages.Add(PlainDialog());
+            long presses = 0;
+            for (uint u = 101; u < 101 + CutsceneSkip.NativeFallbackUpdates - 1; u++)
+            {
+                s.Update = u;
+                if (u % 4 == 0) presses++; // the pacer presses on its own
+                skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: presses);
+            }
+            Assert.That(taps, Is.Zero, "the pacer presses, C# waits");
+            // the pacer stops pressing (a line its stricter rule refuses): C# taps it once the fallback wait is over
+            uint last = s.Update;
+            for (uint u = last + 1; u <= last + CutsceneSkip.NativeFallbackUpdates + CutsceneSkip.WaitingConfirmSnapshots; u++)
+            {
+                s.Update = u;
+                skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: presses);
+            }
+            Assert.That(taps, Is.EqualTo(1));
+            Assert.That(skip.Taps, Is.EqualTo((int)presses + 1));
+        }
+
+        /// <summary>Lane B344: without the native pacer (an older plug-in, <c>-1</c>) C# taps plain lines as before.</summary>
+        [Test]
+        public void WithoutTheNativePacerCSharpTapsAsBefore()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1;
+            int taps = 0;
+            skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v);
+            var s = CutsceneSnapshot(101);
+            s.Messages.Add(PlainDialog());
+            skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: -1);
+            s.Update = 102;
+            skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: -1);
+            Assert.That(taps, Is.EqualTo(1));
         }
 
         [Test]
