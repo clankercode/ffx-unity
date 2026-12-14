@@ -284,7 +284,7 @@ namespace FFXU.Runtime.UI
         /// The menus' symbols Lato lacks: UI Toolkit draws them from its text settings' fallback font, which FFXU does
         /// not hold, so they are warmed by drawing them once in the hidden warm-up tree (<see cref="_warmGlyphs"/>).
         /// </summary>
-        internal const string FallbackGlyphs = "▸␣▲△▶▼◀◂◆★✓✚";
+        internal const string FallbackGlyphs = "▸▾␣▲△▶▼◀◂◆★✓✚";
 
         /// <summary>
         /// Lane B263: additional Lato glyphs used by runtime-decoded game text (kernel strings, item/ability/gear
