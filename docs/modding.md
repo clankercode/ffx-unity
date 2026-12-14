@@ -103,7 +103,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (17) |
+| `ffxu.api` | 1 | the API version this FFXU runs (18) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -967,6 +967,58 @@ airship NavMap (`hiku21`, map 382), on the airship password screen, and when tog
 discoverable destinations with live found state, Search coordinates, and password hints (with an optional "Show
 passwords" toggle), plus cheat-gated buttons to unlock one destination or all of them.
 
+## API version 18
+
+`api = 18` in `mod.toml` (lane B365, primer-scan). Everything in API 1 to 17 stays; older mods see none of the API 18
+additions.
+
+### Read-only Al Bhed primer state (`ffxu.primers`)
+
+The game's compilation sphere lists saves 1 to 199 only. API 18 reads the primer word (`g_SaveData + 0x3d10`, save
+file `+0x3d50`: bit n is the nth letter's primer) of **every** save FFXU can see, on a worker thread, one read a
+save: both books' slots whatever their number, the autosaves and the quick saves. A file whose check word fails
+is skipped, as the game would refuse it. Nothing is written.
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.primers.known()` | The 26 known-letter bits of the loaded game (`0..0x03ffffff`), or `nil, "no game is loaded"`. |
+| `ffxu.primers.list()` | Read-only array of 26 entries `{ n, numeral, known }` (`"I"`..`"XXVI"`), cached per mod until the known letters change, or `nil, reason`. |
+| `ffxu.primers.count` | 26. |
+| `ffxu.primers.scan([done])` | Starts a scan of every save; `true`, or `nil, reason` (`"a scan is already running"`). The result comes through the `primers_scanned` event and `done(result)`. |
+| `ffxu.primers.last()` | The last finished scan as a read-only table, or `nil`: `{ count, union, union_count, missing, scanned, milliseconds, bytes_read, error?, saves = { { name, book, slot, mask, count }, ... }, best = { i, ... }, holders = { { i, ... } x 26 } }`. `saves` is newest first (`name` is "Save 200", "Autosave", a label, or "Q-7"; `book` is `"Classic"`, `"Anywhere"` or `"Quick"`; `slot` 0 is the autosave, -1 a quick save); `best` and `holders[n]` hold 1-based indices into `saves`. |
+| `ffxu.state.compilation_sphere` | `true` while the compilation sphere's own screens are up (its save list, the merge, the primer list). |
+| Event `primers_scanned` | Fires when a scan finishes; read it with `ffxu.primers.last()`. |
+| Event `primers_changed` | Fires when the known letters, the cheat-mod allowance or `compilation_sphere` changes, so a helper mod does no work between changes. |
+
+### Showing a mod window on the compilation sphere's screen
+
+`ffxu.ui.window` accepts `"sphere"` in `show` (e.g. `show = { "field", "sphere" }`). While the compilation sphere's
+own screen is up only windows with `"sphere"` show, on a layer above the game's save panel and its dimmer and under
+the Esc menu and toasts; every other window hides there as it does on a save screen.
+
+### `ffxu.cheats.learn_primers`: learn Al Bhed primers
+
+Requires `cheats = true` in `mod.toml` and Settings › Mods › **Allow cheat mods** (the same gate, waiting cap, and
+one-log / one-toast audit rule as `grant_ap`). Each letter not known yet is picked up on the game thread at the next
+frame boundary exactly as its primer is picked up (`TkMsImportantSet(0xa004 + bit)`: the primer's key item, then the
+letter's bit; nothing else is written). Refused when cheat mods are off, with no game loaded, or in battle; on the game
+thread also in the sphere grid, during a room change, or while a save is written or loaded. Game menus and the
+compilation sphere's own screen are allowed.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.learn_primers(which[, done])` | `which` is `"scanned"` (what the last scan found in the saves), `"all"` (the 26 letters), a primer number (`1..26`) or an array table of numbers. Returns `true` (queued) or `false, reason` (the host logs the refusal and shows one toast, as for the other cheats); `"scanned"` is refused with `no saves were scanned yet`, `your saves hold no primers` or `your saves hold no primer you do not know yet`. |
+
+`done(result)` receives `{ ok, error?, mask_asked, mask_before, mask_after, added, already, added_count, already_count, added_list, already_list }` (the lists hold primer numbers).
+
+### The bundled mod: Primer Helper
+
+`StreamingAssets/mods/primer-helper` (`api = 18`, `enabled = false`, `cheats = true`) shows on the compilation sphere's
+own screen and when toggled from Esc › Mods: the primers known, the missing ones by number (Primer I..XXVI) or
+**All 26 primers known.**, and after **Scan all my saves** one row a save that holds a missing primer (the save holding
+the most first) with the primers it holds. Its cheat-gated buttons are **Learn all primers from my saves** and
+**Learn all 26**.
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -1007,6 +1059,15 @@ end)
 
 ## Checks
 
+- EditMode `PrimerScanTests` & `ModdingTests` (API 18, `ModdingApi18Tests.cs`): the primer bits decoded from a save
+  file (none, some, all, only the 26 letter bits), the scan's union over both books, the autosaves and the quick saves
+  at slots 200, 250, 472 and 1000 (newest first, the save holding the most, which saves hold each primer, one read a
+  save, a full-size file with a bad check word skipped), `ffxu.primers.known/list/scan/last` (read-only cached tables, the `primers_scanned` event and callback, no
+  game), `ffxu.cheats.learn_primers` (`"scanned"`, `"all"`, numbers, tables, cheat gates, no game, battle, one
+  log/toast per grant, callback, the game thread's refusal, the waiting cap), `show = "sphere"` and
+  `ffxu.state.compilation_sphere` (API 17 isolation, only sphere windows on that screen, the layer's place), and the
+  bundled `primer-helper` (window, scan, rows, refusals, both learn buttons, nothing allocated between events);
+  `FFXU_PRIMER_SCAN_DIR=<folder of developer saves>` adds the scan's time on them.
 - EditMode `ModdingTests` (API 17, `ModdingApi17Tests.cs`): `ffxu.airship.destinations()` (read-only, no cheat gate,
   live found state, Search coordinates and Password entries, nil when no game loaded), `ffxu.cheats.unlock_airship`
   (single id/bit, batch, `"all"`, story/superboss bit rejection, cheat gates, one log/toast per grant, callback,
