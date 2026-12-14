@@ -152,6 +152,9 @@ namespace FFXU.Interop
         internal static extern double ffxu_speed_running(IntPtr g);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int ffxu_set_menu_repeat_speed(int preset);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern double ffxu_audio_heard_behind(out double rate);
 
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

@@ -160,6 +160,7 @@ public sealed class RealDataIsolation
     private static void ResetRuntime()
     {
         UserSettings.ResetForTest();
+        MenuRepeat.ResetForTest();
         LiveLook.ResetForTest(classic: false, pinned: false);
         FfxuKeys.ResetForTest();
         ModKeys.ClearForTest();
