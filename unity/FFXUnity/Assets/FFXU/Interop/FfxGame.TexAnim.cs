@@ -11,6 +11,9 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_texture_animations(IntPtr g, long update, out NativeMethods.Buffer result);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_char_texture_animations(IntPtr g, long update, out NativeMethods.Buffer result);
+
         /// <summary>
         /// The game's texture animations of more than one frame as of <paramref name="update"/> (the snapshot
         /// drawn; negative: the newest), copied into <paramref name="buffer"/> (grown when too small): "TXAN",
@@ -20,5 +23,13 @@ namespace FFXU.Interop
         /// </summary>
         public int TextureAnimationsInto(long update, ref byte[] buffer) =>
             CopyInto(ffxu_texture_animations(_game, update, out var b), b, ref buffer);
+
+        /// <summary>
+        /// Lane B324: active per-character texture animation overlay layers as of <paramref name="update"/>
+        /// ("CTXA", update, record count, then per active Mat_CTA target: slot, mesh, mat, flags, layer count,
+        /// and 20-byte layer rects). Returns the byte length, or 0 when none are active.
+        /// </summary>
+        public int CharTextureAnimationsInto(long update, ref byte[] buffer) =>
+            CopyInto(ffxu_char_texture_animations(_game, update, out var b), b, ref buffer);
     }
 }

@@ -1,0 +1,353 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// FFXU (lane B324, cid-tears): live self-test for character texture animation overlays (Cid crying in hiku08 and general room census).
+#nullable enable
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using FFXU.Api;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.UI;
+using UnityEngine;
+
+namespace FFXU.Runtime
+{
+    /// <summary>
+    /// Lane B324 (<c>cid-tears</c>): drives the Cid &amp; Yuna cutscene in <c>hiku08</c> (from save 470 via
+    /// <c>--loadpack=</c>) or any room (<c>--devsave=N</c>), verifies live character texture animations
+    /// (<see cref="CharacterTextureAnimations"/>), and captures aligned Remastered + Classic (+ close-up) screenshots.
+    /// <list type="bullet">
+    /// <item><c>--selftest-char-texanim</c>: enables this check.</item>
+    /// <item><c>--char-texanim-shots=DIR</c>: directory for before/after PNGs.</item>
+    /// <item><c>--char-texanim-speed=N</c>: playback speed in target room (default 1, supports 1..4).</item>
+    /// <item><c>--char-texanim-capture-frame=F</c>: exact event frame to capture (for A/B <c>--no-char-texanim</c> matching).</item>
+    /// <item><c>--char-texanim-end-frame=F</c>: stop after reaching this event frame in <c>hiku08</c> (default 5200).</item>
+    /// <item><c>--char-texanim-tag=TAG</c>: filename prefix tag (default <c>after</c>, or <c>before</c> when <c>--no-char-texanim</c>).</item>
+    /// </list>
+    /// </summary>
+    [DefaultExecutionOrder(217)]
+    internal sealed class CharTexAnimSelfTest : MonoBehaviour
+    {
+        private const int Confirm = 0x1c;
+
+        private string? _shotDir;
+        private string _tag = "after";
+        private double _speed = 1.0;
+        private int _captureFrame = -1;
+        private int _endFrame = 5200;
+        private double _started;
+        private double _lastProgressAt;
+        private uint _lastUpdate;
+        private int _lastEventFrame = -1;
+        private bool _done, _busy;
+        private bool _inHiku08;
+        private bool _capturedMain, _capturedSecondary;
+        private double _nextTapAt;
+        private uint _lastTapUpdate;
+
+        private readonly Dictionary<ushort, string> _lastLogged = new();
+        private readonly HashSet<int> _cidTexIndices = new();
+        private readonly HashSet<string> _ctaModelsSeen = new(StringComparer.OrdinalIgnoreCase);
+        private int _cidTransitions;
+        private int _cidMaxTex = -1;
+        private int _cidCryingFrame = -1;
+        private int _capturedCount;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Install()
+        {
+            if (!GameSettings.Flag("selftest-char-texanim") || GameHost.Instance == null) return;
+            var go = new GameObject("CharTexAnim check");
+            DontDestroyOnLoad(go);
+            go.AddComponent<CharTexAnimSelfTest>();
+        }
+
+        private void Awake()
+        {
+            var dir = GameSettings.Arg("char-texanim-shots");
+            _shotDir = dir == null ? null : Path.IsPathRooted(dir) ? dir : Path.Combine(Paths.Data, dir);
+            if (_shotDir != null) Directory.CreateDirectory(_shotDir);
+
+            _tag = GameSettings.Arg("char-texanim-tag") ?? (CharacterTextureAnimations.Disabled ? "before" : "after");
+            if (double.TryParse(GameSettings.Arg("char-texanim-speed") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out double spd) && spd >= 0.5 && spd <= 8.0)
+                _speed = spd;
+            _captureFrame = GameSettings.Int("char-texanim-capture-frame", -1);
+            _endFrame = GameSettings.Int("char-texanim-end-frame", 5200);
+            _started = _lastProgressAt = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void LateUpdate()
+        {
+            if (_done || _busy || GameHost.Instance is not { } host) return;
+            if (host.Error.Length != 0) { Finish(false, host.Error); return; }
+
+            double now = Time.realtimeSinceStartupAsDouble;
+            int timeout = GameSettings.Int("selftest-timeout", 300);
+            if (now - _started > timeout)
+            {
+                Finish(false, $"timed out (inHiku08={_inHiku08}, eventFrame={_lastEventFrame}, cidTex=[{string.Join(",", _cidTexIndices)}], ctaModels={_ctaModelsSeen.Count})");
+                return;
+            }
+
+            var s = host.View.Current;
+            if (host.Game is not { } game || s == null || StateView3D.Instance is not { } world) return;
+
+            HideOverlays();
+
+            int eventFrame = (int)s.World.EventFrame;
+            if (s.Update != _lastUpdate || eventFrame != _lastEventFrame)
+            {
+                _lastUpdate = s.Update;
+                _lastEventFrame = eventFrame;
+                _lastProgressAt = now;
+            }
+            else if (now - _lastProgressAt > 15.0)
+            {
+                Finish(false, $"stalled >15s at level={s.World.Level} eventFrame={eventFrame} update={s.Update}");
+                return;
+            }
+
+            string level = s.World.Level ?? "";
+            bool isHiku08 = level.IndexOf("hiku08", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            // Fast-forward through zkrn06 / pre-cutscene FMVs (SNS_jp, SWA_jp) before hiku08.
+            if (!isHiku08)
+            {
+                if (_inHiku08)
+                {
+                    EvaluateAndFinish("left hiku08");
+                    return;
+                }
+                if (Math.Abs(game.Speed - 4.0) > 0.05) game.SetSpeed(4.0);
+                // Tap confirm politely during non-FMV dialogue if any appears before hiku08.
+                if (!s.World.PlayerControl && s.Messages.Count > 0 && now >= _nextTapAt && unchecked(s.Update - _lastTapUpdate) >= 8)
+                {
+                    if (SelfTestInput.TapIfIdle(host, Confirm, 2))
+                    {
+                        _lastTapUpdate = s.Update;
+                        _nextTapAt = now + 0.35;
+                    }
+                }
+                return;
+            }
+
+            if (!_inHiku08)
+            {
+                _inHiku08 = true;
+                Debug.Log($"ffx selftest char-texanim: entered {level} (event={s.World.Event}, story={s.World.Story}, frame={eventFrame}, speed={_speed:0.##}, disabled={CharacterTextureAnimations.Disabled})");
+            }
+            if (Math.Abs(game.Speed - _speed) > 0.05) game.SetSpeed(_speed);
+
+            // Inspect all live actors for CTA activity.
+            var cta = world.CharTexAnim;
+            ushort cidSlot = 0;
+            bool cidFound = false;
+            bool cidHasCta = false;
+            int cidMaxTexNow = -1;
+
+            var actors = s.Actors;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                string model = a.Model ?? "";
+                bool isCid = string.Equals(model, "n257", StringComparison.OrdinalIgnoreCase);
+                if (isCid) { cidSlot = a.Slot; cidFound = true; }
+
+                if (cta.TryGetSlotSummary(a.Slot, out int maxTex, out int layers, out bool uvMode))
+                {
+                    _ctaModelsSeen.Add(model);
+                    string desc = cta.DescribeSlot(a.Slot);
+                    if (!_lastLogged.TryGetValue(a.Slot, out var prev) || prev != desc)
+                    {
+                        _lastLogged[a.Slot] = desc;
+                        Debug.Log($"ffx selftest char-texanim: ef={eventFrame} upd={s.Update} slot={a.Slot} model={model} mot={a.Motion} mf={a.MotionFrame:F1} -> {desc}");
+                        if (isCid) _cidTransitions++;
+                    }
+                    if (isCid)
+                    {
+                        cidHasCta = true;
+                        cidMaxTexNow = maxTex;
+                        _cidTexIndices.Add(maxTex);
+                        if (maxTex > _cidMaxTex) _cidMaxTex = maxTex;
+                        if (maxTex >= 6 && _cidCryingFrame < 0) _cidCryingFrame = eventFrame;
+                    }
+                }
+            }
+
+            // Capture logic:
+            // 1) Explicit --char-texanim-capture-frame=F (used for matched BEFORE run with --no-char-texanim).
+            // 2) Auto capture in AFTER run when Cid first hits crying expression (tex >= 6) AND again at a second crying frame if >150 frames later.
+            if (cidFound && world.ModelsPending == 0 && !cta.Loading)
+            {
+                if (_captureFrame >= 0)
+                {
+                    if (!_capturedMain && eventFrame >= _captureFrame)
+                    {
+                        _capturedMain = true;
+                        StartCoroutine(CaptureMoment(host, world, cidSlot, eventFrame, "main"));
+                        return;
+                    }
+                }
+                else if (!CharacterTextureAnimations.Disabled && cidHasCta)
+                {
+                    if (!_capturedMain && cidMaxTexNow >= 6 && eventFrame >= 100)
+                    {
+                        _capturedMain = true;
+                        StartCoroutine(CaptureMoment(host, world, cidSlot, eventFrame, "cry1"));
+                        return;
+                    }
+                    if (_capturedMain && !_capturedSecondary && cidMaxTexNow >= 6 && _cidCryingFrame >= 0 && eventFrame >= _cidCryingFrame + 300)
+                    {
+                        _capturedSecondary = true;
+                        StartCoroutine(CaptureMoment(host, world, cidSlot, eventFrame, "cry2"));
+                        return;
+                    }
+                }
+            }
+
+            // Advance dialogue politely while in cutscene so we reach Cid's crying lines without getting stuck on a text box.
+            if (!s.World.PlayerControl && s.Messages.Count > 0 && now >= _nextTapAt && unchecked(s.Update - _lastTapUpdate) >= 12)
+            {
+                if (SelfTestInput.TapIfIdle(host, Confirm, 2))
+                {
+                    _lastTapUpdate = s.Update;
+                    _nextTapAt = now + 0.45;
+                }
+            }
+
+            // Finish once we pass _endFrame (or captured our matched before-frame) or control returns to the player.
+            if ((_captureFrame >= 0 && _capturedMain)
+                || eventFrame >= _endFrame
+                || (s.World.PlayerControl && eventFrame > 200))
+            {
+                EvaluateAndFinish($"reached eventFrame={eventFrame} control={s.World.PlayerControl}");
+            }
+        }
+
+        private IEnumerator CaptureMoment(GameHost host, StateView3D world, ushort cidSlot, int eventFrame, string label)
+        {
+            _busy = true;
+            var game = host.Game;
+            bool wasPaused = game?.IsPaused ?? false;
+            game?.SetPaused(true);
+
+            Debug.Log($"ffx selftest char-texanim: capturing moment '{label}' at ef={eventFrame} cidSlot={cidSlot} cta={world.CharTexAnim.DescribeSlot(cidSlot)}");
+
+            // 1. Remastered game camera
+            LiveLook.Set(false, "char-texanim-selftest");
+            world.CloseUp = null;
+            for (int i = 0; i < 4; i++) yield return null;
+            yield return SaveShot($"cid-{_tag}-{label}-remastered-f{eventFrame}.png");
+
+            // 2. Classic game camera (same paused frame)
+            LiveLook.Set(true, "char-texanim-selftest");
+            world.CloseUp = null;
+            for (int i = 0; i < 5; i++) yield return null;
+            yield return SaveShot($"cid-{_tag}-{label}-classic-f{eventFrame}.png");
+
+            // 3. Remastered close-up on Cid's face
+            LiveLook.Set(false, "char-texanim-selftest");
+            SetFaceCloseUp(world, cidSlot);
+            for (int i = 0; i < 4; i++) yield return null;
+            yield return SaveShot($"cid-{_tag}-{label}-closeup-remastered-f{eventFrame}.png");
+
+            // 4. Classic close-up on Cid's face
+            LiveLook.Set(true, "char-texanim-selftest");
+            SetFaceCloseUp(world, cidSlot);
+            for (int i = 0; i < 5; i++) yield return null;
+            yield return SaveShot($"cid-{_tag}-{label}-closeup-classic-f{eventFrame}.png");
+
+            // Restore camera, look, and pause state
+            world.CloseUp = null;
+            LiveLook.Set(false, "char-texanim-selftest");
+            for (int i = 0; i < 2; i++) yield return null;
+            if (!wasPaused) game?.SetPaused(false);
+            _lastProgressAt = Time.realtimeSinceStartupAsDouble;
+            _busy = false;
+        }
+
+        private IEnumerator SaveShot(string filename)
+        {
+            yield return new WaitForEndOfFrame();
+            if (_shotDir != null)
+            {
+                var tex = ScreenCapture.CaptureScreenshotAsTexture();
+                if (tex != null)
+                {
+                    var path = Path.Combine(_shotDir, filename);
+                    File.WriteAllBytes(path, tex.EncodeToPNG());
+                    UnityEngine.Object.Destroy(tex);
+                    _capturedCount++;
+                    Debug.Log($"ffx selftest char-texanim: saved {path}");
+                }
+            }
+        }
+
+        private static void SetFaceCloseUp(StateView3D world, ushort slot)
+        {
+            var root = world.ActorRoot(slot);
+            if (root == null) return;
+            Vector3 head = root.position + Vector3.up * 13.5f;
+            float dist = 9.5f;
+            if (world.ActorModel(slot) is { } model)
+            {
+                Bounds bounds = default;
+                bool any = false;
+                for (int i = 0; i < model.Parts.Count; i++)
+                {
+                    var r = model.Parts[i].Renderer;
+                    if (r == null || !r.enabled) continue;
+                    if (!any) { bounds = r.bounds; any = true; }
+                    else bounds.Encapsulate(r.bounds);
+                }
+                if (any && bounds.size.y > 0.1f)
+                {
+                    head = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * 0.85f, bounds.center.z);
+                    dist = Mathf.Clamp(bounds.size.y * 0.48f, 6.5f, 16f);
+                }
+            }
+            // Character front is -root.forward in FFXU.
+            Vector3 front = -root.forward;
+            front.y = 0f;
+            if (front.sqrMagnitude < 1e-3f) front = Vector3.forward;
+            front.Normalize();
+            Vector3 side = Vector3.Cross(Vector3.up, front).normalized;
+            Vector3 dir = (front * 0.94f + side * 0.34f).normalized;
+            world.CloseUp = (head + dir * dist + Vector3.up * (dist * 0.05f), head);
+            world.CloseUpFov = 28f;
+        }
+
+        private void EvaluateAndFinish(string reason)
+        {
+            var sortedTex = new List<int>(_cidTexIndices);
+            sortedTex.Sort();
+            string summary = $"{reason}; speed={_speed:0.##}x; disabled={CharacterTextureAnimations.Disabled}; cidTransitions={_cidTransitions}; cidMaxTex={_cidMaxTex}; cidCryFrame={_cidCryingFrame}; cidTex=[{string.Join(",", sortedTex)}]; ctaModels=[{string.Join(",", _ctaModelsSeen)}]; shots={_capturedCount}";
+            bool ok = CharacterTextureAnimations.Disabled
+                ? (_captureFrame < 0 || _capturedMain)
+                : (_cidTransitions > 0 && _cidMaxTex >= 2);
+            Finish(ok, summary);
+        }
+
+        private static void HideOverlays()
+        {
+            foreach (var o in UnityEngine.Object.FindObjectsByType<StateOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+            foreach (var o in UnityEngine.Object.FindObjectsByType<FpsOverlay>(FindObjectsSortMode.None)) o.enabled = false;
+        }
+
+        private void Finish(bool ok, string detail)
+        {
+            if (_done) return;
+            _done = true;
+            if (GameHost.Instance?.Game is { } g)
+            {
+                g.SetPaused(false);
+                g.SetSpeed(1.0);
+            }
+            if (StateView3D.Instance is { } world) world.CloseUp = null;
+            LiveLook.Set(false, "char-texanim-selftest");
+            Debug.Log($"ffx selftest char-texanim: {(ok ? "PASS" : "FAIL")} — {detail}");
+            SelfTestExit.Quit(ok ? 0 : 1);
+        }
+    }
+}
