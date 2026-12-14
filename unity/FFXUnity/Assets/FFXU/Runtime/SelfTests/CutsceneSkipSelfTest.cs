@@ -374,7 +374,9 @@ namespace FFXU.Runtime
                     if (CheckProgressStall(s, now, "choice skip phase 2")) return;
                     if (ui.Pause.Skipping)
                     {
-                        if (_unfocused && (host.Focused || !host.AutoInputHeld))
+                        if (_unfocused && host.Focused)
+                        { Finish(false, RefocusedAgain(now)); return; }
+                        if (_unfocused && !host.AutoInputHeld)
                         { Finish(false, $"--skip-unfocused: the skip did not go on unfocused: focused={host.Focused} autoInput={host.AutoInputHeld}"); return; }
                         return;
                     }
@@ -487,7 +489,9 @@ namespace FFXU.Runtime
                 case 2:
                     // Lane B322: unfocused, the skip must run exactly as focused: speed, notice and input hold. While it
                     // runs only: on the frame it ends by itself the notice is gone and the speed is back, as below.
-                    if (ui.Pause.Skipping && _unfocused && (host.Focused || !host.AutoInputHeld
+                    if (ui.Pause.Skipping && _unfocused && host.Focused)
+                    { Finish(false, RefocusedAgain(now)); return; }
+                    if (ui.Pause.Skipping && _unfocused && (!host.AutoInputHeld
                         || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6 || !ui.Pause.SkipNoticeShown))
                     {
                         Finish(false, $"--skip-unfocused: the skip did not go on unfocused: focused={host.Focused} autoInput={host.AutoInputHeld} speed={game.Speed:0.##} notice={ui.Pause.SkipNoticeShown} '{ui.Pause.SkipNotice}' ({Describe(s)})");
@@ -531,6 +535,12 @@ namespace FFXU.Runtime
 
         /// <summary>Lane B322: the window loses the focus right after the skip started, as a window manager takes it.
         /// False when the check ended (no input hold stands in for the focus).</summary>
+        /// <summary>Lane B322: the desktop gave the window its focus back while the skip still ran (a window of the test
+        /// box's desktop closed), so the run was not unfocused throughout: the check asks for the run again.</summary>
+        private string RefocusedAgain(double now) =>
+            $"--skip-unfocused: the window was focused again at t={now - _started:F2} s while the skip still ran (the desktop "
+            + "gave the focus back; see the \"focus gained\" line): not a clean unfocused run, run it again";
+
         private bool LoseFocusForUnfocused(GameHost host, Snapshot s, double now)
         {
             if (!host.AutoInputHeld)
