@@ -1807,7 +1807,7 @@ namespace FFXU.Runtime.UI
             {
                 int itemId = BasicSphereItems[i];
                 int count = HeldCountOf(itemId);
-                string basicFull = _lastText != null ? _lastText.Kernel(itemId) : "";
+                string basicFull = SphereGridStock.SafeKernelName(_lastText, itemId);
                 if (string.IsNullOrEmpty(basicFull)) basicFull = BasicSphereTags[i];
                 _stockChips[i].SetFullName(basicFull);
                 _stockChips[i].SetCount(count);
@@ -1855,7 +1855,7 @@ namespace FFXU.Runtime.UI
                 fullName = cached.FullName;
                 return;
             }
-            string gameName = _lastText != null ? _lastText.Kernel(sp.ItemId) : "";
+            string gameName = SphereGridStock.SafeKernelName(_lastText, sp.ItemId);
             fullName = !string.IsNullOrEmpty(gameName) ? gameName : $"#{sp.ItemId:x}";
             shortTag = SphereGridStock.ShortTag(gameName, in sp, _sphereCommonPrefix, _sphereCommonSuffix);
             if (!string.IsNullOrEmpty(gameName))
