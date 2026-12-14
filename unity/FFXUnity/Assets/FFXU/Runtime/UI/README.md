@@ -978,8 +978,18 @@ A run of FFXU's own input goes on while another window has the focus. Its owner 
 (`Runtime/AutoInputHold.cs`) in step each tick: `Sync(host, want)` takes the host's auto-input the tick the run
 starts and gives it back the tick it ends, is cancelled, is blocked or its view closes. While it is held the
 native game is told its window is active and the run's taps go (`GameInput.Gates`); the player's own keys, mouse
-and pads still wait for the window. The host drops every hold when it fails, and switches the input off when the
-UI's tick fails twice (`GameHost.DisableAutoInput`).
+and pads still wait for the window. The host drops every hold when it fails.
+
+A failure of the UI's tick that goes on keeps the views after its line from ever ticking, so a run there
+could never let its hold go. Two ticks failing in a row switch FFXU's own input off and drop every hold
+(`GameHost.DisableAutoInput`); a failure that stands alone switches nothing off (the views all tick
+again), and after `GameHost.AutoInputRecoveryTicks` (60) clean ticks the input is allowed again, a run
+that still goes taking its hold on its next tick. Each tick tells the host it began first thing in its
+try (`UiTickBegan`), so a room load's early returns are clean ticks; the catch asks `UiTickFailed`,
+which does not look at the once-only flag the battle's followers share with the tick. The log has the
+exception that tripped the switch, then
+`ffx input: FFXU's own input is switched off (the UI's tick failed two ticks running)`, and later
+`ffx input: FFXU's own input is allowed again`.
 
 Owners: the cutscene skip (`PauseView`, B322), every goal of the Sphere Grid driver (`SphereGridView.Pump`), the
 cloister skip (`CloisterView.Tick`, `CloisterRules.SendsInput`), auto Tech Copy (`Ui`, while the match record says

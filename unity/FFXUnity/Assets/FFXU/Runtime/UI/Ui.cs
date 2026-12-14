@@ -585,6 +585,9 @@ namespace FFXU.Runtime.UI
             if (_autoTechCopy != autoTechCopy) { _autoTechCopy = autoTechCopy; game.SetBlitzAutoTechCopy(autoTechCopy); }
             try
             {
+                // Lane B332 review: first thing, before any early return (a room load's frames are clean ticks). The host
+                // counts the ticks: its switched-off input comes back after a run of clean ones (GameHost.UiTickBegan).
+                GameHost.Instance?.UiTickBegan();
                 if (!_startup)
                 {
                     _startup = true;
@@ -749,13 +752,19 @@ namespace FFXU.Runtime.UI
             }
             catch (Exception e)
             {
-                if (_reportedFailure)
+                // Lane B332 review: a failure that goes on keeps the views after its line from ever ticking, so a run of FFXU's
+                // own input there could never let its hold go. The host switches that input off and drops every hold when this
+                // tick and the one before it both failed (GameHost.UiTickFailed), and lets it come back after clean ticks. A
+                // failure that stands alone switches nothing off: the views all tick again. The once-only flag below is not
+                // asked here (the battle's followers share it: one of theirs, then this tick's first failure, is no pair), so
+                // the tick that switches the input off is logged whatever was logged before it.
+                if (GameHost.Instance is { } failed && failed.UiTickFailed() && !failed.AutoInputOff)
                 {
-                    // Lane B332: the tick failed again. A view after the failing line may never pump again, so a run of FFXU's
-                    // own input could never let its hold go: every hold goes and none is taken again this session.
-                    GameHost.Instance?.DisableAutoInput();
+                    Debug.LogException(e);
+                    failed.DisableAutoInput();
                     return;
                 }
+                if (_reportedFailure) return;
                 _reportedFailure = true;
                 Debug.LogException(e);
             }
