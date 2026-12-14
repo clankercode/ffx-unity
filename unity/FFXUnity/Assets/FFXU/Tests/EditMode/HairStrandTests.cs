@@ -325,6 +325,21 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void PausedTheStrandTurnsWithTheHead()
+        {
+            // The game clock stands still (a battle close-up, a held menu) while the skeleton still moves: a strand
+            // hanging from a turning head must stay in its authored place on the head, not keep its old world direction
+            // (Yuna's beaded tie swung 1 unit off its rest shape, into her hair, in battle close-ups).
+            var st = Strand(new Vector3(0, 10, 0), new Vector3(0, -1, .3f));
+            Run(st, Vector3.down, 1f, 60f);
+            Assert.Less(st.LastMaxOffset, 1e-3f, "settled on the authored shape");
+            var turn = Quaternion.AngleAxis(30f, Vector3.up);
+            for (int k = 0; k < K; k++) st.Rest[k] = st.Rest[0] + turn * (st.Rest[k] - st.Rest[0]);
+            HairStrandSolver.Step(st, Vector3.down, None, float.NegativeInfinity, 0f, snap: false);
+            Assert.Less(st.LastMaxOffset, 1e-3f, "paused, the strand turns with the head");
+        }
+
+        [Test]
         public void TheRootStaysOnTheSkinWhateverTheChainDoes()
         {
             var st = Strand(new Vector3(0, 1, 0), Vector3.right);
