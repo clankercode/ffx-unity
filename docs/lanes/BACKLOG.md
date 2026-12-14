@@ -5,6 +5,13 @@ entry, move it into that lane's brief and delete it here.
 
 ## Dev tools
 
+- **x-boss hold lock outlives its run** (lead, 2026-12-14 20:5x; found by the B336 review). The remote `bash -s`
+  runner of `tools/xleft.sh --host x-boss` keeps fd 7 on `~/.ffxu-mp-hold.lock` after tmc exits. When the ssh client
+  goes away first, the runner stays, blocked writing to a dead pipe, and holds the lock: three finished runs
+  (spectral-keeper-review, double-input-speed-review, speaker-names-2) held it for ~50 min, every later x-boss run
+  waited, and the lead killed them by PID. Fix: close fd 7 (`exec 7>&-`) as soon as tmc exits, cap the runner with
+  a timeout, and have the queue drop a holder whose tmc instance has exited; a test with a dropped ssh client.
+
 - **`fast_paths_battle_ab` fails on a loaded machine** (lead, 2026-12-10 17:1x, B219 post-land) → **lane B222
   `battle-ab-load`** (Sonnet medium, started 17:1x). At load 85-87 on 32 cores it failed twice in a row. In run 1 the
   control (fast paths on, twice) differed from event 0, so the battle did not repeat itself at all; in run 2 the control
