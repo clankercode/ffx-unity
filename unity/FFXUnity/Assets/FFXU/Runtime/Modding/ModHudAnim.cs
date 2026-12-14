@@ -1301,6 +1301,8 @@ namespace FFXU.Modding
             public float PrevOffset;
             public float PrevOffsetX;
             public bool WasPlaced;
+            public ModHudAvoidHud AvoidHud;
+            public bool HasAvoidHud;
         }
 
         public struct Output
@@ -1350,16 +1352,15 @@ namespace FFXU.Modding
             var viewport = new Rect(inset, inset, Mathf.Max(0f, layerW - 2f * inset), Mathf.Max(0f, layerH - 2f * inset));
             int hudCount = hudKeepOuts.Length;
 
-            // Stack-allocated keep-out list (HUD + boss band + up to 16 placed fiends; zero heap alloc).
+            // Stack-allocated keep-out list: [0..hudValidCount) are HUD chrome keep-outs, [hudValidCount..staticCount)
+            // is bossBand, [staticCount..totalKeepOuts) are previously placed fiend plates (zero heap alloc).
             const int MaxKeepOuts = 64;
             Span<HudKeepOut> keepOuts = stackalloc HudKeepOut[MaxKeepOuts];
-            int staticCount = 0;
-            if (hudMode == ModHudAvoidHud.MoveUp)
-            {
-                for (int h = 0; h < hudCount && staticCount < MaxKeepOuts; h++)
-                    if (hudKeepOuts[h].IsValid)
-                        keepOuts[staticCount++] = hudKeepOuts[h];
-            }
+            int hudValidCount = 0;
+            for (int h = 0; h < hudCount && hudValidCount < MaxKeepOuts; h++)
+                if (hudKeepOuts[h].IsValid)
+                    keepOuts[hudValidCount++] = hudKeepOuts[h];
+            int staticCount = hudValidCount;
             if (hasBossBand && bossBand.width > 0.5f && bossBand.height > 0.5f && staticCount < MaxKeepOuts)
                 keepOuts[staticCount++] = new HudKeepOut(bossBand, HudAvoidDir.Vertical, screenEdge: false);
 
@@ -1373,6 +1374,7 @@ namespace FFXU.Modding
                 float baseTop = Mathf.Clamp(b.HeadY - gap - b.Height, inset, layerH - inset - b.Height);
                 var baseRect = new Rect(cx - half, baseTop, half * 2f, b.Height);
 
+                var mode = b.HasAvoidHud ? b.AvoidHud : hudMode;
                 int totalKeepOuts = staticCount;
                 if (overlap == ModHudOverlap.Stack)
                 {
@@ -1381,19 +1383,22 @@ namespace FFXU.Modding
                 }
 
                 // Stateless target offset from baseRect -> temporally eased over dt (zero feedback oscillation).
-                Vector2 targetOff = HudAvoidance.Resolve(baseRect, keepOuts.Slice(0, totalKeepOuts), viewport,
+                var activeKeepOuts = mode == ModHudAvoidHud.MoveUp
+                    ? keepOuts.Slice(0, totalKeepOuts)
+                    : keepOuts.Slice(hudValidCount, totalKeepOuts - hudValidCount);
+                Vector2 targetOff = HudAvoidance.Resolve(baseRect, activeKeepOuts, viewport,
                     gap, margin, b.PrevOffset, b.WasPlaced);
                 Vector2 curOff = HudAvoidance.StepOffset(new Vector2(b.PrevOffsetX, b.PrevOffset), targetOff, b.WasPlaced, motion);
                 var finalRect = HudAvoidance.ClampToViewport(
                     new Rect(baseRect.x + curOff.x, baseRect.y + curOff.y, baseRect.width, baseRect.height), viewport);
 
                 float alpha = 1f;
-                if (hudMode == ModHudAvoidHud.Fade || hudMode == ModHudAvoidHud.Hide)
+                if (mode == ModHudAvoidHud.Fade || mode == ModHudAvoidHud.Hide)
                 {
                     for (int h = 0; h < hudCount; h++)
                     {
                         if (!hudKeepOuts[h].IsValid || !Intersects(finalRect, hudKeepOuts[h].Bounds)) continue;
-                        alpha = hudMode == ModHudAvoidHud.Hide ? 0f : hudFade;
+                        alpha = mode == ModHudAvoidHud.Hide ? 0f : hudFade;
                         break;
                     }
                 }

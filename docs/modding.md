@@ -195,6 +195,7 @@ ffxu.ui.window("counter", {
   width = 230,               -- 0 or none: as wide as its contents; height likewise
   show = "field",            -- "field", "battle", "menus" (the game's own menus), "always", or a table of them
   follow = nil,              -- a battler's index: the window floats over its drawn head instead, each frame (area "full" suits it)
+  avoid_hud = nil,           -- smooth HUD keep-out avoidance: defaults to false for fixed anchors, true for follow windows
   on_key = function(key) end, -- keys pressed while the pointer is over the window ("H", "Digit1", "Space")
   items = {
     {"text", "Hello", size = 18, color = "gold", bold = true, align = "center"},

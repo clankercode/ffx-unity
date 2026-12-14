@@ -795,5 +795,215 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(go);
             }
         }
+
+        [Test]
+        public void CaptureHelperShowsQuestionMarkForEmptyNameBeforeDecode()
+        {
+            string bundledRoot = Path.Combine(Application.streamingAssetsPath, "mods");
+            if (!Directory.Exists(Path.Combine(bundledRoot, "capture-helper"))) Assert.Ignore("capture-helper mod missing");
+            var host = new ModHost(_services, _state, id => id == "capture-helper" ? true : (bool?)false, () => 0);
+            host.LoadAll(_tempDir, bundledRoot);
+            var mod = host.Find("capture-helper");
+            Assert.That(mod.Running, Is.True, mod.Error);
+
+            var tracker = new RonsoTracker();
+            _state.ArenaKnown = true;
+            _state.Battle = true;
+            _state.CaptureReady = true;
+            _state.Battlers.Add(new ModBattler { Index = 20, Name = "", Enemy = true, ArenaId = 13, Captures = 0 });
+            _state.Update = 1;
+            tracker.Update(_state, true, host);
+            host.Fire(ModEvent.Update);
+
+            Assert.That(mod.OpenWindows[0].Items[0].Text, Is.EqualTo("?"),
+                "empty undecoded enemy name must display '?' rather than blank");
+
+            var e0 = _state.Battlers[0];
+            e0.Name = "Skoll";
+            _state.Battlers[0] = e0;
+            _state.Update = 2;
+            tracker.Update(_state, false, host);
+
+            Assert.That(mod.OpenWindows[0].Items[0].Text, Is.EqualTo("Skoll"),
+                "capture panel must refresh from '' -> '?' -> 'Skoll' once name decodes");
+        }
+
+        [Test]
+        public void FixedAnchorUserModStaysPutAndAvoidAnchoredRightAnchorDoesNotDiverge()
+        {
+            using var panel = new TestUiPanel(1600, 900);
+            var layer = new VisualElement();
+            layer.style.position = Position.Absolute;
+            layer.style.left = 0; layer.style.top = 0; layer.style.right = 0; layer.style.bottom = 0;
+            panel.Root.Add(layer);
+
+            // Visible minimap at top-right (180x180 at right:22, top:22)
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            var corner = new VisualElement();
+            corner.style.position = Position.Absolute;
+            corner.style.right = 22; corner.style.top = 22; corner.style.width = 180; corner.style.height = 180;
+            var pictureType = typeof(MapView).GetNestedType("Picture", any);
+            var picture = (VisualElement)Activator.CreateInstance(pictureType, nonPublic: true);
+            picture.style.display = DisplayStyle.Flex;
+            layer.Add(corner);
+            layer.Add(picture);
+            panel.Layout();
+
+            // Write a user mod with a fixed top_right anchor (never asked for avoid_hud) and an opt-in right-edge window
+            string userModDir = Path.Combine(_tempDir, "user-fixed");
+            Directory.CreateDirectory(userModDir);
+            File.WriteAllText(Path.Combine(userModDir, "mod.toml"),
+                "id = \"user-fixed\"\nname = \"User Fixed\"\nversion = \"1.0.0\"\napi = 11\nenabled = true\n");
+            File.WriteAllText(Path.Combine(userModDir, "main.lua"),
+                "ffxu.ui.window('fixed', { anchor = 'top_right', x = 0, y = 0, width = 200, show = 'field', items = { {'text', 'Fixed'} } })\n" +
+                "ffxu.ui.window('opt_right', { anchor = 'right', x = 0, y = 0, width = 200, show = 'field', avoid_hud = true, items = { {'text', 'Opt'} } })\n");
+
+            var host = new ModHost(_services, _state, _ => true, () => 0);
+            host.LoadAll(_tempDir, Path.Combine(_tempDir, "empty-bundled"));
+            var mod = host.Find("user-fixed");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+
+            var modWindowsType = typeof(ModHost).Assembly.GetType("FFXU.Modding.ModWindows");
+            var windows = Activator.CreateInstance(modWindowsType, any, null, new object[] { host }, null);
+            modWindowsType.GetField("_safe", any).SetValue(windows, layer);
+            modWindowsType.GetField("_full", any).SetValue(windows, layer);
+            var tickAnchored = modWindowsType.GetMethod("TickAnchored", any);
+            var snapDefault = Activator.CreateInstance(tickAnchored.GetParameters()[0].ParameterType);
+
+            var go = new GameObject("MapViewFixedTest");
+            var prevInstance = MapView.Instance;
+            try
+            {
+                var mv = go.AddComponent<MapView>();
+                typeof(MapView).GetProperty("Instance", any).SetValue(null, mv);
+                typeof(MapView).GetField("_corner", any).SetValue(mv, corner);
+                typeof(MapView).GetField("_picture", any).SetValue(mv, picture);
+                typeof(MapView).GetField("_shown", any).SetValue(mv, 1f);
+
+                // Also place a tall top-right minimap obstacle overlapping y=450 so 'right' anchor gets pushed
+                corner.style.height = 500;
+                panel.Layout();
+
+                for (int f = 0; f < 30; f++)
+                {
+                    tickAnchored.Invoke(windows, new[] { snapDefault, (object)false, false, false, 1.0 + f / 60.0, false });
+                    panel.Layout();
+                }
+
+                // Inspect the views' live worldBounds
+                var viewsField = modWindowsType.GetField("_views", any).GetValue(windows);
+                var tryGet = viewsField.GetType().GetMethod("TryGetValue");
+                ModWindow fixedW = null, rightW = null;
+                foreach (var w in host.Windows)
+                {
+                    if (w.Id == "fixed") fixedW = w;
+                    if (w.Id == "opt_right") rightW = w;
+                }
+                Assert.That(fixedW, Is.Not.Null);
+                Assert.That(rightW, Is.Not.Null);
+                Assert.That(fixedW.AvoidHud, Is.False, "anchored window without avoid_hud must default to false");
+                Assert.That(rightW.AvoidHud, Is.True, "anchored window with avoid_hud = true must opt in");
+
+                var argsFixed = new object[] { fixedW, null };
+                tryGet.Invoke(viewsField, argsFixed);
+                var fixedRoot = (VisualElement)argsFixed[1].GetType().GetField("Root", any).GetValue(argsFixed[1]);
+                // Fixed-anchor user mod that never asked for avoid_hud MUST stay at top = 16 with zero translate
+                Assert.That(fixedRoot.style.translate.value.y.value, Is.EqualTo(0f).Within(1e-3f),
+                    "fixed-anchor user mod must not be translated");
+                Assert.That(fixedRoot.worldBound.y, Is.EqualTo(16f).Within(1f),
+                    $"user mod with fixed top_right anchor must sit at y=16 without avoid_hud (got {fixedRoot.worldBound})");
+
+                // Opt-in right-edge window must clear the obstacle without runaway AvoidOffset drift and without marginLeft mutation
+                var argsRight = new object[] { rightW, null };
+                tryGet.Invoke(viewsField, argsRight);
+                var rightRoot = (VisualElement)argsRight[1].GetType().GetField("Root", any).GetValue(argsRight[1]);
+                var rightOff = (Vector2)argsRight[1].GetType().GetField("AvoidOffset", any).GetValue(argsRight[1]);
+                Assert.That(HudAvoidance.Intersects(rightRoot.worldBound, corner.worldBound), Is.False,
+                    $"opt-in right anchor must clear obstacle (window={rightRoot.worldBound}, obstacle={corner.worldBound})");
+                Assert.That(Mathf.Abs(rightOff.x), Is.LessThan(600f), $"AvoidOffset.x must not diverge (got {rightOff})");
+                Assert.That(Mathf.Abs(rightOff.y), Is.LessThan(600f), $"AvoidOffset.y must not diverge (got {rightOff})");
+                Assert.That(rightRoot.style.marginLeft.value.value, Is.EqualTo(0f).Within(1e-3f),
+                    "avoidance must use translate, never marginLeft (no layout rebuilds)");
+                Assert.That(rightRoot.style.marginTop.value.value, Is.EqualTo(0f).Within(1e-3f),
+                    "avoidance must use translate, never marginTop (no layout rebuilds)");
+            }
+            finally
+            {
+                typeof(MapView).GetProperty("Instance", any).SetValue(null, prevInstance);
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void PerGroupAvoidHudNoneStaysUnpushedBesideMoveUpGroup()
+        {
+            var hud = new[] { new HudKeepOut(new Rect(24f, 520f, 580f, 380f), HudAvoidDir.Up, true) };
+            var inputs = new[]
+            {
+                new HudFollowLayout.Input
+                {
+                    Slot = 0, HeadX = 150f, HeadY = 560f, Width = 180f, Height = 26f, Depth = 10f,
+                    AvoidHud = ModHudAvoidHud.MoveUp, HasAvoidHud = true,
+                },
+                new HudFollowLayout.Input
+                {
+                    Slot = 1, HeadX = 460f, HeadY = 560f, Width = 180f, Height = 26f, Depth = 20f,
+                    AvoidHud = ModHudAvoidHud.None, HasAvoidHud = true,
+                },
+            };
+            var outputs = new HudFollowLayout.Output[2];
+            int n = HudFollowLayout.Place(inputs, 2, hud, false, default, 1600f, 900f, 8f, 8f,
+                ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 1f, outputs);
+            Assert.That(n, Is.EqualTo(2));
+            Assert.That(HudAvoidance.Intersects(outputs[0].Rect, hud[0].Bounds), Is.False,
+                "MoveUp group must clear the command menu");
+            // Group 1 opted out of HUD avoidance (avoid_hud = none), so its rect stays at its exact base head position (560 - 8 - 26 = 526)
+            Assert.That(outputs[1].Rect.y, Is.EqualTo(526f).Within(1e-3f),
+                $"AvoidHud.None group must not be pushed by HUD keep-outs (got {outputs[1].Rect})");
+        }
+
+        [Test]
+        public void BattleAvoidanceCostAndAllocationsWithBossBars()
+        {
+            var keepOuts = new[]
+            {
+                new HudKeepOut(new Rect(24f, 640f, 340f, 236f), HudAvoidDir.Up, true),    // command menu
+                new HudKeepOut(new Rect(24f, 580f, 340f, 52f), HudAvoidDir.Up, true),     // help box
+                new HudKeepOut(new Rect(1220f, 720f, 356f, 156f), HudAvoidDir.Up, true),  // party HP
+                new HudKeepOut(new Rect(1430f, 24f, 146f, 680f), HudAvoidDir.Left, true), // CTB bar
+                new HudKeepOut(new Rect(730f, 4f, 140f, 24f), HudAvoidDir.Down, true),    // camera bar
+                new HudKeepOut(new Rect(16f, 72f, 230f, 120f), HudAvoidDir.Right, true),  // capture panel
+                new HudKeepOut(new Rect(10f, 10f, 134f, 40f), HudAvoidDir.Down, true),    // FPS HUD
+            };
+            var bossBand = new Rect(440f, 96f, 720f, 86f);
+            var inputs = new[]
+            {
+                new HudFollowLayout.Input { Slot = 0, HeadX = 180f, HeadY = 590f, Width = 180f, Height = 22f, Depth = 10f, WasPlaced = true, AvoidHud = ModHudAvoidHud.MoveUp, HasAvoidHud = true },
+                new HudFollowLayout.Input { Slot = 1, HeadX = 760f, HeadY = 480f, Width = 180f, Height = 22f, Depth = 12f, WasPlaced = true, AvoidHud = ModHudAvoidHud.MoveUp, HasAvoidHud = true },
+                new HudFollowLayout.Input { Slot = 2, HeadX = 1400f, HeadY = 420f, Width = 180f, Height = 22f, Depth = 14f, WasPlaced = true, AvoidHud = ModHudAvoidHud.MoveUp, HasAvoidHud = true },
+                new HudFollowLayout.Input { Slot = 3, HeadX = 780f, HeadY = 160f, Width = 180f, Height = 22f, Depth = 16f, WasPlaced = true, AvoidHud = ModHudAvoidHud.MoveUp, HasAvoidHud = true },
+            };
+            var outputs = new HudFollowLayout.Output[4];
+            float motion = HudFollowLayout.EaseAlpha(1.0 / 60.0);
+
+            for (int i = 0; i < 16; i++)
+                HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
+                    ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
+
+            long beforeAlloc = AllocCounter.Available ? AllocCounter.TotalBytes() : 0;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            const int frames = 1000;
+            for (int i = 0; i < frames; i++)
+                HudFollowLayout.Place(inputs, 4, keepOuts, true, bossBand, 1600f, 900f, 6.7f, 6.7f,
+                    ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, motion, outputs);
+            long ticks = System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+            long alloc = AllocCounter.Available ? AllocCounter.TotalBytes() - beforeAlloc : 0;
+            double usPerFrame = ticks * 1_000_000.0 / System.Diagnostics.Stopwatch.Frequency / frames;
+            UnityEngine.Debug.Log($"[HudAvoidance bench] 4 fiends + boss band + 7 keep-outs: {usPerFrame:F2} us/frame, {alloc} B over {frames} frames");
+            if (AllocCounter.Available)
+                Assert.That(alloc, Is.EqualTo(0), $"HudFollowLayout.Place must allocate 0 bytes in steady state (allocated {alloc} B)");
+            Assert.That(usPerFrame, Is.LessThan(200.0), $"HudFollowLayout.Place should stay well under 200 us/frame (got {usPerFrame:F2} us)");
+        }
     }
 }
