@@ -25,6 +25,11 @@ namespace FFXU.Interop
     {
         public const uint FlagUiActive = 1u << 0;
         public const uint FlagUiSuppressed = 1u << 1;
+        /// <summary>
+        /// Lane B341: all active 2D layers in the current scene have their Phyre draw record unlinked
+        /// (<c>*(*(mesh + 0x1c) + 0x1c) == 0</c>, e.g. <c>PhyreScene_resetMapObjects_0065f0e0</c> via <c>Native_802d</c>).
+        /// </summary>
+        public const uint FlagLayersUnlinked = 1u << 2;
         private const int HeaderLen = 16;
         private const int EntryLen = 24;
         /// <summary>Lane B214: the change counter the plug-in ends its buffer with.</summary>
@@ -43,6 +48,12 @@ namespace FFXU.Interop
         /// <summary>True when FFX's <c>PhyreScene_DrawUIPrerenderScene</c> draws the UI prerender pass this frame.</summary>
         public bool UiDrawn(bool battle) => (Flags & FlagUiActive) != 0 && ((Flags & FlagUiSuppressed) == 0 || battle);
 
+        /// <summary>
+        /// Lane B341: true when <c>PhyreScene_resetMapObjects</c> (<c>Native_802d</c>) has unlinked the active 2D
+        /// layers' draw records so Phyre draws none of them even though <c>SCENE_2D_TABLE</c>'s <c>shown</c> byte stays 1.
+        /// </summary>
+        public bool LayersUnlinked => (Flags & FlagLayersUnlinked) != 0;
+
         public bool TryGet(int scene, int id, out LayerRuntimeState state)
         {
             for (int i = 0; i < Entries.Count; i++)
@@ -54,9 +65,11 @@ namespace FFXU.Interop
             return false;
         }
 
-        /// <summary>Nothing held: no entries, no counter.</summary>
+        /// <summary>Nothing held: no entries, no flags, no counter.</summary>
         internal void Reset()
         {
+            Update = 0;
+            Flags = 0;
             Entries.Clear();
             HasVersion = false;
             Version = 0;

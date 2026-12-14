@@ -386,5 +386,74 @@ namespace FFXU.Tests
                 Assert.That(tr.x + size.x, Is.EqualTo(box + (400f - 32f) * hs).Within(1e-2f), $"{vw}x{vh} anchor 2");
             }
         }
+
+        [Test]
+        public void UnlinkedTwoDLayersDoNotDrawAndDepthPrepassAppliesLayerAlpha()
+        {
+            // Lane B341: PhyreScene_resetMapObjects (Native_802d, Spectral Keeper dome02_00.bin / dome0200 / dome0500 / ikai0100)
+            // clears *(*(mesh + 0x1c) + 0x1c) while SCENE_2D_TABLE's shown byte and PhyreScene +0x93c stay 1.
+            var buf = new byte[16 + 24];
+            buf[0] = (byte)'L'; buf[1] = (byte)'Y'; buf[2] = (byte)'R'; buf[3] = (byte)'S';
+            BitConverter.TryWriteBytes(buf.AsSpan(4, 4), 200u);
+            BitConverter.TryWriteBytes(buf.AsSpan(8, 4), LayerStates.FlagLayersUnlinked);
+            BitConverter.TryWriteBytes(buf.AsSpan(12, 4), 1u);
+            BitConverter.TryWriteBytes(buf.AsSpan(16, 2), (short)0);
+            BitConverter.TryWriteBytes(buf.AsSpan(18, 2), (short)1);
+            BitConverter.TryWriteBytes(buf.AsSpan(20, 4), 1f);
+            BitConverter.TryWriteBytes(buf.AsSpan(24, 4), 1f);
+            BitConverter.TryWriteBytes(buf.AsSpan(36, 4), 1f);
+
+            var states = new LayerStates();
+            Assert.That(states.Parse(buf), Is.True);
+            Assert.That(states.LayersUnlinked, Is.True);
+
+            // Normal 2D room (dome02 in Spectral Keeper): unlinked hides all 2D layers even though loaded & drawn are true
+            Assert.That(MapLayers.ShouldDrawLayers(loaded: true, uiOverlay: false, drawn: true, uiPrerenderDrawn: false, layersUnlinked: true), Is.False);
+            Assert.That(MapLayers.ShouldDrawLayers(loaded: true, uiOverlay: false, drawn: true, uiPrerenderDrawn: false, layersUnlinked: false), Is.True);
+
+            // UI prerender overlay also stops drawing if unlinked
+            Assert.That(MapLayers.ShouldDrawLayers(loaded: true, uiOverlay: true, drawn: false, uiPrerenderDrawn: true, layersUnlinked: true), Is.False);
+            Assert.That(MapLayers.ShouldDrawLayers(loaded: true, uiOverlay: true, drawn: false, uiPrerenderDrawn: true, layersUnlinked: false), Is.True);
+
+            // ClassicSurface.hlsl's FFXU_DEPTH_NORMALS / DepthOnly FFX_LAYER path must multiply _LayerAlpha before clip,
+            // matching UniversalForward so MapPartSetAlpha fades do not leave phantom depth/normal cards.
+            string hlslPath = System.IO.Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/ClassicSurface.hlsl");
+            string hlsl = System.IO.File.ReadAllText(hlslPath);
+            int dnStart = hlsl.IndexOf("#if FFXU_DEPTH_NORMALS", StringComparison.Ordinal);
+            int dnEnd = hlsl.IndexOf("return FfxuEncodeDepthNormal", dnStart, StringComparison.Ordinal);
+            Assert.That(dnStart, Is.GreaterThan(0));
+            Assert.That(dnEnd, Is.GreaterThan(dnStart));
+            string dnBlock = hlsl.Substring(dnStart, dnEnd - dnStart);
+            Assert.That(dnBlock, Does.Contain("lc.a*=_LayerAlpha;"),
+                "DepthOnly / DepthNormals FFX_LAYER pass must apply _LayerAlpha before clip");
+        }
+
+        [Test]
+        public void LayerStatesResetClearsFlagsAndUpdateOnUnloadedRead()
+        {
+            var buf = new byte[16 + 24 + 4];
+            buf[0] = (byte)'L'; buf[1] = (byte)'Y'; buf[2] = (byte)'R'; buf[3] = (byte)'S';
+            BitConverter.TryWriteBytes(buf.AsSpan(4, 4), 200u);
+            BitConverter.TryWriteBytes(buf.AsSpan(8, 4), LayerStates.FlagLayersUnlinked | LayerStates.FlagUiActive);
+            BitConverter.TryWriteBytes(buf.AsSpan(12, 4), 1u);
+            BitConverter.TryWriteBytes(buf.AsSpan(40, 4), 7u);
+
+            var states = new LayerStates();
+            Assert.That(states.Parse(buf), Is.True);
+            Assert.That(states.LayersUnlinked, Is.True);
+            Assert.That(states.UiDrawn(battle: true), Is.True);
+            Assert.That(states.Update, Is.EqualTo(200u));
+
+            // 4-byte counter-only response (no 2D layers loaded): must clear stale flags and update
+            var unloaded = new byte[4];
+            BitConverter.TryWriteBytes(unloaded, 8u);
+            Assert.That(states.Parse(unloaded), Is.False);
+            Assert.That(states.HasVersion, Is.True);
+            Assert.That(states.Version, Is.EqualTo(8u));
+            Assert.That(states.Flags, Is.EqualTo(0u));
+            Assert.That(states.LayersUnlinked, Is.False);
+            Assert.That(states.UiDrawn(battle: true), Is.False);
+            Assert.That(states.Update, Is.EqualTo(0u));
+        }
     }
 }
