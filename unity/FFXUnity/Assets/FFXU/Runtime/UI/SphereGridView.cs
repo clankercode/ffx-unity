@@ -220,6 +220,7 @@ namespace FFXU.Runtime.UI
         private bool _lastVanillaBg;
         private float _lastMaxHeightArea = -1f;
         private float _lastFooterMaxAreaW = -1f;
+        private float _lastInspMaxW = -1f;
         private float _lastDockTop = -1f;
         private int _topBarDensity = -1;
         internal const float CompactTopBarWidth = 1140f;
@@ -501,6 +502,7 @@ namespace FFXU.Runtime.UI
             _panelRowsHost = new VisualElement { pickingMode = PickingMode.Ignore };
             _panelRowsHost.AddToClassList("sg-panel-rows");
             _panelBox.Add(_panelRowsHost);
+            _panelBox.RegisterCallback<GeometryChangedEvent>(_ => SyncInspectorMaxWidth());
             Ui.Show(_panelBox, false);
             _dockArea.Add(_panelBox);
 
@@ -1010,6 +1012,7 @@ namespace FFXU.Runtime.UI
                     _lastZoomPct = -1;
                     _lastMaxHeightArea = -1f;
                     _lastFooterMaxAreaW = -1f;
+                    _lastInspMaxW = -1f;
                     _lastDockTop = -1f;
                     _lastCanvasSize = Vector2.zero;
                     _hasVisualHash = false;
@@ -1041,6 +1044,7 @@ namespace FFXU.Runtime.UI
             {
                 _panel.Close();
                 Ui.Show(_panelBox, false);
+                SyncInspectorMaxWidth();
             }
 
             int boardBytes = game == null ? 0 : game.SphereGridBoard(_boardRecord);
@@ -1168,7 +1172,24 @@ namespace FFXU.Runtime.UI
             _hoverBox.style.maxWidth = hoverMaxW;
             _hoverChipRow.SetBoxMaxWidth(hoverMaxW);
 
-            float inspMaxW = Mathf.Clamp(areaWidth - 392f, 300f, Mathf.Max(300f, areaWidth - 36f));
+            SyncInspectorMaxWidth(areaWidth);
+        }
+
+        private void SyncInspectorMaxWidth(float areaWidth = -1f)
+        {
+            if (areaWidth <= 100f)
+                areaWidth = _lastFooterMaxAreaW > 100f ? _lastFooterMaxAreaW : _canvasEl.contentRect.width;
+            if (areaWidth <= 100f) return;
+
+            float dockW = Mathf.Max(220f, areaWidth - 36f);
+            bool panelWide = _panelBox.style.display != DisplayStyle.None && _panelBox.ClassListContains("sg-panel-wide");
+            float rightReserve = panelWide
+                ? Mathf.Min(460f, dockW * 0.52f) + 16f
+                : 356f;
+            float avail = Mathf.Max(220f, dockW - rightReserve);
+            float inspMaxW = Mathf.Clamp(avail, Mathf.Min(300f, avail), dockW);
+            if (Mathf.Abs(inspMaxW - _lastInspMaxW) <= 0.5f) return;
+            _lastInspMaxW = inspMaxW;
             _inspectorBox.style.maxWidth = inspMaxW;
             _inspChipRow.SetBoxMaxWidth(inspMaxW);
             _inspActionsRow.SetBoxMaxWidth(inspMaxW);
@@ -2432,6 +2453,7 @@ namespace FFXU.Runtime.UI
                 }
             }
             Ui.Show(_panelBox, _panel.Shown && _panel.EntryCount > 0);
+            SyncInspectorMaxWidth();
         }
 
         private string PanelHeaderText(SphereGridPanel p)
