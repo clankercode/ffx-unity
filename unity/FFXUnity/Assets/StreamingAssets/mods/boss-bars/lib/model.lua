@@ -11,6 +11,7 @@ M.MAX_HELPERS = 4
 M.LEAD = 1.25
 M.HOLD_MS = 6000
 M.JOINT_SAFETY_MS = 90000
+M.LATE_DMG_WINDOW_MS = 600
 
 function M.new()
   return {
@@ -26,7 +27,9 @@ function M.new()
     row = {},
     threat = {},
     dmg_accum = {},
+    dmg_accum_at = {},
     overkill_seen = {},
+    overkill_seen_at = {},
     joint_until = -1e18,
     od_held = {},
     fiends = {},
@@ -67,7 +70,9 @@ function M.battle_start(st, scene, now_ms)
   st.row = {}
   st.threat = {}
   st.dmg_accum = {}
+  st.dmg_accum_at = {}
   st.overkill_seen = {}
+  st.overkill_seen_at = {}
   st.joint_until = -1e18
   st.od_held = {}
   st.fiends = {}
@@ -93,7 +98,9 @@ function M.drop(st)
   st.row = {}
   st.threat = {}
   st.dmg_accum = {}
+  st.dmg_accum_at = {}
   st.overkill_seen = {}
+  st.overkill_seen_at = {}
   st.joint_until = -1e18
   st.od_held = {}
   st.fiends = {}
@@ -148,9 +155,10 @@ local function is_helper_slot(st, slot)
 end
 
 -- Record an overkill word/flag cue (from ffxu.on("damage", who, 0, "overkill"))
-function M.note_overkill(st, target_slot)
+function M.note_overkill(st, target_slot, now_ms)
   if not st.open or not target_slot then return end
   st.overkill_seen[target_slot] = true
+  st.overkill_seen_at[target_slot] = now_ms
 end
 
 -- Record a damage event (from ffxu.on("damage", ...))
@@ -158,6 +166,7 @@ function M.note_damage(st, target_slot, amount, attacker_slot, target_enemy, now
   if not st.open or not amount or amount <= 0 then return end
   if target_enemy then
     st.dmg_accum[target_slot] = (st.dmg_accum[target_slot] or 0) + amount
+    st.dmg_accum_at[target_slot] = now_ms
   elseif attacker_slot and attacker_slot >= 20 and attacker_slot <= 27 then
     -- Enemy hit the party -> R7 threat score
     local joint = (now_ms or 0) < st.joint_until
@@ -240,11 +249,46 @@ local function make_bar(a, scene, is_main)
   }
 end
 
-local function emit_late_kill_update(st, rec, slot, role_tag, ok_now, revealed)
+local function expire_slot_cues(st, slot, now_ms)
+  if not now_ms then return end
+  local da = st.dmg_accum_at[slot]
+  if da and (now_ms - da) > M.LATE_DMG_WINDOW_MS then
+    st.dmg_accum[slot] = 0
+    st.dmg_accum_at[slot] = nil
+  end
+  local oa = st.overkill_seen_at[slot]
+  if oa and (now_ms - oa) > M.LATE_DMG_WINDOW_MS then
+    st.overkill_seen[slot] = nil
+    st.overkill_seen_at[slot] = nil
+  end
+end
+
+local function absorb_pending_hit_dmg(st, rec, slot, now_ms)
+  local dealt = st.dmg_accum[slot] or 0
+  if dealt <= 0 then return end
+  local rem = rec.pending_hit_rem or 0
+  if rem > 0 and (not now_ms or not rec.pending_hit_at or (now_ms - rec.pending_hit_at) <= M.LATE_DMG_WINDOW_MS) then
+    if dealt <= rem then
+      rec.pending_hit_rem = rem - dealt
+      st.dmg_accum[slot] = 0
+      st.dmg_accum_at[slot] = nil
+    else
+      st.dmg_accum[slot] = dealt - rem
+      rec.pending_hit_rem = 0
+    end
+  elseif rem > 0 then
+    rec.pending_hit_rem = 0
+  end
+end
+
+local function emit_late_kill_update(st, rec, slot, role_tag, ok_now, revealed, now_ms)
+  expire_slot_cues(st, slot, now_ms)
   local dealt = st.dmg_accum[slot] or 0
   if dealt <= 0 and not (ok_now and not rec.kill_overkill) then return false end
   st.dmg_accum[slot] = 0
+  st.dmg_accum_at[slot] = nil
   st.overkill_seen[slot] = nil
+  st.overkill_seen_at[slot] = nil
   local upgraded = false
   if dealt > 0 then
     if not rec.kill_from_dmg then
@@ -274,7 +318,8 @@ local function emit_late_kill_update(st, rec, slot, role_tag, ok_now, revealed)
   return true
 end
 
-local function observe_bar(st, bar, by_slot, is_main, role_tag)
+local function observe_bar(st, bar, by_slot, is_main, role_tag, now_ms)
+  expire_slot_cues(st, bar.slot, now_ms)
   local a = by_slot[bar.slot]
   if not a then
     local dealt = st.dmg_accum[bar.slot] or 0
@@ -283,7 +328,10 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
     -- when damage or an overkill cue landed on this live slot, finish the kill and float its damage.
     if bar.hp > 0 and (dealt > 0 or ok_seen) then
       st.dmg_accum[bar.slot] = 0
+      st.dmg_accum_at[bar.slot] = nil
       st.overkill_seen[bar.slot] = nil
+      st.overkill_seen_at[bar.slot] = nil
+      bar.pending_hit_rem = 0
       local shown = (dealt >= bar.hp) and dealt or bar.hp
       bar.hp = 0
       bar.present = false
@@ -303,7 +351,7 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
     end
     -- Late overkill or late g_BtlNumbers damage arriving after a vanished kill updates the live float in place.
     if bar.hp <= 0 and bar.kill_seq > 0 then
-      if emit_late_kill_update(st, bar, bar.slot, role_tag, ok_seen, bar.revealed) then
+      if emit_late_kill_update(st, bar, bar.slot, role_tag, ok_seen, bar.revealed, now_ms) then
         return true
       end
     end
@@ -329,6 +377,10 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
     end
   end
 
+  if hp == bar.hp and hp > 0 and not new_max then
+    absorb_pending_hit_dmg(st, bar, bar.slot, now_ms)
+  end
+
   local revealed = a.revealed == true
   local targeted = a.targeted == true
   local ok_seen = st.overkill_seen[bar.slot] == true
@@ -346,15 +398,18 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
   local dealt = st.dmg_accum[bar.slot] or 0
   if hp ~= bar.hp or max_hp ~= bar.max_hp then
     st.dmg_accum[bar.slot] = 0
+    st.dmg_accum_at[bar.slot] = nil
   end
   if ok_seen and not late_update then
     st.overkill_seen[bar.slot] = nil
+    st.overkill_seen_at[bar.slot] = nil
   end
 
   local new_max_kills = new_max and (is_main or cat.is_pagoda(bar.monster_id))
   local killed = prev_hp > 0 and (hp <= 0 or (new_max_kills and (dealt > 0 or ok_now)))
 
   if killed then
+    bar.pending_hit_rem = 0
     local shown = (dealt >= prev_hp) and dealt or prev_hp
     bar.kill_seq = bar.kill_seq + 1
     bar.kill_shown = shown
@@ -368,12 +423,18 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
       revealed = revealed or bar.revealed,
     }
   elseif late_update then
-    emit_late_kill_update(st, bar, bar.slot, role_tag, ok_now, revealed or bar.revealed)
+    emit_late_kill_update(st, bar, bar.slot, role_tag, ok_now, revealed or bar.revealed, now_ms)
   elseif not new_max then
     local delta = hp - prev_hp
     if delta < 0 then
       local mag = -delta
       if dealt > mag then mag = dealt end
+      if dealt <= 0 then
+        bar.pending_hit_rem = (bar.pending_hit_rem or 0) + mag
+        bar.pending_hit_at = now_ms
+      else
+        bar.pending_hit_rem = 0
+      end
       st.events[#st.events + 1] = {
         type = "hit",
         role = role_tag,
@@ -382,6 +443,7 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
         revealed = revealed or bar.revealed,
       }
     elseif delta > 0 then
+      bar.pending_hit_rem = 0
       st.events[#st.events + 1] = {
         type = "heal",
         role = role_tag,
@@ -535,7 +597,9 @@ function M.update(st, enemies, now_ms)
       st.co = co
       st.helpers = helpers
       st.dmg_accum = {}
+      st.dmg_accum_at = {}
       st.overkill_seen = {}
+      st.overkill_seen_at = {}
       st.primary = 1
       st.primary_since = now_ms or 0
       st.row = {}
@@ -543,9 +607,9 @@ function M.update(st, enemies, now_ms)
       changed = true
     end
   else
-    if observe_bar(st, st.main, by_slot, true, "main") then changed = true end
+    if observe_bar(st, st.main, by_slot, true, "main", now_ms) then changed = true end
     for i = 1, #st.co do
-      if observe_bar(st, st.co[i], by_slot, false, "co") then changed = true end
+      if observe_bar(st, st.co[i], by_slot, false, "co", now_ms) then changed = true end
     end
     -- Late-joining rank-1 co-boss (Anima summoned by Seymour)
     if cat.rank(st.main.monster_id, st.inside_sin) == 1 and #st.co < (M.MAX_BOSSES - 1) then
@@ -566,7 +630,7 @@ function M.update(st, enemies, now_ms)
       end
     end
     for i = 1, #st.helpers do
-      if observe_bar(st, st.helpers[i], by_slot, false, "helper") then changed = true end
+      if observe_bar(st, st.helpers[i], by_slot, false, "helper", now_ms) then changed = true end
     end
   end
 
@@ -582,10 +646,30 @@ function M.update(st, enemies, now_ms)
     local is_boss_actor = is_boss_slot(st, a.slot) or is_helper_slot(st, a.slot)
       or cat.is_pagoda(a.monster_id) or cat.listed(a.monster_id, st.inside_sin)
     if not is_boss_actor and (a.max_hp or 0) > 0 then
+      expire_slot_cues(st, a.slot, now_ms)
       local prev = st.fiends[a.slot]
-      local live = (a.hp or 0) > 0 and (a.targetable == true)
+      -- Enemies in battlers are already filtered by !NotTarget (stat_cursor != 0);
+      -- do not gate live on a.targetable, which turns false whenever the player opens a party-only target menu (Cure/Potion).
+      local live = (a.hp or 0) > 0 and not (a.dead == true)
       if live then
         active_slots[a.slot] = true
+        local respawned = prev ~= nil and (not prev.live or prev.monster_id ~= a.monster_id)
+        if respawned then
+          st.dmg_accum[a.slot] = 0
+          st.dmg_accum_at[a.slot] = nil
+          st.overkill_seen[a.slot] = nil
+          st.overkill_seen_at[a.slot] = nil
+          st.fiend_seen[a.slot] = { last_hp = a.hp, seen = a.targeted == true }
+          prev.kill_seq = 0
+          prev.kill_shown = 0
+          prev.kill_overkill = false
+          prev.kill_from_dmg = false
+          prev.pending_kill_hp = nil
+          prev.vanished_at = nil
+          prev.pending_hit_rem = 0
+          prev.pending_hit_at = nil
+          prev.wave_gen = (prev.wave_gen or 0) + 1
+        end
         local seen = st.fiend_seen[a.slot]
         if not seen then
           seen = { last_hp = a.hp, seen = false }
@@ -597,14 +681,27 @@ function M.update(st, enemies, now_ms)
         seen.last_hp = a.hp
 
         if prev and prev.monster_id == a.monster_id and prev.live then
+          if a.hp == prev.hp then
+            absorb_pending_hit_dmg(st, prev, a.slot, now_ms)
+          end
           local dealt = st.dmg_accum[a.slot] or 0
-          if a.hp ~= prev.hp then st.dmg_accum[a.slot] = 0 end
+          if a.hp ~= prev.hp then
+            st.dmg_accum[a.slot] = 0
+            st.dmg_accum_at[a.slot] = nil
+          end
           local delta = a.hp - prev.hp
           if delta < 0 then
             local mag = -delta
             if dealt > mag then mag = dealt end
+            if dealt <= 0 then
+              prev.pending_hit_rem = (prev.pending_hit_rem or 0) + mag
+              prev.pending_hit_at = now_ms
+            else
+              prev.pending_hit_rem = 0
+            end
             st.events[#st.events + 1] = { type = "hit", role = "fiend", slot = a.slot, value = mag, revealed = a.revealed == true }
           elseif delta > 0 then
+            prev.pending_hit_rem = 0
             st.events[#st.events + 1] = { type = "heal", role = "fiend", slot = a.slot, value = delta, revealed = a.revealed == true }
           end
         end
@@ -639,14 +736,18 @@ function M.update(st, enemies, now_ms)
             targeted = targ,
             on_screen = on_scr,
             seen = seen.seen,
+            wave_gen = 1,
           }
           changed = true
         end
       elseif prev and prev.live and prev.monster_id == a.monster_id then
         local dealt = st.dmg_accum[a.slot] or 0
         st.dmg_accum[a.slot] = 0
+        st.dmg_accum_at[a.slot] = nil
         local ok_now = (a.overkill == true) or (st.overkill_seen[a.slot] == true)
         st.overkill_seen[a.slot] = nil
+        st.overkill_seen_at[a.slot] = nil
+        prev.pending_hit_rem = 0
         local killed = (a.hp or 0) <= 0
         if killed then
           local shown = (dealt >= prev.hp) and dealt or prev.hp
@@ -654,6 +755,7 @@ function M.update(st, enemies, now_ms)
           prev.kill_shown = shown
           prev.kill_overkill = ok_now
           prev.kill_from_dmg = dealt > 0
+          prev.pending_kill_hp = nil
           st.events[#st.events + 1] = {
             type = ok_now and "overkill" or "kill",
             role = "fiend",
@@ -668,33 +770,45 @@ function M.update(st, enemies, now_ms)
         changed = true
       elseif prev and not prev.live and prev.monster_id == a.monster_id and (prev.kill_seq or 0) > 0 then
         local ok_now = (a.overkill == true) or (st.overkill_seen[a.slot] == true)
-        if emit_late_kill_update(st, prev, a.slot, "fiend", ok_now, (a.revealed == true) or prev.revealed) then
+        if emit_late_kill_update(st, prev, a.slot, "fiend", ok_now, (a.revealed == true) or prev.revealed, now_ms) then
           changed = true
         end
       end
     end
   end
 
-  -- Mark any vanished fiends as non-live (or refine/promote a vanished fiend's recent kill on late damage/overkill)
+  -- Mark any vanished fiends as non-live: only emit a kill float when damage or an overkill cue actually landed
+  -- (so escapes, Bribe, Ejection, Petrify-shatter, and scripted despawns such as Sinscales never emit phantom floats),
+  -- while preserving pending_kill_hp for up to LATE_DMG_WINDOW_MS in case g_BtlNumbers arrives 1-3 ticks late.
   for slot, f in pairs(st.fiends) do
+    expire_slot_cues(st, slot, now_ms)
     if f.live and not active_slots[slot] then
       local dealt = st.dmg_accum[slot] or 0
-      st.dmg_accum[slot] = 0
       local ok_seen = st.overkill_seen[slot] == true
-      st.overkill_seen[slot] = nil
-      local shown = (dealt >= f.hp) and dealt or f.hp
-      if shown > 0 then
-        f.kill_seq = (f.kill_seq or 0) + 1
-        f.kill_shown = shown
-        f.kill_overkill = ok_seen
-        f.kill_from_dmg = dealt > 0
-        st.events[#st.events + 1] = {
-          type = ok_seen and "overkill" or "kill",
-          role = "fiend",
-          slot = slot,
-          value = shown,
-          revealed = f.revealed,
-        }
+      f.pending_hit_rem = 0
+      if dealt > 0 or ok_seen then
+        st.dmg_accum[slot] = 0
+        st.dmg_accum_at[slot] = nil
+        st.overkill_seen[slot] = nil
+        st.overkill_seen_at[slot] = nil
+        local shown = (dealt >= f.hp) and dealt or f.hp
+        if shown > 0 then
+          f.kill_seq = (f.kill_seq or 0) + 1
+          f.kill_shown = shown
+          f.kill_overkill = ok_seen
+          f.kill_from_dmg = dealt > 0
+          f.pending_kill_hp = nil
+          st.events[#st.events + 1] = {
+            type = ok_seen and "overkill" or "kill",
+            role = "fiend",
+            slot = slot,
+            value = shown,
+            revealed = f.revealed,
+          }
+        end
+      else
+        f.pending_kill_hp = f.hp
+        f.vanished_at = now_ms
       end
       f.hp = 0
       f.live = false
@@ -702,8 +816,37 @@ function M.update(st, enemies, now_ms)
       changed = true
     elseif not f.live and (f.kill_seq or 0) > 0 then
       local ok_seen = st.overkill_seen[slot] == true
-      if emit_late_kill_update(st, f, slot, "fiend", ok_seen, f.revealed) then
+      if emit_late_kill_update(st, f, slot, "fiend", ok_seen, f.revealed, now_ms) then
         changed = true
+      end
+    elseif not f.live and f.pending_kill_hp and f.pending_kill_hp > 0 then
+      if now_ms and f.vanished_at and (now_ms - f.vanished_at) > M.LATE_DMG_WINDOW_MS then
+        f.pending_kill_hp = nil
+        f.vanished_at = nil
+      else
+        local dealt = st.dmg_accum[slot] or 0
+        local ok_seen = st.overkill_seen[slot] == true
+        if dealt > 0 or ok_seen then
+          st.dmg_accum[slot] = 0
+          st.dmg_accum_at[slot] = nil
+          st.overkill_seen[slot] = nil
+          st.overkill_seen_at[slot] = nil
+          local shown = (dealt >= f.pending_kill_hp) and dealt or f.pending_kill_hp
+          f.pending_kill_hp = nil
+          f.vanished_at = nil
+          f.kill_seq = (f.kill_seq or 0) + 1
+          f.kill_shown = shown
+          f.kill_overkill = ok_seen
+          f.kill_from_dmg = dealt > 0
+          st.events[#st.events + 1] = {
+            type = ok_seen and "overkill" or "kill",
+            role = "fiend",
+            slot = slot,
+            value = shown,
+            revealed = f.revealed,
+          }
+          changed = true
+        end
       end
     end
   end

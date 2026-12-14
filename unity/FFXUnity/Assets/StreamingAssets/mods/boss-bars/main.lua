@@ -24,9 +24,11 @@ local OVERKILL_STYLE_MAP = { crimson = 0, gold = 1, ember = 2, split = 3 }
 -- Runtime cached state to avoid redundant draw calls & track created elements
 local active_claims = {}
 local active_fiend_groups = {}
+local active_fiend_gen = {}
 local active_peer_slots = {}
 local active_co_slots = {}
 local active_helper_slots = {}
+local last_kill_route = {}
 local last_lead_slot = nil
 local last_main_stage = nil
 local last_battle_id = 0
@@ -138,11 +140,21 @@ local function clear_fiend_ui()
     ffxu.draw.remove("fiend_" .. slot)
   end
   active_fiend_groups = {}
+  active_fiend_gen = {}
 end
 
 local function clear_all_ui()
-  clear_boss_ui()
-  clear_fiend_ui()
+  ffxu.draw.clear()
+  active_peer_slots = {}
+  active_co_slots = {}
+  active_helper_slots = {}
+  active_fiend_groups = {}
+  active_fiend_gen = {}
+  last_kill_route = {}
+  boss_group_created = false
+  last_lead_slot = nil
+  last_main_stage = nil
+  last_layout_mode = nil
   clear_all_claims()
 end
 
@@ -829,6 +841,7 @@ local function sync_fiends(hp_vis_mode)
         owns = f.live and { battler = slot, kind = "all", priority = 10 } or false,
       })
 
+      local snap_fiend = (not active_fiend_groups[slot]) or (active_fiend_gen[slot] ~= (f.wave_gen or 0))
       ffxu.draw.plate("fiend_p_" .. slot, {
         group = gid,
         style = theme,
@@ -855,9 +868,10 @@ local function sync_fiends(hp_vis_mode)
         fill = fill_pal,
         rim_color = STEEL_RIM,
         chip = true,
-        snap = not active_fiend_groups[slot],
+        snap = snap_fiend,
       })
       active_fiend_groups[slot] = true
+      active_fiend_gen[slot] = f.wave_gen or 0
     end
   end
 
@@ -865,6 +879,7 @@ local function sync_fiends(hp_vis_mode)
     if not kept[slot] then
       ffxu.draw.remove("fiend_" .. slot)
       active_fiend_groups[slot] = nil
+      active_fiend_gen[slot] = nil
     end
   end
 end
@@ -877,47 +892,43 @@ local function dispatch_floats(events, hp_vis_mode, prev_lead_slot)
   local layout_mode = (#bosses > 1 and cfg("multiboss_layout", "lead_row") == "peers") and "peers" or "lead_row"
   local lead = model.lead(st)
 
+  local function emit_float(group_id, channel_id, e, flt_scale)
+    ffxu.draw.float(group_id, {
+      channel = channel_id,
+      value = e.value,
+      kind = e.type,
+      overkill_style = ov_style,
+      scale = flt_scale,
+      promote = e.promote == true,
+    })
+    if (e.type == "kill" or e.type == "overkill") and not e.promote then
+      last_kill_route[e.slot] = { group = group_id, channel = channel_id, scale = flt_scale }
+    end
+  end
+
   for i = 1, #events do
     local e = events[i]
     local is_kill = (e.type == "kill" or e.type == "overkill")
     if (e.type == "hit" or e.type == "heal" or is_kill)
         and model.is_hp_visible(hp_vis_mode, e.revealed) then
-      if e.role == "main" or e.role == "co" then
+      if e.promote == true and last_kill_route[e.slot] then
+        local r = last_kill_route[e.slot]
+        emit_float(r.group, r.channel, e, r.scale)
+      elseif e.role == "main" or e.role == "co" then
         if cfg("boss_bar", true) then
           if layout_mode == "peers" then
             for k = 1, #bosses do
               if bosses[k].slot == e.slot then
-                ffxu.draw.float("boss_peers_row", {
-                  channel = "peer_" .. k,
-                  value = e.value,
-                  kind = e.type,
-                  overkill_style = ov_style,
-                  scale = 19 / 21,
-                  promote = e.promote == true,
-                })
+                emit_float("boss_peers_row", "peer_" .. k, e, 19 / 21)
                 break
               end
             end
           elseif (lead and lead.slot == e.slot) or (is_kill and prev_lead_slot == e.slot) then
-            ffxu.draw.float("boss", {
-              channel = "boss",
-              value = e.value,
-              kind = e.type,
-              overkill_style = ov_style,
-              scale = 1.0,
-              promote = e.promote == true,
-            })
+            emit_float("boss", "boss", e, 1.0)
           elseif is_kill then
             for k = 1, #active_co_slots do
               if active_co_slots[k] == e.slot then
-                ffxu.draw.float("boss_co_row", {
-                  channel = "co_" .. k,
-                  value = e.value,
-                  kind = e.type,
-                  overkill_style = ov_style,
-                  scale = 19 / 21,
-                  promote = e.promote == true,
-                })
+                emit_float("boss_co_row", "co_" .. k, e, 19 / 21)
                 break
               end
             end
@@ -927,28 +938,14 @@ local function dispatch_floats(events, hp_vis_mode, prev_lead_slot)
         if cfg("boss_bar", true) and is_kill then
           for k = 1, #active_helper_slots do
             if active_helper_slots[k] == e.slot then
-              ffxu.draw.float("boss_helpers", {
-                channel = "helper_" .. k,
-                value = e.value,
-                kind = e.type,
-                overkill_style = ov_style,
-                scale = 17 / 21,
-                promote = e.promote == true,
-              })
+              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21)
               break
             end
           end
         end
       elseif e.role == "fiend" then
         if cfg("fiends", true) and active_fiend_groups[e.slot] then
-          ffxu.draw.float("fiend_" .. e.slot, {
-            channel = "fiend_p_" .. e.slot,
-            value = e.value,
-            kind = e.type,
-            overkill_style = ov_style,
-            scale = 14.5 / 21,
-            promote = e.promote == true,
-          })
+          emit_float("fiend_" .. e.slot, "fiend_p_" .. e.slot, e, 14.5 / 21)
         end
       end
     end
@@ -1027,6 +1024,7 @@ local function collect_enemies()
         e.name = b.name or ""
         e.hp = b.raw_hp or b.hp or 0
         e.max_hp = b.raw_max_hp or b.max_hp or 0
+        e.dead = b.dead == true
         e.revealed = b.revealed == true
         e.targetable = b.targetable == true
         e.targeted = b.targeted == true
@@ -1215,12 +1213,12 @@ end)
 
 ffxu.on("damage", function(who, amount, kind)
   if not st.open or not who then return end
+  local now_ms = (ffxu.state.game_time or 0) * 1000
   if kind == "overkill" then
-    model.note_overkill(st, who)
+    model.note_overkill(st, who, now_ms)
   end
   if not amount or amount <= 0 then return end
   if kind ~= "hp" and kind ~= "overkill" then return end
-  local now_ms = (ffxu.state.game_time or 0) * 1000
   local target_enemy = nil
   local battlers = ffxu.state.battlers
   if battlers then
