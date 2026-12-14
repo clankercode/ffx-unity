@@ -668,13 +668,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 if (below)
                 {
                     _baseFloorY = fallenPos.y;
-                    foreach (var b in _bodies)
-                    {
-                        if (b.Returning) continue;
-                        b.Floor = Mathf.Min(b.Floor, _baseFloorY);
-                        if (b.Rig is { } lyingRig)
-                            foreach (var part in lyingRig.Parts) part.Body.WakeUp();
-                    }
+                    LowerFloor(_bodies, _baseFloorY);
                 }
                 _floor.transform.position = new Vector3(outside ? fallenPos.x : cur.x, _baseFloorY, outside ? fallenPos.z : cur.z);
                 Physics.SyncTransforms();
@@ -776,6 +770,22 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     float outward = d > _arenaRadius ? Vector3.Dot(part.Body.linearVelocity, out_ / d) : 0;
                     part.Body.AddForce(pull - (outward > 0 ? out_ / d * (outward * 6f) : Vector3.zero), ForceMode.Acceleration);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Lane B345 review: when a newly falling fighter lowers the battle floor, every lying body's floor drops with
+        /// it, settled underwater bodies unsettle so they adjust to the new height, and rigidbodies wake.
+        /// </summary>
+        internal static void LowerFloor(List<RagdollBody> bodies, float floorY)
+        {
+            foreach (var b in bodies)
+            {
+                if (b.Returning) continue;
+                b.Floor = Mathf.Min(b.Floor, floorY);
+                b.Settled = false;
+                if (b.Rig is { } lyingRig)
+                    foreach (var part in lyingRig.Parts) part.Body.WakeUp();
             }
         }
 
@@ -1760,6 +1770,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _aeons.Clear();
             _floorSet = false;
             _floorLevel = "";
+            _justFell = false;
+            _pushersAwake = false;
             if (_floor != null) _floor.gameObject.SetActive(false);
             if (_terrainFloor != null) { _terrainFloor.enabled = false; _terrainFloor.sharedMesh = null; }
             if (_terrainMesh != null)
