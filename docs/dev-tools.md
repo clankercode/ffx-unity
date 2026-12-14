@@ -995,6 +995,13 @@ The game's message windows fade by the game's own opening and closing: the drawn
 - `--results-glass-clip=DIR` caps at 60 fps and captures every frame from the battle-end fade through the results opening (0.2 s fade-in), animated caustic glass, and closing (0.2 s fade-out) back into the live overworld (`frames.csv` + JPEGs; encode with `ffmpeg -framerate 60`).
 - `--results-glass-cost` measures 3 rounds × 4 s of gradient baseline (`off`), `glass-x1` and `glass-x9` uncapped on the live results screen (run on x-left with `--exclusive` for GPU times).
 
+`--selftest-results-smooth --devsave=79 --battle=17,0,1 --language=en --assume-focus` (lane B314, `ResultsSmoothSelfTest`) checks that the battle results screen animates every size, row and page change smoothly with `ResultsSizeAnimator` (no single-frame pop larger than 1/8 of a row's height outside an active curve), across both a live battle end and staged member join/leave, dense/tight, gil-counting, spoils-tray, and gear-exchange transitions (works in both Remastered and `--look=classic`):
+
+- `--results-smooth-clip=DIR` and `--results-smooth-staged-clip=DIR` capture 60 fps `FrameClip` sequences (`frames.csv` + JPEGs).
+- `--results-smooth-log=FILE` writes per-frame rect deltas and pop flags to CSV.
+- `--results-smooth-observe` logs every jump without failing (for baseline before/after comparisons).
+- `--results-smooth-cost` runs 3 rounds × 4 s uncapped for settled and animating states, reporting `BattleEndView` own time, main-thread work minus waits, render/GPU times (mean/p95/p99), and managed bytes/frame.
+
 ## Manual save round trip
 
 Run two player processes sequentially under `timeout` in private GUI isolation. For both, set `FFX_NO_STEAM=1` and use the same explicit `--data-dir` below `.scratch` (empty before the first run). With private Xvfb pass `--assume-focus`; without a window manager the native input device may not acquire focus. Run `--selftest-saves` first to write a manual Besaid save, then `--selftest-saves=load` to check loading that save from the title menu. Keep the resulting private test folder out of git.

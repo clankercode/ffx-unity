@@ -3294,3 +3294,17 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   4.58); unlocked-by from the game's ActMask; 65/65, post-land compile + SphereGrid|UssStyleSheet 65/65. Owner
   check 284. Follow-up: re-measure open_idle/panning main work on a quiet x-left (the review's after-run shared it
   with a headless browser).
+- **B305 hanging-braids landed 2c6a90b05** (610938284; Opus lane, Opus review 6212f7e61: land with follow-ups, fix
+  bf1c06f5a; two later lane commits read by the lead: stance band 40-80° e47958152, paused carry per node
+  735d41c27, each with a test failing on the old code). Rikku's HD braids hang by head tilt; main +0.22/+0.28 ms
+  (battle/field, aim +0.2), GPU +0.05/+0.12, 0 B/frame; post-land compile + Hair|Cloth|ModelDetail|PartyHair|
+  HairStrand 212/0/24. Owner check 285. Follow-ups: (a) WriteRows roll near 180°; (b) culling bounds while lying;
+  (c) `--pose-lie` + `--pose-head` together; (d) no runtime glue test; (e) B302's rest target needs bone chains, so
+  it can't drive bone-less HairSurface sheets; c007's ribbon braid is game cloth.
+- **B314 results-smooth landed dd7ec0e6b** (5224225b8; agy lane, agy Neon review: land with follow-ups, 6 fixes:
+  gear-full banner + resize 5ab02e3d0, row text clip + exchange cross-fade 9464c1f70, animating cost d6dc9564f,
+  retarget/close fade/slot order + stronger self-test 246828fd0, AP midpoint hold 5c574a346, quantized layout
+  writes 153f10041). 204/204, self-test both looks 0 pops, snap mutation fails it, sweep 3/3; settled 0 B/frame.
+  Owner check 286. Follow-ups: (a) under `--speed=4` the self-test's battle tap spills a Confirm into the results
+  screen (harness only; the view runs on real time); (b) re-measure `--results-smooth-cost --exclusive` on a quiet
+  x-left; (c) reuse `SpoilsModelStage` slots if gear-count churn ever needs 0 B/frame.

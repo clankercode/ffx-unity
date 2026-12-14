@@ -21,6 +21,7 @@ namespace FFXU.Runtime.Looks.Hair
     /// <c>--selftest-hair-cost=S --devsave=N --assume-focus [--hair-cost-warp=MAP,ENTRANCE]</c>:
     /// Uncapped ABAB (<c>off-1, on-1, off-2, on-2</c>) cost measurement of Remastered party hair physics on a real GPU
     /// (<c>x-left --exclusive</c>), reporting main-thread work minus waits, render thread, GPU, and frame gap (mean, p95 &amp; p99).
+    /// Lane B305: <c>--hair-cost-strands</c> keeps hair on in every phase and switches only the hanging strands.
     /// </summary>
     [DefaultExecutionOrder(1100)]
     internal sealed class PartyHairSelfTest : MonoBehaviour
@@ -155,6 +156,14 @@ namespace FFXU.Runtime.Looks.Hair
                 ("off-1", false, null), ("on-1", true, null),
                 ("off-2", false, null), ("on-2", true, null),
             };
+            // Lane B305: --hair-cost-strands keeps hair on and A/Bs only the hanging strands (B185's offsets in both).
+            bool strandsAB = GameSettings.Flag("hair-cost-strands");
+            if (strandsAB)
+            {
+                phases.Clear();
+                phases.Add(("strands-off-1", true, null)); phases.Add(("strands-on-1", true, null));
+                phases.Add(("strands-off-2", true, null)); phases.Add(("strands-on-2", true, null));
+            }
             // Profile changes always go through off, triggering the live mesh swap on both transitions.
             if (GameSettings.Flag("hair-cost-split"))
                 foreach (var profile in new[] { PartyHairProfile.Yuna, PartyHairProfile.Rikku, PartyHairProfile.Kimahri })
@@ -168,6 +177,7 @@ namespace FFXU.Runtime.Looks.Hair
                 foreach (var p in phases)
                 {
                     PartyHairSettings.SetTestOverride(p.Enabled, p.Profile);
+                    if (strandsAB) PartyHairRuntime.StrandsOff = p.Name.StartsWith("strands-off", StringComparison.Ordinal);
                     yield return Seconds(1.5, $"cost {p.Name}: warm");
 
                     var driverMs = new List<double>(4096);
@@ -176,7 +186,7 @@ namespace FFXU.Runtime.Looks.Hair
                     var mainWorkMs = new List<double>(4096);
                     var renderMs = new List<double>(4096);
                     var gpuMs = new List<double>(4096);
-                    int maxActors = 0;
+                    int maxActors = 0, maxStrands = 0;
                     float maxDisp = 0f;
 
                     double end = Time.realtimeSinceStartupAsDouble + seconds;
@@ -188,6 +198,7 @@ namespace FFXU.Runtime.Looks.Hair
                         gapMs.Add(Time.unscaledDeltaTime * 1000.0);
                         if (PartyHairRuntime.ActiveActors > maxActors) maxActors = PartyHairRuntime.ActiveActors;
                         if (PartyHairRuntime.LastMaxDisplacement > maxDisp) maxDisp = PartyHairRuntime.LastMaxDisplacement;
+                        if (PartyHairRuntime.ActiveStrands > maxStrands) maxStrands = PartyHairRuntime.ActiveStrands;
 
                         double m = mainRec.Valid && mainRec.Count > 0 && mainRec.LastValue > 0 ? mainRec.LastValue * 1e-6 : -1;
                         double wPresent = waitRec.Valid && waitRec.Count > 0 && waitRec.LastValue >= 0 ? waitRec.LastValue * 1e-6 : 0;
@@ -204,7 +215,7 @@ namespace FFXU.Runtime.Looks.Hair
                     }
 
                     string line = FormattableString.Invariant(
-                        $"{p.Name} (actors={maxActors}, maxDisp={maxDisp:F3}, frames={gapMs.Count}, map={StateView3D.Instance?.MapLevel}): driver {Stat(driverMs)} ({driverBytes} B/{driverMs.Count} frames), mainWork {Stat(mainWorkMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
+                        $"{p.Name} (actors={maxActors}, strands={maxStrands}, maxDisp={maxDisp:F3}, frames={gapMs.Count}, map={StateView3D.Instance?.MapLevel}): driver {Stat(driverMs)} ({driverBytes} B/{driverMs.Count} frames), mainWork {Stat(mainWorkMs)}, render {Stat(renderMs)}, gpu {Stat(gpuMs)}, gap {Stat(gapMs)} ({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})");
                     Debug.Log("ffx party-hair: cost " + line);
                 }
             }
@@ -217,6 +228,7 @@ namespace FFXU.Runtime.Looks.Hair
                 if (renderRec.Valid) renderRec.Dispose();
                 if (gpuRec.Valid) gpuRec.Dispose();
                 PartyHairSettings.SetTestOverride(null);
+                if (strandsAB) PartyHairRuntime.StrandsOff = false;
                 Application.targetFrameRate = 60;
             }
 
