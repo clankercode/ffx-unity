@@ -1757,17 +1757,25 @@ the whole white glyph over it. Lane B216 (the owner, 2026-12-10: "the subtitles 
 as those for remastered view"): the same in both looks. The style, the band setting and B167's name-tag gap
 (`BareNameGap`, 6 points) take no look; before, Classic drew B184's semibold, outlined and shadowed text, without the
 band and without the gap. Nothing in the message view listens to F7 any more.
-Lane B274 (the owner: a story speaker's name was not split off like the party's): who speaks a subtitle comes from
-the game's own text. The game writes a speaker as a first line of its own, named by a macro: `{13:3x}` a party
-member, `{19:xx}`/`{1a:xx}` an entry of the name dictionaries (`g_MacroDic` sections 6 and 7, which every language
-loads from its own `macrodic.dcp`); two names joined by a short separator are two speakers at once. A plain-text
-first line is a speaker only when it equals an entry of those dictionaries or a party member's name. The core
-(`message_text.rs` `speaker_line`) checks the window's raw bytes before expansion and puts `{08:53}` (`SPEAKER_MARK`,
-a code that draws nothing and that no shipped table uses) at the end of the first line; `MessageView.HasSpeakerMark`
-splits a marked line in every `--subtitle-name-style` but Legacy, whoever it names, with or without a save. Battle
-help and the status line (slots 16-17) are never marked. Without the mark, only a first line equal to a saved party
-name splits (B250's rule). A line of words, a choice row, a pen-moved table, a number, or a name with nothing said
-after it is never split.
+Lane B274 / B337 (the owner: story and plain-text speakers were not split off like the party's, and Window 1/2
+cutscenes such as `mtgz02` stayed unsplit): who speaks a subtitle comes from the game's own window type. In FFX,
+`TOSetMessageType` writes `g_MsgWindows[window] + 8 = type & 0xf`: kinds `2` and `3` run `TODrawMessageWaitNamesp`
+(and `TODrawMovieMessageWaitNamesp` in movies, whenever `g_MessageWindowMode == 1`), where line 0 before the first
+`0x03` line break is the speaker name (untranslated even in Al Bhed `0x4000` windows, and empty `\n...` when no one
+speaks); kinds `0` and `1` run `TODrawMessageText`, where every line is body text. The core (`message_text.rs`
+`speaker_line_for_window`) reads the active TO record's `+8` before Al Bhed or macro expansion (falling back to B274's
+`{13}`/`{19}`/`{1a}` macro and `g_MacroDic` section 6/7 + party lookup only when the TO record is absent): `2 | 3` (or
+`g_MessageWindowMode == 1`) marks any non-empty first line (excluding pen moves `0x07`, choice markers `0x10`,
+non-drawing icon packets `0x14`/`0x15`/`0x18`, and spaces-only lines) that has spoken text after the break, while
+`0 | 1` marks nothing, and puts `{08:53}` (`SPEAKER_MARK`, a code that draws nothing and that no shipped table uses) at
+the end of the first line. `MessageView.HasSpeakerMark` splits a marked line in every `--subtitle-name-style` but
+Legacy, whoever it names, with or without a save, on any plateless style-1 window (`IsSpeakerEligible`, including
+Windows 1–2 cutscenes and centred blitzball announcer/farewell subtitles via `IsBlitzCentredSubtitle` skipping game
+pitch, excluding choices, pitched logs and corner-anchored blitzball stat tags); `IsBorderlessLabel` keys on
+`Anchor != 4` so centred Windows 1–2 subtitles keep subtitle placement and scaling. Battle help and the status line
+(slots 16–17) are never marked. Live native windows follow the core's mark exclusively so `0 | 1` windows never split
+via B250's party-name lookup (the unmarked party-name fallback applies only to synthetic `--blitz-test-line` /
+non-native lines).
 Lane B282 (the owner, 2026-12-13: "scaling for just subtitles (on top of UI scaling)"): Settings › Interface ›
 "Subtitle size" (beside "Subtitle background" and "Subtitle speaker") scales subtitle text from 50% to 200%
 (default 140% since lane B322, saved in `UserSettings.SubtitleScale`; `--subtitle-scale=N` overrides for one run and
