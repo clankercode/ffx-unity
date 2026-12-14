@@ -284,13 +284,28 @@ pub fn read_into(read: Read, update: u32, out: &mut Vec<u8>) -> bool {
                 let Some(tex_idx) = tex_ptrs.iter().position(|&p| p == found) else {
                     continue;
                 };
-                let t_param = u32_at(read, params.wrapping_add(0x38)).unwrap_or(0);
-                let s_param = u32_at(read, params.wrapping_add(0x50)).unwrap_or(0);
-                let (tx, ty) = read_param_vec2(read, chr, mesh_u, mat_u, t_param).unwrap_or((0.0, 0.0));
-                let (sx, sy) = read_param_vec2(read, chr, mesh_u, mat_u, s_param).unwrap_or((1.02, 1.02));
-                if sx.abs() <= 1e-4 || sy.abs() <= 1e-4 {
+                // CHR_TEXTURE_ANIMATION_UV materials use either AnimTranslate_GAME / AnimScale_GAME
+                // (params +0x38 / +0x50, written by TextureAnimationManager_setMaterialUV_006b33c0)
+                // or baked Maya eye-rect params AnimTranslate_MAYA / AnimScale_MAYA (params +0x68 / +0x6c,
+                // used by PCs c001/c002/c003/c005/c006/c007). Never fall back to full-UV (0,0)/(1,1):
+                // that would smear an eye patch across the whole face.
+                let game_rect = (|| {
+                    let tp = u32_at(read, params.wrapping_add(0x38)).filter(|&p| p != 0)?;
+                    let sp = u32_at(read, params.wrapping_add(0x50)).filter(|&p| p != 0)?;
+                    let (tx, ty) = read_param_vec2(read, chr, mesh_u, mat_u, tp)?;
+                    let (sx, sy) = read_param_vec2(read, chr, mesh_u, mat_u, sp)?;
+                    (sx.abs() > 1e-4 && sy.abs() > 1e-4).then_some((tx, ty, sx, sy))
+                })();
+                let maya_rect = || {
+                    let tp = u32_at(read, params.wrapping_add(0x68)).filter(|&p| p != 0)?;
+                    let sp = u32_at(read, params.wrapping_add(0x6c)).filter(|&p| p != 0)?;
+                    let (tx, ty) = read_param_vec2(read, chr, mesh_u, mat_u, tp)?;
+                    let (sx, sy) = read_param_vec2(read, chr, mesh_u, mat_u, sp)?;
+                    (sx.abs() > 1e-4 && sy.abs() > 1e-4).then_some((tx, ty, sx, sy))
+                };
+                let Some((tx, ty, sx, sy)) = game_rect.or_else(maya_rect) else {
                     continue;
-                }
+                };
                 #[allow(clippy::cast_possible_truncation)]
                 layers.push(Layer {
                     tex: tex_idx as u16,
@@ -776,13 +791,34 @@ mod tests {
         m.put_u32(target + 0xc, entries + 0x14);
         m.put_u32(entries, 0x4000_0100); // tex 1
 
-        let read = |at: u32, out: &mut [u8]| m.read(at, out);
         let mut out = Vec::new();
-        assert!(read_into(&read, 99, &mut out));
+        assert!(read_into(&|at, buf| m.read(at, buf), 99, &mut out));
         assert_eq!(out[18], FLAG_UV_MODE);
         assert_eq!(out[19], 1);
         assert_eq!(u16::from_le_bytes(out[20..22].try_into().unwrap()), 1);
         assert_eq!(f32::from_le_bytes(out[24..28].try_into().unwrap()), 0.35);
         assert_eq!(f32::from_le_bytes(out[28..32].try_into().unwrap()), 0.72);
+
+        // When GAME params (+0x38/+0x50) are null, fall back to MAYA params (+0x68/+0x6c),
+        // matching PCs like c001/c006 whose eye rect is baked in AnimTranslate_MAYA/AnimScale_MAYA.
+        m.put_u32(params + 0x38, 0);
+        m.put_u32(params + 0x50, 0);
+        m.put_u32(params + 0x68, t_param);
+        m.put_u32(params + 0x6c, s_param);
+        m.put_f32(pbuf + 0x20, 0.004);
+        m.put_f32(pbuf + 0x24, 0.535);
+        m.put_f32(pbuf + 0x28, 0.133);
+        m.put_f32(pbuf + 0x2c, 0.172);
+        assert!(read_into(&|at, buf| m.read(at, buf), 100, &mut out));
+        assert!((f32::from_le_bytes(out[24..28].try_into().unwrap()) - 0.004).abs() < 1e-6);
+        assert!((f32::from_le_bytes(out[28..32].try_into().unwrap()) - 0.535).abs() < 1e-6);
+        assert!((f32::from_le_bytes(out[32..36].try_into().unwrap()) - 0.133).abs() < 1e-6);
+        assert!((f32::from_le_bytes(out[36..40].try_into().unwrap()) - 0.172).abs() < 1e-6);
+
+        // When neither GAME nor MAYA params exist, omit the target instead of smearing full UV.
+        m.put_u32(params + 0x68, 0);
+        m.put_u32(params + 0x6c, 0);
+        assert!(!read_into(&|at, buf| m.read(at, buf), 101, &mut out));
+        assert!(out.is_empty());
     }
 }

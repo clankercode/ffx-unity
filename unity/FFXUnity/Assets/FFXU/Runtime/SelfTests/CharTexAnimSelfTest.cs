@@ -233,10 +233,10 @@ namespace FFXU.Runtime
                         StartCoroutine(CaptureMoment(host, world, cidSlot, eventFrame, "cry1"));
                         return;
                     }
-                    if (_capturedMain && !_capturedSecondary && cidMaxTexNow >= 6 && _cidCryingFrame >= 0 && eventFrame >= _cidCryingFrame + 300)
+                    if (_capturedMain && !_capturedSecondary && cidMaxTexNow >= 6 && IsCidFacingCamera(world, cidSlot))
                     {
                         _capturedSecondary = true;
-                        StartCoroutine(CaptureMoment(host, world, cidSlot, eventFrame, "cry2"));
+                        StartCoroutine(CaptureMoment(host, world, cidSlot, eventFrame, "crycam"));
                         return;
                     }
                 }
@@ -363,6 +363,37 @@ namespace FFXU.Runtime
                     Debug.Log($"ffx selftest char-texanim: saved {path}");
                 }
             }
+        }
+
+        private static bool IsCidFacingCamera(StateView3D world, ushort slot)
+        {
+            var cam = Camera.main;
+            var root = world.ActorRoot(slot);
+            if (cam == null || root == null) return false;
+            Vector3 head = root.position + Vector3.up * 14f;
+            if (world.ActorModel(slot) is { } model)
+            {
+                Bounds bounds = default;
+                bool any = false;
+                for (int i = 0; i < model.Parts.Count; i++)
+                {
+                    var r = model.Parts[i].Renderer;
+                    if (r == null || !r.enabled) continue;
+                    if (!any) { bounds = r.bounds; any = true; }
+                    else bounds.Encapsulate(r.bounds);
+                }
+                if (any && bounds.size.y > 0.1f)
+                    head = new Vector3(bounds.center.x, bounds.min.y + bounds.size.y * 0.85f, bounds.center.z);
+            }
+            Vector3 vp = cam.WorldToViewportPoint(head);
+            if (vp.z <= 2f || vp.z > 80f || vp.x < 0.15f || vp.x > 0.85f || vp.y < 0.15f || vp.y > 0.85f)
+                return false;
+            Vector3 toCam = (cam.transform.position - head).normalized;
+            Vector3 front = -root.forward;
+            front.y = 0f;
+            if (front.sqrMagnitude < 1e-3f) return false;
+            front.Normalize();
+            return Vector3.Dot(front, toCam) > 0.35f;
         }
 
         private static void SetFaceCloseUp(StateView3D world, ushort slot)
