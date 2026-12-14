@@ -584,7 +584,8 @@ namespace FFXU.Runtime
         {
             var captors = new System.Text.StringBuilder();
             foreach (var c in _captors) { if (captors.Length > 0) captors.Append(", "); captors.Append(c.GetType().Name); }
-            return $"focused {_focused}, auto input {(_autoInput.Held ? "held" : "off")}, captors [{captors}], pause held {_pausers.Held} ({_pausers.Others(null)}), native paused {Game?.IsPaused}, " +
+            return $"focused {_focused}, auto input {(_autoInputOff ? "switched off (the UI's tick failed)" : _autoInput.Held ? "held by " + _autoInput.Others(null) : "off")}, " +
+                $"captors [{captors}], pause held {_pausers.Held} ({_pausers.Others(null)}), native paused {Game?.IsPaused}, " +
                 $"startup pack pending {StartupPackPending}, {_input.Describe()}";
         }
 
@@ -626,13 +627,80 @@ namespace FFXU.Runtime
         internal static bool PlantNoAutoInput;
         internal bool HoldAutoInput(object owner, bool on)
         {
-            if (PlantNoAutoInput) return false;
+            if (PlantNoAutoInput || _autoInputOff) return false;
             if (!_autoInput.Set(owner, on, out bool flip)) return false;
             if (!flip) return true;
+            // Lane B332: one line when the first owner takes the hold and one when the last lets go (the live runs' proof;
+            // a flip is rare, so the line costs nothing per frame)
+            Debug.Log($"ffx input: FFXU's own input {(on ? "held by " + _autoInput.Others(null) : "let go by " + Name(owner))}, " +
+                $"the window {(_focused ? "focused" : "unfocused")}");
             if (!on && !_focused && !StartupPackPending) ReleaseHeldGame();
             TellGameFocus();
             return true;
         }
+        private static string Name(object owner) => owner is PauseHolds.Owner named ? named.Name : "another view";
+        private bool _autoInputOff;
+        /// <summary>
+        /// Lane B332 review: true from <see cref="DisableAutoInput"/> until the UI's tick has run clean for <see cref="AutoInputRecoveryTicks"/>
+        /// ticks (<see cref="UiTickBegan"/>); meanwhile no hold is taken.
+        /// </summary>
+        internal bool AutoInputOff => _autoInputOff;
+        /// <summary>
+        /// Lane B332: FFXU's own input is switched off and every hold goes: for the UI's tick failing two ticks running
+        /// (<see cref="UiTickFailed"/>). A failure that goes on keeps the views after its line from ever ticking, so a run of FFXU's own
+        /// input there could never let its hold go. One tick that fails and then ticks that run, now and then, switch nothing off: the
+        /// views all tick again. It is not for good either: once the tick has run clean for <see cref="AutoInputRecoveryTicks"/> ticks
+        /// the input is allowed again (<see cref="EnableAutoInput"/>), and a run that still goes takes its hold again on its next tick.
+        /// </summary>
+        internal void DisableAutoInput()
+        {
+            // the count is in the line, so the log says what will happen whatever the frame rate is
+            if (!_autoInputOff) Debug.Log("ffx input: FFXU's own input is switched off (the UI's tick failed two ticks running); " +
+                "it comes back after " + AutoInputRecoveryTicks + " clean ticks");
+            _autoInputOff = true;
+            DropAutoInput();
+        }
+        /// <summary>
+        /// Lane B332 review: the UI's tick runs clean again: holds may be taken once more (the host keeps no hold from before: each
+        /// view's <see cref="AutoInputHold"/> asks for its own again on its next tick).
+        /// </summary>
+        internal void EnableAutoInput()
+        {
+            if (!_autoInputOff) return;
+            _autoInputOff = false;
+            Debug.Log("ffx input: FFXU's own input is allowed again (the UI's tick has run clean for its last " +
+                AutoInputRecoveryTicks + " ticks)");
+        }
+        /// <summary>
+        /// Lane B332 review: the UI's ticks that must begin after the last failed one, without one failing, before switched-off input
+        /// comes back (a second at 60 fps; a frame count, not a clock, so it is the same in a test as in the game).
+        /// </summary>
+        internal const int AutoInputRecoveryTicks = 60;
+        private int _uiTicks;
+        private int _uiFailedTick = -1;
+        /// <summary>
+        /// Lane B332 review: a tick of the UI begins (<c>Ui.LateUpdate</c>, first thing in its try, once a frame while the game
+        /// runs). While FFXU's own input is switched off it comes back once <see cref="AutoInputRecoveryTicks"/> ticks have begun after
+        /// the last one that failed (<see cref="UiTickFailed"/>). Allocates nothing.
+        /// </summary>
+        internal void UiTickBegan()
+        {
+            _uiTicks++;
+            if (_autoInputOff && _uiTicks - _uiFailedTick >= AutoInputRecoveryTicks) EnableAutoInput();
+        }
+        /// <summary>
+        /// Lane B332 review: the UI's tick that began last threw. True when the tick before it threw too, with none running cleanly
+        /// between (two in a row: what switches FFXU's own input off); false for a failure that stands alone.
+        /// </summary>
+        internal bool UiTickFailed()
+        {
+            bool inARow = _uiTicks > 0 && _uiFailedTick == _uiTicks - 1;
+            _uiFailedTick = _uiTicks;
+            return inARow;
+        }
+        /// <summary>Lane B332: whether <paramref name="owner"/> is one of the owners now (a view's <see cref="AutoInputHold"/>
+        /// asks before it keeps a hold: the host drops every hold when it fails or its game stops).</summary>
+        internal bool AutoInputHeldBy(object owner) => _autoInput.HeldBy(owner);
         /// <summary>
         /// Lane B322 review: every owner's auto-input hold lets go at once, as the last owner's release would, without
         /// asking the owners: for <see cref="Fail"/>, after which nothing ticks that could (an exception in a frame's
@@ -641,7 +709,10 @@ namespace FFXU.Runtime
         /// </summary>
         internal bool DropAutoInput()
         {
-            if (!_autoInput.Clear()) return false;
+            if (!_autoInput.Held) return false;
+            // Lane B332: the names go in the line before the set is cleared
+            Debug.Log($"ffx input: FFXU's own input dropped ({_autoInput.Others(null)}): nothing ticks to let it go");
+            _autoInput.Clear();
             if (!_focused && !StartupPackPending) ReleaseHeldGame();
             TellGameFocus();
             return true;
