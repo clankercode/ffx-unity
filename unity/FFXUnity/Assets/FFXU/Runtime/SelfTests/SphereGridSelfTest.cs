@@ -96,7 +96,7 @@ namespace FFXU.Runtime
             _actionScan = GameSettings.Int("sphere-action", Enter);
             _gridAction = GameSettings.Int("sphere-grid-action", int.MinValue);
             _shots = EvidencePath(GameSettings.Arg("sphere-shots"));
-            // Lane B332: --grid-unfocused drops the window's focus when the live Move & Sweep starts and keeps it unfocused
+            // Lane B332: --grid-unfocused drops the window's focus one tick after the live Move & Sweep starts and keeps it unfocused
             // until the sweep ends; --grid-plant-hold refuses the host's auto-input hold, as before the lane, so the check
             // must fail
             _unfocused = GameSettings.Flag("grid-unfocused");
@@ -655,15 +655,10 @@ namespace FFXU.Runtime
                 {
                     _upgradeSweepStarted = true;
                     Debug.Log($"ffx selftest sphere-grid: upgrade started live Move & Sweep to #{_upgradeTarget}");
-                    if (_unfocused && GameHost.Instance is { } gridHost)
-                    {
-                        if (!gridHost.AutoInputHeld)
-                        { Finish(false, $"--grid-unfocused: the sweep holds no auto input (autoInput={gridHost.AutoInputHeld})"); return; }
-                        gridHost.ForceFocusForTest(false);
-                        _unfocusedAt = now; _unfocusedFrame = Time.frameCount;
-                        Debug.Log($"ffx selftest sphere-grid: --grid-unfocused: the window lost the focus when the sweep started (focused={gridHost.Focused}, auto input {gridHost.AutoInputHeld})");
-                    }
-                    _upgradeStep = 4;
+                    // --grid-unfocused looks one tick later (step 31): this check runs after the UI's tick of its own frame, so
+                    // the view has not yet ticked with the running driver. It takes the hold on that tick, before the next
+                    // frame polls the first tap: every tap of the sweep is sent with the window unfocused.
+                    _upgradeStep = _unfocused ? 31 : 4;
                     _upgradeStepAt = now + 1.2;
                 }
                 else
@@ -671,6 +666,19 @@ namespace FFXU.Runtime
                     _upgradeStep = 5;
                     _upgradeStepAt = now + 0.25;
                 }
+                return;
+            }
+            if (_upgradeStep == 31)
+            {
+                if (GameHost.Instance is { } gridHost)
+                {
+                    if (!gridHost.AutoInputHeld)
+                    { Finish(false, $"--grid-unfocused: the sweep holds no auto input (autoInput={gridHost.AutoInputHeld})"); return; }
+                    gridHost.ForceFocusForTest(false);
+                    _unfocusedAt = now; _unfocusedFrame = Time.frameCount;
+                    Debug.Log($"ffx selftest sphere-grid: --grid-unfocused: the window lost the focus one tick after the sweep started (focused={gridHost.Focused}, auto input {gridHost.AutoInputHeld})");
+                }
+                _upgradeStep = 4;
                 return;
             }
             if (_upgradeStep == 4)
