@@ -1097,6 +1097,15 @@ namespace FFXU.Runtime.UI
         internal bool Back()
         {
             if (!_inRows) return false;
+            if (_page == ModsPageIndex && _row >= 0 && _row < _rows[_page].Count)
+            {
+                var cur = _rows[_page][_row];
+                if (cur.ModCard != null && cur.ModCard.Expanded)
+                {
+                    SetModCardExpanded(cur.ModCard, false);
+                    return true;
+                }
+            }
             _inRows = false; Highlight(); return true;
         }
         /// <summary>Lane B273: the Interface scale row, for tests.</summary>
