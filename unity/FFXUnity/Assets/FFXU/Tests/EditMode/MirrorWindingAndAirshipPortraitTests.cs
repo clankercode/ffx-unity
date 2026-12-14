@@ -368,5 +368,145 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(root);
             }
         }
+
+        [Test]
+        public void BattlePortraitsRefreshesDrawsImmediatelyWhenSkinMirrorCullFlips()
+        {
+            var shader = Resources.Load<Shader>("ClassicCharacter") ?? Shader.Find("FFXU/Classic/Character");
+            Assert.That(shader, Is.Not.Null, "ClassicCharacter shader required");
+            var root = new GameObject("portrait-mirror-refresh-test");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            var mesh = new Mesh();
+            var origMat = new Material(shader);
+            var cull = new SkinMirrorCull();
+            var portraits = new BattlePortraits();
+            try
+            {
+                boneGo.transform.SetParent(root.transform, false);
+                smrGo.transform.SetParent(root.transform, false);
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back };
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                origMat.SetFloat("_Cull", (float)CullMode.Back);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { origMat };
+
+                var instance = new ClassicLibrary.Instance(root);
+                instance.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+
+                var before = portraits.DrawsFor(instance, 10.0);
+                Assert.That(before.Count, Is.EqualTo(1));
+                Assert.That(before[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+
+                // Mirror bone and sync cull: portrait draw list must pick up the flipped clone immediately (< 2 s).
+                boneGo.transform.localScale = new Vector3(-1f, 1f, 1f);
+                cull.Sync(instance);
+                var after = portraits.DrawsFor(instance, 10.1);
+                Assert.That(after.Count, Is.EqualTo(1));
+                Assert.That(after[0].Material.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "BattlePortraits must refresh cached draws immediately when SkinMirrorCull swaps materials");
+            }
+            finally
+            {
+                portraits.Dispose();
+                cull.Dispose();
+                Object.DestroyImmediate(origMat);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void SkinMirrorCullFastPathSkipsUnmirroredActorAndHandlesNegativeBindpose()
+        {
+            var shader = Resources.Load<Shader>("ClassicCharacter") ?? Shader.Find("FFXU/Classic/Character");
+            Assert.That(shader, Is.Not.Null, "ClassicCharacter shader required");
+            var root = new GameObject("skin-mirror-fastpath-test");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            var mesh = new Mesh();
+            var negBindMesh = new Mesh();
+            var origMat = new Material(shader);
+            var cull = new SkinMirrorCull();
+            try
+            {
+                boneGo.transform.SetParent(root.transform, false);
+                smrGo.transform.SetParent(root.transform, false);
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back };
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                origMat.SetFloat("_Cull", (float)CullMode.Back);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { origMat };
+
+                var instance = new ClassicLibrary.Instance(root);
+                instance.Parts.Add(new ClassicLibrary.Part(smr, mesh, default, 0, 0));
+
+                // Unmirrored actor: one-time bindpose inspection, then O(1) early-out with zero full syncs and zero allocs.
+                cull.Sync(instance, maybeBoneMirrored: false);
+                Assert.That(cull.FullSyncCount, Is.EqualTo(0), "unmirrored actor must skip full per-renderer sync");
+                long before = AllocCounter.TotalBytes();
+                for (int k = 0; k < 50; k++) cull.Sync(instance, maybeBoneMirrored: false);
+                long delta = AllocCounter.Since(before);
+                if (delta >= 0) Assert.That(delta, Is.EqualTo(0L), "unmirrored fast path must allocate zero bytes");
+                Assert.That(cull.FullSyncCount, Is.EqualTo(0));
+
+                // Bone mirrors -> full sync runs and flips Cull Back -> Front.
+                boneGo.transform.localScale = new Vector3(-1f, 1f, 1f);
+                cull.Sync(instance, maybeBoneMirrored: true);
+                Assert.That(cull.FullSyncCount, Is.EqualTo(1));
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+
+                // Bone unmirrors -> one restore sync runs, then returns to the O(1) fast path.
+                boneGo.transform.localScale = Vector3.one;
+                cull.Sync(instance, maybeBoneMirrored: false);
+                Assert.That(cull.FullSyncCount, Is.EqualTo(2));
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                cull.Sync(instance, maybeBoneMirrored: false);
+                Assert.That(cull.FullSyncCount, Is.EqualTo(2), "must return to O(1) fast path once restored");
+
+                // Negative bindpose is detected during one-time inspection even when maybeBoneMirrored is false.
+                negBindMesh.vertices = mesh.vertices;
+                negBindMesh.normals = mesh.normals;
+                negBindMesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                negBindMesh.boneWeights = mesh.boneWeights;
+                negBindMesh.bindposes = new[] { Matrix4x4.Scale(new Vector3(-1f, 1f, 1f)) };
+                smr.sharedMesh = negBindMesh;
+                var negInstance = new ClassicLibrary.Instance(root);
+                negInstance.Parts.Add(new ClassicLibrary.Part(smr, negBindMesh, default, 0, 0));
+                cull.Sync(negInstance, maybeBoneMirrored: false);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "negative bindpose must still trigger cull flip even when maybeBoneMirrored is false");
+            }
+            finally
+            {
+                cull.Dispose();
+                Object.DestroyImmediate(origMat);
+                Object.DestroyImmediate(negBindMesh);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
     }
 }

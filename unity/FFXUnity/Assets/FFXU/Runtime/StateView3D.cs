@@ -2205,7 +2205,8 @@ namespace FFXU.Runtime
                 if (n.Root != null && n.Root.activeSelf)
                 {
                     if (n.Blink != null) n.Blink.Tick(gameUpdate, dt, worldPaused);
-                    if (n.Instance != null) n.MirrorCull.Sync(n.Instance, n.Fader);
+                    if (n.Instance != null)
+                        n.MirrorCull.Sync(n.Instance, n.Fader, maybeBoneMirrored: n.Bones == null || n.Bones.HasMirroredBone);
                 }
             }
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
@@ -3026,6 +3027,10 @@ namespace FFXU.Runtime
             internal bool PresentInBuf1;
             internal bool HasBatchPose;
             internal int PresentSolidCount, PastSolidCount;
+            internal bool HasRestMirroredBone { get; }
+            internal bool PresentHasMirroredBone, PastHasMirroredBone, OverrideHasMirroredBone;
+            /// <summary>Lane B339: true iff any rest, decoded, or override bone carries a negative determinant.</summary>
+            internal bool HasMirroredBone => HasRestMirroredBone || PresentHasMirroredBone || PastHasMirroredBone || OverrideHasMirroredBone || DirectOverride;
             internal long Decoded { get => _decoded; set => _decoded = value; }
             internal Actor? PresentOf { get => _presentOf; set => _presentOf = value; }
             internal int BatchOffset { get; private set; }
@@ -3179,18 +3184,22 @@ namespace FFXU.Runtime
                 _descs = new NativeBoneDesc[_bones.Length];
                 _savedPresent = new NativePose[_bones.Length];
                 _savedPast = new NativePose[_bones.Length];
+                bool restMirrored = false;
                 for (int i = 0; i < _bones.Length; i++)
                 {
                     var rm = _bones[i].RestMatrix;
                     _rest[i] = new Pose(rm);
+                    var rp = NativePose.FromMatrix(rm);
+                    if (rp.Scale.x * rp.Scale.y * rp.Scale.z < 0f) restMirrored = true;
                     _descs[i] = new NativeBoneDesc
                     {
                         Parent = _bones[i].Parent,
                         Element = _bones[i].Element,
                         RestMatrix = rm,
-                        RestPose = NativePose.FromMatrix(rm),
+                        RestPose = rp,
                     };
                 }
+                HasRestMirroredBone = restMirrored;
                 // Lane B159: mixed skinned+rigid models (32 models including m133 Crane, m110 Oblitzerator, m111, m131,
                 // m132, s006/s024/s026..s028) carry both a SkinnedMeshRenderer and rigid MeshRenderers driven by
                 // Models[id].Base. Always build rigid entries for non-skinned parts.
@@ -3231,7 +3240,7 @@ namespace FFXU.Runtime
                 }
                 return rigid.ToArray();
             }
-            public void Invalidate() { _decoded = -1; _presentOf = null; Retarget?.ResetDecoded(); }
+            public void Invalidate() { _decoded = -1; _presentOf = null; PresentHasMirroredBone = PastHasMirroredBone = OverrideHasMirroredBone = false; Retarget?.ResetDecoded(); }
             private Pose CurrentPose(int i)
             {
                 if (_batch != null)
