@@ -1895,6 +1895,13 @@ through the game's Set Mark menu, and the second half can then show Tech Copy wi
   puts a swimmer to sleep or wakes him (and captures `real-sleep` once with `--blitz-shots`); `--blitz-exhibition=TEAM`
   picks Exhibition -> opponent row `TEAM` in `bltz0200` (e.g. `2` = Al Bhed Psyches, whose starting lineup carries Nap
   Shot, Nap Pass and Nap Tackle).
+- `--blitz-diagonals` (with `--selftest-blitz`, lane B366): switches the match through Manual A (`v215 = 1`, pool/minimap-relative)
+  and Manual B (`v215 = 2`, camera-relative; restrict with `--blitz-diagonals-mode=1|2`) via the game's Triangle menu,
+  holds each of the 8 directions for 1 s on keyboard arrows and gamepad left stick, and logs input sent (`GameInput`),
+  camera yaw, holder `Yaw`, actual pool displacement on the radar, and the drawn radar arrow angle (`diag: ...`). From
+  developer save 24:
+  `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-diagonals --blitz-drill=0 --blitz-warp=62,0
+  --blitz-warp-story=440 --blitz-speed=8 --blitz-match-speed=1 --blitz-seconds=240`.
 - `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.
   `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks to a point
   given in game space and presses Confirm on arrival, for the game's point triggers (type-3 workers), which run their
