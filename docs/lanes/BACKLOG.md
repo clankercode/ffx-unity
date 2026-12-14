@@ -2273,6 +2273,11 @@ and room). Grouped by cause; started lanes first.
      **Fixed (lead, 2026-12-12):** `Start` waits (at most 2 s) for the spinner's first count; test
      `StartWaitsForTheSpinnersFirstCount` delays that count 300 ms and fails without the wait (1 failed
      with it removed, 11/11 with it).
+     **Done by B327 `gcpause-test` (landed cdae6483c;** glm54 lane, glm54 review: land with follow-ups, 2 test fixes
+     0caa5b737 / 9ea777816): the Step logic is tested without threads (9 broken Steps each fail 3-8 tests), the
+     smoke test skips only when the spinner took no long-stall turn after the collect, the floor pinned at 0.2 ms.
+     Follow-up (player change): the spinner doesn't time the gap between two turns, so a stop landing there is
+     missed (probe: 98/100; 100/100 with each turn timed from the previous turn's last reading).
   5. `--shot` with `--loadpack` writes black pictures (release 067 player). Done by B133 `alloc-counter` (landed
      02ff1346): the shot waits for the loaded room (bsil00 98.5% non-black).
   6. `--selftest-aspects --aspect-scene=battle --battle=8,0,4` fails ("the battle's command menu never came"), on 067
@@ -3341,3 +3346,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   native clippy/build/install, native 633/0/2, compile, EditMode 23/0/1. Owner check 289. Follow-ups: (a) Lua
   overkill threshold → B328 lua-overkill (owner: always readable, plus whether Sensor is on, gated helpers ok); (b) `SensorSelfTest.FieldReady` can start a battle before the
   field settles on a saturated x-left.
+- **B325 yunalesca-eyes landed 2d54b9469** (e07acfa29; agy Neon lane, agy Neon review: land, 3 fixes: parser
+  overflow + primary flag ae185deea, dual-skeleton map collisions e87abc0b9, last hardcoded `SkeletonNode_` lookups
+  d44afeae9; test 4081e11d5). Yunalesca (`m130`) keeps her eyes and tongue on a second skeleton `SkeletonNode2_*`;
+  FFXU parsed only `SkeletonNode_`, so those 25 joints stayed under the floor. `TryParseSkeletonElement` now reads
+  `SkeletonNode<digits>_<n>` everywhere bones are mapped, primary first. Census: 872 `chr/` models, only `m130` has
+  a numbered copy. Owner check 290. No follow-ups.
