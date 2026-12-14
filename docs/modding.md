@@ -483,7 +483,10 @@ Fields (slots 0-7 are the player's team, 8-15 the opponents; positions and facin
 - every time: `match` (a match is on), `team_menus` (the half-time and pre-match menus, room 347), `tutorial` (the
   Luca tutorial), `update` (the game update the record was read at);
 - in a match: `score_ours`, `score_theirs`, `clock` (seconds into the half), `seconds_left` (when the half's length is
-  known), `holder` (the ball holder's slot, when known), `menu` (`"pass"`, `"action"`, `"other"` or `nil`),
+  known), `holder` (the ball holder's slot, when known), `movement` (`"auto"`, `"manual_a"` or `"manual_b"`, omitted in
+  the tutorial; lane B368, within API 7), `camera_yaw` (the blitz camera's ground-plane forward yaw in radians,
+  `atan2(target.z - eye.z, target.x - eye.x)`, matching `swimmers[i].facing`, omitted when unavailable; lane B368),
+  `menu` (`"pass"`, `"action"`, `"other"` or `nil`),
   `pass_target` (the slot the pass menu's cursor is on), `ball` `{ x, y, z }`, `swimmers` (a list of
   `{ slot, ours, x, y, z, facing, asleep, sleep }`, `facing` in radians where the game gives one; `asleep`
   is true while a sleep tech has him out and `sleep` is his ticks left), and, for a holder of ours,
