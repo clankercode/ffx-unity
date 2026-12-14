@@ -1687,7 +1687,8 @@ value stays, and 100% picked after the move stays too. `--selftest-subtitle-scal
 Lane B322, part 2 (the owner, 2026-12-14: the cutscene skip keeps its speed and its taps while another window has the
 focus; the player's own keys still wait for it). `--selftest-cutscene-skip --skip-unfocused` loses the window's focus
 right after the skip starts and keeps it unfocused for the whole skip (`--skip-plant-hold` plants the old behaviour,
-a refused hold, which the check must fail); with `--background=save` the run also has the background frame limit,
+a refused hold, which the check must fail; `--skip-plant-cap` keeps the unfocused frame limit during the
+skip, to measure what it costs); with `--background=save` the run also has the background frame limit,
 which the skip lifts for an unfocused window and gives back after it. The rules and their reasons are in
 `Runtime/UI/README.md` (the cutscene skip section).
 

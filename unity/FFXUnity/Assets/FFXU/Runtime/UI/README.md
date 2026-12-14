@@ -410,7 +410,7 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
 - `--selftest-cutscene-skip [--devsave=N] [--skip-walk=MAP] [--skip-shot=PATH] [--skip-trace[=S]]
-  [--skip-plant-stall] [--skip-unfocused] [--skip-plant-hold]`, `--selftest-cutscene-skip=natural`, `=movie` and
+  [--skip-plant-stall] [--skip-unfocused] [--skip-plant-hold] [--skip-plant-cap]`, `--selftest-cutscene-skip=natural`, `=movie` and
   `=choice`: cutscene skip
   (`Ctrl+Shift+Right`) for movies and in-engine scenes, verifying the "Skipping…" notice, cancel/restore, and state
   equivalence against a natural run. With `--devsave=N` the scene is the save's own (`--devsave=6`, Besaid's arrival):
@@ -432,7 +432,8 @@ isolated `--data-dir` under `.scratch/`. Player checks:
   `--background=save` (which gives the run the background frame limit) it also checks 1.5 s after the skip that the
   limit lifted for it is back. `--skip-plant-hold` refuses the host's auto-input hold, as before lane B322, so the
   check must fail that way (its live proof: `--devsave=6 --selftest-cutscene-skip --skip-unfocused
-  --skip-plant-hold`).
+  --skip-plant-hold`). `--skip-plant-cap` leaves the unfocused frame limit on during the skip, so the PASS line
+  says how fast the game ran under it (next to the lifted run).
   `--skip-trace[=S]` logs the scene's state every S seconds (0.25). `=choice` needs a talk that shows a plain
   waiting line before its choice; on `--devsave=7` (Besaid Beach) no worker 0-79 does (lane B213: workers 3-7 give
   lines that end with control, 18 opens a choice at once, the rest do not talk), so there it only serves the
