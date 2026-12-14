@@ -227,17 +227,95 @@ if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
         [[ -r tools/xboss-hold.sh ]] || { echo 'No tools/xboss-hold.sh on x-boss (the copy from tools/xleft.sh failed).' >&2; exit 2; }
         . "\$PWD/tools/xboss-hold.sh"
         held_xboss=0
+        cleaning_xboss=0
         tmc_pid=""
         watchdog_pid=""
         tmc_out="\$PWD/\$run/runner.out"
         tmc_err="\$PWD/\$run/runner.err"
+        tmc_rc_file="\$PWD/\$run/runner.rc"
+        tmc_launch_epoch=0
         : > "\$tmc_out"
         : > "\$tmc_err"
+        rm -f -- "\$tmc_rc_file"
+        stop_tmc_child_and_instance() {
+            if [[ -n \${tmc_pid:-} ]]; then
+                local pgid="" i
+                pgid=\$(ps -o pgid= -p "\$tmc_pid" 2>/dev/null | tr -d ' ' || true)
+                kill -TERM "\$tmc_pid" 2>/dev/null || true
+                if [[ -n \$pgid && \$pgid == "\$tmc_pid" ]]; then
+                    kill -TERM -- -"\$pgid" 2>/dev/null || true
+                fi
+                for i in 1 2 3 4 5 6 7 8 9 10; do
+                    kill -0 "\$tmc_pid" 2>/dev/null || break
+                    sleep 0.2
+                done
+                kill -KILL "\$tmc_pid" 2>/dev/null || true
+                if [[ -n \$pgid && \$pgid == "\$tmc_pid" ]]; then
+                    kill -KILL -- -"\$pgid" 2>/dev/null || true
+                fi
+                wait "\$tmc_pid" 2>/dev/null || true
+                tmc_pid=""
+            fi
+            local tmc_dir=\${FFXU_XBOSS_TMC_STATE_DIR:-\$HOME/.local/share/ffxu-multibox}
+            if [[ -d \$tmc_dir && -x \$tmc ]]; then
+                local inst=""
+                inst=\$(python3 -I - "\$tmc_dir" "\$PWD/\$run/data" "\$tmc_launch_epoch" 7>&- 2>/dev/null <<'PY' || true
+import glob, json, os, sys
+tmc_dir, data_dir = sys.argv[1], sys.argv[2]
+min_ep = float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else 0.0
+want = "--data-dir=" + data_dir
+best_inst = ""
+best_key = (-1.0, "")
+for path in sorted(glob.glob(os.path.join(tmc_dir, "state-*.json"))):
+    name = os.path.basename(path)
+    if not (name.startswith("state-") and name.endswith(".json")):
+        continue
+    inst_s = name[6:-5]
+    if not inst_s.isdigit():
+        continue
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        continue
+    if not isinstance(d, dict):
+        continue
+    if want not in (d.get("argv") or []):
+        continue
+    lval = d.get("launched_epoch")
+    if not isinstance(lval, (int, float)):
+        try:
+            lval = os.path.getmtime(path)
+        except OSError:
+            lval = 0.0
+    if min_ep and float(lval) < min_ep - 2.0:
+        continue
+    phase = d.get("phase") or ""
+    if ("exit_code" in d or "stopped_at" in d or phase in ("exited", "stopped")) and not d.get("dirty"):
+        continue
+    key = (float(lval), path)
+    if key >= best_key:
+        best_key = key
+        best_inst = inst_s
+if best_inst:
+    print(best_inst)
+PY
+                )
+                if [[ \$inst =~ ^[0-9]+$ ]]; then
+                    timeout --kill-after=3 15 "\$tmc" stop --game ffxu -i "\$inst" </dev/null >>"\$tmc_err" 2>&1 7>&- || true
+                fi
+            fi
+        }
         runner_cleanup() {
             local sig_rc=\${1:-}
-            if [[ -n \${tmc_pid:-} ]]; then
-                kill "\$tmc_pid" 2>/dev/null || true
-                tmc_pid=""
+            if (( cleaning_xboss )); then
+                [[ -n \$sig_rc ]] && exit "\$sig_rc"
+                return 0
+            fi
+            cleaning_xboss=1
+            trap '' HUP INT TERM ALRM
+            if [[ -n \${tmc_pid:-} ]] || { (( held_xboss && tmc_launch_epoch > 0 )) && [[ ! -f \$tmc_rc_file ]]; }; then
+                stop_tmc_child_and_instance
             fi
             if (( held_xboss )); then
                 xboss_hold_release
@@ -246,6 +324,12 @@ if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
             if [[ -n \${watchdog_pid:-} ]]; then
                 kill "\$watchdog_pid" 2>/dev/null || true
                 watchdog_pid=""
+            fi
+            if [[ \$sig_rc == 124 ]]; then
+                local ft=\${FFXU_XBOSS_HOLD_FLUSH_TIMEOUT:-5}
+                [[ \$ft =~ ^[1-9][0-9]*$ ]] || ft=5
+                printf '%s\n' "\$(hostname) run \$run exit 124" >> "\$tmc_err"
+                timeout --kill-after=2 "\$ft" bash -c 'cat "\$1"; cat "\$2" >&2' _ "\$tmc_out" "\$tmc_err" || true
             fi
             if [[ -n \$sig_rc ]]; then
                 exit "\$sig_rc"
@@ -264,36 +348,55 @@ if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
         trap 'runner_cleanup 130' INT
         trap 'runner_cleanup 143' TERM
         trap 'printf "x-boss runner cap (%ss) reached; releasing hold and exiting\n" "\$runner_timeout" >> "\$tmc_err"; runner_cleanup 124' ALRM
-        runner_pid=\$\$
+        runner_pid=\${BASHPID:-\$\$}
+        runner_start=""
+        if _xboss_pid_info "\$runner_pid"; then runner_start=\$_xboss_proc_start; fi
         (
             spid=""
             trap '[[ -n \$spid ]] && kill "\$spid" 2>/dev/null || true; exit 0' TERM INT
             sleep "\$watchdog_secs" &
             spid=\$!
             wait "\$spid" 2>/dev/null || true
-            kill -ALRM "\$runner_pid" 2>/dev/null || true
-            sleep 2
-            kill -KILL "\$runner_pid" 2>/dev/null || true
+            if _xboss_pid_alive "\$runner_pid" "\$runner_start"; then
+                kill -ALRM "\$runner_pid" 2>/dev/null || true
+                sleep 20 &
+                spid=\$!
+                wait "\$spid" 2>/dev/null || true
+                if _xboss_pid_alive "\$runner_pid" "\$runner_start"; then
+                    kill -KILL "\$runner_pid" 2>/dev/null || true
+                fi
+            fi
         ) </dev/null >/dev/null 2>&1 7>&- &
         watchdog_pid=\$!
+        tmc_launch_epoch=\$(date +%s 2>/dev/null || echo 0)
         export -f tmc_launch_retry
         timeout --kill-after="\$kill_after" "\$runner_timeout" \
-            bash -c 'set -uo pipefail; tmc_launch_retry "\$@"' _ "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
+            bash -c 'set -uo pipefail; rc_file=\$1; shift; rc=0; tmc_launch_retry "\$@" || rc=\$?; printf "%s\n" "\$rc" > "\$rc_file"; exit "\$rc"' \
+            _ "\$tmc_rc_file" "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
             --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
             $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
-            >"\$tmc_out" 2>"\$tmc_err" 7>&- &
+            </dev/null >"\$tmc_out" 2>"\$tmc_err" 7>&- &
         tmc_pid=\$!
         wait "\$tmc_pid" || status=\$?
         tmc_pid=""
-        xboss_hold_release
-        held_xboss=0
-        if [[ -n \$watchdog_pid ]]; then
-            kill "\$watchdog_pid" 2>/dev/null || true
-            wait "\$watchdog_pid" 2>/dev/null || true
-            watchdog_pid=""
-        fi
-        if [[ \$status == 124 || \$status == 137 ]]; then
+        if [[ ! -f \$tmc_rc_file ]]; then
+            if [[ -n \$watchdog_pid ]]; then
+                kill "\$watchdog_pid" 2>/dev/null || true
+                wait "\$watchdog_pid" 2>/dev/null || true
+                watchdog_pid=""
+            fi
+            stop_tmc_child_and_instance
+            xboss_hold_release
+            held_xboss=0
             printf 'x-boss runner cap (%ss) reached; released hold and exiting\n' "\$runner_timeout" >> "\$tmc_err"
+        else
+            xboss_hold_release
+            held_xboss=0
+            if [[ -n \$watchdog_pid ]]; then
+                kill "\$watchdog_pid" 2>/dev/null || true
+                wait "\$watchdog_pid" 2>/dev/null || true
+                watchdog_pid=""
+            fi
         fi
         printf '%s\n' "\$(hostname) run \$run exit \$status" >> "\$tmc_err"
         logged_exit=1
@@ -385,7 +488,9 @@ else
     fi
 fi
 if (( ! logged_exit )); then
-    timeout --kill-after=2 "\${FFXU_XBOSS_HOLD_FLUSH_TIMEOUT:-5}" sh -c 'printf "%s\n" "\$1" >&2' _ "\$(hostname) run \$run exit \$status" || true
+    flush_timeout=\${FFXU_XBOSS_HOLD_FLUSH_TIMEOUT:-5}
+    [[ \$flush_timeout =~ ^[1-9][0-9]*$ ]] || flush_timeout=5
+    timeout --kill-after=2 "\$flush_timeout" sh -c 'printf "%s\n" "\$1" >&2' _ "\$(hostname) run \$run exit \$status" || true
 fi
 exit \$status
 EOF

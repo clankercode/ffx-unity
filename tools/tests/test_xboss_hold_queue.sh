@@ -857,4 +857,231 @@ if [[ "${got11[*]}" != "stuck-fd7-holder waiter-exclusive" ]]; then
     exit 1
 fi
 
-printf 'xboss hold queue test: PASS (11 cases)\n'
+# --------------------------------------------------------------------------------
+# Case 12: Player's own --timeout exit 124 (tmc exits 124 before runner cap) must
+# preserve exit 124, release lock, and NOT falsely report "x-boss runner cap reached".
+# --------------------------------------------------------------------------------
+c12=$tmp/case12
+setup_xleft_case "$c12"
+cat > "$c12/home/src/tm-ci-lease/tmc" <<'EOF'
+#!/usr/bin/env bash
+printf 'EXITED with code 124 (run limit reached)\n'
+exit 124
+EOF
+chmod +x "$c12/home/src/tm-ci-lease/tmc"
+
+rc12=0
+PATH="$tmp/bin:$PATH" HOME="$c12/home" FFXU_MP_QUEUE_FILE="$c12/queue.md" \
+    FFXU_XLEFT_DIR="$c12/remote" FFXU_XLEFT_GAME="$c12/game" FFXU_LOG_SCAN=off \
+    FFXU_XBOSS_HOLD_POLL=0.05 FFXU_XBOSS_HOLD_MARGIN=20 FFXU_XBOSS_HOLD_FLUSH_TIMEOUT=2 \
+    "$tmp/repo/tools/xleft.sh" --host x-boss run --headless --timeout 10 -- --own-timeout \
+    >"$c12/xleft.out" 2>"$c12/xleft.err" || rc12=$?
+if [[ $rc12 != 124 ]]; then
+    printf 'FAIL case 12: expected exit 124, got %s\n' "$rc12" >&2; exit 1
+fi
+if ! flock -n "$c12/home/.ffxu-mp-hold.lock" true 2>/dev/null; then
+    printf 'FAIL case 12: hold lock still held after player timeout\n' >&2; exit 1
+fi
+if grep -q 'x-boss runner cap' "$c12/xleft.err"; then
+    printf 'FAIL case 12: falsely reported runner cap on player own exit 124:\n%s\n' "$(cat "$c12/xleft.err")" >&2
+    exit 1
+fi
+grep -q 'EXITED with code 124 (run limit reached)' "$c12/xleft.out" || {
+    printf 'FAIL case 12: tmc stdout missing:\n%s\n' "$(cat "$c12/xleft.out")" >&2; exit 1
+}
+
+# Helper stub tmc that launches a detached background "player" and writes state-40.json,
+# and supports `tmc stop --game ffxu -i 40` (verifying fd 7 is still locked during stop).
+write_detached_tmc_stub() {
+    local dst=$1
+    cat > "$dst" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cmd=${1:-}
+shift || true
+if [[ $cmd == stop ]]; then
+    inst=""
+    while (( $# > 0 )); do
+        case $1 in
+            -i) inst=$2; shift 2 ;;
+            *) shift ;;
+        esac
+    done
+    # Verify the hold lock is STILL held while stopping the detached player (fd 7 not released early!).
+    if flock -n "$HOME/.ffxu-mp-hold.lock" true 2>/dev/null; then
+        printf 'EARLY_RELEASE\n' > "$TMC_STOP_LOG"
+    else
+        printf 'HELD_DURING_STOP:%s\n' "$inst" > "$TMC_STOP_LOG"
+    fi
+    if [[ -f $DETACHED_PID_FILE ]]; then
+        dpid=$(cat "$DETACHED_PID_FILE")
+        kill -TERM "$dpid" 2>/dev/null || true
+        sleep 0.05
+        kill -KILL "$dpid" 2>/dev/null || true
+    fi
+    if [[ -f $FFXU_XBOSS_TMC_STATE_DIR/state-${inst}.json ]]; then
+        printf '{"game":"ffxu","phase":"stopped","exit_code":143,"stopped_at":"%s"}\n' "$(date +%Y-%m-%dT%H:%M:%S)" \
+            > "$FFXU_XBOSS_TMC_STATE_DIR/state-${inst}.json"
+    fi
+    exit 0
+fi
+# launch: extract --exe-arg=--data-dir=...
+data_arg=""
+for a in "$@"; do
+    case $a in
+        --exe-arg=--data-dir=*) data_arg=${a#--exe-arg=} ;;
+    esac
+done
+setsid sleep 60 </dev/null >/dev/null 2>&1 &
+dpid=$!
+printf '%s\n' "$dpid" > "$DETACHED_PID_FILE"
+mkdir -p "$FFXU_XBOSS_TMC_STATE_DIR"
+now=$(date +%s)
+cat > "$FFXU_XBOSS_TMC_STATE_DIR/state-40.json" <<JSON
+{"game":"ffxu","phase":"running","game_pid":$dpid,"launched_epoch":$now,"started_epoch":$now,"argv":["/player","$data_arg"]}
+JSON
+: > "$TMC_STARTED"
+sleep 60
+EOF
+    chmod +x "$dst"
+}
+
+# --------------------------------------------------------------------------------
+# Case 13: Runner cap firing stops detached tmc player BEFORE releasing fd 7.
+# --------------------------------------------------------------------------------
+c13=$tmp/case13
+setup_xleft_case "$c13"
+mkdir -p "$c13/tmc-state"
+write_detached_tmc_stub "$c13/home/src/tm-ci-lease/tmc"
+
+rc13=0
+PATH="$tmp/bin:$PATH" HOME="$c13/home" FFXU_MP_QUEUE_FILE="$c13/queue.md" \
+    FFXU_XLEFT_DIR="$c13/remote" FFXU_XLEFT_GAME="$c13/game" FFXU_LOG_SCAN=off \
+    FFXU_XBOSS_HOLD_POLL=0.05 FFXU_XBOSS_HOLD_MARGIN=1 FFXU_XBOSS_HOLD_KILL_AFTER=1 FFXU_XBOSS_HOLD_FLUSH_TIMEOUT=2 \
+    FFXU_XBOSS_TMC_STATE_DIR="$c13/tmc-state" \
+    TMC_STARTED="$c13/tmc.started" DETACHED_PID_FILE="$c13/detached.pid" TMC_STOP_LOG="$c13/stop.log" \
+    "$tmp/repo/tools/xleft.sh" --host x-boss run --headless --timeout 1 -- --hang-detached \
+    >"$c13/xleft.out" 2>"$c13/xleft.err" || rc13=$?
+if [[ $rc13 != 124 && $rc13 != 137 ]]; then
+    printf 'FAIL case 13: expected 124/137, got %s (err: %s)\n' "$rc13" "$(cat "$c13/xleft.err")" >&2; exit 1
+fi
+dpid13=$(cat "$c13/detached.pid")
+bg_pids+=("$dpid13")
+if [[ ! -f $c13/stop.log ]] || [[ $(cat "$c13/stop.log") != "HELD_DURING_STOP:40" ]]; then
+    printf 'FAIL case 13: expected tmc stop -i 40 while lock held, got (%s)\n' "$(cat "$c13/stop.log" 2>/dev/null || echo NOT_CALLED)" >&2
+    exit 1
+fi
+if kill -0 "$dpid13" 2>/dev/null; then
+    kill -KILL "$dpid13" 2>/dev/null || true
+    printf 'FAIL case 13: detached player pid %s survived runner cap\n' "$dpid13" >&2; exit 1
+fi
+if ! flock -n "$c13/home/.ffxu-mp-hold.lock" true 2>/dev/null; then
+    printf 'FAIL case 13: lock still held after runner cap\n' >&2; exit 1
+fi
+[[ ! -e $c13/home/.ffxu-mp-hold.q/.holder ]] || { printf 'FAIL case 13: leftover .holder\n' >&2; exit 1; }
+grep -q 'x-boss runner cap (2s) reached' "$c13/xleft.err" || {
+    printf 'FAIL case 13: missing runner cap msg:\n%s\n' "$(cat "$c13/xleft.err")" >&2; exit 1
+}
+
+# --------------------------------------------------------------------------------
+# Case 14: SIGTERM and SIGHUP to remote runner stop detached tmc player BEFORE releasing fd 7.
+# --------------------------------------------------------------------------------
+for sig_spec in "TERM:143" "HUP:129"; do
+    sig_name=${sig_spec%%:*}
+    want_rc=${sig_spec#*:}
+    c14="$tmp/case14_$sig_name"
+    setup_xleft_case "$c14"
+    mkdir -p "$c14/tmc-state"
+    write_detached_tmc_stub "$c14/home/src/tm-ci-lease/tmc"
+
+    PATH="$tmp/bin:$PATH" HOME="$c14/home" FFXU_MP_QUEUE_FILE="$c14/queue.md" \
+        FFXU_XLEFT_DIR="$c14/remote" FFXU_XLEFT_GAME="$c14/game" FFXU_LOG_SCAN=off \
+        FFXU_XBOSS_HOLD_POLL=0.05 FFXU_XBOSS_HOLD_MARGIN=10 FFXU_XBOSS_HOLD_FLUSH_TIMEOUT=2 \
+        FFXU_XBOSS_TMC_STATE_DIR="$c14/tmc-state" \
+        FAKE_SSH_RUNNER_PID_FILE="$c14/runner.pid" \
+        TMC_STARTED="$c14/tmc.started" DETACHED_PID_FILE="$c14/detached.pid" TMC_STOP_LOG="$c14/stop.log" \
+        "$tmp/repo/tools/xleft.sh" --host x-boss run --headless --timeout 30 -- --sig-test \
+        >"$c14/xleft.out" 2>"$c14/xleft.err" &
+    p_c14=$!; bg_pids+=("$p_c14")
+    wait_for_file "$c14/tmc.started"
+    wait_for_file "$c14/runner.pid"
+    runner14=$(cat "$c14/runner.pid")
+    dpid14=$(cat "$c14/detached.pid")
+    bg_pids+=("$dpid14")
+
+    kill "-$sig_name" "$runner14"
+    rc14=0
+    wait "$p_c14" || rc14=$?
+    if [[ $rc14 != "$want_rc" ]]; then
+        printf 'FAIL case 14 (%s): expected exit %s, got %s\n' "$sig_name" "$want_rc" "$rc14" >&2; exit 1
+    fi
+    if [[ ! -f $c14/stop.log ]] || [[ $(cat "$c14/stop.log") != "HELD_DURING_STOP:40" ]]; then
+        printf 'FAIL case 14 (%s): expected tmc stop -i 40 while lock held, got (%s)\n' \
+            "$sig_name" "$(cat "$c14/stop.log" 2>/dev/null || echo NOT_CALLED)" >&2
+        exit 1
+    fi
+    if kill -0 "$dpid14" 2>/dev/null; then
+        kill -KILL "$dpid14" 2>/dev/null || true
+        printf 'FAIL case 14 (%s): detached player pid %s survived %s\n' "$sig_name" "$dpid14" "$sig_name" >&2; exit 1
+    fi
+    if ! flock -n "$c14/home/.ffxu-mp-hold.lock" true 2>/dev/null; then
+        printf 'FAIL case 14 (%s): lock still held after %s\n' "$sig_name" "$sig_name" >&2; exit 1
+    fi
+    [[ ! -e $c14/home/.ffxu-mp-hold.q/.holder ]] || { printf 'FAIL case 14 (%s): leftover .holder\n' "$sig_name" >&2; exit 1; }
+done
+
+# --------------------------------------------------------------------------------
+# Case 15: tmc status 75 and "every instance in use" retries on x-boss keep fd 7
+# held across retries, never leak fd 7 to tmc, and release right after exit.
+# --------------------------------------------------------------------------------
+c15=$tmp/case15
+setup_xleft_case "$c15"
+mkdir -p "$c15/fastbin"
+real_sleep=$(command -v sleep)
+cat > "$c15/fastbin/sleep" <<EOF
+#!/usr/bin/env bash
+if [[ \${1:-} == 5 || \${1:-} == 15 ]]; then exec "$real_sleep" 0.05; fi
+exec "$real_sleep" "\$@"
+EOF
+chmod +x "$c15/fastbin/sleep"
+cat > "$c15/home/src/tm-ci-lease/tmc" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ -e /proc/$$/fd/7 ]]; then
+    printf 'FAIL: tmc inherited fd 7\n' >&2; exit 99
+fi
+if flock -n "$HOME/.ffxu-mp-hold.lock" true 2>/dev/null; then
+    printf 'FAIL: hold lock not held on tmc attempt\n' >&2; exit 98
+fi
+n=$(( $(cat "$TMC_CALLS" 2>/dev/null || echo 0) + 1 ))
+printf '%s\n' "$n" > "$TMC_CALLS"
+case $n in
+    1) echo 'another FFX Unity launch is in progress; retry later' >&2; exit 75 ;;
+    2) echo 'launch --game ffxu: every instance number in 40-49 is in use' >&2; exit 1 ;;
+    3) echo 'ffx selftest: PASS (retry-smoke)'; exit 0 ;;
+esac
+EOF
+chmod +x "$c15/home/src/tm-ci-lease/tmc"
+
+rc15=0
+PATH="$c15/fastbin:$tmp/bin:$PATH" HOME="$c15/home" FFXU_MP_QUEUE_FILE="$c15/queue.md" \
+    FFXU_XLEFT_DIR="$c15/remote" FFXU_XLEFT_GAME="$c15/game" FFXU_LOG_SCAN=off \
+    FFXU_XBOSS_HOLD_POLL=0.05 FFXU_XBOSS_HOLD_MARGIN=10 FFXU_XBOSS_HOLD_FLUSH_TIMEOUT=2 \
+    TMC_CALLS="$c15/calls" \
+    "$tmp/repo/tools/xleft.sh" --host x-boss run --headless --timeout 10 -- --retry-smoke \
+    >"$c15/xleft.out" 2>"$c15/xleft.err" || rc15=$?
+if [[ $rc15 != 0 || $(cat "$c15/calls" 2>/dev/null || echo 0) != 3 ]]; then
+    printf 'FAIL case 15: rc=%s calls=%s err:\n%s\n' "$rc15" "$(cat "$c15/calls" 2>/dev/null || echo 0)" "$(cat "$c15/xleft.err")" >&2
+    exit 1
+fi
+if ! flock -n "$c15/home/.ffxu-mp-hold.lock" true 2>/dev/null; then
+    printf 'FAIL case 15: lock still held after retries finished\n' >&2; exit 1
+fi
+grep -q 'ffx selftest: PASS (retry-smoke)' "$c15/xleft.out" || {
+    printf 'FAIL case 15: missing stdout:\n%s\n' "$(cat "$c15/xleft.out")" >&2; exit 1
+}
+grep -q 'retry 1/24 in 5 s' "$c15/xleft.err" && grep -q 'retry 1/240 in 15 s' "$c15/xleft.err" && grep -q 'x-boss run .* exit 0' "$c15/xleft.err" || {
+    printf 'FAIL case 15: missing retry/exit lines in stderr:\n%s\n' "$(cat "$c15/xleft.err")" >&2; exit 1
+}
+
+printf 'xboss hold queue test: PASS (15 cases)\n'
