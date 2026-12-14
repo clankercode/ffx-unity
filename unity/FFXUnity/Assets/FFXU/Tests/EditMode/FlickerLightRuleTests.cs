@@ -765,5 +765,56 @@ namespace FFXU.Tests.EditMode
             Assert.That(clf.IsFlickering("ptkl10-fp35"), Is.True, "torch must be classified as flickering");
             Assert.That(clf.LastObservedVertices, Is.EqualTo(0), "once effects are classified or disqualified, steady-state Observe must scan 0 vertices");
         }
+
+        [Test]
+        public void MixedFlatFlaresAnd3DGlowPlusDancingTorchStayPicked()
+        {
+            var clf = new FlickerLightClassifier();
+            var frame = new EffectDrawView.Frame();
+            // First 3 draws belong to mtgz07-fp3 (2 drifting flat horizontal flares + 1 slow-pulsing 3D mushroom glow);
+            // 4th draw belongs to ptkl10-fp43 (compact dancing torch flame on Path 2 with ~1.2u per-frame wobble, <=0.7u drift).
+            string[] ids = { "mtgz07-fp3", "mtgz07-fp3", "mtgz07-fp3", "ptkl10-fp43" };
+            Func<int, string> idOf = i => ids[i % ids.Length];
+
+            for (uint u = 100; u < 160; u++)
+            {
+                float t = u - 100;
+                // Slow mushroom glow (period ~35 ticks -> 2 reversals happen after sample 10, so early flat-ripple
+                // disqualification must NOT kill a mixed 3D+flat light program).
+                float slowPulse = 0.6f + 0.3f * Mathf.Sin(t * 0.22f);
+                float fastPulse = 0.6f + 0.3f * Mathf.Sin(t * 0.7f);
+                float wobble = ((u & 1) == 0 ? 0.6f : -0.6f); // 1.2u step, 0.6u drift from origin
+                byte[] wire = MakeWire(u,
+                    new SyntheticDraw
+                    {
+                        Key = 0x9001ul, Flags = 0xA, Texture = "flare",
+                        Center = new Vector3(10f + 0.3f * Mathf.Sin(t), 2f, 10f), Width = 8f, Height = 0f,
+                        Colour = new Color(0.2f, 0.2f, 0.3f, 0.4f), UvOffset = t * 0.04f,
+                    },
+                    new SyntheticDraw
+                    {
+                        Key = 0x9002ul, Flags = 0xA, Texture = "flare",
+                        Center = new Vector3(12f + 0.3f * Mathf.Cos(t), 2f, 10f), Width = 8f, Height = 0f,
+                        Colour = new Color(0.2f, 0.2f, 0.3f, 0.4f), UvOffset = t * 0.04f,
+                    },
+                    new SyntheticDraw
+                    {
+                        Key = 0x9003ul, Flags = 0xA, Texture = "mushroom_glow",
+                        Center = new Vector3(11f, 5f, 10f), Width = 16f, Height = 12f,
+                        Colour = new Color(0.7f * slowPulse, 0.4f * slowPulse, 0.9f * slowPulse, 0.5f),
+                    },
+                    new SyntheticDraw
+                    {
+                        Key = 0x9100ul + u, Flags = 0xA, Texture = "torch_flame",
+                        Center = new Vector3(40f + wobble, 5f, 10f), Width = 5f, Height = 7f,
+                        Colour = new Color(0.8f * fastPulse, 0.5f * fastPulse, 0.2f * fastPulse, 0.5f),
+                    });
+                Assert.That(frame.Decode(wire, wire.Length), Is.True);
+                clf.Observe(frame, idOf);
+            }
+
+            Assert.That(clf.IsFlickering("mtgz07-fp3"), Is.True, "mixed 3D mushroom glow + flat flares must not be disqualified as a flat water ripple");
+            Assert.That(clf.IsFlickering("ptkl10-fp43"), Is.True, "compact dancing torch flame must stay stably picked on Path 2");
+        }
     }
 }
