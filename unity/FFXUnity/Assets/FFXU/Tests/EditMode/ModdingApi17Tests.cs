@@ -89,13 +89,14 @@ namespace FFXU.Tests
             Write("api16-iso",
                 "ffxu.log('air:' .. tostring(ffxu.airship) .. ':unlock:' .. tostring(ffxu.cheats.unlock_airship) .. ':pw:' .. tostring(ffxu.state.password_entry))\n" +
                 "local ok = pcall(function() ffxu.ui.window('w', { show = 'password', items = {} }) end)\n" +
-                "ffxu.log('pwshow:' .. tostring(ok))",
+                "local ok_ev = pcall(function() ffxu.on('airship_changed', function() end) end)\n" +
+                "ffxu.log('pwshow:' .. tostring(ok) .. ':ev:' .. tostring(ok_ev))",
                 Toml("api16-iso", 16, "cheats = true\n"));
             var host = Load();
             Assert.That(host.Find("api16-iso").Running, Is.True, host.Find("api16-iso").Error);
             var logs = _services.Logs("api16-iso");
             Assert.That(logs, Does.Contain("air:nil:unlock:nil:pw:nil"));
-            Assert.That(logs, Does.Contain("pwshow:false"), "API 16 mods must not accept show = 'password'");
+            Assert.That(logs, Does.Contain("pwshow:false:ev:false"), "API 16 mods must not accept show = 'password' or airship_changed");
         }
 
         // ---- Read-only ffxu.airship.destinations (no cheat gate) ---------------------------------------------------
@@ -399,7 +400,7 @@ end)
 
             // Password screen opens -> compact 3-row password view opens beside dialog with passwords visible
             _state.PasswordEntry = true;
-            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.AirshipChanged);
             Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
             var pwWin = mod.OpenWindows[0];
             Assert.That(pwWin.Title, Does.Contain("Passwords (3/3)"));
@@ -407,7 +408,7 @@ end)
             Assert.That(pwWin.Items[pwListIdx].Rows, Has.Count.EqualTo(3));
             Assert.That(pwWin.Items[pwListIdx].Rows[0], Does.Contain("CODEONE"));
             _state.PasswordEntry = false;
-            host.Fire(ModEvent.Update);
+            host.Fire(ModEvent.AirshipChanged);
             Assert.That(mod.OpenWindows, Is.Empty);
 
             // Esc › Mods toggle opens window in any field room, and closes it on second toggle
@@ -423,6 +424,74 @@ end)
             Assert.That(host.RunAction("airship-helper", "unlock-all"), Is.Null);
             Assert.That(svc.AirshipUnlocks.Count, Is.EqualTo(beforeBattle));
             Assert.That(CountToasts(svc, "airship-helper") - toasts, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Api17AirshipHelperAllocatesNothingInIdleUpdate()
+        {
+            var svc = new AirshipCheatServices { Allowed = false, Mask = 1 << 0 };
+            _services = svc;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            _state.Map = 382;
+            _state.PasswordEntry = false;
+            var host = new ModHost(_services, _state, id => id == "airship-helper" ? true : (bool?)false);
+            host.LoadAll(_dir, bundledDir);
+            var mod = host.Find("airship-helper");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+            host.Fire(ModEvent.MapLoaded, 382, "Airship - Bridge");
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+
+            for (int i = 0; i < 10; i++) host.Fire(ModEvent.Update);
+            Assert.That(Allocations.Least(() => host.Fire(ModEvent.Update)), Is.EqualTo(0),
+                "idle update on the NavMap with the helper open must not allocate per frame");
+
+            // Also verify zero allocation on idle update when closed in a field room
+            _state.Map = 66;
+            host.Fire(ModEvent.MapLoaded, 66, "Calm Lands");
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty);
+            Assert.That(Allocations.Least(() => host.Fire(ModEvent.Update)), Is.EqualTo(0),
+                "idle update outside the NavMap must not allocate per frame");
+        }
+
+        [Test]
+        public void Api17AirshipDestinationsCachesReadOnlyTableUntilStateChanges()
+        {
+            var svc = new AirshipCheatServices { Allowed = false, Mask = 1 << 2 };
+            _services = svc;
+            Write("airship-cache", @"
+local a = ffxu.airship.destinations()
+local b = ffxu.airship.destinations()
+ffxu.log('same:' .. tostring(a == b))
+local ok_top = pcall(function() ffxu.airship.destinations = nil end)
+local ok_arr = pcall(function() a[1] = nil end)
+local ok_ins = pcall(function() table.insert(a, {}) end)
+local ok_row = pcall(function() a[1].found = true end)
+ffxu.log('ro:' .. tostring(ok_top) .. ':' .. tostring(ok_arr) .. ':' .. tostring(ok_ins) .. ':' .. tostring(ok_row))
+ffxu.on('update', function()
+  local cur = ffxu.airship.destinations()
+  if cur ~= a then
+    a = cur
+    ffxu.log('changed:' .. tostring(cur[1].found) .. ':' .. cur[1].name)
+  end
+end)
+", Api17Toml("airship-cache", false));
+            var host = Load();
+            var m = host.Find("airship-cache");
+            Assert.That(m.Running, Is.True, m.Error);
+            var logs = svc.Logs("airship-cache");
+            Assert.That(logs, Does.Contain("same:true"), "repeated calls with unchanged state reuse the cached read-only table");
+            Assert.That(logs, Does.Contain("ro:false:false:false:false"), "ffxu.airship, destinations list, and entries are read-only");
+
+            svc.Mask |= 1 << 0;
+            host.Fire(ModEvent.Update);
+            Assert.That(svc.Logs("airship-cache"), Does.Contain("changed:true:Place Alpha"));
+
+            svc.Names[0] = "Renamed Place";
+            host.Fire(ModEvent.Update);
+            Assert.That(svc.Logs("airship-cache"), Does.Contain("changed:true:Renamed Place"));
         }
 
         private static int CountToasts(Services svc, string modId)

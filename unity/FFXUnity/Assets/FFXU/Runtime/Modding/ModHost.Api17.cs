@@ -157,6 +157,19 @@ namespace FFXU.Modding
 
     public sealed partial class ModHost
     {
+        private static readonly DynValue AirshipUnavailableAnswer =
+            DynValue.NewTuple(DynValue.Nil, DynValue.NewString("airship data is not available in this FFXU"));
+        private static readonly DynValue AirshipNoGameAnswer =
+            DynValue.NewTuple(DynValue.Nil, DynValue.NewString("no game is loaded"));
+
+        public sealed partial class Mod
+        {
+            internal int AirshipCacheMask = int.MinValue;
+            internal readonly string[] AirshipCacheNames = new string[ModAirshipDestinations.All.Length];
+            internal readonly string[] AirshipCachePasswords = new string[3];
+            internal DynValue AirshipCacheValue;
+        }
+
         private void Api17(Mod m, Table ffxu)
         {
             var airship = new Table(m.Script);
@@ -179,25 +192,33 @@ namespace FFXU.Modding
         private DynValue AirshipDestinationsList(Mod m)
         {
             if (_services is not IModAirship airship)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("airship data is not available in this FFXU"));
+                return AirshipUnavailableAnswer;
             int mask = airship.AirshipDestinationsMask();
             if (mask < 0)
-                return DynValue.NewTuple(DynValue.Nil, DynValue.NewString("no game is loaded"));
+                return AirshipNoGameAnswer;
+
+            var all = ModAirshipDestinations.All;
+            if (m.AirshipCacheValue != null && m.AirshipCacheMask == mask && AirshipTextUnchanged(m, airship, all))
+                return m.AirshipCacheValue;
 
             var list = new Table(m.Script);
-            var all = ModAirshipDestinations.All;
             for (int i = 0; i < all.Length; i++)
             {
                 var d = all[i];
+                string name = AirshipDestinationName(d);
+                m.AirshipCacheNames[i] = name;
                 var row = new Table(m.Script);
                 row.Set("id", DynValue.NewString(d.Id));
                 row.Set("bit", DynValue.NewNumber(d.Bit));
-                row.Set("name", DynValue.NewString(AirshipDestinationName(d)));
+                row.Set("name", DynValue.NewString(name));
                 row.Set("method", DynValue.NewString(d.IsPassword ? "password" : "search"));
                 if (d.IsPassword)
                 {
+                    string pw = airship.AirshipPassword(d.PasswordNum) ?? "";
+                    if (d.PasswordNum >= 1 && d.PasswordNum <= m.AirshipCachePasswords.Length)
+                        m.AirshipCachePasswords[d.PasswordNum - 1] = pw;
                     row.Set("password_num", DynValue.NewNumber(d.PasswordNum));
-                    row.Set("password", DynValue.NewString(airship.AirshipPassword(d.PasswordNum) ?? ""));
+                    row.Set("password", DynValue.NewString(pw));
                 }
                 else
                 {
@@ -207,7 +228,28 @@ namespace FFXU.Modding
                 row.Set("found", DynValue.NewBoolean((mask & (1 << d.Bit)) != 0));
                 list.Set(i + 1, ReadOnly(m, row, "ffxu.airship.destinations[" + (i + 1) + "]"));
             }
-            return ReadOnly(m, list, "ffxu.airship.destinations");
+            m.AirshipCacheMask = mask;
+            m.AirshipCacheValue = ReadOnly(m, list, "ffxu.airship.destinations");
+            return m.AirshipCacheValue;
+        }
+
+        private bool AirshipTextUnchanged(Mod m, IModAirship airship, ModAirshipDestination[] all)
+        {
+            for (int i = 0; i < all.Length; i++)
+            {
+                var d = all[i];
+                string name = AirshipDestinationName(d);
+                if (!ReferenceEquals(m.AirshipCacheNames[i], name) && !string.Equals(m.AirshipCacheNames[i], name, StringComparison.Ordinal))
+                    return false;
+                if (d.IsPassword && d.PasswordNum >= 1 && d.PasswordNum <= m.AirshipCachePasswords.Length)
+                {
+                    string pw = airship.AirshipPassword(d.PasswordNum) ?? "";
+                    string prev = m.AirshipCachePasswords[d.PasswordNum - 1];
+                    if (!ReferenceEquals(prev, pw) && !string.Equals(prev, pw, StringComparison.Ordinal))
+                        return false;
+                }
+            }
+            return true;
         }
 
         // ---- ffxu.cheats.unlock_airship(which[, done]) (API 17) -----------------------------------------------------

@@ -927,8 +927,9 @@ read from the game's localized text archives (`scene:hiku2100` and `macro:macrod
 
 | Name | What it does |
 | --- | --- |
-| `ffxu.airship.destinations()` | Read-only array of the 9 discoverable destinations (6 Search + 3 Password), or `nil, reason` when no game is loaded. Each entry is `{ id, bit, name, method, x?, y?, password_num?, password?, found }`: `bit` is its `SaveData + 0xc81` (`hiku2100` `v3`) flag bit (`0, 2, 7, 8, 9, 10` for Search; `5, 4, 6` for Password), `method` is `"search"` (with `x`, `y` coordinates) or `"password"` (with `password_num` `1..3` and localized `password`), and `found` is live from the save. |
+| `ffxu.airship.destinations()` | Read-only array of the 9 discoverable destinations (6 Search + 3 Password), or `nil, reason` when no game is loaded. Each entry is `{ id, bit, name, method, x?, y?, password_num?, password?, found }`: `bit` is its `SaveData + 0xc81` (`hiku2100` `v3`) flag bit (`0, 2, 7, 8, 9, 10` for Search; `5, 4, 6` for Password), `method` is `"search"` (with `x`, `y` coordinates) or `"password"` (with `password_num` `1..3` and localized `password`), and `found` is live from the save. The read-only table is cached per mod until the save's mask or localized text changes. |
 | `ffxu.state.password_entry` | `true` while FFXU's airship password screen (`NameEntryView` with `target < 0`) is open, `false` otherwise. |
+| Event `airship_changed` | Fires when the save's discoverable destination bitmask, `ffxu.state.password_entry`, or cheat-mod allowance changes — so helper mods stay event-driven with zero per-frame work in `update`. |
 
 ### Showing a mod window beside the airship password screen
 
