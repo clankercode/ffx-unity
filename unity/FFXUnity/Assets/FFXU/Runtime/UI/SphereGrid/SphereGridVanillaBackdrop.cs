@@ -47,8 +47,8 @@ namespace FFXU.Runtime.UI.SphereGrid
 
         private const int MaxFallbackLinesPerAxis = 24;
         private const int FallbackStarCount = 64;
-        private const int ClusterRingSegments = 24;
         private const int MaxVisibleClusters = 160;
+        private const int MaxMedallionVerts = 60000;
 
         private static readonly string[] StandardPaths = new string[]
         {
@@ -80,7 +80,6 @@ namespace FFXU.Runtime.UI.SphereGrid
         private static readonly Color32 ClusterRingOuterTint = new Color32(62, 134, 184, 44);
         private static readonly Color32 ClusterRingInnerTint = new Color32(96, 152, 212, 28);
 
-        private static readonly Vector2[] RingUnit = BuildRingUnit(ClusterRingSegments);
         private static readonly StarSpec[] FallbackStars = BuildFallbackStars(FallbackStarCount);
 
         private readonly Texture2D?[] _textures = new Texture2D?[SlotCount];
@@ -450,6 +449,9 @@ namespace FFXU.Runtime.UI.SphereGrid
             Vector2 origin, Vector2[] positions, ushort[] kinds, int count)
         {
             int n = Math.Min(count, Math.Min(positions.Length, kinds.Length));
+            float stroke = Mathf.Clamp(1.25f * Mathf.Sqrt(scale), 0.9f, 2.0f);
+            int totalVerts = 0;
+            int totalIndices = 0;
             int visible = 0;
             for (int i = 0; i < n && visible < MaxVisibleClusters; i++)
             {
@@ -460,14 +462,20 @@ namespace FFXU.Runtime.UI.SphereGrid
                 if (sx + rScreen < area.xMin || sx - rScreen > area.xMax
                     || sy + rScreen < area.yMin || sy - rScreen > area.yMax)
                     continue;
+                int segOut = SphereGridCanvas.ArcSegmentCount(rScreen, Mathf.PI * 2f, stroke * 0.5f,
+                    SphereGridCanvas.MaxChordErrorPx, SphereGridCanvas.MaxRingSegments);
+                float innerR = rScreen * 0.72f;
+                int segIn = SphereGridCanvas.ArcSegmentCount(innerR, Mathf.PI * 2f, stroke * 0.375f,
+                    SphereGridCanvas.MaxChordErrorPx, SphereGridCanvas.MaxRingSegments);
+                int needVerts = (segOut + segIn) * 2;
+                if (totalVerts + needVerts > MaxMedallionVerts) break;
+                totalVerts += needVerts;
+                totalIndices += (segOut + segIn) * 6;
                 visible++;
             }
             if (visible == 0) return;
 
-            // Each visible cluster draws an outer ring + subtle inner ring (2 rings * 2*N verts, 2 * 6*N indices).
-            const int vertsPerRing = ClusterRingSegments * 2;
-            const int indicesPerRing = ClusterRingSegments * 6;
-            var mesh = context.Allocate(visible * vertsPerRing * 2, visible * indicesPerRing * 2);
+            var mesh = context.Allocate(totalVerts, totalIndices);
             int baseV = 0;
             int drawn = 0;
 
@@ -481,13 +489,16 @@ namespace FFXU.Runtime.UI.SphereGrid
                     || sy + rScreen < area.yMin || sy - rScreen > area.yMax)
                     continue;
 
-                float stroke = Mathf.Clamp(1.25f * Mathf.Sqrt(scale), 0.9f, 2.0f);
-                WriteRing(mesh, baseV, sx, sy, rScreen, Mathf.Max(1f, rScreen - stroke), ClusterRingOuterTint);
-                baseV += vertsPerRing;
+                int segOut = SphereGridCanvas.ArcSegmentCount(rScreen, Mathf.PI * 2f, stroke * 0.5f,
+                    SphereGridCanvas.MaxChordErrorPx, SphereGridCanvas.MaxRingSegments);
+                WriteRing(mesh, baseV, sx, sy, rScreen, Mathf.Max(1f, rScreen - stroke), segOut, ClusterRingOuterTint);
+                baseV += segOut * 2;
 
                 float innerR = rScreen * 0.72f;
-                WriteRing(mesh, baseV, sx, sy, innerR, Mathf.Max(0.5f, innerR - stroke * 0.75f), ClusterRingInnerTint);
-                baseV += vertsPerRing;
+                int segIn = SphereGridCanvas.ArcSegmentCount(innerR, Mathf.PI * 2f, stroke * 0.375f,
+                    SphereGridCanvas.MaxChordErrorPx, SphereGridCanvas.MaxRingSegments);
+                WriteRing(mesh, baseV, sx, sy, innerR, Mathf.Max(0.5f, innerR - stroke * 0.75f), segIn, ClusterRingInnerTint);
+                baseV += segIn * 2;
                 drawn++;
             }
         }
@@ -534,12 +545,14 @@ namespace FFXU.Runtime.UI.SphereGrid
             mesh.SetNextIndex(i0); mesh.SetNextIndex(i2); mesh.SetNextIndex(i3);
         }
 
-        private static void WriteRing(MeshWriteData mesh, int baseVertex, float cx, float cy, float rOuter, float rInner, Color32 tint)
+        private static void WriteRing(MeshWriteData mesh, int baseVertex, float cx, float cy, float rOuter, float rInner,
+            int segments, Color32 tint)
         {
-            int n = RingUnit.Length;
+            Vector2[] unit = SphereGridCanvas.GetUnitCircle(segments);
+            int n = unit.Length;
             for (int k = 0; k < n; k++)
             {
-                var u = RingUnit[k];
+                Vector2 u = unit[k];
                 mesh.SetNextVertex(new Vertex
                 {
                     position = new Vector3(cx + u.x * rOuter, cy + u.y * rOuter, Vertex.nearZ),
@@ -548,7 +561,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             }
             for (int k = 0; k < n; k++)
             {
-                var u = RingUnit[k];
+                Vector2 u = unit[k];
                 mesh.SetNextVertex(new Vertex
                 {
                     position = new Vector3(cx + u.x * rInner, cy + u.y * rInner, Vertex.nearZ),
@@ -565,18 +578,6 @@ namespace FFXU.Runtime.UI.SphereGrid
                 mesh.SetNextIndex(o0); mesh.SetNextIndex(o1); mesh.SetNextIndex(i1);
                 mesh.SetNextIndex(o0); mesh.SetNextIndex(i1); mesh.SetNextIndex(i0);
             }
-        }
-
-        private static Vector2[] BuildRingUnit(int segments)
-        {
-            var pts = new Vector2[segments];
-            float step = Mathf.PI * 2f / segments;
-            for (int i = 0; i < segments; i++)
-            {
-                float a = i * step;
-                pts[i] = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-            }
-            return pts;
         }
 
         private static StarSpec[] BuildFallbackStars(int count)

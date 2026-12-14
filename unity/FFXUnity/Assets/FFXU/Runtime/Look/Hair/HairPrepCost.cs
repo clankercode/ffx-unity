@@ -35,7 +35,9 @@ namespace FFXU.Runtime.Looks.Hair
             // lane B246's worker path: the mesh reads before the worker, the mesh writes after it, the materials made once
             Capture = 24, Upload = 25, Materials = 26,
             // the garment hang (lane B247), on the worker between the drape and the hair weights
-            Garment = 27, Count = 28;
+            Garment = 27,
+            // the hanging strands found in the rebuilt hair sheets (lane B305), after the pins
+            Strands = 28, Count = 29;
 
         private static readonly string[] Names =
         {
@@ -45,6 +47,7 @@ namespace FFXU.Runtime.Looks.Hair
             "displaced", "displacedRead",
             "capture", "upload", "materials",
             "garment",
+            "strands",
         };
 
         /// <summary>The steps a line names inside another: write holds clone and uvs, draped its five, read its two,
@@ -56,6 +59,7 @@ namespace FFXU.Runtime.Looks.Hair
             false, true, true, false, false, false, false, false, false, false,
             false, true,
             false, false, false,
+            false,
             false,
         };
 
