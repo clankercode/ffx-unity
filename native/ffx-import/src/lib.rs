@@ -1576,6 +1576,8 @@ impl Importer {
             Ok(glb) => {
                 // lane B156: canonical rig map, beside the classic character model
                 self.write_rig_map(&name, &glb);
+                // lane B324: character texture animations (eyes, tears, mouths, glowing parts)
+                self.write_char_texture_animations(&path, &glb);
                 Ok(glb)
             }
             r => r,

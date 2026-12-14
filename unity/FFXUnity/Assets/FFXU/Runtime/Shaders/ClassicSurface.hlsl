@@ -15,6 +15,10 @@ TEXTURE2D(_Tex1); SAMPLER(sampler_Tex1);
 TEXTURE2D(_Normal1); SAMPLER(sampler_Normal1);
 TEXTURE2D(_Normal2); SAMPLER(sampler_Normal2);
 TEXTURECUBE(_Cube); SAMPLER(sampler_Cube);
+#if FFX_CHARACTER && FFX_CHAR_CTA
+TEXTURE2D(_CtaTex0); TEXTURE2D(_CtaTex1); TEXTURE2D(_CtaTex2);
+TEXTURE2D(_CtaTex3); TEXTURE2D(_CtaTex4); TEXTURE2D(_CtaTex5);
+#endif
 CBUFFER_START(UnityPerMaterial)
 float4 _MaterialColour, _VertexColour, _Emissiveness, _Scroll, _UvOffset;
 float4 _UVSets, _ScrollTex0, _ScrollTex1, _ScrollN1, _ScrollN2, _SpecularColour;
@@ -44,6 +48,9 @@ float _FfxuHairActive;
 float4 _FfxuHairDisp0, _FfxuHairDisp1, _FfxuHairDisp2, _FfxuHairDisp3, _FfxuHairHead;
 // lane B193 (petrify-look): game HSVPass (h, s, v, w; active when w >= 0) and Remastered stone surface
 float4 _FfxuHsvScale, _FfxuStoneParams;
+// lane B324 (cid-tears): character texture animation overlay layers (up to 6 patches or 1 scrolling UV layer)
+float4 _CtaRect0, _CtaRect1, _CtaRect2, _CtaRect3, _CtaRect4, _CtaRect5;
+float4 _CtaWeights0, _CtaWeights1;
 #endif
 CBUFFER_END
 #if FFX_CHARACTER
@@ -329,6 +336,30 @@ float4 Frag(Varyings i):SV_Target {
     }
 #endif
     float4 c=SAMPLE_TEXTURE2D(_Tex,sampler_Tex,uv);
+#if FFX_CHARACTER && FFX_CHAR_CTA
+    // lane B324 (cid-tears): PhyreChrLitShader CHR_TEXTURE_ANIMATION / CHR_TEXTURE_ANIMATION_UV overlay layers.
+    // Sample outside the per-pixel bounds check (inside the uniform weight branch) so 2x2 quad derivatives stay exact.
+    if (_CtaWeights1.z > .5) {
+        if (_CtaWeights0.x > .5) {
+            float2 sc = max(abs(_CtaRect0.zw), float2(1e-4, 1e-4));
+            float2 p0 = (uv - _CtaRect0.xy) / sc;
+            float4 s0 = SAMPLE_TEXTURE2D(_CtaTex0, sampler_LinearClamp, p0);
+            float m0 = step(.001, p0.x) * step(p0.x, .999) * step(.001, p0.y) * step(p0.y, .999);
+            c = lerp(c, s0, m0);
+            float2 p1 = (uv - float2(_CtaRect0.x, _CtaRect0.y - 1.0)) / sc;
+            float4 s1 = SAMPLE_TEXTURE2D(_CtaTex0, sampler_LinearClamp, p1);
+            float m1 = step(.001, p1.x) * step(p1.x, .999) * step(.001, p1.y) * step(p1.y, .999);
+            c = lerp(c, s1, m1);
+        }
+    } else {
+        if (_CtaWeights0.x > .5) { float2 p = (uv - _CtaRect0.xy) / _CtaRect0.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex0, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
+        if (_CtaWeights0.y > .5) { float2 p = (uv - _CtaRect1.xy) / _CtaRect1.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex1, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
+        if (_CtaWeights0.z > .5) { float2 p = (uv - _CtaRect2.xy) / _CtaRect2.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex2, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
+        if (_CtaWeights0.w > .5) { float2 p = (uv - _CtaRect3.xy) / _CtaRect3.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex3, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
+        if (_CtaWeights1.x > .5) { float2 p = (uv - _CtaRect4.xy) / _CtaRect4.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex4, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
+        if (_CtaWeights1.y > .5) { float2 p = (uv - _CtaRect5.xy) / _CtaRect5.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex5, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
+    }
+#endif
 #if FFX_ALPHA_TEST || FFX_CHARACTER
     clip(c.a-_AlphaThreshold);
 #endif
