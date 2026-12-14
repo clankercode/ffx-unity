@@ -592,26 +592,38 @@ namespace FFXU.Modding
 
         private static void Battler(Table t, in ModBattler b, in ModBattler was, bool all, bool battleInfo, int api)
         {
-            bool hidden = b.Enemy && !b.Revealed;
-            t.Set("index", DynValue.NewNumber(b.Index));
-            t.Set("name", DynValue.NewString(b.Name ?? ""));
-            t.Set("letter", DynValue.NewString(b.Letter ?? ""));
-            t.Set("targetable", DynValue.NewBoolean(b.Targetable));
-            t.Set("enemy", DynValue.NewBoolean(b.Enemy));
-            t.Set("revealed", DynValue.NewBoolean(!hidden));
-            t.Set("hp", hidden ? DynValue.Nil : DynValue.NewNumber(b.Hp));
-            t.Set("max_hp", hidden ? DynValue.Nil : DynValue.NewNumber(b.MaxHp));
-            t.Set("mp", hidden ? DynValue.Nil : DynValue.NewNumber(b.Mp));
-            t.Set("max_mp", hidden ? DynValue.Nil : DynValue.NewNumber(b.MaxMp));
-            t.Set("ctb", DynValue.NewNumber(b.Ctb));
-            t.Set("dead", DynValue.NewBoolean(b.Dead));
-            t.Set("haste", DynValue.NewBoolean(b.Haste));
-            t.Set("slow", DynValue.NewBoolean(b.Slow));
-            t.Set("acting", DynValue.NewBoolean(b.Acting));
-            t.Set("x", b.OnScreen ? DynValue.NewNumber(Math.Round(b.X, 4)) : DynValue.Nil);
-            t.Set("y", b.OnScreen ? DynValue.NewNumber(Math.Round(b.Y, 4)) : DynValue.Nil);
+            bool hidden = b.Enemy && !b.Revealed, wasHidden = was.Enemy && !was.Revealed;
+            if (all || b.Index != was.Index) t.Set("index", DynValue.NewNumber(b.Index));
+            if (all || !string.Equals(b.Name, was.Name, StringComparison.Ordinal)) t.Set("name", DynValue.NewString(b.Name ?? ""));
+            if (all || !string.Equals(b.Letter, was.Letter, StringComparison.Ordinal)) t.Set("letter", DynValue.NewString(b.Letter ?? ""));
+            if (all || b.Targetable != was.Targetable) t.Set("targetable", b.Targetable ? DynValue.True : DynValue.False);
+            if (all || b.Enemy != was.Enemy) t.Set("enemy", b.Enemy ? DynValue.True : DynValue.False);
+            if (all || hidden != wasHidden) t.Set("revealed", !hidden ? DynValue.True : DynValue.False);
+            if (all || hidden != wasHidden || (!hidden && b.Hp != was.Hp))
+                t.Set("hp", hidden ? DynValue.Nil : DynValue.NewNumber(b.Hp));
+            if (all || hidden != wasHidden || (!hidden && b.MaxHp != was.MaxHp))
+                t.Set("max_hp", hidden ? DynValue.Nil : DynValue.NewNumber(b.MaxHp));
+            if (all || hidden != wasHidden || (!hidden && b.Mp != was.Mp))
+                t.Set("mp", hidden ? DynValue.Nil : DynValue.NewNumber(b.Mp));
+            if (all || hidden != wasHidden || (!hidden && b.MaxMp != was.MaxMp))
+                t.Set("max_mp", hidden ? DynValue.Nil : DynValue.NewNumber(b.MaxMp));
+            if (all || b.Ctb != was.Ctb) t.Set("ctb", DynValue.NewNumber(b.Ctb));
+            if (all || b.Dead != was.Dead) t.Set("dead", b.Dead ? DynValue.True : DynValue.False);
+            if (all || b.Haste != was.Haste) t.Set("haste", b.Haste ? DynValue.True : DynValue.False);
+            if (all || b.Slow != was.Slow) t.Set("slow", b.Slow ? DynValue.True : DynValue.False);
+            if (all || b.Acting != was.Acting) t.Set("acting", b.Acting ? DynValue.True : DynValue.False);
+            double rx = b.OnScreen ? Math.Round(b.X, 4) : 0, wrx = was.OnScreen ? Math.Round(was.X, 4) : 0;
+            if (all || b.OnScreen != was.OnScreen || (b.OnScreen && rx != wrx))
+                t.Set("x", b.OnScreen ? DynValue.NewNumber(rx) : DynValue.Nil);
+            double ry = b.OnScreen ? Math.Round(b.Y, 4) : 0, wry = was.OnScreen ? Math.Round(was.Y, 4) : 0;
+            if (all || b.OnScreen != was.OnScreen || (b.OnScreen && ry != wry))
+                t.Set("y", b.OnScreen ? DynValue.NewNumber(ry) : DynValue.Nil);
             if (api >= 10)
-                t.Set("ronso_rage", b.Enemy && b.RonsoRage > 0 ? DynValue.NewNumber(b.RonsoRage) : DynValue.Nil);
+            {
+                bool hasRage = b.Enemy && b.RonsoRage > 0, hadRage = was.Enemy && was.RonsoRage > 0;
+                if (all || hasRage != hadRage || (hasRage && b.RonsoRage != was.RonsoRage))
+                    t.Set("ronso_rage", hasRage ? DynValue.NewNumber(b.RonsoRage) : DynValue.Nil);
+            }
             if (battleInfo) BattlerLimit(t, b, was, all);
             if (api >= 13) BattlerArena(t, b, was, all);
             if (api >= 14) Battler14(t, b, was, all);

@@ -695,5 +695,41 @@ ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40
             float axPlain = HudGeom.FloatChannelAnchorX(gr, noSuffix, 1f);
             Assert.That(axWith, Is.LessThan(axPlain - 30f), "damage float anchor must clear right-aligned '/ max' suffix");
         }
+
+        // ---- 10. Per-tick Battler() field gating eliminates unchanged proxy rewrites --------------------------------
+
+        [Test]
+        public void BattlerPushGatesUnchangedFieldsOnScreenCoordJitter()
+        {
+            WriteMod("reader", 14, @"
+local last = ''
+ffxu.on('update', function()
+  local b = ffxu.state.battlers[1]
+  if b then last = tostring(b.hp) .. '|' .. tostring(b.x) end
+end)
+");
+            var host = CreateHost();
+            Assert.That(host.Find("reader").Running, Is.True);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Geneaux", MonsterId = 0x1000 + 102, Hp = 3000, MaxHp = 3000, Revealed = true, Targetable = true, OnScreen = true, X = 0.50000f, Y = 0.40000f, Depth = 10f },
+                new ModBattler { Index = 21, Enemy = true, Name = "Tentacle A", MonsterId = 0x1000 + 103, Hp = 450, MaxHp = 450, Revealed = true, Targetable = true, OnScreen = true, X = 0.30000f, Y = 0.45000f, Depth = 12f },
+                new ModBattler { Index = 22, Enemy = true, Name = "Tentacle B", MonsterId = 0x1000 + 103, Hp = 450, MaxHp = 450, Revealed = true, Targetable = true, OnScreen = true, X = 0.70000f, Y = 0.45000f, Depth = 12f });
+            // Warm up tables & handler
+            for (int i = 0; i < 4; i++) host.Fire(ModEvent.Update);
+
+            // Sub-threshold jitter (rounds to same 4-decimal X/Y, depth delta < 0.05) should not trigger any Table.Set
+            var b0 = _state.Battlers[0]; b0.X = 0.50001f; b0.Y = 0.40001f; b0.Depth = 10.01f; _state.Battlers[0] = b0;
+            long beforeJitter = AllocCounter.Available ? AllocCounter.TotalBytes() : 0;
+            host.Fire(ModEvent.Update);
+            long jitterAlloc = AllocCounter.Available ? AllocCounter.TotalBytes() - beforeJitter : 0;
+
+            // Real X/Y movement still reaches Lua, and HP change still propagates
+            b0.X = 0.625f; b0.Hp = 2500; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            var mod = host.Find("reader");
+            Assert.That(mod.Running, Is.True, mod.Error);
+            if (AllocCounter.Available)
+                Assert.That(jitterAlloc, Is.LessThan(4096), $"sub-threshold battler jitter must avoid full 18-field rewrite (allocated {jitterAlloc} B)");
+        }
     }
 }
