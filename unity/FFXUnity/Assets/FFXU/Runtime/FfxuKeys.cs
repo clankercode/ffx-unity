@@ -60,10 +60,10 @@ namespace FFXU.Runtime
     /// a run's <c>--bind=id:Key,...</c>), the lookups the views read them through (<see cref="Pressed"/>,
     /// <see cref="Held"/>), the keys withheld from the game (<see cref="Withheld"/>) and the conflict rule shared with the
     /// game's bindings (<see cref="Conflict"/>, <see cref="GameConflict"/>).
-    /// <para>Fixed: Esc (the way back from every screen, this one included), the operations menu's <c>\</c> double tap (a
-    /// single tap is the game's key: a chord of timing, not a key), the Ctrl+Shift chords (speed and the scene skip:
-    /// chords of the game's arrows), and the developer keys F9, F12 and <c>~</c> (developer tools, kept where
-    /// the developer docs and habits have them; <c>~</c> is the debug launcher, lane B44).</para>
+    /// <para>Fixed: Esc (the way back from every screen, this one included), the operations menu's <c>\</c> key, the
+    /// Ctrl+Shift chords (speed and the scene skip: chords of the game's arrows), and the developer keys F9, F12 and
+    /// <c>~</c> (developer tools, kept where the developer docs and habits have them; <c>~</c> is the debug launcher,
+    /// lane B44).</para>
     /// </summary>
     internal static class FfxuKeys
     {
@@ -91,7 +91,7 @@ namespace FFXU.Runtime
             Camera(FfxuAction.FreeDown, "free-down", "Free camera down", Key.Q, FfxuScope.Free),
             Camera(FfxuAction.FreeUp, "free-up", "Free camera up", Key.E, FfxuScope.Free),
             Fixed(FfxuAction.Menu, "menu", "Menu", Key.Escape, "Esc", "Select"),
-            Fixed(FfxuAction.OperationsMenu, "operations", "Operations menu", Key.Backslash, "\\ \\ (twice)"),
+            Fixed(FfxuAction.OperationsMenu, "operations", "Operations menu", Key.Backslash, "\\"),
             Fixed(FfxuAction.SpeedChord, "speed-chord", "Game speed", Key.None, "Ctrl+Shift+↑ ↓"),
             Fixed(FfxuAction.SkipScene, "skip-scene", "Skip a scene", Key.None, "Ctrl+Shift+→"),
             Fixed(FfxuAction.ClickToMove, "click-to-move", "Click to move / talk", Key.None, "Left click · Tap"),
@@ -114,7 +114,7 @@ namespace FFXU.Runtime
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Scope = scope };
         private static FfxuKeyInfo Fixed(FfxuAction a, string id, string label, Key key, string shown, string? pad = null) =>
             new FfxuKeyInfo { Action = a, Id = id, Label = label, Default = key, Pad = pad, Rebindable = false,
-                Withheld = key is Key.Escape or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote, Fixed = shown };
+                Withheld = key is Key.Escape or Key.Backslash or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote, Fixed = shown };
 
         internal static FfxuKeyInfo Info(FfxuAction a) => Table[(int)a];
 
@@ -123,8 +123,8 @@ namespace FFXU.Runtime
         internal static bool Reserved(Key key) => key is Key.Escape or Key.Backslash or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote;
         private static bool Modifier(Key key) => key is Key.LeftShift or Key.RightShift or Key.LeftCtrl or Key.RightCtrl
             or Key.LeftAlt or Key.RightAlt or Key.LeftMeta or Key.RightMeta or Key.ContextMenu;
-        /// <summary>Kept from the game whatever the table says (Escape, gd-ffx's F7 and F11, F9, F12, ~).</summary>
-        private static bool FixedWithheld(Key key) => key is Key.Escape or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote;
+        /// <summary>Kept from the game whatever the table says (Escape, Backslash, gd-ffx's F7 and F11, F9, F12, ~).</summary>
+        private static bool FixedWithheld(Key key) => key is Key.Escape or Key.Backslash or Key.F7 or Key.F9 or Key.F11 or Key.F12 or Key.Backquote;
 
         /// <summary>The game's keys outside the Controls page's actions, from its default table (F1-F4 the boosters, F5
         /// the HUD, A, Q, Home and End its PC buttons): a key FFXU withholds can't be one of them.</summary>
@@ -201,7 +201,7 @@ namespace FFXU.Runtime
                 if (ScanCode.Of(e.Key) == scan) return $"mod {e.ModName}: {e.Label}";
             return null;
         }
-        private static readonly Key[] FixedKeys = { Key.Escape, Key.F7, Key.F9, Key.F11, Key.F12, Key.Backquote };
+        private static readonly Key[] FixedKeys = { Key.Escape, Key.Backslash, Key.F7, Key.F9, Key.F11, Key.F12, Key.Backquote };
 
         /// <summary>
         /// Lane B91: who holds <paramref name="key"/> against a Lua mod's bind (<see cref="ModKeys"/>), or null when it
