@@ -153,23 +153,24 @@ namespace FFXU.Tests
                 Assert.AreEqual(16f, val.resolvedStyle.height, 0.01f, "the number is one line high");
                 Assert.AreEqual(("Overkill", "1234"), (tag.text, val.text));
 
-                // the next fiend: Sensor info, but no threshold (the battle has no overkills, or it is 0)
-                view.ClearTargetHelp();
-                Assert.IsTrue(view.RenderTargetHelp(text, Info(0, noOverkill: true, weak: SensorState.ElemFire)));
-                panel.Layout();
-                Assert.AreEqual(height, box.layout.height, 0.01f, "no number: the box keeps its height");
-                Assert.AreEqual(width, box.layout.width, 0.01f, "no number: the box keeps its width");
-                Assert.AreEqual(("", ""), (tag.text, val.text), "no line");
-                Assert.AreEqual(DisplayStyle.Flex, row.style.display.value, "the row keeps its place");
-
-                // five digits neither wrap nor widen
+                // five digits neither wrap nor widen or change box height compared to a 4-digit threshold
                 view.ClearTargetHelp();
                 Assert.IsTrue(view.RenderTargetHelp(text, Info(99_999, weak: SensorState.ElemFire)));
                 panel.Layout();
-                Assert.AreEqual(height, box.layout.height, 0.01f, "a five-digit number is one line");
+                Assert.AreEqual(height, box.layout.height, 0.01f, "a five-digit number is one line, same box height");
                 Assert.AreEqual(width, box.layout.width, 0.01f, "a five-digit number does not widen the box");
                 Assert.LessOrEqual(val.layout.xMax, box.layout.width, "the number ends inside the box");
                 Assert.AreEqual("99999", val.text);
+
+                // NO_OVERKILL or threshold 0 hides the overkill row so no blank gap appears above affinities/help,
+                // while keeping the box width locked at 388
+                view.ClearTargetHelp();
+                Assert.IsTrue(view.RenderTargetHelp(text, Info(0, noOverkill: true, weak: SensorState.ElemFire)));
+                panel.Layout();
+                Assert.AreEqual(width, box.layout.width, 0.01f, "no number: the box keeps its width");
+                Assert.Less(box.layout.height, height, "hiding the row removes its 20px height rather than leaving a blank gap");
+                Assert.AreEqual(("", ""), (tag.text, val.text), "no line");
+                Assert.AreEqual(DisplayStyle.None, row.style.display.value, "the row is hidden when there is no overkill");
             }
         }
 
@@ -187,8 +188,8 @@ namespace FFXU.Tests
                 ScanState = 4,
                 ScanHp = 1400,
                 ScanMaxHp = 1800,
-                ScanStr = 18,
-                ScanMag = 12,
+                ScanStr = 255,
+                ScanMag = 255,
                 ScanOverkill = 99_999,
                 ScanName = new byte[] { (byte)'D' },
             };
@@ -196,17 +197,19 @@ namespace FFXU.Tests
             panel.Layout();
             var stats = view.ScanPanel.Q(className: "scan-stats");
             var left = view.ScanPanel.Q(className: "scan-left");
+            var statBoxes = view.ScanPanel.Query(className: "scan-stat").ToList();
             Assert.IsNotNull(stats);
             Assert.IsNotNull(left);
-            float room = left.layout.width - left.resolvedStyle.paddingLeft - left.resolvedStyle.paddingRight
-                - left.resolvedStyle.borderLeftWidth - left.resolvedStyle.borderRightWidth;
-            Assert.That(stats.layout.width, Is.LessThanOrEqualTo(room + 0.01f), "STR, MAG and a five-digit OVERKILL fit the left column");;
+            Assert.AreEqual(3, statBoxes.Count);
+            float leftInnerRight = left.worldBound.xMax - left.resolvedStyle.paddingRight - left.resolvedStyle.borderRightWidth;
+            Assert.That(statBoxes[2].worldBound.xMax, Is.LessThanOrEqualTo(leftInnerRight + 0.5f),
+                "STR 255, MAG 255 and a five-digit OVERKILL 99999 fit inside the left column without overflowing");
             Assert.AreEqual("Overkill 99999", view.ShownScanOverkill);
 
             st.ScanOverkill = 0;
             view.RenderScan(s, text, st);
             panel.Layout();
-            Assert.That(stats.layout.width, Is.LessThanOrEqualTo(room + 0.01f), "without the stat the row only gets narrower");
+            Assert.That(statBoxes[1].worldBound.xMax, Is.LessThanOrEqualTo(leftInnerRight + 0.5f), "without the stat the row fits cleanly");
             Assert.AreEqual("", view.ShownScanOverkill);
             Assert.AreEqual("", label.text, "the Scan popup never writes into the aiming box's label");
         }
