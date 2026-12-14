@@ -1564,12 +1564,14 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Lane B337: whether a message window may split a speaker line from its body. Any plateless style-1 window
         /// (not only Window 0: 34 rooms open cutscene dialogue on Windows 1 and 2, e.g. mtgz02) that is not a choice,
-        /// pitched log, or corner-anchored blitzball stat tag.
+        /// pitched log, or corner-anchored blitzball stat tag. Live native windows follow the core's
+        /// <see cref="SpeakerMark"/> exclusively so kind 0/1 windows never split via party-name text lookup.
         /// </summary>
         internal static bool IsSpeakerEligible(
-            bool bare, FFXU.Interop.MessageWindowFrame frame, bool blitz, int choice, int optionFlags, bool pitched) =>
+            bool bare, FFXU.Interop.MessageWindowFrame frame, bool blitz, int choice, int optionFlags, bool pitched,
+            bool marked = true, bool liveNative = false) =>
             bare && frame.Kind == 1 && !(blitz && IsCornerAnchor(frame.Anchor))
-            && choice < 0 && optionFlags == 0 && !pitched;
+            && choice < 0 && optionFlags == 0 && !pitched && (!liveNative || marked);
 
         // The snapshot already expands character-name macros. A newline alone is not a name marker. Lane B274/B337: the
         // first line is the speaker when the core marked it (g_MsgWindows[i] + 8 kind 2/3, or fallback macro/name),
@@ -1662,9 +1664,10 @@ namespace FFXU.Runtime.UI
                 bool bare = !OldPlace && BareHere(snap.World.Battle, frame, layout.Options.Length);
                 int nameStyle = SubtitleNameStyleArg >= 0 ? SubtitleNameStyleArg
                     : SubtitleNameStyle(UserSettings.Current.SubtitleNameStyle);
+                bool marked = HasSpeakerMark(decoded);
                 var parts = w.GetSubtitleParts(layout.Body,
-                    IsSpeakerEligible(bare, frame, blitz, m.Choice, m.Flags >> 8, pitched),
-                    nameStyle, snap, text, HasSpeakerMark(decoded));
+                    IsSpeakerEligible(bare, frame, blitz, m.Choice, m.Flags >> 8, pitched, marked, liveNative: frames),
+                    nameStyle, snap, text, marked);
                 w.SetSpeaker(parts.Speaker, nameStyle);
                 var pitchView = viewKnown ? view : new Vector2(1280, 720);
                 w.SetGamePitch(pitched ? GameLinePitch(pitchView) : float.NaN, LineCount(layout.Body),
