@@ -1,0 +1,33 @@
+land
+reviewed head 150dd8d74
+
+**Verdict & scope.** Independent review of lane B341 (`29be1ce81`) plus three review fixes (`eb114b7b8`, `4b6a632ce`, `150dd8d74`). The core mechanism (`FLAG_LAYERS_UNLINKED` from `rcbgScene +0` bit 0 or all shown active 2D layers unlinked, wired into `MapLayers.ShouldDrawLayers` and `RebuiltRoom.Tick`, plus `_LayerAlpha` in `ClassicSurface.hlsl`'s `FFXU_DEPTH_NORMALS` branch) is sound, zero-allocation per frame, ABI-consistent across `ffx_unity_classic.h` / `layer_state.rs` / `FfxGame.LayerStates.cs`, and restores cleanly on `Native_802c`/`linkMapObjects`, F7 look switches, and room changes.
+
+**Findings & fixes (each with fail-before / pass-after test).**
+1. **Truncated / unreadable 2D layer table reads could falsely set `FLAG_LAYERS_UNLINKED` (`eb114b7b8`).** In `native/ffx-unity-core/src/layer_state.rs`, the draw-link fallback checked `active_unlinked > 0 && active_linked == 0` without checking whether `SCENE_2D_TABLE` reading broke early (`written < count`) or another shown active-scene layer had an unreadable draw record (`layer_draw_link == None`). Fixed by tracking `active_unknown` and requiring `written == count && active_unlinked > 0 && active_linked == 0 && active_unknown == 0`, plus documenting both `rcbgScene +0` bit 0 and unlinked draw records on `FLAG_LAYERS_UNLINKED`. Test: `layer_state::tests::partial_or_unreadable_table_does_not_mark_layers_unlinked`.
+2. **Stale `Flags` and `Update` after `LayerStates.Reset()` (`4b6a632ce`).** In `unity/FFXUnity/Assets/FFXU/Interop/FfxGame.LayerStates.cs`, `Reset()` cleared `Entries`, `HasVersion`, and `Version` but left `Flags` and `Update` intact, so an unloaded 4-byte counter-only read or failed `Parse` left `LayersUnlinked` and `UiDrawn` stale from the previous room. Fixed by zeroing `Update = 0; Flags = 0;` in `Reset()`. Test: `MapLayersTests.LayerStatesResetClearsFlagsAndUpdateOnUnloadedRead`.
+3. **Active `RebuiltRoom` stayed drawing on camera-less hide frames (`150dd8d74`).** In `unity/FFXUnity/Assets/FFXU/Runtime/MapLayers.cs`, `TickRebuilt` only ran when `!uiOverlay && camera != null`; if 2D layers hid (or a UI overlay activated) on a camera-less transition frame while `_rebuilt.Drawing` was true, planes turned off via `Follow` but the rebuilt walk-mesh floor, flat-layer reassignment, and `AmbientOcclusionRuntime.RoomSuppressed` remained active. Added `RebuiltRoom.Hide` and `MapLayers.ShouldHideRebuilt` to turn off an already-drawing rebuild without advancing load/build work. Test: `Rooms3DTests.RebuiltRoomHideTurnsOffDrawingFloorAndSsaoWithoutCameraAndRestoresAcrossLookSwitch`.
+
+**Verified audits.**
+- **Flag & ABI:** Verified in `upstream/ffx-rust` and `FFX.exe` (`0x0091a200`/`0x0091a220`/`0x00920850`) that `rcbgSceneInit` sets `[scene + 0] = 1` and only `Native_802d`/`Native_802c` clear/set bit 0 alongside `PhyreScene_resetMapObjects`/`PhyreScene_linkMapObjects`; `Kept::record` compares bytes `8..` (including `flags` at `8..12`) so toggling bit 2 bumps `ffxu_layer_states_version`; binary layout size (16 B header + 24 B/entry + 4 B trailing version) is unchanged.
+- **What hides & shader:** Confirmed only 2D planes, `RoomSideFill`, `SceneryClipBounds`, rebuilt planes/walk-mesh floor, and SSAO suppression hide when unlinked, with zero per-frame allocations. Confirmed `ClassicSurface.hlsl`'s `FFXU_DEPTH_NORMALS` `FFX_LAYER` branch matches `UniversalForward`/`DepthOnly` (`lc.a *= _LayerAlpha;` before `clip(lc.a - _AlphaThreshold)`), leaving unfaded (`_LayerAlpha = 1`) layers untouched.
+- **Static census:** Independently re-scanned `btl.bin` (38 unique field-map `battle_map`s `< 0x400`, 86 formations), all 2D `.dae.phyre` files (only `dome02` has real `PMeshInstance` 2D layers among field-map battles; the other 7 with 2D `.dae.phyre` are 1,558 B empty stubs), and all 2,176 battle `.bin` / 397 event `.ebp` scripts for `0x802d`/`0x802c` (confirmed only `dome02_00.bin`, `dome0200.ebp`, `dome0500.ebp`, `ikai0100.ebp`).
+
+**Checks (at `150dd8d74`).**
+- `tools/native.sh clippy`: clean (0 warnings).
+- `tools/native.sh build linux && tools/native.sh install-unity linux`: built and installed (verified matching sha256 in `.build/player/linux64`).
+- `tools/native.sh test linux`: 747 passed, 0 failed, 4 ignored (0 game-gated skipped).
+- `tools/unity.sh check`: `FFXU compile ok`.
+- `tools/unity.sh test EditMode "MapLayers|Rooms3D|LayerState|RebuiltRoom|Ssao"`: 36 passed, 0 failed.
+- `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/keeper-battlefield-review tools/xleft.sh --host x-left sweep 7 15 27`: `3/3 self-checks PASS; 3 compared; 3 exact map/update matches; 3/3 within 12/255; median / worst mean RGB difference: 6.888 / 9.263 (0-255)` (`7: 9.263`, `15: 6.888`, `27: 6.681`).
+
+**Live pictures inspected (`.scratch/keeper-battlefield/review/shots/`).**
+- Spectral Keeper (`--devsave=99 --battle=71,0,0`, both looks + mines + `Move` trigger `0x3103` PASS, 0 exceptions): `sk-not-target-{remastered,classic}.png`, `sk-mines-{remastered,classic}.png` — cloister stone slab gone; full blue spiral arena, all 6 glyph circles, Glyph Mines, boss, and party clean in both looks.
+- Ordinary 2D field room (`--devsave=7`, `bsil0000`, F7 look switch Remastered -> Classic -> Remastered): `devsave7-remastered.png`, `devsave7-classic-f7.png`, `devsave7-remastered-f7back.png` — clean in both looks and restores cleanly across F7.
+- Event-script field rooms calling `0x802d`/`0x802c`: `cloister-classic-end.png` (`devsave=98` -> Zanarkand Cloister -> `dome0200`, all 4 stone cloister 2D layers intact before battle), `matrix-s101-02-m319-{remastered,classic}.png` (`dome0500` Great Hall, both looks), `matrix-s101-03-m257-{remastered,classic}.png` (`ikai0100` Farplane Gates, 31 rebuilt 2D planes + shadows in Remastered and flat layers in Classic).
+
+**Follow-ups.** None blocking; `ClassicProjectedLayer.shader` (`RebuiltRoom`) does not yet consume per-layer `_LayerAlpha` for rooms that fade individual 2D layers with `MapPartSetAlpha` without unlinking (`Native_802d`), which is pre-existing and outside B341.
+
+**Cleanup.** Cleaned `x-left` (`564M` removed) and `x-boss`; removed temporary `.scratch/xleft`, `.scratch/sweep`, and `.scratch/unity-*` logs. Kept cited review evidence under `.scratch/keeper-battlefield/review/{shots/,native-build.log,native-after.log,unity-after.log,player-build.log,sweep.log,xleft-*.log}`.
+
+**Try in build NNN:** fight Spectral Keeper (`--battle=71,0,0` or from the Zanarkand cloister), press F7 between Remastered and Classic, and visit the Farplane Gates (`ikai0100`) and Besaid Beach (`devsave 7`); confirm the stone cloister slab is hidden during the Spectral Keeper fight while all 2D field rooms render normally.
