@@ -22,21 +22,6 @@ namespace FFXU.Tests.EditMode
             return (count & 1) != 0 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5f;
         }
 
-        // AllocCounter reads Boehm's process-wide total, so a stray background allocation can land in one sample: the
-        // least of a few fresh attempts is what the body itself allocates (as EffectAllocTests does).
-        private static long LeastAllocatedBytes(Func<long> measureOnce, int attempts = 5)
-        {
-            Assert.That(AllocCounter.Available, Is.True, "EditMode requires a working AllocCounter source");
-            long best = long.MaxValue;
-            for (int i = 0; i < attempts && best > 0; i++)
-            {
-                long bytes = measureOnce();
-                Assert.That(bytes, Is.GreaterThanOrEqualTo(0), "AllocCounter.Since must succeed");
-                if (bytes < best) best = bytes;
-            }
-            return best;
-        }
-
         // every count a fire's measure can meet (MaxMeasureTris is 2048), and the odd ones by the powers of two
         private static readonly int[] Counts = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 64, 65, 1023, 2047, 2048 };
 
@@ -265,7 +250,7 @@ namespace FFXU.Tests.EditMode
             var buf = new float[2048];
             foreach (int count in Counts) FireDetector.MedianInPlace((float[])source.Clone(), count); // warm
 
-            long allocated = LeastAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 foreach (int count in Counts)
@@ -314,7 +299,7 @@ namespace FFXU.Tests.EditMode
             float sink = 0;
             foreach (int at in new[] { 1, 100, 240 }) { stats.Clear(); for (int i = 0; i < at; i++) stats.Add(seconds[i]); sink += stats.P50 + stats.P99 + stats.Max; }
 
-            long allocated = LeastAllocatedBytes(() =>
+            long allocated = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int i = 0; i < 30; i++)

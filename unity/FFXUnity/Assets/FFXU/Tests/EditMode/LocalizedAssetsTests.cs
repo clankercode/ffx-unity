@@ -120,19 +120,6 @@ namespace FFXU.Tests.EditMode
             Assert.That(SlotsAtlas.SameLanguageSheets(565, 1, 565, 10), Is.True);
         }
 
-        private static long MinAllocatedBytes(Func<long> measureOnce, int attempts = 5)
-        {
-            Assert.That(AllocCounter.Available, Is.True, "EditMode requires a working AllocCounter source");
-            long best = long.MaxValue;
-            for (int i = 0; i < attempts && best > 0; i++)
-            {
-                long bytes = measureOnce();
-                Assert.That(bytes, Is.GreaterThanOrEqualTo(0), "AllocCounter.Since must succeed");
-                if (bytes < best) best = bytes;
-            }
-            return best;
-        }
-
         [Test]
         public void HotPathLookupsAllocateZeroBytes()
         {
@@ -147,7 +134,7 @@ namespace FFXU.Tests.EditMode
                 _ = LocalizedAssets.UseChineseMagicTextures(697, lang);
             }
 
-            long mapLevelBytes = MinAllocatedBytes(() =>
+            long mapLevelBytes = Allocations.LeastBytes(() =>
             {
                 long before = AllocCounter.TotalBytes();
                 for (int i = 0; i < langs.Length; i++)
@@ -174,7 +161,7 @@ namespace FFXU.Tests.EditMode
                 atlas.EnsureLoading(697, 1);
                 helpCache.TryGetOrRequest(1, 5, out _);
 
-                long uiBytes = MinAllocatedBytes(() =>
+                long uiBytes = Allocations.LeastBytes(() =>
                 {
                     long before = AllocCounter.TotalBytes();
                     for (int i = 0; i < 64; i++)

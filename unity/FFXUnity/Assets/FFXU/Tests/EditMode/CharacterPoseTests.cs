@@ -1095,12 +1095,15 @@ namespace FFXU.Tests.EditMode
             for (int i = 0; i < samples.Length; i++)
                 StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out _, out _);
 
-            long beforeParse = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
             int sum = 0;
-            for (int rep = 0; rep < 200; rep++)
-                for (int i = 0; i < samples.Length; i++)
-                    if (StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out int e, out _)) sum += e;
-            long parseBytes = FFXU.Runtime.Allocation.AllocCounter.Since(beforeParse);
+            long parseBytes = Allocations.LeastBytes(() =>
+            {
+                long beforeParse = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                for (int rep = 0; rep < 200; rep++)
+                    for (int i = 0; i < samples.Length; i++)
+                        if (StateView3D.BoneDriver.TryParseSkeletonElement(samples[i], out int e, out _)) sum += e;
+                return FFXU.Runtime.Allocation.AllocCounter.Since(beforeParse);
+            });
             Assert.That(sum, Is.GreaterThan(0));
             Assert.That(parseBytes, Is.EqualTo(0L), "TryParseSkeletonElement must allocate 0 bytes");
 
@@ -1139,10 +1142,14 @@ namespace FFXU.Tests.EditMode
                 // Warm up managed Tick
                 driver.Tick(a1, null, 1, 1f);
                 driver.Tick(a2, a1, 2, 0.5f);
-                long beforeTick = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                for (int f = 0; f < 20; f++)
-                    driver.Tick(a2, a1, 2, (f & 1) == 0 ? 0.25f : 0.75f);
-                Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeTick), Is.EqualTo(0L),
+                long tickBytes = Allocations.LeastBytes(() =>
+                {
+                    long beforeTick = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                    for (int f = 0; f < 20; f++)
+                        driver.Tick(a2, a1, 2, (f & 1) == 0 ? 0.25f : 0.75f);
+                    return FFXU.Runtime.Allocation.AllocCounter.Since(beforeTick);
+                });
+                Assert.That(tickBytes, Is.EqualTo(0L),
                     "steady-state dual-skeleton BoneDriver.Tick must allocate 0 bytes");
 
                 // Warm up Burst PoseBatch (roster + scratch buffers)
@@ -1155,14 +1162,18 @@ namespace FFXU.Tests.EditMode
                     batch.Enqueue(driver, a2, a1, decoded: 4, alpha: 0.5f, over: null);
                     batch.Execute();
 
-                    long beforeBatch = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
-                    for (int f = 0; f < 20; f++)
+                    long batchBytes = Allocations.LeastBytes(() =>
                     {
-                        batch.BeginFrame();
-                        batch.Enqueue(driver, a2, a1, decoded: 4, alpha: (f & 1) == 0 ? 0.25f : 0.75f, over: null);
-                        batch.Execute();
-                    }
-                    Assert.That(FFXU.Runtime.Allocation.AllocCounter.Since(beforeBatch), Is.EqualTo(0L),
+                        long beforeBatch = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+                        for (int f = 0; f < 20; f++)
+                        {
+                            batch.BeginFrame();
+                            batch.Enqueue(driver, a2, a1, decoded: 4, alpha: (f & 1) == 0 ? 0.25f : 0.75f, over: null);
+                            batch.Execute();
+                        }
+                        return FFXU.Runtime.Allocation.AllocCounter.Since(beforeBatch);
+                    });
+                    Assert.That(batchBytes, Is.EqualTo(0L),
                         "steady-state dual-skeleton PoseBatch.Execute must allocate 0 bytes");
                 }
             }
