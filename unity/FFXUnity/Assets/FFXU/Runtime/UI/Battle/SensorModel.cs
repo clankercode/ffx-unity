@@ -144,7 +144,7 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Parses <paramref name="length"/> bytes of an "FXSN" buffer; false (and cleared) if invalid.</summary>
         public bool Parse(byte[] b, int length)
         {
-            if (b == null || length < HeaderBytes || U32(b, 0) != Magic)
+            if (b == null || length < HeaderBytes || length > b.Length || U32(b, 0) != Magic)
             {
                 Clear();
                 return false;

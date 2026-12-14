@@ -546,11 +546,11 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
     The overkill threshold (lane B319): wherever that HP shows, the help box's
     first row shows the fiend's overkill threshold (`Overkill 1234`, the
     monster record's `overkill` value: the killing action's HP damage must
-    reach it; `MsCalcCommand` resets a counter to it per action, so the line
-    shows the fixed threshold, not the counter). Blank when the threshold is 0
-    or the battle runs with `NO_OVERKILL` (`0x0112a914`) set; the row keeps its
-    16 px height either way, so the box does not jump between fiends. The Scan
-    popup lists the same number as a third stat (`OVERKILL`) after STR and MAG.
+    reach at least it; `MsCalcCommand` resets a counter to it per action, so
+    the line shows the fixed threshold, not the counter). Hidden when the
+    threshold is 0 or the battle runs with `NO_OVERKILL` (`0x0112a914`) set,
+    so no blank gap or empty box appears. The Scan popup lists the same number
+    as a third stat (`OVERKILL`) after STR and MAG.
     Self-check: `--selftest-sensor[=none|on|scan]` (`Battle/SensorSelfTest.cs`).
   - **Hover highlights only, exact pixel picking, click-to-aim and confirm lock (lane B85).**
     Hovering a 3D battler, a target-list row or a CTB row highlights that battler in ice-white

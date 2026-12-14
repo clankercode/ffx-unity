@@ -167,6 +167,7 @@ namespace FFXU.Runtime.UI.Battle
             _scanMag = Ui.Label(magBox, "scan-stat-val");
             // lane B319: the same line next to Strength and Magic, for a monster with a threshold
             _scanOverkillBox = Box(stats, "scan-stat");
+            _scanOverkillBox.AddToClassList("scan-stat-last");
             Ui.Label(_scanOverkillBox, "scan-tag", SensorModel.OverkillLabel.ToUpperInvariant());
             _scanOverkill = Ui.Label(_scanOverkillBox, "scan-stat-val");
             Ui.Show(_scanOverkillBox, false);
@@ -221,6 +222,7 @@ namespace FFXU.Runtime.UI.Battle
             _odShownCache = _odFullCache = _odBrightCache = false;
             _odLimitCache = _odMaxCache = -1;
             EnemyOdFill = 0f;
+            Ui.Show(_overkillRow, false);
             Ui.Show(_enemyOdRow, false);
             Ui.Show(_statusPillRow, false);
             Ui.Show(_metaBox, false);
@@ -327,16 +329,17 @@ namespace FFXU.Runtime.UI.Battle
             }
 
             // lane B319: the overkill line follows the HP's rule (Sensor or Scan info shows). Its number is read
-            // with the HP and is 0 when there is none; the text is built only when the number changes.
-            int overkill = showInfo ? sensor.TargetOverkill : 0;
-            Ui.Show(_overkillRow, showInfo);
+            // with the HP and is 0 when there is none (NO_OVERKILL or threshold <= 0); hidden when 0 so no blank
+            // gap or phantom empty box appears. The text is built only when the number changes.
+            int overkill = showInfo && !sensor.NoOverkill && sensor.TargetOverkill > 0 ? sensor.TargetOverkill : 0;
+            bool hasOverkill = overkill > 0;
             if (overkill != _overkillCache)
             {
                 _overkillCache = overkill;
-                bool hasOverkill = overkill > 0;
                 _overkillText = hasOverkill ? SensorModel.FormatNumber(overkill) : "";
                 Ui.Text(_overkillTag, hasOverkill ? SensorModel.OverkillLabel : "");
                 Ui.Text(_overkillVal, _overkillText);
+                Ui.Show(_overkillRow, hasOverkill);
             }
 
             int elemBits = showInfo
@@ -345,10 +348,10 @@ namespace FFXU.Runtime.UI.Battle
             bool hasElems = elemBits != 0;
             bool hasMaskStatuses = useMask && statusMask != 0;
             bool hasTextStatuses = !useMask && statuses.Length > 0;
-            bool hasMeta = showOd || showInfo || hasElems || hasMaskStatuses || hasTextStatuses;
+            bool hasMeta = showOd || hasOverkill || hasElems || hasMaskStatuses || hasTextStatuses;
             bool visible = hasMeta || help.Length > 0;
 
-            int key = (visible ? 1 : 0) | (showOd ? 2 : 0) | (showInfo ? 4 : 0) | (elemBits << 3);
+            int key = (visible ? 1 : 0) | (showOd ? 2 : 0) | (hasOverkill ? 4 : 0) | (elemBits << 3);
             if (key != _metaKey || useMask != _useMaskCache
                 || (useMask ? statusMask != _statusMaskCache : statuses != _statusCache))
             {
@@ -503,10 +506,11 @@ namespace FFXU.Runtime.UI.Battle
             }
             string name = _scanNameText, help = _scanHelpText, imm = _scanImmText;
 
+            int scanOverkill = !sensor.NoOverkill && sensor.ScanOverkill > 0 ? sensor.ScanOverkill : 0;
             int key = HashCode.Combine(
                 HashCode.Combine(sensor.ScanActor, sensor.ScanHp, sensor.ScanMaxHp, sensor.ScanStr, sensor.ScanMag,
                     sensor.ScanWeak, sensor.ScanAbsorb, (sensor.ScanImmune << 4) | sensor.ScanHalf),
-                sensor.ScanOverkill);
+                scanOverkill);
             if (key == _scanKey && name == _scanNameCache && help == _scanHelpCache && imm == _scanImmCache)
                 return;
             _scanKey = key;
@@ -521,8 +525,8 @@ namespace FFXU.Runtime.UI.Battle
             Ui.Text(_scanStr, sensor.ScanStr.ToString());
             Ui.Text(_scanMag, sensor.ScanMag.ToString());
             // lane B319: no stat for a party member, a battle without overkills or a threshold of 0
-            bool hasOverkill = sensor.ScanOverkill > 0;
-            _scanOverkillText = hasOverkill ? SensorModel.FormatNumber(sensor.ScanOverkill) : "";
+            bool hasOverkill = scanOverkill > 0;
+            _scanOverkillText = hasOverkill ? SensorModel.FormatNumber(scanOverkill) : "";
             Ui.Text(_scanOverkill, _scanOverkillText);
             Ui.Show(_scanOverkillBox, hasOverkill);
 
