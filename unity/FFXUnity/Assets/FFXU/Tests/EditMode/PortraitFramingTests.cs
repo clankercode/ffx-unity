@@ -436,5 +436,24 @@ namespace FFXU.Tests
             Assert.That(float.IsNaN(BattlePortraits.FromSide(Vector3.zero).x), Is.False);
             Assert.That(float.IsNaN(BattlePortraits.FromSide(new Vector3(float.NaN, 0, 0)).x), Is.False);
         }
+
+        [Test]
+        public void PortraitBodySampleMatchesNumberedSkeletonHeadBone()
+        {
+            var scratch = new Vector3[PortraitBody.Most];
+            using var wolf = new Wolf();
+            // Rename the wolf's head bone to a numbered copy (SkeletonNode2_1) as on m130's secondary skeleton.
+            wolf.Head.name = "SkeletonNode2_1";
+            var byElem = PortraitBody.Sample(wolf.Model, headElement: 1);
+            var byName = PortraitBody.Sample(wolf.Model, "SkeletonNode_1");
+            Assert.That(byElem, Is.Not.Null);
+            Assert.That(byName, Is.Not.Null);
+
+            // Rearing up and rotated: RestShape must still classify as Quadruped via SkeletonNode2_1's bindpose.
+            wolf.Hips.localRotation = Quaternion.Euler(-80, 0, 0);
+            wolf.Root.transform.SetPositionAndRotation(new Vector3(40, 3, -12), Quaternion.Euler(0, 130, 0));
+            Assert.That(PortraitFraming.Classify(byElem!.RestShape(wolf.HeadPoint, scratch)), Is.EqualTo(PortraitMode.Quadruped));
+            Assert.That(PortraitFraming.Classify(byName!.RestShape(wolf.HeadPoint, scratch)), Is.EqualTo(PortraitMode.Quadruped));
+        }
     }
 }
