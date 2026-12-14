@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
 using FFXU.Runtime.UI.FieldMenu;
@@ -78,7 +79,7 @@ namespace FFXU.Tests
             {
                 string shown = SellValue.Abbreviate(gil);
                 Assert.That(shown.Length, Is.LessThanOrEqualTo(6), $"{gil} shows as '{shown}'");
-                Assert.That(shown.EndsWith(".0", StringComparison.Ordinal), Is.False, $"{gil} shows as '{shown}'");
+                Assert.That(shown.Contains(".0M", StringComparison.Ordinal), Is.False, $"{gil} shows as '{shown}'");
             }
         }
 
@@ -489,6 +490,77 @@ namespace FFXU.Tests
                 Assert.That(b.marginRight, Is.EqualTo(a.marginRight), "room after the dots");
                 Assert.That(rowDots.text, Is.EqualTo($"{Full}{Full}{Hollow}{Hollow}"), "the field menu's glyphs");
             }
+        }
+
+        [Test]
+        public void ShrinkingOrResettingRowsClearsTwoLineHeightAndAvoidsEmptySecondLines()
+        {
+            Assume.That(Sheets.FontLoaded, "the game font, for the widths the player sees");
+            int narrowW = (int)(1280 / InterfaceScale.MaxPanelScale);
+            int narrowH = (int)(720 / InterfaceScale.MaxPanelScale);
+
+            // (a) Row 0 fits on one line, row 1 needs two -> AnyTwoLine is true. When the list shrinks to row 0 only,
+            // RefreshLayout must detect AnyTwoLine turning false even though row 0 itself stayed one-line.
+            using (var spoils = new Spoils(narrowW, narrowH, false))
+            {
+                spoils.Show(
+                    new[] { "Short Blade", "Longsword of the North" },
+                    new[] { "●●○○", "●●●●" },
+                    new[] { "10k G", "9,999 G" },
+                    new[] { "", "for Aaron" },
+                    false);
+                Assert.That(spoils.Parts.IsTwoLine(0), Is.False, "row 0 stays on one line");
+                Assert.That(spoils.Parts.IsTwoLine(1), Is.True, "row 1 needs two lines");
+                Assert.That(spoils.Parts.AnyTwoLine, Is.True);
+
+                spoils.Show(
+                    new[] { "Short Blade" },
+                    new[] { "●●○○" },
+                    new[] { "10k G" },
+                    new[] { "" },
+                    false);
+                Assert.That(spoils.Parts.AnyTwoLine, Is.False, "shrinking past the two-line row clears AnyTwoLine");
+                Assert.That(BattleEndView.GearRowHeightOf(spoils.Parts, false, false), Is.EqualTo(36f));
+            }
+
+            // (b) A long name + owner with neither dots nor value has nothing to place on a second line.
+            using (var noFacts = new Spoils(narrowW, narrowH, false))
+            {
+                noFacts.Show(
+                    new[] { "Longsword of the Distant Northern Coast" },
+                    new[] { "" },
+                    new[] { "" },
+                    new[] { "for Aaron" },
+                    false);
+                Assert.That(noFacts.Parts.IsTwoLine(0), Is.False, "no empty second line when there are no dots or value");
+                Assert.That(noFacts.Parts.AnyTwoLine, Is.False);
+            }
+
+            // (c) Reset clears AnyTwoLine and per-row two-line state between opens.
+            using (var resettable = new Spoils(narrowW, narrowH, false))
+            {
+                resettable.Show(Names, Dots, Values, Owners, false);
+                Assert.That(resettable.Parts.AnyTwoLine, Is.True);
+                resettable.Parts.Reset();
+                Assert.That(resettable.Parts.AnyTwoLine, Is.False, "Reset clears AnyTwoLine");
+                Assert.That(resettable.Parts.IsTwoLine(0), Is.False, "Reset clears per-row two-line class");
+            }
+        }
+
+        [Test]
+        public void RefreshLayoutAllocatesZeroBytesPerFrameEvenWithoutOwners()
+        {
+            Assert.That(AllocCounter.Available, Is.True, "editor allocation counter must be active");
+            using var spoils = new Spoils(1920, 1080, false);
+            // Row 1 has an empty owner string so MenuList does not lazily allocate a ui-count Label for it.
+            spoils.Show(Names, Dots, Values, Owners, false);
+            spoils.Parts.RefreshLayout(); // warm up once
+
+            long before = AllocCounter.TotalBytes();
+            for (int frame = 0; frame < 60; frame++)
+                spoils.Parts.RefreshLayout();
+            long delta = AllocCounter.Since(before);
+            Assert.That(delta, Is.EqualTo(0L), "steady-state RefreshLayout must allocate zero bytes per frame");
         }
     }
 }

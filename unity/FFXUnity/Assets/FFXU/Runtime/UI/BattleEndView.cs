@@ -1354,6 +1354,9 @@ namespace FFXU.Runtime.UI
                 }
             }
 
+            // Step all layout/size animators (returns false immediately once settled: zero style writes when idle).
+            bool layoutChanged = false;
+
             // Lane B360: a gear row that does not fit on one line runs on two; the row and box heights follow. The
             // first reading after the screen opens is the rows' own shape while the panel is still fading in: a snap
             bool snap = !_gearParts.LaidOut;
@@ -1363,10 +1366,16 @@ namespace FFXU.Runtime.UI
                 SetAnim(ref _gearRowHeightAnim, gearRowH, snap);
                 SetAnim(ref _gearBoxHeightAnim, _lastGearCount * gearRowH, snap);
                 _lastTrayKey = int.MinValue;
+                float fullH = _lastGearFull ? _fullHeightAnim.Target : 0f;
+                ApplySpoilModelsLayout(snap, _lastGearFull, fullH);
+                if (_spoilsHeightLocked)
+                {
+                    float tgtSpoilsH = ComputeSpoilsTargetHeight(_lastExchangeForAnim, _count > 4, _lastItemCount,
+                        _lastGearCount, _lastHeldCount, _countedOpacityAnim.Target > 0.5f, fullH);
+                    _spoilsHeightAnim.SetTarget(tgtSpoilsH);
+                }
+                layoutChanged = true;
             }
-
-            // Step all layout/size animators (returns false immediately once settled: zero style writes when idle).
-            bool layoutChanged = false;
             layoutChanged |= _headMarginAnim.Step(stepDt);
             layoutChanged |= _apHeightAnim.Step(stepDt);
             if (_apFadeActive && !_apWaitingSync)
@@ -2509,8 +2518,6 @@ namespace FFXU.Runtime.UI
             internal readonly Label Name, Probe, Dots, Value;
             /// <summary>The dots and the value together: one item after the name, or the second line's box.</summary>
             internal readonly VisualElement Facts;
-            internal VisualElement Mark;
-            internal Label Owner;
             internal string DotsText = "", ValueText = "";
             internal bool TwoLine;
 
@@ -2545,8 +2552,21 @@ namespace FFXU.Runtime.UI
         /// <summary>True once a layout pass has been read since the last <see cref="Reset"/> (the screen opened).</summary>
         internal bool LaidOut => _laidOut;
 
-        /// <summary>The screen opened again: the next reading is the rows' own shape, not a change to animate.</summary>
-        internal void Reset() => _laidOut = false;
+        /// <summary>The screen opened again: clear prior two-line classes so the next reading is the rows' own shape.</summary>
+        internal void Reset()
+        {
+            _laidOut = false;
+            AnyTwoLine = false;
+            for (int i = 0; i < _parts.Count; i++)
+            {
+                var p = _parts[i];
+                if (p.TwoLine)
+                {
+                    p.TwoLine = false;
+                    p.Row.RemoveFromClassList(TwoLineClass);
+                }
+            }
+        }
 
         /// <summary>True while any shown row runs on two lines (the rows' height follows).</summary>
         internal bool AnyTwoLine { get; private set; }
@@ -2600,24 +2620,23 @@ namespace FFXU.Runtime.UI
                 float have = p.Row.contentRect.width, name = p.Probe.layout.width;
                 if (have <= 0f || name <= 0f) continue;       // not laid out yet
                 read = true;
-                p.Owner ??= p.Row.Q<Label>(className: "ui-count");
-                p.Mark ??= p.Row.Q(className: "ui-cursor");
-                var owner = p.Owner;
-                var mark = p.Mark;
+                var owner = _list.RowCountElement(i);
+                var mark = _list.RowMarkElement(i);
                 float facts = (Width(p.Dots) > 0f ? Width(p.Dots) + p.Dots.resolvedStyle.marginRight : 0f) + Width(p.Value);
                 float need = (Shown(mark) ? mark.layout.width + mark.resolvedStyle.marginLeft + mark.resolvedStyle.marginRight : 0f)
                     + name + NameMargins(p.Name) + (facts > 0f ? facts + DotsGap : 0f)
                     + (Shown(owner) ? owner.layout.width + OwnerGap : 0f);
-                bool twoLine = need > have - Slack;
+                bool twoLine = facts > 0f && need > have - Slack;
                 any |= twoLine;
                 if (twoLine == p.TwoLine) continue;
                 p.TwoLine = twoLine;
                 p.Row.EnableInClassList(TwoLineClass, twoLine);
                 changed = true;
             }
-            if (changed) AnyTwoLine = any;
+            bool anyChanged = any != AnyTwoLine;
+            if (anyChanged) AnyTwoLine = any;
             if (read) _laidOut = true;
-            return changed;
+            return changed || anyChanged;
         }
 
         private static bool Shown(VisualElement e) => e != null && e.resolvedStyle.display != DisplayStyle.None;

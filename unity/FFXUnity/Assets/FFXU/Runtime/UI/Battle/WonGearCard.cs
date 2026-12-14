@@ -18,8 +18,8 @@ namespace FFXU.Runtime.UI.Battle
         public const int RecordBytes = 24;
         public const int Rows = 4;
         /// <summary>
-        /// The price word of a record written before the game loaded its ability prices (it keeps them in its work area
-        /// only while the weapon shop runs): no value can be given for the piece yet.
+        /// The price word of a record written when no ability price table (`arms_rate.bin` or weapon shop) was loaded:
+        /// no value can be given for the piece.
         /// </summary>
         public const uint SellUnknown = 0xffff_ffff;
 
@@ -162,7 +162,8 @@ namespace FFXU.Runtime.UI.Battle
             if (gil < 10_000) return gil.ToString("N0", CultureInfo.InvariantCulture);
             if (gil + 500 < 1_000_000) return ((gil + 500) / 1000).ToString(CultureInfo.InvariantCulture) + "k";
             long tenths = (gil + 50_000) / 100_000;
-            return (tenths / 10).ToString(CultureInfo.InvariantCulture) + (tenths % 10 == 0 ? "" : "." + tenths % 10) + "M";
+            return (tenths / 10).ToString(CultureInfo.InvariantCulture)
+                + (tenths % 10 == 0 ? "" : "." + (tenths % 10).ToString(CultureInfo.InvariantCulture)) + "M";
         }
 
         /// <summary>
