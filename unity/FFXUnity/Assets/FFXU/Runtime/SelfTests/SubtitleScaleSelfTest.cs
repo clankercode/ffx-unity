@@ -181,10 +181,10 @@ namespace FFXU.Runtime.SelfTests
                 if (!ready)
                 {
                     if (_wantSpeaker && _mode == "field" && ui.Messages.BareShownForTest()
-                        && Time.realtimeSinceStartupAsDouble >= _nextTap)
+                        && Time.realtimeSinceStartupAsDouble >= _nextTap
+                        && SelfTestInput.TapIfIdle(host, 0x1c, 2)) // advance past non-speaker line
                     {
                         _nextTap = Time.realtimeSinceStartupAsDouble + 1.0;
-                        host.TapUpdates(0x1c, 2); // advance past non-speaker line
                     }
                     continue;
                 }

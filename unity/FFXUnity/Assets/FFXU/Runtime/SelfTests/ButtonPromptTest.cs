@@ -109,9 +109,9 @@ namespace FFXU.Runtime.SelfTests
                 return;
             }
             // the choices (first row) and the talking, as a player taps through them
-            if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && ((m.Mode & 0x10) != 0 || m.Choice >= 0)))
+            if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && ((m.Mode & 0x10) != 0 || m.Choice >= 0))
+                && SelfTestInput.TapIfIdle(host, 0x1c))
             {
-                host.TapUpdates(0x1c);
                 _nextTap = now + 0.6;
             }
         }

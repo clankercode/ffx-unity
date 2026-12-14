@@ -85,9 +85,9 @@ namespace FFXU.Runtime.SelfTests
                 if (_lines >= _want) { Finish(true, $"{_lines} Al Bhed line(s) translated as the game draws them"); return; }
             }
             // confirm a waiting message, as a player does, so the scene goes on
-            if (!_watch && now >= _nextTap && s.Messages.Exists(m => m.State == 2 && (m.Mode & 0x10) != 0))
+            if (!_watch && now >= _nextTap && s.Messages.Exists(m => m.State == 2 && (m.Mode & 0x10) != 0)
+                && SelfTestInput.TapIfIdle(host, 0x1c))
             {
-                host.TapUpdates(0x1c);
                 _nextTap = now + 0.8;
             }
         }

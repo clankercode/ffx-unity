@@ -111,9 +111,9 @@ namespace FFXU.Runtime.SelfTests
             if (_watch)
             {
                 // Watch mode: confirm through dialogue once captured so multiple subtitles can be inspected.
-                if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && HasSettled(m.Window, now, 0.9)))
+                if (now >= _nextTap && s.Messages.Exists(m => m.State == 2 && HasSettled(m.Window, now, 0.9))
+                    && SelfTestInput.TapIfIdle(host, Confirm, 2))
                 {
-                    host.TapUpdates(Confirm, 2);
                     _nextTap = now + 1.0;
                 }
                 return;
@@ -131,9 +131,9 @@ namespace FFXU.Runtime.SelfTests
                 _walkStarted = true;
                 StartCoroutine(WalkToTutorial(host));
             }
-            else if (!_walking && !s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange && now >= _nextTap)
+            else if (!_walking && !s.World.PlayerControl && !s.World.MapLoading && !s.World.MapChange && now >= _nextTap
+                && SelfTestInput.TapIfIdle(host, Confirm, 2))
             {
-                host.TapUpdates(Confirm, 2);
                 _nextTap = now + 0.8;
             }
         }
@@ -169,9 +169,8 @@ namespace FFXU.Runtime.SelfTests
                         Finish(true, "captured O'aka number entry cursor on two different digits");
                         return;
                     }
-                    if (now >= _nextTap)
+                    if (now >= _nextTap && SelfTestInput.TapIfIdle(host, Right, 2))
                     {
-                        host.TapUpdates(Right, 2);
                         _nextTap = now + 0.8;
                     }
                     return;
@@ -191,11 +190,10 @@ namespace FFXU.Runtime.SelfTests
                     string rowText = choices.RowText(i);
                     if (rowText.IndexOf("lend", StringComparison.OrdinalIgnoreCase) >= 0) { want = i; break; }
                 }
-                if (choices.Cursor >= 0 && choices.Cursor != want)
-                    host.TapUpdates(choices.Cursor < want ? Down : Up, 1);
-                else
-                    host.TapUpdates(Confirm, 2);
-                _nextTap = now + 0.7;
+                bool tapped = choices.Cursor >= 0 && choices.Cursor != want
+                    ? SelfTestInput.TapIfIdle(host, choices.Cursor < want ? Down : Up, 1)
+                    : SelfTestInput.TapIfIdle(host, Confirm, 2);
+                if (tapped) _nextTap = now + 0.7;
                 return;
             }
 
@@ -203,7 +201,7 @@ namespace FFXU.Runtime.SelfTests
             if (!s.World.PlayerControl)
             {
                 Steer(host, Vector3.zero, 1);
-                if (now >= _nextTap) { host.TapUpdates(Confirm, 2); _nextTap = now + 0.7; }
+                if (now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 2)) _nextTap = now + 0.7;
                 return;
             }
 
@@ -228,7 +226,7 @@ namespace FFXU.Runtime.SelfTests
                 else
                 {
                     Steer(host, Vector3.zero, 1);
-                    if (now >= _nextTap) { host.TapUpdates(Confirm, 2); _nextTap = now + 0.7; }
+                    if (now >= _nextTap && SelfTestInput.TapIfIdle(host, Confirm, 2)) _nextTap = now + 0.7;
                 }
             }
         }
@@ -491,7 +489,7 @@ namespace FFXU.Runtime.SelfTests
                 if (!s.World.PlayerControl || !PlayerAt(s, out var p))
                 {
                     Steer(host, Vector3.zero, side);
-                    if (now - tapped > 0.7) { host.TapUpdates(Confirm, 2); tapped = now; }
+                    if (now - tapped > 0.7 && SelfTestInput.TapIfIdle(host, Confirm, 2)) tapped = now;
                     progressed = now;
                     yield return null;
                     continue;

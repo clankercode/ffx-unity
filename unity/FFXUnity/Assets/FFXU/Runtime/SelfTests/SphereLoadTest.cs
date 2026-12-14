@@ -281,7 +281,7 @@ namespace FFXU.Runtime
             int before = host.View.Current.Boosters.Encounters;
             for (int tries = 0; tries < 6 && host.View.Current.Boosters.Encounters != 0; tries++)
             {
-                host.TapUpdates(0x3d, 3);
+                SelfTestInput.TapIfIdle(host, 0x3d, 3);
                 yield return Wait(0.6);
             }
             int now = host.View.Current.Boosters.Encounters;
