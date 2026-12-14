@@ -9,9 +9,11 @@ namespace FFXU.Runtime.UI
     /// Ctrl+Shift+Right cutscene skip controller: skips movies through <see cref="Media.MovieView.Skip"/> and
     /// fast-forwards in-engine cutscenes at top game speed until control returns (or a choice, name entry, menu,
     /// battle, pause or cancel stops it), then restores the player's previous speed without modifying saved settings.
-    /// <para>Lane B215: a speed picked by hand while the skip runs stays when it ends (<see cref="NoteHandSpeed"/>),
-    /// and while the window is unfocused the skip holds: no tap reaches the game then, so the player's speed stands
-    /// in for the skip's and the skip's speed returns with the focus.</para>
+    /// <para>Lane B215: a speed picked by hand while the skip runs stays when it ends (<see cref="NoteHandSpeed"/>).
+    /// Lane B322: the skip does not depend on the window's focus. While it runs <c>PauseView</c> holds the host's
+    /// auto-input (<c>GameHost.HoldAutoInput</c>), so its speed and its Confirm taps go on in an unfocused window
+    /// exactly as in a focused one, while the player's own keys still wait for the focus (B215 held the skip instead).
+    /// The tutorial stall clock counts only the game's running time: while the game stands still it waits.</para>
     /// </summary>
     internal sealed class CutsceneSkip
     {
@@ -78,9 +80,14 @@ namespace FFXU.Runtime.UI
         internal const int TutorialTapHoldUpdates = 2;
         /// <summary>Minimum game updates between tutorial Confirm taps (the probe's observed 24-update cadence).</summary>
         internal const uint TutorialTapGapUpdates = 24;
-        /// <summary>Wall seconds without a tutorial state change before the skip stops safely. The tutorial's
-        /// own panel demonstrations can outlast a plain dialogue wait, so this is deliberately longer than a tap.</summary>
+        /// <summary>Wall seconds without a tutorial state change, counted over the game's running time only (the
+        /// snapshot's update counter moving), before the skip stops safely. The tutorial's own panel demonstrations can
+        /// outlast a plain dialogue wait, so this is deliberately longer than a tap.</summary>
         internal const double StallSeconds = 10.0;
+        /// <summary>Lane B322: seconds without a new game update after which the game counts as standing still (a
+        /// running game gives an update every 16 ms at ×1; Unity's own frame can see the same update several times).
+        /// The stall clock does not count the time after that until the game moves again.</summary>
+        internal const double StillGrace = 0.25;
 
         /// <summary>
         /// Shared plain-dialogue confirm pacer (reused by <see cref="Cloister.CloisterView"/>):
@@ -158,11 +165,13 @@ namespace FFXU.Runtime.UI
         private int _tutorialWaitingCount;
         private bool _tutorialOnly;
         private bool _handPicked;
-        private bool _unfocused;
+        /// <summary>The stall clock's reading of the game (lane B322): the snapshot's update counter when it last moved,
+        /// when that was, and how long the game has stood still since the tutorial state last changed.</summary>
+        private uint? _lastUpdate;
+        private double _updateAt;
+        private double _still;
 
         internal bool Active { get; private set; }
-        /// <summary>True while the skip runs with the window unfocused: no taps, the player's speed (<see cref="SetFocused"/>).</summary>
-        internal bool Held => Active && _unfocused;
         internal double SavedSpeed { get; private set; } = 1.0;
         internal StopReason LastStop { get; private set; }
         internal int Taps { get; private set; }
@@ -295,10 +304,12 @@ namespace FFXU.Runtime.UI
             _hasProgress = false;
             _progressKey = 0;
             _progressAt = (_clock ?? Now)();
+            _lastUpdate = null;
+            _updateAt = _progressAt;
+            _still = 0;
             _tutorialHasTapped = false;
             _tutorialLastTapUpdate = 0;
             _handPicked = false;
-            _unfocused = false;
             ResetWaitingWindow();
             if (s != null)
             {
@@ -331,7 +342,6 @@ namespace FFXU.Runtime.UI
             if (!_handPicked && (currentSpeed == null || Math.Abs(currentSpeed.Value - SkipSpeed) <= 1e-6))
                 setSpeed?.Invoke(SavedSpeed);
             _handPicked = false;
-            _unfocused = false;
             return true;
         }
 
@@ -342,20 +352,6 @@ namespace FFXU.Runtime.UI
         /// the skip's own.
         /// </summary>
         internal void NoteHandSpeed() => _handPicked = true;
-
-        /// <summary>
-        /// Lane B215: the window's focus changed during the skip. Nothing reaches the game while it is unfocused
-        /// (B34 and B61 keep the game running, at less power, with its sound in the background), so the skip cannot
-        /// tap then and must not run its speed blind either: while unfocused the player's speed stands in, and the
-        /// skip's speed returns with the focus. A speed picked by hand is left alone either way.
-        /// </summary>
-        private void SetFocused(bool focused, Action<double>? setSpeed)
-        {
-            if (focused != _unfocused) return;
-            _unfocused = !focused;
-            if (_handPicked) return;
-            setSpeed?.Invoke(focused ? SkipSpeed : SavedSpeed);
-        }
 
         private void ResetWaitingWindow()
         {
@@ -481,14 +477,13 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Advances an active fast-forward. Runs in <c>GameHost.Update()</c> after <c>View.Refresh</c> and before
         /// <c>GameInput.Poll</c>, so any stop condition clears queued Confirm taps in the same frame before native
-        /// input is dispatched. <paramref name="focused"/> is the window's focus: unfocused, no Confirm is tapped and
-        /// the skip's speed is held (<see cref="SetFocused"/>).
+        /// input is dispatched. The window's focus is not an input (lane B322): the taps go in an unfocused window too,
+        /// through the host's auto-input hold <c>PauseView</c> keeps while the skip runs.
         /// </summary>
         internal StopReason Tick(
             Snapshot? s,
             bool movieActive,
             bool uiBlocked,
-            bool focused,
             uint hiddenMessages,
             Action<double>? setSpeed,
             Action<int, int>? tapConfirm,
@@ -503,7 +498,6 @@ namespace FFXU.Runtime.UI
                 Cancel(setSpeed, StopReason.Ui, clearTap, currentSpeed);
                 return StopReason.Ui;
             }
-            SetFocused(focused, setSpeed);
             if (s == null) return StopReason.None;
 
             if (movieActive)
@@ -547,14 +541,25 @@ namespace FFXU.Runtime.UI
             {
                 ulong key = ProgressKey(s);
                 double now = (clock ?? _clock ?? Now)();
-                // unfocused, nothing taps, so the state cannot change: the stall clock waits for the focus too
-                if (!_hasProgress || key != _progressKey || _unfocused)
+                // Lane B322: the clock counts the game's running time only. While the game stands still (held while the
+                // window is minimized with "Pause while minimized": the snapshot's update counter does not move)
+                // nothing can progress, so that time is not counted and the clock waits for the game.
+                if (_lastUpdate != s.Update)
+                {
+                    // the time since the last update (the chord's own snapshot, to start with) the game was not running
+                    _still += Math.Max(0, now - StillGrace - _updateAt);
+                    _lastUpdate = s.Update;
+                    _updateAt = now;
+                }
+                double stalledFor = now - _progressAt - _still - Math.Max(0, now - StillGrace - _updateAt);
+                if (!_hasProgress || key != _progressKey)
                 {
                     _hasProgress = true;
                     _progressKey = key;
                     _progressAt = now;
+                    _still = 0;
                 }
-                else if (now - _progressAt >= StallSeconds)
+                else if (stalledFor >= StallSeconds)
                 {
                     Cancel(setSpeed, StopReason.Stalled, clearTap, currentSpeed);
                     return StopReason.Stalled;
@@ -580,7 +585,7 @@ namespace FFXU.Runtime.UI
             }
             _hasControlSince = false;
 
-            if (!focused || s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
+            if (s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
             {
                 ResetWaitingWindow();
                 return StopReason.None;
