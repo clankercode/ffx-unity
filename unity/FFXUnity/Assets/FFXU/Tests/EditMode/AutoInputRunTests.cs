@@ -262,7 +262,7 @@ namespace FFXU.Tests
         {
             // the rule has no window in it: what stops the taps is the game's state, never the focus
             var names = new List<string>();
-            foreach (var parameter in typeof(CloisterRules).GetMethod("SendsInput", Flags)!.GetParameters()) names.Add(parameter.Name!);
+            foreach (var parameter in typeof(CloisterRules).GetMethod("SendsInput", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetParameters()) names.Add(parameter.Name!);
             Assert.That(names, Is.EqualTo(new[] { "skipActive", "s", "uiBlocked" }));
             var s = Field();
             Assert.That(CloisterRules.SendsInput(true, s, uiBlocked: false), Is.True, "a running skip in the field sends its Confirm");
@@ -341,7 +341,7 @@ namespace FFXU.Tests
             Assert.That(FFXU.Runtime.UI.OpeningView.HoldsInputForLogo(true, autoSkipLogo: false), Is.False, "the player watches the logo");
             Assert.That(FFXU.Runtime.UI.OpeningView.HoldsInputForLogo(false, autoSkipLogo: true), Is.False, "the logo is gone");
             string src = Source("UI/OpeningView.cs");
-            string tick = Between(src, "internal void Tick(GameHost host, FfxGame game, FlashScreens flash, double now)", "internal static bool ShouldAutoSkipLogo(");
+            string tick = Between(src, "internal void Tick(GameHost host, FfxGame game, FlashScreens flash, double now)", "bool hideLogoMap = _skipIntro ||");
             Assert.That(tick, Does.Contain("_input.Sync(host, HoldsInputForLogo(onProjectLogo, autoSkipLogo));"));
             Assert.That(tick.IndexOf("HoldsInputForLogo(onProjectLogo, autoSkipLogo);", StringComparison.Ordinal),
                 Is.LessThan(tick.IndexOf("host.TapUpdates(0x30, 3);", StringComparison.Ordinal)), "held before the first Start is queued");
