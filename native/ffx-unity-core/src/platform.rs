@@ -140,12 +140,151 @@ enum Device {
     Pad(usize),
 }
 
-/// A pad as last polled and its packet number.
+/// Stick deflection deadzone for 1-poll analog flick latching (matches `GameInput.StickNavDeadzone`).
+const STICK_LATCH_DEADZONE: u16 = 6000;
+
+/// DirectInput 256-key state with a 1-poll press/release latch between Unity's main thread and
+/// the game thread's `GetDeviceState` poll, so a real press or release+repress during a long
+/// `updateFFX` hitch is never dropped before the game samples it.
+#[derive(Debug)]
+struct KeyLatch {
+    live: [u8; 256],
+    latched_press: [u8; 256],
+    latched_release: [u8; 256],
+    last_polled: [u8; 256],
+}
+
+impl Default for KeyLatch {
+    fn default() -> Self {
+        Self {
+            live: [0; 256],
+            latched_press: [0; 256],
+            latched_release: [0; 256],
+            last_polled: [0; 256],
+        }
+    }
+}
+
+impl KeyLatch {
+    fn clear(&mut self) {
+        self.live.fill(0);
+        self.latched_press.fill(0);
+        self.latched_release.fill(0);
+        self.last_polled.fill(0);
+    }
+
+    fn set(&mut self, scan: u8, down: bool) {
+        let i = usize::from(scan);
+        let was = self.live[i];
+        self.live[i] = if down { 0x80 } else { 0 };
+        if down && was == 0 {
+            self.latched_press[i] = 0x80;
+        } else if !down && self.last_polled[i] != 0 {
+            self.latched_release[i] = 0x80;
+        }
+    }
+
+    fn poll(&mut self) -> [u8; 256] {
+        let mut out = [0u8; 256];
+        for i in 0..256 {
+            if self.latched_release[i] != 0 {
+                out[i] = 0;
+                self.latched_release[i] = 0;
+                self.latched_press[i] = self.live[i];
+            } else {
+                out[i] = self.live[i] | self.latched_press[i];
+                self.latched_press[i] = 0;
+            }
+            self.last_polled[i] = out[i];
+        }
+        out
+    }
+}
+
+/// A pad as last written by Unity, its 1-poll press/release/stick latches, and delivered XInput packet number.
 #[derive(Debug, Clone, Copy, Default)]
 struct PadSlot {
     pad: Option<Pad>,
     packet: u32,
     vibration: [u16; 2],
+    latched_press_buttons: u16,
+    latched_release_buttons: u16,
+    latched_triggers: [u8; 2],
+    latched_thumbs: [i16; 4],
+    last_polled: Option<Pad>,
+    delivered_packet: u32,
+}
+
+impl PadSlot {
+    fn clear_latches(&mut self) {
+        self.latched_press_buttons = 0;
+        self.latched_release_buttons = 0;
+        self.latched_triggers = [0; 2];
+        self.latched_thumbs = [0; 4];
+        self.last_polled = None;
+    }
+
+    fn update(&mut self, packet: u32, pad: Option<Pad>) {
+        if let Some(next) = pad {
+            let prev_live = self.pad.unwrap_or_default();
+            self.latched_press_buttons |= next.buttons & !prev_live.buttons;
+            if let Some(polled) = self.last_polled {
+                self.latched_release_buttons |= polled.buttons & !next.buttons;
+            }
+            if next.left_trigger > 0 && prev_live.left_trigger == 0 {
+                self.latched_triggers[0] = self.latched_triggers[0].max(next.left_trigger);
+            }
+            if next.right_trigger > 0 && prev_live.right_trigger == 0 {
+                self.latched_triggers[1] = self.latched_triggers[1].max(next.right_trigger);
+            }
+            for a in 0..4 {
+                let mag = next.thumbs[a].unsigned_abs();
+                if mag > STICK_LATCH_DEADZONE && mag >= self.latched_thumbs[a].unsigned_abs() {
+                    self.latched_thumbs[a] = next.thumbs[a];
+                }
+            }
+            self.pad = Some(next);
+            self.packet = packet;
+        } else {
+            self.pad = None;
+            self.packet = packet;
+            self.vibration = [0; 2];
+            self.clear_latches();
+        }
+    }
+
+    fn poll(&mut self) -> Option<[u8; 16]> {
+        let live = self.pad?;
+        let mut out = live;
+        let rel = self.latched_release_buttons;
+        let prs = self.latched_press_buttons;
+        out.buttons = (live.buttons | prs) & !rel;
+        self.latched_release_buttons = 0;
+        self.latched_press_buttons = live.buttons & rel;
+        if out.left_trigger == 0 && self.latched_triggers[0] != 0 {
+            out.left_trigger = self.latched_triggers[0];
+        }
+        if out.right_trigger == 0 && self.latched_triggers[1] != 0 {
+            out.right_trigger = self.latched_triggers[1];
+        }
+        self.latched_triggers = [0; 2];
+        for a in 0..4 {
+            if out.thumbs[a].unsigned_abs() <= STICK_LATCH_DEADZONE
+                && self.latched_thumbs[a].unsigned_abs() > STICK_LATCH_DEADZONE
+            {
+                out.thumbs[a] = self.latched_thumbs[a];
+            }
+            self.latched_thumbs[a] = 0;
+        }
+        if self.last_polled != Some(out) || self.delivered_packet == 0 {
+            self.delivered_packet = self.delivered_packet.wrapping_add(1);
+            if self.delivered_packet == 0 {
+                self.delivered_packet = 1;
+            }
+            self.last_polled = Some(out);
+        }
+        Some(out.state(self.delivered_packet))
+    }
 }
 
 /// The mix's sample rate (FMOD's, ffx-rust's mixer).
@@ -1056,8 +1195,8 @@ pub struct Bridge {
     cursor_count: AtomicI32,
     /// The clip rectangle.
     clip: Mutex<Option<Rect>>,
-    /// `DirectInput`'s 256 scan-code bytes (0x80: down).
-    keys: Mutex<[u8; 256]>,
+    /// `DirectInput`'s 256 scan-code bytes (0x80: down), with 1-poll press/release latch.
+    keys: Mutex<KeyLatch>,
     mouse: Mutex<Mouse>,
     pads: Mutex<[PadSlot; PADS]>,
     /// The game's devices by the layer's handle.
@@ -1084,7 +1223,7 @@ impl Default for Bridge {
             cursor: Mutex::new(None),
             cursor_count: AtomicI32::new(0),
             clip: Mutex::new(None),
-            keys: Mutex::new([0; 256]),
+            keys: Mutex::default(),
             mouse: Mutex::default(),
             pads: Mutex::default(),
             devices: Mutex::default(),
@@ -1140,8 +1279,11 @@ impl Bridge {
         let was = self.focused.swap(focused, Ordering::AcqRel);
         if was != focused {
             if !focused {
-                *lock(&self.keys) = [0; 256];
+                lock(&self.keys).clear();
                 *lock(&self.mouse) = Mouse::default();
+                for slot in lock(&self.pads).iter_mut() {
+                    slot.clear_latches();
+                }
             }
             if self.window_made.load(Ordering::Acquire) {
                 self.send(WM_ACTIVATE, u32::from(focused), 0);
@@ -1162,7 +1304,7 @@ impl Bridge {
 
     /// A key went down or up (a `DirectInput` scan code).
     pub fn key(&self, scan: u8, down: bool) {
-        lock(&self.keys)[usize::from(scan)] = if down { 0x80 } else { 0 };
+        lock(&self.keys).set(scan, down);
     }
 
     /// The keys down now (scan codes).
@@ -1170,7 +1312,7 @@ impl Bridge {
     pub fn keys_down(&self) -> Vec<u8> {
         let keys = lock(&self.keys);
         (0..=255u8)
-            .filter(|&k| keys[usize::from(k)] & 0x80 != 0)
+            .filter(|&k| keys.live[usize::from(k)] & 0x80 != 0)
             .collect()
     }
 
@@ -1205,8 +1347,8 @@ impl Bridge {
         if let Some(slot) = lock(&self.pads).get_mut(i)
             && slot.pad != pad
         {
-            slot.pad = pad;
-            slot.packet = slot.packet.wrapping_add(1);
+            let next_pkt = slot.packet.wrapping_add(1);
+            slot.update(next_pkt, pad);
         }
     }
 
@@ -1214,11 +1356,7 @@ impl Bridge {
         let mut arrived = false;
         if let Some(slot) = lock(&self.pads).get_mut(i) {
             arrived = slot.pad.is_none() && pad.is_some();
-            slot.pad = pad;
-            slot.packet = packet;
-            if pad.is_none() {
-                slot.vibration = [0; 2];
-            }
+            slot.update(packet, pad);
         }
         if arrived {
             self.send(WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0);
@@ -1655,8 +1793,7 @@ impl Platform for UnityPlatform {
         }
         Some(match dev {
             Device::Keyboard => {
-                let keys = lock(&b.keys);
-                let mut s = keys.to_vec();
+                let mut s = lock(&b.keys).poll().to_vec();
                 // lane B283: a key FFXU holds for the game (auto Tech Copy's Confirm), as a player's press arrives
                 if let Some(k) = crate::blitz_techcopy::held_key() {
                     s[usize::from(k)] |= 0x80;
@@ -1745,13 +1882,11 @@ impl Platform for UnityPlatform {
     }
 
     fn xinput_state(&self, user: u32) -> Result<[u8; 16], u32> {
-        let pads = lock(&self.b().pads);
+        let mut pads = lock(&self.b().pads);
         let slot = pads
-            .get(user as usize)
+            .get_mut(user as usize)
             .ok_or(ffx_host::input::NOT_CONNECTED)?;
-        slot.pad
-            .map(|p| p.state(slot.packet))
-            .ok_or(ffx_host::input::NOT_CONNECTED)
+        slot.poll().ok_or(ffx_host::input::NOT_CONNECTED)
     }
 
     fn xinput_set_state(&self, user: u32, vibration: [u8; 4]) -> u32 {
@@ -1961,6 +2096,101 @@ mod tests {
             p.take_sent(),
             Some([WINDOW, WM_DEVICECHANGE, DBT_DEVICEARRIVAL, 0])
         );
+    }
+
+    #[test]
+    fn key_press_and_release_before_poll_is_delivered_once() {
+        let bridge = Arc::new(Bridge::default());
+        let p = UnityPlatform::new(Arc::clone(&bridge));
+        assert!(p.input_open(0x10, SYS_KEYBOARD).is_ok());
+        // Simulate a 100ms key press+release finishing before the game's next DirectInput poll.
+        bridge.key(0x2e, true);
+        bridge.key(0x2e, false);
+        let s1 = p.input_state(0x10, 256).unwrap().unwrap();
+        assert_eq!(s1[0x2e], 0x80, "press+release before poll must still deliver once");
+        let s2 = p.input_state(0x10, 256).unwrap().unwrap();
+        assert_eq!(s2[0x2e], 0, "latched key must release on the following poll");
+    }
+
+    #[test]
+    fn key_release_and_repress_before_poll_emits_release_then_press() {
+        let bridge = Arc::new(Bridge::default());
+        let p = UnityPlatform::new(Arc::clone(&bridge));
+        assert!(p.input_open(0x10, SYS_KEYBOARD).is_ok());
+        bridge.key(0x2e, true);
+        assert_eq!(p.input_state(0x10, 256).unwrap().unwrap()[0x2e], 0x80);
+        // Release and press again before the next poll.
+        bridge.key(0x2e, false);
+        bridge.key(0x2e, true);
+        assert_eq!(
+            p.input_state(0x10, 256).unwrap().unwrap()[0x2e],
+            0,
+            "release+repress before poll must emit a 1-poll release gap"
+        );
+        assert_eq!(
+            p.input_state(0x10, 256).unwrap().unwrap()[0x2e],
+            0x80,
+            "following poll must re-assert the pressed key"
+        );
+    }
+
+    #[test]
+    fn pad_button_and_stick_tap_before_poll_is_delivered_once_with_new_packets() {
+        let bridge = Arc::new(Bridge::default());
+        let p = UnityPlatform::new(Arc::clone(&bridge));
+        bridge.put_pad(0, 1, Some(Pad::default()));
+        let s0 = p.xinput_state(0).unwrap();
+        let pkt0 = u32::from_le_bytes(s0[0..4].try_into().unwrap());
+
+        // Press South + deflect left stick down, then return to neutral before next XInput poll.
+        bridge.put_pad(
+            0,
+            2,
+            Some(Pad {
+                buttons: 0x1000,
+                thumbs: [0, i16::MIN, 0, 0],
+                ..Pad::default()
+            }),
+        );
+        bridge.put_pad(0, 3, Some(Pad::default()));
+
+        let s1 = p.xinput_state(0).unwrap();
+        let pkt1 = u32::from_le_bytes(s1[0..4].try_into().unwrap());
+        let btn1 = u16::from_le_bytes([s1[4], s1[5]]);
+        let ly1 = i16::from_le_bytes([s1[10], s1[11]]);
+        assert_ne!(pkt1, pkt0, "latched delivery must advance XInput packet number");
+        assert_eq!(btn1, 0x1000, "latched button press must be delivered");
+        assert_eq!(ly1, i16::MIN, "latched stick flick must be delivered");
+
+        let s2 = p.xinput_state(0).unwrap();
+        let pkt2 = u32::from_le_bytes(s2[0..4].try_into().unwrap());
+        let btn2 = u16::from_le_bytes([s2[4], s2[5]]);
+        let ly2 = i16::from_le_bytes([s2[10], s2[11]]);
+        assert_ne!(pkt2, pkt1, "return to neutral must advance XInput packet number");
+        assert_eq!(btn2, 0);
+        assert_eq!(ly2, 0);
+    }
+
+    #[test]
+    fn focus_loss_clears_latched_inputs() {
+        let bridge = Arc::new(Bridge::default());
+        let p = UnityPlatform::new(Arc::clone(&bridge));
+        assert!(p.input_open(0x10, SYS_KEYBOARD).is_ok());
+        bridge.put_pad(0, 1, Some(Pad::default()));
+        let _ = p.xinput_state(0).unwrap();
+
+        bridge.key(0x2e, true);
+        bridge.key(0x2e, false);
+        bridge.put_pad(0, 2, Some(Pad { buttons: 0x1000, thumbs: [0, -30000, 0, 0], ..Pad::default() }));
+        bridge.put_pad(0, 3, Some(Pad::default()));
+
+        bridge.set_focus(false);
+        bridge.set_focus(true);
+
+        assert_eq!(p.input_state(0x10, 256).unwrap().unwrap()[0x2e], 0);
+        let s = p.xinput_state(0).unwrap();
+        assert_eq!(u16::from_le_bytes([s[4], s[5]]), 0);
+        assert_eq!(i16::from_le_bytes([s[10], s[11]]), 0);
     }
 
     /// One of the mixer's blocks (1,600 frames), left `v`, right -`v`.
