@@ -134,8 +134,35 @@ namespace FFXU.Runtime.Effects
         internal (int Draws, int Textured, uint Update) Shown { get; private set; }
         internal HashSet<string> Ids => _shownIds;
         internal int TextureCount => _shownTextures.Count;
-        // Per pass: whether a draw of it samples the frame copy (FrameBuffer; the DTT pass).
+        // Per pass: whether a draw of it samples the frame copy (FrameBuffer; the DTT pass),
+        // or clears depth (PersZClear / ZClear, isolated on a scratch depth copy in EffectRenderPasses).
         internal readonly bool[] NeedsCopy = new bool[PassAfterPost + 1];
+        internal readonly bool[] HasDepthClear = new bool[PassAfterPost + 1];
+        // Lane B354: lazy 512x512 Render World To Texture ("RWTT") target for ground-shatter battle moves.
+        internal readonly RwttTarget Rwtt = new();
+        internal bool NeedsRwttRender => Rwtt.NeedsRender;
+        private bool _rwttInBattle;
+        private int _rwttScreenW, _rwttScreenH;
+        private float _rwttRenderScale;
+        private readonly List<(string Texture, Look State, bool Linear)> _rwttMatKeys = new(4);
+
+        internal void ReleaseRwtt(bool clearState)
+        {
+            if (_materials.Count > 0)
+            {
+                _rwttMatKeys.Clear();
+                foreach (var kv in _materials)
+                    if (kv.Key.Texture == RwttTextureName) _rwttMatKeys.Add(kv.Key);
+                for (int i = 0; i < _rwttMatKeys.Count; i++)
+                {
+                    var key = _rwttMatKeys[i];
+                    CoreUtils.Destroy(_materials[key]);
+                    _materials.Remove(key);
+                }
+                _rwttMatKeys.Clear();
+            }
+            Rwtt.Release(clearState);
+        }
         private static readonly bool KeepUnset = GameSettings.Flag("keep-unset-colours");
         private static readonly string? FxSkip = GameSettings.Arg("fx-skip") is { Length: > 0 } s ? s : null;
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
@@ -228,8 +255,11 @@ namespace FFXU.Runtime.Effects
                 // it was, so the frame that resumes still sees the room change (cursor, blend, always-1x and wet state)
                 _waitingRestore = true;
                 _seen = -1;
-                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
+                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+                Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length);
                 _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
+                ReleaseRwtt(clearState: true);
+                _rwttInBattle = false;
                 FlickerReset();
                 AtOneReset();
                 Shown = (0, 0, 0);
@@ -245,7 +275,10 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = false;
                 _seen = -1;
             }
-            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); FlickerReset(); }
+            bool battleEnded = _rwttInBattle && !state.World.Battle;
+            _rwttInBattle = state.World.Battle;
+            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); ReleaseRwtt(clearState: true); FlickerReset(); }
+            else if (battleEnded && (Rwtt.IsAllocated || Rwtt.State.Enabled)) ReleaseRwtt(clearState: true);
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
             // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)
             bool hidesFalls = Looks.FallingWater.FallingWaterRuntime.Hides;
@@ -259,7 +292,18 @@ namespace FFXU.Runtime.Effects
             {
                 _lookRevision = Looks.LiveLook.Revision;
                 _pending = true;
+                if (Rwtt.IsAllocated || Rwtt.State.Enabled) ReleaseRwtt(clearState: false);
                 if (!levelChanged && Capture.Draws.Count > 0) EnsureDrawFiltersCaptured();
+            }
+            int sw = Screen.width, sh = Screen.height;
+            float rScale = QualitySettings.renderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp ? urp.renderScale : 1f;
+            bool resChanged = (_rwttScreenW != 0 && (_rwttScreenW != sw || _rwttScreenH != sh))
+                || (_rwttRenderScale > 0f && Mathf.Abs(_rwttRenderScale - rScale) > 1e-4f);
+            _rwttScreenW = sw; _rwttScreenH = sh; _rwttRenderScale = rScale;
+            if (resChanged && (Rwtt.IsAllocated || Rwtt.State.Enabled))
+            {
+                ReleaseRwtt(clearState: false);
+                _pending = true;
             }
             // lane B43: the always-1x list's effects on their own clock above 1x (held under the Esc menu, as the
             // texture animations are; a paused game hands over no newer state, so they stop at the one shown)
@@ -413,7 +457,8 @@ namespace FFXU.Runtime.Effects
 
         private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
-            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
+            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+            Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length); _pending = false;
             UnderwaterDraws = 0; ListedUnderwaterDraws = 0; // lane R8/B93
             _underwaterReplaces = Looks.Underwater.UnderwaterRuntime.Replaces;
             // lane R10: the game's falls go to FFXU's look (their shapes), not drawn here
@@ -422,6 +467,7 @@ namespace FFXU.Runtime.Effects
             falls?.Begin(_level, Capture.Update);
             _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
+            bool polledRwtt = false, hasRwttDraw = false;
             Grow(ref _indices, Capture.IndexCount);
             // lane B76: what each vertex is, from the decode (one pass, not a check per primitive corner)
             byte[] flags = Capture.VertexFlags();
@@ -467,16 +513,18 @@ namespace FFXU.Runtime.Effects
                 if (AtOneSkips(id, d.Key)) continue;
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
-                if (state.Mask == 0) continue;
+                if (state.Mask == 0 && !state.Write) continue;
                 // lane B271 (developer flag): --fx-skip=TEXT leaves out every draw whose texture name contains TEXT
                 if (FxSkip != null && d.Texture != null && d.Texture.Contains(FxSkip)) continue;
+                bool rwttDraw = d.Texture == RwttTextureName && state.Textured;
+                if (rwttDraw && !polledRwtt) { polledRwtt = true; Rwtt.Poll(); }
                 int first = used;
                 long probe = BenchProbe.Begin();
-                used = AppendPrimitives(Capture, d, _indices, used, flags, state.Textured);
+                used = AppendPrimitives(Capture, d, _indices, used, flags, state.Textured, !state.IgnoresVertexColour, state.IsGroundSpecial);
                 BenchProbe.End("fx.build-primitives", probe);
-                if (Verify) VerifyPrimitives(d, first, used, state.Textured);
+                if (Verify) VerifyPrimitives(d, first, used, state.Textured, !state.IgnoresVertexColour, state.IsGroundSpecial);
                 if (used == first) continue;
-                bool fb = d.Texture == FrameBufferName;
+                bool fb = IsFrameBuffer(d.Texture);
                 string textureKey = state.Textured ? d.Texture : "";
                 // A textured shader with no texture name is not drawn (gd-ffx: a flat quad of the
                 // vertex colour, the white boxes of the sun's glare, is never right).
@@ -485,7 +533,9 @@ namespace FFXU.Runtime.Effects
                 var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
                 BenchProbe.End("fx.build-material", probe);
                 if (!material) { used = first; continue; }
-                if (fb) { NeedsCopy[d.Pass] = true; NoteFrameBuffer(Capture, d); }
+                if (rwttDraw) hasRwttDraw = true;
+                if (state.IsDepthClear) HasDepthClear[d.Pass] = true;
+                if (fb || state.NeedsScreenCopy) { NeedsCopy[d.Pass] = true; if (fb) NoteFrameBuffer(Capture, d); }
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
                 if (id != null) _shownIds.Add(id);
                 drawn++;
@@ -494,6 +544,12 @@ namespace FFXU.Runtime.Effects
                     _parts[last] = (material, d.Pass, p.First, used - p.First, topology);
                 else _parts.Add((material, d.Pass, first, used - first, topology));
             }
+            if (!hasRwttDraw)
+            {
+                if (!polledRwtt && Rwtt.State.Enabled) Rwtt.Poll();
+                if (!Rwtt.State.Enabled && Rwtt.IsAllocated) ReleaseRwtt(clearState: true);
+            }
+            Rwtt.SetActiveInCapture(hasRwttDraw);
             falls?.End();
             Shown = (drawn, textured, update);
             _usedIndices = used;
@@ -548,7 +604,8 @@ namespace FFXU.Runtime.Effects
         {
             int visible = d.VisibleVertices;
             if (d.LineList || visible < 3 || d.IndexCount < 3 || capture.VertexCount <= 0) return 0;
-            bool checkUv = LookOf(d, capture.Blends).Textured;
+            var look = LookOf(d, capture.Blends);
+            bool checkUv = look.Textured, checkColour = !look.IgnoresVertexColour, groundUv = look.IsGroundSpecial;
             int indexEnd = Math.Min(d.IndexFirst + d.IndexCount, capture.Indices.Length) - 3;
             int vertLimit = Math.Min(d.First + visible, capture.VertexCount);
             float total = 0;
@@ -563,7 +620,7 @@ namespace FFXU.Runtime.Effects
                 if (a == b || a == c || b == c) continue;
                 a += d.First; b += d.First; c += d.First;
                 if (a >= vertLimit || b >= vertLimit || c >= vertLimit) continue;
-                if (!ValidVertex(capture, a, checkUv) || !ValidVertex(capture, b, checkUv) || !ValidVertex(capture, c, checkUv)) continue;
+                if (!ValidVertex(capture, a, checkUv, checkColour, groundUv) || !ValidVertex(capture, b, checkUv, checkColour, groundUv) || !ValidVertex(capture, c, checkUv, checkColour, groundUv)) continue;
                 Vector4 ca = ToClip(worldToClip, capture.Positions[a]);
                 Vector4 cb = ToClip(worldToClip, capture.Positions[b]);
                 Vector4 cc = ToClip(worldToClip, capture.Positions[c]);
@@ -729,9 +786,12 @@ namespace FFXU.Runtime.Effects
         /// out of range, degenerate or with an invalid vertex are dropped; a trailing partial primitive is ignored.
         /// </summary>
         internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used)
-            => AppendPrimitives(capture, d, indices, used, LookOf(d, capture.Blends).Textured);
+        {
+            var look = LookOf(d, capture.Blends);
+            return AppendPrimitives(capture, d, indices, used, look.Textured, !look.IgnoresVertexColour, look.IsGroundSpecial);
+        }
 
-        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, bool checkUv)
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, bool checkUv, bool checkColour = true, bool groundSpecialUv = false)
         {
             int stride = d.LineList ? 2 : 3;
             int vertices = d.VisibleVertices;
@@ -740,7 +800,7 @@ namespace FFXU.Runtime.Effects
                 int a = capture.Indices[d.IndexFirst + k], b = capture.Indices[d.IndexFirst + k + 1];
                 if (a >= vertices || b >= vertices || a == b) continue;
                 a += d.First; b += d.First;
-                if (!ValidVertex(capture, a, checkUv) || !ValidVertex(capture, b, checkUv)) continue;
+                if (!ValidVertex(capture, a, checkUv, checkColour, groundSpecialUv) || !ValidVertex(capture, b, checkUv, checkColour, groundSpecialUv)) continue;
                 if (d.LineList)
                 {
                     indices[used++] = a; indices[used++] = b;
@@ -750,7 +810,7 @@ namespace FFXU.Runtime.Effects
                     int c = capture.Indices[d.IndexFirst + k + 2];
                     if (c >= vertices) continue;
                     c += d.First;
-                    if (a == c || b == c || !ValidVertex(capture, c, checkUv)) continue;
+                    if (a == c || b == c || !ValidVertex(capture, c, checkUv, checkColour, groundSpecialUv)) continue;
                     indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
                 }
             }
@@ -762,14 +822,18 @@ namespace FFXU.Runtime.Effects
         /// (<see cref="Frame.VertexFlags"/>): the same primitives, in the same order.
         /// </summary>
         internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, byte[] flags)
-            => AppendPrimitives(capture, d, indices, used, flags, LookOf(d, capture.Blends).Textured);
+        {
+            var look = LookOf(d, capture.Blends);
+            return AppendPrimitives(capture, d, indices, used, flags, look.Textured, !look.IgnoresVertexColour, look.IsGroundSpecial);
+        }
 
-        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, byte[] flags, bool checkUv)
+        internal static int AppendPrimitives(Frame capture, Draw d, int[] indices, int used, byte[] flags, bool checkUv, bool checkColour = true, bool groundSpecialUv = false)
         {
             int stride = d.LineList ? 2 : 3;
-            int need = KeepUnset ? Frame.PointValid : Frame.PointValid | Frame.ColourSet;
+            int need = KeepUnset || !checkColour ? Frame.PointValid : Frame.PointValid | Frame.ColourSet;
             bool testUv = checkUv && !KeepUnset;
             int[] wire = capture.Indices;
+            Vector3[] positions = capture.Positions;
             Vector2[] uvs = capture.Uvs;
             int vertices = d.VisibleVertices, first = d.First, end = d.IndexFirst + d.IndexCount - stride;
             for (int k = d.IndexFirst; k <= end; k += stride)
@@ -778,7 +842,8 @@ namespace FFXU.Runtime.Effects
                 if (a >= vertices || b >= vertices || a == b) continue;
                 a += first; b += first;
                 if ((flags[a] & need) != need || (flags[b] & need) != need) continue;
-                if (testUv && (!UvSet(uvs[a]) || !UvSet(uvs[b]))) continue;
+                if (testUv && ((!groundSpecialUv || Mathf.Abs(positions[a].y) > 0.1f) && !UvSet(uvs[a])
+                    || (!groundSpecialUv || Mathf.Abs(positions[b].y) > 0.1f) && !UvSet(uvs[b]))) continue;
                 if (d.LineList)
                 {
                     indices[used++] = a; indices[used++] = b;
@@ -788,15 +853,17 @@ namespace FFXU.Runtime.Effects
                     int c = wire[k + 2];
                     if (c >= vertices) continue;
                     c += first;
-                    if (a == c || b == c || (flags[c] & need) != need || (testUv && !UvSet(uvs[c]))) continue;
+                    if (a == c || b == c || (flags[c] & need) != need
+                        || (testUv && (!groundSpecialUv || Mathf.Abs(positions[c].y) > 0.1f) && !UvSet(uvs[c]))) continue;
                     indices[used++] = a; indices[used++] = c; indices[used++] = b; // X mirror reverses winding.
                 }
             }
             return used;
         }
 
-        internal static bool ValidVertex(Frame capture, int i, bool checkUv = true) =>
-            ValidPoint(capture.Positions[i]) && (KeepUnset || (!Unset(capture.Colours[i]) && (!checkUv || UvSet(capture.Uvs[i]))));
+        internal static bool ValidVertex(Frame capture, int i, bool checkUv = true, bool checkColour = true, bool groundSpecialUv = false) =>
+            ValidPoint(capture.Positions[i]) && (KeepUnset || ((!checkColour || !Unset(capture.Colours[i]))
+                && (!checkUv || (groundSpecialUv && Mathf.Abs(capture.Positions[i].y) <= 0.1f) || UvSet(capture.Uvs[i]))));
 
         /// <summary>Lane B27: a kept vertex the effects' blend may start from (what <see cref="ValidVertex"/> draws).</summary>
         internal static bool Blendable(Vector3 p, Color c) => ValidPoint(p) && (KeepUnset || !Unset(c));
@@ -823,9 +890,11 @@ namespace FFXU.Runtime.Effects
         {
             var key = (name, l, linear);
             if (name == VideoTextureName) return VideoMaterial(key, l, linear);
+            if (name == RwttTextureName) return RwttMaterial(key, l, linear);
             if (_materials.TryGetValue(key, out var m)) return m;
             Texture2D texture = null;
-            if (name.Length != 0 && name != FrameBufferName && !_textures.TryGetValue(name, out texture))
+            bool fb = IsFrameBuffer(name);
+            if (name.Length != 0 && !fb && !_textures.TryGetValue(name, out texture))
             {
                 _loads.TryGetValue(name, out var load);
                 if (load.Work != null && load.Work.IsCompleted)
@@ -854,14 +923,42 @@ namespace FFXU.Runtime.Effects
             }
             m = new Material(_shader);
             if (texture) m.SetTexture("_Tex", texture);
-            if (name == FrameBufferName) m.EnableKeyword("FFX_FRAME_BUFFER");
+            if (fb) m.EnableKeyword("FFX_FRAME_BUFFER");
             if (l.Textured && name.Length != 0) m.EnableKeyword("FFX_TEXTURE");
             if (linear) m.EnableKeyword("FFX_AFTER_POST");
+            ApplyMaterialState(m, l, renderTarget: false);
+            return _materials[key] = m;
+        }
+
+        private static void ApplyMaterialState(Material m, Look l, bool renderTarget)
+        {
             m.SetInt("_Form", l.Form); m.SetInt("_AddressU", l.U); m.SetInt("_AddressV", l.V);
+            m.SetInt("_Cull", (int)l.Cull);
+            m.SetFloat("_AlphaClip", l.AlphaClip);
+            m.SetFloat(TexRenderTargetId, renderTarget ? 1f : 0f);
             m.SetInt("_ZTest", (int)l.Test); m.SetInt("_ZWrite", l.Write ? 1 : 0); m.SetInt("_ColorMask", l.Mask);
             m.SetInt("_SrcBlend", (int)l.Src); m.SetInt("_DstBlend", (int)l.Dst); m.SetInt("_BlendOp", (int)l.Op);
             m.SetInt("_SrcAlpha", (int)l.SrcAlpha); m.SetInt("_DstAlpha", (int)l.DstAlpha); m.SetInt("_AlphaOp", (int)l.AlphaOp);
-            return _materials[key] = m;
+        }
+
+        /// <summary>
+        /// Lane B354: material sampling the live 512x512 Render World To Texture (<c>"RWTT"</c>) snapshot rendered
+        /// by <see cref="EffectRenderPasses"/> from the game's top-down orthographic camera.
+        /// </summary>
+        private Material RwttMaterial((string, Look, bool) key, Look l, bool linear)
+        {
+            var rt = Rwtt.EnsureColorHandle().rt;
+            if (rt == null) return null;
+            if (!_materials.TryGetValue(key, out var m))
+            {
+                m = new Material(_shader);
+                m.EnableKeyword("FFX_TEXTURE");
+                if (linear) m.EnableKeyword("FFX_AFTER_POST");
+                ApplyMaterialState(m, l, renderTarget: true);
+                _materials[key] = m;
+            }
+            if (m.GetTexture(TexId) != rt) m.SetTexture(TexId, rt);
+            return m;
         }
 
         /// <summary>
@@ -883,10 +980,7 @@ namespace FFXU.Runtime.Effects
                 m = new Material(_shader);
                 m.EnableKeyword("FFX_TEXTURE");
                 if (linear) m.EnableKeyword("FFX_AFTER_POST");
-                m.SetInt("_Form", l.Form); m.SetInt("_AddressU", l.U); m.SetInt("_AddressV", l.V);
-                m.SetInt("_ZTest", (int)l.Test); m.SetInt("_ZWrite", l.Write ? 1 : 0); m.SetInt("_ColorMask", l.Mask);
-                m.SetInt("_SrcBlend", (int)l.Src); m.SetInt("_DstBlend", (int)l.Dst); m.SetInt("_BlendOp", (int)l.Op);
-                m.SetInt("_SrcAlpha", (int)l.SrcAlpha); m.SetInt("_DstAlpha", (int)l.DstAlpha); m.SetInt("_AlphaOp", (int)l.AlphaOp);
+                ApplyMaterialState(m, l, renderTarget: false);
                 _materials[key] = m;
             }
             if (m.GetTexture(TexId) != picture)
@@ -897,7 +991,9 @@ namespace FFXU.Runtime.Effects
             return m;
         }
 
-        private static readonly int TexId = Shader.PropertyToID("_Tex"), TexSrgbId = Shader.PropertyToID("_TexSrgb");
+        private static readonly int TexId = Shader.PropertyToID("_Tex"),
+            TexSrgbId = Shader.PropertyToID("_TexSrgb"),
+            TexRenderTargetId = Shader.PropertyToID("_TexRenderTarget");
 
         private bool _fallsHidden;
 
@@ -920,14 +1016,14 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane R10: whether a listed fall's draw is one the falling-water look can redraw (otherwise Classic keeps it).</summary>
         internal static bool CanTakeFall(Draw d, byte[] blends) =>
             d.Pass == PassMain && !d.LineList
-            && !string.IsNullOrEmpty(d.Texture) && d.Texture != FrameBufferName && d.Texture != "NoTexture"
+            && !string.IsNullOrEmpty(d.Texture) && !IsFrameBuffer(d.Texture) && d.Texture != RwttTextureName && d.Texture != "NoTexture"
             && FallingWaterBlend(LookOf(d, blends)) >= 0;
 
         /// <summary>Lane R10: a listed fall's draw, handed to the falling-water look with its texture (loaded as for drawing).</summary>
         private bool NoteFall(Looks.FallingWater.FallingWaterShapes falls, string id, Looks.FallingWater.FallingWaterRules.Part part,
             Draw d, uint update, TextureFetcher fetch)
         {
-            if (d.Pass != PassMain || d.LineList || string.IsNullOrEmpty(d.Texture) || d.Texture == FrameBufferName || d.Texture == "NoTexture")
+            if (d.Pass != PassMain || d.LineList || string.IsNullOrEmpty(d.Texture) || IsFrameBuffer(d.Texture) || d.Texture == RwttTextureName || d.Texture == "NoTexture")
                 return false;
             var look = LookOf(d, Capture.Blends);
             int blend = FallingWaterBlend(look);
@@ -949,7 +1045,7 @@ namespace FFXU.Runtime.Effects
         {
             if ((uint)draw >= (uint)Capture.Draws.Count) return null;
             var d = Capture.Draws[draw];
-            if (d.Pass > PassDtt || d.Texture == FrameBufferName) return null;
+            if (d.Pass > PassDtt || IsFrameBuffer(d.Texture) || d.Texture == RwttTextureName) return null;
             var state = LookOf(d, Capture.Blends);
             if (state.Mask == 0) return null;
             string textureKey = state.Textured ? d.Texture : "";
@@ -980,7 +1076,7 @@ namespace FFXU.Runtime.Effects
                 for (int i = 0; i < Capture.Draws.Count; i++)
                 {
                     string t = Capture.Draws[i].Texture;
-                    if (!string.IsNullOrEmpty(t) && t != FrameBufferName && !_textures.ContainsKey(t))
+                    if (!string.IsNullOrEmpty(t) && !IsFrameBuffer(t) && t != RwttTextureName && !_textures.ContainsKey(t))
                         _textures[t] = texture;
                 }
             }
@@ -995,6 +1091,7 @@ namespace FFXU.Runtime.Effects
             _textures.Clear();
             CoreUtils.Destroy(_mesh);
             CoreUtils.Destroy(_atMesh);
+            Rwtt.Dispose();
         }
 
         /// <summary>
@@ -1084,6 +1181,7 @@ namespace FFXU.Runtime.Effects
             foreach (var t in _textures.Values) UnityEngine.Object.Destroy(t);
             UnityEngine.Object.Destroy(_mesh);
             UnityEngine.Object.Destroy(_atMesh);
+            Rwtt.Dispose();
         }
     }
 }

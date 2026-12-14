@@ -21,9 +21,12 @@ namespace FFXU.Interop
         private static extern ulong ffxu_fx_cull_bypassed();
         [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_fx_fp_entries(IntPtr g, long update, out NativeMethods.Buffer result);
+        [DllImport("ffx_unity_core", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern int ffxu_fx_rwtt(IntPtr g, out NativeMethods.Buffer result);
 
         private bool _noFxCullBypass;
         private bool _noFxFpEntries;
+        private bool _noFxRwtt;
 
         /// <summary>The newest update whose draw owners are stored, or -1.</summary>
         public long FxOwnedUpdate => ffxu_fx_owned_update();
@@ -86,6 +89,24 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noFxFpEntries = true;
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Lane B354: reads the active Render World To Texture (<c>"RWTT"</c>) orthographic camera state
+        /// (<c>g_PhyreScene + 0xfc00</c>): 96-byte <c>"RWTT"</c> record.
+        /// </summary>
+        public int FxRwttInto(ref byte[] buffer)
+        {
+            if (_noFxRwtt) return 0;
+            try
+            {
+                return CopyInto(ffxu_fx_rwtt(_game, out var b), b, ref buffer);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noFxRwtt = true;
                 return 0;
             }
         }
