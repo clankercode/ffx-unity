@@ -158,6 +158,13 @@ namespace FFXU.Runtime
         /// </summary>
         internal static bool ShouldDrawLayers(bool loaded, bool uiOverlay, bool drawn, bool uiPrerenderDrawn) =>
             uiOverlay ? loaded && uiPrerenderDrawn : drawn;
+        /// <summary>
+        /// Lane B341: <see cref="ShouldDrawLayers(bool, bool, bool, bool)"/> with the Phyre draw-link gate:
+        /// <c>PhyreScene_resetMapObjects_0065f0e0</c> (<c>Native_802d</c>) clears <c>*(*(mesh + 0x1c) + 0x1c)</c>
+        /// without touching <c>SCENE_2D_TABLE</c>'s <c>shown</c> byte, so unlinked 2D layers must not draw.
+        /// </summary>
+        internal static bool ShouldDrawLayers(bool loaded, bool uiOverlay, bool drawn, bool uiPrerenderDrawn, bool layersUnlinked) =>
+            !layersUnlinked && ShouldDrawLayers(loaded, uiOverlay, drawn, uiPrerenderDrawn);
         /// <summary>The painting's horizontal clip-space edges (-scaleX + shiftX, +scaleX + shiftX).</summary>
         internal static (float LeftX, float RightX) PaintingBoundsNdcFromScale(float scaleX, float shiftX) =>
             (-scaleX + shiftX, scaleX + shiftX);
@@ -247,7 +254,7 @@ namespace FFXU.Runtime
         /// Lane R13: makes the shown room's rebuild once its layers are shown (Remastered parts stay resident in a
         /// switchable run; nothing is made when the run is Classic-only) and lets it decide whether it draws this frame.
         /// </summary>
-        private void TickRebuilt(Snapshot s, GameStateView.CameraFrame c, float far)
+        private void TickRebuilt(Snapshot s, GameStateView.CameraFrame c, float far, bool layersDrawn)
         {
             if (_rebuilt == null)
             {
@@ -260,7 +267,7 @@ namespace FFXU.Runtime
                 _rebuilt = new RebuiltRoom(_logicalLevel.Length > 0 ? _logicalLevel : _shown, s.World.Map, sources, game);
                 _rebuiltOrdered = false;
             }
-            _rebuilt.Tick(s, c, StateView3D.ClassicCamera, Looks.LiveLook.Classic, far);
+            _rebuilt.Tick(s, c, StateView3D.ClassicCamera, Looks.LiveLook.Classic, far, layersDrawn);
             if (_rebuilt.Built && !_rebuiltOrdered) { _rebuilt.Order(_farFirst); _rebuiltOrdered = true; }
         }
         /// <summary>Lane R13: <c>--no-rooms-3d</c> keeps every painted room flat (comparisons, a fallback).</summary>
@@ -455,8 +462,11 @@ namespace FFXU.Runtime
             bool uiPrerenderDrawn = UiPrerenderDrawn(hasStates,
                 (_layerStates.Flags & FFXU.Interop.LayerStates.FlagUiActive) != 0,
                 (_layerStates.Flags & FFXU.Interop.LayerStates.FlagUiSuppressed) != 0, s.World.Battle);
-            bool layersDrawn = live == null || ShouldDrawLayers(live.Loaded, uiOverlay, live.Drawn, uiPrerenderDrawn);
-            if (!uiOverlay && camera != null) TickRebuilt(s, c, far);
+            bool layersUnlinked = hasStates && _layerStates.LayersUnlinked;
+            bool layersDrawn = live == null
+                ? !layersUnlinked
+                : ShouldDrawLayers(live.Loaded, uiOverlay, live.Drawn, uiPrerenderDrawn, layersUnlinked);
+            if (!uiOverlay && camera != null) TickRebuilt(s, c, far, layersDrawn);
             _visible.Clear();
             bool blockProbe = BenchProbe.On;
             foreach (var l in _layers)

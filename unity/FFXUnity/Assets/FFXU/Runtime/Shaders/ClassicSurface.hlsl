@@ -308,6 +308,7 @@ float4 Frag(Varyings i):SV_Target {
     lc*=_MaterialColour;
     #if FFX_LAYER
     lc*=i.colour;
+    lc.a*=_LayerAlpha;
     #else
     lc*=_VertexColour;
     #endif

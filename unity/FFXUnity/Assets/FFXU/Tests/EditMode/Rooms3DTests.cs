@@ -568,6 +568,45 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [Test]
+        public void RebuiltRoomStopsDrawingWhenTwoDLayersAreUnlinked()
+        {
+            var objects = new List<Object>();
+            var flat0 = Flat("scene0layer0", 0, objects);
+            AmbientOcclusionRuntime.ResetForTest();
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flat0 }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263; s.Camera.Valid = true; s.Camera.Squeezed = true; s.Layers.Valid = true; s.Layers.Scene = 0;
+                var frame = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[0]);
+                RebuiltRoom.BuildBudgetMs = 1000;
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end) { room.Tick(s, frame, null, false, 65536f); if (room.Loading) Thread.Sleep(5); }
+                room.Tick(s, frame, null, false, 65536f, layersDrawn: true);
+                Assert.That(room.Drawing, Is.True, room.Why);
+                Assert.That(room.HasActiveFloor, Is.True);
+
+                // Native_802d / PhyreScene_resetMapObjects unlinks all 2D layers: planes, floor and SSAO suppression must turn off
+                room.Tick(s, frame, null, false, 65536f, layersDrawn: false);
+                Assert.That(room.Drawing, Is.False, "unlinked 2D room must stop drawing rebuilt planes and walk floor");
+                Assert.That(room.HasActiveFloor, Is.False);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.False);
+
+                // Native_802c / PhyreScene_linkMapObjects re-links them: room draws again
+                room.Tick(s, frame, null, false, 65536f, layersDrawn: true);
+                Assert.That(room.Drawing, Is.True, "re-linked 2D room resumes drawing");
+                Assert.That(room.HasActiveFloor, Is.True);
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                room.Dispose();
+                AmbientOcclusionRuntime.ResetForTest();
+                foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
         private static GameStateView.CameraFrame FrameOf(SceneCameraData sc) =>
             new GameStateView.CameraFrame(new Transform3D(new Basis(RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up)), sc.Eye),
                 sc.VerticalFov, 65536f, 4f / 3f, true, Vector2.zero, 0, .33333337f);
