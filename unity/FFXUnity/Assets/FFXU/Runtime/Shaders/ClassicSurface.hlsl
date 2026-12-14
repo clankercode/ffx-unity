@@ -52,6 +52,8 @@ float4 _FfxuHsvScale, _FfxuStoneParams, _FfxuActorTint;
 // lane B324 (cid-tears): character texture animation overlay layers (up to 6 patches or 1 scrolling UV layer)
 float4 _CtaRect0, _CtaRect1, _CtaRect2, _CtaRect3, _CtaRect4, _CtaRect5;
 float4 _CtaWeights0, _CtaWeights1;
+// lane B336: two-pass ordered character card split (>= _CardCoreCut drawn opaque in FFXU_CardCore; < _CardCoreCut blended in UniversalForward; 2 disables)
+float _CardCoreCut;
 #endif
 CBUFFER_END
 #if FFX_CHARACTER
@@ -348,8 +350,15 @@ float4 Frag(Varyings i):SV_Target {
     if (_CtaWeights1.x > .5) { float2 p = (uv - _CtaRect4.xy) / _CtaRect4.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex4, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
     if (_CtaWeights1.y > .5) { float2 p = (uv - _CtaRect5.xy) / _CtaRect5.zw; float4 s = SAMPLE_TEXTURE2D(_CtaTex5, sampler_LinearClamp, p); c = lerp(c, s, step(.001, p.x) * step(p.x, .999) * step(.001, p.y) * step(p.y, .999)); }
 #endif
-#if FFX_ALPHA_TEST || FFX_CHARACTER
+#if FFXU_CARD_CORE
     clip(c.a-_AlphaThreshold);
+    clip(c.a*_MaterialColour.a-_CardCoreCut);
+#elif FFX_ALPHA_TEST || FFX_CHARACTER
+    clip(c.a-_AlphaThreshold);
+    #if FFX_CHARACTER && FFX_CHAR_GLASS
+    // lane B336: FFXU_CardCore already drew opaque pixels >= _CardCoreCut with depth write; UniversalForward blends only the soft fringe with ZWrite Off.
+    if (_CardCoreCut < 1.5 && c.a*_MaterialColour.a >= _CardCoreCut) clip(-1);
+    #endif
 #endif
 #if FFX_CHARACTER
     // lane B193 (petrify-look): restore the game's own HSVPass colour transform (both Classic and Remastered)

@@ -543,6 +543,8 @@ namespace FFXU.Runtime.Setup
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
+                    if (ClassicMaterials.TryGetCardCorePass(material, out int corePass))
+                        into.Insert(0, (part.Renderer, material, i, corePass));
                     into.Add((part.Renderer, material, i, pass < 0 ? 0 : pass));
                 }
             }

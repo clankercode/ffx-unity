@@ -1343,6 +1343,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
+                    if (ClassicMaterials.TryGetCardCorePass(material, out int corePass))
+                        draws.Add(new DrawCall { Renderer = part.Renderer, Material = material, Submesh = i, Pass = corePass, Queue = ClassicMaterials.CardCoreQueue });
                     draws.Add(new DrawCall { Renderer = part.Renderer, Material = material, Submesh = i, Pass = pass < 0 ? 0 : pass, Queue = material.renderQueue });
                 }
             }
