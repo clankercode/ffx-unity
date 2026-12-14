@@ -12,7 +12,14 @@ local show_passwords = ffxu.settings.show_passwords == true
 local selected = 1
 local pw_selected = 1
 local window_open = false
-local last_sig = ""
+local last_list = nil
+local last_on_nav = false
+local last_pw_open = false
+local last_pinned = false
+local last_show_pw = false
+local last_cheats_ok = false
+local last_selected = 0
+local last_pw_selected = 0
 local last_menu_sig = ""
 local cached_list = nil
 local draw
@@ -23,22 +30,6 @@ local function fetch_destinations()
   return list
 end
 
-local function list_signature(list, on_nav, pw_open, cheats_ok)
-  if not list then return "none" end
-  local bits = {}
-  for i = 1, #list do
-    local d = list[i]
-    bits[i] = (d.found and "1" or "0") .. d.name
-  end
-  return (on_nav and "N" or "n")
-    .. (pw_open and "P" or "p")
-    .. (pinned and "K" or "k")
-    .. (show_passwords and "W" or "w")
-    .. (cheats_ok and "C" or "c")
-    .. ":" .. tostring(selected) .. ":" .. tostring(pw_selected)
-    .. ":" .. table.concat(bits, "|")
-end
-
 local function unlock_target(target)
   if ffxu.state.battle then
     ffxu.ui.toast("Airship Helper: not in battle")
@@ -46,7 +37,7 @@ local function unlock_target(target)
   end
   -- ffxu.cheats.unlock_airship enforces cheats = true and Allow cheat mods and logs/toasts refusals itself
   ffxu.cheats.unlock_airship(target, function()
-    last_sig = ""
+    last_list = nil
     local list = fetch_destinations()
     if list then
       -- refresh window on the next draw call after save flags change
@@ -102,7 +93,7 @@ draw = function(force)
     if window_open then
       ffxu.ui.close(WINDOW_ID)
       window_open = false
-      last_sig = ""
+      last_list = nil
     end
     return
   end
@@ -112,16 +103,32 @@ draw = function(force)
     if window_open then
       ffxu.ui.close(WINDOW_ID)
       window_open = false
-      last_sig = ""
+      last_list = nil
     end
     return
   end
 
   if selected < 1 or selected > #list then selected = 1 end
   local cheats_ok = ffxu.cheats.allowed() == true
-  local sig = list_signature(list, on_nav, pw_open, cheats_ok)
-  if not force and window_open and sig == last_sig then return end
-  last_sig = sig
+  if not force and window_open
+    and list == last_list
+    and on_nav == last_on_nav
+    and pw_open == last_pw_open
+    and pinned == last_pinned
+    and show_passwords == last_show_pw
+    and cheats_ok == last_cheats_ok
+    and selected == last_selected
+    and pw_selected == last_pw_selected then
+    return
+  end
+  last_list = list
+  last_on_nav = on_nav
+  last_pw_open = pw_open
+  last_pinned = pinned
+  last_show_pw = show_passwords
+  last_cheats_ok = cheats_ok
+  last_selected = selected
+  last_pw_selected = pw_selected
   window_open = true
 
   local found_count = 0
@@ -345,11 +352,10 @@ ffxu.on("map_loaded", function()
   draw(true)
 end)
 
-ffxu.on("update", function()
-  local s = ffxu.state
-  local on_nav = s.map == NAVMAP_ID
-  local pw_open = s.password_entry == true
-  if on_nav or pw_open or pinned or window_open then
-    draw(false)
-  end
+ffxu.on("menu_close", function()
+  draw(false)
+end)
+
+ffxu.on("airship_changed", function()
+  draw(false)
 end)

@@ -256,11 +256,12 @@ namespace FFXU.Modding
                 LightningEvent();
                 RonsoEvents(battleStarted);
                 CaptureEvents();
+                AirshipEvents(passwordChanged);
                 _host.Fire(ModEvent.Update);
             }
             else if (passwordChanged)
             {
-                _host.Fire(ModEvent.Update);
+                AirshipEvents(true);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
             else _menus.Update(pcMenu, escMenu, mainMenu, _host);
@@ -375,6 +376,10 @@ namespace FFXU.Modding
             _captureValid = false;
             _captures.Clear(_state);
             _captures.Reset();
+            _wasPasswordEntry = false;
+            _lastAirshipMask = int.MinValue;
+            _lastAirshipCheatsAllowed = false;
+            _state.PasswordEntry = false;
             _state.Sensor = false;
             _state.NoOverkill = false;
             Array.Clear(_scanned, 0, _scanned.Length);
@@ -1530,9 +1535,24 @@ namespace FFXU.Modding
 
         // ---- API 17 (lane B355): read-only airship destination state & localized text, plus cheat unlock -----------
 
+        private int _lastAirshipMask = int.MinValue;
+        private bool _lastAirshipCheatsAllowed;
+        private string _airshipLangArg;
+        private bool _airshipLangArgRead;
         private string _airshipTextLang = "";
         private readonly Dictionary<int, string> _airshipNames = new Dictionary<int, string>();
         private readonly Dictionary<int, string> _airshipPasswords = new Dictionary<int, string>();
+
+        private void AirshipEvents(bool passwordChanged)
+        {
+            if (!RunningApi(17)) return;
+            int mask = AirshipDestinationsMask();
+            bool cheatsAllowed = CheatsAllowed;
+            if (!passwordChanged && mask == _lastAirshipMask && cheatsAllowed == _lastAirshipCheatsAllowed) return;
+            _lastAirshipMask = mask;
+            _lastAirshipCheatsAllowed = cheatsAllowed;
+            _host.Fire(ModEvent.AirshipChanged);
+        }
 
         public int AirshipDestinationsMask()
         {
@@ -1540,9 +1560,25 @@ namespace FFXU.Modding
             return game.AirshipDestinations();
         }
 
+        private string ResolveAirshipTextLanguage()
+        {
+            if (!_airshipLangArgRead)
+            {
+                _airshipLangArgRead = true;
+                string cli = GameSettings.Arg("language");
+                _airshipLangArg = string.IsNullOrWhiteSpace(cli) ? "" : cli.Trim().ToLowerInvariant();
+            }
+            string lang = _airshipLangArg.Length > 0 ? _airshipLangArg : UserSettings.Current.TextLanguage;
+            if (string.IsNullOrWhiteSpace(lang))
+                lang = GameHost.Instance?.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
+            return lang;
+        }
+
         private void EnsureAirshipTextCache()
         {
-            if (!EditorReadContext(out _, out string lang)) return;
+            string gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
+            if (string.IsNullOrEmpty(gameDir)) return;
+            string lang = ResolveAirshipTextLanguage();
             if (string.Equals(_airshipTextLang, lang, StringComparison.Ordinal)) return;
             _airshipNames.Clear();
             _airshipPasswords.Clear();
