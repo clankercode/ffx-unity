@@ -605,10 +605,17 @@ namespace FFXU.Tests
             update.Invoke(view, new object[] { text, 0 });
             Assert.That(unlockedWrap.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
 
-            // 4. Keys/pad cursor (no pointer hover) shows hover card for CursorNode with unlocked chips.
+            // 4. Keys/pad cursor with no pointer hover keeps the floating box hidden (current node details live in the footer).
             type.GetField("_pointerInside", Flags).SetValue(view, false);
             type.GetField("_hoveredNode", Flags).SetValue(view, -1);
             board.CursorNode = 0;
+            update.Invoke(view, new object[] { text, 6 });
+            Assert.That(hoverBox.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
+                "passive floating cursor box next to character must stay hidden without pointer hover");
+
+            // Pointer hover over the cursor node still displays the hover card with active character chip highlighted.
+            type.GetField("_pointerInside", Flags).SetValue(view, true);
+            type.GetField("_hoveredNode", Flags).SetValue(view, 0);
             update.Invoke(view, new object[] { text, 6 });
             Assert.That(hoverBox.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
             Assert.That(hoverTitle.text, Is.EqualTo("HP +200"));
@@ -617,18 +624,20 @@ namespace FFXU.Tests
             Assert.That(rikkuChip.style.display.value, Is.Not.EqualTo(UnityEngine.UIElements.DisplayStyle.None));
             Assert.That(rikkuChip.ClassListContains("sg-unlock-chip-active"), Is.True, "active character chip highlighted");
 
-            // 5. Settled hover allocates 0 bytes when hovered node and position do not change.
+            // 5. Settled pointer hover allocates 0 bytes when hovered node and position do not change.
             update.Invoke(view, new object[] { text, 6 });
             long beforeAlloc = System.GC.GetAllocatedBytesForCurrentThread();
             update.Invoke(view, new object[] { text, 6 });
             long settledAlloc = System.GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
-            Assert.That(settledAlloc, Is.EqualTo(0L), "settled cursor card update must allocate 0 bytes");
+            Assert.That(settledAlloc, Is.EqualTo(0L), "settled hover card update must allocate 0 bytes");
 
-            // 6. Fit zoom hides the floating cursor card (footer already shows it), while pointer hover still shows it.
+            // 6. Fit zoom keeps pointer hover visible while non-hovered cursor remains hidden.
             type.GetField("_scale", Flags).SetValue(view, 0.26f);
+            type.GetField("_pointerInside", Flags).SetValue(view, false);
+            type.GetField("_hoveredNode", Flags).SetValue(view, -1);
             update.Invoke(view, new object[] { text, 6 });
             Assert.That(hoverBox.style.display.value, Is.EqualTo(UnityEngine.UIElements.DisplayStyle.None),
-                "floating cursor card should hide at Fit zoom");
+                "floating box stays hidden without pointer hover at Fit zoom");
             type.GetField("_pointerInside", Flags).SetValue(view, true);
             type.GetField("_hoveredNode", Flags).SetValue(view, 0);
             update.Invoke(view, new object[] { text, 6 });
