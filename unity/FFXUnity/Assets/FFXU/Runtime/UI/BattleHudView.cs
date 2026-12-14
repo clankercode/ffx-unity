@@ -58,14 +58,27 @@ namespace FFXU.Runtime.UI
                 yield return (_enemyGaugeActors[i], _enemyGauges[i].LimitShown, _enemyGauges[i].LimitGlows);
         }
         internal int EnemyOverdriveCount => _enemyGaugeActors.Count;
-        private readonly List<Pop> _pops = new();
+        private readonly List<Pop> _pops = new(64);
         private readonly List<Renderer> _popRenderers = new();
         private int _popCount;
         private bool _battle;
         internal int VisibleNumbers => _popCount;
         /// <summary>For the checks (lane B330): the speed the game is taken to run at, above 0 (else its own).</summary>
         internal float SpeedForTest;
-        /// <summary>For the checks: a live damage number's battler, text, visibility and placed position/box.</summary>
+        // ---- lane B330: the numbers as kept from one update to the next -------------------------------------------
+        /// <summary>
+        /// The numbers drawn, the oldest first: FFXU's copies of the ones the game dropped, then the game's in its list's
+        /// order. A newer number over one battler stacks over the older ones (<see cref="Pop.Above"/>).
+        /// </summary>
+        private List<Pop> _tracked = new(64);
+        private List<Pop> _popOrder = new(64);
+        private Pop[] _popOf = new Pop[32];
+        /// <summary>Real time (ticks) the game ran since the numbers were last read (<see cref="PopClock"/>).</summary>
+        private PopClock _popClock;
+        private bool _popFast;
+        private int _popMap = -1, _popLook = -1;
+        private string _popLevel = null;
+        /// <summary>For the checks: a drawn damage number's battler, text, visibility and placed position/box.</summary>
         internal bool PopInfo(int index, out int battler, out string text, out bool shown, out Rect bound, out float left, out float top)
         {
             if ((uint)index >= (uint)_popCount)
@@ -73,7 +86,7 @@ namespace FFXU.Runtime.UI
                 battler = -1; text = ""; shown = false; bound = default; left = top = float.NaN;
                 return false;
             }
-            var p = _pops[index];
+            var p = _tracked[index];
             battler = p.Battler;
             text = p.Label.text ?? "";
             shown = p.Label.style.display.value != DisplayStyle.None;
@@ -161,40 +174,234 @@ namespace FFXU.Runtime.UI
             if (_battle && !s.World.Battle) _portraits.Clear();
             _battle = s.World.Battle;
 
-            _popCount = 0;
-            if (battle)
-                foreach (var n in s.Effects.Numbers)
-                {
-                    if (n.Age < 1 || n.Age >= n.Life) continue;
-                    var a = ActorOf(s, n.Battler);
-                    if (_popCount == _pops.Count)
-                    {
-                        var label = Ui.Label(_root, "ui-pop");
-                        UiOrder.PlaceUnderBattleModal(label); // over battle HUD, under Scan / Esc menu / toasts / bug report
-                        _pops.Add(new Pop(label));
-                    }
-                    // several over one battler (the damage and "Overkill") stack instead of covering each other
-                    int above = 0;
-                    for (int i = 0; i < _popCount; i++) if (_pops[i].Battler == n.Battler) above++;
-                    _pops[_popCount++].Update(a, n, above);
-                }
-            for (int i = _popCount; i < _pops.Count; i++) Ui.Show(_pops[i].Label, false);
+            // lane B330: the numbers, tracked from one update to the next; nothing is shown here, only hidden
+            // (<see cref="PlaceFollowers"/> shows a number's label in the frame it places it)
+            double speed = SpeedForTest > 0f ? SpeedForTest : Effects.RunningSpeedNow.Of(text.Game);
+            bool fast = Effects.UpdateCursor.Steps(speed);
+            ReadPops(s, fast, battle, GameHost.Instance?.View.Alpha ?? 1f, GameHost.Instance?.View.Cut ?? true);
+            bool any = _popCount != 0;
+            for (int i = 0; i < _pops.Count; i++) if (!any || !_pops[i].Drawn) Ui.Show(_pops[i].Label, false);
         }
 
         /// <summary>Lane B330: FFXU's copies of dropped numbers at most this many; over it, the oldest go first.</summary>
         internal const int MaxLingering = 32;
 
-        /// <summary>For the checks (lane B330): one frame of the numbers' own clock (none before the rule).</summary>
-        internal void TickPops(long update, float dt) { }
+        /// <summary>
+        /// Lane B330: reads the game's numbers for a new snapshot (<see cref="TrackNumbers"/>) after what ends them: a
+        /// room change or the battle's end (its results or the field again) clears every number, the Classic/Remastered
+        /// switch FFXU's copies. Under the game's own menu (<paramref name="battle"/> false) nothing is drawn, as
+        /// before; what is tracked waits for the menu to close.
+        /// </summary>
+        internal void ReadPops(Snapshot s, bool fast, bool battle, float alpha, bool cut)
+        {
+            if (s.World.Map != _popMap || s.World.Level != _popLevel) { _popMap = s.World.Map; _popLevel = s.World.Level; ClearPops(); }
+            if (Looks.LiveLook.Revision != _popLook) { _popLook = Looks.LiveLook.Revision; DropLingering(); }
+            if (!s.World.Battle || s.Menus.BattleEnd.Open) ClearPops();
+            _popCount = 0;
+            if (!battle) return;
+            TrackNumbers(s, fast, _popClock.Take(), alpha, cut);
+            _popCount = _tracked.Count;
+        }
+
+        /// <summary>
+        /// Lane B330: the numbers of one new snapshot (<paramref name="s"/>), each continuing the drawn number it is:
+        /// the same battler, value, word, colour and style, and an age that did not go back (so a new number with the
+        /// same text is another one, never a lingering copy). Numbers the game no longer lists are dropped: at ×1 and
+        /// below they go now, as before lane B330; above ×1 (<paramref name="fast"/>) every number is on FFXU's real
+        /// clock (<see cref="PopClock"/>), 30 ticks a second from its first update whatever the speed, and a dropped
+        /// one stays as FFXU's copy until the clock reaches its life (at most <see cref="MaxLingering"/> of them).
+        /// <paramref name="clock"/> is the time since the last read, in ticks; <paramref name="alpha"/> and
+        /// <paramref name="cut"/> blend the game's ages at ×1.
+        /// </summary>
+        internal void TrackNumbers(Snapshot s, bool fast, float clock, float alpha, bool cut)
+        {
+            var numbers = s.Effects.Numbers;
+            int count = numbers.Count;
+            if (_popOf.Length < count) System.Array.Resize(ref _popOf, System.Math.Max(count, _popOf.Length * 2));
+            var drawn = _tracked;
+            for (int i = 0; i < drawn.Count; i++) drawn[i].Seen = false;
+            bool legacy = BattlerPoints.Legacy;
+            // from ×1 to a faster speed: the numbers on screen take their age as it stands to the real clock (no jump).
+            // The clock's ticks so far timed nothing, so they are not theirs.
+            if (fast && !_popFast)
+            {
+                for (int i = 0; i < drawn.Count; i++)
+                {
+                    var p = drawn[i];
+                    if (p.Live && !p.OnClock) p.ToClock(BlendedPopAge(p.PrevAge, p.GameAge, alpha, cut, legacy));
+                }
+                clock = 0f;
+            }
+            _popFast = fast;
+            if (clock != 0f)
+                for (int i = 0; i < drawn.Count; i++) if (drawn[i].OnClock) drawn[i].Real += clock;
+            // the oldest first, so that a new number beside an older one of the same text never takes that one's place
+            for (int i = count - 1; i >= 0; i--)
+            {
+                var n = numbers[i];
+                Pop best = null;
+                for (int t = 0; t < drawn.Count; t++)
+                {
+                    var p = drawn[t];
+                    if (p.Live && !p.Seen && p.Continues(n) && (best == null || p.GameAge > best.GameAge)) best = p;
+                }
+                if (best == null)
+                {
+                    // as before lane B330: a number's first update (age 0) and one past its life are not drawn
+                    if (n.Age < 1 || n.Age >= n.Life) { _popOf[i] = null; continue; }
+                    best = TakePop();
+                    best.Born(n, fast);
+                }
+                else best.Listed(n);
+                _popOf[i] = best;
+            }
+            for (int i = 0; i < drawn.Count; i++) { var p = drawn[i]; if (p.Live && !p.Seen) p.Live = false; }
+            // the draw order, the oldest first, so the newer stack over the older (Above counts the older ones over a
+            // battler): FFXU's copies, then the game's numbers in its order. The game's own numbers go when it drops
+            // them; a copy at its life.
+            var order = _popOrder;
+            order.Clear();
+            for (int i = 0; i < drawn.Count; i++)
+            {
+                var p = drawn[i];
+                if (p.Live) continue;
+                if (!p.OnClock || p.Real >= p.Life) { Retire(p); continue; }
+                // the oldest first: one the game just dropped is the youngest of them
+                int k = order.Count;
+                order.Add(p);
+                while (k > 0 && order[k - 1].Real < p.Real) { order[k] = order[k - 1]; k--; }
+                order[k] = p;
+            }
+            // at most MaxLingering copies: over it the oldest go first (they have been on screen the longest)
+            if (order.Count > MaxLingering)
+            {
+                for (int i = 0; i < order.Count - MaxLingering; i++) Retire(order[i]);
+                order.RemoveRange(0, order.Count - MaxLingering);
+            }
+            for (int i = 0; i < count; i++)
+            {
+                var p = _popOf[i];
+                if (p == null) continue;
+                order.Add(p);
+            }
+            for (int i = 0; i < count; i++)
+                if (_popOf[i] is { } live) live.Update(ActorOf(s, live.Battler), numbers[i]);
+            for (int i = 0; i < order.Count; i++)
+            {
+                var p = order[i];
+                // several over one battler (the damage and "Overkill") stack instead of covering each other
+                int above = 0;
+                for (int k = 0; k < i; k++) if (order[k].Battler == p.Battler) above++;
+                p.Above = above;
+            }
+            for (int i = 0; i < order.Count; i++) order[i].Drawn = true;
+            _popOrder = drawn;
+            _tracked = order;
+        }
+
+        /// <summary>Lane B330: a pop shows no number any more (it stays made, for the next one).</summary>
+        private static void Retire(Pop p)
+        {
+            p.Tracked = false;
+            p.Drawn = false;
+        }
+
+        /// <summary>Lane B330: a pop not showing a number (made once, kept for the next one).</summary>
+        private Pop TakePop()
+        {
+            for (int i = 0; i < _pops.Count; i++) if (!_pops[i].Tracked) { _pops[i].Tracked = true; return _pops[i]; }
+            var label = Ui.Label(_root, "ui-pop");
+            UiOrder.PlaceUnderBattleModal(label); // over battle HUD, under Scan / Esc menu / toasts / bug report
+            var pop = new Pop(label) { Tracked = true };
+            _pops.Add(pop);
+            return pop;
+        }
+
+        private void ClearPops()
+        {
+            for (int i = 0; i < _tracked.Count; i++) Retire(_tracked[i]);
+            _tracked.Clear();
+            _popFast = false;
+        }
+
+        /// <summary>Lane B330: the Classic/Remastered switch ends FFXU's copies; the game's own numbers stay.</summary>
+        private void DropLingering()
+        {
+            int kept = 0;
+            for (int i = 0; i < _tracked.Count; i++)
+            {
+                var p = _tracked[i];
+                if (!p.Live) { Retire(p); continue; }
+                _tracked[kept++] = p;
+            }
+            if (kept != _tracked.Count) _tracked.RemoveRange(kept, _tracked.Count - kept);
+        }
+
+        /// <summary>
+        /// Lane B330: one frame of <see cref="Place"/>: the real clock of the numbers FFXU times. It runs while the
+        /// game's updates keep coming (<paramref name="update"/> is the snapshot's); with none for
+        /// <see cref="PopClock.Hold"/> (paused, loading, held) the numbers hold, as the game's own do.
+        /// </summary>
+        internal void TickPops(long update, float dt)
+        {
+            if (_tracked.Count == 0) _popClock.Reset();
+            else _popClock.Tick(update, dt);
+        }
+
+        /// <summary>Lane B330: the age drawn this frame: the real clock's, or the game's blended between updates.</summary>
+        private float DrawnAge(Pop p) =>
+            p.OnClock ? p.Real + _popClock.Ticks
+            : BlendedPopAge(p.PrevAge, p.GameAge, GameHost.Instance?.View.Alpha ?? 1f, GameHost.Instance?.View.Cut ?? true, BattlerPoints.Legacy);
 
         /// <summary>For the checks (lane B330): the age drawn this frame of number <paramref name="index"/>, -1 none.</summary>
-        internal float PopAge(int index) => (uint)index < (uint)_popCount ? _pops[index].DrawnAge() : -1f;
+        internal float PopAge(int index) => (uint)index < (uint)_popCount ? DrawnAge(_tracked[index]) : -1f;
 
         /// <summary>For the checks (lane B330): whether number <paramref name="index"/> is still the game's own.</summary>
-        internal bool PopLive(int index) => (uint)index < (uint)_popCount;
+        internal bool PopLive(int index) => (uint)index < (uint)_popCount && _tracked[index].Live;
 
-        /// <summary>For the checks (lane B330): how many numbers number <paramref name="index"/> stacks over, -1 none.</summary>
-        internal int PopAbove(int index) => (uint)index < (uint)_popCount ? _pops[index].Above : -1;
+        /// <summary>For the checks (lane B330): how many older numbers number <paramref name="index"/> stacks over, -1 none.</summary>
+        internal int PopAbove(int index) => (uint)index < (uint)_popCount ? _tracked[index].Above : -1;
+
+        /// <summary>
+        /// Lane B330: the real clock of the numbers FFXU times above ×1, in game ticks (30 a second, the pace of ×1).
+        /// It runs while the game's updates keep coming: with none for <see cref="Hold"/> seconds (paused, a load, a
+        /// hold) the numbers hold, as the game's own do. One frame adds at most <see cref="Step"/> seconds, so a hitch
+        /// or a stall takes no time off a number.
+        /// </summary>
+        internal struct PopClock
+        {
+            /// <summary>The game's ticks a second at ×1.</summary>
+            internal const float TicksPerSecond = 30f;
+            /// <summary>Seconds without a new update after which the game counts as stopped.</summary>
+            internal const float Hold = 0.05f;
+            /// <summary>The most one frame adds.</summary>
+            internal const float Step = 0.1f;
+
+            internal float Ticks;
+            private long _update;
+            private float _since;
+
+            internal void Reset()
+            {
+                Ticks = 0f; _update = long.MinValue; _since = 0f;
+            }
+
+            internal void Tick(long update, float dt)
+            {
+                if (!(dt > 0f)) return;
+                if (update != _update) { _update = update; _since = 0f; }
+                else _since += dt;
+                if (_since < Hold) Ticks += System.Math.Min(dt, Step) * TicksPerSecond;
+            }
+
+            /// <summary>The ticks run since the last take, then starts again.</summary>
+            internal float Take()
+            {
+                float ticks = Ticks;
+                Ticks = 0f;
+                return ticks;
+            }
+        }
 
         /// <summary>Thresholds above which a battler is treated as a large target (placed on its visible renderer box).</summary>
         internal const float LargeTargetHeight = 60f, LargeTargetSpan = 80f, PopStackStep = 36f;
@@ -418,6 +625,9 @@ namespace FFXU.Runtime.UI
         /// <summary>Every frame: the bar's motion, the request for the avatars due, and the damage numbers over their battlers.</summary>
         internal void Place()
         {
+            // lane B330: the real clock of the numbers FFXU times (nothing to do without one)
+            var current = GameHost.Instance?.View.Current;
+            if (_tracked.Count != 0) TickPops(current != null ? current.Update : -1L, Time.unscaledDeltaTime);
             long ticks = 0, bytes = 0;
             if (Measure) { ticks = System.Diagnostics.Stopwatch.GetTimestamp(); bytes = AllocCounter.TotalBytes(); }
             _bar.Tick(Time.unscaledDeltaTime);
@@ -457,16 +667,17 @@ namespace FFXU.Runtime.UI
             var world = StateView3D.Instance;
             for (int i = 0; i < _popCount; i++)
             {
-                var p = _pops[i];
+                var p = _tracked[i];
                 // lane B146: blend rising age/fade and re-read the body's drawn place each frame
-                p.Follow(GameHost.Instance?.View.Current);
+                p.Follow(GameHost.Instance?.View.Current, DrawnAge(p));
                 var labelSize = new Vector2(p.Label.layout.width, p.Label.layout.height);
                 Vector2 pos;
                 if (p.HasActor)
                 {
                     bool hasBounds = false;
                     Bounds bounds = default;
-                    if (world != null)
+                    // lane B330: a copy whose battler is gone or has another's slot keeps its last place, without bounds
+                    if (world != null && (p.Live || p.Follows))
                     {
                         _popRenderers.Clear();
                         if (world.Renderers(p.Slot, _popRenderers))
@@ -778,6 +989,12 @@ namespace FFXU.Runtime.UI
         internal static float BlendedPopAge(int prevAge, int curAge, float alpha, bool cut, bool legacy) =>
             !legacy && !cut && prevAge >= 0 && curAge > prevAge ? Mathf.Lerp(prevAge, curAge, alpha) : curAge;
 
+        /// <summary>
+        /// One damage number as drawn: its label and the number it shows. Lane B330 keeps a number's identity from one
+        /// update to the next (<see cref="Continues"/>) and, above ×1, times it on FFXU's real clock (<see cref="OnClock"/>):
+        /// once the game drops it, the label stays as FFXU's copy (<see cref="Live"/> false) until the clock reaches
+        /// its life. At ×1 and below it is the game's number alone, dropped when the game drops it.
+        /// </summary>
         private sealed class Pop
         {
             internal readonly Label Label;
@@ -786,38 +1003,86 @@ namespace FFXU.Runtime.UI
             internal int Battler, Above, Ps2X, Ps2Y;
             internal ushort Slot;
             internal bool HasActor;
+            /// <summary>The battler's place was read this frame (lane B330: false for a copy whose battler is gone).</summary>
+            internal bool Follows;
             /// <summary>The anchor kept for this number's life (<see cref="PlaceNumber(UnityEngine.Camera, Vector3, bool, Bounds, Vector2, Rect, float, int, Vector2, ref sbyte)"/>).</summary>
             internal sbyte Anchor = -1;
-            private int _value = int.MinValue, _word = -1, _digits = -1, _age = -1, _prevAge = -1, _life;
+            // what it shows, also its key between updates: another value, word or count of digits is another text
+            internal int Value = int.MinValue, Word = -1, Digits = -1;
+            internal byte Colour, Style;
+            // lane B330: the game's ages (for the blend at ×1) and the real clock's
+            internal int GameAge, PrevAge = -1, Life;
+            /// <summary>The game still lists it; false for FFXU's copy of a dropped number.</summary>
+            internal bool Live;
+            /// <summary>Listed in the snapshot being read.</summary>
+            internal bool Seen;
+            /// <summary>Shows a number now (it is in <see cref="_tracked"/>).</summary>
+            internal bool Tracked, Drawn;
+            /// <summary>Lane B330: timed by the real clock, <see cref="Real"/> its age in ticks at the last update.</summary>
+            internal bool OnClock;
+            internal float Real;
             internal Pop(Label label) => Label = label;
-            /// <summary>Lane B146: <see cref="At"/>, <see cref="AgeRise"/> and fade updated for the drawn frame.</summary>
-            internal void Follow(Snapshot s)
-            {
-                if (HasActor && s != null && ActorOf(s, Battler) is { } a)
-                    At = (BattlerPoints.Legacy ? GameStateView.FieldPoint(a.Position) : StateView3D.BodyPoint(a)) + 14f * Vector3.up;
-                var view = GameHost.Instance?.View;
-                float age = BlendedPopAge(_prevAge, _age, view?.Alpha ?? 1f, view?.Cut ?? true, BattlerPoints.Legacy);
-                AgeRise = age * 1.2f;
-                Label.style.opacity = Mathf.Clamp01((_life - age) / 5f);
-            }
-            /// <summary>For the checks (lane B330): the age drawn this frame, blended as <see cref="Follow"/> draws it.</summary>
-            internal float DrawnAge() => BlendedPopAge(_prevAge, _age, GameHost.Instance?.View.Alpha ?? 1f, GameHost.Instance?.View.Cut ?? true, BattlerPoints.Legacy);
 
-            internal void Update(Actor a, BattleNumber n, int above)
+            /// <summary>Lane B330: the snapshot's number is this one grown older (never a younger one of the same text).</summary>
+            internal bool Continues(BattleNumber n) =>
+                n.Battler == Battler && n.Value == Value && n.Word == Word && n.Colour == Colour && n.Style == Style && n.Age >= GameAge;
+
+            /// <summary>
+            /// A new number. At ×1 and below the game times it, as before lane B330; above ×1 the real clock does, from
+            /// age 1: the first age drawn at ×1, so every speed gives it the 29 ticks (0.97 s) it has there.
+            /// </summary>
+            internal void Born(BattleNumber n, bool fast)
             {
-                // a pop is reused by list position: another battler, another value or a younger age is a new number
-                bool isNew = n.Battler != Battler || n.Value != _value || n.Word != _word || n.Age < _age;
-                if (isNew) { Anchor = -1; _prevAge = n.Age; }
-                else if (n.Age > _age) _prevAge = _age;
-                _age = n.Age;
-                _life = n.Life;
+                Tracked = true; Live = true; Seen = true; Anchor = -1; Battler = n.Battler;
+                GameAge = PrevAge = n.Age;
+                Life = n.Life;
+                OnClock = fast;
+                Real = fast ? 1f : 0f;
+            }
+
+            /// <summary>The game lists this number again, older.</summary>
+            internal void Listed(BattleNumber n)
+            {
+                Seen = true;
+                if (n.Age > GameAge) PrevAge = GameAge;
+                GameAge = n.Age;
+            }
+
+            /// <summary>The speed went above ×1: this number goes on from the age it is drawn at.</summary>
+            internal void ToClock(float age)
+            {
+                OnClock = true;
+                Real = age;
+            }
+
+            /// <summary>Lane B146: <see cref="At"/> and fade updated for the drawn frame; lane B330: at the drawn <paramref name="age"/>.</summary>
+            internal void Follow(Snapshot s, float age)
+            {
+                // lane B330: a copy stays where its battler last was once that battler is gone or its slot is another character's
+                Actor a = null;
+                if (HasActor && s != null && ActorOf(s, Battler) is { } found && (Live || found.Slot == Slot)) a = found;
+                if (a != null)
+                {
+                    At = (BattlerPoints.Legacy ? GameStateView.FieldPoint(a.Position) : StateView3D.BodyPoint(a)) + 14f * Vector3.up;
+                    Follows = true;
+                }
+                else Follows = false;
+                AgeRise = age * 1.2f;
+                Label.style.opacity = Mathf.Clamp01((Life - age) / 5f);
+            }
+
+            /// <summary>The game's number as listed, so still <see cref="Live"/> (lane B330: at its age on the clock).</summary>
+            internal void Update(Actor a, BattleNumber n)
+            {
                 Battler = n.Battler;
-                Above = above;
                 Ps2X = n.X;
                 Ps2Y = n.Y;
-                if (n.Value != _value || n.Word != _word || n.Digits != _digits)
+                Colour = n.Colour;
+                Style = n.Style;
+                Life = n.Life;
+                if (n.Value != Value || n.Word != Word || n.Digits != Digits)
                 {
-                    _value = n.Value; _word = n.Word; _digits = n.Digits;
+                    Value = n.Value; Word = n.Word; Digits = n.Digits;
                     string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
                     Label.text = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
                 }
@@ -827,10 +1092,13 @@ namespace FFXU.Runtime.UI
                     Slot = a.Slot;
                     At = (BattlerPoints.Legacy ? GameStateView.FieldPoint(a.Position) : StateView3D.BodyPoint(a)) + 14f * Vector3.up; // lane R5: where the body is drawn
                 }
-                AgeRise = n.Age * 1.2f;
-                Label.style.opacity = Mathf.Clamp01((n.Life - n.Age) / 5f);
+                // lane B330: on the real clock the age drawn is the clock's, not the game's
+                float age = OnClock ? Real : n.Age;
+                AgeRise = age * 1.2f;
+                Label.style.opacity = Mathf.Clamp01((n.Life - age) / 5f);
                 Label.style.color = n.Colour == 1 ? new Color(.64f, 1f, .69f) : new Color(1f, .93f, .80f);
             }
         }
+
     }
 }
