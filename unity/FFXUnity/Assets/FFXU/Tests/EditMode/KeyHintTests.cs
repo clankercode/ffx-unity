@@ -325,6 +325,59 @@ namespace FFXU.Tests
             }
         }
 
+        [Test]
+        public void EquipmentAeonsAndArenaRedrawOnDeviceChange()
+        {
+            ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+
+            // 1. EquipmentModel.ChangeKey must change when device/bindings change so EquipmentPage redraws its hint
+            var equipState = new FFXU.Runtime.UI.FieldMenu.EquipmentState
+            {
+                Flags = FFXU.Runtime.UI.FieldMenu.EquipmentState.FlagOpen,
+                PlayerCount = 3,
+            };
+            ulong equipKeyKb = FFXU.Runtime.UI.FieldMenu.EquipmentModel.ChangeKey(equipState, -1, -1, false);
+            ButtonGlyphs.UseForTest(PromptDevice.Xbox);
+            ulong equipKeyXbox = FFXU.Runtime.UI.FieldMenu.EquipmentModel.ChangeKey(equipState, -1, -1, false);
+            Assert.That(equipKeyXbox, Is.Not.EqualTo(equipKeyKb),
+                "EquipmentModel.ChangeKey must include ButtonGlyphs.Version so the L1/R1 hint redraws on device switch");
+
+            // 2. ExtraStyledPage.Key (Aeons) must change when device/bindings change so AeonsPage redraws its hints
+            ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+            var extraBuf = new byte[FFXU.Runtime.UI.FieldMenu.ExtraMenusState.WireBytes];
+            ulong extraKeyKb = FFXU.Runtime.UI.FieldMenu.ExtraStyledPage.Key(extraBuf, extraBuf.Length, null, -1, 0, false, "en");
+            ButtonGlyphs.UseForTest(PromptDevice.PlayStation);
+            ulong extraKeyPs = FFXU.Runtime.UI.FieldMenu.ExtraStyledPage.Key(extraBuf, extraBuf.Length, null, -1, 0, false, "en");
+            Assert.That(extraKeyPs, Is.Not.EqualTo(extraKeyKb),
+                "ExtraStyledPage.Key must include ButtonGlyphs.Version so Aeons hints redraw on device switch");
+
+            // 3. ArenaPage.ApplyWire must redraw its Back hint when ButtonGlyphs.Version changes even at same textVersion
+            ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+            var root = new VisualElement();
+            var arena = new FFXU.Runtime.UI.Arena.ArenaPage(root, null);
+            arena.Show(true);
+            var wire = new byte[FFXU.Runtime.UI.Arena.ArenaState.HeaderBytes];
+            wire[0] = (byte)'F'; wire[1] = (byte)'X'; wire[2] = (byte)'A'; wire[3] = (byte)'R';
+            wire[4] = (byte)FFXU.Runtime.UI.Arena.ArenaState.WireVersion;
+            wire[6] = (byte)(FFXU.Runtime.UI.Arena.ArenaState.FlagOpen | FFXU.Runtime.UI.Arena.ArenaState.FlagReady);
+            wire[12] = 5; // Sbin = Help (no custom FooterHint)
+            var resolver = new StubArenaText();
+            arena.ApplyWire(wire, 1, 1, resolver);
+            var hintLabel = root.Q<Label>(className: "arena-hint");
+            Assert.That(hintLabel, Is.Not.Null);
+            Assert.That(hintLabel.text, Does.Contain("X/Esc: Back"));
+
+            ButtonGlyphs.UseForTest(PromptDevice.PlayStation);
+            arena.ApplyWire(wire, 1, 1, resolver);
+            Assert.That(hintLabel.text, Does.Contain("\u00d7/Esc: Back"),
+                "ArenaPage.ApplyWire must redraw its footer hint when ButtonGlyphs.Version changes");
+        }
+
+        private sealed class StubArenaText : FFXU.Runtime.UI.Arena.IArenaTextResolver
+        {
+            public string Raw(byte[] bytes) => System.Text.Encoding.UTF8.GetString(bytes);
+        }
+
         /// <summary>An editor panel with the game's theme, sheet and font, laid out as a frame does.</summary>
         private sealed class HintPanel : IDisposable
         {

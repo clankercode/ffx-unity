@@ -80,6 +80,7 @@ namespace FFXU.Runtime.UI.Arena
         private ulong _lastWireHash;
         private int _lastLang = -1;
         private int _lastTextVer = -1;
+        private int _lastGlyphVer = -1;
         private double _lastWheelAt;
         private GameHost? _lastHost;
         private byte _ownedTapMask;
@@ -396,7 +397,9 @@ namespace FFXU.Runtime.UI.Arena
             SyncLook();
             // Hash raw wire payload skipping bytes 8..12 (update counter) before decoding so idle frames allocate zero bytes.
             ulong wireHash = HashWireWithoutUpdate(span);
-            if (_hasKey && wireHash == _lastWireHash && _lastLang == language && _lastTextVer == textVersion)
+            int glyphVer = Text.ButtonGlyphs.Version;
+            if (_hasKey && wireHash == _lastWireHash && _lastLang == language && _lastTextVer == textVersion
+                && _lastGlyphVer == glyphVer)
             {
                 if (span.Length >= 12)
                     _state.Update = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(8, 4));
@@ -414,6 +417,7 @@ namespace FFXU.Runtime.UI.Arena
             _lastWireHash = wireHash;
             _lastLang = language;
             _lastTextVer = textVersion;
+            _lastGlyphVer = glyphVer;
 
             if (_state.IsSphereMonitor)
                 LastSphereMonitorAt = Time.realtimeSinceStartupAsDouble;

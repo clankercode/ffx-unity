@@ -1567,6 +1567,7 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _board.SphereCount; i++)
                 h = Mix(h, ((ulong)_board.Spheres[i].ItemId << 8) | _board.Spheres[i].Count);
             h = Mix(h, _driver.Active ? 1UL : 0UL);
+            h = Mix(h, (ulong)ButtonGlyphs.Version);
             return h;
         }
 
@@ -1704,7 +1705,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_btnSweep, sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable);
             if (sweepLights > 0 && _previewSweep != null && _previewSweep.Reachable)
             {
-                string keyHint = fromMoveMode ? "[Z/□] " : "";
+                string keyHint = fromMoveMode ? "[" + ButtonGlyphs.Label(GameButton.Square) + "] " : "";
                 string verb = standingHere ? "Sweep Here" : "Move & Sweep";
                 _btnSweep.text = $"{keyHint}{verb} (+{sweepLights}, {_previewSweep.TotalSlv} S.Lv)";
                 bool enabled = canSweep && !_driver.Active && !confirmBlocking;
