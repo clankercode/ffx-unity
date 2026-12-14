@@ -227,6 +227,7 @@ namespace FFXU.Modding
         public int SwapSeq;
         public bool SwapPromo;
         public float SwapDuration = 0.4f;
+        public int ClearSeq;
         public int DirtyVersion;
     }
 
@@ -375,6 +376,7 @@ namespace FFXU.Modding
         public ModHudFloatKind Kind;
         public int OverkillStyle; // 0 D Crimson Radiance, 1 A Gilded Break, 2 B Crimson Shatter, 3 C Radiant
         public float Scale;
+        public bool Promote;
         public long Seq;
     }
 }
