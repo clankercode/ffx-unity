@@ -1692,8 +1692,9 @@ name splits (B250's rule). A line of words, a choice row, a pen-moved table, a n
 after it is never split.
 Lane B282 (the owner, 2026-12-13: "scaling for just subtitles (on top of UI scaling)"): Settings › Interface ›
 "Subtitle size" (beside "Subtitle background" and "Subtitle speaker") scales subtitle text from 50% to 200%
-(default 100%, saved in `UserSettings.SubtitleScale`; `--subtitle-scale=N` overrides for one run and greys the row;
-Confirm or Reset returns to 100%). One helper (`SubtitleScale`) multiplies `InterfaceScale` by the subtitle setting,
+(default 140% since lane B322, saved in `UserSettings.SubtitleScale`; `--subtitle-scale=N` overrides for one run and
+greys the row; Confirm or Reset returns to the default). One helper (`SubtitleScale`) multiplies `InterfaceScale` by the
+subtitle setting,
 clamps to what fits (`MaxCombinedScale = 2.0`, `MinCharsAcross = 24`, 8 px physical floor), and snaps scaled font sizes
 and coordinates to whole physical pixels. Only plateless subtitle windows (`MessageView.IsSubtitleWindow`: bare lines
 excluding blitzball 2D-aligned stat names/pitched logs and non-movie 2D route-map labels) scale; menus, plated dialogue
@@ -1702,6 +1703,23 @@ boxes, choices, tutorials, shops and HUD keep their size. `--selftest-subtitle-s
 `--subtitle-scales=50,100,200`, `--subtitle-ui-scales=100,162`, `--subtitle-looks=remastered,classic`,
 `--subtitle-battle=F,G,N`, `--subtitle-skip-movie`, `--subtitle-with-band`, `--subtitle-reveal-skip`) and measures
 steady-state frame work and GC allocation.
+Lane B322 (the owner, 2026-12-14: "set default subtitle size to 140%"): the default of Subtitle size is 140%
+(`SubtitleScale.Default`; it was 100%). 100% is a size of its own (`SubtitleScale.Unscaled`): it draws exactly as
+before and `--subtitle-scale=100` still pins it. A `settings.json` saved before the change that still holds the old
+default 100% moves to 140% once (`UserSettings.SubtitleScaleVersion`, as `MovieFrameGenVersion` does); any other saved
+value stays, and 100% picked after the move stays too. `--subtitle-window=WxH` takes the field and battle pictures in a window of that shape (4:3: `960x720`).
+`--selftest-subtitle-scale=cost` also measures the default
+(140%) beside 100%, 200% and 50%.
+
+Lane B322, part 2 (the owner, 2026-12-14: the cutscene skip keeps its speed and its taps while another window has the
+focus; the player's own keys still wait for it). `--selftest-cutscene-skip --skip-unfocused` loses the window's focus
+right after the skip starts and keeps it unfocused for the whole skip (`--skip-plant-hold` plants the old behaviour,
+a refused hold, which the check must fail; `--skip-plant-cap` keeps the unfocused frame limit during the
+skip, to measure what it costs); the tap proof is
+`--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-unfocused`, where only the skip's tap brings the
+choice up (the plain scenes of devsaves 6 and 22 have no line that waits for Confirm); with `--background=save` the run also has the background frame limit,
+which the skip lifts for an unfocused window and gives back after it. The rules and their reasons are in
+`Runtime/UI/README.md` (the cutscene skip section).
 
 Lane B283 (the owner: auto Tech Copy). Settings › Game › Blitzball › "Auto Tech Copy: Off / On" (off by default,
 `UserSettings.BlitzAutoTechCopy`; `--blitz-auto-techcopy=on|off`, or the bare flag for On, overrides it for one run
@@ -1921,6 +1939,11 @@ filters) across cutscene plans:
 
 - **`--selftest-petrify=party|monster|probe`** (`Runtime/SelfTests/PetrifySelfTest.cs`): enters a battle (`--battle=30,0,4` on `--devsave=45` for Djose Highroad's two Basilisks, or `--battle=6,0,0` on `--devsave=105` with Rikku/Lulu for monster petrify/shatter), verifies `ActorStoneLook` reads the game's HSV pass and Petrify status, captures wide and close-up Remastered and Classic pictures (`--petrify-shots=DIR`), checks Soft/Esuna cure clearing (`--petrify-cure`), checks `--petrify-speed=N` (e.g. `2` or `4`), and verifies Remastered `StoneCrumble` chunks + zero ragdolls on shatter (`--petrify-shatter`). `--no-petrify-look` disables B193 for before pictures. `BenchTest` also accepts `--bench-wait-petrify` with `--bench=battle --devsave=45 --battle=30,0,4` to start its 10 s VSync-off window once a party member is petrified.
 - Tests: `tools/unity.sh test EditMode "Battle|Status|Petrif|Material"`.
+
+## Actor status colour pulses check (lane B326)
+
+- **`--selftest-status-tint=all|natural|spell`** (`Runtime/SelfTests/StatusTintSelfTest.cs`): enters a battle (`--battle=6,0,0 --devsave=7` for `all`/`spell`, or `--battle=70,0,1 --devsave=105` for `natural`), verifies `ActorStoneLook` decodes and smoothly interpolates `"AHS2"` actor shade-colour pulses across ×1/×2/×4/×8 (Zombie green, Berserk red, Curse dark, alternating Berserk+Zombie wave, Petrify-over-Zombie priority, and neutral cure) or live spell shade tints in both Remastered and Classic looks, and captures trough/peak/wide stills (`--status-tint-shots=DIR`) plus 60 fps clip frames (`--status-tint-clip`). `--no-status-tint` disables B326 shade tint for before pictures.
+- Tests: `tools/unity.sh test EditMode "StatusTint|PetrifyLook"` and `tools/native.sh test linux -p ffx-unity-core --test actor_status_tint`.
 
 ## Repeat runs and the focus flap (`tools/repeat-run.sh`, `--focus-drop`; lane B212)
 
