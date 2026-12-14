@@ -644,5 +644,83 @@ namespace FFXU.Tests.EditMode
             Assert.That(Quaternion.Angle(blended, want.Rotation), Is.LessThan(0.01f), $"the blend, not the clip's {blended}");
             Assert.That(math.distance(pos, want.Position), Is.LessThan(1e-4f), $"the blend's place, not {pos}");
         }
+
+        [Test]
+        public void SplitPelvisRigInheritsHipsClipTrackWhenClipHasNoPelvisTrackAndHonorsExplicitPelvisTrack()
+        {
+            var (inst, node, bones, shownNames, gameMap) = RetargetTests.BuildSplitPelvisPair(includeGamePelvis: true);
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.Build(gameMap, shownNames, driver.Descs,
+                    inst.Root.transform.localRotation, 1f, Vector3.zero, HipsScaling.LegLength);
+                driver.Retarget = new RetargetState(rig) { GameMap = gameMap };
+                driver.RetargetAlways = true;
+
+                // Game pose has a strong 45 deg lower-pelvis yaw and a low-HP COG drop.
+                var crouch = RetargetTests.SplitPelvisActorPose(
+                    new Vector3(0.2f, 2.5f, 1.5f),
+                    Quaternion.Euler(20f, 0f, 0f),
+                    Quaternion.Euler(0f, 45f, 0f));
+                crouch.Motion = 0x000210a7u; // c002:0x10a7
+                crouch.MotionFrame = 0f;
+                crouch.MotionStart = 0f;
+                crouch.MotionLength = 8f;
+                crouch.MotionEnd = 7.9f;
+                crouch.MotionSpeed = 1f;
+                crouch.MotionHokan = 1;
+                crouch.MotionHokanLeft = 0;
+                crouch.Flags = MotionBlendSelfTest.BlendDoneFlag;
+
+                // 1. Standard clip without a Pelvis track: Hips + legs turn by identity (facing forward), so Pelvis
+                //    must inherit Hips's track rather than keeping the game's 45 deg yaw and twisting the legs.
+                var qHips = quaternion.AxisAngle(new float3(0, 1, 0), math.radians(15f));
+                var qLeg = quaternion.AxisAngle(new float3(1, 0, 0), math.radians(30f));
+                var stdClip = AnimClip.Create("std", 30f, 2, true,
+                    new[] { CanonicalRig.Hips, CanonicalRig.LeftUpperLeg, CanonicalRig.RightUpperLeg },
+                    new[] { qHips, qHips, qLeg, qLeg, qLeg, qLeg },
+                    null, out var err1);
+                Assert.IsNotNull(stdClip, err1);
+                Assert.That(ClipOverrides.Register("m", "c002", 0x10a7, stdClip!, true, 0, null, out err1), Is.GreaterThan(0), err1);
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, null, 1, 1f, null, retarget: true, clips: true);
+                batch.Execute();
+
+                // Pelvis must stay co-located with Hips in position AND match Hips's rotation (not the game's 45 deg yaw).
+                Assert.That(Vector3.Distance(bones[2].position, bones[14].position), Is.LessThan(1e-3f),
+                    "Pelvis stays co-located with Hips during clip override");
+                Assert.That(Quaternion.Angle(bones[2].rotation, bones[14].rotation), Is.LessThan(0.1f),
+                    "Pelvis inherits Hips clip track when clip omits Pelvis");
+                // LeftUpperLeg global rotation must match the clip's rotation directly without double-rotation from Pelvis.
+                quaternion toClip = rig.ClipAlign;
+                quaternion expectedLegSkel = math.normalize(math.mul(math.inverse(toClip), math.mul(qLeg, math.mul(toClip, rig.Bones[16].RestGlobal))));
+                Quaternion expectedLegWorld = inst.Root.transform.rotation * (Quaternion)expectedLegSkel;
+                Assert.That(Quaternion.Angle(bones[16].rotation, expectedLegWorld), Is.LessThan(0.1f),
+                    "LeftUpperLeg must match the clip's exact global orientation without double-rotation");
+
+                // 2. Explicit Pelvis track: Pelvis takes its own clip track independently of Hips.
+                var qPelvis = quaternion.AxisAngle(new float3(0, 1, 0), math.radians(-35f));
+                var explicitClip = AnimClip.Create("explicit", 30f, 2, true,
+                    new[] { CanonicalRig.Hips, CanonicalRig.Pelvis, CanonicalRig.LeftUpperLeg, CanonicalRig.RightUpperLeg },
+                    new[] { qHips, qHips, qPelvis, qPelvis, qLeg, qLeg, qLeg, qLeg },
+                    null, out var err2);
+                Assert.IsNotNull(explicitClip, err2);
+                Assert.That(ClipOverrides.Register("m", "c002", 0x10a7, explicitClip!, true, 0, null, out err2), Is.GreaterThan(0), err2);
+
+                // Reset fade state so the replacement clip applies at full weight immediately.
+                driver.Retarget.Clip?.Reset();
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, null, 2, 1f, null, retarget: true, clips: true);
+                batch.Execute();
+
+                Assert.That(Quaternion.Angle(bones[2].rotation, bones[14].rotation), Is.InRange(45f, 55f),
+                    "Explicit Pelvis track must rotate Pelvis independently of Hips (15 deg vs -35 deg = 50 deg)");
+                Assert.That(Quaternion.Angle(bones[16].rotation, expectedLegWorld), Is.LessThan(0.1f),
+                    "LeftUpperLeg still matches the clip's exact global orientation under explicit Pelvis track");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
     }
 }

@@ -48,9 +48,10 @@ namespace FFXU.Runtime
             return false;
         }
 
-        internal void Tick(ClassicLibrary library, FfxGame game, Snapshot s, string shown, string parkedLevel = "")
+        internal void Tick(ClassicLibrary library, FfxGame game, Snapshot s, string shown, string shownAssetLevel = "", string parkedAssetLevel = "")
         {
             var w = s.World;
+            string shownAsset = shownAssetLevel.Length > 0 ? shownAssetLevel : LocalizedAssets.MapLevel(shown, w.Language);
 
             // 1. As soon as MapChange names the destination map (1.5-2.2s before World.Level flips),
             // start importing its .glb/.map2d immediately and begin glTFast read once cached on disk.
@@ -64,12 +65,12 @@ namespace FFXU.Runtime
                 if (_mapChangeLevel.Length == 0 && game.MapExits(w.Map) is { } dest && IsMapLevel(dest.Level))
                     _mapChangeLevel = dest.Level;
 
-                string next = _mapChangeLevel;
-                if (next.Length > 0 && next != shown)
+                string next = LocalizedAssets.MapLevel(_mapChangeLevel, w.Language);
+                if (next.Length > 0 && next != shownAsset)
                 {
                     string? path = library.Path("map", next, quiet: true);
                     library.Path("map2d", next, quiet: true);
-                    if (path != null && next != parkedLevel)
+                    if (path != null && next != parkedAssetLevel)
                     {
                         if (_preloadedMap.Length > 0 && _preloadedMap != next)
                             RememberStale("map", _preloadedMap);
@@ -95,27 +96,27 @@ namespace FFXU.Runtime
             // Release any preloaded asset if a MapChange was cancelled or redirected before switching to that room.
             if (_preloadedMap.Length > 0)
             {
-                if (_preloadedMap != shown && _preloadedMap != parkedLevel)
+                if (_preloadedMap != shownAsset && _preloadedMap != parkedAssetLevel)
                     RememberStale("map", _preloadedMap);
                 _preloadedMap = "";
             }
             if (_preloadedLayers.Length > 0)
             {
-                if (_preloadedLayers != shown)
+                if (_preloadedLayers != shownAsset)
                     RememberStale("map2d", _preloadedLayers);
                 _preloadedLayers = "";
             }
-            DrainStale(library, shown, parkedLevel);
+            DrainStale(library, shownAsset, parkedAssetLevel);
 
             if (_skipSpeculative) return;
 
             // 2. Once the current room is shown (including during cutscenes like ptkl00 -> ptkl01),
             // query its exits once (no 90-frame stall while async MapExits completes) and import
             // one exit at a time so speculative imports never starve an active transition.
-            if (_queuedForLevel != shown)
+            if (_queuedForLevel != shownAsset)
             {
                 if (game.MapExits(w.Map) is not { } exits) return;
-                _queuedForLevel = shown;
+                _queuedForLevel = shownAsset;
                 _queue.Clear();
                 _queueIndex = 0;
                 _inflightExit = "";
@@ -123,8 +124,9 @@ namespace FFXU.Runtime
                 int added = 0;
                 foreach (var level in exits.Levels)
                 {
-                    if (!IsMapLevel(level) || level == shown || _queue.Contains(level)) continue;
-                    _queue.Add(level);
+                    string asset = LocalizedAssets.MapLevel(level, w.Language);
+                    if (!IsMapLevel(asset) || asset == shownAsset || _queue.Contains(asset)) continue;
+                    _queue.Add(asset);
                     if (++added >= 3) break;
                 }
             }
@@ -139,8 +141,9 @@ namespace FFXU.Runtime
                     int added = 0;
                     foreach (var entry in encounters.Groups)
                     {
-                        if (!IsMapLevel(entry.Level) || entry.Level == shown || _queue.Contains(entry.Level)) continue;
-                        _queue.Add(entry.Level);
+                        string asset = LocalizedAssets.MapLevel(entry.Level, w.Language);
+                        if (!IsMapLevel(asset) || asset == shownAsset || _queue.Contains(asset)) continue;
+                        _queue.Add(asset);
                         if (++added >= 2) break;
                     }
                 }

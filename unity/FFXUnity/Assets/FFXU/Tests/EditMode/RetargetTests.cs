@@ -1099,5 +1099,441 @@ namespace FFXU.Tests.EditMode
             }
             finally { batch.Dispose(); Object.DestroyImmediate(n1); Object.DestroyImmediate(n2); }
         }
+
+        /// <summary>
+        /// Lane B316: synthetic Softimage/FFX/FFX-2 split-pelvis skeleton where COG branches independently into the
+        /// upper-body waist (<c>Hips -> Spine -> Chest -> Neck -> Head</c>) and the lower pelvis
+        /// (<c>Pelvis -> PelvisSplit -> Left/RightUpperLeg -> LowerLeg -> Foot</c>), plus a matching game RigMap.
+        /// </summary>
+        internal static (ClassicLibrary.Instance Inst, GameObject Node, Transform[] Bones, string?[] ShownNames, RigMap GameMap)
+            BuildSplitPelvisPair(bool includeGamePelvis, float shownScale = 1f)
+        {
+            // Shown skeleton in game y-down space under a root turned 180 about Z (same as classic/FFX-2 models).
+            // 0: Root (0,0,0), 1: COG (0,-10,0)
+            // Upper branch: 2: Hips (0,0,0 under COG), 3: Spine (0,-2,0), 4: Chest (0,-2,0), 5: Neck (0,-1,0), 6: Head (0,-1,0)
+            // Arms under Chest(4): 7..9 LeftUpperArm..Hand, 10..12 RightUpperArm..Hand
+            // Lower branch: 13: PelvisHelper (0,0,0 under COG), 14: Pelvis (0,0,0 under 13), 15: PelvisSplit (0,+1.5,0 under 14)
+            // Legs under PelvisSplit(15): 16: LUpperLeg (+0.8,0,0), 17: LLowerLeg (0,+4,0), 18: LFoot (0,+4.5,0)
+            //                             19: RUpperLeg (-0.8,0,0), 20: RLowerLeg (0,+4,0), 21: RFoot (0,+4.5,0)
+            var node = new GameObject("split_pelvis");
+            var rootGo = new GameObject("model");
+            rootGo.transform.SetParent(node.transform, false);
+            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+
+            int[] parents = { -1, 0, 1, 2, 3, 4, 5, 4, 7, 8, 4, 10, 11, 1, 13, 14, 15, 16, 17, 15, 19, 20 };
+            Vector3[] locals =
+            {
+                Vector3.zero,                 // 0 Root
+                new Vector3(0f, -10f, 0f),    // 1 COG
+                Vector3.zero,                 // 2 Hips
+                new Vector3(0f, -2f, 0f),     // 3 Spine
+                new Vector3(0f, -2f, 0f),     // 4 Chest
+                new Vector3(0f, -1f, 0f),     // 5 Neck
+                new Vector3(0f, -1f, 0f),     // 6 Head
+                new Vector3(1.5f, 0f, 0f),    // 7 LeftUpperArm
+                new Vector3(2.5f, 0f, 0f),    // 8 LeftLowerArm
+                new Vector3(2.5f, 0f, 0f),    // 9 LeftHand
+                new Vector3(-1.5f, 0f, 0f),   // 10 RightUpperArm
+                new Vector3(-2.5f, 0f, 0f),   // 11 RightLowerArm
+                new Vector3(-2.5f, 0f, 0f),   // 12 RightHand
+                Vector3.zero,                 // 13 PelvisHelper
+                Vector3.zero,                 // 14 Pelvis
+                new Vector3(0f, 1.5f, 0f),    // 15 PelvisSplit
+                new Vector3(0.8f, 0f, 0f),    // 16 LeftUpperLeg
+                new Vector3(0f, 4f, 0f),      // 17 LeftLowerLeg
+                new Vector3(0f, 4.5f, 0f),    // 18 LeftFoot
+                new Vector3(-0.8f, 0f, 0f),   // 19 RightUpperLeg
+                new Vector3(0f, 4f, 0f),      // 20 RightLowerLeg
+                new Vector3(0f, 4.5f, 0f),    // 21 RightFoot
+            };
+            var bones = new Transform[parents.Length];
+            for (int i = 0; i < parents.Length; i++)
+            {
+                var t = new GameObject("SkeletonNode_" + i).transform;
+                t.SetParent(parents[i] < 0 ? rootGo.transform : bones[parents[i]], false);
+                t.localPosition = locals[i] * shownScale;
+                t.localRotation = Quaternion.identity;
+                bones[i] = t;
+            }
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = bones;
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+
+            var shownNames = new string?[bones.Length];
+            shownNames[2] = CanonicalRig.Hips;
+            shownNames[3] = CanonicalRig.Spine;
+            shownNames[4] = CanonicalRig.Chest;
+            shownNames[5] = CanonicalRig.Neck;
+            shownNames[6] = CanonicalRig.Head;
+            shownNames[7] = CanonicalRig.LeftUpperArm;
+            shownNames[8] = CanonicalRig.LeftLowerArm;
+            shownNames[9] = CanonicalRig.LeftHand;
+            shownNames[10] = CanonicalRig.RightUpperArm;
+            shownNames[11] = CanonicalRig.RightLowerArm;
+            shownNames[12] = CanonicalRig.RightHand;
+            shownNames[14] = CanonicalRig.Pelvis;
+            shownNames[16] = CanonicalRig.LeftUpperLeg;
+            shownNames[17] = CanonicalRig.LeftLowerLeg;
+            shownNames[18] = CanonicalRig.LeftFoot;
+            shownNames[19] = CanonicalRig.RightUpperLeg;
+            shownNames[20] = CanonicalRig.RightLowerLeg;
+            shownNames[21] = CanonicalRig.RightFoot;
+
+            // Matching game RigMap with identical rest coordinates in game y-down space.
+            var gPos = new Vector3[bones.Length];
+            for (int i = 0; i < bones.Length; i++)
+                gPos[i] = parents[i] < 0 ? locals[i] : gPos[parents[i]] + locals[i];
+            var mapBones = new List<RigMap.Bone>();
+            for (int i = 0; i < shownNames.Length; i++)
+            {
+                if (shownNames[i] is not { Length: > 0 } nm) continue;
+                if (!includeGamePelvis && nm == CanonicalRig.Pelvis) continue;
+                mapBones.Add(new RigMap.Bone(nm, i, gPos[i], Quaternion.identity));
+            }
+            var gameMap = RigMap.Create("c902", RigKind.Person, "labelled", bones.Length, 16f, 0f, 10f,
+                mapBones.ToArray(), Array.Empty<RigMap.Chain>(), Array.Empty<RigMap.Socket>(), out string err);
+            Assert.IsNotNull(gameMap, err);
+            return (inst, node, bones, shownNames, gameMap!);
+        }
+
+        internal static Actor SplitPelvisActorPose(Vector3 cogOffset, Quaternion hipsRot, Quaternion pelvisRot)
+        {
+            // Mirrors the 22-bone split-pelvis skeleton in game y-down space (same indices as BuildSplitPelvisPair).
+            Vector3 cog = new Vector3(0f, -10f, 0f) + cogOffset;
+            var pos = new Vector3[22];
+            var rot = new Quaternion[22];
+            for (int i = 0; i < 22; i++) rot[i] = Quaternion.identity;
+
+            pos[0] = Vector3.zero;
+            pos[1] = cog;
+            pos[2] = cog; rot[2] = hipsRot;
+            pos[3] = pos[2] + rot[2] * new Vector3(0f, -2f, 0f); rot[3] = hipsRot;
+            pos[4] = pos[3] + rot[3] * new Vector3(0f, -2f, 0f); rot[4] = hipsRot;
+            pos[5] = pos[4] + rot[4] * new Vector3(0f, -1f, 0f); rot[5] = hipsRot;
+            pos[6] = pos[5] + rot[5] * new Vector3(0f, -1f, 0f); rot[6] = hipsRot;
+            pos[7] = pos[4] + rot[4] * new Vector3(1.5f, 0f, 0f); rot[7] = hipsRot;
+            pos[8] = pos[7] + rot[7] * new Vector3(2.5f, 0f, 0f); rot[8] = hipsRot;
+            pos[9] = pos[8] + rot[8] * new Vector3(2.5f, 0f, 0f); rot[9] = hipsRot;
+            pos[10] = pos[4] + rot[4] * new Vector3(-1.5f, 0f, 0f); rot[10] = hipsRot;
+            pos[11] = pos[10] + rot[10] * new Vector3(-2.5f, 0f, 0f); rot[11] = hipsRot;
+            pos[12] = pos[11] + rot[11] * new Vector3(-2.5f, 0f, 0f); rot[12] = hipsRot;
+
+            pos[13] = cog; rot[13] = pelvisRot;
+            pos[14] = cog; rot[14] = pelvisRot;
+            pos[15] = pos[14] + rot[14] * new Vector3(0f, 1.5f, 0f); rot[15] = pelvisRot;
+            pos[16] = pos[15] + rot[15] * new Vector3(0.8f, 0f, 0f); rot[16] = pelvisRot;
+            pos[17] = pos[16] + rot[16] * new Vector3(0f, 4f, 0f); rot[17] = pelvisRot;
+            pos[18] = pos[17] + rot[17] * new Vector3(0f, 4.5f, 0f); rot[18] = pelvisRot;
+            pos[19] = pos[15] + rot[15] * new Vector3(-0.8f, 0f, 0f); rot[19] = pelvisRot;
+            pos[20] = pos[19] + rot[19] * new Vector3(0f, 4f, 0f); rot[20] = pelvisRot;
+            pos[21] = pos[20] + rot[20] * new Vector3(0f, 4.5f, 0f); rot[21] = pelvisRot;
+
+            var a = new Actor { Slot = 1, Id = 2, Model = "c902", Drawn = true, Alpha = 1f, Motion = 0x210a7, MotionHokan = 4 };
+            a.World = Game(Vector3.zero, Quaternion.identity, Vector3.one);
+            for (int i = 0; i < 22; i++)
+                a.Bones.Add(new Bone { Matrix = Game(pos[i], rot[i]) });
+            return a;
+        }
+
+        [Test]
+        public void SplitPelvisKeepsLegsLockedToHipsAndRotatesPelvisIndependently()
+        {
+            var (inst, node, bones, shownNames, gameMap) = BuildSplitPelvisPair(includeGamePelvis: true);
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.Build(gameMap, shownNames, driver.Descs,
+                    inst.Root.transform.localRotation, 1f, Vector3.zero, HipsScaling.LegLength);
+                driver.Retarget = new RetargetState(rig) { GameMap = gameMap };
+                driver.RetargetAlways = true;
+
+                float restHipToLeftLeg = Vector3.Distance(bones[2].position, bones[16].position);
+                var stand = SplitPelvisActorPose(Vector3.zero, Quaternion.identity, Quaternion.identity);
+                // Low-HP crouch: COG drops 2.5u (+Y in y-down) and shifts +2.0u in Z; upper body pitches 25 deg while
+                // lower pelvis yaws 40 deg independently.
+                var crouch = SplitPelvisActorPose(
+                    new Vector3(0.3f, 2.5f, 2.0f),
+                    Quaternion.Euler(25f, 0f, 0f),
+                    Quaternion.Euler(0f, 40f, 0f));
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, stand, 2, 1f, null, retarget: true);
+                batch.Execute();
+
+                Assert.That(Vector3.Distance(bones[2].position, bones[14].position), Is.LessThan(1e-3f),
+                    "Pelvis must stay co-located with Hips during low-HP crouch");
+                Assert.That(Mathf.Abs(Vector3.Distance(bones[2].position, bones[16].position) - restHipToLeftLeg), Is.LessThan(1e-3f),
+                    "LeftUpperLeg must stay at exact rest distance from Hips");
+                Assert.That(Mathf.Abs(Vector3.Distance(bones[2].position, bones[19].position) - restHipToLeftLeg), Is.LessThan(1e-3f),
+                    "RightUpperLeg must stay at exact rest distance from Hips");
+                // Pelvis rotated 40 deg yaw independently of Hips' 25 deg pitch: hip-to-hip line must twist by ~40 deg.
+                Vector3 hipAxis = (bones[16].position - bones[19].position).normalized;
+                float yawDeg = Mathf.Rad2Deg * Mathf.Atan2(Mathf.Abs(hipAxis.z), Mathf.Abs(hipAxis.x));
+                Assert.That(yawDeg, Is.InRange(35f, 45f), $"lower pelvis hip axis should yaw ~40 deg independently (got {yawDeg:F1})");
+
+                // Drawn-moment smoothness: Alpha=0.5 interpolates Pelvis halfway between stand and crouch (never 30 Hz stepped).
+                Vector3 crouchPelvisPos = bones[14].position;
+                batch.BeginFrame();
+                batch.Enqueue(driver, stand, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Vector3 standPelvisPos = bones[14].position;
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, stand, 2, 0.5f, null, retarget: true);
+                batch.Execute();
+                Vector3 midPelvisPos = bones[14].position;
+                Vector3 expectedMid = Vector3.Lerp(standPelvisPos, crouchPelvisPos, 0.5f);
+                Assert.That(Vector3.Distance(midPelvisPos, expectedMid), Is.LessThan(1e-3f),
+                    "Pelvis must blend smoothly between updates at Alpha=0.5");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void SplitPelvisWithoutPelvisInGameMapStillKeepsLegsAnchoredToHips()
+        {
+            var (inst, node, bones, shownNames, gameMap) = BuildSplitPelvisPair(includeGamePelvis: false);
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.Build(gameMap, shownNames, driver.Descs,
+                    inst.Root.transform.localRotation, 1f, Vector3.zero, HipsScaling.LegLength);
+                driver.Retarget = new RetargetState(rig) { GameMap = gameMap };
+                driver.RetargetAlways = true;
+
+                float restHipToLeftLeg = Vector3.Distance(bones[2].position, bones[16].position);
+                var crouch = SplitPelvisActorPose(new Vector3(-0.4f, 2.8f, 1.8f), Quaternion.Euler(20f, 15f, 0f), Quaternion.identity);
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+
+                Assert.That(Mathf.Abs(Vector3.Distance(bones[2].position, bones[16].position) - restHipToLeftLeg), Is.LessThan(1e-3f),
+                    "Fallback sibling-branch binding must keep LeftUpperLeg anchored to Hips even without Pelvis in game map");
+                Assert.That(Mathf.Abs(Vector3.Distance(bones[2].position, bones[19].position) - restHipToLeftLeg), Is.LessThan(1e-3f),
+                    "Fallback sibling-branch binding must keep RightUpperLeg anchored to Hips even without Pelvis in game map");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void SplitPelvisWithDifferentLegRatioKeepsPelvisScaledWithHips()
+        {
+            // Shown rig is 1.25x taller than the game rig (hipsRatio = 1.25 != 1): catches Pelvis.PositionScale = 1 bugs.
+            var (inst, node, bones, shownNames, gameMap) = BuildSplitPelvisPair(includeGamePelvis: true, shownScale: 1.25f);
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.Build(gameMap, shownNames, driver.Descs,
+                    inst.Root.transform.localRotation, 1f, Vector3.zero, HipsScaling.LegLength);
+                Assert.That(rig.Bones[2].PositionScale, Is.EqualTo(1.25f).Within(1e-3f));
+                Assert.That(rig.Bones[14].PositionScale, Is.EqualTo(rig.Bones[2].PositionScale).Within(1e-5f),
+                    "Pelvis must share Hips's leg-length PositionScale");
+                driver.Retarget = new RetargetState(rig) { GameMap = gameMap };
+                driver.RetargetAlways = true;
+
+                float restHipToLeftLeg = Vector3.Distance(bones[2].position, bones[16].position);
+                var crouch = SplitPelvisActorPose(
+                    new Vector3(0.4f, 3.0f, 2.2f),
+                    Quaternion.Euler(25f, 0f, 0f),
+                    Quaternion.Euler(0f, 35f, 0f));
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+
+                Assert.That(Vector3.Distance(bones[2].position, bones[14].position), Is.LessThan(1e-3f),
+                    "Scaled split-pelvis Pelvis must stay co-located with Hips during crouch");
+                Assert.That(Mathf.Abs(Vector3.Distance(bones[2].position, bones[16].position) - restHipToLeftLeg), Is.LessThan(1e-3f),
+                    "Scaled split-pelvis LeftUpperLeg must keep exact rest separation from Hips");
+                Assert.That(Mathf.Abs(Vector3.Distance(bones[2].position, bones[19].position) - restHipToLeftLeg), Is.LessThan(1e-3f),
+                    "Scaled split-pelvis RightUpperLeg must keep exact rest separation from Hips");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void PelvisUnderHipsDoesNotPinOrDoubleLegs()
+        {
+            // Shown rig where Pelvis sits UNDER Hips (Hips -> Pelvis -> Legs), paired with a split-pelvis game map.
+            var (_, splitNode, _, _, gameMap) = BuildSplitPelvisPair(includeGamePelvis: true);
+            Object.DestroyImmediate(splitNode);
+
+            var node = new GameObject("pelvis_under_hips");
+            var rootGo = new GameObject("model");
+            rootGo.transform.SetParent(node.transform, false);
+            rootGo.transform.localRotation = Quaternion.Euler(0f, 0f, 180f);
+
+            int[] parents = { -1, 0, 1, 2, 3, 4, 5, 2, 7, 8, 9, 10, 8, 12, 13 };
+            Vector3[] locals =
+            {
+                Vector3.zero,                 // 0 Root
+                new Vector3(0f, -10f, 0f),    // 1 COG
+                Vector3.zero,                 // 2 Hips
+                new Vector3(0f, -2f, 0f),     // 3 Spine
+                new Vector3(0f, -2f, 0f),     // 4 Chest
+                new Vector3(0f, -1f, 0f),     // 5 Neck
+                new Vector3(0f, -1f, 0f),     // 6 Head
+                Vector3.zero,                 // 7 Pelvis (child of Hips!)
+                new Vector3(0f, 1.5f, 0f),    // 8 PelvisSplit
+                new Vector3(0.8f, 0f, 0f),    // 9 LeftUpperLeg
+                new Vector3(0f, 4f, 0f),      // 10 LeftLowerLeg
+                new Vector3(0f, 4.5f, 0f),    // 11 LeftFoot
+                new Vector3(-0.8f, 0f, 0f),   // 12 RightUpperLeg
+                new Vector3(0f, 4f, 0f),      // 13 RightLowerLeg
+                new Vector3(0f, 4.5f, 0f),    // 14 RightFoot
+            };
+            var bones = new Transform[parents.Length];
+            for (int i = 0; i < parents.Length; i++)
+            {
+                var t = new GameObject("SkeletonNode_" + i).transform;
+                t.SetParent(parents[i] < 0 ? rootGo.transform : bones[parents[i]], false);
+                t.localPosition = locals[i];
+                t.localRotation = Quaternion.identity;
+                bones[i] = t;
+            }
+            var skin = rootGo.AddComponent<SkinnedMeshRenderer>();
+            skin.bones = bones;
+            var inst = new ClassicLibrary.Instance(rootGo);
+            inst.Parts.Add(new ClassicLibrary.Part(skin, new Mesh(), default, 0, 0));
+
+            var shownNames = new string?[bones.Length];
+            shownNames[2] = CanonicalRig.Hips;
+            shownNames[3] = CanonicalRig.Spine;
+            shownNames[4] = CanonicalRig.Chest;
+            shownNames[5] = CanonicalRig.Neck;
+            shownNames[6] = CanonicalRig.Head;
+            shownNames[7] = CanonicalRig.Pelvis;
+            shownNames[9] = CanonicalRig.LeftUpperLeg;
+            shownNames[10] = CanonicalRig.LeftLowerLeg;
+            shownNames[11] = CanonicalRig.LeftFoot;
+            shownNames[12] = CanonicalRig.RightUpperLeg;
+            shownNames[13] = CanonicalRig.RightLowerLeg;
+            shownNames[14] = CanonicalRig.RightFoot;
+
+            var batch = new PoseBatch();
+            try
+            {
+                var driver = new StateView3D.BoneDriver(inst);
+                var rig = RetargetRig.Build(gameMap, shownNames, driver.Descs,
+                    inst.Root.transform.localRotation, 1f, Vector3.zero, HipsScaling.LegLength);
+                Assert.That(rig.Bones[2].PositionFromGame, Is.EqualTo(1), "Hips takes game position");
+                Assert.That(rig.Bones[7].PositionFromGame, Is.EqualTo(0), "Pelvis under Hips must not set PositionFromGame");
+
+                driver.Retarget = new RetargetState(rig) { GameMap = gameMap };
+                driver.RetargetAlways = true;
+
+                float restHipToLeg = Vector3.Distance(bones[2].position, bones[9].position);
+                var stand = SplitPelvisActorPose(Vector3.zero, Quaternion.identity, Quaternion.identity);
+                var crouch = SplitPelvisActorPose(
+                    new Vector3(0.3f, 2.5f, 1.5f),
+                    Quaternion.Euler(20f, 0f, 0f),
+                    Quaternion.Euler(0f, 35f, 0f));
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, stand, null, 1, 1f, null, retarget: true);
+                batch.Execute();
+                Vector3 standHips = bones[2].position;
+                Vector3 standLeg = bones[9].position;
+
+                batch.BeginFrame();
+                batch.Enqueue(driver, crouch, null, 2, 1f, null, retarget: true);
+                batch.Execute();
+                Vector3 crouchHips = bones[2].position;
+                Vector3 crouchLeg = bones[9].position;
+
+                // Legs must move with Hips (neither pinned at standing height nor double-translated) and keep exact rest distance.
+                Assert.That(Vector3.Distance(crouchHips, bones[7].position), Is.LessThan(1e-3f),
+                    "Pelvis under Hips must stay at Hips without doubling translation");
+                Assert.That(Mathf.Abs(Vector3.Distance(crouchHips, crouchLeg) - restHipToLeg), Is.LessThan(1e-3f),
+                    "LeftUpperLeg under Hips->Pelvis must keep exact rest separation from Hips");
+                Assert.That(Mathf.Abs(Vector3.Distance(crouchHips, bones[12].position) - restHipToLeg), Is.LessThan(1e-3f),
+                    "RightUpperLeg under Hips->Pelvis must keep exact rest separation from Hips");
+                Assert.That(Mathf.Abs((crouchHips.y - standHips.y) - (-2.5f)), Is.LessThan(1e-2f),
+                    "Hips drops by 2.5u in crouch");
+                Assert.That(Mathf.Abs((crouchLeg.y - standLeg.y) - (-2.5f)), Is.LessThan(0.15f),
+                    "Legs drop with Hips (not pinned and not doubled)");
+                Vector3 hipAxis = (bones[9].position - bones[12].position).normalized;
+                float yawDeg = Mathf.Rad2Deg * Mathf.Atan2(Mathf.Abs(hipAxis.z), Mathf.Abs(hipAxis.x));
+                Assert.That(yawDeg, Is.InRange(30f, 40f), $"Pelvis under Hips still yaws independently (~35 deg, got {yawDeg:F1})");
+            }
+            finally { batch.Dispose(); Object.DestroyImmediate(node); }
+        }
+
+        [Test]
+        public void BindDetachedBodyBranchesIgnoresDecoyWeaponOrClothRootsAtCog()
+        {
+            // Test both FFX scale (alignScale=1) and metre-scale glTF (alignScale=10, shownScale=0.1) so colocTol
+            // scaling is verified alongside decoy-sibling rejection.
+            foreach (float alignScale in new[] { 1f, 10f })
+            {
+                float shownScale = 1f / alignScale;
+                var (inst, node, baseBones, baseNames, gameMap) = BuildSplitPelvisPair(includeGamePelvis: false, shownScale: shownScale);
+                var batch = new PoseBatch();
+                try
+                {
+                    // Add two decoy roots directly under COG (bone 1) co-located with Hips (0,0,0 local under COG):
+                    // a weapon root and a cloth root with children.
+                    var weaponRoot = new GameObject("DecoyWeaponRoot").transform;
+                    weaponRoot.SetParent(baseBones[1], false);
+                    weaponRoot.localPosition = Vector3.zero;
+                    weaponRoot.localRotation = Quaternion.identity;
+                    var weaponTip = new GameObject("DecoyWeaponTip").transform;
+                    weaponTip.SetParent(weaponRoot, false);
+                    weaponTip.localPosition = new Vector3(0f, 0f, -2f * shownScale);
+
+                    var clothRoot = new GameObject("DecoyClothRoot").transform;
+                    clothRoot.SetParent(baseBones[1], false);
+                    clothRoot.localPosition = Vector3.zero;
+                    clothRoot.localRotation = Quaternion.identity;
+
+                    var allBones = new Transform[baseBones.Length + 3];
+                    Array.Copy(baseBones, allBones, baseBones.Length);
+                    int weaponIdx = baseBones.Length;
+                    int tipIdx = baseBones.Length + 1;
+                    int clothIdx = baseBones.Length + 2;
+                    allBones[weaponIdx] = weaponRoot;
+                    allBones[tipIdx] = weaponTip;
+                    allBones[clothIdx] = clothRoot;
+                    inst.Root.GetComponent<SkinnedMeshRenderer>().bones = allBones;
+
+                    var shownNames = new string?[allBones.Length];
+                    Array.Copy(baseNames, shownNames, baseNames.Length);
+
+                    var driver = new StateView3D.BoneDriver(inst);
+                    var rig = RetargetRig.Build(gameMap, shownNames, driver.Descs,
+                        inst.Root.transform.localRotation, alignScale, Vector3.zero, HipsScaling.LegLength);
+
+                    // Decoy roots must NEVER be bound by BindDetachedBodyBranches (no Slot, no PositionFromGame).
+                    Assert.That(rig.Bones[weaponIdx].Slot, Is.EqualTo(-1), $"alignScale={alignScale}: decoy weapon root must stay unbound");
+                    Assert.That(rig.Bones[weaponIdx].PositionFromGame, Is.EqualTo(0), $"alignScale={alignScale}: decoy weapon root must not get PositionFromGame");
+                    Assert.That(rig.Bones[clothIdx].Slot, Is.EqualTo(-1), $"alignScale={alignScale}: decoy cloth root must stay unbound");
+                    Assert.That(rig.Bones[clothIdx].PositionFromGame, Is.EqualTo(0), $"alignScale={alignScale}: decoy cloth root must not get PositionFromGame");
+                    // COG itself must stay unbound because PelvisHelper (bone 13) is on the leg branch.
+                    Assert.That(rig.Bones[1].Slot, Is.EqualTo(-1), $"alignScale={alignScale}: COG must stay unbound when sibling root exists");
+                    Assert.That(rig.Bones[13].PositionFromGame, Is.EqualTo(1), $"alignScale={alignScale}: leg branch root (bone 13) must be bound");
+
+                    driver.Retarget = new RetargetState(rig) { GameMap = gameMap };
+                    driver.RetargetAlways = true;
+
+                    float restHipToLeg = Vector3.Distance(allBones[2].position, allBones[16].position);
+                    var crouch = SplitPelvisActorPose(new Vector3(-0.3f, 2.5f, 1.5f), Quaternion.Euler(25f, 30f, 0f), Quaternion.identity);
+
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, crouch, null, 1, 1f, null, retarget: true);
+                    batch.Execute();
+
+                    Assert.That(Mathf.Abs(Vector3.Distance(allBones[2].position, allBones[16].position) - restHipToLeg), Is.LessThan(1e-3f),
+                        $"alignScale={alignScale}: LeftUpperLeg stays anchored to Hips");
+                    Assert.That(Mathf.Abs(Vector3.Distance(allBones[2].position, allBones[19].position) - restHipToLeg), Is.LessThan(1e-3f),
+                        $"alignScale={alignScale}: RightUpperLeg stays anchored to Hips");
+                }
+                finally { batch.Dispose(); Object.DestroyImmediate(node); }
+            }
+        }
     }
 }
