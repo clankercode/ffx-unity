@@ -139,13 +139,15 @@ namespace FFXU.Runtime
         internal const float CardCoreDisabled = 2f;
         internal static readonly int CardCoreCutId = Shader.PropertyToID("_CardCoreCut");
 
-        internal static bool UsesTwoPassCard(MaterialExtras x, bool character, bool post) =>
-            character && IsOrderedCard(x) && !post;
+        internal static bool UsesTwoPassCard(MaterialExtras x, bool character, State s) =>
+            character && IsOrderedCard(x) && !s.Post && s.Write
+            && s.Src == BlendMode.SrcAlpha && s.Dst == BlendMode.OneMinusSrcAlpha && s.Op == BlendOp.Add;
 
         internal static bool TryGetCardCorePass(Material? m, out int pass)
         {
             pass = -1;
             if (m == null || !m.GetShaderPassEnabled(CardCorePassName)) return false;
+            if (m.HasProperty(CardCoreCutId) && m.GetFloat(CardCoreCutId) >= 1.5f) return false;
             pass = m.FindPass(CardCorePassName);
             return pass >= 0;
         }
@@ -270,7 +272,7 @@ namespace FFXU.Runtime
             if (blended) s = StateOf(x, false);
             else if (layer || character) s = StateOf(new MaterialExtras(), layer);
             if (coverage) { s.Blend = true; s.Src = BlendMode.SrcAlpha; s.Dst = BlendMode.OneMinusSrcAlpha; }
-            bool twoPassCard = UsesTwoPassCard(x, character, s.Post);
+            bool twoPassCard = UsesTwoPassCard(x, character, s);
             if (twoPassCard) s.Write = false;
             // lane B174: every other character material keeps FFXU's opaque, alpha-cut state but takes the game's own face
             // culling from its mapped pass (the game's DOUBLE_SIDED variant is "cull NONE": the flans' innards, robes, hair).

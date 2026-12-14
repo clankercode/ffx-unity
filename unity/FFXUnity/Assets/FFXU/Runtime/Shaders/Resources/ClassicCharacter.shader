@@ -210,8 +210,9 @@ Shader "FFXU/Classic/Character"
         Pass
         {
             // lane B336: solid core of ordered character cards (c.a * MaterialColour.a >= _CardCoreCut), drawn opaque
-            // with ZWrite On in AfterRenderingOpaques so overlapping hair/cloth layers sort by real depth before the
-            // soft non-depth-writing UniversalForward fringe blends over them. Placed last to preserve pass indices 0..6.
+            // with ZWrite On in BeforeRenderingTransparents (after AfterOpaque SSAO) so overlapping hair/cloth layers
+            // sort by real depth before the soft non-depth-writing UniversalForward fringe blends over them. Placed last
+            // to preserve pass indices 0..6.
             Name "FFXU_CardCore"
             Tags { "LightMode"="FFXU_CardCore" }
             Cull [_Cull]
