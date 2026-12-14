@@ -695,17 +695,26 @@ fn read_status_mask(mem: &impl Mem, i: u32, a: u32, dead: bool, stone: bool) -> 
     mask
 }
 
-/// Lane B292: an actor the game never lets anyone aim at, so FFXU shows no
-/// HP label, gauge or row for it. Its cursor flag `+0xdd9` (`STAT_CURSOR`,
-/// property 0x52) is 0: `MsGetCursorTarget` and `MsCheckTargetsGone` skip it.
-/// Battle setup sets the flag for every monster in the formation and the
-/// scripts clear it for parts and props that are not targets (Cid and the
-/// Magic Urn on the airship, Fire Rifles, the Oasis "???"); Sinscales and Gate
-/// Locks clear only `+0xdd2`/`+0xdd7` and stay targets. Also a monster slot
-/// whose ID (`+0xe`) is 0xffff: the formation leaves it empty, and
-/// `MsSetRamChrData` skips it, so its `+0xdc8` is stale from an earlier battle.
-fn not_a_target(index: u32, cursor: u8, id: u16) -> bool {
-    cursor == 0 || index >= 20 && id == 0xffff
+/// Lane B292 / B334: an actor that is not a real combat target, so FFXU shows
+/// no HP label, boss bar, fiend plate, gauge or Lua enemy row for it:
+/// - Its cursor flag `+0xdd9` (`STAT_CURSOR`, property `0x52`) is 0:
+///   `MsGetCursorTarget` and `MsCheckTargetsGone` skip it (Cid and the Magic
+///   Urn on the airship, Fire Rifles, the Oasis "???").
+/// - A monster slot (`>= 20`) whose ID (`+0xe`) is `0xffff`: the formation
+///   leaves it empty, and `MsSetRamChrData` skips it, so its `+0xdc8` is stale
+///   from an earlier battle.
+/// - Lane B334: a monster slot (`>= 20`) whose event-object flag `+0xddd`
+///   (`STAT_EVENT_CHR`, property `0x50`) is nonzero: interactive battlefield
+///   props excluded from all normal combat commands (`+0x1a` bit `0x800 == 0`:
+///   Attack, Scan, Skills, Specials, Items, White Magic, Overdrives) and
+///   targeted only by Trigger Commands or tier-1 elementals — across all 361
+///   monsters, Spectral Keeper's glyph circles (`m146`, `+0xdde = 0x3103` Move
+///   only), Oblitzerator's Crane (`m133`), and Evrae Altana's Gate Locks
+///   (`m162`/`m171`). Normal multi-part bosses (Sinscales `m115`, Gui
+///   Head/Arms, Mortibody, Mortiorchis, Negator, Genais, Yu Pagodas, Penance
+///   Arms) keep `+0xddd == 0` and stay targets.
+fn not_a_target(index: u32, cursor: u8, id: u16, event_chr: u8) -> bool {
+    cursor == 0 || (index >= FIRST_MONSTER && (id == 0xffff || event_chr != 0))
 }
 
 fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
@@ -736,7 +745,7 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
             flags |= u8::from(stone) << 5;
             flags |= u8::from(limit_bar) << 6;
             let id: u16 = mem.read(a.wrapping_add(0xe));
-            flags |= u8::from(not_a_target(i, b(0xdd9), id)) << 7;
+            flags |= u8::from(not_a_target(i, b(0xdd9), id, b(0xddd))) << 7;
             let status_mask = read_status_mask(mem, i, a, dead, stone);
             let chara: u32 = mem.read(a);
             let slot = if chars != 0 && chara >= chars && (chara - chars).is_multiple_of(CHR_SIZE) {
@@ -2811,15 +2820,29 @@ mod tests {
         m.put(TOP + 21 * SIZE + 0xdd9, &[0]);
         assert_eq!(flags(&m, 21).unwrap() & 0x80, 0x80, "cursor flag 0: not a target");
         m.put(TOP + 21 * SIZE + 0xdd9, &[1]);
-        // a Sinscale or Gate Lock: STAT_EXIST_FLAG and the turn order cleared, still a target
+        // a Sinscale: STAT_EXIST_FLAG and the turn order cleared, STAT_EVENT_CHR clear -> stays a target
         m.put(TOP + 21 * SIZE + 0xdd2, &[0]);
         m.put(TOP + 21 * SIZE + 0xdd7, &[0]);
         let f = flags(&m, 21).unwrap();
         assert_eq!(f & 0x91, 0, "hidden part out of the turn order stays a target");
+        // lane B334: an event object (STAT_EVENT_CHR +0xddd != 0) such as Spectral Keeper's glyph circles (m146),
+        // Oblitzerator's Crane (m133) or Evrae Altana's Gate Locks (m162/m171) is never a combat target even with
+        // STAT_CURSOR set (only Trigger Commands like Move/Open lock/Use crane or tier-1 elementals aim at it).
+        m.put(TOP + 21 * SIZE + 0xddd, &[1]);
+        m.put(TOP + 21 * SIZE + 0xdde, &0x3103u16.to_le_bytes());
+        assert_eq!(flags(&m, 21).unwrap() & 0x80, 0x80, "event object (circle) with STAT_EVENT_CHR=1 is not a target");
+        m.put(TOP + 21 * SIZE + 0xdde, &0xffu16.to_le_bytes());
+        assert_eq!(flags(&m, 21).unwrap() & 0x80, 0x80, "event object (crane/gate lock) with STAT_EVENT_CHR=1 is not a target");
+        m.put(TOP + 21 * SIZE + 0xddd, &[0]);
+        assert_eq!(flags(&m, 21).unwrap() & 0x80, 0, "clearing STAT_EVENT_CHR restores target status");
+        // party actors are never suppressed by STAT_EVENT_CHR
+        m.put(TOP + 0xddd, &[1]);
+        assert_eq!(flags(&m, 0).unwrap() & 0x80, 0, "party actor stays a target even with +0xddd=1");
+        m.put(TOP + 0xddd, &[0]);
         // a slot the formation leaves empty (ID 0xffff) whose +0xdc8 is left from an earlier battle
         m.put(TOP + 21 * SIZE + 0xe, &0xffffu16.to_le_bytes());
         assert_eq!(flags(&m, 21).unwrap() & 0x80, 0x80, "an empty monster slot is not a target");
-        assert!(!not_a_target(0, 1, 0xffff), "a party actor is never an empty monster slot");
+        assert!(!not_a_target(0, 1, 0xffff, 1), "a party actor is never an empty monster slot or event object");
     }
 
     #[test]

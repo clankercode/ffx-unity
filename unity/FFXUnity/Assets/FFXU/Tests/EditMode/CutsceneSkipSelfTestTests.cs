@@ -145,7 +145,7 @@ namespace FFXU.Tests
             int saved = GameInput.DroppedTapScan;
             try
             {
-                var input = new GameInput();
+                using var input = new GameInput();
                 GameInput.DroppedTapScan = Confirm;
                 input.TapUpdates(Confirm, 1);
                 Assert.That(input.IsScanTapBusy(Confirm), Is.False, "the planted stall drops Confirm taps");

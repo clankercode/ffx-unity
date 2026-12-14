@@ -71,11 +71,13 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>Lane B272: Enemy overdrive bar flag (<c>MsGetChrLimitBarFlag</c> gates, bit 0x40).</summary>
         public bool LimitBar => (Flags & 0x40) != 0;
         /// <summary>
-        /// Lane B292: the game never lets anyone aim at this actor (native flag bit 0x80): its cursor flag <c>+0xdd9</c>
-        /// (<c>STAT_CURSOR</c>, the one <c>MsGetCursorTarget</c> reads) is 0, as scripts set it for props and parts that
-        /// die with their holder (the airship's Cid and Magic Urn, Fire Rifles, the Oasis "???"), or the monster slot is
-        /// empty in this formation and left from an earlier battle. Hidden parts that stay targets (Sinscales, Gate
-        /// Locks) keep it clear. Always clear from an older library.
+        /// Lane B292 / B334: not a combat target (native flag bit 0x80): its cursor flag <c>+0xdd9</c>
+        /// (<c>STAT_CURSOR</c>, read by <c>MsGetCursorTarget</c>) is 0 (the airship's Cid and Magic Urn, Fire Rifles,
+        /// the Oasis "???"), the monster slot is empty (<c>0xffff</c>) and left from an earlier battle, or (lane B334)
+        /// the monster is an event object (<c>+0xddd</c> <c>STAT_EVENT_CHR != 0</c>: Spectral Keeper's glyph circles
+        /// <c>m146</c>, Oblitzerator's Crane <c>m133</c>, Evrae Altana's Gate Locks <c>m162</c>/<c>m171</c>) that normal
+        /// combat commands (<c>+0x1a</c> bit <c>0x800 == 0</c>) cannot target. Hidden combat parts (Sinscales, Gui
+        /// Head/Arms, Mortibody, etc.) keep it clear. Always clear from an older library.
         /// </summary>
         public bool NotTarget => (Flags & 0x80) != 0;
         /// <summary>

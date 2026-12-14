@@ -112,6 +112,11 @@ namespace FFXU.Runtime.UI.Cloister
             _flagError = ReadFlag("cloister-expect-room", 1, out _wantRoom) ?? ReadFlag("cloister-max-story", 1, out _maxStory)
                 ?? ReadFlag("cloister-expect-battle", 1, out _battleWait);
             _menuConfirm = GameSettings.Flag("cloister-menu-confirm");
+            // Lane B332: --cloister-unfocused drops the window's focus when the skip starts and keeps it unfocused until the
+            // skip ends; --cloister-plant-hold refuses the host's auto-input hold, as before the lane, so the check must fail
+            _unfocused = GameSettings.Flag("cloister-unfocused");
+            GameHost.PlantNoAutoInput = GameSettings.Flag("cloister-plant-hold");
+            if (GameHost.PlantNoAutoInput) Debug.Log("ffx selftest-cloister: --cloister-plant-hold: the host's auto-input hold is refused (the fault this check must find)");
             if (_menuConfirm) Debug.Log("ffx selftest-cloister: --cloister-menu-confirm on");
             if (GameSettings.Arg("cloister-walk") is { Length: > 0 } walkArg)
             {
@@ -299,6 +304,12 @@ namespace FFXU.Runtime.UI.Cloister
                         Finish(false, $"PickChoice({choice}) refused (grey1={cl.Choice1Greyed})");
                         return;
                     }
+                    if (_unfocused && choice != 2 && GameHost.Instance is { } skipHost)
+                    {
+                        _unfocusedSkip = true; _unfocusedAt = now; _tapsAt = cl.Taps;
+                        skipHost.ForceFocusForTest(false);
+                        Debug.Log($"ffx selftest-cloister: --cloister-unfocused: the window lost the focus when the skip started (focused={skipHost.Focused}, auto input {skipHost.AutoInputHeld})");
+                    }
                     _phase = choice == 2 ? Phase.WaitManual : Phase.WaitSkip;
                     _phaseAt = now;
                     break;
@@ -323,6 +334,11 @@ namespace FFXU.Runtime.UI.Cloister
                     break;
 
                 case Phase.WaitSkip:
+                    if (_unfocusedSkip && GameHost.Instance is { } uh)
+                    {
+                        _sawHold |= uh.AutoInputHeld;
+                        if (!uh.Focused) _tapsUnfocused = cl.Taps - _tapsAt;
+                    }
                     if (st.Room == _startRoom && st.ChestOpen) _sawChestOpenInTrial = true;
                     if (st.Room == _startRoom && st.RoomFlagOpen) _sawRoomFlagOpenInTrial = true;
                     if (st.UsedFallback) _sawFallback = true;
@@ -1216,8 +1232,25 @@ namespace FFXU.Runtime.UI.Cloister
             Finish(true, detail);
         }
 
+        private bool _unfocused, _unfocusedSkip, _sawHold;
+        private double _unfocusedAt;
+        private int _tapsAt, _tapsUnfocused;
+
         private void Finish(bool pass, string detail)
         {
+            // Lane B332: --cloister-unfocused settles its verdict before the result is logged
+            if (_unfocused)
+            {
+                _unfocused = false;
+                GameHost.PlantNoAutoInput = false;
+                GameHost.Instance?.ForceFocusForTest(true); // the window's focus back for the exit
+                if (_unfocusedSkip)
+                {
+                    if (GameHost.Instance is { AutoInputHeld: true }) { pass = false; detail = "the skip's input hold outlived it; " + detail; }
+                    else if (pass && !_sawHold) { pass = false; detail = "--cloister-unfocused: the skip held no auto input while the window was unfocused; " + detail; }
+                    else if (pass) detail = $"--cloister-unfocused: the skip ran {Time.realtimeSinceStartupAsDouble - _unfocusedAt:F2} s with the window unfocused, {_tapsUnfocused} Confirm tap(s), auto input held; " + detail;
+                }
+            }
             if (_finished) return;
             _finished = true;
             if ((_mode == "reach" || _walkTargets.Count > 0) && GameHost.Instance?.Game is { } game)

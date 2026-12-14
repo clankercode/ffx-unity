@@ -48,6 +48,8 @@ mod status_overdrive; // lane B162 (status-page): Triangle › Status & Overdriv
 mod hidden; // lane B69 (hidden-power): the game's picture work stops while minimized
 mod hook_census; // lane B255 (hook-census): opt-in per-hook fire counts across every table hook
 mod host_cost; // lane N3 (host-cost): where a frame's time goes
+mod input_timing; // lane B333 (double-input-speed): real-time input repeat clock and TOGetPadStatus edge continuity
+mod input_trace; // lane B333 (double-input-speed): opt-in per-update pad trace
 mod load_stalls; // lane B206 (load-stalls): boot and room-load main-thread stall fixes
 mod keys;
 mod layer_state; // lane B164 (water-edges): 2D layer runtime alpha, offset/scale, UI prerender flags

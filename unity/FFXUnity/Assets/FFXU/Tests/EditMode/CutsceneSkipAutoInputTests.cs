@@ -208,7 +208,7 @@ namespace FFXU.Tests
         public void WhileOnlyFfxuSendsInputItsTapGoesAndNoPlayersKeyIsSent()
         {
             int confirm = CutsceneSkip.ConfirmScan;
-            var input = new GameInput();
+            using var input = new GameInput();
             input.TapUpdates(confirm, 2);
             // unfocused, FFXU sending input: the queued Confirm goes down at once and is up again two updates later
             Assert.That(input.KeyThisFrame(confirm, playerDown: false, taps: true, update: 10, now: 0, paused: false), Is.True);
@@ -254,10 +254,12 @@ namespace FFXU.Tests
             Assert.That(poll, Does.Contain("PadPoll(game, canSend);"), "the pads");
             Assert.That(poll, Does.Contain("KeyThisFrame(i, down[i], taps, update, now, paused);"), "the keys' answer");
             // each read once, in those lines: nothing else in the frame's turn reads a device or one of the gates
+            Assert.That(poll, Does.Contain("if (!canSend && _hasPendingKeyTransitions) ClearPendingKeyTransitions();"), "pending sub-frame holds clear off-gate");
+            Assert.That(poll, Does.Contain("CollectSameFrameKeyTransitions(keyboard, canSend, suppressDir, horizontalNav, ref anyRealKey);"), "same-frame key transitions");
             Assert.That(Count(poll, "Mouse.current"), Is.EqualTo(1));
             Assert.That(Count(poll, "MousePoll("), Is.EqualTo(1));
             Assert.That(Count(poll, "PadPoll("), Is.EqualTo(1));
-            Assert.That(Count(poll, "canSend"), Is.EqualTo(7), "the gate, the keys, WASD, three later checks, mouse, pads");
+            Assert.That(Count(poll, "canSend"), Is.EqualTo(9), "the gate, the keys, pending-transition clear, same-frame transitions, WASD, two direction checks, mouse, pads");
             Assert.That(Count(poll, "taps"), Is.EqualTo(2), "Gates' answer and the keys' use of it");
             Assert.That(Count(poll, "player"), Is.EqualTo(2), "Gates' answer and the gate");
         }

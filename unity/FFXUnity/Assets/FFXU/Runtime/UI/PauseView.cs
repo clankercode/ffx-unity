@@ -161,7 +161,7 @@ namespace FFXU.Runtime.UI
         internal bool Skipping => _skip.Active;
         /// <summary>Lane B322: true while this view holds the host's auto-input for a running skip (its Confirm taps
         /// and its speed go on in an unfocused window; the player's own keys still wait for the focus).</summary>
-        internal bool SkipInputHeld => _skipInput;
+        internal bool SkipInputHeld => _skipInput.Held;
         /// <summary>
         /// Lane B215: a speed chosen by hand while a cutscene skip runs (the operations menu's Speed row, a mod's
         /// speed request, the developer panel's field): the skip leaves it alone and it stays when the skip ends.
@@ -717,15 +717,14 @@ namespace FFXU.Runtime.UI
         /// chord again, Esc, the PC menu, the game stopping, this view's end), so the game is never left told its
         /// window is active with nobody sending input. When the host itself fails nothing ticks any more, so the host
         /// drops every hold itself (<see cref="GameHost.DropAutoInput"/>).
+        /// Lane B332 review: asked through <see cref="AutoInputHold"/>, as every other run is, not by an edge of its
+        /// own: the host also drops every hold when the UI's tick fails twice running and lets FFXU's own input come
+        /// back later, and a skip that goes on through that takes its hold again on its next tick. An edge of its own
+        /// believed the hold was still taken, and the skip's Confirm taps stopped for good in an unfocused window.
         /// </summary>
-        private void SyncSkipInput()
-        {
-            bool want = _skip.Active && _host != null;
-            if (want == _skipInput) return;
-            _skipInput = want;
-            _host?.HoldAutoInput(this, want);
-        }
-        private bool _skipInput;
+        private void SyncSkipInput() => _skipInput.Sync(_host, _skip.Active && _host != null);
+        /// <summary>Lane B332: the skip's auto-input hold, named for the host's log lines ("held by the cutscene skip").</summary>
+        private readonly AutoInputHold _skipInput = new("the cutscene skip");
 
         /// <summary>
         /// Lane B196: "Skip tutorial" (its button, End, L3, or the auto-skip setting). Starts the cutscene skip's tutorial
@@ -1190,7 +1189,7 @@ namespace FFXU.Runtime.UI
         public void Dispose()
         {
             if (_skip.Active) _skip.Cancel(_setSpeed, CutsceneSkip.StopReason.GameStopped, _clearTap);
-            if (_skipInput) { _skipInput = false; _host?.HoldAutoInput(this, false); }
+            _skipInput.Release();
             if (_open) Resume();
             _background.Dispose();
             Measurements?.Dispose();

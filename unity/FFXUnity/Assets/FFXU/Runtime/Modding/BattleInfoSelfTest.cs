@@ -688,8 +688,11 @@ namespace FFXU.Modding
 
         // ---- Mode 5: not-target (lane B292: no label, gauge or Lua row over an actor the game won't let you aim at) --
 
-        private int _ntChecks;
+        private int _ntChecks, _ntHidden, _ntKept, _ntTriggerActor = -1, _ntTriggerCmd = -1, _ntLoggedDepth = -1;
+        private bool _ntLoggedTargetPick;
         private double _ntNextWait;
+        private uint _ntLastNumUpdate;
+        private readonly List<int> _ntTargets = new(), _ntOtherTargets = new();
 
         private void TickNotTarget(GameHost host, Snapshot s, double now)
         {
@@ -698,6 +701,13 @@ namespace FFXU.Modding
             var m = s.Menus;
             var mr = ModRuntime.Instance;
             if (!EnterBattle(host, s, now)) return;
+            if (s.Update != _ntLastNumUpdate && s.Effects.Numbers.Count > 0)
+            {
+                _ntLastNumUpdate = s.Update;
+                foreach (var n in s.Effects.Numbers)
+                    if (n.Age <= 1 && n.Value > 0)
+                        Debug.Log($"ffx battle-info: hit upd={s.Update} battler={n.Battler} val={n.Value} col={n.Colour} magic={s.Effects.Magic} acting={v.ActingActor} cmd=0x{v.ActingCommand:x4}");
+            }
             if (now >= _ntNextWait)
             {
                 _ntNextWait = now + 5.0;
@@ -706,21 +716,29 @@ namespace FFXU.Modding
                           $"battlers={v.BattlerCount} phase={_phase}");
             }
             if (mr == null || !mr.On || !data.Available || !v.InBattle) return;
+            if (_phase >= 6)
+            {
+                TickNotTargetTrigger(host, s, v, m, now);
+                return;
+            }
             if (m.BattleWindow == 0 || m.BattleDepth != 0 || v.ActingActor != BattleView.NoActor || now - _phaseAt < 1.5) return;
-            // every update: no actor the game won't aim at is listed, labelled or given a gauge; every real target is listed
-            int hidden = 0, kept = 0;
+            // every update: no actor the game won't aim at is listed, labelled, plated or given a gauge; every real target is listed
+            int hidden = 0, kept = 0, mined = 0;
             var line = new System.Text.StringBuilder();
             for (int i = 0; i < v.BattlerCount; i++)
             {
                 var b = v.Battlers[i];
                 if (!b.Monster) continue;
-                bool listed = false, labelled = mr.DrawnTitle("encounters", "hp" + b.Index) != null;
+                bool listed = false, labelled = mr.DrawnTitle("encounters", "hp" + b.Index) != null, plated = false;
                 foreach (var mb in mr.State.Battlers) if (mb.Index == b.Index) { listed = true; break; }
-                line.Append($" #{b.Index}:{(b.NotTarget ? "not-target" : "target")}{(listed ? ",listed" : "")}{(labelled ? ",label" : "")}");
+                string plateId = "fiend_p_" + b.Index;
+                foreach (var p in mr.Host.HudPlates) if (p.ModId == "boss-bars" && p.Visible && p.Id == plateId) { plated = true; break; }
+                if (b.NotTarget && b.InOrder) mined++;
+                line.Append($" #{b.Index}(m{b.Id & 0xfff:d3},f=0x{b.Flags:x2}):{(b.NotTarget ? "not-target" : "target")}{(listed ? ",listed" : "")}{(labelled ? ",label" : "")}{(plated ? ",plate" : "")}{(b.InOrder ? ",ctb" : "")}");
                 if (b.NotTarget)
                 {
                     hidden++;
-                    if (listed || labelled || EnemyLimitRules.ShouldShow(b, v.BattleActive, s.Effects.Magic))
+                    if (listed || labelled || plated || EnemyLimitRules.ShouldShow(b, v.BattleActive, s.Effects.Magic))
                     { Finish(false, $"not-target #{b.Index} shown:{line}"); return; }
                 }
                 else if (!b.Dead)
@@ -729,10 +747,11 @@ namespace FFXU.Modding
                     if (!listed) { Finish(false, $"target #{b.Index} missing from ffxu.state.battlers:{line}"); return; }
                 }
             }
+            bool bossBar = mr.HudView != null && mr.HudView.TryGetGroupShown("boss-bars", "boss", out _, out _);
             switch (_phase)
             {
                 case 0:
-                    Debug.Log($"ffx battle-info: not-target hidden={hidden} kept={kept} windows={mr.WindowsShown}:{line}");
+                    Debug.Log($"ffx battle-info: not-target hidden={hidden} kept={kept} windows={mr.WindowsShown} plates={mr.HudPlatesShown} bossBar={bossBar}:{line}");
                     if (hidden == 0 && GameSettings.Flag("not-target-expect")) { Finish(false, "no not-target slot in this battle:" + line); return; }
                     Shot("not-target-remastered", 6);
                     Go(1, now);
@@ -745,7 +764,160 @@ namespace FFXU.Modding
                 case 2:
                     LiveLook.Set(false, "selftest");
                     if (++_ntChecks < 3) { Go(2, now); _phaseAt = now - 1.0; return; }
-                    Finish(true, $"not-target PASS (hidden={hidden} kept={kept}{line})");
+                    _ntHidden = hidden;
+                    _ntKept = kept;
+                    if (GameSettings.Flag("not-target-mines"))
+                    {
+                        Go(3, now);
+                        break;
+                    }
+                    if (GameSettings.Flag("not-target-trigger"))
+                    {
+                        Go(6, now);
+                        break;
+                    }
+                    Finish(true, $"not-target PASS (hidden={hidden} kept={kept} plates={mr.HudPlatesShown} bossBar={bossBar}{line})");
+                    break;
+                case 3:
+                    // Wait for Spectral Keeper to lay Glyph Mines (mined circles enter CTB order with InOrder=true while staying NotTarget)
+                    if (mined > 0)
+                    {
+                        if (_spedUp) { _spedUp = false; host.Game!.SetSpeed(1.0); }
+                        var eff = new System.Text.StringBuilder();
+                        foreach (var e in s.Effects.Running)
+                            eff.Append($" [{e.Slot}:id=0x{e.Id:x8},chr={e.Character},k={e.Kind},end={e.Ended}]");
+                        Debug.Log($"ffx battle-info: mines active mined={mined} running={s.Effects.Running.Count} magic={s.Effects.Magic} plates={mr.HudPlatesShown} bossBar={bossBar}:{eff} |{line}");
+                        Shot("mines-remastered", 6);
+                        Go(4, now);
+                        break;
+                    }
+                    // Keep party alive with Supercharge (F2 = 0x3c) and 2x speed while Defending to Spectral Keeper's Glyph Mine turn
+                    if (!s.Boosters.Powerup) { Tap(host, s, 0x3c, now, 0.5); break; }
+                    if (!_spedUp) { _spedUp = true; host.Game!.SetSpeed(2.0); }
+                    Tap(host, s, Defend, now, 0.4);
+                    break;
+                case 4:
+                    LiveLook.Set(true, "selftest");
+                    Shot("mines-classic", 8);
+                    Go(5, now);
+                    break;
+                case 5:
+                    LiveLook.Set(false, "selftest");
+                    if (GameSettings.Flag("not-target-trigger"))
+                    {
+                        Go(6, now);
+                        break;
+                    }
+                    Finish(true, $"not-target+mines PASS (hidden={hidden} kept={kept} mined={mined} plates={mr.HudPlatesShown} bossBar={bossBar}{line})");
+                    break;
+            }
+        }
+
+        private void TickNotTargetTrigger(GameHost host, Snapshot s, BattleView v, Menus m, double now)
+        {
+            if (now - _phaseAt > 25.0)
+            {
+                Finish(false, $"not-target-trigger stalled in phase={_phase} window={m.BattleWindow} depth={m.BattleDepth} targetOpen={m.BattleTarget.Open} acting={v.ActingActor} cmd=0x{v.ActingCommand:x4}");
+                return;
+            }
+            // Observe Trigger Command execution as soon as the actor begins it
+            if (_phase >= 7 && v.ActingActor != BattleView.NoActor && v.ActingCommand != 0xffff
+                && (v.ActingCommand == _ntTriggerCmd || (v.ActingCommand >= 0x3100 && v.ActingCommand < 0x3200)))
+            {
+                Debug.Log($"ffx battle-info: trigger used actor={v.ActingActor} cmd=0x{v.ActingCommand:x4} targets=0x{v.ActingTargets:x8}");
+                Finish(true, $"not-target+trigger PASS (hidden={_ntHidden} kept={_ntKept} actor={v.ActingActor} trigger=0x{v.ActingCommand:x4} targets=0x{v.ActingTargets:x8})");
+                return;
+            }
+            switch (_phase)
+            {
+                case 6:
+                    // Wait for a party turn with TriggerReady (Defend other turns, e.g. Yuna before Tidus in Oblitzerator/Evrae Altana)
+                    if (m.BattleWindow == 0 || v.ActingActor != BattleView.NoActor) return;
+                    if (m.BattleDepth >= 1 && v.List.Open)
+                    {
+                        Go(7, now);
+                        break;
+                    }
+                    var active = v.Find(m.BattleCharacter);
+                    if (active == null) return;
+                    if (active.TriggerReady)
+                    {
+                        _ntTriggerActor = active.Index;
+                        _ntTriggerCmd = -1;
+                        _ntLoggedDepth = -1;
+                        _ntLoggedTargetPick = false;
+                        Tap(host, s, Left, now, 0.45);
+                    }
+                    else
+                    {
+                        Tap(host, s, Defend, now, 0.45);
+                    }
+                    break;
+                case 7:
+                    // Left page / Trigger Command list open: choose the usable non-Overdrive Trigger Command cell
+                    if (m.BattleTarget.Open)
+                    {
+                        Go(8, now);
+                        break;
+                    }
+                    if (!v.List.Open || v.List.Count <= 0) return;
+                    int want = -1;
+                    for (int i = 0; i < v.List.Count; i++)
+                    {
+                        var c = v.List.Cells[i];
+                        if (c.Id == ListCell.Empty || c.Usable < 0 || c.Overdrive) continue;
+                        if (c.Id >= 0x3100 && c.Id < 0x3200) { want = i; break; }
+                        if (want < 0) want = i;
+                    }
+                    if (want < 0)
+                    {
+                        Finish(false, $"not-target-trigger: no usable Trigger Command cell in depth={m.BattleDepth} win=0x{v.List.Window:x} count={v.List.Count}");
+                        return;
+                    }
+                    var chosen = v.List.Cells[want];
+                    if (chosen.Id >= 0x3100 && chosen.Id < 0x3200) _ntTriggerCmd = chosen.Id;
+                    if (_ntLoggedDepth != m.BattleDepth)
+                    {
+                        _ntLoggedDepth = m.BattleDepth;
+                        Debug.Log($"ffx battle-info: trigger menu actor={_ntTriggerActor} depth={m.BattleDepth} win=0x{v.List.Window:x} count={v.List.Count} cursor={v.List.Cursor} want={want} id=0x{chosen.Id:x4}");
+                    }
+                    if (v.List.Cursor < want) Tap(host, s, Down, now, 0.35);
+                    else if (v.List.Cursor > want) Tap(host, s, Up, now, 0.35);
+                    else Tap(host, s, Confirm, now, 0.45);
+                    break;
+                case 8:
+                    // Target selection open: confirm at least one NotTarget event prop is targetable, then confirm the command
+                    if (!m.BattleTarget.Open)
+                    {
+                        Go(9, now);
+                        break;
+                    }
+                    if (!_ntLoggedTargetPick)
+                    {
+                        TargetList.Build(v, m.BattleTarget, s.Battlers, _ntTargets, _ntOtherTargets);
+                        int ntCount = 0;
+                        var tsb = new System.Text.StringBuilder();
+                        for (int i = 0; i < _ntTargets.Count; i++)
+                        {
+                            int idx = _ntTargets[i];
+                            var bi = v.Find(idx);
+                            if (bi != null && bi.NotTarget) ntCount++;
+                            if (i > 0) tsb.Append(',');
+                            tsb.Append('#').Append(idx);
+                            if (bi != null && bi.NotTarget) tsb.Append("(not-target)");
+                        }
+                        Debug.Log($"ffx battle-info: trigger target-pick actor={_ntTriggerActor} cmd=0x{_ntTriggerCmd:x4} side={m.BattleTarget.Side} targets=[{tsb}] notTarget={ntCount}");
+                        _ntLoggedTargetPick = true;
+                        if (ntCount == 0)
+                        {
+                            Finish(false, $"not-target-trigger: no NotTarget event prop in target list [{tsb}] for cmd=0x{_ntTriggerCmd:x4}");
+                            return;
+                        }
+                    }
+                    Tap(host, s, Confirm, now, 0.45);
+                    break;
+                case 9:
+                    // Waiting for ActingCommand to reflect the confirmed Trigger Command
                     break;
             }
         }

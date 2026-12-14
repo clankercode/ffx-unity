@@ -17,6 +17,13 @@ namespace FFXU.Runtime.UI.Blitz
         public const string OffLabel = "Off";
         public const string RowName = "Auto Tech Copy";
         public const string Note = "Presses Tech Copy for you when the chance comes; the copy can still fail.";
+        /// <summary>The match record's flag for "FFXU holds Confirm" (<see cref="BlitzState.TechCopyFlags"/>).</summary>
+        internal const byte HoldingConfirm = 0x02;
+        /// <summary>
+        /// Lane B332: whether auto Tech Copy is sending input now (the native core holds the game's Confirm in a Tech Copy
+        /// window). While it is, <c>Ui</c> holds the host's auto-input, so the key is read in an unfocused window too.
+        /// </summary>
+        internal static bool SendsInput(BlitzState s) => s.Active && (s.TechCopyFlags & HoldingConfirm) != 0;
 
         /// <summary>Command-line override, read once per run, or null.</summary>
         internal static readonly bool? Forced = ResolveOverride(GameSettings.Arg(ArgName), GameSettings.Flag(ArgName));

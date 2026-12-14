@@ -4,6 +4,11 @@
 /* Development only. Call before ffxu_start to report Atel waits once per stall. */
 void ffxu_enable_atel_stall_check(void);
 
+/* Lane B333 (double-input-speed): drains per-update pad trace samples (active
+ * only when FFXU_INPUT_TRACE=1 was set before ffxu_start). Returns the text's
+ * length; a short buffer is left unwritten. */
+int32_t ffxu_input_trace_drain(char *buf, uint32_t cap);
+
 /* What the host has used of the game's memory, as JSON:
  * heap_size, heap_used (where the heap's last block ends), heap_from ("walk":
  * a walk of the blocks of a heap that gives a freed block only to a request

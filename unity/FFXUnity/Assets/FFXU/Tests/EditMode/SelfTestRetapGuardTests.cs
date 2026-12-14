@@ -78,7 +78,7 @@ namespace FFXU.Tests
         [Test]
         public void TapIfIdleQueuesWhenIdleAndSkipsWhileQueuedHeldOrReleasing()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             Assert.That(input.IsScanTapBusy(TriangleScan, 10.0), Is.False, "fresh scan starts idle");
 
             // Idle scan accepts the first tap and immediately becomes busy (queued).
@@ -116,7 +116,7 @@ namespace FFXU.Tests
         [Test]
         public void TapIfIdleRespectsWallTimedTapAndKeepsOtherScansIndependent()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             input.Tap(TriangleScan, 10.5);
 
             Assert.That(SelfTestInput.TapIfIdle(input, TriangleScan, 2, 10.2), Is.False,
@@ -130,7 +130,7 @@ namespace FFXU.Tests
         [Test]
         public void TapIfIdleRejectsInvalidScans()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             Assert.That(SelfTestInput.TapIfIdle(input, -1, 2, 10.0), Is.False);
             Assert.That(SelfTestInput.TapIfIdle(input, 0, 2, 10.0), Is.False);
             Assert.That(SelfTestInput.TapIfIdle(input, 1, 2, 10.0), Is.False);
@@ -143,7 +143,7 @@ namespace FFXU.Tests
             // The planted-stall scan (--skip-plant-stall, lane B213): GameInput drops its presses, so none is queued,
             // and a caller that advances its retry clock only on a queued press must not hear that one went out. A
             // caller that read `true` here would wait on a press that never existed.
-            var input = new GameInput();
+            using var input = new GameInput();
             int dropped = GameInput.DroppedTapScan;
             try
             {
@@ -163,7 +163,7 @@ namespace FFXU.Tests
         [Test]
         public void ScanTapRetryTryTapSkipsWhileBusyAcrossSlowBoxHitchAndRetriesOnceIdle()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             var retry = new SelfTestInput.ScanTapRetry();
 
             // First call fires immediately and queues 1 press (3 updates hold).
@@ -193,7 +193,7 @@ namespace FFXU.Tests
         [Test]
         public void ScanTapRetryTryTapStillRetriesWhilePausedAfterTapExpires()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             var retry = new SelfTestInput.ScanTapRetry();
 
             Assert.That(retry.TryTap(input, 18, 0x30, 200, 20.0, holdUpdates: 3), Is.True);
