@@ -53,7 +53,7 @@ namespace FFXU.Runtime.SelfTests
         private double _seconds, _deadline, _nextTap, _lastDump, _hintSince, _phaseUntil;
         private string _lastLabels = "";
         private int _cycle, _device, _settle, _hintWindow = -1;
-        private bool _done, _dump, _capturing, _blocksOk = true;
+        private bool _done, _dump, _capturing, _classicShot, _blocksOk = true;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -196,6 +196,20 @@ namespace FFXU.Runtime.SelfTests
                 ButtonGlyphs.UseForTest(Devices[0]);
                 Debug.Log($"{Tag}u={s.Update} hint open {now - _hintSince:F2} s: the labels per device follow");
             }
+            if (_classicShot)
+            {
+                if (!ClassicReady(ui) && ++_settle <= 6) return;
+                string cblock = Describe(ui, PromptDevice.Keyboard, out bool cok);
+                _blocksOk &= cok;
+                Debug.Log($"{Tag}u={s.Update} device=keyboard-classic {Placed(ui, _hintWindow)} {cblock}");
+                ScreenCapture.CaptureScreenshot(Path.Combine(_dir, "swim-hint-classic.png"));
+                Debug.Log($"{Tag}u={s.Update} shot swim-hint-classic.png");
+                FFXU.Runtime.Looks.LiveLook.Set(false, "swim-hint");
+                Finish(_blocksOk, _blocksOk
+                    ? $"{Devices.Length} device picture(s) + classic of window {_hintWindow}: its keys per device, left-aligned, white fill, corner margin"
+                    : "the hint failed a layout, colour or margin check (see the key block lines)");
+                return;
+            }
             device = Devices[_device];
             if (!DrawnFor(ui, device) && ++_settle <= 6) return;
             string name = DeviceNames[_device];
@@ -207,14 +221,21 @@ namespace FFXU.Runtime.SelfTests
             Debug.Log($"{Tag}u={s.Update} shot swim-hint-{name}.png");
             if (++_device >= Devices.Length)
             {
-                Finish(_blocksOk, _blocksOk
-                    ? $"{Devices.Length} device picture(s) of window {_hintWindow}: its keys per device, left-aligned"
-                    : "the hint is not a left-aligned block of key badges (see the key block lines)");
+                _classicShot = true;
+                ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+                FFXU.Runtime.Looks.LiveLook.Set(true, "swim-hint");
+                _settle = 0;
                 return;
             }
             ButtonGlyphs.UseForTest(Devices[_device]);
             _settle = 0;
         }
+
+        private bool ClassicReady(Ui ui) =>
+            DrawnFor(ui, PromptDevice.Keyboard)
+            && ui.Messages.KeyHintForTest(_hintWindow, out var badges, out _)
+            && badges.Length == 2
+            && badges[0].resolvedStyle.borderTopLeftRadius <= 0.1f;
 
         /// <summary>
         /// Whether the hint's badges already name this device's keys (Square, Cross): a switch is drawn an update
@@ -325,11 +346,19 @@ namespace FFXU.Runtime.SelfTests
                 text.Append('"').Append(words[i].text).Append('"').Append(Box(words[i]));
             }
             text.Append(']');
+            var fill = words[0].parent?.Q<Label>(className: "message-fill");
+            bool fillOk = fill != null && fill.resolvedStyle.display == DisplayStyle.Flex
+                && fill.resolvedStyle.color.r > 0.9f && fill.resolvedStyle.color.g > 0.9f && fill.resolvedStyle.color.b > 0.9f;
+            bool marginOk = ui.Messages.BoundsForTest(_hintWindow, out var panel, out var view)
+                && view.x - panel.xMax >= 20f && view.x - panel.xMax <= 40f
+                && view.y - panel.yMax >= 20f && view.y - panel.yMax <= 40f;
+            text.Append(" fillOk=").Append(fillOk).Append(" marginOk=").Append(marginOk);
             ok = badges[0].text == ButtonGlyphs.Label(GameButton.Square, device)
                 && badges[1].text == ButtonGlyphs.Label(GameButton.Cross, device)
                 && LeftAligned(badges) && LeftAligned(words)
                 && words[0].worldBound.xMin >= badges[0].worldBound.xMax
-                && badges[1].worldBound.yMin >= badges[0].worldBound.yMax - 1f;
+                && badges[1].worldBound.yMin >= badges[0].worldBound.yMax - 1f
+                && fillOk && marginOk;
             return text.ToString();
         }
 
