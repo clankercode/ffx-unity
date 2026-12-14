@@ -318,6 +318,10 @@ namespace FFXU.Runtime.UI
             Choice(GraphicsPage, "Skip FMV button", () => OnOff(SkipFmvEffective()),
                 _ => { if (SkipFmvOverridden) return; _prefs.SkipFmvButton = !_prefs.SkipFmvButton; },
                 commandLine: SkipFmvOverridden);
+            // lane B344 (cutscene-skip-fast): "Skip cutscene" button over in-engine cutscenes (after 4 s, while the mouse moves)
+            Choice(GraphicsPage, "Skip cutscene button", () => OnOff(SkipCutsceneEffective()),
+                _ => { if (SkipCutsceneOverridden) return; _prefs.SkipCutsceneButton = !_prefs.SkipCutsceneButton; },
+                commandLine: SkipCutsceneOverridden);
             // lane B119 (movie-fsr3): live AMD FSR 3 30 -> 60 fps movie frame generation (default On, Remastered only)
             bool movieFgCli = Looks.FrameGen.MovieFrameGenRuntime.CliOverride.HasValue;
             Choice(GraphicsPage, "60 fps movies",
@@ -545,6 +549,12 @@ namespace FFXU.Runtime.UI
         private bool SkipFmvEffective() => SkipFmvArgForTest != null
             ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
             : Run().SkipFmvButton;
+
+        internal static string SkipCutsceneArgForTest;
+        private static bool SkipCutsceneOverridden => (SkipCutsceneArgForTest ?? GameSettings.Arg("skip-cutscene-button")) != null;
+        private bool SkipCutsceneEffective() => SkipCutsceneArgForTest != null
+            ? SkipCutsceneButton.SettingEnabled(_prefs.SkipCutsceneButton, SkipCutsceneArgForTest)
+            : Run().SkipCutsceneButton;
 
         internal static string MessageSkipArgForTest;
         private static bool MessageSkipOverridden => MessageSkip.ParseClassic(MessageSkipArgForTest ?? GameSettings.Arg("message-skip")).HasValue;

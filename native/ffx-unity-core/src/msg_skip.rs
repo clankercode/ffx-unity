@@ -138,12 +138,30 @@ pub fn fast_enabled() -> bool {
     FAST_ENABLED.load(Ordering::Acquire)
 }
 
-/// Review B294: whether FFXU's cutscene skip (`CutsceneSkip`, ×8) drives the scene. Set by C# each frame it changes.
+/// Review B294: whether FFXU's cutscene skip (`CutsceneSkip`) drives the scene. Set by C# each frame it changes.
 static CUTSCENE_SKIP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// Lane B344: whether FFXU's cutscene skip runs (read by `crate::cutscene_skip`'s pacer every update).
+#[must_use]
+pub fn cutscene_skip_active() -> bool {
+    CUTSCENE_SKIP_ACTIVE.load(Ordering::Acquire)
+}
+
+/// Lane B344: whether the per-page lock's hooks act: the Fast setting, or a running cutscene skip (which asks for
+/// every line to end as soon as the game allows, in Classic too: there the lock is waived only while it runs).
+fn hooks_on() -> bool {
+    fast_enabled() || cutscene_skip_active()
+}
 
 /// Review B294: tells the voice hold that FFXU's cutscene skip runs (`true`) or not (`false`).
 pub fn set_cutscene_skip_active(active: bool) {
-    CUTSCENE_SKIP_ACTIVE.store(active, Ordering::Release);
+    let was = CUTSCENE_SKIP_ACTIVE.swap(active, Ordering::AcqRel);
+    if active && !was {
+        // lane B344: a new skip's press count and choice flag start now, before the pacer's first update
+        crate::cutscene_skip::started();
+    } else if !active && was {
+        crate::cutscene_skip::stopped();
+    }
 }
 
 /// Review B294 + lane B307: whether a voiced line's end may be held (see `Slot::hold_voice_end`):
@@ -190,6 +208,8 @@ pub fn voice_x1_ms(win: u32, closed: bool) -> i32 {
 /// Clears per-session window tracking on game stop/restart (keeps setting).
 pub fn reset() {
     TRACE_TAIL.store(0, Ordering::Relaxed);
+    // review of lane B344: a skip a stopped game ended (C# could not push false) never runs into the next game
+    CUTSCENE_SKIP_ACTIVE.store(false, Ordering::Release);
     *lock() = Tracker::new();
 }
 
@@ -520,10 +540,19 @@ impl Slot {
         self.ticks_open >= self.fast_ticks && ms >= FLOOR_MS
     }
 
+    /// Lane B344: [`Slot::unlocked`], or always while FFXU's cutscene skip runs (`skip`): the skip asks for every
+    /// line to end as soon as the game allows, so neither the 1/10 lock nor the 150 ms floor holds it. A page with
+    /// another after it still turns one page per press ([`Slot::decide_press_in`]).
+    #[must_use]
+    pub const fn unlocked_in(&self, now_ms: u64, skip: bool) -> bool {
+        skip || self.unlocked(now_ms)
+    }
+
     /// What a Confirm press does to this window: `st2c` is the page's crawl
     /// state (`+0x2c`, 2 once the page is shown in full), `st2e` the text's
     /// (`+0x2e`, 3 once the last page is shown), `end_b` the byte the page ends
     /// at (`[+0x98]`, not 0 while another page follows).
+    #[cfg(test)]
     #[must_use]
     pub const fn decide_press(
         &self,
@@ -533,10 +562,25 @@ impl Slot {
         end_b: u8,
         atel_mode: u8,
     ) -> PressOutcome {
+        self.decide_press_in(now_ms, st2c, st2e, end_b, atel_mode, false)
+    }
+
+    /// [`Slot::decide_press`] with lane B344's `skip`: while FFXU's cutscene skip runs the lock is waived
+    /// ([`Slot::unlocked_in`]).
+    #[must_use]
+    pub const fn decide_press_in(
+        &self,
+        now_ms: u64,
+        st2c: u16,
+        st2e: u16,
+        end_b: u8,
+        atel_mode: u8,
+        skip: bool,
+    ) -> PressOutcome {
         if !self.active || !self.eligible || self.saw_voice {
             return PressOutcome::Ignore;
         }
-        if !self.unlocked(now_ms) {
+        if !self.unlocked_in(now_ms, skip) {
             return PressOutcome::FinishCrawlAndHold;
         }
         if end_b != 0 {
@@ -1016,12 +1060,12 @@ fn is_window_status_held(win: u32) -> bool {
     }
     let now_ms = wall_ms();
     let slot = lock().slots[win as usize];
-    slot.active && slot.eligible && !slot.saw_voice && slot.crawl_finished && !slot.unlocked(now_ms)
+    slot.active && slot.eligible && !slot.saw_voice && slot.crawl_finished && !slot.unlocked_in(now_ms, cutscene_skip_active())
 }
 
 fn on_get_message_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let mut ret = next.call(e, args);
-    if !e.is_main() || !fast_enabled() {
+    if !e.is_main() || !hooks_on() {
         return ret;
     }
     let win = args.arg(Conv::Cdecl, 0);
@@ -1035,7 +1079,7 @@ fn on_get_message_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 fn on_is_message_status3_pressed(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let mut ret = next.call(e, args);
-    if !e.is_main() || !fast_enabled() || ret.eax == 0 {
+    if !e.is_main() || !hooks_on() || ret.eax == 0 {
         return ret;
     }
     let win = args.arg(Conv::Cdecl, 0);
@@ -1057,7 +1101,7 @@ fn on_is_message_status3_pressed(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 fn on_atel_windows_busy(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let mut ret = next.call(e, args);
-    if !e.is_main() || !fast_enabled() {
+    if !e.is_main() || !hooks_on() {
         return ret;
     }
     let (block, force) = {
@@ -1091,7 +1135,7 @@ fn on_atel_windows_busy(e: &mut Exec, args: &Args, next: Next) -> Ret {
 
 fn on_get_control_pad_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
     let win = args.arg(Conv::Cdecl, 0);
-    if e.is_main() && fast_enabled() && win < 8 {
+    if e.is_main() && hooks_on() && win < 8 {
         let bit = 1u8 << win;
         if (lock().block_pad_mask & bit) != 0 {
             return Ret::eax(win);
@@ -1121,7 +1165,7 @@ fn on_get_control_pad_status(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 fn handle_confirm_press_before_ctrl_workers(e: &mut Exec, pass_id: u32, tick: u32, upd: u32) {
-    if !fast_enabled() {
+    if !hooks_on() {
         return;
     }
     // Fast path: with no pad press (including 100% of the 3-save sweep), do nothing.
@@ -1148,6 +1192,7 @@ fn handle_confirm_press_before_ctrl_workers(e: &mut Exec, pass_id: u32, tick: u3
         return;
     }
     let now_ms = wall_ms();
+    let skip = cutscene_skip_active();
     let slots_snapshot = lock().slots;
     let mut any_held = false;
     let mut any_dismissing = false;
@@ -1186,7 +1231,7 @@ fn handle_confirm_press_before_ctrl_workers(e: &mut Exec, pass_id: u32, tick: u3
         if !is_eligible(elig) || elig.atel_state != 2 || text_ptr != slot.text_ptr || mw == 0 {
             continue;
         }
-        match slot.decide_press(now_ms, st2c, st2e, end_b, elig.atel_mode) {
+        match slot.decide_press_in(now_ms, st2c, st2e, end_b, elig.atel_mode, skip) {
             PressOutcome::Ignore => {}
             PressOutcome::GameTurnsPage => {
                 // Lane B294: the game's own pad handler turns one page this tick; the new page
@@ -1587,6 +1632,13 @@ fn on_msg_close_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 #[cfg(test)]
+pub(crate) fn tests_lock() -> std::sync::MutexGuard<'static, ()> {
+    tests::HOOK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1851,6 +1903,24 @@ mod tests {
     /// Lane B294 (the owner, 2026-12-13, nagi00 at x2: "show half then when I confirm to continue it shows the
     /// next one briefly and closes it"): a press on a page with another after it never skips or closes; once the
     /// page is shown in full it is the game's own one-page turn, and each page has its own lock.
+    /// Lane B344: while the cutscene skip runs, a line ends as soon as the game allows: no 1/10 lock, no 150 ms
+    /// floor; a page with another after it still turns one page per press, and voiced/ineligible windows stay the
+    /// game's.
+    #[test]
+    fn the_cutscene_skip_waives_the_lock_but_never_skips_a_page() {
+        let s = Slot { active: true, eligible: true, fast_ticks: 9, opened_ms: 1_000, ticks_open: 0, ..Slot::default() };
+        assert_eq!(s.decide_press_in(1_001, 2, 3, 0, ATEL_MODE_WAITING, false), PressOutcome::FinishCrawlAndHold);
+        assert_eq!(s.decide_press_in(1_001, 2, 3, 0, ATEL_MODE_WAITING, true), PressOutcome::NaturalDismiss);
+        assert_eq!(s.decide_press_in(1_001, 1, 2, 0, 0, true), PressOutcome::FastForwardAndDismiss);
+        assert_eq!(s.decide_press_in(1_001, 1, 2, 0x31, 0, true), PressOutcome::FinishCrawlAndHold, "still crawling a page with more after it");
+        assert_eq!(s.decide_press_in(1_001, 2, 2, 0x31, 0, true), PressOutcome::GameTurnsPage, "one page per press");
+        assert!(s.unlocked_in(1_001, true) && !s.unlocked_in(1_001, false));
+        let voiced = Slot { saw_voice: true, ..s };
+        assert_eq!(voiced.decide_press_in(1_001, 2, 3, 0, ATEL_MODE_WAITING, true), PressOutcome::Ignore);
+        let other = Slot { eligible: false, ..s };
+        assert_eq!(other.decide_press_in(1_001, 2, 3, 0, ATEL_MODE_WAITING, true), PressOutcome::Ignore);
+    }
+
     #[test]
     fn a_press_never_skips_a_page_with_another_after_it() {
         let mut slot = Slot {
@@ -1919,7 +1989,7 @@ mod tests {
         register(&mut table);
     }
 
-    static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct HookTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 
