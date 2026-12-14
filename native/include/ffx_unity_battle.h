@@ -134,12 +134,15 @@ int32_t ffxu_battle_reserve_gear(ffxu_game *g, uint16_t *out, uint32_t cap);
  * Returns 1 with bytes, 0 without a game. The bytes stay valid until the next call. */
 int32_t ffxu_battle_aeons(ffxu_game *g, ffxu_buf *out);
 /* ffxu_battle_end_gear (lane B182): the battle results screen's gear won, with what each piece is, as
- * 20-byte records (as many as fit in cap bytes, at most 6), little-endian:
+ * 24-byte records (as many as fit in cap bytes, at most 6), little-endian:
  *      0 u16 id (MsGetSaveWeapon's, 0x7000 + i)   2 u16 w_name record   4 u8 character   5 u8 kind (1 armour)
  *      6 u8 formula   7 u8 power   8 u8 crit   9 u8 ability slots   10 4 x u16 auto-abilities (0x8000 + a_ability;
  *      0xff or 0 empty)   18 u16 0
+ *     20 u32 sell price (lane B360): what the weapon shop's Sell list pays (a quarter of the piece's value, at
+ *      least 1; 0 when its flags refuse); 0xffffffff until the shop has opened this game (it is the only menu
+ *      that reads the ability price table)
  * Read at each update boundary while the screen runs (g_TkMenuMainActiveMask bit 0x20000). Returns how many
- * records, 0 while the screen is closed or without a game, -1 when out is null or cap is below 20. */
+ * records, 0 while the screen is closed or without a game, -1 when out is null or cap is below 24. */
 int32_t ffxu_battle_end_gear(ffxu_game *g, uint8_t *out, uint32_t cap);
 /* ffxu_battle_scene (lane B320): MsGetBattleScene (field << 16 | formation), 0 outside battle or without a game. */
 uint32_t ffxu_battle_scene(ffxu_game *g);
