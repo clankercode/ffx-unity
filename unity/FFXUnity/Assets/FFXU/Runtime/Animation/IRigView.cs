@@ -197,9 +197,7 @@ namespace FFXU.Runtime.Animation
             var nodes = new Dictionary<int, Transform>();
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
             {
-                const string prefix = "SkeletonNode_";
-                if (t.name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && !nodes.ContainsKey(e))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e) && !nodes.ContainsKey(e))
                     nodes.Add(e, t);
             }
             foreach (var b in shown.Bones)
@@ -301,9 +299,7 @@ namespace FFXU.Runtime.Animation
             if (ReferenceEquals(Game, Shown) && _nodes.TryGetValue(gameElement, out var t))
                 for (t = t.parent; t != null; t = t.parent)
                 {
-                    const string prefix = "SkeletonNode_";
-                    if (!t.name.StartsWith(prefix, StringComparison.Ordinal)
-                        || !int.TryParse(t.name.AsSpan(prefix.Length), out int e)) continue;
+                    if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e)) continue;
                     string n = RigSeam.NameOn(Game, e);
                     if (n.Length > 0 && Posed(n)) return (n, e);
                 }

@@ -1053,5 +1053,106 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(rigidMesh);
             }
         }
+
+        [TestCase("SkeletonNode_0", true, 0)]
+        [TestCase("SkeletonNode_22", true, 22)]
+        [TestCase("SkeletonNode2_0", true, 0)]
+        [TestCase("SkeletonNode2_22", true, 22)]
+        [TestCase("SkeletonNode2_25", true, 25)]
+        [TestCase("SkeletonNode12_480", true, 480)]
+        [TestCase("SkeletonNode_", false, -1)]
+        [TestCase("SkeletonNode2_", false, -1)]
+        [TestCase("SkeletonNode_-1", false, -1)]
+        [TestCase("SkeletonNode_ 1", false, -1)]
+        [TestCase("SkeletonNodeA_1", false, -1)]
+        [TestCase("MeshNode2Shape", false, -1)]
+        [TestCase("", false, -1)]
+        [TestCase(null, false, -1)]
+        public void TryParseSkeletonElementMatchesPrimaryAndNumberedCopyNames(string name, bool expectedOk, int expectedElement)
+        {
+            bool ok = StateView3D.BoneDriver.TryParseSkeletonElement(name, out int element);
+            Assert.That(ok, Is.EqualTo(expectedOk));
+            Assert.That(element, Is.EqualTo(expectedElement));
+        }
+
+        [Test]
+        public void NumberedDuplicateSkeletonHierarchyIsPosedAlongsidePrimarySkeleton()
+        {
+            // Lane B325 (owner bug 2026-12-14, Yunalesca Phase 3 eyes): m130's MeshNode2Shape (eyes + tongue) binds
+            // a numbered copy of the skeleton named SkeletonNode2_<element>, while MeshNode0Shape (body + head shell)
+            // binds SkeletonNode_<element>. The game (ChrMeshInstances_buildSuffixes_006a2390) parses the element
+            // number past the prefix's '_', so both hierarchies must follow the same game bone matrices in both
+            // managed BoneDriver.Tick and Burst PoseBatch.Execute.
+            var rootGo = new GameObject("m130-dual-skel");
+            var mesh0 = new Mesh();
+            var mesh2 = new Mesh();
+            try
+            {
+                Transform[] MakeTree(string prefix)
+                {
+                    var b0 = new GameObject(prefix + "0").transform;
+                    b0.SetParent(rootGo.transform, false);
+                    b0.localPosition = new Vector3(0f, 1f, 0f);
+                    var b1 = new GameObject(prefix + "1").transform;
+                    b1.SetParent(b0, false);
+                    b1.localPosition = new Vector3(0.5f, 0.25f, -0.5f);
+                    var b2 = new GameObject(prefix + "2").transform;
+                    b2.SetParent(b1, false);
+                    b2.localPosition = new Vector3(-0.25f, 0.75f, 0.25f);
+                    return new[] { b0, b1, b2 };
+                }
+
+                var primary = MakeTree("SkeletonNode_");
+                var secondary = MakeTree("SkeletonNode2_");
+
+                var go0 = new GameObject("MeshNode0Shape"); go0.transform.SetParent(rootGo.transform, false);
+                var skin0 = go0.AddComponent<SkinnedMeshRenderer>(); skin0.bones = primary;
+                var go2 = new GameObject("MeshNode2Shape"); go2.transform.SetParent(rootGo.transform, false);
+                var skin2 = go2.AddComponent<SkinnedMeshRenderer>(); skin2.bones = secondary;
+
+                var inst = new ClassicLibrary.Instance(rootGo);
+                inst.Parts.Add(new ClassicLibrary.Part(skin0, mesh0, default, 0, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(skin2, mesh2, default, 1, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                Assert.That(driver.BoneCount, Is.EqualTo(6), "both skeleton trees are tracked");
+
+                var m0 = GameElement(new Vector3(1f, 15f, -4f), Quaternion.Euler(10f, 25f, -5f));
+                var m1 = GameElement(new Vector3(3f, 22f, -6f), Quaternion.Euler(-15f, 45f, 20f));
+                var m2 = GameElement(new Vector3(5f, 30f, -8f), Quaternion.Euler(20f, -30f, 15f));
+                var a1 = SkinnedActor(m0, m1, m2);
+
+                var sb = new System.Text.StringBuilder();
+                driver.Describe(a1, sb);
+                Assert.That(sb.ToString(), Does.Contain("6 posed, 0 without an element"),
+                    "every SkeletonNode2_ bone must map to its game element, not be left unmapped");
+
+                // 1. Managed BoneDriver.Tick path
+                int posed = driver.Tick(a1, null, 1, 1f);
+                Assert.That(posed, Is.EqualTo(6), "both primary and secondary skeleton bones posed");
+                AssertSameBones(secondary, primary, "managed Tick");
+
+                // 2. Burst PoseBatch path (including interpolation at alpha=0.5, as used at 1x/2x/4x)
+                var a2 = SkinnedActor(
+                    GameElement(new Vector3(2f, 16f, -3f), Quaternion.Euler(15f, 35f, 0f)),
+                    GameElement(new Vector3(4f, 24f, -5f), Quaternion.Euler(-10f, 60f, 10f)),
+                    GameElement(new Vector3(7f, 32f, -7f), Quaternion.Euler(25f, -15f, 5f)));
+                driver.Invalidate();
+                using (var batch = new PoseBatch())
+                {
+                    batch.BeginFrame();
+                    batch.Enqueue(driver, a2, a1, decoded: 2, alpha: 0.5f, over: null);
+                    int batchPosed = batch.Execute();
+                    Assert.That(batchPosed, Is.EqualTo(6), "PoseBatch poses all 6 bones across both trees");
+                    AssertSameBones(secondary, primary, "Burst PoseBatch alpha=0.5");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh0);
+                Object.DestroyImmediate(mesh2);
+            }
+        }
     }
 }

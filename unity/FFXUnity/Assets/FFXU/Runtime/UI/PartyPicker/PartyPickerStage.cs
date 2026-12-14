@@ -1404,13 +1404,11 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             m.AllBones.Clear();
             m.ExtraBones.Clear();
-            const string prefix = "SkeletonNode_";
             var all = root.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 var t = all[i];
-                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem)) continue;
                 if (!m.AllBones.ContainsKey(elem)) m.AllBones.Add(elem, t);
                 if (m.Bones != null && m.Bones.ElementTransform(elem) == null)
                     m.ExtraBones.Add((t, elem));
@@ -1479,10 +1477,8 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal static void IndexNodes(Transform root, Dictionary<int, Transform> into)
         {
             into.Clear();
-            const string prefix = "SkeletonNode_";
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                if (t.name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && !into.ContainsKey(e))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e) && !into.ContainsKey(e))
                     into.Add(e, t);
         }
 
@@ -1576,7 +1572,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 pairs.Add((gj, hj));
                 int kids = 0;
                 for (int c = 0; c < gj.childCount; c++)
-                    if (gj.GetChild(c).name.StartsWith("SkeletonNode_", StringComparison.Ordinal)) kids++;
+                    if (StateView3D.BoneDriver.TryParseSkeletonElement(gj.GetChild(c).name, out _)) kids++;
                 if (kids != 1) break;
                 gearParent = gj;
                 holderParent = hj;
