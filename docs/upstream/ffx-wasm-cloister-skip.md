@@ -145,3 +145,33 @@ title screen. FFXU gates the offer on `CloisterRules.IsSceneReady` (requiring
 - **Live runs with screenshots** across all six cloisters (loading directly from title into
   unfinished cloister packs) confirming the offer panel only appears over the rendered 3D trial
   room, plus EditMode test `SceneReadyBlocksOfferUntilFieldMapMatchesLoadedScene`.
+
+## 5. Zanarkand cloister skip stops before Spectral Keeper (lane B321)
+
+### What `ffx-wasm` does
+`runtime/web/games/ffx.js` (commit `6488439`) skips Zanarkand (`320`, `dome0700`) with steps
+`[w39 e46 (done_story: 2775), w33 e2]` and stall tail `story = 2785, map = 318, entrance = 0`.
+Because `w39 e46` checks local `v15 == 6` (the 6 tile/sphere patterns), it stalls at `story = 2767`
+and the tail jumps straight into `dome0300` (map `318`, Chamber of the Fayth) at `story = 2785`.
+
+### What FFXU found and does instead
+Disassembly of `dome0700.ebp`, `dome0200.ebp` (map `317`), and `dome0300.ebp` (map `318`) shows
+that a real solve sets `story = 2775` and exits via doorway trigger `w42 e4` into `dome0200`
+(`Native_MapChange(317, 0)`), where `dome0200 w11 e1` (`v0 == 2775`) runs `w11 e2` and starts the
+**Spectral Keeper** boss fight (`Native_7002_BtlLabelExe(0x02050000, 1)`, battle `dome02_00`,
+`m129`). Winning Spectral Keeper writes `story = 2780` and jumps back to `dome0700` (`map 320,
+entrance 1`), where `w33 e1` (`v0 == 2780`) runs `w33 e2` (post-boss lift cutscene → `story = 2785`
+→ `dome0300`, map `318`).
+
+Jumping with `w33 e2` / `tail { story: 2785, map: 318 }` skipped both Spectral Keeper and the
+post-boss cutscene. FFXU now uses step 1 `w42 e4` and stall tail `story = 2775, map = 317,
+entrance = 0` (`dome0200`), keeping the Destruction Sphere chest (`w32 e2`, Magistral Rod,
+`save+0xc5c |= 0x20`) unchanged and leaving Spectral Keeper and `w33 e2` intact.
+
+### How it was checked
+- **Script disassembly** of all six cloisters and their destination rooms (`dome0100/0700/0200/0300`
+  plus Besaid, Kilika, Djose, Macalania, and Bevelle — none of the other five skips a battle,
+  state-setting cutscene, or save sphere).
+- **Unit tests** (`native/ffx-unity-core/src/cloister.rs`) for Zanarkand's step table (`w42 e4`)
+  and stall fallback (`story = 2775, map = 317, entrance = 0`), plus live `--selftest-cloister`
+  verification in `dome0700` → `dome0200` confirming Spectral Keeper starts.

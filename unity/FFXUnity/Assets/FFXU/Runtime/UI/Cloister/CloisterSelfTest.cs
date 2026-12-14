@@ -37,7 +37,7 @@ namespace FFXU.Runtime.UI.Cloister
         /// refuses runs the name rules and re-sets its error line, which need not happen every frame.</summary>
         private const double NameEntrySubmitSeconds = 0.5;
         private static readonly int[] ArrowScans = { 0xc8, 0xd0, 0xcb, 0xcd }; // Up, Down, Left, Right
-        private enum Phase { WaitOffer, CapturePanel, WaitSkip, WaitManual, SettleEnd, Done }
+        private enum Phase { WaitOffer, CapturePanel, WaitSkip, WaitManual, SettleEnd, WaitBattle, Done }
 
         private readonly struct WalkStep
         {
@@ -69,12 +69,30 @@ namespace FFXU.Runtime.UI.Cloister
         private byte _startChestBits;
         private int _startItems;
         private bool _sawOffer, _sawChestOpenInTrial, _sawRoomFlagOpenInTrial, _sawFallback, _shotPending, _endPackRequested, _endPackDone;
+        private bool _battleSeen, _battleShotPending;
+        private double _battleSeenAt;
+        private string _pendingPass = "";
         private byte[]? _endPackBuf, _endPackText;
         private int _settleFrames;
         private bool _finished;
         private CutsceneSkip.PlainMessageConfirmer _introConfirmer;
         private Action<int, int>? _tapConfirm;
         private double _nameEntrySubmittedAt = double.NegativeInfinity;
+        private int _wantRoom, _wantStory, _maxStory, _battleWait;
+        private string? _flagError;
+        /// <summary>
+        /// Lane B321 review: <c>--cloister-menu-confirm</c> with <c>--cloister-linger</c>. After a boss the game shows its battle results (menu slot
+        /// <c>0x11</c>) and waits for Confirm. The scene after Spectral Keeper opens them from its script (menu
+        /// <c>0x40010100</c>) after a fade to black, so a run that presses nothing sits at story 2780. With the flag the
+        /// linger logs the open menu slots and the grid, and presses Confirm once a second while either is open, as a
+        /// player does at the battle results.
+        /// </summary>
+        private bool _menuConfirm;
+        private uint _menuMaskSeen;
+        private bool _gridSeen;
+        private int _menuTaps;
+        private double _nextMenuTap;
+        private const int ConfirmScan = CutsceneSkip.ConfirmScan;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -89,6 +107,12 @@ namespace FFXU.Runtime.UI.Cloister
             _mode = (GameSettings.Arg("selftest-cloister") ?? "probe").ToLowerInvariant();
             _tapConfirm = (scan, updates) => GameHost.Instance?.TapUpdates(scan, updates);
             _started = _phaseAt = _lastUpdateAt = Time.realtimeSinceStartupAsDouble;
+            // Read once; a refused flag fails the run from its first update, before any walk.
+            _wantStory = GameSettings.Int("cloister-expect-story", 0);
+            _flagError = ReadFlag("cloister-expect-room", 1, out _wantRoom) ?? ReadFlag("cloister-max-story", 1, out _maxStory)
+                ?? ReadFlag("cloister-expect-battle", 1, out _battleWait);
+            _menuConfirm = GameSettings.Flag("cloister-menu-confirm");
+            if (_menuConfirm) Debug.Log("ffx selftest-cloister: --cloister-menu-confirm on");
             if (GameSettings.Arg("cloister-walk") is { Length: > 0 } walkArg)
             {
                 foreach (var raw in walkArg.Split(','))
@@ -160,11 +184,13 @@ namespace FFXU.Runtime.UI.Cloister
 
         private int TimeoutSeconds() =>
             GameSettings.Int("selftest-timeout", _mode == "reach" || _walkTargets.Count > 0 ? 150 : 90)
-            + Math.Max(0, GameSettings.Int("cloister-linger", 0));
+            + Math.Max(0, GameSettings.Int("cloister-linger", 0))
+            + _battleWait;
 
         private void LateUpdate()
         {
             if (_finished || GameHost.Instance is not { } host || Ui.Instance is not { } ui) return;
+            if (_flagError != null) { Finish(false, _flagError); return; }
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > TimeoutSeconds())
@@ -380,7 +406,65 @@ namespace FFXU.Runtime.UI.Cloister
                     if (--_settleFrames > 0) return;
                     VerifyAndFinish(game, cl, st, s);
                     break;
+
+                case Phase.WaitBattle:
+                    TickWaitBattle(game, st, s, now);
+                    break;
             }
+        }
+
+        /// <summary>
+        /// Reads one of this self-test's check flags (<c>--name=N</c>). Absent is 0, which turns the check off. A value
+        /// that is not a whole number of at least <paramref name="min"/> is refused and <paramref name="error"/> names
+        /// the flag: reading a mistyped flag as "no check" would pass the run without checking anything.
+        /// </summary>
+        internal static bool TryReadCheck(string name, string? raw, int min, out int value, out string error)
+        {
+            if (raw == null)
+            {
+                value = 0;
+                error = "";
+                return true;
+            }
+            if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) && parsed >= min)
+            {
+                value = parsed;
+                error = "";
+                return true;
+            }
+            value = 0;
+            error = $"--{name}={raw}: expected a whole number of at least {min}";
+            return false;
+        }
+
+        private string? ReadFlag(string name, int min, out int value) =>
+            TryReadCheck(name, GameSettings.Arg(name), min, out value, out string error) ? null : error;
+
+        internal static bool ValidatePostSkipTarget(
+            ushort room,
+            ushort story,
+            int expectRoom,
+            int expectStory,
+            int maxStory,
+            out string error)
+        {
+            if (expectRoom > 0 && room != expectRoom)
+            {
+                error = $"expected room {expectRoom}, got {room} (story {story})";
+                return false;
+            }
+            if (expectStory > 0 && story < expectStory)
+            {
+                error = $"expected story >= {expectStory}, got {story} (room {room})";
+                return false;
+            }
+            if (maxStory > 0 && story > maxStory)
+            {
+                error = $"expected story <= {maxStory}, got {story} (room {room})";
+                return false;
+            }
+            error = "";
+            return true;
         }
 
         private void VerifyAndFinish(FfxGame game, CloisterView cl, CloisterState st, Snapshot s)
@@ -395,12 +479,13 @@ namespace FFXU.Runtime.UI.Cloister
                 Finish(false, $"speed not restored: {game.Speed:F2}");
                 return;
             }
-            int wantStory = GameSettings.Int("cloister-expect-story", 0);
-            if (wantStory > 0 && st.Story < wantStory)
+            int wantRoom = _wantRoom, wantStory = _wantStory, maxStory = _maxStory;
+            if (!ValidatePostSkipTarget(st.Room, st.Story, wantRoom, wantStory, maxStory, out string targetErr))
             {
-                Finish(false, $"expected story >= {wantStory}, got {st.Story}");
+                Finish(false, targetErr);
                 return;
             }
+            string passDetail;
             if (_mode == "prize")
             {
                 bool bitChanged = st.ChestBits != _startChestBits && (st.ChestBits & ~_startChestBits) != 0;
@@ -414,8 +499,7 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 1 result missing prize text: '{cl.LastResult}'");
                     return;
                 }
-                string prizeOk = $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
-                if (!StartLinger(prizeOk, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, prizeOk);
+                passDetail = $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
             }
             else if (_mode == "skip")
             {
@@ -429,9 +513,79 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 2 unexpected result: '{cl.LastResult}'");
                     return;
                 }
-                string skipOk = $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
-                if (!StartLinger(skipOk, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, skipOk);
+                passDetail = $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
             }
+            else
+            {
+                return;
+            }
+
+            if (_battleWait > 0)
+            {
+                _pendingPass = passDetail;
+                _battleSeen = false;
+                _battleShotPending = false;
+                _phase = Phase.WaitBattle;
+                _phaseAt = Time.realtimeSinceStartupAsDouble;
+                Debug.Log($"ffx selftest-cloister: waiting for battle in room {st.Room} story {st.Story}");
+                return;
+            }
+            if (!StartLinger(passDetail, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, passDetail);
+        }
+
+        private void TickWaitBattle(FfxGame game, CloisterState st, Snapshot s, double now)
+        {
+            int waitSecs = _battleWait, wantRoom = _wantRoom, maxStory = _maxStory;
+            if (!_battleSeen)
+            {
+                if (!ValidatePostSkipTarget(st.Room, st.Story, wantRoom, 0, maxStory, out string targetErr))
+                {
+                    Finish(false, $"left expected target before battle started: {targetErr}");
+                    return;
+                }
+                if (!s.World.Battle && !st.PlayerControl && !CutsceneSkip.HasChoice(s))
+                {
+                    uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+                    _introConfirmer.Tick(s, hidden, _tapConfirm);
+                }
+                if (s.World.Battle)
+                {
+                    _battleSeen = true;
+                    _battleSeenAt = now;
+                    Debug.Log($"ffx selftest-cloister: battle started room={st.Room} story={st.Story} level={s.World.Level} btlWin={s.Menus.BattleWindow}");
+                    return;
+                }
+                if (now - _phaseAt > waitSecs)
+                {
+                    Finish(false, $"expected battle did not start within {waitSecs} s (room={st.Room} story={st.Story} level={s.World.Level} ctrl={st.PlayerControl})");
+                }
+                return;
+            }
+
+            bool readyToShot = s.Battlers.Count > 0
+                && !s.World.SceneLoading
+                && !s.World.MapChange
+                && !s.World.Fading
+                && now - _battleSeenAt >= 2.5;
+            if (!readyToShot && now - _battleSeenAt < 15.0)
+                return;
+            if (_shotsDir != null && !_battleShotPending)
+            {
+                ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "battle.png"));
+                _battleShotPending = true;
+                _settleFrames = 6;
+                return;
+            }
+            if (_battleShotPending && --_settleFrames > 0) return;
+            var monsters = new List<string>();
+            for (int i = 0; i < s.Battlers.Count; i++)
+            {
+                var b = s.Battlers[i];
+                if (b.Index >= 0x14 && b.Exists)
+                    monsters.Add($"b{b.Index}:{b.Hp}/{b.MaxHp}");
+            }
+            string detail = $"{_pendingPass}; battle started room={st.Room} story={st.Story} level={s.World.Level} monsters=[{string.Join(",", monsters)}]";
+            if (!StartLinger(detail, now, st.Room, st.Story)) Finish(true, detail);
         }
 
         private static string DescribeExits(FfxGame game, Snapshot s)
@@ -1018,11 +1172,42 @@ namespace FFXU.Runtime.UI.Cloister
                 _lingerRoom = st.Room;
                 _lingerStory = st.Story;
             }
+            if (_menuConfirm) TickGameMenu(s, now);
             if (now < _lingerUntil) return;
             if (_shotsDir != null) ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "linger-end.png"));
             _lingerUntil = double.MaxValue;
             StartCoroutine(FinishNextFrame($"{_lingerPass}; after linger: room {st.Room} story {st.Story}"));
         }
+
+        /// <summary>
+        /// Logs the game's open menu slots and whether the Sphere Grid is open each time either changes, and presses
+        /// Confirm about once a second while one of them is open (<see cref="MenuTapDue"/>), until both are gone.
+        /// </summary>
+        private void TickGameMenu(Snapshot s, double now)
+        {
+            uint mask = s.Menus.MainMask;
+            bool grid = s.SphereGrid.Open;
+            if (mask != _menuMaskSeen || grid != _gridSeen)
+            {
+                Debug.Log($"ffx selftest-cloister linger: game menu slots 0x{_menuMaskSeen:x}->0x{mask:x} grid {_gridSeen}->{grid} after {_menuTaps} confirm tap(s)");
+                _menuMaskSeen = mask;
+                _gridSeen = grid;
+            }
+            if (!MenuTapDue(mask, grid, now, _nextMenuTap)) return;
+            if (GameHost.Instance is { } host && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+            {
+                _menuTaps++;
+                _nextMenuTap = now + 1.0;
+            }
+        }
+
+        /// <summary>
+        /// A Confirm tap is due while at least one game menu slot is open (<paramref name="mask"/>:
+        /// <c>Menus.MainMask</c>) or the Sphere Grid is (<paramref name="gridOpen"/>), and the last tap was sent
+        /// before <paramref name="nextTap"/>.
+        /// </summary>
+        internal static bool MenuTapDue(uint mask, bool gridOpen, double now, double nextTap) =>
+            (mask != 0 || gridOpen) && now >= nextTap;
 
         private IEnumerator FinishNextFrame(string detail)
         {
