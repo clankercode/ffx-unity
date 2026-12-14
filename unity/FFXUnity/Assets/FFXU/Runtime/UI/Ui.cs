@@ -596,11 +596,15 @@ namespace FFXU.Runtime.UI
                 }
                 double now = Time.realtimeSinceStartupAsDouble;
                 _saveController.TickGuard(game);
+                // Lane B332 review: while the PC menu is up the opening's view does not tick, so nothing would send the
+                // logo's Start or let its hold go: the tick the view does not get lets it go, and its next tick takes it
+                // again if the logo is still being skipped
                 if (!Pause.Blocking)
                 {
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
+                else _opening.NotTicked();
                 _introSkipHint?.TickVisual(now, Looks.LiveLook.Classic, !PictureUp ? _bootCurtain : null);
                 if (!_warmUpStarted)
                 {

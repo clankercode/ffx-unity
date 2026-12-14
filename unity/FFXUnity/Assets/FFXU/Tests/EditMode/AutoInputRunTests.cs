@@ -345,7 +345,20 @@ namespace FFXU.Tests
             Assert.That(tick, Does.Contain("_input.Sync(host, HoldsInputForLogo(onProjectLogo, autoSkipLogo));"));
             Assert.That(tick.IndexOf("HoldsInputForLogo(onProjectLogo, autoSkipLogo);", StringComparison.Ordinal),
                 Is.LessThan(tick.IndexOf("host.TapUpdates(0x30, 3);", StringComparison.Ordinal)), "held before the first Start is queued");
-            Assert.That(Count(src, "_input.Release();"), Is.EqualTo(2), "revealed, and the view's end");
+            Assert.That(Count(src, "_input.Release();"), Is.EqualTo(3), "revealed, the view's end, and a tick the PC menu kept from running");
+        }
+
+        [Test]
+        public void TheLogosHoldGoesWhileThePcMenuKeepsItsViewFromTicking()
+        {
+            // Review of lane B332: the PC menu (Pause.Blocking) keeps the opening's view from ticking. Nothing then sends
+            // the logo's Start, so the hold must not wait for the menu to close: the tick the view does not get lets it go,
+            // and the view's next tick takes it again if the logo is still being skipped
+            string late = Between(Source("UI/Ui.cs"), "private void LateUpdate()", "private void TickPickups(");
+            Assert.That(late, Does.Contain("                    _opening.Tick(host, game, Flash, now);\n                }\n                else _opening.NotTicked();"),
+                "the tick the menu keeps from running tells the opening's view");
+            string opening = Source("UI/OpeningView.cs");
+            Assert.That(opening, Does.Contain("internal void NotTicked() => _input.Release();"));
         }
 
         // ---- a load's way out of the game's menus ----

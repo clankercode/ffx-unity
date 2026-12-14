@@ -996,6 +996,8 @@ own in B322), every goal of the Sphere Grid driver (`SphereGridView.Pump`), the 
 (`CloisterView.Tick`, `CloisterRules.SendsInput`), auto Tech Copy (`Ui`, while the match record says the
 core holds Confirm), the opening's logo skip with Skip intro (`OpeningView`) and a load's way out of the
 game's menus (`SaveController.TickPending`).
+The opening's view does not tick while the PC menu is up (`Pause.Blocking`): that tick lets its hold go
+(`OpeningView.NotTicked`) and the view's next tick takes it again if the logo is still being skipped.
 
 A run is input sent long after the player's last action at the window (a sweep takes up to two minutes, a skip or a
 Tech Copy needs no click at all). The answer to a click (a list's walk to a row, a tab or a button's one tap) is
