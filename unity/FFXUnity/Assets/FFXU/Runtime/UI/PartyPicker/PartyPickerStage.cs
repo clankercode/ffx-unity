@@ -1404,15 +1404,16 @@ namespace FFXU.Runtime.UI.PartyPicker
         {
             m.AllBones.Clear();
             m.ExtraBones.Clear();
-            const string prefix = "SkeletonNode_";
             var all = root.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 var t = all[i];
-                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
-                if (!m.AllBones.ContainsKey(elem)) m.AllBones.Add(elem, t);
-                if (m.Bones != null && m.Bones.ElementTransform(elem) == null)
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int elem, out bool isPrimary)) continue;
+                if (!m.AllBones.TryGetValue(elem, out var existing))
+                    m.AllBones.Add(elem, t);
+                else if (isPrimary && (!StateView3D.BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    m.AllBones[elem] = t;
+                if (m.Bones != null && !m.Bones.TryMappedElement(t, out _))
                     m.ExtraBones.Add((t, elem));
             }
             // Wakka (c005): Phyre prunes unskinned leaf bones 56 and 57 under right palm SkeletonNode_50; recreate them
@@ -1479,11 +1480,14 @@ namespace FFXU.Runtime.UI.PartyPicker
         internal static void IndexNodes(Transform root, Dictionary<int, Transform> into)
         {
             into.Clear();
-            const string prefix = "SkeletonNode_";
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                if (t.name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(t.name.AsSpan(prefix.Length), out int e) && e >= 0 && !into.ContainsKey(e))
+            {
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e, out bool isPrimary)) continue;
+                if (!into.TryGetValue(e, out var existing))
                     into.Add(e, t);
+                else if (isPrimary && (!StateView3D.BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    into[e] = t;
+            }
         }
 
         /// <summary>
@@ -1576,7 +1580,7 @@ namespace FFXU.Runtime.UI.PartyPicker
                 pairs.Add((gj, hj));
                 int kids = 0;
                 for (int c = 0; c < gj.childCount; c++)
-                    if (gj.GetChild(c).name.StartsWith("SkeletonNode_", StringComparison.Ordinal)) kids++;
+                    if (StateView3D.BoneDriver.TryParseSkeletonElement(gj.GetChild(c).name, out _)) kids++;
                 if (kids != 1) break;
                 gearParent = gj;
                 holderParent = hj;
