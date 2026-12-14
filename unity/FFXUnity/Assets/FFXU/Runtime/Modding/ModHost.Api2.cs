@@ -627,6 +627,7 @@ namespace FFXU.Modding
             if (battleInfo) BattlerLimit(t, b, was, all);
             if (api >= 13) BattlerArena(t, b, was, all);
             if (api >= 14) Battler14(t, b, was, all);
+            if (api >= 15) Battler15(t, b, was, all);
         }
 
         /// <summary>

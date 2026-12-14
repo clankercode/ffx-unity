@@ -588,13 +588,17 @@ namespace FFXU.Modding
                 _state.ActingCommand = -1;
                 _state.BattleMenu = false;
                 _state.BattleHelp = false;
+                _state.Sensor = false;
+                _state.NoOverkill = false;
                 Array.Clear(_scanned, 0, _scanned.Length);
                 return;
             }
             var data = BattleData.Shared;
             var text = data.Text ?? Ui.Instance?.GameText;
             var sensor = data.Sensor;
-            if (!sensor.TargetHidden && sensor.TargetScanned && (uint)sensor.TargetActor < (uint)_scanned.Length) _scanned[sensor.TargetActor] = true;
+            _state.Sensor = sensor.PartySensor;
+            _state.NoOverkill = sensor.NoOverkill;
+            if (sensor.TargetScanned && (uint)sensor.TargetActor < (uint)_scanned.Length) _scanned[sensor.TargetActor] = true;
             if (sensor.ScanOpen && (uint)sensor.ScanActor < (uint)_scanned.Length) _scanned[sensor.ScanActor] = true;
             foreach (var b in s.Battlers)
                 if (b.Exists) _outcome.Battler(b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead || b.Hp <= 0);
@@ -615,13 +619,19 @@ namespace FFXU.Modding
                     var info = v.Battlers[i];
                     if (!info.Listed) continue;
                     var mb = n < list.Count ? list[n] : default;
-                    Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead);
+                    bool scanNow = info.HasStatusMask
+                        ? info.Scanned || (sensor.ScanOpen && sensor.ScanActor == info.Index)
+                        : ((uint)info.Index < (uint)_scanned.Length && _scanned[info.Index]);
+                    if ((uint)info.Index < (uint)_scanned.Length) _scanned[info.Index] = scanNow;
+                    Fill(ref mb, s, text, sensor, info.Index, info.Monster, info.Dead, scanNow, info.Monster && info.SensorHidden);
                     mb.Ctb = info.Ctb; mb.Haste = info.Haste; mb.Slow = info.Slow;
                     mb.StatusMask = info.StatusMask; mb.HasStatusMask = info.HasStatusMask;
                     mb.Limit = info.Limit; mb.LimitMax = info.LimitMax;
                     mb.LimitBar = EnemyLimitRules.ShouldShow(info, v.BattleActive, s.Effects.Magic);
                     mb.MonsterId = info.Monster ? info.Id : 0;
                     mb.Overkill = info.Monster && info.Overkill;
+                    mb.OverkillThreshold = info.Monster && !sensor.NoOverkill ? info.OverkillThreshold : 0;
+                    mb.OverkillLeft = info.Monster && !sensor.NoOverkill ? info.OverkillLeft : 0;
                     mb.Targeted = info.Index == targetActor || (target.Open && info.Index < 32 && (targetMask & (1u << info.Index)) != 0);
                     mb.Letter = data.Letter(info.Index);
                     mb.Targetable = v.BattleActive && (target.Open
@@ -638,10 +648,11 @@ namespace FFXU.Modding
                 {
                     if (!b.Exists) continue;
                     var mb = n < list.Count ? list[n] : default;
-                    Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead);
+                    bool fallbackScanned = (uint)b.Index < (uint)_scanned.Length && _scanned[b.Index];
+                    Fill(ref mb, s, text, sensor, b.Index, b.Index >= BattlerInfo.FirstMonster, b.Dead, fallbackScanned, false);
                     mb.Ctb = b.Ctb; mb.Haste = mb.Slow = false; mb.Letter = ""; mb.Targetable = false;
                     mb.StatusMask = 0; mb.HasStatusMask = false; mb.Limit = 0; mb.LimitMax = 0; mb.LimitBar = false;
-                    mb.MonsterId = 0; mb.Overkill = false; mb.Targeted = false;
+                    mb.MonsterId = 0; mb.Overkill = false; mb.OverkillThreshold = 0; mb.OverkillLeft = 0; mb.Targeted = false;
                     if (n < list.Count) list[n] = mb; else list.Add(mb);
                     n++;
                 }
@@ -656,8 +667,14 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>Whether <paramref name="enemy"/>'s Sensor-gated numbers (<c>hp</c>, <c>mp</c>, <c>overkill_threshold</c>,
+        /// <c>overkill_left</c>) are visible: always for party, or for an enemy when Scan has shown it or party Sensor is
+        /// active and the enemy is not hidden from Sensor (<c>+0x5b8</c> bit 3).</summary>
+        public static bool IsRevealed(bool enemy, bool partySensor, bool sensorHidden, bool scanned) =>
+            !enemy || (partySensor && !sensorHidden) || scanned;
+
         /// <summary>A battler's index, name, side, HP/MP (the snapshot's, by index) and whether its HP shows.</summary>
-        private void Fill(ref ModBattler mb, Snapshot s, UiText text, SensorState sensor, int index, bool enemy, bool dead)
+        private void Fill(ref ModBattler mb, Snapshot s, UiText text, SensorState sensor, int index, bool enemy, bool dead, bool scanned, bool sensorHidden)
         {
             mb.Index = index;
             mb.Name = text != null ? BattleData.Shared.Name(s, text, index) : "";
@@ -666,7 +683,8 @@ namespace FFXU.Modding
             mb.Hp = mb.MaxHp = mb.Mp = mb.MaxMp = 0;
             foreach (var b in s.Battlers)
                 if (b.Index == index) { mb.Hp = b.Hp; mb.MaxHp = b.MaxHp; mb.Mp = b.Mp; mb.MaxMp = b.MaxMp; break; }
-            mb.Revealed = !enemy || sensor.PartySensor || (uint)index < (uint)_scanned.Length && _scanned[index];
+            mb.Scanned = scanned;
+            mb.Revealed = IsRevealed(enemy, sensor.PartySensor, sensorHidden, scanned);
             int enemySlot = index - BattlerInfo.FirstMonster;
             mb.RonsoRage = _ronsoValid && enemy && (uint)enemySlot < (uint)_ronsoEnemyRages.Length ? _ronsoEnemyRages[enemySlot] : 0;
             int arena = _captureValid && enemy && (uint)enemySlot < (uint)_capture.EnemyArena.Length ? _capture.EnemyArena[enemySlot] : FfxGame.NoArenaFiend;
