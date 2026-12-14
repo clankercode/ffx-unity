@@ -292,10 +292,14 @@ namespace FFXU.Runtime
         // Interface › Subtitle speaker: Tinted (default), Badge, Gold, Legacy.
         public int SubtitleNameStyle;
 
-        // lane B282 (subtitle-scale): Settings › Interface › "Subtitle size" (0.5..2.0, default 1.0 = 100%).
-        // Multiplied on top of Interface scale for subtitle windows only (UI.SubtitleScale).
-        // Command line: --subtitle-scale=N (percent or factor).
+        // lane B282 (subtitle-scale): Settings › Interface › "Subtitle size" (0.5..2.0; default 1.4 = 140% since lane
+        // B322, the owner 2026-12-14; 1.0 = 100% before it). Multiplied on top of Interface scale for subtitle windows
+        // only (UI.SubtitleScale). Command line: --subtitle-scale=N (percent or factor).
         public float SubtitleScale = UI.SubtitleScale.Default;
+        // 1 once the Subtitle size default became 140% (lane B322). A settings.json saved before it holds the old default
+        // 100% (every save since B282 wrote it), and gets 140% once on load, like MovieFrameGenVersion; a value the
+        // player picked stays, and 100% chosen after the move stays too (the file then says version 1).
+        public int SubtitleScaleVersion = 1;
 
         // lane B217 (autosave-chocobo): Settings › Interface › "Autosave indicator" (0 Chocobo, 1 Text, 2 Off; default 0).
         // Command line: --autosave-indicator=chocobo|text|off.
@@ -322,6 +326,7 @@ namespace FFXU.Runtime
                 {
                     settings.AntiAliasingVersion = 0;
                     settings.MovieFrameGenVersion = 0;
+                    settings.SubtitleScaleVersion = 0;
                     JsonUtility.FromJsonOverwrite(File.ReadAllText(path), settings);
                     if (settings.AntiAliasingVersion < 1)
                     {
@@ -334,6 +339,14 @@ namespace FFXU.Runtime
                         // A file from before the default changed: Off was the old default, so give it the new one once.
                         settings.MovieFrameGen = true;
                         settings.MovieFrameGenVersion = 1;
+                    }
+                    if (settings.SubtitleScaleVersion < 1)
+                    {
+                        // A file from before the default changed (lane B322): 100% was the old default, so a file that still
+                        // holds it gets the new one once. Any other value was the player's pick and stays.
+                        if (Math.Abs(settings.SubtitleScale - UI.SubtitleScale.Unscaled) <= 1e-4f)
+                            settings.SubtitleScale = UI.SubtitleScale.Default;
+                        settings.SubtitleScaleVersion = 1;
                     }
                 }
                 else if (File.Exists(legacyPath))

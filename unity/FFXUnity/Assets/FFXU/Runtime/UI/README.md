@@ -211,22 +211,34 @@ state. It is the same key the self-test's stall check uses (lane B213).
   page and a dialogue choice; `--selftest-battle`: a battle; `--selftest-menu`:
   the Triangle menu. Tests: `Tests/EditMode/InterfaceScaleTests.cs`.
 
-### Subtitle size (lane B282)
+### Subtitle size (lane B282; default 140% since lane B322)
 
 - **Settings › Interface › Subtitle size** (beside Subtitle background and
   Subtitle speaker) is a semi-logarithmic slider from 50% to 200% (100% at the
   middle; 5% steps below 100%, 10% steps above) with a Reset button (and Confirm
-  resets to 100%). Saved as `UserSettings.SubtitleScale` (default 1 = 100%).
+  resets too). Saved as `UserSettings.SubtitleScale`. The default is 140%
+  (`SubtitleScale.Default`, the owner 2026-12-14; 100% before lane B322): new
+  settings start there, Reset and Confirm return to it, and a `settings.json`
+  saved before the change that still holds the old default 100% moves to 140%
+  once (`UserSettings.SubtitleScaleVersion`, as `MovieFrameGenVersion` does).
+  Any other saved value was the player's pick and stays, and 100% chosen after
+  the move stays too.
   `--subtitle-scale=N` (percent or factor) overrides it for one run and greys
-  and locks the row.
+  and locks the row (`--subtitle-scale=100` draws exactly as before B322).
 - **One effective-size helper (`SubtitleScale`)**: multiplies the active
   `InterfaceScale` panel scale by `SubtitleScale` and clamps to what fits the
   window's safe area (`MaxCombinedScale = 2.0`, width-fit `MinCharsAcross = 24`,
-  and an 8 px physical readability floor). At 100% the multiplier is strictly
+  and an 8 px physical readability floor). At 100% (`SubtitleScale.Unscaled`, a
+  size of its own now that the default is another) the multiplier is strictly
   `1.0` and all inline overrides stay `StyleKeyword.Null` (identical to before
-  lane B282). At other sizes, body/speaker font sizes and panel coordinates snap
-  to whole physical pixels so smaller subtitles stay crisp without half-pixel
-  blur.
+  lane B282); that is the fast path (`IsUnscaled`). At other sizes, the default
+  included, body/speaker font sizes and panel coordinates snap to whole
+  physical pixels so smaller subtitles stay crisp without half-pixel blur. The
+  inline style is written when the size, the pixel scale or the speaker style
+  changes, never per frame; `MessageView.SubtitleScaleNow` (asked every frame)
+  works the pair out only when an input changes (the setting, the panel scale,
+  the window size, the UI layout) and compares otherwise, so the default costs
+  a frame what 100% did, when the helper returned before the fit clamp.
 - **Scope (`MessageView.IsSubtitleWindow`)**: scales only plateless subtitle
   windows (`IsBare`: kinds 1 and 2 with no choice rows), excluding blitzball
   2D-aligned stat-row name tags (`blitz && IsCornerAnchor`), pitched blitzball
