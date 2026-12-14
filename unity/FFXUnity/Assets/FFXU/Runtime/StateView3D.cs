@@ -1846,6 +1846,7 @@ namespace FFXU.Runtime
             public Vector4 HsvApplied = ActorStoneLook.DefaultHsv;
             public Vector4 StoneApplied;
             public Vector4 TintApplied = ActorStoneLook.DefaultTint;
+            public int StoneMeshSwaps = -1;
             public BodyOverride? Override;
             public ActorFader? Fader;
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
@@ -2064,6 +2065,11 @@ namespace FFXU.Runtime
                             n.GameModel, n.Model, ReserveHiddenMask(a.Slot, n.GameModel));
                         n.HiddenApplied = _hidden.Apply(n.Instance!, rMask, n.HiddenApplied);
                     }
+                    bool reserveStoneForce = n.StoneMeshSwaps != ClassicLibrary.MeshSwaps
+                        && !ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied);
+                    n.StoneMeshSwaps = ClassicLibrary.MeshSwaps;
+                    _stoneLook.Apply(a.Slot, n.Instance!, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut,
+                        ref n.HsvApplied, ref n.StoneApplied, ref n.TintApplied, force: reserveStoneForce);
                     // lane B145: the member's own idle loop, every drawn frame, by the game's clock (blended GameTime:
                     // follows game speed, frozen while paused); clips load off the main thread so the first open never
                     // hitches and BattlePortraits skips drawing until the first pose is applied
@@ -2151,7 +2157,10 @@ namespace FFXU.Runtime
                 int stoneHolder = (!Looks.LiveLook.Classic && inBattle && a.Parent >= 0 && _stoneLook.HasActiveTransitions && !ActorGroup.Disabled)
                     ? ActorGroup.HolderOf(snapActors, a.Slot, UI.Battle.BattleData.Shared.View)
                     : -1;
-                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, ref n.TintApplied, stoneHolder);
+                bool stoneForce = n.StoneMeshSwaps != ClassicLibrary.MeshSwaps
+                    && !ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied);
+                n.StoneMeshSwaps = ClassicLibrary.MeshSwaps;
+                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, ref n.TintApplied, stoneHolder, stoneForce);
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -2842,6 +2851,7 @@ namespace FFXU.Runtime
                 n.StoneApplied = Vector4.zero;
                 n.TintApplied = ActorStoneLook.DefaultTint;
             }
+            n.StoneMeshSwaps = -1;
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();
             n.ClothChains?.Reset();
