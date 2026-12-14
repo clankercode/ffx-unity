@@ -145,19 +145,19 @@ namespace FFXU.Tests
             }
         }
 
-        /// <summary>The fields a method stores to with <c>stsfld</c>, in order.</summary>
-        internal static List<FieldInfo> StaticStores(MethodBase method)
+        /// <summary>Every instruction of a method, in order, with the field it names (null for non-field operands).</summary>
+        internal static List<(OpCode Op, FieldInfo? Field)> FieldOps(MethodBase method)
         {
-            var stores = new List<FieldInfo>();
+            var ops = new List<(OpCode, FieldInfo?)>();
             var codes = Codes();
             var il = method.GetMethodBody()?.GetILAsByteArray();
-            if (il == null) return stores;
+            if (il == null) return ops;
             for (int i = 0; i < il.Length;)
             {
                 short value = il[i] == 0xfe ? (short)(0xfe00 | il[i + 1]) : il[i];
                 i += il[i] == 0xfe ? 2 : 1;
                 var op = codes[value];
-                if (op == OpCodes.Stsfld) stores.Add(method.Module.ResolveField(BitConverter.ToInt32(il, i)));
+                ops.Add((op, op.OperandType == OperandType.InlineField ? method.Module.ResolveField(BitConverter.ToInt32(il, i)) : null));
                 i += op.OperandType switch
                 {
                     OperandType.InlineNone => 0,
@@ -168,7 +168,7 @@ namespace FFXU.Tests
                     _ => 4,
                 };
             }
-            return stores;
+            return ops;
         }
     }
 
@@ -200,10 +200,9 @@ namespace FFXU.Tests
                     foreach (var method in type.GetMethods(all).Cast<MethodBase>().Concat(type.GetConstructors(all)))
                     {
                         methods++;
-                        if (type == typeof(StaticTablesGuardTests) && method.Name == nameof(PlantedNeverRun)) continue;
-                        foreach (var target in IlCalls.CallsIn(method))
-                            if (RerunsAStaticConstructor(target))
-                                hits.Add($"{type.FullName}.{method.Name} -> {target.DeclaringType?.Name}.{target.Name}");
+                        if (type == typeof(StaticTablesGuardTests) && method.Name.StartsWith("Planted", StringComparison.Ordinal)) continue;
+                        var hit = RerunHit(method);
+                        if (hit != null) hits.Add($"{type.FullName}.{method.Name} -> {hit}");
                     }
             }
             TestContext.WriteLine($"B363 census: {assemblies.Count} assemblies, {methods} methods, {hits.Count} static-constructor re-runs");
@@ -215,16 +214,39 @@ namespace FFXU.Tests
             (target.DeclaringType == typeof(Type) && target.Name == "get_TypeInitializer")
             || (target.DeclaringType == typeof(RuntimeHelpers) && target.Name == nameof(RuntimeHelpers.RunClassConstructor));
 
-        /// <summary>The census's own check: it finds a planted call (this method's IL holds one; it is never run).</summary>
+        /// <summary>
+        /// What in <paramref name="method"/> can re-run a static constructor, or null. Besides the two direct ways, a
+        /// method that both looks up a constructor by reflection and calls <c>MethodBase.Invoke</c> counts (review of
+        /// B363: <c>GetConstructors(Static | NonPublic).Single().Invoke(null, null)</c> runs the type initialiser too, and
+        /// the C# compiler emits it as <c>MethodBase::Invoke</c>, so the receiver's kind can't be told from the call).
+        /// </summary>
+        private static string? RerunHit(MethodBase method)
+        {
+            bool findsConstructor = false, invokes = false;
+            foreach (var target in IlCalls.CallsIn(method))
+            {
+                if (RerunsAStaticConstructor(target)) return $"{target.DeclaringType?.Name}.{target.Name}";
+                if (target.DeclaringType == typeof(Type) && target.Name is "GetConstructors" or "GetConstructor") findsConstructor = true;
+                if (typeof(MethodBase).IsAssignableFrom(target.DeclaringType) && target.Name == "Invoke") invokes = true;
+            }
+            return findsConstructor && invokes ? "a constructor found by reflection and invoked" : null;
+        }
+
+        /// <summary>The census's own check: it finds the planted calls (these methods' IL holds them; they never run).</summary>
         [Test]
         public void TheCensusFindsAPlantedCall()
         {
-            var planted = typeof(StaticTablesGuardTests).GetMethod(nameof(PlantedNeverRun), BindingFlags.NonPublic | BindingFlags.Static)!;
-            Assert.That(IlCalls.CallsIn(planted).Any(RerunsAStaticConstructor), Is.True);
+            foreach (var name in new[] { nameof(PlantedNeverRun), nameof(PlantedConstructorInvokeNeverRun) })
+            {
+                var planted = typeof(StaticTablesGuardTests).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static)!;
+                Assert.That(RerunHit(planted), Is.Not.Null, name);
+            }
         }
 
-        // never called: the census test's planted positive
+        // never called: the census test's planted positives
         private static ConstructorInfo? PlantedNeverRun() => typeof(GameInput).TypeInitializer;
+        private static object? PlantedConstructorInvokeNeverRun() =>
+            typeof(GameInput).GetConstructors(BindingFlags.Static | BindingFlags.NonPublic).Single().Invoke(null, null);
 
         [Test]
         public void TheGuardWatchesTheActionTablesAndTheCounters()
@@ -256,11 +278,55 @@ namespace FFXU.Tests
         [Test]
         public void TheStaticInitialiserStoresTurnIdentityBeforeTurn()
         {
-            var cctor = typeof(GameInput).GetConstructors(BindingFlags.Static | BindingFlags.NonPublic).Single();
-            var stores = IlCalls.StaticStores(cctor).Select(f => f.Name).ToList();
-            int identity = stores.IndexOf(nameof(GameInput.TurnIdentity)), turn = stores.IndexOf(nameof(GameInput.Turn));
-            Assert.That(identity, Is.GreaterThanOrEqualTo(0), "TurnIdentity is set by the static initialiser");
-            Assert.That(turn, Is.GreaterThan(identity), "Turn is set after TurnIdentity, so it copies the identity");
+            Assert.That(TurnStartProblem(typeof(GameInput), nameof(GameInput.TurnIdentity), nameof(GameInput.Turn)), Is.Null);
+        }
+
+        /// <summary>
+        /// The IL check's own test (review of B363): a static constructor that sets Turn from the identity and then
+        /// overwrites it (here <c>= default</c>, an <c>ldsflda; initobj</c> the store-order check never saw) is caught.
+        /// </summary>
+        [Test]
+        public void TheTurnCheckCatchesALaterOverwrite()
+        {
+            Assert.That(TurnStartProblem(typeof(PlantedTurnOverwritten), nameof(PlantedTurnOverwritten.Identity),
+                nameof(PlantedTurnOverwritten.Turn)), Is.Not.Null);
+            Assert.That(TurnStartProblem(typeof(PlantedTurnFromIdentity), nameof(PlantedTurnFromIdentity.Identity),
+                nameof(PlantedTurnFromIdentity.Turn)), Is.Null);
+        }
+
+        /// <summary>
+        /// Null when <paramref name="type"/>'s static constructor stores <paramref name="identity"/> and then sets
+        /// <paramref name="turn"/> once, straight from it (<c>ldsfld identity; stsfld turn</c>), and never touches
+        /// <paramref name="turn"/> otherwise; else what is wrong.
+        /// </summary>
+        private static string? TurnStartProblem(Type type, string identity, string turn)
+        {
+            var cctor = type.GetConstructors(BindingFlags.Static | BindingFlags.NonPublic).Single();
+            var code = IlCalls.FieldOps(cctor);
+            int identitySet = code.FindIndex(x => x.Op == OpCodes.Stsfld && x.Field?.Name == identity);
+            if (identitySet < 0) return $"{identity} is not set by the static initialiser";
+            var touches = Enumerable.Range(0, code.Count).Where(i => code[i].Field?.Name == turn).ToList();
+            if (touches.Count != 1) return $"{turn} is used {touches.Count} times in the static initialiser, not set once";
+            int at = touches[0];
+            if (code[at].Op != OpCodes.Stsfld) return $"{turn} is touched by {code[at].Op}, not stored";
+            if (at < identitySet) return $"{turn} is set before {identity}";
+            if (at == 0 || code[at - 1].Op != OpCodes.Ldsfld || code[at - 1].Field?.Name != identity)
+                return $"{turn} is not set straight from {identity}";
+            return null;
+        }
+
+        // the turn check's planted cases (never used at run time)
+        private static class PlantedTurnOverwritten
+        {
+            internal static readonly UnityEngine.Vector4 Identity = new UnityEngine.Vector4(1, 0, 0, 1);
+            internal static UnityEngine.Vector4 Turn = Identity;
+            static PlantedTurnOverwritten() { Turn = default; }
+        }
+
+        private static class PlantedTurnFromIdentity
+        {
+            internal static readonly UnityEngine.Vector4 Identity = new UnityEngine.Vector4(1, 0, 0, 1);
+            internal static UnityEngine.Vector4 Turn = Identity;
         }
     }
 }
