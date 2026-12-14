@@ -566,9 +566,9 @@ namespace FFXU.Runtime.Effects
             foreach (var d in _atMix.Draws)
             {
                 var topology = d.LineList ? MeshTopology.Lines : MeshTopology.Triangles;
-                if (d.Pass > PassAfterPost || d.VisibleVertices == 0 || d.Texture == FrameBufferName) continue;
+                if (d.Pass > PassAfterPost || d.VisibleVertices == 0 || IsFrameBuffer(d.Texture) || d.Texture == RwttTextureName) continue;
                 var look = LookOf(d, _atMix.Blends);
-                if (look.Mask == 0) continue;
+                if (look.Mask == 0 || look.NeedsScreenCopy) continue;
                 string textureKey = look.Textured ? d.Texture : "";
                 if (look.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) continue;
                 int first = used;
@@ -641,7 +641,7 @@ namespace FFXU.Runtime.Effects
                 for (int i = 0; i < Capture.Draws.Count; i++)
                 {
                     string t = Capture.Draws[i].Texture;
-                    if (!string.IsNullOrEmpty(t) && t != FrameBufferName && !_textures.ContainsKey(t))
+                    if (!string.IsNullOrEmpty(t) && !IsFrameBuffer(t) && t != RwttTextureName && !_textures.ContainsKey(t))
                         _textures[t] = texture;
                 }
             }

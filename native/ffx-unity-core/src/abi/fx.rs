@@ -89,3 +89,19 @@ pub unsafe extern "C" fn ffxu_fx_fp_entries(g: *mut Game, update: i64, out: *mut
         })
     }
 }
+
+/// Lane B354: the active Render World To Texture (`"RWTT"`) camera state from
+/// `g_PhyreScene + 0xfc00` (96-byte `"RWTT"` record: magic, generation, enabled,
+/// map_code, 16-float matrix, 4-float bounds `[left, right, bottom, top]`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_fx_rwtt(g: *mut Game, out: *mut Buf) -> i32 {
+    if out.is_null() {
+        return 0;
+    }
+    unsafe {
+        with_game(g, |g| {
+            let state = crate::rwtt::current();
+            held(g, out, crate::rwtt::encode(&state))
+        })
+    }
+}

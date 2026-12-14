@@ -29,18 +29,35 @@ namespace FFXU.Runtime
             public Saved(Vector4 sceneryBounds, Vector4 seeFrom) { SceneryBounds = sceneryBounds; SeeFrom = seeFrom; }
         }
 
+        /// <summary>Reads the room's current clip globals during RenderGraph recording, to restore via <see cref="End(RasterCommandBuffer, in Saved)"/>.</summary>
+        internal static Saved Capture() => new Saved(Shader.GetGlobalVector(SceneryBoundsId), Shader.GetGlobalVector(SeeFromId));
+
         /// <summary>Keeps the room's clip globals and records their zeroing on <paramref name="cmd"/> (zero = off in both
         /// shaders: <c>rightX &lt;= leftX</c> for the scenery bounds, radius 0 for the circle).</summary>
         internal static Saved Begin(CommandBuffer cmd)
         {
-            var saved = new Saved(Shader.GetGlobalVector(SceneryBoundsId), Shader.GetGlobalVector(SeeFromId));
+            var saved = Capture();
             cmd.SetGlobalVector(SceneryBoundsId, Vector4.zero);
             cmd.SetGlobalVector(SeeFromId, Vector4.zero);
             return saved;
         }
 
+        /// <summary>Records zeroing the room's clip globals on a RenderGraph <see cref="RasterCommandBuffer"/>.</summary>
+        internal static void Begin(RasterCommandBuffer cmd)
+        {
+            cmd.SetGlobalVector(SceneryBoundsId, Vector4.zero);
+            cmd.SetGlobalVector(SeeFromId, Vector4.zero);
+        }
+
         /// <summary>Records giving the room's clip globals back on <paramref name="cmd"/>, after the stage's draws.</summary>
         internal static void End(CommandBuffer cmd, in Saved saved)
+        {
+            cmd.SetGlobalVector(SceneryBoundsId, saved.SceneryBounds);
+            cmd.SetGlobalVector(SeeFromId, saved.SeeFrom);
+        }
+
+        /// <summary>Records giving the room's clip globals back on a RenderGraph <see cref="RasterCommandBuffer"/>.</summary>
+        internal static void End(RasterCommandBuffer cmd, in Saved saved)
         {
             cmd.SetGlobalVector(SceneryBoundsId, saved.SceneryBounds);
             cmd.SetGlobalVector(SeeFromId, saved.SeeFrom);
