@@ -312,9 +312,9 @@ end)
             int listIdx = FindItemIndex(win, ModItemKind.List);
             Assert.That(listIdx, Is.GreaterThanOrEqualTo(0));
             Assert.That(win.Items[listIdx].Rows, Has.Count.EqualTo(9));
-            Assert.That(win.Items[listIdx].Rows[0], Does.Contain("Place Alpha").And.Contain("Found"));
-            Assert.That(win.Items[listIdx].Rows[1], Does.Contain("Place Beta").And.Contain("72").And.Contain("36"));
-            Assert.That(win.Items[listIdx].Rows[6], Does.Contain("Place Pw1").And.Contain("Password"));
+            Assert.That(win.Items[listIdx].Rows[0], Does.Contain("[✓]").And.Contain("Place Alpha").And.Contain("14").And.Contain("60"));
+            Assert.That(win.Items[listIdx].Rows[1], Does.Contain("[ ]").And.Contain("Place Beta").And.Contain("72").And.Contain("36"));
+            Assert.That(win.Items[listIdx].Rows[6], Does.Contain("Place Pw1").And.Contain("Pw #1"));
             Assert.That(win.Items[listIdx].Rows[6], Does.Not.Contain("CODEONE"), "passwords hidden by default");
 
             // Select row 2 (Place Beta, bit 2) and click Unlock while AllowCheatMods is OFF -> refused, 1 toast, 0 native calls
@@ -358,10 +358,15 @@ end)
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows, Is.Empty, "window closes after leaving map 382");
 
-            // Password screen opens -> window opens again
+            // Password screen opens -> compact 3-row password view opens beside dialog with passwords visible
             _state.PasswordEntry = true;
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            var pwWin = mod.OpenWindows[0];
+            Assert.That(pwWin.Title, Does.Contain("Passwords (3/3)"));
+            int pwListIdx = FindItemIndex(pwWin, ModItemKind.List);
+            Assert.That(pwWin.Items[pwListIdx].Rows, Has.Count.EqualTo(3));
+            Assert.That(pwWin.Items[pwListIdx].Rows[0], Does.Contain("CODEONE"));
             _state.PasswordEntry = false;
             host.Fire(ModEvent.Update);
             Assert.That(mod.OpenWindows, Is.Empty);

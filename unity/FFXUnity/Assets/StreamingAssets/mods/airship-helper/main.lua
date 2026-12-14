@@ -10,6 +10,7 @@ local WINDOW_ID = "airship-helper"
 local pinned = false
 local show_passwords = ffxu.settings.show_passwords == true
 local selected = 1
+local pw_selected = 1
 local window_open = false
 local last_sig = ""
 local last_menu_sig = ""
@@ -34,7 +35,7 @@ local function list_signature(list, on_nav, pw_open, cheats_ok)
     .. (pinned and "K" or "k")
     .. (show_passwords and "W" or "w")
     .. (cheats_ok and "C" or "c")
-    .. ":" .. tostring(selected)
+    .. ":" .. tostring(selected) .. ":" .. tostring(pw_selected)
     .. ":" .. table.concat(bits, "|")
 end
 
@@ -62,12 +63,17 @@ local function format_row(d)
   elseif show_passwords and d.password and d.password ~= "" then
     how = d.password
   else
-    how = "Password #" .. tostring(d.password_num)
-  end
-  if d.found then
-    return mark .. d.name .. " · Found (" .. how .. ")"
+    how = "Pw #" .. tostring(d.password_num)
   end
   return mark .. d.name .. " · " .. how
+end
+
+local function format_pw_row(d)
+  local mark = d.found and "[✓] " or "[ ] "
+  if show_passwords and d.password and d.password ~= "" then
+    return mark .. "#" .. tostring(d.password_num) .. ": " .. d.password
+  end
+  return mark .. "Password #" .. tostring(d.password_num) .. " (hidden)"
 end
 
 local function format_hint(d)
@@ -78,12 +84,12 @@ local function format_hint(d)
       or string.format("Search at X %d, Y %d on the world map.", d.x, d.y)
   end
   if show_passwords and d.password and d.password ~= "" then
-    return (d.found and (d.name .. ": found · Password #") or "Input Password #")
+    return (d.found and (d.name .. ": found · Password #") or (d.name .. " · Password #"))
       .. tostring(d.password_num) .. ": " .. d.password
   end
   return d.found
     and (d.name .. ": found (Password #" .. tostring(d.password_num) .. ").")
-    or ("Needs Password #" .. tostring(d.password_num) .. " on Input (click Show passwords to view).")
+    or (d.name .. ": needs Password #" .. tostring(d.password_num) .. " (click Show passwords).")
 end
 
 draw = function(force)
@@ -120,14 +126,48 @@ draw = function(force)
 
   local found_count = 0
   local rows = {}
+  local pw_entries = {}
+  local pw_found = 0
   for i = 1, #list do
     local d = list[i]
     if d.found then found_count = found_count + 1 end
+    if d.method == "password" then
+      pw_entries[#pw_entries + 1] = d
+      if d.found then pw_found = pw_found + 1 end
+    end
     rows[i] = format_row(d)
   end
   local remaining = #list - found_count
-  local cur = list[selected]
-  local unlock_one_label = "Unlock: " .. cur.name
+
+  local display_rows, cur, cur_selected, on_row_select, title, unlock_one_label
+  if pw_open and #pw_entries > 0 then
+    if pw_selected < 1 or pw_selected > #pw_entries then pw_selected = 1 end
+    display_rows = {}
+    for i = 1, #pw_entries do display_rows[i] = format_pw_row(pw_entries[i]) end
+    cur = pw_entries[pw_selected]
+    cur_selected = pw_selected
+    on_row_select = function(idx)
+      if idx ~= pw_selected then
+        pw_selected = idx
+        draw(true)
+      end
+    end
+    title = string.format("Airship Passwords (%d/%d)", pw_found, #pw_entries)
+    unlock_one_label = "Unlock Password #" .. tostring(cur.password_num)
+  else
+    display_rows = rows
+    cur = list[selected]
+    cur_selected = selected
+    on_row_select = function(idx)
+      if idx ~= selected then
+        selected = idx
+        draw(true)
+      end
+    end
+    title = string.format("Airship Destinations (%d/%d)", found_count, #list)
+    unlock_one_label = "Unlock: " .. cur.name
+  end
+
   local unlock_all_label = remaining > 0
     and string.format("Unlock all (%d left)", remaining)
     or "Unlock all (all found)"
@@ -135,15 +175,10 @@ draw = function(force)
   local items = {
     {
       "list",
-      rows,
+      display_rows,
       id = "dest-list",
-      selected = selected,
-      on_select = function(idx)
-        if idx ~= selected then
-          selected = idx
-          draw(true)
-        end
-      end,
+      selected = cur_selected,
+      on_select = on_row_select,
     },
     { "space", 4 },
     { "text", format_hint(cur), id = "hint", size = 13, color = cur.found and "good" or "gold" },
@@ -199,12 +234,12 @@ draw = function(force)
   end
 
   ffxu.ui.window(WINDOW_ID, {
-    title = string.format("Airship Destinations (%d/%d)", found_count, #list),
+    title = title,
     anchor = "top_right",
     area = "safe",
     x = 0,
     y = 76,
-    width = pw_open and 256 or 330,
+    width = pw_open and 256 or 368,
     show = { "field", "password" },
     items = items,
   })
