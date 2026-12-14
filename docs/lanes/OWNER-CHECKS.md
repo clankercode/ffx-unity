@@ -2091,6 +2091,27 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      in a tutorial panel: it should not hang on after a sound ends.
      Result:
 
+284. **Sphere Grid lines** (B317 grid-lines, 450aef31d). Open the Sphere Grid in both looks, once over a bright room.
+     (1) Red lock lines and links not yet travelled read clearly at the default zoom and at Fit. (2) Zoom in on a
+     curved, glowing travelled path: a smooth curve, no notches or gaps where lines meet, no spikes on sharp turns.
+     (3) Drag the grid and scroll to zoom while dragging: it zooms where you point and doesn't snap back. (4) Point
+     at, or move the cursor onto, an activated node: the card and the footer show which characters unlocked it. At
+     Fit, no floating card covers the overview.
+     Result:
+
+285. **Rikku's hanging braids** (B305 hanging-braids, 2c6a90b05). Remastered, in azit04 (HD Rikku): (1) standing,
+     her braids keep their own shape; (2) where she lies down or hangs upside down, they fall towards the ground,
+     with no loops over her head. (3) In battle, Yuna's ties and Kimahri's mane look as before, also in close-ups.
+     (4) Classic is unchanged.
+     Result:
+
+286. **Smooth battle results** (B314 results-smooth, dd7ec0e6b). Win a battle where members join the results list,
+     both looks: (1) rows open and close smoothly, with no letters sliced while a row grows; (2) with full held gear,
+     the amber "gear full" banner opens to its full readable height, and entering or leaving the gear exchange
+     cross-fades the left side without squeezed columns or clipped 3D spoils; (3) closing early fades out without a
+     brighter flash; (4) at ×2/×4 the screen animates at normal speed.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

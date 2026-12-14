@@ -26,6 +26,7 @@ namespace FFXU.Runtime.UI.SphereGrid
         internal const int CellRouteDash = 29;
         internal const int CellPip = 30;
         internal const int CellWhite = 31;
+        internal const int CellEdgeLink = 32;
 
         private Texture2D? _texture;
         private readonly Rect[] _uvs = new Rect[GridCols * GridRows];
@@ -128,6 +129,7 @@ namespace FFXU.Runtime.UI.SphereGrid
             RenderRingCell(pixels, CellRingBold, 0.41f, 0.068f);
             RenderEdgeRibbonCell(pixels, CellEdgeRibbon, dashed: false);
             RenderEdgeRibbonCell(pixels, CellRouteDash, dashed: true);
+            RenderEdgeLinkCell(pixels, CellEdgeLink);
             RenderPipCell(pixels, CellPip);
             RenderWhiteCell(pixels, CellWhite);
 
@@ -498,6 +500,33 @@ namespace FFXU.Runtime.UI.SphereGrid
                         SetCellPixel(pixels, cell, lx, ly, new Color(0, 0, 0, 0));
                     else
                         SetCellPixel(pixels, cell, lx, ly, new Color(lum, lum, lum, a));
+                }
+            }
+        }
+
+        private static void RenderEdgeLinkCell(Color32[] pixels, int cell)
+        {
+            // High-contrast link ribbon: crisp bright core (~50% width) framed by a dark outer casing so
+            // unactivated and lock-blocked links read clearly over both dark shadows and bright backdrops
+            // in a single draw pass with zero extra quads.
+            for (int ly = 0; ly < CellSize; ly++)
+            {
+                bool yMargin = ly < 2 || ly >= CellSize - 2;
+                float v = ((ly + 0.5f) / CellSize) * 2f - 1f;
+                float av = Mathf.Abs(v);
+                float core = SmoothStep(0.52f, 0.28f, av);
+                float border = SmoothStep(0.94f, 0.68f, av);
+                float a = Mathf.Clamp01(Mathf.Max(core, border * 0.86f));
+                float lum = Mathf.Lerp(0.07f, 1.0f, core);
+
+                for (int lx = 0; lx < CellSize; lx++)
+                {
+                    if (yMargin || lx < 4 || lx >= CellSize - 4 || a <= 1e-4f)
+                    {
+                        SetCellPixel(pixels, cell, lx, ly, new Color(0, 0, 0, 0));
+                        continue;
+                    }
+                    SetCellPixel(pixels, cell, lx, ly, new Color(lum, lum, lum, a));
                 }
             }
         }

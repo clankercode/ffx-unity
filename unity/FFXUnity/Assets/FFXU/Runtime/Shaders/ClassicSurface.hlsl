@@ -46,6 +46,18 @@ float4 _FfxuHairDisp0, _FfxuHairDisp1, _FfxuHairDisp2, _FfxuHairDisp3, _FfxuHair
 float4 _FfxuHsvScale, _FfxuStoneParams;
 #endif
 CBUFFER_END
+#if FFX_CHARACTER
+// lane B305 (hanging-braids): per draw, the rigid transform of each hanging-strand segment (3 rows each, 8 strands x 5
+// segments; HairStrandSet.Rows). A vertex's strand (1-based, 0 none) and arc fraction are UV4.zw. Outside the
+// per-material buffer: arrays are not material properties, and only the rebuilt hair sheets' blocks set them.
+#define FFXU_STRAND_SEGMENTS 5
+#define FFXU_STRAND_ROWS 120
+float4 _FfxuStrand[FFXU_STRAND_ROWS];
+float _FfxuStrandCount;
+float3 FfxuStrandRow(int r, float3 p) { float4 p4=float4(p,1); return float3(dot(_FfxuStrand[r],p4),dot(_FfxuStrand[r+1],p4),dot(_FfxuStrand[r+2],p4)); }
+// review (B305): a direction (normal, tangent) turns with the segment's rotation only
+float3 FfxuStrandDir(int r, float3 v) { return float3(dot(_FfxuStrand[r].xyz,v),dot(_FfxuStrand[r+1].xyz,v),dot(_FfxuStrand[r+2].xyz,v)); }
+#endif
 #if FFX_CLOTH
 TEXTURE2D(_ffx_cloth);
 float _ffx_cloth_alpha, _ffx_cloth_debug;
@@ -63,7 +75,7 @@ float4 _ffx_target_id_scale; // xy: full-res / id-res, zw: full-res - 1
 // (_FfxuWaterMirror is declared in RoomSceneryClip.hlsl, included via SeeThrough.hlsl)
 struct Attributes { float3 p:POSITION; float3 n:NORMAL; float4 tangent:TANGENT; float2 uv:TEXCOORD0; float2 uv1:TEXCOORD1; float2 colourRG:TEXCOORD2; float2 colourBA:TEXCOORD3; float4 colour:COLOR;
 #if FFX_CLOTH || FFX_CHARACTER
-    float2 uv4:TEXCOORD4; float2 uv5:TEXCOORD5;
+    float4 uv4:TEXCOORD4; float2 uv5:TEXCOORD5;
 #endif
 #if FFX_CLOTH
     float2 uv6:TEXCOORD6; float2 uv7:TEXCOORD7;
@@ -87,10 +99,11 @@ float2 Scroll(float2 v) { return frac(v * _ffx_time); }
 Varyings Vert(Attributes i) {
     Varyings o;
     o.world=TransformObjectToWorld(i.p);
+    float3 nW=TransformObjectToWorldNormal(i.n), tW=TransformObjectToWorldDir(i.tangent.xyz);
 #if FFX_CLOTH
     o.cloth=0;
     if (_ClothBase.y > .5) {
-        float2 clothUv=_ClothUV<2.5 ? i.colourRG : _ClothUV<3.5 ? i.colourBA : _ClothUV<4.5 ? i.uv4 : _ClothUV<5.5 ? i.uv5 : _ClothUV<6.5 ? i.uv6 : i.uv7;
+        float2 clothUv=_ClothUV<2.5 ? i.colourRG : _ClothUV<3.5 ? i.colourBA : _ClothUV<4.5 ? i.uv4.xy : _ClothUV<5.5 ? i.uv5 : _ClothUV<6.5 ? i.uv6 : i.uv7;
         int n=2*(int)(_ClothBase.x + round(clothUv.x));
         float4 a=LOAD_TEXTURE2D(_ffx_cloth,int2(n%512,n/512));
         float4 b=LOAD_TEXTURE2D(_ffx_cloth,int2((n+1)%512,(n+1)/512));
@@ -108,7 +121,26 @@ Varyings Vert(Attributes i) {
 #endif
 #if FFX_CHARACTER
     // lane B185 (hair): Remastered party hair secondary motion (4 smooth per-vertex chain weights in UV4/UV5; Off in Classic)
-    if (_FfxuHairActive > .5) {
+    // lane B305: a hanging-strand vertex moves with its strand's segments instead (HairStrandSolver.Apply).
+    int strand = (int)round(i.uv4.z) - 1;
+    if (_FfxuHairActive > .5 && strand >= 0 && strand < (int)_FfxuStrandCount) {
+        float c = saturate(i.uv4.w) * FFXU_STRAND_SEGMENTS - .5;
+        int k0 = clamp((int)floor(c), 0, FFXU_STRAND_SEGMENTS - 1);
+        int k1 = min(k0 + 1, FFXU_STRAND_SEGMENTS - 1);
+        int ra = strand * FFXU_STRAND_SEGMENTS * 3 + k0 * 3, rb = ra + (k1 - k0) * 3;
+        float3 a = FfxuStrandRow(ra, o.world), na = FfxuStrandDir(ra, nW), ta = FfxuStrandDir(ra, tW);
+        // The root (u = 0) stays on the skin: from it to the first segment's centre, ease in from no move.
+        // review (B305): the normal and tangent turn with the hair (lighting, shadow bias, SSAO normals)
+        if (c < 0) {
+            float w = saturate(1 + 2 * c);
+            o.world = lerp(o.world, a, w); nW = lerp(nW, na, w); tW = lerp(tW, ta, w);
+        } else {
+            float w = saturate(c - k0);
+            o.world = lerp(a, FfxuStrandRow(rb, o.world), w);
+            nW = lerp(na, FfxuStrandDir(rb, nW), w); tW = lerp(ta, FfxuStrandDir(rb, tW), w);
+        }
+    }
+    else if (_FfxuHairActive > .5) {
         float4 hw = float4(i.uv4.x, i.uv4.y, i.uv5.x, i.uv5.y);
         float wSum = hw.x + hw.y + hw.z + hw.w;
         if (wSum > 1e-4) {
@@ -132,7 +164,7 @@ Varyings Vert(Attributes i) {
     }
 #endif
     o.clip=TransformWorldToHClip(o.world);
-    o.normal=TransformObjectToWorldNormal(i.n); o.tangent=TransformObjectToWorldDir(i.tangent.xyz);
+    o.normal=nW; o.tangent=tW;
     o.uv=float4(i.uv,i.uv1); o.colour=i.colour;
 #if FFX_CHARACTER
     o.stonePos=i.p;
