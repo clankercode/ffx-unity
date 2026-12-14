@@ -137,6 +137,9 @@ namespace FFXU.Runtime.Looks.Fire
         /// <summary>For the checks: <see cref="SkipsDraw"/> without counting.</summary>
         internal bool SkipsDrawQuiet(int draw) => _valid && _tracker.DrawTracked(draw);
 
+        /// <summary>Lane B331: read-only skip check for <see cref="EffectDrawView"/>'s AtOne priority check.</summary>
+        public override bool IsDrawSkipped(int draw) => SkipsDrawQuiet(draw);
+
         public override bool SkipsDraw(int draw)
         {
             if (!_valid || !_tracker.DrawTracked(draw)) return false;
