@@ -177,7 +177,9 @@ namespace FFXU.Runtime
         // ---- lane B26 (ops-cameras): the operations menu and the camera modes ----
         /// <summary>Presses of each scan code sent to the game so far (the operations check counts the backslash's).</summary>
         internal static readonly int[] PressesSent = new int[256];
+        internal bool SentKeyForTest(int scan) => (uint)scan < (uint)_sentKeys.Length && _sentKeys[scan];
         internal ushort SentPadButtonsForTest(int slot) => (uint)slot < (uint)_sentPads.Length ? _sentPads[slot].Buttons : (ushort)0;
+        internal PadState SentPadForTest(int slot) => (uint)slot < (uint)_sentPads.Length ? _sentPads[slot] : default;
         private static readonly bool[] WithholdPending = new bool[256];
         private static bool _hasWithholdPending;
         private static ushort _withholdPadButtonsPending;

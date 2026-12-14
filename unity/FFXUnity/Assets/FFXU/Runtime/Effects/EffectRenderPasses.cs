@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.RenderGraphModule.Util;
@@ -10,9 +12,10 @@ namespace FFXU.Runtime.Effects
     internal sealed class EffectRenderPasses : IDisposable
     {
         private readonly Material _screen;
-        private readonly GeometryPass _main = new(EffectDrawView.PassMain, RenderPassEvent.AfterRenderingTransparents);
-        private readonly GeometryPass _dtt = new(EffectDrawView.PassDtt, (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 2));
-        private readonly GeometryPass _after = new(EffectDrawView.PassAfterPost, (RenderPassEvent)((int)RenderPassEvent.BeforeRenderingPostProcessing + 1));
+        private readonly RwttPass _rwtt = new();
+        private readonly GeometryPass _main;
+        private readonly GeometryPass _dtt;
+        private readonly GeometryPass _after;
         private readonly ScreenPass _overlay;
         internal EffectRenderPasses()
         {
@@ -22,11 +25,15 @@ namespace FFXU.Runtime.Effects
                 _screen = CoreUtils.CreateEngineMaterial(shader);
                 _overlay = new ScreenPass(_screen);
             }
+            _main = new(EffectDrawView.PassMain, RenderPassEvent.AfterRenderingTransparents, _screen);
+            _dtt = new(EffectDrawView.PassDtt, (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 2), _screen);
+            _after = new(EffectDrawView.PassAfterPost, (RenderPassEvent)((int)RenderPassEvent.BeforeRenderingPostProcessing + 1), _screen);
         }
         internal void Enqueue(ScriptableRenderer renderer)
         {
             var view = EffectsRuntime.Instance;
             if (view == null) return;
+            if (view.Draw.NeedsRwttRender) renderer.EnqueuePass(_rwtt);
             if (view.Draw.HasPass(EffectDrawView.PassMain)) renderer.EnqueuePass(_main);
             if (view.Draw.HasPass(EffectDrawView.PassDtt)) renderer.EnqueuePass(_dtt);
             if (view.Draw.HasPass(EffectDrawView.PassAfterPost)) renderer.EnqueuePass(_after);
@@ -35,17 +42,165 @@ namespace FFXU.Runtime.Effects
         }
         public void Dispose() => CoreUtils.Destroy(_screen);
 
+        /// <summary>
+        /// Lane B354: renders the active battle map from the game's top-down orthographic RWTT camera into
+        /// <see cref="RwttTarget"/>'s 512x512 RenderTexture. Enqueued only on the single frame RWTT turns on,
+        /// changes generation, or switches look (zero per-frame cost otherwise). Runs at
+        /// <see cref="RenderPassEvent.BeforeRendering"/> so URP restores all main-camera shader globals before
+        /// opaques, transparents, and effects draw.
+        /// </summary>
+        private sealed class RwttPass : ScriptableRenderPass
+        {
+            private static readonly int WaterReflectId = Shader.PropertyToID("_FfxuWaterReflect");
+            private readonly List<(Renderer Renderer, Material Material, int Submesh)> _opaque = new(128);
+            private readonly List<(Renderer Renderer, Material Material, int Submesh)> _transparent = new(64);
+            private readonly HashSet<Renderer> _skySet = new();
+            private readonly Plane[] _frustumPlanes = new Plane[6];
+            private readonly Vector4[] _clipPlanes = new Vector4[6];
+
+            internal RwttPass() { renderPassEvent = RenderPassEvent.BeforeRendering; }
+
+            private sealed class Data
+            {
+                public TextureHandle Color;
+                public OffscreenCameraGlobals.Params Globals;
+                public Plane[] FrustumPlanes;
+                public Vector4[] ClipPlanes;
+                public List<(Renderer Renderer, Material Material, int Submesh)> Opaque;
+                public List<(Renderer Renderer, Material Material, int Submesh)> Transparent;
+                public OffscreenRoomClip.Saved SavedRoomClip;
+                public Vector4 SavedWaterReflect;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                var view = EffectsRuntime.Instance;
+                var world = StateView3D.Instance;
+                if (view == null || world == null || !view.Draw.NeedsRwttRender) return;
+
+                var rwtt = view.Draw.Rwtt;
+                var state = rwtt.State;
+                var handle = rwtt.EnsureColorHandle();
+                if (handle == null || handle.rt == null) return;
+
+                _opaque.Clear();
+                _transparent.Clear();
+                _skySet.Clear();
+                var skies = world.SkyRenderers;
+                for (int i = 0; i < skies.Count; i++)
+                    if (skies[i] != null) _skySet.Add(skies[i]);
+
+                var parts = world.MapParts;
+                for (int i = 0; i < parts.Count; i++)
+                {
+                    var r = parts[i].Renderer;
+                    if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                    if (r.gameObject.layer == StateView3D.HiddenLayer || _skySet.Contains(r)) continue;
+                    var mats = r.sharedMaterials;
+                    if (mats == null) continue;
+                    for (int s = 0; s < mats.Length; s++)
+                    {
+                        var mat = mats[s];
+                        if (mat == null) continue;
+                        if (mat.renderQueue < (int)RenderQueue.Transparent)
+                            _opaque.Add((r, mat, s));
+                        else
+                            _transparent.Add((r, mat, s));
+                    }
+                }
+
+                RwttCamera.Build(in state, out var viewMat, out var projMat, out var eye, out float orthoSize);
+                var color = graph.ImportTexture(handle, new ImportResourceParams
+                {
+                    clearOnFirstUse = true,
+                    clearColor = new Color(0f, 0f, 0f, 1f),
+                    discardOnLastUse = false,
+                });
+                var depthDesc = new TextureDesc(RwttTarget.Size, RwttTarget.Size)
+                {
+                    name = "FFXU RWTT depth",
+                    format = GraphicsFormatUtility.GetDepthStencilFormat(24),
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    clearBuffer = true,
+                    clearColor = Color.clear,
+                };
+                var depth = graph.CreateTexture(depthDesc);
+
+                using var builder = graph.AddRasterRenderPass<Data>("FFX RWTT floor snapshot", out var pass);
+                pass.Color = color;
+                pass.Globals = new OffscreenCameraGlobals.Params(
+                    viewMat, projMat, eye, RwttCamera.NearPlane, RwttCamera.FarPlane,
+                    RwttTarget.Size, RwttTarget.Size, msaaSamples: 1,
+                    Time.time, Time.deltaTime, Time.smoothDeltaTime,
+                    orthographic: true, orthoSize: orthoSize, aspect: 1f);
+                pass.FrustumPlanes = _frustumPlanes;
+                pass.ClipPlanes = _clipPlanes;
+                pass.Opaque = _opaque;
+                pass.Transparent = _transparent;
+                pass.SavedRoomClip = OffscreenRoomClip.Capture();
+                pass.SavedWaterReflect = Shader.GetGlobalVector(WaterReflectId);
+
+                // Write / ReadWrite (not WriteAll, which sets Discard and skips LoadAction.Clear — leaving
+                // forward-Z OpenGL depth at 0.0 and failing every LEqual fragment).
+                builder.SetRenderAttachment(color, 0, AccessFlags.Write);
+                builder.SetRenderAttachmentDepth(depth, AccessFlags.ReadWrite);
+                builder.AllowPassCulling(false);
+                builder.AllowGlobalStateModification(true);
+                builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
+                {
+                    var cmd = ctx.cmd;
+                    cmd.ClearRenderTarget(true, true, new Color(0f, 0f, 0f, 1f));
+                    bool yFlipped = SystemInfo.graphicsUVStartsAtTop
+                        && ctx.GetTextureUVOrigin(p.Color) == TextureUVOrigin.BottomLeft;
+                    OffscreenRoomClip.Begin(cmd);
+                    cmd.SetGlobalVector(WaterReflectId, Vector4.zero);
+                    OffscreenCameraGlobals.Apply(cmd, in p.Globals, yFlipped, p.FrustumPlanes, p.ClipPlanes);
+
+                    for (int i = 0; i < p.Opaque.Count; i++)
+                    {
+                        var d = p.Opaque[i];
+                        if (d.Renderer != null && d.Material != null)
+                            cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, 0);
+                    }
+                    for (int i = 0; i < p.Transparent.Count; i++)
+                    {
+                        var d = p.Transparent[i];
+                        if (d.Renderer != null && d.Material != null)
+                            cmd.DrawRenderer(d.Renderer, d.Material, d.Submesh, 0);
+                    }
+
+                    OffscreenRoomClip.End(cmd, in p.SavedRoomClip);
+                    cmd.SetGlobalVector(WaterReflectId, p.SavedWaterReflect);
+                });
+
+                rwtt.MarkRendered(state.Generation, world.MapLevel, Looks.LiveLook.Classic);
+            }
+        }
+
+        private static readonly int DepthSrcId = Shader.PropertyToID("_ffx_depth_src");
+        private const int CopyDepthPassIndex = 4;
+
         private sealed class GeometryPass : ScriptableRenderPass
         {
             private static readonly int CopyId = Shader.PropertyToID("_ffx_effect_copy");
             private readonly int _kind;
-            internal GeometryPass(int kind, RenderPassEvent ev) { _kind = kind; renderPassEvent = ev; requiresIntermediateTexture = true; }
-            private sealed class Data { public EffectDrawView Draw; public int Pass; public TextureHandle Copy; public int CopyW, CopyH; }
+            private readonly Material _copyDepthMat;
+            private readonly MaterialPropertyBlock _copyDepthBlock = new();
+            internal GeometryPass(int kind, RenderPassEvent ev, Material copyDepthMat)
+            {
+                _kind = kind;
+                _copyDepthMat = copyDepthMat;
+                renderPassEvent = ev;
+                requiresIntermediateTexture = true;
+            }
+            private sealed class Data { public EffectDrawView Draw; public int Pass; public TextureHandle Copy, Black; public int CopyW, CopyH; }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
             {
                 var draw = EffectsRuntime.Instance.Draw;
                 var resources = data.Get<UniversalResourceData>();
                 var target = resources.activeColorTexture;
+                var depth = resources.activeDepthTexture;
                 TextureHandle copy = default;
                 int copyW = 0, copyH = 0;
                 if (draw.NeedsCopy[_kind])
@@ -55,11 +210,26 @@ namespace FFXU.Runtime.Effects
                     copyW = info.width;
                     copyH = info.height;
                 }
+                // Lane B354 review: isolate depth-only Z-clear draws (VfxPersZClearShader / VfxZClearShader) on a
+                // scratch copy of activeDepthTexture via a RasterRenderPass (never AddUnsafePass + CopyTexture, which
+                // fails on Vulkan MSAA 4x depth attachments and disrupts RADV Native Render Pass layout tracking).
+                if (draw.HasDepthClear[_kind] && _copyDepthMat != null && depth.IsValid() && !resources.isActiveTargetBackBuffer)
+                {
+                    var depthDesc = graph.GetTextureDesc(depth);
+                    if (!depthDesc.bindTextureMS)
+                        depth = CopyDepth(graph, depth, depthDesc, _copyDepthMat, _copyDepthBlock, "FFX effect depth scratch");
+                }
                 using var builder = graph.AddRasterRenderPass<Data>("FFX effect geometry", out var pass);
                 pass.Draw = draw; pass.Pass = _kind; pass.Copy = copy; pass.CopyW = copyW; pass.CopyH = copyH;
                 builder.SetRenderAttachment(target, 0, AccessFlags.ReadWrite);
-                builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
-                if (copy.IsValid()) { builder.UseTexture(copy); builder.AllowGlobalStateModification(true); }
+                builder.SetRenderAttachmentDepth(depth, AccessFlags.ReadWrite);
+                if (copy.IsValid())
+                {
+                    pass.Black = graph.defaultResources.blackTexture;
+                    builder.UseTexture(copy);
+                    builder.UseTexture(pass.Black);
+                    builder.AllowGlobalStateModification(true);
+                }
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
                     if (p.Copy.IsValid())
@@ -68,8 +238,42 @@ namespace FFXU.Runtime.Effects
                         FrameBufferSample.Bind(ctx.cmd, p.CopyW, p.CopyH, p.Draw.Capture.Update);
                     }
                     p.Draw.DrawPass(ctx.cmd, p.Pass);
+                    // Clear _ffx_effect_copy so a transient RenderGraph copy handle cannot linger into a later
+                    // pass or frame where RenderGraph recycles it as activeColorTexture (Vulkan RADV DCC hazard).
+                    if (p.Copy.IsValid())
+                        ctx.cmd.SetGlobalTexture(CopyId, p.Black);
                 });
             }
+        }
+
+        private sealed class CopyDepthData
+        {
+            public TextureHandle Src;
+            public Material Mat;
+            public MaterialPropertyBlock Block;
+        }
+
+        private static TextureHandle CopyDepth(
+            RenderGraph graph, TextureHandle source, TextureDesc sourceDesc,
+            Material mat, MaterialPropertyBlock block, string name)
+        {
+            var desc = sourceDesc;
+            desc.name = name;
+            desc.clearBuffer = false;
+            var dst = graph.CreateTexture(desc);
+            using var builder = graph.AddRasterRenderPass<CopyDepthData>(name, out var pass);
+            pass.Src = source;
+            pass.Mat = mat;
+            pass.Block = block;
+            builder.UseTexture(source, AccessFlags.Read);
+            builder.SetRenderAttachmentDepth(dst, AccessFlags.WriteAll);
+            builder.SetRenderFunc(static (CopyDepthData p, RasterGraphContext ctx) =>
+            {
+                p.Block.Clear();
+                p.Block.SetTexture(DepthSrcId, p.Src);
+                ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Mat, CopyDepthPassIndex, MeshTopology.Triangles, 3, 1, p.Block);
+            });
+            return dst;
         }
 
         private static TextureHandle Copy(RenderGraph graph, TextureHandle target, string name)
@@ -96,7 +300,7 @@ namespace FFXU.Runtime.Effects
                 public Color Colour;
                 public int Blend;
                 public Mesh Grid;
-                public TextureHandle Copy;
+                public TextureHandle Copy, Black;
             }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
             {
@@ -138,14 +342,17 @@ namespace FFXU.Runtime.Effects
             {
                 using var builder = graph.AddRasterRenderPass<Data>(label, out var pass);
                 pass.Mat = _mat; pass.Colour = colour; pass.Blend = blend; pass.Grid = grid; pass.Copy = source;
+                pass.Black = graph.defaultResources.blackTexture;
                 builder.SetRenderAttachment(target, 0, grid == null ? AccessFlags.WriteAll : AccessFlags.ReadWrite);
                 builder.AllowGlobalStateModification(true);
                 builder.UseTexture(source);
+                builder.UseTexture(pass.Black);
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
                     ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
                     if (p.Grid != null) ctx.cmd.DrawMesh(p.Grid, Matrix4x4.identity, p.Mat, 0, p.Blend);
                     else Quad(ctx.cmd, p.Mat, p.Colour, p.Blend);
+                    ctx.cmd.SetGlobalTexture(CopyId, p.Black);
                 });
             }
             private static void Quad(RasterCommandBuffer cmd, Material mat, Color color, int pass)

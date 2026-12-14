@@ -490,6 +490,7 @@ impl Game {
         crate::cutscene_skip::reset();
         crate::hidden::reset();
         crate::vfx_cull::reset();
+        crate::rwtt::reset();
         crate::shop::reset();
         crate::arena::reset();
         crate::arena_captures::reset();
@@ -1147,6 +1148,7 @@ fn run_game(
     census.track("calc_element", &mut table, crate::calc_element::register); // lane B195: native fast path for Ch_CalcElement
     census.track("vfx_cull", &mut table, crate::vfx_cull::register); // lane B110: field-effect camera cull bypass for own cameras
     census.track("vfx_actors", &mut table, crate::vfx_actors::register); // lane B181: VFX-drawn / mesh-alpha characters (aeon KO/dismiss/summon)
+    census.track("rwtt", &mut table, crate::rwtt::register); // lane B354: Render World To Texture camera state observer
     census.track("actor_hsv", &mut table, crate::actor_hsv::register); // lane B193: per-character HSV pass state and Petrify (stone) status
     census.track("hidden", &mut table, crate::hidden::register); // lane B69: the draw's leaves skipped while minimized
     census.track("tex_audit", &mut table, crate::tex_audit::register); // lane B112: only with FFXU_LOG_TEX_SIZES=1
@@ -1158,6 +1160,11 @@ fn run_game(
         Err(e) => return format!("boot: {e}"),
     };
     let s = exec.shared();
+    // lane B360: load arms_rate.bin read-only from FFX_Data.vbf at boot so battle results rows show
+    // equipment sell values immediately without needing a weapon shop visit first.
+    if let Some(game_dir) = exe.parent() {
+        crate::shop::load_gear_prices_from_game(game_dir, s.arena());
+    }
     // lane N3: the host's own sampler (CPU addresses and host entries of the main thread) for the cost measurement
     if crate::host_cost::enabled() && std::env::var_os("FFX_HOST_SAMPLE").is_some() {
         ffx_host::sample::start_global(s);

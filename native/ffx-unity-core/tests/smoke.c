@@ -17,6 +17,8 @@ int ffxu_c_smoke(void) {
     ffxu_fx_set_cull_bypass(1);
     ffxu_fx_set_cull_bypass(0);
     if (ffxu_fx_cull_bypassed() != 0) return 10;
+    /* lane B354: no RWTT state without a game or null out */
+    if (ffxu_fx_rwtt(NULL, &held) != 0 || ffxu_fx_rwtt(NULL, NULL) != 0) return 36;
     /* AP share: disabled by default and toggles safely without a game */
     if (ffxu_ap_share() != 0) return 24;
     ffxu_set_ap_share(NULL, 1);

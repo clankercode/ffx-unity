@@ -1582,6 +1582,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=weapon [--loadpack=PATH|--devsave=N] [--shop-choice=N[,M]] [--shop-warp=MAP] [--shop-actor=ID|--shop-npc=X,Y,Z] [--shop-via=X,Y,Z] [--shop-shots=DIR] [--shop-no-sell]`: opens a weapon/armour shop, verifies compare pane & both looks, buys 1 affordable weapon (handling `BuyConfirm` + `EquipConfirm` without bleed), checks exact gil & equipment-count delta, checks Sell tab & sells bought gear back, and exits cleanly.
 - `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
+- `--selftest-results-gear --devsave=79 --battle=17,0,1 [--look=classic] [--results-gear-hold=S] [--results-gear-shot]` (lane B360): fights a battle that drops equipment, waits for the results screen and logs each "Equipment won" row as text (name, slot dots, sell value, owner, one or two lines, the boxes of its parts); PASS when every row shows the dots and known sell value from `arms_rate.bin` (loaded read-only at boot without visiting a shop) and nothing leaves its row (no `--battle-win`: its forced end rolls no drops). `--results-gear-hold` keeps the screen up first; `--results-gear-shot` saves `results-gear.png` in the run's data folder.
 
 ## Monster Arena (lane B289)
 
@@ -1895,6 +1896,13 @@ through the game's Set Mark menu, and the second half can then show Tech Copy wi
   puts a swimmer to sleep or wakes him (and captures `real-sleep` once with `--blitz-shots`); `--blitz-exhibition=TEAM`
   picks Exhibition -> opponent row `TEAM` in `bltz0200` (e.g. `2` = Al Bhed Psyches, whose starting lineup carries Nap
   Shot, Nap Pass and Nap Tackle).
+- `--blitz-diagonals` (with `--selftest-blitz`, lane B366): switches the match through Manual A (`v215 = 1`, pool/minimap-relative)
+  and Manual B (`v215 = 2`, camera-relative; restrict with `--blitz-diagonals-mode=1|2`) via the game's Triangle menu,
+  holds each of the 8 directions for 1 s on keyboard arrows and gamepad left stick, and logs input sent (`GameInput`),
+  camera yaw, holder `Yaw`, actual pool displacement on the radar, and the drawn radar arrow angle (`diag: ...`). From
+  developer save 24:
+  `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-diagonals --blitz-drill=0 --blitz-warp=62,0
+  --blitz-warp-story=440 --blitz-speed=8 --blitz-match-speed=1 --blitz-seconds=240`.
 - `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.
   `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks to a point
   given in game space and presses Confirm on arrival, for the game's point triggers (type-3 workers), which run their
