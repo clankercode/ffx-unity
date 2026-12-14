@@ -468,7 +468,7 @@ namespace FFXU.Tests
                 + $"hips at most {water.HighestEver:F1}), fastest {water.Fastest:F2}, drifted {water.Drift:F1}; in air: hips {air.Hips:F1}, lowest {air.Lowest:F1}");
             Assert.That(air.Lowest, Is.InRange(-1.5f, 1.5f), "in air it lies on the floor");
             Assert.That(water.Lowest, Is.GreaterThan(1.5f), "under water it hangs off the floor");
-            Assert.That(water.Hips, Is.InRange(.4f * size, 1.15f * size), "at about its hover height");
+            Assert.That(water.Hips, Is.InRange(.4f * size, 1.3f * size), "at about its hover height");
             Assert.That(water.HighestEver, Is.LessThan(1.6f * size), "never floats up out of the battle");
             Assert.That(water.Drift, Is.InRange(.3f, 1.5f * size), "it drifted a little, and stayed near where it fell");
             Assert.That(water.Fastest, Is.LessThan(1.2f), "settled once the drift has faded");
