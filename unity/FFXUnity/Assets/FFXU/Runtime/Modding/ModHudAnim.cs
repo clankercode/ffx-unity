@@ -1072,4 +1072,92 @@ namespace FFXU.Modding
         public static bool Intersects(Rect a, Rect b) =>
             a.xMin < b.xMax && a.xMax > b.xMin && a.yMin < b.yMax && a.yMax > b.yMin;
     }
+
+    /// <summary>
+    /// Canonical Herald boss bar &amp; Ink fiend plate typography, colour, gradient, and outline specification
+    /// (matching <c>HpHerald.Pure.cs</c>, <c>HpBars.Pure.cs</c>, <c>BarRenderer.HpBars.cs</c>, and
+    /// <c>BarRenderer.FiendBars.cs</c> from <c>fflocal-boxbars</c>). Pure and testable in EditMode.
+    /// </summary>
+    public static class HudHeraldStyle
+    {
+        // Fonts & design-unit sizes (1080p)
+        public const string EpithetFont = "cinzel";
+        public const float EpithetSize = 15.6f;
+        public const float EpithetLetterSpacing = 5.0f;
+
+        public const string NameFont = "cinzel";
+        public const float NameSize = 36.0f;
+        public const float NameLetterSpacing = 3.6f;
+
+        public const string NumFont = "barlow";
+        public const float NumSize = 21.0f;
+        public const float NumLetterSpacing = 0.4f;
+
+        public const string MaxFont = "barlow-semibold";
+        public const float MaxSize = 15.0f;
+
+        public const string WatermarkFont = "cinzel";
+        public const float WatermarkSize = 54.0f;
+        public const float WatermarkLetterSpacing = 14.0f;
+
+        public const string FiendNameFont = "cinzel";
+        public const float FiendNameSize = 12.5f;
+        public const float FiendNameLetterSpacing = 0.8f;
+        public const string FiendHpFont = "barlow";
+        public const float FiendHpSize = 14.5f;
+
+        public const string HelperNameFont = "cinzel";
+        public const float HelperNameSize = 14.0f;
+        public const string HelperHpFont = "barlow";
+        public const float HelperHpSize = 17.0f;
+
+        // Herald palette (0xRRGGBB)
+        public const uint Gold = 0xF3B53A;
+        public const uint GoldBright = 0xFFDF8A;
+        public const uint EpithetGold = 0xD8C28C;
+        public const uint Crimson = 0xE0304E;
+        public const uint FinalEpithet = 0xFF9C86;
+        public const uint Ink = 0xF4F5F9;
+        public const uint Mute = 0xBCC0D8;
+        public const uint RimSteel = 0x8E93B4;
+        public const uint RimFinal = 0x7A1A26;
+        public const uint RimDead = 0x6E7186;
+        public const uint DeadText = 0x9AA4B4;
+        public const uint NameTop = 0xFFFFFF;
+        public const uint NameMid = 0xE6E9F6;
+        public const uint NameLowBase = 0xC8CDE6;
+        public const uint NameBotBase = 0xAEB5D6;
+        public const float NameLowMix = 0.22f;
+        public const float NameBotMix = 0.42f;
+
+        // Blade & glass design constants
+        public const float BladeY0 = 77f, BladeY1 = 93f, BladeHeight = 16f, BladeTip = 16f, BladeRim = 3f;
+        public const float GlassWashAlpha = 0.48f, GlassTintMix = 0.42f, GlassTintWashAlpha = 0.52f;
+        public const float GlassFrostTopAlpha = 0.16f, GlassShadeBottomAlpha = 0.30f;
+
+        /// <summary>Fill pass outline width is always zero so SDF outlines never eat inward into thin glyph strokes.</summary>
+        public const float FillOutlineWidth = 0f;
+
+        /// <summary>Backing stroke width placed behind the full-weight fill label (never on the fill label itself).</summary>
+        public static float BackingOutlineWidth(float fontSize, bool outline, bool watermark) =>
+            (!outline || watermark) ? 0f : Mathf.Clamp(fontSize * 0.085f, 1.1f, 2.8f);
+
+        /// <summary>Computes the 4-stop vertical silver-to-theme boss name gradient (HpHerald.name_tint).</summary>
+        public static void NameGradient(uint themeTop, uint themeMid, out uint top, out uint mid, out uint low, out uint bottom)
+        {
+            top = NameTop;
+            mid = NameMid;
+            low = HudGeom.MixRgb(NameLowBase, themeTop, NameLowMix);
+            bottom = HudGeom.MixRgb(NameBotBase, themeMid, NameBotMix);
+        }
+
+        /// <summary>Samples a 4-stop vertical gradient at stops (0.0, 0.55, 0.80, 1.0).</summary>
+        public static uint SampleFourStop(float t, uint c0, uint c1, uint c2, uint c3)
+        {
+            t = HudGeom.Clamp01(t);
+            if (t <= 0.55f) return HudGeom.MixRgb(c0, c1, t / 0.55f);
+            if (t <= 0.80f) return HudGeom.MixRgb(c1, c2, (t - 0.55f) / 0.25f);
+            return HudGeom.MixRgb(c2, c3, (t - 0.80f) / 0.20f);
+        }
+    }
 }

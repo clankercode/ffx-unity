@@ -472,6 +472,9 @@ namespace FFXU.Modding
             if (!t.Get("visible").IsNil()) x.Visible = t.Get("visible").CastToBool();
             if (!t.Get("uppercase").IsNil()) x.Uppercase = t.Get("uppercase").CastToBool();
             if (!t.Get("color").IsNil()) x.Color = ReadRgb(t, "color", x.Color, where);
+            if (!t.Get("color_mid").IsNil()) x.ColorMid = ReadRgb(t, "color_mid", x.ColorMid, where);
+            if (!t.Get("color_low").IsNil()) x.ColorLow = ReadRgb(t, "color_low", x.ColorLow, where);
+            if (!t.Get("color_bottom").IsNil()) x.ColorBottom = ReadRgb(t, "color_bottom", x.ColorBottom, where);
             if (!t.Get("suffix_color").IsNil()) x.SuffixColor = ReadRgb(t, "suffix_color", x.SuffixColor, where);
             if (!t.Get("outline").IsNil()) x.Outline = t.Get("outline").CastToBool();
             if (!t.Get("watermark").IsNil()) x.Watermark = t.Get("watermark").CastToBool();

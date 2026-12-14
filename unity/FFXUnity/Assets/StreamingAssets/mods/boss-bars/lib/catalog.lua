@@ -537,4 +537,15 @@ function M.name_color(mid, stage, stages)
   return mix_rgb(0xE6E9F6, f[1], 0.16)
 end
 
+-- Exact 4-stop vertical boss name gradient (HpHerald.name_tint: silver top -> theme-tinted bottom).
+function M.name_gradient(mid, stage, stages)
+  local f = M.form_fill(stage, stages, mid)
+  return {
+    top = 0xFFFFFF,
+    mid = 0xE6E9F6,
+    low = mix_rgb(0xC8CDE6, f[1], 0.22),
+    bot = mix_rgb(0xAEB5D6, f[2], 0.42),
+  }
+end
+
 return M

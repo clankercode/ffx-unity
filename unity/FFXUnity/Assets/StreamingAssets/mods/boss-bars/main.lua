@@ -8,15 +8,17 @@ local model = require("lib.model")
 
 local st = model.new()
 
--- Constants matching HpHerald / HpMultiLayout / HpOdLayout design units (1080p)
-local GOLD_EPITHET   = 0xE8CF96
-local GOLD_RULE      = 0xD4B06A
-local GOLD_RIM       = 0xC8A45E
-local STEEL_RIM      = 0xC8D0E8
-local CRIMSON_EPITHET = 0xFF9098
-local CRIMSON_RULE   = 0xB82A3C
-local CRIMSON_RIM    = 0xC2283C
-local DEAD_TEXT      = 0x7A7E90
+-- Constants matching HpHerald / HpMultiLayout / HpOdLayout / BarRenderer.HpBars design units (1080p)
+local GOLD_EPITHET    = 0xD8C28C
+local GOLD_RULE       = 0xF3B53A
+local STEEL_RIM       = 0x8E93B4
+local CRIMSON_EPITHET = 0xFF9C86
+local CRIMSON_RULE    = 0xE0304E
+local CRIMSON_RIM     = 0x7A1A26
+local INK_TEXT        = 0xF4F5F9
+local MUTE_TEXT       = 0xBCC0D8
+local DEAD_TEXT       = 0x9AA4B4
+local DEAD_TEXT_BOT   = 0x6E7186
 local OVERKILL_STYLE_MAP = { crimson = 0, gold = 1, ember = 2, split = 3 }
 
 -- Runtime cached state to avoid redundant draw calls & track created elements
@@ -189,7 +191,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
   })
   boss_group_created = true
 
-  -- Watermark on final form
+  -- Watermark on final form (crimson soft glow behind boss name)
   ffxu.draw.text("boss_watermark", {
     group = "boss",
     text = "FINAL FORM",
@@ -199,9 +201,9 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     align = "center",
     x = 0,
     y = 64,
-    color = CRIMSON_EPITHET,
+    color = CRIMSON_RULE,
     watermark = true,
-    opacity = final_form and 0.10 or 0,
+    opacity = final_form and 0.28 or 0,
     visible = final_form,
   })
 
@@ -236,7 +238,9 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     phase_to_final = phase_evt and phase_evt.to_final or false,
   })
 
-  -- Boss name + Herald ornamental flourishes
+  -- Boss name + Herald ornamental flourishes (4-stop silver-to-theme vertical gradient)
+  local ngrad = cat.name_gradient(lead.monster_id, lead.stage, lead.stages)
+  local lead_dead = lead.hp <= 0
   ffxu.draw.text("boss_name", {
     group = "boss",
     text = lead.name,
@@ -248,9 +252,12 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     y = 58,
     min_scale = 0.8,
     uppercase = true,
-    color = lead.hp <= 0 and DEAD_TEXT or cat.name_color(lead.monster_id, lead.stage, lead.stages),
+    color = lead_dead and DEAD_TEXT or ngrad.top,
+    color_mid = lead_dead and 0x848A9D or ngrad.mid,
+    color_low = lead_dead and 0x777C8F or ngrad.low,
+    color_bottom = lead_dead and DEAD_TEXT_BOT or ngrad.bot,
     flourish = true,
-    flourish_curls = not classic,
+    flourish_curls = true,
     flourish_color = final_form and CRIMSON_RULE or GOLD_RULE,
     flourish_y = 45,
     flourish_gap = 26,
@@ -260,7 +267,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
 
   -- HP numbers (right-aligned above blade right edge; hidden when hp_numbers off OR HP hidden by Sensor rule)
   local show_nums = want_numbers and hp_vis and lead.max_hp > 0
-  local num_color = 0xFFFFFF
+  local num_color = INK_TEXT
   if lead.hp <= 0 then num_color = DEAD_TEXT
   elseif tier == "wounded" then num_color = 0xFFD27A
   elseif tier == "low" then num_color = 0xFFA070
@@ -282,7 +289,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     x = -10,
     y = 70,
     color = num_color,
-    suffix_color = 0xC8CEDE,
+    suffix_color = MUTE_TEXT,
     float_channel = "boss",
     visible = show_nums,
   })
@@ -435,7 +442,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
           name_size = 17,
           hp_size = 19,
           fill = cfill,
-          rim_color = GOLD_RIM,
+          rim_color = STEEL_RIM,
           chip = true,
           has_gem = true,
           gem = cgem,
@@ -520,9 +527,12 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
     y = 56,
     min_scale = 0.8,
     uppercase = true,
-    color = 0xE6E9F6,
+    color = 0xFFFFFF,
+    color_mid = 0xE6E9F6,
+    color_low = 0xC8CDE6,
+    color_bottom = 0xAEB5D6,
     flourish = true,
-    flourish_curls = not classic,
+    flourish_curls = true,
     flourish_color = GOLD_RULE,
     flourish_y = 45,
     flourish_gap = 26,
@@ -596,8 +606,8 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
       align = "right",
       x = bx + bw - 10 - ref_w,
       y = 18,
-      color = b.hp <= 0 and DEAD_TEXT or 0xFFFFFF,
-      suffix_color = 0xB8C0D0,
+      color = b.hp <= 0 and DEAD_TEXT or INK_TEXT,
+      suffix_color = MUTE_TEXT,
       float_channel = "peer_" .. i,
       visible = show_nums,
     })
@@ -619,7 +629,7 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
       fill = fill_pal,
       track = trk,
       tint_color = fill_pal[2],
-      rim_color = GOLD_RIM,
+      rim_color = STEEL_RIM,
       rim_width = 1.2,
       rim_alpha = is_primary and 0.95 or 0.65,
       rim_glow_color = fill_pal[1],
@@ -742,7 +752,7 @@ local function sync_helpers(ending, hp_vis_mode, want_numbers, layout_mode)
       name_size = 14,
       hp_size = 17,
       fill = fill_pal,
-      rim_color = GOLD_RIM,
+      rim_color = STEEL_RIM,
       chip = true,
       snap = (last_battle_id ~= st.battle),
     })
@@ -831,7 +841,7 @@ local function sync_fiends(hp_vis_mode)
         name_size = 13.5,
         hp_size = 16,
         fill = fill_pal,
-        rim_color = GOLD_RIM,
+        rim_color = STEEL_RIM,
         chip = true,
         snap = not active_fiend_groups[slot],
       })

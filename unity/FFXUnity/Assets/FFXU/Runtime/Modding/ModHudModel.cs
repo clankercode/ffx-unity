@@ -344,7 +344,7 @@ namespace FFXU.Modding
         public float X, Y, MaxWidth, MinScale = 0.8f;
         public bool Visible = true;
         public bool Uppercase;
-        public uint Color = 0xF4F5F9, ColorBottom = 0, SuffixColor = 0xBCC0D8;
+        public uint Color = 0xF4F5F9, ColorMid = 0, ColorLow = 0, ColorBottom = 0, SuffixColor = 0xBCC0D8;
         public bool Outline = true;
         public bool Watermark;
         public float Opacity = 1f;

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.TextCore.LowLevel;
 using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 
@@ -105,7 +106,10 @@ namespace FFXU.Runtime.UI
                 ByResource[resource] = null;
                 return null;
             }
-            var asset = FontAsset.CreateFontAsset(ttf);
+            // High-resolution dynamic SDF atlas (90 pt, 9 px padding, 1024x1024) preserves fine hairlines
+            // such as Cinzel Bold's "A" crossbar and serifs across every UI scale (12.5 px to 54 px).
+            var asset = FontAsset.CreateFontAsset(ttf, 90, 9, GlyphRenderMode.SDFAA, 1024, 1024)
+                ?? FontAsset.CreateFontAsset(ttf);
             if (asset != null)
             {
                 var fallbacks = Ui.Instance?.CjkFallbacks;
