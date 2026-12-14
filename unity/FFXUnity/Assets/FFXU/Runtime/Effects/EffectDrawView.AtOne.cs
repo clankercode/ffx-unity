@@ -82,20 +82,59 @@ namespace FFXU.Runtime.Effects
         // lane B331: runtime flickering-light rule (zero allocations per capture)
         private readonly FlickerLightClassifier _flicker = new();
         private Func<int, bool> _placedByMatrixFn;
+        // lane B331: remember draw keys and exclusive ppp program pointers of AtOne effects in the current room so
+        // a draw whose ppp object expires before fxowner's update-end snapshot (owner == 0) is still owned by AtOne
+        // and never double-drawn in Build as a one-update bright flash at >1x
+        private readonly HashSet<ulong> _atKeys = new(512);
+        private readonly HashSet<uint> _atProgs = new(64);
+        private readonly HashSet<uint> _nonAtProgs = new(64);
 
         private bool PlacedByMatrixAt(int drawIndex) => _owners.PlacedByMatrixAt(drawIndex);
         private bool IsAtOneEffect(string id) => AlwaysAtOne.Effect(id) || _flicker.IsFlickering(id);
+        private bool IsAtOneDraw(string id, ulong key)
+        {
+            if (id != null) return IsAtOneEffect(id);
+            if (key == 0) return false;
+            if (_atKeys.Contains(key)) return true;
+            uint prog = (uint)key;
+            return _atProgs.Contains(prog) && !_nonAtProgs.Contains(prog);
+        }
         private bool AtOneReplaced(int drawIndex, string id, Draw d) =>
             FallTaken(id, d)
             || (Looks.Underwater.UnderwaterRuntime.Replaces && IsUnderwaterOverlay(id, d, out _))
             || Remaster.EffectReplacements.IsSkipped(id, FxOwner(drawIndex));
 
-        /// <summary>Lane B331: runs the flickering-light classifier on the freshly decoded capture.</summary>
+        private void FlickerReset()
+        {
+            _flicker.Reset();
+            _atKeys.Clear();
+            _atProgs.Clear();
+            _nonAtProgs.Clear();
+        }
+
+        /// <summary>Lane B331: runs the flickering-light classifier on the freshly decoded capture and updates AtOne key memory.</summary>
         private void FlickerObserve()
         {
             if (!AlwaysAtOne.On) return;
             _flicker.Observe(Capture, _idOfFn ??= IdOf, _placedByMatrixFn ??= PlacedByMatrixAt);
             if (_flicker.Changed && _atActive) _pending = true;
+            for (int i = 0; i < Capture.Draws.Count; i++)
+            {
+                ulong key = Capture.Draws[i].Key;
+                if (key == 0) continue;
+                string id = _owners.IdAt(i, _level ?? "");
+                if (id == null) continue;
+                uint prog = (uint)key;
+                if (IsAtOneEffect(id) && !AtOneReplaced(i, id, Capture.Draws[i]))
+                {
+                    if (_atKeys.Count < 4096) _atKeys.Add(key);
+                    if (_atProgs.Count < 512) _atProgs.Add(prog);
+                }
+                else if (!IsAtOneEffect(id))
+                {
+                    if (_nonAtProgs.Count < 512) _nonAtProgs.Add(prog);
+                }
+            }
         }
 
         /// <summary>For the checks: the game ticks the listed effects have played through (30 a wall second whatever the speed).</summary>
@@ -118,12 +157,18 @@ namespace FFXU.Runtime.Effects
                 if (!_atActive)
                 {
                     string id = _owners.IdAt(i, _level ?? "");
-                    if (!IsAtOneEffect(id) || AtOneReplaced(i, id, f.Draws[i])) continue;
+                    if (!IsAtOneDraw(id, f.Draws[i].Key) || AtOneReplaced(i, id, f.Draws[i])) continue;
                 }
                 var d = f.Draws[i];
                 draws++;
                 int visible = d.VisibleVertices;
-                for (int k = d.First; k < d.First + visible; k++) sum += f.Colours[k].a + f.Colours[k].r + f.Positions[k].y * .001;
+                for (int k = d.First; k < d.First + visible; k++)
+                {
+                    var p = f.Positions[k];
+                    var c = f.Colours[k];
+                    if (!ValidPoint(p) || Unset(c)) continue;
+                    sum += c.a + c.r + p.y * .001;
+                }
             }
             return (draws, sum);
         }
@@ -209,7 +254,7 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 string id = _owners.IdAt(i, _level);
-                if (IsAtOneEffect(id) && !AtOneReplaced(i, id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
+                if (IsAtOneDraw(id, Capture.Draws[i].Key) && !AtOneReplaced(i, id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
             }
             if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
             // lane B261: withhold held tail slots so AppendBlend never blends from them on the next state
@@ -343,9 +388,11 @@ namespace FFXU.Runtime.Effects
                         {
                             var p = a.Positions[m.First + k];
                             var c = a.Colours[m.First + k];
-                            if (!Blendable(p, c)) continue;
-                            _atMix.Positions[d.First + k] = Vector3.LerpUnclamped(p, _atMix.Positions[d.First + k], w);
-                            _atMix.Colours[d.First + k] = Color.LerpUnclamped(c, _atMix.Colours[d.First + k], w);
+                            var bp = _atMix.Positions[d.First + k];
+                            var bc = _atMix.Colours[d.First + k];
+                            if (!Blendable(p, c) || !Blendable(bp, bc)) continue;
+                            _atMix.Positions[d.First + k] = Vector3.LerpUnclamped(p, bp, w);
+                            _atMix.Colours[d.First + k] = Color.LerpUnclamped(c, bc, w);
                         }
                     }
                 }
@@ -412,8 +459,11 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane R10: a fall the falling-water look draws instead (never kept here).</summary>
         private bool FallTaken(string id, Draw d) => _fallsHidden && Looks.FallingWater.FallingWaterRules.Effect(id) && CanTakeFall(d, Capture.Blends);
 
-        /// <summary>Whether Build leaves draw <paramref name="id"/> out: a listed or rule-classified flickering light while it plays on its own clock.</summary>
-        private bool AtOneSkips(string id) => _atActive && IsAtOneEffect(id);
+        /// <summary>Whether Build leaves draw <paramref name="id"/>/<paramref name="key"/> out: a listed or rule-classified flickering light while it plays on its own clock.</summary>
+        private bool AtOneSkips(string id, ulong key) => _atActive && IsAtOneDraw(id, key);
+
+        /// <summary>Lane B331, for EditMode tests: exposes <see cref="AtOneSkips"/>.</summary>
+        internal bool AtOneSkipsForTest(string id, ulong key) => AtOneSkips(id, key);
 
         /// <summary>Lane B331, for census and tests: whether effect <paramref name="id"/> is currently put at 1×.</summary>
         internal bool IsAtOneForCensus(string id) => AlwaysAtOne.On && IsAtOneEffect(id);

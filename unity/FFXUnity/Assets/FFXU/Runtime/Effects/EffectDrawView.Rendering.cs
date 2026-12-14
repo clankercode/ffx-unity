@@ -217,7 +217,7 @@ namespace FFXU.Runtime.Effects
                 _seen = -1;
                 _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
                 _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
-                _flicker.Reset();
+                FlickerReset();
                 AtOneReset();
                 Shown = (0, 0, 0);
                 return;
@@ -232,7 +232,7 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = false;
                 _seen = -1;
             }
-            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); _flicker.Reset(); }
+            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); FlickerReset(); }
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
             // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)
             bool hidesFalls = Looks.FallingWater.FallingWaterRuntime.Hides;
@@ -438,7 +438,7 @@ namespace FFXU.Runtime.Effects
                 if (Remaster.EffectReplacements.SkipsDraw(i)) continue;
                 // lane B43 / B331: drawn on its own 1x clock (EffectDrawView.AtOne), after Remastered replacements so
                 // replaced fires/water keep priority and never double-draw
-                if (AtOneSkips(id)) continue;
+                if (AtOneSkips(id, d.Key)) continue;
                 if (fxOwner != 0 && !Remaster.EffectReplacements.Offered(fxOwner)) FxEarlyDraws++;
                 var state = LookOf(d, Capture.Blends);
                 if (state.Mask == 0) continue;

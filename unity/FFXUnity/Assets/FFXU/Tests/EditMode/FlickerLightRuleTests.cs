@@ -115,6 +115,9 @@ namespace FFXU.Tests.EditMode
                 Assert.That(view.IsAtOneForCensus("mtgz07-fp7"), Is.True, "rule must pick stationary looping additive light flicker");
                 var (draws, _) = view.AtOneShown();
                 Assert.That(draws, Is.GreaterThan(0), "AlwaysAtOne pipeline must own and draw the classified flickering light");
+
+                // Unowned boundary frame (e.g. ppp object expired right before fxowner snapshot): Build must still skip it.
+                Assert.That(view.AtOneSkipsForTest(null, 0x1001ul), Is.True, "unowned draw of a classified flickering light key must stay owned by AtOne (no double-draw flash)");
             }
             finally
             {
