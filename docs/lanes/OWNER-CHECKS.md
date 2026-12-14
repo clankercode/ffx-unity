@@ -1660,8 +1660,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
 
 213. **Cutscene skip and speed** (B215 skip-nits, 6f22d7bf).
      - Skip a scene and pick ×8 by hand while it skips: ×8 stays when the skip ends.
-     - Skip a scene and click another window: "Skipping… waits while the window is unfocused" shows, and the skip
-       goes on when you come back.
+     - Skip a scene and click another window: since B322 (2a411c6f2) the skip runs on to the end at speed with
+       no "waits" notice; your keys do nothing in the game until you click back.
      Result:
 214. **Movies that lose their picture** (B223 movie-black, cd9425ff).
      - Watch the Seymour movie in Guadosalam (guad06): the picture shows to the end, not a black screen.
@@ -1936,7 +1936,8 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Enter) back to 100%. Subtitles, speaker names and the subtitle band should resize at once, grow upward from
      the bottom, and stay clear of the party panel and the Skip FMV button; menus, boxed dialogue, choices and the
      HUD stay the same size. At a large Interface scale the row shows "(fits at N%)" when it can't grow further.
-     Start with `--subtitle-scale=150` to see the row greyed.
+     Start with `--subtitle-scale=150` to see the row greyed. Since B322 (2a411c6f2) the default is 140%, and a
+     saved 100% moves to 140% once; set 100% again after that and it stays.
      Result:
 260. **Party picker HP colours, greyed command-line rows** (B285 small-followups). Triangle › Status (or Items ›
      Use) with one member under 50% HP and one at or under 25%, in Remastered and Classic (F7): orange, then a
