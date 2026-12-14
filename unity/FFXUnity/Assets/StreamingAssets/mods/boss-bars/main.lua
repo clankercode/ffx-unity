@@ -949,31 +949,43 @@ local function sync_all(events)
   last_battle_id = st.battle
 end
 
+local _enemy_buf = {}
+local _enemy_pool = {}
+
 local function collect_enemies()
-  local out = {}
-  local battlers = ffxu.state.battlers
-  if not battlers then return out end
-  for i = 1, #battlers do
-    local b = battlers[i]
-    if b and b.enemy and b.monster_id then
-      out[#out + 1] = {
-        slot = b.index,
-        monster_id = b.monster_id,
-        name = b.name or "",
-        hp = b.raw_hp or b.hp or 0,
-        max_hp = b.raw_max_hp or b.max_hp or 0,
-        revealed = b.revealed == true,
-        targetable = b.targetable == true,
-        targeted = b.targeted == true,
-        overkill = b.overkill == true,
-        od = b.limit or 0,
-        od_max = b.limit_max or 0,
-        od_shown = b.limit_bar == true,
-        on_screen = b.x ~= nil,
-      }
+  local list = ffxu.state.enemies or ffxu.state.battlers
+  local n = 0
+  if list then
+    for i = 1, #list do
+      local b = list[i]
+      if b and b.enemy and b.monster_id then
+        n = n + 1
+        local e = _enemy_pool[n]
+        if not e then
+          e = {}
+          _enemy_pool[n] = e
+        end
+        e.slot = b.index
+        e.monster_id = b.monster_id
+        e.name = b.name or ""
+        e.hp = b.raw_hp or b.hp or 0
+        e.max_hp = b.raw_max_hp or b.max_hp or 0
+        e.revealed = b.revealed == true
+        e.targetable = b.targetable == true
+        e.targeted = b.targeted == true
+        e.overkill = b.overkill == true
+        e.od = b.limit or 0
+        e.od_max = b.limit_max or 0
+        e.od_shown = b.limit_bar == true
+        e.on_screen = b.x ~= nil
+        _enemy_buf[n] = e
+      end
     end
   end
-  return out
+  for i = #_enemy_buf, n + 1, -1 do
+    _enemy_buf[i] = nil
+  end
+  return _enemy_buf
 end
 
 -- Declare Settings › Mods controls (live updates + persisted to <data>/mod-settings/boss-bars.toml)
