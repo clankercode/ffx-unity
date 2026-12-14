@@ -23,7 +23,13 @@ use crate::{Error, Importer, Result};
 /// `JsonUtility` reads no nested arrays), `alignment` states the space, and
 /// maps made by the first labeller (swapped inherited legs, frozen toes,
 /// eyes off the head) are rewritten.
-pub const FORMAT: u64 = 2;
+///
+/// 3 (B316): split-pelvis rigs (Softimage/FFX/FFX-2 skeletons whose upper
+/// spine and lower pelvis branch separately from a common COG node) keep
+/// `Hips` on the upper spine branch (fixing models like `x2_c202` where point
+/// `0x06` sits on the lower branch) and emit `Pelvis` for the independent
+/// lower-pelvis branch that parents the legs and waist skirts.
+pub const FORMAT: u64 = 3;
 
 /// How game character space becomes Unity's, written into every map so a
 /// reader converts once: Unity = `K · S · v` for a position and
@@ -1324,6 +1330,38 @@ fn segments_symmetric(a: &[f32], b: &[f32], tol: f32) -> bool {
         && a.iter().zip(b).all(|(&x, &y)| (x - y).abs() <= tol)
 }
 
+/// For a split-pelvis skeleton (where the leg split `lca(foot_l, foot_r)` is not
+/// a descendant of `hips`), returns the rotating lower-pelvis bone on the path
+/// `COG -> pelvis_split`: the last bone strictly below `COG` co-located with
+/// `COG` within `eps` (carrying lower-pelvis rotation and skin weights on FFX
+/// and FFX-2 rigs), falling back to `pelvis_split` itself. Returns `None` for
+/// standard unified-pelvis humanoids where legs hang directly under `hips`.
+fn split_pelvis_bone(
+    bones: &[Bone],
+    globals: &[GlobalPose],
+    hips: usize,
+    foot_l: usize,
+    foot_r: usize,
+    eps: f32,
+) -> Option<usize> {
+    let ps = lca(bones, foot_l, foot_r)?;
+    let ps_anc = ancestors(bones, ps);
+    if ps_anc.contains(&hips) {
+        return None;
+    }
+    let cog = lca(bones, hips, ps)?;
+    let cog_idx = ps_anc.iter().position(|&b| b == cog)?;
+    let mut chosen = None;
+    for &b in ps_anc[..cog_idx].iter().rev() {
+        if dist3(globals[b].pos, globals[cog].pos) <= eps {
+            chosen = Some(b);
+        } else {
+            break;
+        }
+    }
+    Some(chosen.unwrap_or(ps))
+}
+
 /// Labels a humanoid ("person") skeleton from its bind pose and `.chr`
 /// attachment points (§4.1, §4.5, §8).
 ///
@@ -1370,17 +1408,36 @@ pub fn label_person(
     let eps = 0.01 * body_height;
 
     // Spine from hips (or LCA of head and hips) up to head.
+    // On split-pelvis rigs where point 0x06 landed on the lower leg-pelvis branch
+    // (e.g. x2_c202), keep Hips on the upper spine branch (the last bone co-located
+    // with COG along spine_raw) so Hips is always an ancestor of Spine/Chest/Head
+    // while Pelvis owns the lower-pelvis branch.
     let head_anc = ancestors(bones, head);
     let hips_anc: HashSet<usize> = ancestors(bones, hips).into_iter().collect();
     let Some(common_idx) = head_anc.iter().position(|b| hips_anc.contains(b)) else {
         return Err("head and hips unrelated".to_string());
     };
     let mut spine_raw: Vec<usize> = head_anc[..=common_idx].iter().rev().copied().collect();
-    // If hips is strictly below common (rare), include common->hips? Normally hips == common.
-    if spine_raw[0] != hips && head_anc.contains(&hips) {
+    let mut hips = hips;
+    if !head_anc.contains(&hips) {
+        let cog = spine_raw[0];
+        let mut upper = cog;
+        for &b in &spine_raw[1..] {
+            if dist3(globals[b].pos, globals[cog].pos) <= eps {
+                upper = b;
+            } else {
+                break;
+            }
+        }
+        hips = upper;
+        if let Some(hi) = spine_raw.iter().position(|&b| b == hips) {
+            spine_raw = spine_raw[hi..].to_vec();
+        }
+    } else if spine_raw[0] != hips {
         let hi = head_anc.iter().position(|&b| b == hips).expect("contains");
         spine_raw = head_anc[..=hi].iter().rev().copied().collect();
     }
+    let hips_anc: HashSet<usize> = ancestors(bones, hips).into_iter().collect();
     let spine_set: HashSet<usize> = spine_raw.iter().copied().chain(hips_anc.iter().copied()).collect();
 
     // Chest branch: where left and right arms meet on the spine.
@@ -1450,6 +1507,9 @@ pub fn label_person(
     // Name the spine joints from Hips to Head without collapsing across chest_branch.
     let mut mapped_bones: Vec<BoneEntry> = Vec::new();
     mapped_bones.push(bone_entry("Hips", hips, &globals));
+    if let Some(pelvis) = split_pelvis_bone(bones, &globals, hips, foot_l, foot_r, eps) {
+        mapped_bones.push(bone_entry("Pelvis", pelvis, &globals));
+    }
 
     let chest_pos = chest_branch
         .and_then(|cb| spine_raw.iter().position(|&b| b == cb))
@@ -2207,6 +2267,20 @@ fn apply_override(
         .iter()
         .find(|b| b.name == "Head")
         .map(|b| usize::from(b.element));
+    if ov.kind == RigKind::Person
+        && !mapped_bones.iter().any(|b| b.name == "Pelvis")
+        && let (Some(h), Some(fl), Some(fr)) = (
+            hips,
+            mapped_bones.iter().find(|b| b.name == "LeftFoot").map(|b| usize::from(b.element)),
+            mapped_bones.iter().find(|b| b.name == "RightFoot").map(|b| usize::from(b.element)),
+        )
+    {
+        let feet_y = globals[fl].pos[1].max(globals[fr].pos[1]);
+        let body_h = head.map_or(10.0, |hd| (feet_y - globals[hd].pos[1]).abs().max(1e-3));
+        if let Some(pelvis) = split_pelvis_bone(bones, &globals, h, fl, fr, 0.01 * body_h) {
+            mapped_bones.push(bone_entry("Pelvis", pelvis, &globals));
+        }
+    }
     let feet: Vec<usize> = mapped_bones
         .iter()
         .filter(|b| matches!(b.name.as_str(), "LeftFoot" | "RightFoot" | "LeftToes" | "RightToes"))
@@ -2902,6 +2976,77 @@ mod tests {
         assert!(rig.alignment.y_down);
         assert!((rig.alignment.height - 15.8).abs() < 1e-3);
         assert!((rig.alignment.hips_height - 9.8).abs() < 1e-3);
+        // Unified-pelvis humanoid has legs under Hips, so no separate Pelvis bone is emitted.
+        assert!(rig.bone("Pelvis").is_none());
+    }
+
+    #[test]
+    fn labels_split_pelvis_person_with_hips_on_spine_and_pelvis_on_legs() {
+        // Softimage/FFX/FFX-2 split-pelvis topology:
+        //   0 Root -> 1 COG (0, -10, 0)
+        //     -> 2 upper_helper -> 3 upper_hips -> 4 Spine -> 5 Chest -> 6 Neck -> 7 Head -> 8 Jaw
+        //     -> 21 lower_helper -> 22 lower_pelvis -> 23 pelvis_split (0, +1.5, 0) -> legs
+        // Test BOTH point 0x06 on upper_hips (c002/c007/x2_c001/x2_c026) AND point 0x06 on
+        // lower_pelvis (x2_c202): Hips must always own Spine and Pelvis must always own the legs.
+        for (label, hips_pt) in [("upper_0x06", 3_i16), ("lower_0x06_x2_c202", 22_i16)] {
+            let bones = vec![
+                bone(None, [0.0, 0.0, 0.0]),          // 0 Root
+                bone(Some(0), [0.0, -10.0, 0.0]),     // 1 COG
+                bone(Some(1), [0.0, 0.0, 0.0]),       // 2 upper helper (co-located with COG)
+                bone(Some(2), [0.0, 0.0, 0.0]),       // 3 upper Hips (co-located with COG)
+                bone(Some(3), [0.0, -2.0, 0.0]),      // 4 Spine
+                bone(Some(4), [0.0, -2.5, 0.0]),      // 5 Chest
+                bone(Some(5), [0.0, 0.0, 0.0]),       // 6 Neck
+                bone(Some(6), [0.0, -1.5, 0.0]),      // 7 Head
+                bone(Some(7), [0.0, 0.3, -0.4]),      // 8 Jaw
+                bone(Some(5), [0.5, 0.2, 0.0]),       // 9 LeftShoulder
+                bone(Some(9), [1.3, 0.0, 0.0]),       // 10 LeftUpperArm
+                bone(Some(10), [2.7, 1.8, 0.0]),      // 11 LeftLowerArm
+                bone(Some(11), [2.3, 1.5, 0.0]),      // 12 LeftHand
+                bone(Some(12), [0.6, 0.4, 0.0]),      // 13 LeftPalm (0x04)
+                bone(Some(5), [-0.5, 0.2, 0.0]),      // 14 RightShoulder
+                bone(Some(14), [-1.3, 0.0, 0.0]),     // 15 RightUpperArm
+                bone(Some(15), [-2.7, 1.8, 0.0]),     // 16 RightLowerArm
+                bone(Some(16), [-2.3, 1.5, 0.0]),     // 17 RightHand
+                bone(Some(17), [-0.6, 0.4, 0.0]),     // 18 RightPalm (0x05)
+                bone(Some(7), [0.3, -0.2, -0.7]),     // 19 Eyelid.L
+                bone(Some(7), [-0.3, -0.2, -0.7]),    // 20 Eyelid.R
+                bone(Some(1), [0.0, 0.0, 0.0]),       // 21 lower pelvis helper (co-located with COG)
+                bone(Some(21), [0.0, 0.0, 0.0]),      // 22 lower Pelvis (co-located with COG)
+                bone(Some(22), [0.0, 1.5, 0.0]),      // 23 pelvis_split
+                bone(Some(23), [0.8, 0.0, 0.0]),      // 24 LeftUpperLeg
+                bone(Some(24), [0.0, 4.0, 0.0]),      // 25 LeftLowerLeg
+                bone(Some(25), [0.0, 4.0, 0.0]),      // 26 LeftFoot (0x07)
+                bone(Some(26), [0.0, 0.3, -1.2]),     // 27 LeftToes
+                bone(Some(23), [-0.8, 0.0, 0.0]),     // 28 RightUpperLeg
+                bone(Some(28), [0.0, 4.0, 0.0]),      // 29 RightLowerLeg
+                bone(Some(29), [0.0, 4.0, 0.0]),      // 30 RightFoot (0x08)
+                bone(Some(30), [0.0, 0.3, -1.2]),     // 31 RightToes
+            ];
+            let points = vec![
+                pt(0x00, 0),
+                pt(0x01, 7),
+                pt(0x03, 5),
+                pt(0x04, 13),
+                pt(0x05, 18),
+                pt(0x06, hips_pt),
+                pt(0x07, 26),
+                pt(0x08, 30),
+                pt(0x09, 7),
+                pt(0x0d, 8),
+                pt(0x0e, 18),
+                pt(0x0f, 11),
+                pt(0x15, 20),
+                pt(0x16, 19),
+            ];
+            let rig = label_person(label, &bones, &points).expect("split-pelvis should label");
+            assert_eq!(rig.bone("Hips").unwrap().element, 3, "{label}: Hips must sit on upper spine branch");
+            assert_eq!(rig.bone("Pelvis").unwrap().element, 22, "{label}: Pelvis must sit on lower leg branch");
+            assert_eq!(rig.bone("Spine").unwrap().element, 4, "{label}: Spine");
+            assert!(ancestors(&bones, usize::from(rig.bone("Spine").unwrap().element)).contains(&3));
+            assert!(ancestors(&bones, usize::from(rig.bone("LeftUpperLeg").unwrap().element)).contains(&22));
+            assert!(ancestors(&bones, usize::from(rig.bone("RightUpperLeg").unwrap().element)).contains(&22));
+        }
     }
 
     #[test]

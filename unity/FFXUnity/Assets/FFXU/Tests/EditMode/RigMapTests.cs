@@ -128,7 +128,7 @@ namespace FFXU.Tests.EditMode
         [Test]
         public void RefusesMapsThatFailTheirChecks()
         {
-            Assert.IsNull(RigMap.Parse(FullPerson("c900").Replace("\"format\":2", "\"format\":1"), out var e1));
+            Assert.IsNull(RigMap.Parse(FullPerson("c900").Replace($"\"format\":{RigMap.Format}", "\"format\":1"), out var e1));
             StringAssert.Contains("format 1", e1);
             Assert.IsNull(RigMap.Parse("{not json", out _));
             // an element outside the skeleton
