@@ -22,10 +22,11 @@ use std::time::{Duration, Instant};
 use ffx_bridge::Mem as _;
 use ffx_host::arena::ArenaMem;
 use ffx_host::exec::{Exec, Next};
-use ffx_host::table::{Args, Link, Ret, Table};
+use ffx_host::table::{Args, Conv, Link, Ret, Table};
 
 pub(crate) const INPUT_GET_CUR_TIME: u32 = 0x0063_0c60;
 pub(crate) const TO_GET_PAD_STATUS: u32 = 0x008b_7cd0;
+pub(crate) const ABMAP_READ_PAD: u32 = 0x00a5_7520;
 
 const TO_PAD_BASE: u32 = 0x025d_09c0;
 const TO_PAD_CTRL: u32 = TO_PAD_BASE;
@@ -194,8 +195,72 @@ impl ToPadTracker {
     }
 }
 
+/// Real-time repeat pacer for the Sphere Grid's `AbmapReadPad` (`0x00a5_7520`), whose native
+/// implementation counts frames (6 frames initial delay, then `repeat` every frame and `first`
+/// every 3rd frame). At 30 Hz (x1) that is 0.200 s initial delay, 1/30 s `repeat` (`AbmapTryChangePlayer`),
+/// and 0.100 s `first` (`AbmapPadCtrl` cursor/scrolling).
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct AbmapRepeatTracker {
+    active: [bool; 16],
+    next_repeat: [f64; 16],
+    next_first: [f64; 16],
+}
+
+impl AbmapRepeatTracker {
+    const INITIAL_DELAY: f64 = 6.0 / 30.0;
+    const REPEAT_INTERVAL: f64 = 1.0 / 30.0;
+    const FIRST_INTERVAL: f64 = 3.0 / 30.0;
+    const EPS: f64 = 1e-4;
+
+    pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Computes `(repeat, first)` for `AbmapReadPad` from its already-computed `now` and `pressed`
+    /// words at monotonic wall time `now_secs`.
+    #[must_use]
+    pub(crate) fn step(&mut self, now: u16, pressed: u16, now_secs: f64) -> (u16, u16) {
+        let mut repeat = 0u16;
+        let mut first = 0u16;
+        for i in 0..16 {
+            let m = 1u16 << i;
+            if pressed & m != 0 {
+                repeat |= m;
+                first |= m;
+                self.active[i] = true;
+                self.next_repeat[i] = now_secs + Self::INITIAL_DELAY;
+                self.next_first[i] = now_secs + Self::INITIAL_DELAY;
+            } else if now & m != 0 {
+                if !self.active[i] {
+                    // Already held on entry (e.g. InitLpamng held=0xffff): wait full initial delay.
+                    self.active[i] = true;
+                    self.next_repeat[i] = now_secs + Self::INITIAL_DELAY;
+                    self.next_first[i] = now_secs + Self::INITIAL_DELAY;
+                } else {
+                    if now_secs + Self::EPS >= self.next_repeat[i] {
+                        repeat |= m;
+                        while self.next_repeat[i] <= now_secs + Self::EPS {
+                            self.next_repeat[i] += Self::REPEAT_INTERVAL;
+                        }
+                    }
+                    if now_secs + Self::EPS >= self.next_first[i] {
+                        first |= m;
+                        while self.next_first[i] <= now_secs + Self::EPS {
+                            self.next_first[i] += Self::FIRST_INTERVAL;
+                        }
+                    }
+                }
+            } else {
+                self.active[i] = false;
+            }
+        }
+        (repeat, first)
+    }
+}
+
 static CLOCK: OnceLock<RealInputClock> = OnceLock::new();
 static TO_TRACKER: OnceLock<Mutex<ToPadTracker>> = OnceLock::new();
+static ABMAP_TRACKER: OnceLock<Mutex<AbmapRepeatTracker>> = OnceLock::new();
 
 fn clock() -> &'static RealInputClock {
     CLOCK.get_or_init(RealInputClock::default)
@@ -205,10 +270,18 @@ fn tracker() -> &'static Mutex<ToPadTracker> {
     TO_TRACKER.get_or_init(|| Mutex::new(ToPadTracker::default()))
 }
 
+fn abmap_tracker() -> &'static Mutex<AbmapRepeatTracker> {
+    ABMAP_TRACKER.get_or_init(|| Mutex::new(AbmapRepeatTracker::default()))
+}
+
 /// Resets real-time input clock and pad continuity state for a new game session.
 pub(crate) fn reset() {
     clock().reset();
     tracker()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .reset();
+    abmap_tracker()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .reset();
@@ -288,6 +361,30 @@ fn to_get_pad_status_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
+fn abmap_read_pad_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(exec, args);
+    if !exec.shared().clock.is_real() {
+        return ret;
+    }
+    let pad = args.arg(Conv::Cdecl, 1);
+    if pad == 0 {
+        return ret;
+    }
+    let now_secs = f64::from(clock().now_secs());
+    let mut mem = ArenaMem {
+        arena: Arc::clone(exec.shared().arena()),
+    };
+    let now_bits: u16 = mem.read(pad);
+    let pressed_bits: u16 = mem.read(pad.wrapping_add(2));
+    let (repeat, first) = abmap_tracker()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .step(now_bits, pressed_bits, now_secs);
+    mem.write(pad.wrapping_add(6), repeat);
+    mem.write(pad.wrapping_add(8), first);
+    ret
+}
+
 pub(crate) fn register(table: &mut Table) {
     assert!(
         table.chain(INPUT_GET_CUR_TIME, Link::Rust(input_cur_time_hook)),
@@ -296,6 +393,10 @@ pub(crate) fn register(table: &mut Table) {
     assert!(
         table.chain(TO_GET_PAD_STATUS, Link::Rust(to_get_pad_status_hook)),
         "TOGetPadStatus ({TO_GET_PAD_STATUS:#010x}) not in table"
+    );
+    assert!(
+        table.chain(ABMAP_READ_PAD, Link::Rust(abmap_read_pad_hook)),
+        "AbmapReadPad ({ABMAP_READ_PAD:#010x}) not in table"
     );
 }
 
@@ -589,5 +690,62 @@ mod tests {
         let (_, trg2, rep2) = step_to_pad(&mut mem, Some(&mut tr), true, CONFIRM, 10.06);
         assert_eq!(trg2 & CONFIRM, CONFIRM, "release + repress during ctrl=0 must trigger on next active tick");
         assert_eq!(rep2 & CONFIRM, CONFIRM);
+    }
+
+    #[test]
+    fn abmap_read_pad_matches_x1_at_high_speed_with_real_time() {
+        use ffx_pcui::abmap::{Pad, read_pad};
+        const DOWN: u16 = 0x4000;
+        let run = |speed: u32, duration_s: f64, real_time: bool| -> (u32, u32) {
+            let mut pad = Pad::default();
+            let mut tr = AbmapRepeatTracker::default();
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let steps = (duration_s * 30.0 * f64::from(speed)).round() as u32;
+            let dt = 1.0 / (30.0 * f64::from(speed));
+            let (mut reps, mut firsts) = (0u32, 0u32);
+            for u in 0..steps {
+                read_pad(&mut pad, DOWN, None);
+                let (r, f) = if real_time {
+                    tr.step(pad.now, pad.pressed, 10.0 + f64::from(u) * dt)
+                } else {
+                    (pad.repeat, pad.first)
+                };
+                if r & DOWN != 0 {
+                    reps += 1;
+                }
+                if f & DOWN != 0 {
+                    firsts += 1;
+                }
+            }
+            (reps, firsts)
+        };
+
+        // Unfixed x4 100ms tap skips 3 rows and 1.0s hold scrolls 4x+ too fast!
+        assert!(run(4, 0.10, false).1 >= 3);
+        assert!(run(4, 1.0, false).1 >= 35);
+
+        // Fixed (real time): 100ms tap produces exact 1 step at every speed.
+        for speed in [1u32, 4, 8, 16] {
+            let (reps, firsts) = run(speed, 0.10, true);
+            assert_eq!(firsts, 1, "x{speed} 100ms Sphere Grid tap must produce 1 first edge");
+            assert_eq!(reps, 1, "x{speed} 100ms Sphere Grid tap must produce 1 repeat edge");
+        }
+
+        // Fixed (real time): 1.0s hold matches vanilla x1 (9 firsts, 25 repeats) at every speed.
+        let (x1_raw_reps, x1_raw_firsts) = run(1, 1.0, false);
+        assert_eq!((x1_raw_reps, x1_raw_firsts), (25, 9));
+        for speed in [1u32, 4, 8, 16] {
+            assert_eq!(
+                run(speed, 1.0, true),
+                (x1_raw_reps, x1_raw_firsts),
+                "x{speed} 1.0s Sphere Grid hold must match vanilla x1 cadence"
+            );
+        }
+
+        // Button already held on entry (pressed == 0, now != 0) waits full 200ms before repeating.
+        let mut tr = AbmapRepeatTracker::default();
+        assert_eq!(tr.step(DOWN, 0, 10.00), (0, 0));
+        assert_eq!(tr.step(DOWN, 0, 10.15), (0, 0));
+        assert_eq!(tr.step(DOWN, 0, 10.20), (DOWN, DOWN));
     }
 }
