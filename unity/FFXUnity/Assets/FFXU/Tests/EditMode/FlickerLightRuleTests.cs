@@ -673,5 +673,62 @@ namespace FFXU.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(tex);
             }
         }
+
+        [Test]
+        public void AtOneGpuBlendSkipsRedundantUploadsAndAllocatesZeroBytes()
+        {
+            Assert.That(AllocCounter.Available, Is.True, "AllocCounter must be available in EditMode");
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(0) }; // bsyt03-fp0 (hand-listed, active from state 0)
+            try
+            {
+                var w1 = MakeWire(100, new SyntheticDraw
+                {
+                    Key = 0x7001ul, Flags = 0xA, Texture = "lamp",
+                    Center = new Vector3(10f, 5f, 10f), Width = 6f, Height = 6f,
+                    Colour = new Color(0.2f, 0.2f, 0.2f, 0.5f),
+                });
+                var w2 = MakeWire(101, new SyntheticDraw
+                {
+                    Key = 0x7001ul, Flags = 0xA, Texture = "lamp",
+                    Center = new Vector3(10f, 5f, 10f), Width = 6f, Height = 6f,
+                    Colour = new Color(0.8f, 0.8f, 0.8f, 0.5f),
+                });
+                Assert.That(view.Capture.Decode(w1, w1.Length), Is.True);
+                view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 100.0, tex);
+                Assert.That(view.Capture.Decode(w2, w2.Length), Is.True);
+                view.AtOneTakeForTest("/map/bsyt/bsyt03/", owners, 101.0, tex);
+
+                // First draw in bracket [100, 101] uploads once.
+                view.AtOneDrawGpuAtForTest(100.25);
+                int uploadsAfterFirst = view.AtOneMeshUploadsForTest;
+                var (_, sum25) = view.AtOneShown();
+
+                // Advancing 60 sub-frames inside [100, 101] must upload 0 more times and allocate 0 bytes.
+                long best = long.MaxValue;
+                for (int attempt = 0; attempt < 5 && best > 0; attempt++)
+                {
+                    long before = AllocCounter.TotalBytes();
+                    for (int k = 1; k <= 60; k++)
+                        view.AtOneDrawGpuAtForTest(100.0 + k / 61.0);
+                    long used = AllocCounter.Since(before);
+                    if (used < best) best = used;
+                }
+                Assert.That(view.AtOneMeshUploadsForTest, Is.EqualTo(uploadsAfterFirst), "sub-frames within a 30 Hz bracket must reuse uploaded _atMesh via GPU blend");
+                Assert.That(best, Is.EqualTo(0), "steady-frame AtOne GPU blend update must allocate 0 bytes");
+
+                view.AtOneDrawGpuAtForTest(100.75);
+                Assert.That(view.AtOneBlendWeightForTest, Is.EqualTo(0.75f).Within(1e-4f));
+                var (_, sum75) = view.AtOneShown();
+                Assert.That(sum75, Is.GreaterThan(sum25), "AtOneShown must reflect GPU-blended brightness across the bracket");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
     }
 }

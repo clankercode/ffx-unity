@@ -144,7 +144,7 @@ namespace FFXU.Runtime.Effects
         private byte[] _topologies = new byte[256];
         private static readonly int TexPropId = Shader.PropertyToID("_Tex");
 
-        internal EffectDrawView() => _mesh.MarkDynamic();
+        internal EffectDrawView() { _mesh.MarkDynamic(); _atMesh.MarkDynamic(); }
 
         /// <summary>
         /// Lane B27: the update whose capture is drawn. Updates come in bursts above 1× (two between drawn frames, then
@@ -331,7 +331,9 @@ namespace FFXU.Runtime.Effects
                     _underwaterWet = uw.Sense.WetByFlags;
                 }
                 // lane B331: classify flickering-light field programs (zero allocations) before AtOneTake
+                probe = BenchProbe.Begin();
                 if (valid) FlickerObserve();
+                BenchProbe.End("fx.flicker", probe);
                 probe = BenchProbe.Begin();
                 if (valid) AtOneTake(state, _flicker.Changed);
                 BenchProbe.End("fx.atone-take", probe);
