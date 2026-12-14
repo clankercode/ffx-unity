@@ -1607,7 +1607,7 @@ namespace FFXU.Modding
                     _ => ModsPage.SettingKind.Int,
                 };
                 string[] labels = def.Kind == ModSettingKind.Bool
-                    ? BoolLabels
+                    ? (def.ChoiceLabels.Count >= 2 ? new[] { def.ChoiceLabels[0], def.ChoiceLabels[1] } : BoolLabels)
                     : def.Kind == ModSettingKind.Choice ? def.ChoiceLabels.ToArray() : Array.Empty<string>();
                 list[k] = new ModsPage.ModSetting
                 {

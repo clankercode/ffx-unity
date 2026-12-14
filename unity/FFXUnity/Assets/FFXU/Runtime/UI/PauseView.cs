@@ -799,7 +799,7 @@ namespace FFXU.Runtime.UI
                 // Up and down on the category rail change the page: the rail's mark and the title follow it (they
                 // stayed on the old category, the owner, 2026-12-04).
                 int category = _options.Category;
-                _options.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm, i.Toggle);
+                _options.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm, i.Toggle || i.Pad == 16384);
                 if (_options.Category != category) _dirty = true;
                 return;
             }

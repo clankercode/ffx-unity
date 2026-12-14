@@ -326,8 +326,18 @@ namespace FFXU.Tests
                     Toggle = () => modAOn = !modAOn,
                     Settings = new[]
                     {
-                        new ModsPage.ModSetting { Key = "s1", Label = "Setting 1", ReadText = () => optVal == 0 ? "First" : "Second", Step = d => optVal = (optVal + 2 + Math.Sign(d)) % 2 },
-                        new ModsPage.ModSetting { Key = "s2", Label = "Setting 2", ReadText = () => "Val2" },
+                        new ModsPage.ModSetting
+                        {
+                            Key = "s1",
+                            Label = "Setting 1",
+                            Kind = ModsPage.SettingKind.Choice,
+                            Labels = new[] { "First", "Second" },
+                            ReadIndex = () => optVal,
+                            WriteIndex = i => optVal = i,
+                            ReadText = () => optVal == 0 ? "First" : "Second",
+                            Step = d => optVal = (optVal + 2 + Math.Sign(d)) % 2,
+                        },
+                        new ModsPage.ModSetting { Key = "s2", Label = "Setting 2", Kind = ModsPage.SettingKind.Int, ReadText = () => "Val2" },
                     },
                 },
                 new ModsPage.ModCard

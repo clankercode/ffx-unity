@@ -78,14 +78,17 @@ namespace FFXU.Runtime.UI
             internal VisualElement Clip = null!;
             internal VisualElement Inner = null!;
             internal Button? Button;
+            internal PcMenuChoiceRow? Choice;
             internal string? LastValue;
             internal string? LastText;
             internal Anim Appear;
             internal float LastHeight;
             internal bool Leaving;
 
-            internal VisualElement FocusElement => (VisualElement?)Button ?? Inner;
+            internal VisualElement FocusElement => Choice?.Root ?? (VisualElement?)Button ?? Inner;
         }
+
+        private static readonly string[] DefaultBoolLabels = { "Off", "On" };
 
         private static readonly string[] CountLabels = new string[33];
         private static string SettingsCountLabel(int n)
@@ -124,6 +127,7 @@ namespace FFXU.Runtime.UI
         private readonly Action<PcMenuModCard> _onToggle;
         private readonly Action<PcMenuModCard> _onExpandToggle;
         private readonly Action<PcMenuModCard, SettingEntry, int> _onStepSetting;
+        private readonly Action<PcMenuModCard, SettingEntry, int> _onPickSetting;
         private readonly List<SettingEntry> _settings = new List<SettingEntry>();
         private readonly List<SettingEntry> _activeSettings = new List<SettingEntry>();
 
@@ -165,7 +169,7 @@ namespace FFXU.Runtime.UI
                     || _warnAnim.Active || _errAnim.Active || _arrowAnim.Active)
                     return true;
                 for (int i = 0; i < _settings.Count; i++)
-                    if (_settings[i].Appear.Active) return true;
+                    if (_settings[i].Appear.Active || (_settings[i].Choice != null && _settings[i].Choice!.IsAnimating)) return true;
                 return false;
             }
         }
@@ -175,6 +179,7 @@ namespace FFXU.Runtime.UI
             Action<PcMenuModCard> onToggle,
             Action<PcMenuModCard> onExpandToggle,
             Action<PcMenuModCard, SettingEntry, int> onStepSetting,
+            Action<PcMenuModCard, SettingEntry, int> onPickSetting,
             bool startExpanded,
             bool animateAppear,
             double now)
@@ -184,6 +189,7 @@ namespace FFXU.Runtime.UI
             _onToggle = onToggle;
             _onExpandToggle = onExpandToggle;
             _onStepSetting = onStepSetting;
+            _onPickSetting = onPickSetting;
             _expanded = startExpanded;
 
             Root = new VisualElement { name = "mod-card-" + Id, usageHints = UsageHints.DynamicTransform };
@@ -454,6 +460,11 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _activeSettings.Count; i++)
             {
                 var entry = _activeSettings[i];
+                if (entry.Choice != null)
+                {
+                    entry.Choice.Refresh();
+                    continue;
+                }
                 if (entry.Button == null) continue;
                 string value = entry.Model.ReadText != null ? entry.Model.ReadText() : "";
                 if (!force && entry.LastText != null && value == entry.LastValue) continue;
@@ -482,6 +493,8 @@ namespace FFXU.Runtime.UI
                     ApplySettingClip(s);
                     changed = true;
                 }
+                if (s.Choice != null && s.Choice.Tick(now))
+                    changed = true;
                 if (s.Leaving && !s.Appear.Active && s.Appear.Value <= 0.001f)
                 {
                     s.Clip.RemoveFromHierarchy();
@@ -514,7 +527,7 @@ namespace FFXU.Runtime.UI
                 bool keep = false;
                 for (int j = 0; j < count; j++)
                 {
-                    if (incoming![j].Key == existing.Key) { keep = true; break; }
+                    if (SameSettingShape(incoming![j], existing)) { keep = true; break; }
                 }
                 if (!keep)
                 {
@@ -545,7 +558,7 @@ namespace FFXU.Runtime.UI
                 SettingEntry? found = null;
                 for (int i = 0; i < _settings.Count; i++)
                 {
-                    if (!_settings[i].Leaving && _settings[i].Key == def.Key) { found = _settings[i]; break; }
+                    if (!_settings[i].Leaving && SameSettingShape(def, _settings[i])) { found = _settings[i]; break; }
                 }
                 if (found != null)
                 {
@@ -570,30 +583,72 @@ namespace FFXU.Runtime.UI
             return changed;
         }
 
+        private static bool SameSettingShape(ModsPage.ModSetting def, SettingEntry entry)
+        {
+            if (def.Key != entry.Key || def.Kind != entry.Model.Kind) return false;
+            var a = def.Labels;
+            var b = entry.Model.Labels;
+            int al = a?.Length ?? 0, bl = b?.Length ?? 0;
+            if (al != bl) return false;
+            for (int i = 0; i < al; i++)
+                if (a![i] != b![i]) return false;
+            return true;
+        }
+
         private SettingEntry CreateSettingEntry(ModsPage.ModSetting def, double now, bool animate)
         {
             var clip = new VisualElement { name = "mod-setting-clip-" + def.Key };
             clip.AddToClassList("pc-mod-setting-clip");
-            var button = new Button { name = "mod-setting-" + def.Key, focusable = false, usageHints = UsageHints.DynamicColor };
-            button.AddToClassList("pc-setting");
-            button.AddToClassList("pc-mod-setting-row");
-            clip.Add(button);
 
             var entry = new SettingEntry
             {
                 Key = def.Key,
                 Model = def,
                 Clip = clip,
-                Inner = button,
-                Button = button,
             };
-            button.RegisterCallback<ClickEvent>(e =>
+
+            bool useChoiceRow = def.Kind == ModsPage.SettingKind.Bool
+                || (def.Kind == ModsPage.SettingKind.Choice && def.Labels != null && def.Labels.Length > 0);
+            if (useChoiceRow)
             {
-                if (_leaving || entry.Leaving) return;
-                int dir = e.localPosition.x < button.layout.width / 3f ? -1 : 1;
-                _onStepSetting(this, entry, dir);
-                e.StopPropagation();
-            });
+                string[] labels = def.Kind == ModsPage.SettingKind.Bool
+                    ? (def.Labels != null && def.Labels.Length >= 2 ? def.Labels : DefaultBoolLabels)
+                    : def.Labels!;
+                var choice = new PcMenuChoiceRow(
+                    clip,
+                    def.Label ?? def.Key,
+                    labels,
+                    () => entry.Model.ReadIndex != null ? entry.Model.ReadIndex() : 0,
+                    idx => entry.Model.WriteIndex?.Invoke(idx),
+                    split: -1,
+                    suffix: null,
+                    onPick: idx =>
+                    {
+                        if (_leaving || entry.Leaving) return;
+                        _onPickSetting(this, entry, idx);
+                    },
+                    wrap: true,
+                    wheelSteps: false);
+                choice.Root.AddToClassList("pc-mod-setting-choice");
+                entry.Choice = choice;
+                entry.Inner = choice.Root;
+            }
+            else
+            {
+                var button = new Button { name = "mod-setting-" + def.Key, focusable = false, usageHints = UsageHints.DynamicColor };
+                button.AddToClassList("pc-setting");
+                button.AddToClassList("pc-mod-setting-row");
+                clip.Add(button);
+                entry.Inner = button;
+                entry.Button = button;
+                button.RegisterCallback<ClickEvent>(e =>
+                {
+                    if (_leaving || entry.Leaving) return;
+                    int dir = e.localPosition.x < button.layout.width / 3f ? -1 : 1;
+                    _onStepSetting(this, entry, dir);
+                    e.StopPropagation();
+                });
+            }
             FfxuKeys.DisableFocusRecursive(clip);
 
             if (animate)
