@@ -76,6 +76,10 @@ namespace FFXU.Runtime.Effects
         private const int StaleDrawAge = 30;
         /// <summary>Samples after which a purely non-additive or purely flat-water effect is permanently disqualified to avoid per-frame vertex scans.</summary>
         private const int DisqualifySamples = 15;
+        /// <summary>Samples (~6 game seconds at 30 Hz) after which an active effect that still has not qualified is permanently disqualified so steady-state vertex scanning drops to zero.</summary>
+        private const int SettleDisqualifySamples = 180;
+        /// <summary>Maximum vertices sampled per draw during warmup classification (bounds per-draw scan cost on 1000+ vertex meshes).</summary>
+        private const int MaxSampledVerts = 64;
 
         private struct DrawSlot
         {
@@ -99,7 +103,7 @@ namespace FFXU.Runtime.Effects
         {
             public string Id;
             public int Samples;
-            public int AddDraws, NonAddDraws, FlatWaterDraws;
+            public int AddDraws, NonAddDraws, FlatWaterDraws, FlatHorizDraws;
             public Vector3 FirstCentroid, PrevCentroid;
             public float FirstSize, MaxSize, MaxDrift, MaxStep;
             public double LumSum, LumSqSum, LumMin, LumMax, AnchorLum;
@@ -134,6 +138,8 @@ namespace FFXU.Runtime.Effects
         internal bool Changed { get; private set; }
         /// <summary>Number of effects currently classified as flickering lights in this room.</summary>
         internal int FlickeringCount => _flickering.Count;
+        /// <summary>Vertices scanned during the last <see cref="Observe"/> call (drops to 0 once a room settles).</summary>
+        internal int LastObservedVertices { get; private set; }
 
         internal void Reset()
         {
@@ -165,6 +171,7 @@ namespace FFXU.Runtime.Effects
         internal void Observe(EffectDrawView.Frame capture, Func<int, string?> idOf, Func<int, bool>? placedByMatrix = null)
         {
             Changed = false;
+            LastObservedVertices = 0;
             if (capture == null || capture.Draws.Count == 0) return;
 
             _epoch++;
@@ -223,8 +230,14 @@ namespace FFXU.Runtime.Effects
                 int valid = 0;
                 bool farCoord = false;
                 int end = Math.Min(d.First + visible, vertLimit);
-                for (int v = d.First; v < end; v++)
+                int avail = end - d.First;
+                if (avail < 3) continue;
+                int stride = avail > MaxSampledVerts ? avail / MaxSampledVerts : 1;
+                int sampled = 0;
+                for (int v = d.First; v < end; v += stride)
                 {
+                    sampled++;
+                    LastObservedVertices++;
                     var p = capture.Positions[v];
                     var c = capture.Colours[v];
                     if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(c)) continue;
@@ -258,13 +271,15 @@ namespace FFXU.Runtime.Effects
                 double uvSum = 0;
                 if (flatHoriz && spanXZ >= FlatRippleMinXZ && end <= capture.Uvs.Length)
                 {
-                    for (int v = d.First; v < end; v++)
+                    for (int v = d.First; v < end; v += stride)
                     {
                         var uv = capture.Uvs[v];
                         uvSum += uv.x + uv.y * 7.0;
                     }
                 }
                 Vector3 centroid = sumP / valid;
+                double weight = sampled > 0 ? (double)avail / sampled : 1.0;
+                int scaledVerts = Math.Max(valid, (int)Math.Round(valid * weight));
 
                 // Accumulate per-effect frame stats.
                 ref var acc = ref _accum[ei];
@@ -286,9 +301,9 @@ namespace FFXU.Runtime.Effects
                 if (add) acc.AddDraws++; else acc.NonAddDraws++;
                 if (flatWater) acc.FlatWaterDraws++;
                 if (flatHoriz) acc.FlatHorizDraws++;
-                acc.Verts += valid;
-                acc.SumP += sumP;
-                acc.Lum += drawLum;
+                acc.Verts += scaledVerts;
+                acc.SumP += sumP * (float)weight;
+                acc.Lum += drawLum * weight;
 
                 // Per-draw persistent tracking (Path 1): uses mean per-vertex luminance so particle-count jitter
                 // cannot fake a brightness flicker.
@@ -297,7 +312,7 @@ namespace FFXU.Runtime.Effects
                     _nth.TryGetValue(d.Key, out int nth);
                     _nth[d.Key] = nth + 1;
                     int di = GetOrAddDraw(d.Key, nth, ei);
-                    if (di >= 0) UpdateDraw(ref _draws[di], ref _effects[ei], add, flatWater, flatHoriz, valid, centroid, size, spanXZ, uvSum, drawLum / valid);
+                    if (di >= 0) UpdateDraw(ref _draws[di], ref _effects[ei], add, flatWater, flatHoriz, visible, centroid, size, spanXZ, uvSum, drawLum / valid);
                 }
             }
 
@@ -313,6 +328,7 @@ namespace FFXU.Runtime.Effects
                 ef.AddDraws += acc.AddDraws;
                 ef.NonAddDraws += acc.NonAddDraws;
                 ef.FlatWaterDraws += acc.FlatWaterDraws;
+                ef.FlatHorizDraws += acc.FlatHorizDraws;
 
                 Vector3 c = acc.SumP / acc.Verts;
                 float sx = acc.MaxP.x - acc.MinP.x, sy = acc.MaxP.y - acc.MinP.y, sz = acc.MaxP.z - acc.MinP.z;
@@ -340,6 +356,11 @@ namespace FFXU.Runtime.Effects
                 ef.LumSqSum += acc.Lum * acc.Lum;
 
                 int totalDraws = ef.AddDraws + ef.NonAddDraws;
+                if (ef.Samples >= MinSamples && totalDraws > 0 && ef.HasFlatRipple && ef.FlatHorizDraws > totalDraws / 2)
+                {
+                    ef.Disqualified = true;
+                    continue;
+                }
                 if (ef.Samples >= DisqualifySamples && totalDraws > 0 && (ef.AddDraws == 0 || ef.FlatWaterDraws == totalDraws))
                 {
                     ef.Disqualified = true;
@@ -350,6 +371,10 @@ namespace FFXU.Runtime.Effects
                 {
                     ef.Flickering = true;
                     if (_flickering.Add(ef.Id)) Changed = true;
+                }
+                else if (ef.Samples >= SettleDisqualifySamples)
+                {
+                    ef.Disqualified = true;
                 }
             }
         }
@@ -535,17 +560,17 @@ namespace FFXU.Runtime.Effects
         /// <summary>Vertex emitted luminance matching ClassicEffect.shader's PS2 2x colour and _Form.</summary>
         private static double EmittedLum(in Color c, in EffectDrawView.Look look)
         {
-            float r2 = Mathf.Clamp01(c.r * 2f);
-            float g2 = Mathf.Clamp01(c.g * 2f);
-            float b2 = Mathf.Clamp01(c.b * 2f);
-            float a2 = Mathf.Clamp01(c.a * 2f);
+            float r2 = c.r * 2f; if (r2 < 0f) r2 = 0f; else if (r2 > 1f) r2 = 1f;
+            float g2 = c.g * 2f; if (g2 < 0f) g2 = 0f; else if (g2 > 1f) g2 = 1f;
+            float b2 = c.b * 2f; if (b2 < 0f) b2 = 0f; else if (b2 > 1f) b2 = 1f;
+            float a2 = c.a * 2f; if (a2 < 0f) a2 = 0f; else if (a2 > 1f) a2 = 1f;
             float er, eg, eb;
             if (look.Form == 1) { er = r2 * a2; eg = g2 * a2; eb = b2 * a2; }
             else if (look.Form == 2 || look.Form == 3)
             {
-                er = Mathf.Clamp01(2f * c.a * c.r);
-                eg = Mathf.Clamp01(2f * c.a * c.g);
-                eb = Mathf.Clamp01(2f * c.a * c.b);
+                er = 2f * c.a * c.r; if (er < 0f) er = 0f; else if (er > 1f) er = 1f;
+                eg = 2f * c.a * c.g; if (eg < 0f) eg = 0f; else if (eg > 1f) eg = 1f;
+                eb = 2f * c.a * c.b; if (eb < 0f) eb = 0f; else if (eb > 1f) eb = 1f;
             }
             else
             {
