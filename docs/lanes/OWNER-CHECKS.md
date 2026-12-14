@@ -2362,6 +2362,16 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      ball, press Triangle (`V` on keyboard), pick Movement › Manual A, then hold Left+Down and Left+Up: the radar
      arrow and your swimmer move at 45°. The game keeps the choice for later matches. (B368 adds a mode label.)
      Result:
+332. **Primer Helper mod: every save's primers, the missing ones, one-click learn** (B365 primer-scan, 184742cad). Turn on
+     **Primer Helper** in Settings › Mods (and **Allow cheat mods** to learn). On a save that lacks primers, use
+     the compilation sphere: the game's own list still stops at slot 199, but the **Al Bhed Primers** panel at the
+     right shows the primers you have and the missing ones (Primer I..XXVI); click **Scan all my saves** and it lists
+     one row a save that holds a missing primer, the fullest first (saves past 199, both autosaves and the quick
+     saves included; damaged saves skipped, nothing written), with the primers the selected save holds. **Learn all primers
+     from my saves** and **Learn all 26** work only while Allow cheat mods is on and say so otherwise; with every
+     primer known the panel says **All 26 primers known.** Esc › Mods has the same buttons and toggles the window
+     anywhere. After learning, quick-save and reload: the letters stay and Al Bhed lines read in full.
+     Result:
 333. **Blitzball mode label on the radar** (B368 blitz-mode-badge, 9ec42255e). In a match the radar now names the
      movement mode (`Auto`, `Manual A`, `Manual B`) in a dark pill beside it, in both looks (F7). In Manual B a faint
      wedge on the radar's rim shows which way Up steers right now (the camera's forward). Switch modes with Triangle
