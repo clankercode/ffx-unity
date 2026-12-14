@@ -460,5 +460,34 @@ namespace FFXU.Tests
 
             _view.Resume();
         }
+
+        [Test]
+        public void MaskChangeRunsBeforeListenerPauseAndAfterListenerUnpause()
+        {
+            var events = new List<string>();
+            var holds = new AudioPauseHolds(
+                on => events.Add($"listener:{on}"),
+                (AudioBusMask _) => true,
+                mask => events.Add($"mask:{mask}"));
+            var esc = new PauseHolds.Owner("the Esc menu");
+            var min = new PauseHolds.Owner("Pause while minimized");
+
+            holds.Hold(esc, AudioBusMask.NonMusic);
+            Assert.That(events, Is.EqualTo(new[] { "mask:NonMusic", "listener:True" }),
+                "ignoreListenerPause must be set on replacement music/ambience BEFORE AudioListener.pause = true");
+
+            events.Clear();
+            holds.Hold(min, AudioBusMask.All);
+            Assert.That(events, Is.EqualTo(new[] { "mask:All" }));
+
+            events.Clear();
+            holds.Hold(min, AudioBusMask.None);
+            Assert.That(events, Is.EqualTo(new[] { "mask:NonMusic" }));
+
+            events.Clear();
+            holds.Hold(esc, AudioBusMask.None);
+            Assert.That(events, Is.EqualTo(new[] { "listener:False", "mask:None" }),
+                "AudioListener.pause = false must run BEFORE clearing ignoreListenerPause");
+        }
     }
 }
