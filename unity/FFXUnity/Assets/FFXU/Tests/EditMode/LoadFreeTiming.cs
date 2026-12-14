@@ -14,8 +14,9 @@ namespace FFXU.Tests.EditMode
     /// loop with the work. A test holds the ratio (the work's ms over the loop's) to a few times what an idle box
     /// gives: a slowdown of the code raises it as it is, a slowdown of the box does not.
     /// <para>What it does not cancel: work on more threads than the loop (a job over worker threads) is slowed by a
-    /// starved box a little more than the loop, by at most the work's processor time over its wall time (about 3 for
-    /// the cloth job: 29 ms of processor time in a 10 ms cut). Limits leave that room.</para>
+    /// starved box more than the loop, its threads waiting for one another's time slices. Measured with the editor on
+    /// two cores shared with four busy loops: the loop 2.1x slower, a cloth cut settle 4.5x (its ratio 2.1x), a
+    /// cloth frame 4.7x (its ratio 1.5x). Limits leave that room.</para>
     /// </summary>
     internal static class LoadFreeTiming
     {
