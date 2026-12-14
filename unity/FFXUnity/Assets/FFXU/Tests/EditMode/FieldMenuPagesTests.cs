@@ -438,5 +438,112 @@ namespace FFXU.Tests
             }
             Assert.That(leakedPages.ToString(), Is.EqualTo(""), "focusable control(s) under a field-menu page:");
         }
+
+        [Test]
+        public void TriangleMenuBackButtonShowsOnMainAndPlainPagesAndSendsCancelWithHold()
+        {
+            var root = new VisualElement();
+            var field = new FieldMenuView(root, null);
+            try
+            {
+                var btn = field.BackButton;
+                Assert.That(btn, Is.Not.Null);
+                Assert.That(btn.name, Is.EqualTo("field-back-btn"));
+                Assert.That(btn.focusable, Is.False, "Back button must not take focus from the game");
+                Assert.That(field.BackShown, Is.False, "hidden before first render");
+
+                int taps = 0, lastScan = 0, lastUpdates = 0;
+                field.BackTapForTest = (scan, updates) => { taps++; lastScan = scan; lastUpdates = updates; };
+                Assert.That(field.ClickBackForTest(1.0), Is.False, "refused while closed");
+                Assert.That(taps, Is.EqualTo(0));
+
+                var s = Snap();
+                s.Menus.MainMask = 2u; // top-level Triangle menu
+                field.Render(s, null, new UiText());
+                Assert.That(field.MainOpen, Is.True);
+                Assert.That(field.BackShown, Is.True);
+                Assert.That(btn.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+
+                Assert.That(field.ClickBackForTest(10.0), Is.True);
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(lastScan, Is.EqualTo(PcMenuRouting.CancelScan));
+                Assert.That(lastUpdates, Is.EqualTo(2));
+
+                // Fast double-click within hold window sends one Cancel, not two.
+                Assert.That(field.ClickBackForTest(10.1), Is.False);
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(field.ClickBackForTest(10.5), Is.True);
+                Assert.That(taps, Is.EqualTo(2));
+
+                // Look sync toggles classic class.
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                field.SyncLook();
+                Assert.That(btn.ClassListContains("field-back-classic"), Is.True);
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                field.SyncLook();
+                Assert.That(btn.ClassListContains("field-back-classic"), Is.False);
+
+                // Plain FieldMenuPage (Config, bit 10) has no own Back button -> lower-right Back stays shown and acts.
+                s.Menus.MainMask = 2u | (1u << 10);
+                field.Render(s, null, new UiText());
+                Assert.That(field.MainOpen, Is.False);
+                Assert.That(field.BackShown, Is.True);
+                Assert.That(field.ClickBackForTest(11.0), Is.True);
+                Assert.That(taps, Is.EqualTo(3));
+
+                // Styled page with its own Back button (Items, bit 3) hides the shared button to avoid duplicates.
+                s.Menus.MainMask = 2u | (1u << 3);
+                field.Render(s, null, new UiText());
+                Assert.That(field.BackShown, Is.False);
+                Assert.That(btn.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+                // Closed menu hides the button and refuses clicks.
+                s.Menus.MainMask = 0u;
+                field.Render(s, null, new UiText());
+                Assert.That(field.BackShown, Is.False);
+                Assert.That(field.ClickBackForTest(12.0), Is.False);
+                Assert.That(taps, Is.EqualTo(3));
+            }
+            finally
+            {
+                field.Dispose();
+            }
+        }
+
+        [Test]
+        public void SphereGridToolbarHasBackButtonThatSendsCancelWhenOpen()
+        {
+            var root = new VisualElement();
+            var grid = new SphereGridView(root);
+            try
+            {
+                var btn = grid.BackButton;
+                Assert.That(btn, Is.Not.Null);
+                Assert.That(btn.name, Is.EqualTo("sphere-back-btn"));
+                Assert.That(btn.focusable, Is.False);
+                Assert.That(root.Q("sphere-toolbar")?.Q<Button>("sphere-back-btn"), Is.SameAs(btn));
+
+                int taps = 0, lastScan = 0;
+                grid.BackTapForTest = (scan, _) => { taps++; lastScan = scan; };
+                Assert.That(grid.ClickBackForTest(1.0), Is.False, "refused while Sphere Grid is closed");
+
+                var s = Snap();
+                s.Menus.MainMask = 2u | (1u << FieldMenuView.SphereGridBit);
+                s.SphereGrid.Open = true;
+                grid.Render(s, new UiText(), true);
+                Assert.That(grid.Open, Is.True);
+
+                Assert.That(grid.ClickBackForTest(5.0), Is.True);
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(lastScan, Is.EqualTo(PcMenuRouting.CancelScan));
+
+                Assert.That(grid.ClickBackForTest(5.1), Is.False, "debounced inside hold");
+                Assert.That(taps, Is.EqualTo(1));
+            }
+            finally
+            {
+                grid.Dispose();
+            }
+        }
     }
 }

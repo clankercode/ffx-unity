@@ -231,7 +231,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Snapshot? snapshot,
             IItemsTextResolver text,
             int listScrollOverride = -1,
-            int targetScrollOverride = -1)
+            int targetScrollOverride = -1,
+            int hoveredFlatIndex = -1)
         {
             BarTabs.Clear();
             SortChoices.Clear();
@@ -331,11 +332,19 @@ namespace FFXU.Runtime.UI.FieldMenu
                 TargetScrollText = "";
             }
 
-            // ---- Help line (live game help first, kernel description fallback) ----
+            // ---- Help line (hovered item preview first when not choosing a target, else live game help / kernel fallback) ----
+            string hoverHelp = "";
+            if (!TargetOpen && ListView != ItemsListView.Gear && hoveredFlatIndex >= 0
+                && hoveredFlatIndex < Math.Min(state.ListTotal, ItemsState.MaxItems))
+            {
+                var hoveredEntry = state.Items[hoveredFlatIndex];
+                if (!hoveredEntry.Empty && hoveredEntry.Id != 0)
+                    hoverHelp = text.KernelHelp(hoveredEntry.Id).Trim();
+            }
             string rawHelp = state.Help.Length > 0 ? text.Raw(state.Help).Trim() : "";
             if (rawHelp.Length == 0 && selectedKernelId != 0)
                 rawHelp = text.KernelHelp(selectedKernelId).Trim();
-            HelpLine = rawHelp;
+            HelpLine = hoverHelp.Length > 0 ? hoverHelp : rawHelp;
 
             // ---- Titles, badges, prompts, and Back label ----
             Title = "Items";
@@ -595,7 +604,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Snapshot? snapshot,
             bool classic,
             int listScrollOverride = -1,
-            int targetScrollOverride = -1)
+            int targetScrollOverride = -1,
+            int hoveredFlatIndex = -1)
         {
             unchecked
             {
@@ -605,6 +615,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 Mix(classic ? 1UL : 0UL);
                 Mix((ulong)(listScrollOverride + 2));
                 Mix((ulong)(targetScrollOverride + 2));
+                Mix((ulong)(hoveredFlatIndex + 2));
                 Mix(state.Flags);
                 Mix((ulong)state.Focus);
                 Mix((ulong)state.ListView);

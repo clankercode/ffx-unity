@@ -405,5 +405,23 @@ namespace FFXU.Tests
             page.RenderStagedForTest(s, null, new FakeText(), classic: true);
             Assert.That(page.ClassicClassActive, Is.True);
         }
+
+        [Test]
+        public void HoverShowsItemDescriptionAndLeavingReturnsToSelected()
+        {
+            var root = new VisualElement();
+            var page = new ItemsPage(root, null);
+            var s = MakeUseState(); // slot 0 = Potion (selected), slot 2 = Phoenix Down
+            page.RenderStagedForTest(s, null, new FakeText(), classic: false);
+
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Restores 200 HP to one ally."));
+
+            page.SetHoverItemForTest(2);
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Revives a KO'd ally."));
+            Assert.That(page.Driver.Busy, Is.False);
+
+            page.ClearHoverItemForTest();
+            Assert.That(page.HelpLabelForTest.text, Is.EqualTo("Restores 200 HP to one ally."));
+        }
     }
 }

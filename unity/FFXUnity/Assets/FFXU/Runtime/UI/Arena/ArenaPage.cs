@@ -36,6 +36,7 @@ namespace FFXU.Runtime.UI.Arena
         public bool Open => _open;
         public MenuList? Rows => null;
         public VisualElement? StripHost => null;
+        public bool HasOwnBackButton => true;
 
         private readonly VisualElement _layer, _panel, _body;
         private readonly VisualElement _areaGrid, _areaColLeft, _areaColRight;
