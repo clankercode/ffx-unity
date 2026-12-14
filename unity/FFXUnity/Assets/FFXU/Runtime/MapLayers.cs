@@ -25,7 +25,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal const float PaintingAspect = 16f / 9f;
         private static readonly Regex LayerName = new(@"scene(\d+)layer(\d+)", RegexOptions.CultureInvariant);
-        private string _wanted = "", _pending = "", _ready = "", _shown = "";
+        private string _wanted = "", _pending = "", _ready = "", _shown = "", _logicalLevel = "";
         private Task<ClassicLibrary.Instance?>? _task;
         private ClassicLibrary.Instance? _readyModel, _model;
         /// <summary>One painted layer of the shown room, with what its renderer was last given (lane B214).</summary>
@@ -257,7 +257,7 @@ namespace FFXU.Runtime
                 foreach (var l in _layers)
                     if (l.Renderer is { } r && _meshes.TryGetValue(r, out var mesh))
                         sources.Add(new RebuiltRoom.Source(r, mesh, l.Scene, l.Id));
-                _rebuilt = new RebuiltRoom(_shown, s.World.Map, sources, game);
+                _rebuilt = new RebuiltRoom(_logicalLevel.Length > 0 ? _logicalLevel : _shown, s.World.Map, sources, game);
                 _rebuiltOrdered = false;
             }
             _rebuilt.Tick(s, c, StateView3D.ClassicCamera, Looks.LiveLook.Classic, far);
@@ -296,9 +296,14 @@ namespace FFXU.Runtime
             { _pending = level; _task = a.Instantiate(parent, cancel); }
             else _ready = level;
         }
-        internal void Show(string level)
+        internal void Show(string level, string? logicalLevel = null)
         {
-            if (level == _shown && (_readyModel == null || _readyModel == _model)) return;
+            string logical = string.IsNullOrEmpty(logicalLevel) ? level : logicalLevel!;
+            if (level == _shown && (_readyModel == null || _readyModel == _model))
+            {
+                _logicalLevel = logical;
+                return;
+            }
             // task #67: a room left before its camera came still says how many of its frames had none
             if (_noCameraFrames > 0)
                 Debug.Log($"ffx: 2D layers: {_noCameraFrames} frames without a game camera at {_shown} (room left)");
@@ -306,7 +311,7 @@ namespace FFXU.Runtime
             if (_model != null) UnityEngine.Object.Destroy(_model.Root);
             // the materials are the import's and outlive the model: they get their own textures back
             _animations?.Dispose(); _animations = null;
-            _shown = level; _layers.Clear(); _meshes.Clear(); _map = -1; _noCameraFrames = 0; _overlaySaid = false;
+            _shown = level; _logicalLevel = logical; _layers.Clear(); _meshes.Clear(); _map = -1; _noCameraFrames = 0; _overlaySaid = false;
             _model = level == _ready ? _readyModel : null;
             if (_model == null) { ClearSideFill(); return; }
             _model.Root.SetActive(true);
@@ -413,7 +418,7 @@ namespace FFXU.Runtime
         /// </summary>
         internal void Tick(Snapshot s, float far, GameStateView.CameraFrame? camera)
         {
-            if (_ready == _shown && _readyModel != null && _readyModel != _model) Show(_shown);
+            if (_ready == _shown && _readyModel != null && _readyModel != _model) Show(_shown, _logicalLevel);
             if (_layers.Count == 0) { ClearSideFill(); return; }
             var c = camera ?? WindowFrame(s.Layers.Valid, s.Layers.Squeezed, s.Layers.Pan, s.Layers.ShiftX, s.Layers.ShiftY) ?? _window;
             _window = c;

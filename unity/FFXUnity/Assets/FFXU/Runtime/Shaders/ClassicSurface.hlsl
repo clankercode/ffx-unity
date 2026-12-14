@@ -47,7 +47,8 @@ float _ClothUV;
 float _FfxuHairActive;
 float4 _FfxuHairDisp0, _FfxuHairDisp1, _FfxuHairDisp2, _FfxuHairDisp3, _FfxuHairHead;
 // lane B193 (petrify-look): game HSVPass (h, s, v, w; active when w >= 0) and Remastered stone surface
-float4 _FfxuHsvScale, _FfxuStoneParams;
+// lane B326 (zombie-pulse): game Ch_DrawMain::shade RGB tint (Zombie/Berserk/Curse pulses & Ch_SetShadeCol tints)
+float4 _FfxuHsvScale, _FfxuStoneParams, _FfxuActorTint;
 // lane B324 (cid-tears): character texture animation overlay layers (up to 6 patches or 1 scrolling UV layer)
 float4 _CtaRect0, _CtaRect1, _CtaRect2, _CtaRect3, _CtaRect4, _CtaRect5;
 float4 _CtaWeights0, _CtaWeights1;
@@ -354,7 +355,8 @@ float4 Frag(Varyings i):SV_Target {
     // lane B193 (petrify-look): restore the game's own HSVPass colour transform (both Classic and Remastered)
     c.rgb = FfxuApplyGameHsv(c.rgb, _FfxuHsvScale);
     float3 n=normalize(i.normal);
-    float3 albedo=(c*_VertexColour*_MaterialColour).rgb;
+    // lane B326 (zombie-pulse): multiply by the game's Ch_DrawMain::shade actor tint (1,1,1 when neutral)
+    float3 albedo=(c*_VertexColour*_MaterialColour).rgb*_FfxuActorTint.rgb;
     float crackCavity=1.0;
     float stoneW=saturate(_FfxuStoneParams.x);
     if (stoneW > 1e-4) {

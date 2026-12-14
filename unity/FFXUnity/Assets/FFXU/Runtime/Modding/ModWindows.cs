@@ -90,6 +90,7 @@ namespace FFXU.Modding
                 var w = windows[i];
                 if (!_views.TryGetValue(w, out var v)) continue;
                 bool want = !hidden && Wanted(w.Show, battle, gameMenu);
+                if (want && w.Follow >= 0 && IsBarWindowSuppressed(w)) want = false;
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
                 if (want && w.Follow >= 0) want = Follow(v, s);
@@ -109,6 +110,15 @@ namespace FFXU.Modding
 
         private static bool Wanted(ModShow show, bool battle, bool gameMenu) =>
             gameMenu ? (show & ModShow.Menus) != 0 : battle ? (show & ModShow.Battle) != 0 : (show & ModShow.Field) != 0;
+
+        /// <summary>
+        /// Lane B320 (API 14): a battler-following window made of bar items (e.g. <c>encounters</c>'s Sensor HP / OD
+        /// label) yields automatically when another mod holds a higher-priority ownership claim for that battler,
+        /// while non-bar floating icons (e.g. <c>ronso-hint</c>, <c>capture-helper</c>) remain unaffected.
+        /// </summary>
+        private bool IsBarWindowSuppressed(ModWindow w) => _host.IsBarWindowSuppressed(w);
+
+        public static bool IsBarWindowSuppressed(ModHost host, ModWindow w) => host != null && host.IsBarWindowSuppressed(w);
 
         private void Relist()
         {

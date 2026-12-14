@@ -2451,10 +2451,27 @@ mod tests {
             let rig_text = std::fs::read_to_string(&rig_file).unwrap();
             let rig_val: Value = serde_json::from_str(&rig_text).unwrap();
             assert_eq!(rig_val["kind"].as_str(), Some("person"), "{model}");
+            let rig_bones = rig_val["bones"].as_array().expect("rig bones array");
             assert!(
-                rig_val["bones"].as_array().map_or(0, Vec::len) >= 22,
-                "{model} needs >=22 canonical bones"
+                rig_bones.len() >= 23,
+                "{model} needs >=23 canonical bones (including split-pelvis Pelvis), got {}",
+                rig_bones.len()
             );
+            let hips_el = rig_bones
+                .iter()
+                .find(|b| b["name"].as_str() == Some("Hips"))
+                .and_then(|b| b["element"].as_u64())
+                .unwrap_or_else(|| panic!("{model} missing Hips"));
+            let pelvis_el = rig_bones
+                .iter()
+                .find(|b| b["name"].as_str() == Some("Pelvis"))
+                .and_then(|b| b["element"].as_u64())
+                .unwrap_or_else(|| panic!("{model} missing Pelvis"));
+            assert_ne!(hips_el, pelvis_el, "{model} Hips and Pelvis must be distinct split branches");
+            if model == "x2_c202" {
+                assert_eq!(hips_el, 34, "x2_c202 Hips must sit on the upper spine branch (e34)");
+                assert_eq!(pelvis_el, 5, "x2_c202 Pelvis must sit on the lower leg branch (e5)");
+            }
             assert!(
                 rig_val["chains"]
                     .as_array()

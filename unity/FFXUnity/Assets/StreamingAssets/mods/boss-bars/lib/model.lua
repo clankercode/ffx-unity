@@ -1,0 +1,629 @@
+-- Pure battle state machine for boss-bars (boss latch, co-bosses, R7 threat,
+-- helpers, form transitions, kills/overkills, enemy OD hold, fiend plates, and
+-- HP visibility rule). Zero dependency on ffxu globals so EditMode tests can
+-- exercise it directly.
+
+local cat = require("lib.catalog")
+
+local M = {}
+M.MAX_BOSSES = 4
+M.MAX_HELPERS = 4
+M.LEAD = 1.25
+M.HOLD_MS = 6000
+M.JOINT_SAFETY_MS = 90000
+
+function M.new()
+  return {
+    battle = 0,
+    scene = 0,
+    open = false,
+    inside_sin = false,
+    main = nil,
+    co = {},
+    helpers = {},
+    primary = 1,
+    primary_since = 0,
+    row = {},
+    threat = {},
+    dmg_accum = {},
+    joint_until = -1e18,
+    od_held = {},
+    fiends = {},
+    fiend_seen = {},
+    events = {},
+  }
+end
+
+local function clone_bar(b)
+  return {
+    slot = b.slot,
+    monster_id = b.monster_id,
+    name = b.name,
+    hp = b.hp,
+    max_hp = b.max_hp,
+    stage = b.stage,
+    stages = b.stages,
+    present = b.present,
+    revealed = b.revealed,
+    targeted = b.targeted,
+    scene = b.scene,
+    kill_seq = b.kill_seq,
+    kill_shown = b.kill_shown,
+    kill_overkill = b.kill_overkill,
+  }
+end
+
+function M.battle_start(st, scene, now_ms)
+  st.battle = st.battle + 1
+  st.scene = scene or 0
+  st.open = true
+  st.inside_sin = false
+  st.main = nil
+  st.co = {}
+  st.helpers = {}
+  st.primary = 1
+  st.primary_since = now_ms or 0
+  st.row = {}
+  st.threat = {}
+  st.dmg_accum = {}
+  st.joint_until = -1e18
+  st.od_held = {}
+  st.fiends = {}
+  st.fiend_seen = {}
+  st.events = {}
+  st._by_slot = {}
+  st._active_slots = {}
+end
+
+function M.battle_end(st)
+  st.open = false
+  st.joint_until = -1e18
+end
+
+function M.drop(st)
+  st.open = false
+  st.scene = 0
+  st.inside_sin = false
+  st.main = nil
+  st.co = {}
+  st.helpers = {}
+  st.primary = 1
+  st.row = {}
+  st.threat = {}
+  st.dmg_accum = {}
+  st.joint_until = -1e18
+  st.od_held = {}
+  st.fiends = {}
+  st.fiend_seen = {}
+  st.events = {}
+  st._by_slot = {}
+  st._active_slots = {}
+end
+
+function M.is_hp_visible(hp_visibility, revealed)
+  if hp_visibility == "sensor" then
+    return revealed == true
+  end
+  return true
+end
+
+function M.note_action(st, cmd, now_ms)
+  if not st.open then return end
+  if cat.is_joint_cmd(cmd) then
+    st.joint_until = (now_ms or 0) + M.JOINT_SAFETY_MS
+  else
+    st.joint_until = -1e18
+  end
+end
+
+function M.note_turn_start(st)
+  st.joint_until = -1e18
+end
+
+local function boss_at(st, idx)
+  if idx == 1 then return st.main end
+  return st.co[idx - 1]
+end
+
+local function boss_count(st)
+  return st.main and (1 + #st.co) or 0
+end
+
+local function is_boss_slot(st, slot)
+  if st.main and st.main.slot == slot then return true end
+  for i = 1, #st.co do
+    if st.co[i].slot == slot then return true end
+  end
+  return false
+end
+
+local function is_helper_slot(st, slot)
+  for i = 1, #st.helpers do
+    if st.helpers[i].slot == slot then return true end
+  end
+  return false
+end
+
+-- Record a damage event (from ffxu.on("damage", ...))
+function M.note_damage(st, target_slot, amount, attacker_slot, target_enemy, now_ms)
+  if not st.open or not amount or amount <= 0 then return end
+  if target_enemy then
+    st.dmg_accum[target_slot] = (st.dmg_accum[target_slot] or 0) + amount
+  elseif attacker_slot and attacker_slot >= 20 and attacker_slot <= 27 then
+    -- Enemy hit the party -> R7 threat score
+    local joint = (now_ms or 0) < st.joint_until
+    if joint and st.main and is_boss_slot(st, attacker_slot) then
+      local living = 0
+      local n = boss_count(st)
+      for i = 1, n do
+        local b = boss_at(st, i)
+        if b and b.present and b.hp > 0 then living = living + 1 end
+      end
+      if living > 0 then
+        local share = amount / living
+        for i = 1, n do
+          local b = boss_at(st, i)
+          if b and b.present and b.hp > 0 then
+            st.threat[b.slot] = (st.threat[b.slot] or 0) + share
+          end
+        end
+        return
+      end
+    end
+    st.threat[attacker_slot] = (st.threat[attacker_slot] or 0) + amount
+  end
+end
+
+local function has_pagoda(enemies)
+  for i = 1, #enemies do
+    if cat.is_pagoda(enemies[i].monster_id) then return true end
+  end
+  return false
+end
+
+local function co_candidate(a, inside_sin)
+  return (a.max_hp or 0) > 1
+    and not cat.is_pagoda(a.monster_id)
+    and cat.rank(a.monster_id, inside_sin) == 1
+end
+
+local function pick_main(enemies, inside_sin)
+  local best_idx, best_rank = nil, 9999
+  for i = 1, #enemies do
+    local a = enemies[i]
+    if (a.max_hp or 0) > 1 and not cat.is_pagoda(a.monster_id) then
+      local r = cat.rank(a.monster_id, inside_sin)
+      if r then
+        if not best_idx or r < best_rank then
+          best_idx, best_rank = i, r
+        elseif r == best_rank then
+          local b = enemies[best_idx]
+          local at = a.targetable == true
+          local bt = b.targetable == true
+          if (at ~= bt and at) or (at == bt and a.slot < b.slot) then
+            best_idx = i
+          end
+        end
+      end
+    end
+  end
+  return best_idx
+end
+
+local function make_bar(a, scene, is_main)
+  local stages = is_main and cat.stages(a.monster_id) or 0
+  return {
+    slot = a.slot,
+    monster_id = a.monster_id,
+    name = cat.bar_name(a.monster_id, a.name),
+    hp = math.max(0, a.hp or 0),
+    max_hp = a.max_hp or 0,
+    stage = 1,
+    stages = stages,
+    present = true,
+    revealed = a.revealed == true,
+    targeted = a.targeted == true,
+    scene = scene,
+    kill_seq = 0,
+    kill_shown = 0,
+    kill_overkill = false,
+  }
+end
+
+local function observe_bar(st, bar, by_slot, is_main, role_tag)
+  local a = by_slot[bar.slot]
+  if not a then
+    if bar.present then
+      bar.present = false
+      bar.targeted = false
+      return true
+    end
+    return false
+  end
+
+  local hp = math.max(0, a.hp or 0)
+  local max_hp = bar.max_hp
+  local stage = bar.stage
+  local stages = bar.stages
+  local new_max = false
+  if (a.max_hp or 0) > 1 and a.max_hp ~= bar.max_hp then
+    max_hp = a.max_hp
+    new_max = true
+    if is_main then
+      stage = stage + 1
+      if stages > 0 and stage > stages then stages = stage end
+    end
+  end
+
+  local revealed = a.revealed == true
+  local targeted = a.targeted == true
+  local changed = (hp ~= bar.hp) or (max_hp ~= bar.max_hp) or (not bar.present)
+    or (stage ~= bar.stage) or (revealed ~= bar.revealed) or (targeted ~= bar.targeted)
+
+  if not changed then return false end
+
+  local prev_hp = bar.hp
+  local dealt = st.dmg_accum[bar.slot] or 0
+  if hp ~= bar.hp or max_hp ~= bar.max_hp then
+    st.dmg_accum[bar.slot] = 0
+  end
+
+  local new_max_kills = new_max and (is_main or cat.is_pagoda(bar.monster_id))
+  local killed = prev_hp > 0 and (hp <= 0 or (new_max_kills and (dealt > 0 or a.overkill)))
+
+  if killed then
+    local shown = (dealt >= prev_hp) and dealt or prev_hp
+    bar.kill_seq = bar.kill_seq + 1
+    bar.kill_shown = shown
+    bar.kill_overkill = (a.overkill == true)
+    st.events[#st.events + 1] = {
+      type = bar.kill_overkill and "overkill" or "kill",
+      role = role_tag,
+      slot = bar.slot,
+      value = shown,
+      revealed = revealed or bar.revealed,
+    }
+  elseif not new_max then
+    local delta = hp - prev_hp
+    if delta < 0 then
+      local mag = -delta
+      if dealt > mag then mag = dealt end
+      st.events[#st.events + 1] = {
+        type = "hit",
+        role = role_tag,
+        slot = bar.slot,
+        value = mag,
+        revealed = revealed or bar.revealed,
+      }
+    elseif delta > 0 then
+      st.events[#st.events + 1] = {
+        type = "heal",
+        role = role_tag,
+        slot = bar.slot,
+        value = delta,
+        revealed = revealed or bar.revealed,
+      }
+    end
+  end
+
+  if is_main and stage > bar.stage then
+    st.events[#st.events + 1] = {
+      type = "phase",
+      slot = bar.slot,
+      from_stage = bar.stage,
+      to_stage = stage,
+      stages = stages,
+      to_final = (stages > 1 and stage >= stages),
+    }
+  end
+
+  bar.hp = hp
+  bar.max_hp = max_hp
+  bar.stage = stage
+  bar.stages = stages
+  bar.present = true
+  bar.revealed = revealed
+  bar.targeted = targeted
+  return true
+end
+
+local function step_primary(st, now_ms)
+  if not st.main or #st.co == 0 then return false end
+  local n = boss_count(st)
+  if st.primary > n then st.primary = 1 end
+  local top = nil
+  for i = 1, n do
+    local b = boss_at(st, i)
+    if b and b.present and b.hp > 0 then
+      local s = st.threat[b.slot] or 0
+      if not top or s > (st.threat[boss_at(st, top).slot] or 0) then
+        top = i
+      end
+    end
+  end
+  if not top then return false end
+  local cur = boss_at(st, st.primary)
+  local was = st.primary
+  if not (cur and cur.present and cur.hp > 0) then
+    st.primary = top
+    st.primary_since = now_ms or 0
+  else
+    local cur_score = st.threat[cur.slot] or 0
+    local top_score = st.threat[boss_at(st, top).slot] or 0
+    if top ~= st.primary and top_score > cur_score * M.LEAD and ((now_ms or 0) - st.primary_since) >= M.HOLD_MS then
+      st.primary = top
+      st.primary_since = now_ms or 0
+    end
+  end
+  if st.primary ~= was then
+    for i = 1, #st.row do
+      if st.row[i] == st.primary then
+        st.row[i] = was
+        break
+      end
+    end
+    st.events[#st.events + 1] = { type = "primary_swap", from = was, to = st.primary }
+    return true
+  end
+  return false
+end
+
+local function update_od(st, enemies)
+  local changed = false
+  for i = 1, #enemies do
+    local a = enemies[i]
+    local cur = st.od_held[a.slot]
+    local charge = a.od or 0
+    local max_od = a.od_max or 0
+    local shown = a.od_shown == true and max_od >= 1 and (a.hp or 0) > 0
+    if shown then
+      local full = charge >= max_od
+      if not cur then
+        st.od_held[a.slot] = { has = true, charge = charge, max = max_od, full = full, open = true }
+        changed = true
+      elseif not cur.has or cur.charge ~= charge or cur.max ~= max_od or cur.full ~= full or not cur.open then
+        cur.has = true
+        cur.charge = charge
+        cur.max = max_od
+        cur.full = full
+        cur.open = true
+        changed = true
+      end
+    elseif cur and cur.has then
+      if (a.hp or 0) > 0 and max_od == 0 and not a.od_shown then
+        if cur.open then
+          cur.open = false
+          changed = true
+        end
+      end
+    end
+  end
+  return changed
+end
+
+-- enemies: array of { slot, monster_id, name, hp, max_hp, revealed, targetable, targeted, overkill, od, od_max, od_shown, on_screen }
+function M.update(st, enemies, now_ms)
+  local ev = st.events
+  for i = #ev, 1, -1 do ev[i] = nil end
+  if not st.open then return false end
+
+  local by_slot = st._by_slot
+  if not by_slot then by_slot = {}; st._by_slot = by_slot end
+  for k in pairs(by_slot) do by_slot[k] = nil end
+  for i = 1, #enemies do
+    by_slot[enemies[i].slot] = enemies[i]
+  end
+
+  local changed = false
+  if not st.main then
+    local sin = has_pagoda(enemies)
+    local m_idx = pick_main(enemies, sin)
+    if m_idx then
+      st.inside_sin = sin
+      local m = enemies[m_idx]
+      st.main = make_bar(m, st.scene, true)
+      local lead1 = cat.rank(m.monster_id, sin) == 1
+      local co, helpers = {}, {}
+      for i = 1, #enemies do
+        if i ~= m_idx then
+          local h = enemies[i]
+          if (h.max_hp or 0) > 1 and cat.listed(h.monster_id, sin) then
+            if lead1 and co_candidate(h, sin) then
+              if h.targetable and #co < (M.MAX_BOSSES - 1) then
+                co[#co + 1] = make_bar(h, st.scene, false)
+              end
+            else
+              helpers[#helpers + 1] = make_bar(h, st.scene, false)
+            end
+          end
+        end
+      end
+      table.sort(co, function(x, y) return x.slot < y.slot end)
+      table.sort(helpers, function(x, y)
+        local rx = cat.rank(x.monster_id, sin) or 99
+        local ry = cat.rank(y.monster_id, sin) or 99
+        if rx ~= ry then return rx < ry end
+        return x.slot < y.slot
+      end)
+      while #helpers > M.MAX_HELPERS do table.remove(helpers) end
+      st.co = co
+      st.helpers = helpers
+      st.dmg_accum = {}
+      st.primary = 1
+      st.primary_since = now_ms or 0
+      st.row = {}
+      for i = 1, #co do st.row[i] = i + 1 end
+      changed = true
+    end
+  else
+    if observe_bar(st, st.main, by_slot, true, "main") then changed = true end
+    for i = 1, #st.co do
+      if observe_bar(st, st.co[i], by_slot, false, "co") then changed = true end
+    end
+    -- Late-joining rank-1 co-boss (Anima summoned by Seymour)
+    if cat.rank(st.main.monster_id, st.inside_sin) == 1 and #st.co < (M.MAX_BOSSES - 1) then
+      for i = 1, #enemies do
+        local a = enemies[i]
+        if a.targetable and (a.hp or 0) > 0 and co_candidate(a, st.inside_sin)
+            and not is_boss_slot(st, a.slot) and not is_helper_slot(st, a.slot) then
+          st.co[#st.co + 1] = make_bar(a, st.scene, false)
+          table.sort(st.co, function(x, y) return x.slot < y.slot end)
+          local added = 1
+          for k = 1, #st.co do if st.co[k].slot == a.slot then added = k + 1 break end end
+          if st.primary >= added then st.primary = st.primary + 1 end
+          for k = 1, #st.row do if st.row[k] >= added then st.row[k] = st.row[k] + 1 end end
+          st.row[#st.row + 1] = added
+          changed = true
+          if #st.co >= (M.MAX_BOSSES - 1) then break end
+        end
+      end
+    end
+    for i = 1, #st.helpers do
+      if observe_bar(st, st.helpers[i], by_slot, false, "helper") then changed = true end
+    end
+  end
+
+  if step_primary(st, now_ms) then changed = true end
+  if update_od(st, enemies) then changed = true end
+
+  -- Fiends: ordinary enemies (not latched boss/co/helper, not listed boss/pagoda)
+  local active_slots = st._active_slots
+  if not active_slots then active_slots = {}; st._active_slots = active_slots end
+  for k in pairs(active_slots) do active_slots[k] = nil end
+  for i = 1, #enemies do
+    local a = enemies[i]
+    local is_boss_actor = is_boss_slot(st, a.slot) or is_helper_slot(st, a.slot)
+      or cat.is_pagoda(a.monster_id) or cat.listed(a.monster_id, st.inside_sin)
+    if not is_boss_actor and (a.max_hp or 0) > 0 then
+      local prev = st.fiends[a.slot]
+      local live = (a.hp or 0) > 0 and (a.targetable == true)
+      if live then
+        active_slots[a.slot] = true
+        local seen = st.fiend_seen[a.slot]
+        if not seen then
+          seen = { last_hp = a.hp, seen = false }
+          st.fiend_seen[a.slot] = seen
+        end
+        if a.targeted or (seen.last_hp and a.hp < seen.last_hp) then
+          seen.seen = true
+        end
+        seen.last_hp = a.hp
+
+        if prev and prev.monster_id == a.monster_id and prev.live then
+          local dealt = st.dmg_accum[a.slot] or 0
+          if a.hp ~= prev.hp then st.dmg_accum[a.slot] = 0 end
+          local delta = a.hp - prev.hp
+          if delta < 0 then
+            local mag = -delta
+            if dealt > mag then mag = dealt end
+            st.events[#st.events + 1] = { type = "hit", role = "fiend", slot = a.slot, value = mag, revealed = a.revealed == true }
+          elseif delta > 0 then
+            st.events[#st.events + 1] = { type = "heal", role = "fiend", slot = a.slot, value = delta, revealed = a.revealed == true }
+          end
+        end
+        local name = a.name or ""
+        local rev = a.revealed == true
+        local targ = a.targeted == true
+        local on_scr = a.on_screen == true
+        if prev then
+          if prev.monster_id ~= a.monster_id or prev.name ~= name or prev.hp ~= a.hp
+              or prev.max_hp ~= a.max_hp or not prev.live or prev.revealed ~= rev
+              or prev.targeted ~= targ or prev.on_screen ~= on_scr or prev.seen ~= seen.seen then
+            prev.monster_id = a.monster_id
+            prev.name = name
+            prev.hp = a.hp
+            prev.max_hp = a.max_hp
+            prev.live = true
+            prev.revealed = rev
+            prev.targeted = targ
+            prev.on_screen = on_scr
+            prev.seen = seen.seen
+            changed = true
+          end
+        else
+          st.fiends[a.slot] = {
+            slot = a.slot,
+            monster_id = a.monster_id,
+            name = name,
+            hp = a.hp,
+            max_hp = a.max_hp,
+            live = true,
+            revealed = rev,
+            targeted = targ,
+            on_screen = on_scr,
+            seen = seen.seen,
+          }
+          changed = true
+        end
+      elseif prev and prev.live and prev.monster_id == a.monster_id then
+        local dealt = st.dmg_accum[a.slot] or 0
+        st.dmg_accum[a.slot] = 0
+        local killed = (a.hp or 0) <= 0
+        if killed then
+          local shown = (dealt >= prev.hp) and dealt or prev.hp
+          st.events[#st.events + 1] = {
+            type = a.overkill and "overkill" or "kill",
+            role = "fiend",
+            slot = a.slot,
+            value = shown,
+            revealed = (a.revealed == true) or prev.revealed,
+          }
+        end
+        prev.hp = 0
+        prev.live = false
+        prev.targeted = false
+        changed = true
+      end
+    end
+  end
+
+  -- Mark any vanished fiends as non-live
+  for slot, f in pairs(st.fiends) do
+    if f.live and not active_slots[slot] then
+      local dealt = st.dmg_accum[slot] or 0
+      st.dmg_accum[slot] = 0
+      local shown = (dealt >= f.hp) and dealt or f.hp
+      if shown > 0 then
+        st.events[#st.events + 1] = { type = "kill", role = "fiend", slot = slot, value = shown, revealed = f.revealed }
+      end
+      f.hp = 0
+      f.live = false
+      f.targeted = false
+      changed = true
+    end
+  end
+
+  return changed
+end
+
+function M.ending(st)
+  if not st.open then return true end
+  if not st.main then return true end
+  if st.main.hp > 0 then return false end
+  if st.main.stages > 1 and st.main.stage < st.main.stages then return false end
+  for i = 1, #st.co do
+    if st.co[i].present and st.co[i].hp > 0 then return false end
+  end
+  for i = 1, #st.helpers do
+    local h = st.helpers[i]
+    if h.present and h.hp > 0 and not cat.is_pagoda(h.monster_id) then return false end
+  end
+  return true
+end
+
+function M.bosses(st)
+  if not st.main then return {} end
+  local out = { st.main }
+  for i = 1, #st.co do out[#out + 1] = st.co[i] end
+  return out
+end
+
+function M.lead(st)
+  return boss_at(st, st.primary)
+end
+
+function M.od_for(st, slot)
+  return st.od_held[slot]
+end
+
+return M

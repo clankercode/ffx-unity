@@ -23,6 +23,10 @@ namespace FFXU.Runtime.UI
         private readonly Func<Rect> _partyRect;
         private readonly Func<Rect> _skipFmvRect;
         private float _lastSubMult = float.NaN, _lastSubPx = float.NaN;
+        // Lane B322: the last inputs of SubtitleScaleNow and the pair they gave (NaN / -1: nothing worked out yet)
+        private float _nowSetting = float.NaN, _nowPanel = float.NaN, _nowMult, _nowPx;
+        private Vector2Int _nowScreen;
+        private UiLayout _nowLayout = (UiLayout)(-1);
         private bool _lastSkipFmvVisible;
         private static readonly string[] TitleSettings = { "Settings" };
         internal MenuList Choices { get; private set; }
@@ -181,9 +185,26 @@ namespace FFXU.Runtime.UI
         {
             float panel = _ui != null ? _ui.CurrentPanelScale : InterfaceScale.Current;
             var screen = SubtitleScale.CurrentScreenSize;
-            return (SubtitleScale.MultiplierForPanel(panel, SubtitleScale.EffectiveSetting, screen.x, screen.y),
-                SubtitleScale.PixelsPerPoint(panel, screen.x, screen.y));
+            float setting = SubtitleScale.EffectiveSetting;
+            var layout = SafeArea.CurrentLayout;
+            // Lane B322: the default is 140%, a scaled size, and this runs every frame and again for every window the
+            // game updates. The pair is a pure function of these four inputs, so it is worked out when one of them
+            // changes and a steady frame only compares: the default costs a frame what 100% did, where the helper
+            // returned before the fit clamp.
+            if (setting != _nowSetting || panel != _nowPanel || screen != _nowScreen || layout != _nowLayout)
+            {
+                _nowSetting = setting;
+                _nowPanel = panel;
+                _nowScreen = screen;
+                _nowLayout = layout;
+                _nowMult = SubtitleScale.MultiplierForPanel(panel, setting, screen.x, screen.y);
+                _nowPx = SubtitleScale.PixelsPerPoint(panel, screen.x, screen.y);
+            }
+            return (_nowMult, _nowPx);
         }
+
+        /// <summary>Tests (lane B322): the cached pair of <see cref="SubtitleScaleNow"/> as it stands.</summary>
+        internal (float Multiplier, float PxPerPt) SubtitleScaleNowForTest() => SubtitleScaleNow();
 
         /// <summary>Tests (lane B282): whether window <paramref name="id"/> is scaled as a subtitle.</summary>
         internal bool IsSubtitleForTest(int id) => _windows.TryGetValue(id, out var w) && w.Subtitle;

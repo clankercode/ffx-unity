@@ -207,6 +207,9 @@ public sealed class RealDataIsolation
         BattleCameraBar.ResetForTest();
         PartyPickerStage.ResetModelBasesCacheForTest();
         ClassicLibrary.Asset.HairWorkerHookForTest = null;
+        GameHost.FocusSentForTest = null; // lane B322
+        GameHost.PlantNoAutoInput = false;
+        BackgroundPower.PlantNoLift = false;
     }
 }
 

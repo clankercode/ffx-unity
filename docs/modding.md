@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 13; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 14; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (10) |
+| `ffxu.api` | 1 | the API version this FFXU runs (14) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -721,6 +721,73 @@ end)
 living enemy in battle that the arena lists with fewer than 10 captures, while one of the first three party members
 has a Capture weapon. Fiends at 10 and enemies the arena doesn't list show nothing. It redraws on `battle_start`,
 `enemies_changed` and `captures_changed` and does no per-update work. It is off by default; Settings › Mods turns it on.
+
+## API version 14
+
+`api = 14` in `mod.toml` (lane B320, boss-bars). Everything in API 1 to 13 stays. API 1 to 13 mods see none of this.
+API 14 adds retained, host-animated vector HUD graphics (`ffxu.draw`), battler display ownership (`ffxu.ui.claim`),
+declarative Settings › Mods rows (`ffxu.ui.settings`), and read-only battle metadata for rich battle HUD mods.
+
+### Retained HUD graphics (`ffxu.draw`)
+
+Lua declares or patches named elements only when state changes (no `frame` handler needed). The C# host runs all
+real-time animations (unscaled real time, consistent across ×1–×4 game speed), batches vector geometry into a single
+GPU mesh per frame, applies an optional 1/4-resolution URP frosted-glass backdrop pass (Remastered only; automatically
+disabled in Classic and when idle), and pools SDF labels with named bundled fonts (`"cinzel"`, `"barlow"`,
+`"barlow-semibold"`, `"rubik"`, `"lato"`, `"lato-semibold"`, `"lato-bold"`).
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.draw.group(id, spec)` | creates or updates a HUD group (screen-anchored via `anchor`, parented via `parent`, or head-anchored via `follow = battler_index`) with host-driven fade/hold (`fade`, `hold`, `ending`, `keep_for_floats`), smooth width/height slide (`slide`, `auto_width`, `min_width`, `max_width`), radial scrim (`scrim`), punch shake (`shake`), crowd/HUD avoidance (`avoid_hud`, `overlap`, `gap`, `is_boss_band`), and optional battler ownership (`owns`) |
+| `ffxu.draw.bar(id, spec)` | creates or updates a vector gauge inside `group`: `"tapered"` (pointed hexagon blade), `"rounded"`, or `"slanted"` shape; 3-stop vertical or horizontal gradient fill (`fill`, `fill_left`/`fill_right`, `full_color`, `full_glow`); frosted glass (`"glass"`, `"tinted_glass"`) or solid track (`track`); lagging ember chip with rising sparks (`chip`, `chip_sparks`); smooth heal/drain (`smooth_rise`, `smooth_fall`); quarter notches and phase gems (`notches`, `stage`, `stages`, `gems`, `final_form`); form refill & 0-HP shatter triggers (`refill`, `shatter`, `snap`); and `hide_fill = true` to draw frame/track/gems without fill |
+| `ffxu.draw.plate(id, spec)` | creates or updates a compact enemy/helper/co-boss plate (`style = "ink" \| "tile" \| "numbers" \| "bare" \| "co_boss"`) with smooth compact expansion, bottom lip fill, optional gem and Overdrive line, and `hide_fill` |
+| `ffxu.draw.text(id, spec)` | creates or updates styled SDF text (`font`, `size`, `letter_spacing`, `uppercase`, `align`, `suffix`, `watermark`) with optional Herald ornamental rules (`flourish`, `flourish_curls`), form-refill count-up (`use_count`, `count_bar`), and glyph-burn/strike phase transitions (`phase`, `old_text`) |
+| `ffxu.draw.float(group_id, spec)` | triggers a real-time floating cue (`value`, `kind = "hit" \| "heal" \| "kill" \| "overkill"`, `overkill_style = 0..3`, `channel`, `scale`); hits within 150 ms merge cleanly |
+| `ffxu.draw.update(id, patch)` | patches an existing group, bar, plate, or text without resending unchanged fields |
+| `ffxu.draw.remove(id)` | removes one element (removing a group removes its children and releases its claim) |
+| `ffxu.draw.clear()` | removes all `ffxu.draw` elements owned by this mod (also called automatically on reload, stop, or disable) |
+
+### Battler display ownership & priority (`ffxu.ui.claim`)
+
+| Name | What it does |
+| --- | --- |
+| `ffxu.ui.claim(battler, kind, priority)` | claims display of `battler` for `kind` (`"hp"`, `"od"`, or `"all"`) at `priority` (1..100, default 10) |
+| `ffxu.ui.unclaim(battler)` | releases this mod's explicit claim on `battler` |
+| `ffxu.ui.claimed(battler, kind)` | returns `owner_mod_id, priority` of the highest active claim, or `nil` |
+
+When an API 14 mod claims a battler's `"hp"` or `"od"` display at higher priority than an API 2 bar-only `follow`
+window (such as `encounters`'s floating HP/OD bar), FFXU hides the lower-priority bar window without affecting other
+overlays (`ronso-hint`, `capture-helper`, or `encounters`'s field counter). Claiming `"od"` also suppresses FFXU's
+fallback enemy Overdrive gauge. Turning the claiming mod off or ending its claim restores the fallback automatically.
+
+### Declarative Settings › Mods rows (`ffxu.ui.settings`)
+
+An API 14 mod can declare typed settings (`kind = "bool" | "choice" | "int"`, with `key`, `label`, `description`,
+`choices`, `labels`, `min`, `max`, `step`, `default`, `on_change`). FFXU renders them directly under the mod's row in
+**Settings › Mods**, updates `ffxu.settings[key]` immediately, calls `on_change(key, value)`, and persists user changes
+to `<data>/mod-settings/<id>.toml`.
+
+### New read-only battle state fields (API 14)
+
+- `ffxu.state.battle_scene`: packed battle scene id (`field << 16 | formation`) for encounter-specific titles.
+- `ffxu.state.acting_actor`, `ffxu.state.acting_command`: currently executing battler index and command id (or `nil`).
+- `ffxu.state.battle_menu`, `ffxu.state.battle_help`: whether the battle command menu or top help bar is open.
+- On each enemy in `ffxu.state.battlers` and `ffxu.state.enemies`: `monster_id` (`0x1000 + mNNN`), `raw_hp`,
+  `raw_max_hp`, `overkill` (native overkill flag or spent threshold counter), `targeted`, and `depth` (camera depth for
+  front-to-back plate sorting).
+
+```lua
+ffxu.draw.group("demo", { anchor = "top", show = "battle", y = 148, auto_width = true, height = 104, visible = true })
+ffxu.draw.bar("demo_hp", { group = "demo", shape = "tapered", y = 77, height = 16, hp = 12000, max_hp = 24000, value = 0.5, chip = true })
+```
+
+### The bundled mod: Boss bars
+
+`StreamingAssets/mods/boss-bars` (enabled by default, API 14) draws Herald-style boss HP bars with per-boss themes,
+epithets, form gems, phase transitions, final-form crimson bars, Overdrive gauges, multi-boss layouts (Lead + row and
+Peers with R7 threat switching), helper plates, anchored fiend plates with crowd compact mode and HUD avoidance, and
+floating damage/kill/overkill cues. Its Settings › Mods rows include **HP visibility** (`Show all HP` or
+`Only with Sensor/Scan`, which keeps the name, frame, and phase marks while hiding fill and numbers on unscanned foes).
 
 ## Live reload
 

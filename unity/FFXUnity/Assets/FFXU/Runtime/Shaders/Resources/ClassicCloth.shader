@@ -44,6 +44,7 @@ Shader "FFXU/Classic/Cloth"
         _FfxuHairHead("Remastered hair head sphere (xyz center, w radius)", Vector) = (0,0,0,0)
         _FfxuHsvScale("Game HSV pass scale (lane B193)", Vector) = (0,0,0,-1)
         _FfxuStoneParams("Remastered stone surface (lane B193)", Vector) = (0,0,0,0)
+        _FfxuActorTint("Game actor shade colour (lane B326)", Vector) = (1,1,1,1)
         _CtaTex0("CTA Layer 0 (lane B324)", 2D) = "black" {}
         _CtaTex1("CTA Layer 1 (lane B324)", 2D) = "black" {}
         _CtaTex2("CTA Layer 2 (lane B324)", 2D) = "black" {}

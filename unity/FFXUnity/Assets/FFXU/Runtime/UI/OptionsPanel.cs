@@ -665,7 +665,8 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Lane B282: the Subtitle size slider row (50%-200% on top of Interface scale). Steps and drags apply
-        /// live; Confirm or the Reset button returns to 100%. Greyed and locked when <c>--subtitle-scale</c> is set.</summary>
+        /// live; Confirm or the Reset button returns to the default (140%, lane B322). Greyed and locked when
+        /// <c>--subtitle-scale</c> is set.</summary>
         private void SubtitleScaleRow(int page, string name)
         {
             bool pinned = SubtitleScale.CliPinned;

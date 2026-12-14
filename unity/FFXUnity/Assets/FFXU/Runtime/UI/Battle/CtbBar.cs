@@ -43,6 +43,8 @@ namespace FFXU.Runtime.UI.Battle
         private bool _shown;
 
         internal CtbModel Model => _model;
+        /// <summary>Lane B320: the CTB bar's root element (for HUD avoidance).</summary>
+        internal VisualElement RootElement => _root;
         /// <summary>Rows on screen (for the checks).</summary>
         internal int Rows => _shown ? _model.Count : 0;
         /// <summary>Rows still sliding (for the checks).</summary>

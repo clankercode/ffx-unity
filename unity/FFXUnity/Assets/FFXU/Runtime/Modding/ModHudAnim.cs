@@ -1,0 +1,1229 @@
+// FFXU (lane B320, boss-bars / API 14): pure deterministic real-time animations, geometry, and layout math for HUD elements.
+// Adapts the animation curves, palettes, and layout rules of ffx-bossbars (Unlicense OR CC0-1.0). Zero per-frame heap allocations.
+using System;
+using UnityEngine;
+
+namespace FFXU.Modding
+{
+    /// <summary>Color math and geometry helpers for chamfered blades, clipping, and deterministic PRNG.</summary>
+    public static class HudGeom
+    {
+        public static float Clamp01(double x) => x <= 0.0 ? 0f : x >= 1.0 ? 1f : (float)x;
+        public static float Smooth(double p) { float x = Clamp01(p); return x * x * (3f - 2f * x); }
+        public static float EaseOutCubic(double p) { float x = Clamp01(p); float u = 1f - x; return 1f - u * u * u; }
+        public static float EaseInOutCubic(double p)
+        {
+            float q = Clamp01(p);
+            return q < 0.5f ? 4f * q * q * q : 1f - (float)Math.Pow(-2.0 * q + 2.0, 3.0) * 0.5f;
+        }
+
+        public static float Luma(uint rgb) =>
+            0.2126f * ((rgb >> 16) & 0xFF) + 0.7152f * ((rgb >> 8) & 0xFF) + 0.0722f * (rgb & 0xFF);
+
+        public static uint MixRgb(uint a, uint b, float t)
+        {
+            t = Clamp01(t);
+            int ar = (int)((a >> 16) & 0xFF), ag = (int)((a >> 8) & 0xFF), ab = (int)(a & 0xFF);
+            int br = (int)((b >> 16) & 0xFF), bg = (int)((b >> 8) & 0xFF), bb = (int)(b & 0xFF);
+            uint r = (uint)Mathf.Clamp(Mathf.RoundToInt(ar + (br - ar) * t), 0, 255);
+            uint g = (uint)Mathf.Clamp(Mathf.RoundToInt(ag + (bg - ag) * t), 0, 255);
+            uint bl = (uint)Mathf.Clamp(Mathf.RoundToInt(ab + (bb - ab) * t), 0, 255);
+            return (r << 16) | (g << 8) | bl;
+        }
+
+        public static Color32 Rgb(uint rgb, float alpha = 1f) =>
+            new Color32((byte)((rgb >> 16) & 0xFF), (byte)((rgb >> 8) & 0xFF), (byte)(rgb & 0xFF),
+                (byte)Mathf.Clamp(Mathf.RoundToInt(alpha * 255f), 0, 255));
+
+        /// <summary>Double-pointed tapered hexagon blade vertices (6 points, clockwise).</summary>
+        public static void Blade(Vector2[] dst, float x0, float x1, float y0, float y1, float tip, float grow = 0f)
+        {
+            float m = (y0 + y1) * 0.5f;
+            float g = grow, gt = grow * (4f / 3f);
+            float t = Mathf.Min(tip, Mathf.Max(0f, (x1 - x0) * 0.48f));
+            dst[0] = new Vector2(x0 - gt, m);
+            dst[1] = new Vector2(x0 + t - g / 3f, y0 - g);
+            dst[2] = new Vector2(x1 - t + g / 3f, y0 - g);
+            dst[3] = new Vector2(x1 + gt, m);
+            dst[4] = new Vector2(x1 - t + g / 3f, y1 + g);
+            dst[5] = new Vector2(x0 + t - g / 3f, y1 + g);
+        }
+
+        /// <summary>Overdrive halo outline with independent top/bottom clamping so it never crosses adjacent bars.</summary>
+        public static void HaloBlade(Vector2[] dst, float x0, float x1, float y0, float y1, float tip, float up, float down, float side)
+        {
+            float m = (y0 + y1) * 0.5f;
+            float gt = side * (4f / 3f);
+            float t = Mathf.Min(tip, Mathf.Max(0f, (x1 - x0) * 0.48f));
+            dst[0] = new Vector2(x0 - gt, m);
+            dst[1] = new Vector2(x0 + t - up / 3f, y0 - up);
+            dst[2] = new Vector2(x1 - t + up / 3f, y0 - up);
+            dst[3] = new Vector2(x1 + gt, m);
+            dst[4] = new Vector2(x1 - t + down / 3f, y1 + down);
+            dst[5] = new Vector2(x0 + t - down / 3f, y1 + down);
+        }
+
+        /// <summary>Slanted parallelogram vertices (4 points, clockwise) for co-boss row plates.</summary>
+        public static void Slanted(Vector2[] dst, float x0, float x1, float y0, float y1, float slant)
+        {
+            dst[0] = new Vector2(x0 + slant, y0);
+            dst[1] = new Vector2(x1, y0);
+            dst[2] = new Vector2(x1 - slant, y1);
+            dst[3] = new Vector2(x0, y1);
+        }
+
+        /// <summary>Half-height of a tapered blade at x (narrows to 0 at points x0/x1).</summary>
+        public static float HalfHeightAt(float x0, float x1, float x, float tip, float halfH)
+        {
+            if (x < x0 || x > x1) return 0f;
+            if (tip <= 0f) return halfH;
+            return halfH * Mathf.Clamp01(Mathf.Min(x - x0, x1 - x) / tip);
+        }
+
+        /// <summary>True when <paramref name="pt"/> lies inside the tapered blade polygon (points included).</summary>
+        public static bool PointInBlade(Vector2 pt, float x0, float x1, float y0, float y1, float tip, float eps = 0.02f)
+        {
+            if (pt.x < x0 - eps || pt.x > x1 + eps) return false;
+            float cx = Mathf.Clamp(pt.x, x0, x1);
+            float ym = (y0 + y1) * 0.5f;
+            float hh = HalfHeightAt(x0, x1, cx, tip, (y1 - y0) * 0.5f);
+            return Mathf.Abs(pt.y - ym) <= hh + eps;
+        }
+
+        /// <summary>
+        /// Computes a deterministic ember chip spark clipped strictly inside the blade polygon (including tapered tips),
+        /// returning false when the chip slice at that spark's X is too narrow to hold the spark and its halo inside.
+        /// </summary>
+        public static bool TryClipChipSparkToBlade(int index, double nowSec, float fx, float cx,
+            float x0, float x1, float y0, float y1, float tip, float s,
+            out float outX, out float outY, out float outR, out float outHaloR, out float outAlpha, out bool outHot)
+        {
+            outX = outY = outR = outHaloR = outAlpha = 0f;
+            outHot = false;
+            float lo = Mathf.Max(x0, fx);
+            float hi = Mathf.Min(x1, cx);
+            if (hi - lo <= 1f) return false;
+
+            var raw = HudSparks.ChipSparkInBlade(index, nowSec, lo, hi, y0, y1, s);
+            if (raw.A <= 0.01f) return false;
+
+            float x = Mathf.Clamp(raw.X, lo, hi);
+            float ym = (y0 + y1) * 0.5f;
+            float halfH = (y1 - y0) * 0.5f;
+            float hh = HalfHeightAt(x0, x1, x, tip, halfH);
+            if (hh < 1.2f) return false;
+
+            float r = Mathf.Min(Mathf.Max(0.75f, raw.R), hh * 0.55f);
+            float haloR = Mathf.Min(raw.R * 2.0f, hh * 0.95f);
+            // Ensure horizontal span of the halo also fits inside the tapered slopes at x +/- haloR
+            float hhL = HalfHeightAt(x0, x1, x - haloR, tip, halfH);
+            float hhR = HalfHeightAt(x0, x1, x + haloR, tip, halfH);
+            float safeH = Mathf.Min(hh, Mathf.Min(hhL, hhR));
+            if (safeH < 0.8f) return false;
+            haloR = Mathf.Min(haloR, safeH);
+            r = Mathf.Min(r, haloR);
+            float yRange = Mathf.Max(0f, safeH - haloR);
+            float y = Mathf.Clamp(raw.Y, ym - yRange, ym + yRange);
+
+            outX = x;
+            outY = y;
+            outR = r;
+            outHaloR = haloR;
+            outAlpha = raw.A;
+            outHot = raw.Hot;
+            return true;
+        }
+
+        /// <summary>Clips convex polygon <paramref name="poly"/> (<paramref name="count"/> verts) to vertical band [a, b].</summary>
+        public static int ClipBandX(Vector2[] poly, int count, float a, float b, Vector2[] scratch, Vector2[] dst)
+        {
+            if (b <= a || count < 3) return 0;
+            int n = ClipHalfPlane(poly, count, a, true, false, scratch);
+            if (n < 3) return 0;
+            int m = ClipHalfPlane(scratch, n, b, false, false, dst);
+            return m >= 3 ? m : 0;
+        }
+
+        /// <summary>Clips convex polygon <paramref name="poly"/> (<paramref name="count"/> verts) to horizontal band [y0, y1].</summary>
+        public static int ClipBandY(Vector2[] poly, int count, float y0, float y1, Vector2[] scratch, Vector2[] dst)
+        {
+            if (y1 <= y0 || count < 3) return 0;
+            int n = ClipHalfPlane(poly, count, y0, true, true, scratch);
+            if (n < 3) return 0;
+            int m = ClipHalfPlane(scratch, n, y1, false, true, dst);
+            return m >= 3 ? m : 0;
+        }
+
+        private static int ClipHalfPlane(Vector2[] src, int count, float c, bool keepGe, bool axisY, Vector2[] dst)
+        {
+            int n = 0;
+            for (int i = 0; i < count; i++)
+            {
+                Vector2 p = src[i];
+                Vector2 q = src[(i + 1) % count];
+                float pc = axisY ? p.y : p.x;
+                float qc = axisY ? q.y : q.x;
+                bool pi = keepGe ? pc >= c : pc <= c;
+                bool qi = keepGe ? qc >= c : qc <= c;
+                if (pi && n < dst.Length) dst[n++] = p;
+                if (pi != qi && n < dst.Length)
+                {
+                    float denom = qc - pc;
+                    float t = Math.Abs(denom) > 1e-6f ? (c - pc) / denom : 0f;
+                    dst[n++] = axisY
+                        ? new Vector2(p.x + t * (q.x - p.x), c)
+                        : new Vector2(c, p.y + t * (q.y - p.y));
+                }
+            }
+            return n;
+        }
+
+        /// <summary>Approximate pixel width of a HUD text string for layout and suffix alignment (zero alloc).</summary>
+        public static float EstimateTextWidth(string text, float size, float ls)
+        {
+            if (string.IsNullOrEmpty(text)) return 0f;
+            float sum = 0f;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                sum += (c == ' ' || c == ',' || c == '.' || c == ':' || c == '/') ? size * 0.25f
+                     : (c >= '0' && c <= '9') ? size * 0.46f
+                     : (c == 'I' || c == 'i' || c == 'l') ? size * 0.34f
+                     : (c == 'W' || c == 'M') ? size * 0.80f
+                     : size * 0.60f;
+            }
+            return sum + Math.Max(0, text.Length - 1) * ls;
+        }
+
+        /// <summary>Anchor X for a float channel linked to <paramref name="tx"/> (clears right-aligned suffix).</summary>
+        public static float FloatChannelAnchorX(Rect gr, ModHudText tx, float s)
+        {
+            float ax = tx.Align == 1 ? gr.x + gr.width * 0.5f + tx.X * s
+                     : tx.Align == 2 ? gr.xMax + tx.X * s
+                     : gr.x + tx.X * s;
+            if (tx.Align == 2 && !string.IsNullOrEmpty(tx.Suffix))
+                ax -= EstimateTextWidth(tx.Suffix, Mathf.Max(10f, tx.SuffixSize * s), 0f) + 2f * s;
+            return ax;
+        }
+    }
+
+    /// <summary>One frame of animated bar fractions.</summary>
+    public readonly struct HudBarFrame
+    {
+        public readonly float Fill, Chip, Lead, Target;
+        public readonly bool FormRising;
+        public HudBarFrame(float fill, float chip, float lead, float target, bool formRising)
+        {
+            Fill = fill; Chip = chip; Lead = lead; Target = target; FormRising = formRising;
+        }
+    }
+
+    /// <summary>
+    /// Host-driven bar fill, lagging chip, heal preview, smooth Overdrive ease, and form refill climb on real time
+    /// (seconds). Zero allocations.
+    /// </summary>
+    public sealed class HudBarAnim
+    {
+        public const double DefaultChipHold = 0.60, DefaultChipDrain = 0.50, DefaultHealDur = 0.45;
+        public const double RefillDelay = 0.90, RefillDuration = 1.70;
+        public const double FullMixDuration = 0.25;
+
+        private bool _seen;
+        private float _target, _fillFrom, _chipFrom;
+        private double _holdUntil, _riseStart, _riseDelay, _riseDur;
+        private bool _formRise, _formCut;
+        private double _fullSince = double.NaN;
+        private double _chipHold = DefaultChipHold, _chipDrain = DefaultChipDrain;
+
+        public bool FormRising => _formRise && _riseDur > 0.0;
+        public bool FormCut => _formCut;
+
+        public void Reset()
+        {
+            _seen = false;
+            _target = _fillFrom = _chipFrom = 0f;
+            _holdUntil = _riseStart = _riseDelay = _riseDur = 0.0;
+            _formRise = _formCut = false;
+            _fullSince = double.NaN;
+        }
+
+        public void Snap(float value)
+        {
+            float t = Mathf.Clamp01(value);
+            _seen = true;
+            _target = _fillFrom = _chipFrom = t;
+            _riseDur = 0.0;
+            _formRise = _formCut = false;
+            _holdUntil = 0.0;
+        }
+
+        public void StartRefill(float target, double now)
+        {
+            _seen = true;
+            _fillFrom = 0f;
+            _target = Mathf.Clamp01(target);
+            _chipFrom = 0f;
+            _riseStart = now;
+            _riseDelay = RefillDelay;
+            _riseDur = RefillDuration;
+            _formRise = true;
+            _formCut = false;
+            _holdUntil = now;
+        }
+
+        public HudBarFrame Update(float target, double now, bool chipEnabled, double chipHold, double chipDrain,
+            double healDur, double smoothRise = 0.0, double smoothFall = 0.0)
+        {
+            float t = Mathf.Clamp01(target);
+            _chipHold = Math.Max(0.0, chipHold);
+            _chipDrain = Math.Max(0.01, chipDrain);
+            if (!_seen)
+            {
+                Snap(t);
+                return new HudBarFrame(t, t, t, t, false);
+            }
+
+            if (!chipEnabled && (smoothRise > 0.0 || smoothFall > 0.0))
+            {
+                // Smooth gauge mode (Overdrive blade): eases both up and down without a chip.
+                if (Math.Abs(t - _target) > 1e-5f)
+                {
+                    _fillFrom = CurrentFill(now);
+                    _riseStart = now;
+                    _riseDelay = 0.0;
+                    _riseDur = t > _fillFrom ? smoothRise : smoothFall;
+                    _formRise = false;
+                    _target = t;
+                    _chipFrom = t;
+                }
+                float sf = CurrentFill(now);
+                return new HudBarFrame(sf, sf, sf, _target, false);
+            }
+
+            if (t < _target - 1e-5f)
+            {
+                float drawn = CurrentFill(now);
+                if (_formRise && _riseDur > 0.0)
+                {
+                    if (t <= drawn || t <= 0f)
+                    {
+                        // Hit dropped below climbing bar: abort climb, chip from drawn fill.
+                        _riseDur = 0.0;
+                        _formRise = false;
+                        _formCut = true;
+                        _chipFrom = Math.Max(drawn, CurrentChip(now));
+                        _target = t;
+                        _holdUntil = now + _chipHold;
+                    }
+                    else
+                    {
+                        RetargetClimb(t, drawn, now);
+                    }
+                }
+                else if (_riseDur > 0.0 && t > drawn)
+                {
+                    _fillFrom = drawn;
+                    _riseStart = now;
+                    _riseDelay = 0.0;
+                    _formRise = false;
+                    _riseDur = healDur;
+                    _target = t;
+                    _chipFrom = t;
+                    _holdUntil = now;
+                }
+                else
+                {
+                    float prevChip = CurrentChip(now);
+                    _riseDur = 0.0;
+                    _formRise = false;
+                    _chipFrom = chipEnabled ? Math.Max(prevChip, drawn) : t;
+                    _target = t;
+                    _holdUntil = now + _chipHold;
+                }
+            }
+            else if (t > _target + 1e-5f)
+            {
+                float drawn = CurrentFill(now);
+                if (_formRise && _riseDur > 0.0)
+                {
+                    RetargetClimb(t, drawn, now);
+                }
+                else
+                {
+                    _fillFrom = drawn;
+                    _riseStart = now;
+                    _riseDelay = 0.0;
+                    _formRise = false;
+                    _riseDur = healDur;
+                    _target = t;
+                    _chipFrom = t;
+                    _holdUntil = now;
+                }
+            }
+
+            float f = CurrentFill(now);
+            bool rising = _riseDur > 0.0;
+            float c = rising ? f : (chipEnabled ? Math.Max(f, CurrentChip(now)) : f);
+            float lead = rising && !_formRise ? _target : f;
+            return new HudBarFrame(f, c, lead, _target, _formRise && rising);
+        }
+
+        public float FullMix(bool isFull, double now)
+        {
+            if (!isFull || !_seen || CurrentFill(now) < 0.999f) { _fullSince = double.NaN; return 0f; }
+            if (double.IsNaN(_fullSince)) _fullSince = now;
+            return HudGeom.Clamp01((now - _fullSince) / FullMixDuration);
+        }
+
+        public static float FullGlowPulse(double now) => (float)((96.0 + 32.0 * Math.Cos(3.0 * now)) / 128.0);
+        public static float CriticalPulse(double now, float hz = 1.4285f) => 0.5f + 0.5f * (float)Math.Sin(now * Math.PI * 2.0 * hz);
+
+        public static int CountUpHp(int hp, float fill, float target) =>
+            target <= 0f ? hp : Mathf.Clamp(Mathf.RoundToInt(hp * Mathf.Clamp01(fill / target)), 0, hp);
+
+        private void RetargetClimb(float t, float drawn, double now)
+        {
+            double p = Math.Clamp((now - _riseStart - _riseDelay) / _riseDur, 0.0, 1.0);
+            double e = _formRise ? HudGeom.EaseInOutCubic(p) : HudGeom.EaseOutCubic(p);
+            _fillFrom = e < 0.9999 ? (float)((drawn - t * e) / (1.0 - e)) : t;
+            _target = t;
+            _chipFrom = t;
+            _holdUntil = now;
+        }
+
+        private float CurrentFill(double now)
+        {
+            if (_riseDur <= 0.0) return _target;
+            double p = (now - _riseStart - _riseDelay) / _riseDur;
+            if (p >= 1.0) { _riseDur = 0.0; _formRise = false; return _target; }
+            if (p <= 0.0) return _fillFrom;
+            float e = _formRise ? HudGeom.EaseInOutCubic(p) : HudGeom.EaseOutCubic(p);
+            return Mathf.Clamp01(_fillFrom + (_target - _fillFrom) * e);
+        }
+
+        private float CurrentChip(double now)
+        {
+            if (_chipFrom <= _target) return _target;
+            if (now < _holdUntil) return _chipFrom;
+            double p = (now - _holdUntil) / _chipDrain;
+            if (p >= 1.0) { _chipFrom = _target; return _target; }
+            return (float)(_chipFrom + (_target - _chipFrom) * p);
+        }
+    }
+
+    /// <summary>Deterministic seeded spark &amp; shard tables (zero per-frame allocation).</summary>
+    public static class HudSparks
+    {
+        public const int ChipSparkCount = 14;
+        public const int ShardCount = 30;
+        public const int FlareSparkCount = 16;
+
+        public readonly struct Spark
+        {
+            public readonly float X, Y, R, A;
+            public readonly bool Hot;
+            public Spark(float x, float y, float r, float a, bool hot) { X = x; Y = y; R = r; A = a; Hot = hot; }
+        }
+
+        public readonly struct Shard
+        {
+            public readonly float X, Y, R, Rot, A;
+            public readonly bool Hot;
+            public Shard(float x, float y, float r, float rot, float a, bool hot) { X = x; Y = y; R = r; Rot = rot; A = a; Hot = hot; }
+        }
+
+        private static readonly float[] CU = new float[ChipSparkCount], CP = new float[ChipSparkCount], CPh = new float[ChipSparkCount],
+            CR = new float[ChipSparkCount], CA = new float[ChipSparkCount], CD = new float[ChipSparkCount];
+        private static readonly bool[] CH = new bool[ChipSparkCount];
+
+        private static readonly float[] SU = new float[ShardCount], SVx = new float[ShardCount], SVy = new float[ShardCount],
+            SSpin = new float[ShardCount], SSz = new float[ShardCount], SLife = new float[ShardCount];
+        private static readonly bool[] SH = new bool[ShardCount];
+
+        private static readonly float[] FU = new float[FlareSparkCount], FLife = new float[FlareSparkCount],
+            FRise = new float[FlareSparkCount], FR = new float[FlareSparkCount];
+
+        static HudSparks()
+        {
+            long seed = 7;
+            float Rnd() { seed = (seed * 16807L) % 2147483647L; return seed / 2147483647f; }
+            for (int i = 0; i < ChipSparkCount; i++)
+            {
+                CU[i] = Rnd(); CP[i] = 0.7f + 0.6f * Rnd(); CPh[i] = Rnd();
+                CR[i] = 0.8f + 1.8f * Rnd(); CA[i] = 0.45f + 0.55f * Rnd();
+                CD[i] = (Rnd() - 0.5f) * 6f; CH[i] = Rnd() > 0.5f;
+            }
+            seed = 11;
+            for (int i = 0; i < ShardCount; i++)
+            {
+                SU[i] = Rnd(); SVx[i] = (Rnd() - 0.5f) * 150f; SVy[i] = -60f - 110f * Rnd();
+                SSpin[i] = (Rnd() - 0.5f) * 900f; SSz[i] = 4f + 7f * Rnd();
+                SLife[i] = 0.6f + 0.5f * Rnd(); SH[i] = Rnd() > 0.4f;
+            }
+            seed = 31;
+            for (int i = 0; i < FlareSparkCount; i++)
+            {
+                FU[i] = Rnd(); FLife[i] = 0.38f + 0.32f * Rnd();
+                FRise[i] = 8f + 16f * Rnd(); FR[i] = 0.8f + 1.6f * Rnd();
+            }
+        }
+
+        public static Spark ChipSpark(int i, double nowSec, float x0, float x1, float yTop, float s)
+        {
+            double t = nowSec / CP[i] + CPh[i];
+            float p = (float)(t - Math.Floor(t));
+            float fade = Mathf.Min(1f, p * 5f) * (1f - p);
+            float x = x0 + CU[i] * (x1 - x0) + CD[i] * p * s;
+            float y = yTop - (2f + p * 20f) * s;
+            return new Spark(x, y, CR[i] * s, CA[i] * fade, CH[i]);
+        }
+
+        /// <summary>Ember spark drifting upward inside the blade's vertical span [y0, y1] (clipped by caller to blade slopes).</summary>
+        public static Spark ChipSparkInBlade(int i, double nowSec, float x0, float x1, float y0, float y1, float s)
+        {
+            double t = nowSec / CP[i] + CPh[i];
+            float p = (float)(t - Math.Floor(t));
+            float fade = Mathf.Min(1f, p * 5f) * (1f - p);
+            float x = x0 + CU[i] * (x1 - x0) + CD[i] * 0.35f * p * s;
+            float y = Mathf.Lerp(y1 - 1.5f * s, y0 + 1.5f * s, p);
+            return new Spark(x, y, CR[i] * 0.85f * s, CA[i] * fade, CH[i]);
+        }
+
+        public static Shard ShatterShard(int i, double tzSec, float x0, float spread, float ym, float s)
+        {
+            double age = tzSec - SU[i] * 0.09;
+            if (age < 0.0 || age > SLife[i]) return default;
+            float p = (float)(age / SLife[i]);
+            float sec = (float)age;
+            float x = x0 + SU[i] * spread + SVx[i] * sec * s;
+            float y = ym + (SVy[i] * sec + 300f * sec * sec) * s;
+            return new Shard(x, y, SSz[i] * (1f - 0.4f * p) * s, SSpin[i] * sec * Mathf.Deg2Rad, (1f - p) * (1f - p), SH[i]);
+        }
+
+        public static Spark FlareSpark(int i, double tSec, float xa, float xb, float y, float s)
+        {
+            double born = HudPhaseAnim.FlareAt + FU[i] * HudPhaseAnim.FlareDur * 0.9;
+            double age = tSec - born;
+            if (age < 0.0 || age > FLife[i]) return default;
+            float p = (float)(age / FLife[i]);
+            float x = xa + (xb - xa) * HudGeom.EaseOutCubic((born - HudPhaseAnim.FlareAt) / HudPhaseAnim.FlareDur);
+            return new Spark(x, y - (2f + FRise[i] * p) * s, FR[i] * s, (1f - p) * 0.9f, true);
+        }
+    }
+
+    /// <summary>Boss phase transition timeline (3.22 s) and 0-HP shatter clock (seconds).</summary>
+    public sealed class HudPhaseAnim
+    {
+        public const double BurnTotal = 0.84, AshDur = 0.70, IgniteAt = 0.56, IgniteDur = 0.70;
+        public const double StrikeAt = 0.82, StrikeTotal = 0.70, FlareAt = 0.82, FlareDur = 0.90, FlareFade = 0.22;
+        public const double SweepFade = 0.20, DeathFlashDur = 0.52, ShatterDur = 1.20;
+        public const double SurgeAt = HudBarAnim.RefillDelay + HudBarAnim.RefillDuration; // 2.60 s
+        public const double SurgeDur = 0.62, ShakeDur = 0.26, ShakePx = 3.5;
+        public const double EndDur = SurgeAt + SurgeDur; // 3.22 s
+
+        private double _start = double.NegativeInfinity, _zero = double.NegativeInfinity;
+        private float _zeroFrac = 1f;
+        private int _fromStage, _toStage;
+        private bool _toFinal;
+
+        public int FromStage => _fromStage;
+        public int ToStage => _toStage;
+        public bool ToFinal => _toFinal;
+        public float ZeroFrac => _zeroFrac;
+
+        public void Reset()
+        {
+            _start = _zero = double.NegativeInfinity;
+            _zeroFrac = 1f;
+            _fromStage = _toStage = 0;
+            _toFinal = false;
+        }
+
+        public void TriggerPhase(int fromStage, int toStage, bool toFinal, float lastFrac, double now)
+        {
+            _fromStage = fromStage;
+            _toStage = toStage;
+            _toFinal = toFinal;
+            _start = now;
+            if (!(now - _zero < ShatterDur)) { _zero = now; _zeroFrac = Mathf.Clamp01(lastFrac); }
+        }
+
+        public void TriggerShatter(float lastFrac, double now)
+        {
+            _zero = now;
+            _zeroFrac = Mathf.Clamp01(lastFrac);
+        }
+
+        public double Since(double now) => now - _start;
+        public double SinceZero(double now) => now - _zero;
+        public bool Active(double now) { double t = now - _start; return t >= 0.0 && t < EndDur; }
+        public bool Shattering(double now) { double t = now - _zero; return t >= 0.0 && t < ShatterDur; }
+
+        public static float DeathFlash(double tz) => tz < 0.0 || tz >= DeathFlashDur ? 0f : 0.5f * (float)(1.0 - tz / DeathFlashDur);
+
+        public static float SweepGlow(double t)
+        {
+            if (t < HudBarAnim.RefillDelay) return 0f;
+            return t < SurgeAt ? 1f : 1f - HudGeom.Smooth((t - SurgeAt) / SweepFade);
+        }
+
+        public static void Flare(double t, out float head, out float alpha)
+        {
+            double p = (t - FlareAt) / FlareDur;
+            if (p < 0.0) { head = 0f; alpha = 0f; return; }
+            head = HudGeom.EaseOutCubic(p);
+            alpha = 1f - HudGeom.Smooth((t - FlareAt - FlareDur) / FlareFade);
+        }
+
+        public static void Ignite(double t, out float progress, out float scale, out float ringR, out float ringA)
+        {
+            progress = HudGeom.Clamp01((t - IgniteAt) / IgniteDur);
+            scale = 1f + 0.55f * Mathf.Sin(Mathf.PI * Mathf.Min(1f, progress * 1.4f)) * (1f - progress);
+            ringR = 6f + 34f * HudGeom.EaseOutCubic(progress);
+            ringA = progress > 0f ? 1f - progress : 0f;
+        }
+
+        public static void Surge(double t, out float shine, out float pulse, out float dx, out float dy)
+        {
+            double u = t - SurgeAt;
+            if (u < 0.0 || u >= SurgeDur) { shine = float.NaN; pulse = 0f; dx = 0f; dy = 0f; return; }
+            float p = (float)(u / SurgeDur);
+            shine = HudGeom.EaseOutCubic(u / (SurgeDur * 0.7));
+            if (shine >= 1f && p > 0.7f) shine = float.NaN;
+            pulse = Mathf.Sin(Mathf.PI * p) * (1f - p);
+            dx = dy = 0f;
+            if (u < ShakeDur)
+            {
+                float k = (float)(1.0 - u / ShakeDur);
+                float w = (float)(u * Math.PI * 2.0 * 22.0);
+                dx = (float)ShakePx * k * k * Mathf.Sin(w);
+                dy = (float)ShakePx * 0.5f * k * k * Mathf.Cos(w * 1.3f);
+            }
+        }
+    }
+
+    /// <summary>Fade-in / fade-out envelope with end-hold extended for active floats.</summary>
+    public sealed class HudFadeAnim
+    {
+        private double _alpha, _last = double.NaN, _hideAt = double.NaN;
+
+        public void Reset() { _alpha = 0.0; _last = _hideAt = double.NaN; }
+        public float Alpha => (float)_alpha;
+
+        public float Update(bool show, bool ending, double now, double fadeDur, double holdDur, double keepSec = 0.0)
+        {
+            double dt = double.IsNaN(_last) ? 0.0 : Math.Max(0.0, now - _last);
+            _last = now;
+            bool want;
+            if (!show) { want = false; _hideAt = double.NaN; }
+            else if (!ending) { want = true; _hideAt = double.NaN; }
+            else
+            {
+                if (double.IsNaN(_hideAt)) _hideAt = now + Math.Max(0.0, holdDur);
+                if (keepSec > 0.0 && now + keepSec > _hideAt) _hideAt = now + keepSec;
+                want = now < _hideAt;
+            }
+            double step = fadeDur > 0.001 ? dt / fadeDur : 1.0;
+            _alpha = Math.Clamp(_alpha + (want ? step : -step), 0.0, 1.0);
+            return (float)_alpha;
+        }
+    }
+
+    /// <summary>Four Overkill float styles (0 D Crimson Radiance default, 1 A Gilded Break, 2 B Crimson Shatter, 3 C Radiant).</summary>
+    public sealed class HudOverkillStyle
+    {
+        public string Key, Label;
+        public double DurSec, StampSec, FlashSec, ShakeSec, BurstSec;
+        public float FadeOutFrom, Rise, ScalePeak, ScaleRest, BloomR, ShakePx, BurstR, TagPx;
+        public uint Top, Bottom, Glow, BurstRgb, TagRgb;
+        public int BurstCount;
+        public bool Rays, Ring, HasWordActor;
+        public double WordDurSec, WordTauSec, WordTauPxSec, WordLsAccFrom, WordLsAccTo, WordFadeSec;
+        public float WordPxFrom, WordPxTo, WordLsEm, WordLsV0, WordLsV1, WordBehindA;
+        public uint WordRgbFrom, WordRgbTo;
+
+        public double TotalSec => HasWordActor ? Math.Max(DurSec, WordDurSec) : DurSec;
+
+        public static readonly HudOverkillStyle CrimsonRadiance = new HudOverkillStyle
+        {
+            Key = "D", Label = "Crimson Radiance", DurSec = 2.10, FadeOutFrom = 0.66f, Rise = 36f,
+            StampSec = 0.24, ScalePeak = 1.80f, ScaleRest = 1.52f,
+            Top = 0xFFE4DC, Bottom = 0xE0304E, Glow = 0xFF2A3A, FlashSec = 0.20, BloomR = 58f,
+            ShakePx = 3f, ShakeSec = 0.28, BurstCount = 18, BurstR = 56f, BurstSec = 0.62, Rays = true, BurstRgb = 0xFFB48A,
+            Ring = true, TagRgb = 0xFFD98A, TagPx = 15f,
+            HasWordActor = true, WordDurSec = 3.42, WordTauSec = 0.42, WordPxFrom = 15f, WordPxTo = 30f, WordTauPxSec = 0.48,
+            WordLsEm = 0.213f, WordLsV0 = 0.0333f, WordLsV1 = 0.667f, WordLsAccFrom = 1.50, WordLsAccTo = 2.40,
+            WordFadeSec = 0.84, WordBehindA = 0.78f, WordRgbFrom = 0xFFD98A, WordRgbTo = 0xFF9A2A,
+        };
+
+        public static readonly HudOverkillStyle GildedBreak = new HudOverkillStyle
+        {
+            Key = "A", Label = "Gilded Break", DurSec = 1.70, FadeOutFrom = 0.62f, Rise = 26f,
+            StampSec = 0.26, ScalePeak = 1.60f, ScaleRest = 1.38f,
+            Top = 0xFFF6D8, Bottom = 0xF3B53A, Glow = 0xFF9A2A, FlashSec = 0.18, BloomR = 46f,
+            ShakePx = 3f, ShakeSec = 0.26, BurstCount = 18, BurstR = 60f, BurstSec = 0.70, Rays = false, BurstRgb = 0xFFD27A,
+            Ring = true, TagRgb = 0xFFDF8A, TagPx = 13f,
+        };
+
+        public static readonly HudOverkillStyle CrimsonShatter = new HudOverkillStyle
+        {
+            Key = "B", Label = "Crimson Shatter", DurSec = 1.70, FadeOutFrom = 0.62f, Rise = 22f,
+            StampSec = 0.22, ScalePeak = 1.75f, ScaleRest = 1.42f,
+            Top = 0xFFE4DC, Bottom = 0xE0304E, Glow = 0xFF2A3A, FlashSec = 0.14, BloomR = 52f,
+            ShakePx = 5f, ShakeSec = 0.32, BurstCount = 24, BurstR = 74f, BurstSec = 0.52, Rays = true, BurstRgb = 0xFF8A86,
+            Ring = false, TagRgb = 0xFF9C86, TagPx = 13f,
+        };
+
+        public static readonly HudOverkillStyle Radiant = new HudOverkillStyle
+        {
+            Key = "C", Label = "Radiant", DurSec = 1.90, FadeOutFrom = 0.60f, Rise = 32f,
+            StampSec = 0.32, ScalePeak = 1.45f, ScaleRest = 1.32f,
+            Top = 0xFFFFFF, Bottom = 0xFFDF8A, Glow = 0xFFE7A0, FlashSec = 0.24, BloomR = 64f,
+            ShakePx = 0f, ShakeSec = 0.0, BurstCount = 10, BurstR = 44f, BurstSec = 0.90, Rays = false, BurstRgb = 0xFFF0C0,
+            Ring = true, TagRgb = 0xFFF0C0, TagPx = 13f,
+        };
+
+        public static readonly HudOverkillStyle[] All = { CrimsonRadiance, GildedBreak, CrimsonShatter, Radiant };
+        public static HudOverkillStyle Of(int index) => index >= 0 && index < All.Length ? All[index] : CrimsonRadiance;
+
+        public float ScaleAt(double kt)
+        {
+            double up = StampSec * 0.4;
+            if (kt < up) return 0.85f + (ScalePeak - 0.85f) * HudGeom.EaseOutCubic(kt / up);
+            return ScalePeak + (ScaleRest - ScalePeak) * HudGeom.Smooth((kt - up) / (StampSec - up));
+        }
+
+        public float Heat(double kt) => 1f - HudGeom.EaseOutCubic(kt / FlashSec);
+
+        public void Bloom(double kt, out float a, out float r)
+        {
+            if (kt < 0.0) { a = 0f; r = 0f; return; }
+            float up = HudGeom.Smooth(kt / 0.06);
+            float down = 1f - HudGeom.Smooth((kt - 0.06) / (FlashSec * 3.0));
+            a = up * down;
+            r = 0.6f + 0.4f * HudGeom.EaseOutCubic(kt / (FlashSec * 2.0));
+        }
+
+        public void Shake(double kt, out float dx, out float dy)
+        {
+            if (ShakePx <= 0f || kt < 0.0 || kt >= ShakeSec) { dx = 0f; dy = 0f; return; }
+            float k = 1f - (float)(kt / ShakeSec);
+            float amp = ShakePx * k * k;
+            float ms = (float)(kt * 1000.0);
+            dx = amp * Mathf.Sin(ms * 0.11f);
+            dy = amp * 0.6f * Mathf.Sin(ms * 0.083f + 1.3f);
+        }
+
+        public void RingAt(double kt, out float r, out float a)
+        {
+            if (!Ring || kt < 0.0 || kt >= 0.42) { r = 0f; a = 0f; return; }
+            float u = (float)(kt / 0.42);
+            r = HudGeom.EaseOutCubic(u);
+            a = 0.7f * (1f - u) * (1f - u);
+        }
+
+        public void BurstParticle(int i, double kt, out float x, out float y, out float r, out float a, out float ang)
+        {
+            if (i < 0 || i >= BurstCount || kt < 0.0 || kt >= BurstSec) { x = y = r = a = ang = 0f; return; }
+            float u = (float)(kt / BurstSec);
+            ang = i * 2.39996f + 0.37f * Mathf.Sin(i * 12.9898f);
+            float sf = Mathf.Sin(i * 78.233f) * 43758.547f;
+            float sp = 0.55f + 0.45f * (sf - Mathf.Floor(sf));
+            float d = BurstR * sp * HudGeom.EaseOutCubic(u);
+            x = Mathf.Cos(ang) * d * 1.6f;
+            y = Mathf.Sin(ang) * d * 0.75f - 6f * u;
+            a = (1f - HudGeom.Smooth((u - 0.35f) / 0.65f)) * HudGeom.Smooth(u / 0.06f);
+            r = (Rays ? 1.1f : 1.6f + 1.2f * (1f - sp)) * (1f - 0.5f * u);
+        }
+
+        public void WordAt(double kt, out float a, out float travel, out float px, out float lsEm, out uint rgb)
+        {
+            if (!HasWordActor || kt < 0.0 || kt >= WordDurSec) { a = travel = px = lsEm = 0f; rgb = TagRgb; return; }
+            travel = (float)(1.0 - Math.Exp(-kt / WordTauSec));
+            float aIn = HudGeom.Smooth((kt - 0.02) / 0.14);
+            double fadeFrom = WordDurSec - WordFadeSec;
+            float burnFade = 1f - HudGeom.Smooth((kt - fadeFrom) / WordFadeSec);
+            a = aIn * burnFade * (1f + (WordBehindA - 1f) * travel);
+            px = WordPxFrom + (WordPxTo - WordPxFrom) * (float)(1.0 - Math.Exp(-kt / WordTauPxSec));
+            double w = WordLsAccTo - WordLsAccFrom;
+            double x = Math.Clamp((kt - WordLsAccFrom) / w, 0.0, 1.0);
+            double extra = w * (x * x * x - x * x * x * x * 0.5) + Math.Max(0.0, kt - WordLsAccTo);
+            lsEm = WordLsEm + (float)(WordLsV0 * kt + (WordLsV1 - WordLsV0) * extra);
+            float ct = HudGeom.Smooth(kt / (WordDurSec * 0.8));
+            rgb = HudGeom.MixRgb(WordRgbFrom, WordRgbTo, ct);
+        }
+    }
+
+    /// <summary>One live floating damage/heal/kill/overkill label sample.</summary>
+    public readonly struct HudFloatSample
+    {
+        public readonly int Value;
+        public readonly float Dy, Alpha, Scale, Glow, Kt;
+        public readonly ModHudFloatKind Kind;
+        public readonly int OverkillStyle;
+        public readonly float BaseScale;
+        public readonly float AnchorX, AnchorY;
+
+        public HudFloatSample(int value, float dy, float alpha, float scale, float glow, ModHudFloatKind kind,
+            float kt, int overkillStyle, float baseScale, float ax, float ay)
+        {
+            Value = value; Dy = dy; Alpha = alpha; Scale = scale; Glow = glow; Kind = kind;
+            Kt = kt; OverkillStyle = overkillStyle; BaseScale = baseScale; AnchorX = ax; AnchorY = ay;
+        }
+    }
+
+    /// <summary>
+    /// Host-driven floating damage/heal/kill/overkill state machine (up to 4 slots, 3 live, 150 ms multi-hit merge,
+    /// smooth count crossfade, 4 overkill looks). Zero per-frame allocations.
+    /// </summary>
+    public sealed class HudFloatChannel
+    {
+        public const int Slots = 4, MaxLive = 3;
+        public const double MergeSec = 0.15, RetireSec = 0.14, DurSec = 1.05, FadeInSec = 0.08, PushSec = 0.24, CountSec = 0.45;
+        public const float RisePx = 30f, PushPx = 20f, FadeOutFrom = 0.50f, ScalePeak = 1.06f, CoverH = 24f, RevealFrom = 12f;
+
+        private struct Slot
+        {
+            public double Born, Last, Retire, KillAt;
+            public int Value;
+            public ModHudFloatKind Kind;
+            public int OverkillStyle;
+            public float BaseScale, AnchorX, AnchorY;
+            public bool Used;
+        }
+
+        private readonly Slot[] _s = new Slot[Slots];
+        private int _countFrom, _countTo;
+        private double _countStart = double.NegativeInfinity;
+        private bool _countSeen;
+
+        public void Reset()
+        {
+            Array.Clear(_s, 0, _s.Length);
+            _countSeen = false;
+            _countStart = double.NegativeInfinity;
+        }
+
+        public void SetCountTarget(int hp, double now, bool snap)
+        {
+            if (!_countSeen || snap)
+            {
+                _countSeen = true;
+                _countFrom = _countTo = hp;
+                _countStart = double.NegativeInfinity;
+                return;
+            }
+            if (hp == _countTo) return;
+            _countFrom = CountNow(now);
+            _countTo = hp;
+            _countStart = now;
+        }
+
+        public int CountNow(double now)
+        {
+            double t = now - _countStart;
+            if (double.IsNegativeInfinity(_countStart) || t >= CountSec) return _countTo;
+            if (t <= 0.0) return _countFrom;
+            return Mathf.RoundToInt(_countFrom + (_countTo - _countFrom) * HudGeom.EaseOutCubic(t / CountSec));
+        }
+
+        public void Spawn(int value, ModHudFloatKind kind, int overkillStyle, float baseScale, float ax, float ay, double now)
+        {
+            if (value == 0) return;
+            int newest = -1;
+            for (int i = 0; i < Slots; i++)
+            {
+                if (Live(i, now) && double.IsPositiveInfinity(_s[i].Retire)
+                    && (newest < 0 || _s[i].Born > _s[newest].Born))
+                    newest = i;
+            }
+            if (newest >= 0 && now - _s[newest].Last <= MergeSec
+                && Math.Sign(_s[newest].Value) == Math.Sign(value)
+                && (_s[newest].Kind == ModHudFloatKind.Hit || _s[newest].Kind == ModHudFloatKind.Heal))
+            {
+                _s[newest].Value += value;
+                _s[newest].Last = now;
+                if (kind == ModHudFloatKind.Kill || kind == ModHudFloatKind.Overkill)
+                {
+                    _s[newest].Kind = kind;
+                    _s[newest].KillAt = now;
+                    _s[newest].OverkillStyle = overkillStyle;
+                }
+                return;
+            }
+
+            int flying = 0, oldest = -1;
+            for (int i = 0; i < Slots; i++)
+            {
+                if (!Live(i, now) || !double.IsPositiveInfinity(_s[i].Retire)) continue;
+                flying++;
+                if (oldest < 0 || _s[i].Born < _s[oldest].Born) oldest = i;
+            }
+            if (flying >= MaxLive && oldest >= 0) _s[oldest].Retire = now;
+
+            int pick = -1;
+            for (int i = 0; i < Slots && pick < 0; i++) if (!Live(i, now)) pick = i;
+            if (pick < 0)
+            {
+                for (int i = 0; i < Slots; i++)
+                    if (!double.IsPositiveInfinity(_s[i].Retire) && (pick < 0 || _s[i].Retire < _s[pick].Retire)) pick = i;
+            }
+            if (pick < 0)
+            {
+                for (int i = 0; i < Slots; i++)
+                    if (pick < 0 || _s[i].Born < _s[pick].Born) pick = i;
+            }
+            _s[pick] = new Slot
+            {
+                Born = now,
+                Last = now,
+                Retire = double.PositiveInfinity,
+                KillAt = (kind == ModHudFloatKind.Kill || kind == ModHudFloatKind.Overkill) ? now : double.NaN,
+                Value = value,
+                Kind = kind,
+                OverkillStyle = overkillStyle,
+                BaseScale = baseScale > 0f ? baseScale : 1f,
+                AnchorX = ax,
+                AnchorY = ay,
+                Used = true,
+            };
+        }
+
+        public double Remaining(double now)
+        {
+            double r = 0.0;
+            for (int i = 0; i < Slots; i++)
+            {
+                if (!Live(i, now)) continue;
+                var s = _s[i];
+                double end = s.Last + LifeOf(in s);
+                if (!double.IsPositiveInfinity(s.Retire)) end = Math.Min(end, s.Retire + RetireSec);
+                r = Math.Max(r, end - now);
+            }
+            return r;
+        }
+
+        public float CountAlpha(double now)
+        {
+            float cover = 0f;
+            for (int i = 0; i < Slots; i++)
+            {
+                if (!Sample(i, now, out var l)) continue;
+                float u = (-l.Dy - RevealFrom) / (CoverH - RevealFrom);
+                cover = Mathf.Max(cover, l.Alpha * (1f - HudGeom.Smooth(u)));
+            }
+            return 1f - cover;
+        }
+
+        public bool Sample(int i, double now, out HudFloatSample sample)
+        {
+            sample = default;
+            if (!Live(i, now)) return false;
+            var s = _s[i];
+            double age = now - s.Born;
+            var ov = HudOverkillStyle.Of(s.OverkillStyle);
+            double d = s.Kind == ModHudFloatKind.Overkill ? Math.Max(DurSec, ov.DurSec) : DurSec;
+            double pf = (now - s.Last) / d;
+            float fo = s.Kind == ModHudFloatKind.Overkill ? ov.FadeOutFrom : FadeOutFrom;
+            float a = HudGeom.Smooth(age / FadeInSec) * (1f - HudGeom.Smooth(Math.Min(1.0, (pf - fo) / (1.0 - fo))));
+            if (!double.IsPositiveInfinity(s.Retire))
+                a *= 1f - HudGeom.Smooth((now - s.Retire) / RetireSec);
+
+            float push = 0f;
+            for (int j = 0; j < Slots; j++)
+            {
+                if (j == i || !Live(j, now) || _s[j].Born <= s.Born) continue;
+                push += PushPx * HudGeom.EaseOutCubic((now - _s[j].Born) / PushSec);
+            }
+            float rise = s.Kind == ModHudFloatKind.Overkill ? ov.Rise : RisePx;
+            float dy = -(rise * HudGeom.EaseOutCubic(age / d) + push);
+            float kt = double.IsNaN(s.KillAt) ? 0f : (float)Math.Max(0.0, now - s.KillAt);
+            float scale = s.Kind == ModHudFloatKind.Overkill
+                ? ov.ScaleAt(kt)
+                : 1f + (ScalePeak - 1f) * (1f - HudGeom.EaseOutCubic((now - s.Last) / 0.18));
+            float glow = 0.55f * (1f - HudGeom.Smooth((now - s.Last) / 0.55));
+            sample = new HudFloatSample(s.Value, dy, a, scale, glow, s.Kind, kt, s.OverkillStyle, s.BaseScale, s.AnchorX, s.AnchorY);
+            return a > 0.002f || (s.Kind == ModHudFloatKind.Overkill && ov.HasWordActor && kt < ov.WordDurSec);
+        }
+
+        private bool Live(int i, double now)
+        {
+            var s = _s[i];
+            return s.Used && now - s.Last < LifeOf(in s) && now - s.Born >= 0.0 && now - s.Retire < RetireSec;
+        }
+
+        private static double LifeOf(in Slot s)
+        {
+            if (s.Kind != ModHudFloatKind.Overkill) return DurSec;
+            var ov = HudOverkillStyle.Of(s.OverkillStyle);
+            return Math.Max(DurSec, ov.TotalSec);
+        }
+    }
+
+    /// <summary>Zero-allocation integer formatting helpers for HUD numbers ("32,899", " / 33,000", "-9,999").</summary>
+    public static class HudTextFormat
+    {
+        public static int FormatNumber(int value, char[] dst, int start = 0)
+        {
+            int n = value < 0 ? 0 : value;
+            Span<char> tmp = stackalloc char[16];
+            int len = 0, digits = 0;
+            do
+            {
+                if (digits > 0 && digits % 3 == 0) tmp[len++] = ',';
+                tmp[len++] = (char)('0' + (n % 10));
+                n /= 10;
+                digits++;
+            } while (n > 0);
+            int pos = start;
+            for (int i = len - 1; i >= 0 && pos < dst.Length; i--) dst[pos++] = tmp[i];
+            return pos - start;
+        }
+
+        public static string CachedNumber(int value, ref int cachedVal, ref string cachedStr)
+        {
+            if (cachedStr != null && cachedVal == value) return cachedStr;
+            cachedVal = value;
+            Span<char> buf = stackalloc char[16];
+            int n = value < 0 ? 0 : value;
+            int len = 0, digits = 0;
+            do
+            {
+                if (digits > 0 && digits % 3 == 0) buf[len++] = ',';
+                buf[len++] = (char)('0' + (n % 10));
+                n /= 10;
+                digits++;
+            } while (n > 0);
+            Span<char> rev = stackalloc char[len];
+            for (int i = 0; i < len; i++) rev[i] = buf[len - 1 - i];
+            cachedStr = new string(rev);
+            return cachedStr;
+        }
+
+        public static string CachedSlashMax(int max, ref int cachedVal, ref string cachedStr)
+        {
+            if (cachedStr != null && cachedVal == max) return cachedStr;
+            cachedVal = max;
+            string num = "";
+            int dummy = int.MinValue;
+            num = CachedNumber(max, ref dummy, ref num);
+            cachedStr = " / " + num;
+            return cachedStr;
+        }
+
+        public static string CachedSignedDelta(int delta, ref int cachedVal, ref string cachedStr)
+        {
+            if (cachedStr != null && cachedVal == delta) return cachedStr;
+            cachedVal = delta;
+            int abs = delta < 0 ? -delta : delta;
+            string num = "";
+            int dummy = int.MinValue;
+            num = CachedNumber(abs, ref dummy, ref num);
+            cachedStr = (delta < 0 ? "-" : "+") + num;
+            return cachedStr;
+        }
+    }
+
+    /// <summary>Pure front-to-back fiend plate placement with HUD avoidance, boss-band avoidance, and overlap resolution.</summary>
+    public static class HudFollowLayout
+    {
+        public struct Input
+        {
+            public int Slot;
+            public float HeadX, HeadY, Width, Height, Depth;
+            public float PrevOffset;
+            public bool WasPlaced;
+        }
+
+        public struct Output
+        {
+            public int Slot;
+            public Rect Rect;
+            public float Alpha;
+            public float Offset;
+            public bool Placed;
+        }
+
+        public static float EaseAlpha(double dtSec) => 1f - Mathf.Exp(-18f * (float)Math.Max(0.0, dtSec));
+
+        public static int Place(Input[] inputs, int count, Rect[] hudRects, int hudCount, bool hasBossBand, Rect bossBand,
+            float layerW, float layerH, float gap, float inset, ModHudOverlap overlap, ModHudAvoidHud hudMode, float hudFade,
+            float motion, Output[] outputs)
+        {
+            if (count <= 0 || layerW <= 0f || layerH <= 0f) return 0;
+            // Sort front-to-back (smaller camera depth first; ties by slot ascending)
+            for (int k = 1; k < count; k++)
+            {
+                var cur = inputs[k];
+                int i = k;
+                while (i > 0 && (cur.Depth < inputs[i - 1].Depth
+                    || (Mathf.Approximately(cur.Depth, inputs[i - 1].Depth) && cur.Slot < inputs[i - 1].Slot)))
+                {
+                    inputs[i] = inputs[i - 1];
+                    i--;
+                }
+                inputs[i] = cur;
+            }
+
+            int n = 0;
+            for (int k = 0; k < count && n < outputs.Length; k++)
+            {
+                var b = inputs[k];
+                float half = Mathf.Min(b.Width * 0.5f, layerW * 0.5f - inset);
+                if (half <= 0f || layerH < 2f * inset + b.Height) continue;
+                float cx = Mathf.Clamp(b.HeadX, inset + half, layerW - inset - half);
+                float baseTop = Mathf.Clamp(b.HeadY - gap - b.Height, inset, layerH - inset - b.Height);
+                float y = baseTop;
+                if (b.WasPlaced) y = Mathf.Clamp(baseTop + b.PrevOffset * (1f - motion), inset, layerH - inset - b.Height);
+
+                bool blocked = false;
+                for (int iter = 0; iter < 12; iter++)
+                {
+                    float nextY = y;
+                    var r = new Rect(cx - half, y, half * 2f, b.Height);
+                    if (hasBossBand && Intersects(r, bossBand))
+                    {
+                        // Push below boss band if near top, else above
+                        float above = bossBand.yMin - gap - b.Height;
+                        float below = bossBand.yMax + gap;
+                        nextY = above >= inset ? above : below;
+                    }
+                    if (hudMode == ModHudAvoidHud.MoveUp)
+                    {
+                        for (int h = 0; h < hudCount; h++)
+                            if (Intersects(r, hudRects[h]))
+                                nextY = Mathf.Min(nextY, hudRects[h].yMin - gap - b.Height);
+                    }
+                    if (overlap == ModHudOverlap.Stack)
+                    {
+                        for (int p = 0; p < n; p++)
+                            if (Intersects(r, outputs[p].Rect))
+                                nextY = Mathf.Min(nextY, outputs[p].Rect.yMin - gap - b.Height);
+                    }
+                    if (Mathf.Abs(nextY - y) < 0.1f) break;
+                    if (nextY < inset) { blocked = true; break; }
+                    y = nextY;
+                }
+                if (blocked) continue;
+
+                var finalRect = new Rect(cx - half, y, half * 2f, b.Height);
+                float alpha = 1f;
+                if (hudMode == ModHudAvoidHud.Fade || hudMode == ModHudAvoidHud.Hide)
+                {
+                    for (int h = 0; h < hudCount; h++)
+                    {
+                        if (!Intersects(finalRect, hudRects[h])) continue;
+                        alpha = hudMode == ModHudAvoidHud.Hide ? 0f : hudFade;
+                        break;
+                    }
+                }
+                if (alpha <= 0.001f) continue;
+                if (overlap == ModHudOverlap.Fade)
+                {
+                    for (int p = 0; p < n; p++)
+                        if (Intersects(finalRect, outputs[p].Rect)) { alpha *= 0.4f; break; }
+                }
+                outputs[n++] = new Output
+                {
+                    Slot = b.Slot,
+                    Rect = finalRect,
+                    Alpha = alpha,
+                    Offset = y - baseTop,
+                    Placed = true,
+                };
+            }
+            return n;
+        }
+
+        public static bool Intersects(Rect a, Rect b) =>
+            a.xMin < b.xMax && a.xMax > b.xMin && a.yMin < b.yMax && a.yMax > b.yMin;
+    }
+
+    /// <summary>
+    /// Canonical Herald boss bar &amp; Ink fiend plate typography, colour, gradient, and outline specification
+    /// (matching <c>HpHerald.Pure.cs</c>, <c>HpBars.Pure.cs</c>, <c>BarRenderer.HpBars.cs</c>, and
+    /// <c>BarRenderer.FiendBars.cs</c> from <c>ffx-bossbars</c>). Pure and testable in EditMode.
+    /// </summary>
+    public static class HudHeraldStyle
+    {
+        // Fonts & design-unit sizes (1080p)
+        public const string EpithetFont = "cinzel";
+        public const float EpithetSize = 15.6f;
+        public const float EpithetLetterSpacing = 5.0f;
+
+        public const string NameFont = "cinzel";
+        public const float NameSize = 36.0f;
+        public const float NameLetterSpacing = 3.6f;
+
+        public const string NumFont = "barlow";
+        public const float NumSize = 21.0f;
+        public const float NumLetterSpacing = 0.4f;
+
+        public const string MaxFont = "barlow-semibold";
+        public const float MaxSize = 15.0f;
+
+        public const string WatermarkFont = "cinzel";
+        public const float WatermarkSize = 54.0f;
+        public const float WatermarkLetterSpacing = 14.0f;
+
+        public const string FiendNameFont = "cinzel";
+        public const float FiendNameSize = 12.5f;
+        public const float FiendNameLetterSpacing = 0.8f;
+        public const string FiendHpFont = "barlow";
+        public const float FiendHpSize = 14.5f;
+
+        public const string HelperNameFont = "cinzel";
+        public const float HelperNameSize = 14.0f;
+        public const string HelperHpFont = "barlow";
+        public const float HelperHpSize = 17.0f;
+
+        // Herald palette (0xRRGGBB)
+        public const uint Gold = 0xF3B53A;
+        public const uint GoldBright = 0xFFDF8A;
+        public const uint EpithetGold = 0xD8C28C;
+        public const uint Crimson = 0xE0304E;
+        public const uint FinalEpithet = 0xFF9C86;
+        public const uint Ink = 0xF4F5F9;
+        public const uint Mute = 0xBCC0D8;
+        public const uint RimSteel = 0x8E93B4;
+        public const uint RimFinal = 0x7A1A26;
+        public const uint RimDead = 0x6E7186;
+        public const uint DeadText = 0x9AA4B4;
+        public const uint NameTop = 0xFFFFFF;
+        public const uint NameMid = 0xE6E9F6;
+        public const uint NameLowBase = 0xC8CDE6;
+        public const uint NameBotBase = 0xAEB5D6;
+        public const float NameLowMix = 0.22f;
+        public const float NameBotMix = 0.42f;
+
+        // Blade & glass design constants (GlassFrostTopAlpha calibrated for Unity Linear-space blending to match sRGB 0.16)
+        public const float BladeY0 = 77f, BladeY1 = 93f, BladeHeight = 16f, BladeTip = 16f, BladeRim = 3f;
+        public const float GlassWashAlpha = 0.48f, GlassTintMix = 0.42f, GlassTintWashAlpha = 0.52f;
+        public const float GlassFrostTopAlpha = 0.06f, GlassShadeBottomAlpha = 0.30f;
+
+        /// <summary>Fill pass outline width is always zero so SDF outlines never eat inward into thin glyph strokes.</summary>
+        public const float FillOutlineWidth = 0f;
+
+        /// <summary>Backing stroke width placed behind the full-weight fill label (never on the fill label itself).</summary>
+        public static float BackingOutlineWidth(float fontSize, bool outline, bool watermark) =>
+            (!outline || watermark) ? 0f : Mathf.Clamp(fontSize * 0.085f, 1.1f, 2.8f);
+
+        /// <summary>Computes the 4-stop vertical silver-to-theme boss name gradient (HpHerald.name_tint).</summary>
+        public static void NameGradient(uint themeTop, uint themeMid, out uint top, out uint mid, out uint low, out uint bottom)
+        {
+            top = NameTop;
+            mid = NameMid;
+            low = HudGeom.MixRgb(NameLowBase, themeTop, NameLowMix);
+            bottom = HudGeom.MixRgb(NameBotBase, themeMid, NameBotMix);
+        }
+
+        /// <summary>Samples a 4-stop vertical gradient at stops (0.0, 0.55, 0.80, 1.0).</summary>
+        public static uint SampleFourStop(float t, uint c0, uint c1, uint c2, uint c3)
+        {
+            t = HudGeom.Clamp01(t);
+            if (t <= 0.55f) return HudGeom.MixRgb(c0, c1, t / 0.55f);
+            if (t <= 0.80f) return HudGeom.MixRgb(c1, c2, (t - 0.55f) / 0.25f);
+            return HudGeom.MixRgb(c2, c3, (t - 0.80f) / 0.20f);
+        }
+    }
+}

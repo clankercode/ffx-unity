@@ -65,6 +65,14 @@ namespace FFXU.Modding
         public int ArenaId;
         /// <summary>Lane B291 (API 13): how many times that fiend was captured (0..10; 0 when <see cref="ArenaId"/> is -1).</summary>
         public int Captures;
+        /// <summary>Lane B320 (API 14): monster id (<c>0x1000 + mNNN</c>; 0 for party or unknown).</summary>
+        public int MonsterId;
+        /// <summary>Lane B320 (API 14): true when overkill flag (+0xf5f) or threshold counter spent is active.</summary>
+        public bool Overkill;
+        /// <summary>Lane B320 (API 14): true when the battle target cursor currently highlights this battler.</summary>
+        public bool Targeted;
+        /// <summary>Lane B320 (API 14): camera-space depth (for front-to-back plate sorting).</summary>
+        public float Depth;
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
@@ -73,7 +81,8 @@ namespace FFXU.Modding
             && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y && InFront == o.InFront
             && StatusMask == o.StatusMask && HasStatusMask == o.HasStatusMask
             && Limit == o.Limit && LimitMax == o.LimitMax && LimitBar == o.LimitBar
-            && RonsoRage == o.RonsoRage && ArenaId == o.ArenaId && Captures == o.Captures;
+            && RonsoRage == o.RonsoRage && ArenaId == o.ArenaId && Captures == o.Captures
+            && MonsterId == o.MonsterId && Overkill == o.Overkill && Targeted == o.Targeted && Depth == o.Depth;
     }
 
     /// <summary>
@@ -148,6 +157,14 @@ namespace FFXU.Modding
         /// <summary>Each of those three: its character index (-1 empty) and whether its weapon has Capture.</summary>
         public readonly int[] CaptureMembers = { -1, -1, -1 };
         public readonly bool[] CaptureWeapons = new bool[FFXU.Interop.FfxGame.CaptureMembers];
+
+        // ---- API 14 (lane B320) ----
+        /// <summary>Battle scene id (<c>field &lt;&lt; 16 | formation</c>, 0 outside battle).</summary>
+        public uint BattleScene;
+        /// <summary>Currently executing action's actor index (-1 none) and command id (-1 none).</summary>
+        public int ActingActor = -1, ActingCommand = -1;
+        /// <summary>Whether the battle command menu or help/status band is open.</summary>
+        public bool BattleMenu, BattleHelp;
 
         /// <summary>
         /// Lane B291: an area's Area Conquest progress, the game's own rule (<c>CheckCaptMonster(area, 1)</c>): the area's
