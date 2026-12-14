@@ -1372,5 +1372,56 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(mesh2);
             }
         }
+
+        [Test]
+        public void GagazetRingObjectMatrixAndInterpolationMatchOuterYawAndInnerRoll()
+        {
+            // Lane B369 (owner report 1035, mtgz07): Wakka's trial outer rings (obj 8/9) spin in yaw (+1.875 deg/tick)
+            // and inner rings (obj 10/11) spin in roll (-1.25 deg/tick in Unity space), including across 0/360 deg.
+            var mapRoot = new GameObject("mtgz07-root");
+            mapRoot.transform.localScale = Vector3.one * ClassicLibrary.MapScale;
+            var mesh = new Mesh();
+            try
+            {
+                var ringGo = new GameObject("ring");
+                ringGo.transform.SetParent(mapRoot.transform, false);
+                var renderer = ringGo.AddComponent<MeshRenderer>();
+                var part = new ClassicLibrary.Part(renderer, mesh, default, 0, 0);
+                var morphs = new Dictionary<Renderer, (int Kind, Vector2 Last)>();
+                var block = new MaterialPropertyBlock();
+                var entry = new StateView3D.MapObjectEntry(
+                    new List<ClassicLibrary.Part> { part }, morphs, mapRoot.transform, new HashSet<Transform> { ringGo.transform });
+
+                var ringCenter = new Vector3(37.112f, -10.1197f, 37.4081f); // * Scale = (371.12, -101.20, 374.08)
+                var cases = new[]
+                {
+                    (Name: "outer yaw wrap", Prev: Quaternion.Euler(0f, 359.0f, 0f), Cur: Quaternion.Euler(0f, 0.875f, 0f)),
+                    (Name: "inner roll wrap", Prev: Quaternion.Euler(0f, 0f, 0.625f), Cur: Quaternion.Euler(0f, 0f, 359.375f)),
+                    (Name: "inner roll 180", Prev: Quaternion.Euler(0f, 0f, 181.25f), Cur: Quaternion.Euler(0f, 0f, 180.0f)),
+                };
+                long decoded = 1, tm = 0, tt = 0, tmo = 0;
+                foreach (var c in cases)
+                {
+                    var wPrev = SceneObjectWorld(ringCenter, c.Prev, Vector3.one * ClassicLibrary.MapScale);
+                    var wCur = SceneObjectWorld(ringCenter, c.Cur, Vector3.one * ClassicLibrary.MapScale);
+                    var prevObj = MakeSceneObject(10, wPrev);
+                    var curObj = MakeSceneObject(10, wCur);
+                    decoded++;
+                    foreach (float alpha in new[] { 0f, 0.25f, 0.5f, 0.75f, 1f })
+                    {
+                        int moved = 0;
+                        StateView3D.ApplyObjectMesh(entry, curObj, prevObj, 0, decoded, false, alpha, 1f, false, morphs, block, ref moved, false, ref tm, ref tt, ref tmo);
+                        var expected = Quaternion.Slerp(c.Prev, c.Cur, alpha);
+                        Assert.That(Quaternion.Angle(expected, ringGo.transform.rotation), Is.LessThan(0.01f),
+                            $"{c.Name} alpha={alpha}");
+                    }
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(mapRoot);
+                Object.DestroyImmediate(mesh);
+            }
+        }
     }
 }

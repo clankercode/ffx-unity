@@ -1,5 +1,6 @@
 // Lane B295 (flora-wrong-places): no Remastered greenery on desert sand or in roofed stone tunnels, and generated
 // flora never fills the camera's view. One test per rule; each fails without its change.
+using System.Collections.Generic;
 using System.IO;
 using FFXU.Runtime.Looks.Flora;
 using FFXU.Runtime.Looks.Foliage;
@@ -101,6 +102,78 @@ namespace FFXU.Tests.EditMode
             };
             foreach (string s in shaders)
                 StringAssert.Contains("FloraViewFade(", File.ReadAllText(Path.Combine(root, s)), s);
+        }
+
+        [Test]
+        public void DryFloorBeneathUpperPoolGetsNoUnderwaterFlora()
+        {
+            // Lane B369 (owner report 1034, mtgz07): upper cave pool water at y = +51.1 with its own seabed rock
+            // at y = +10, and a dry lower cave walkway directly below at y = -117.
+            var waterSurface = new FloraUnderwater.WaterSurface();
+            waterSurface.AddMesh(
+                new[]
+                {
+                    new Vector3(0, 51.1f, 0), new Vector3(0, 51.1f, 120),
+                    new Vector3(120, 51.1f, 120), new Vector3(120, 51.1f, 0),
+                },
+                new[] { 0, 1, 2, 0, 2, 3 },
+                Matrix4x4.identity);
+
+            var upperSeabed = new FloraUnderwater.ExtractedSeabedPart
+            {
+                Verts = new[]
+                {
+                    new Vector3(0, 10f, 0), new Vector3(0, 10f, 120),
+                    new Vector3(120, 10f, 120), new Vector3(120, 10f, 0),
+                },
+                Norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                Cols = new[] { Color.white, Color.white, Color.white, Color.white },
+                OpaqueSubmeshes = new List<(int[], Vector4)> { (new[] { 0, 1, 2, 0, 2, 3 }, Vector4.one) },
+                ToWorld = Matrix4x4.identity,
+                MinY = 10f,
+                MaxY = 10f,
+            };
+
+            var dryLowerTunnel = new FloraUnderwater.ExtractedSeabedPart
+            {
+                Verts = new[]
+                {
+                    new Vector3(10, -117f, 10), new Vector3(10, -117f, 110),
+                    new Vector3(110, -117f, 110), new Vector3(110, -117f, 10),
+                },
+                Norms = new[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up },
+                Cols = new[] { Color.white, Color.white, Color.white, Color.white },
+                OpaqueSubmeshes = new List<(int[], Vector4)> { (new[] { 0, 1, 2, 0, 2, 3 }, Vector4.one) },
+                ToWorld = Matrix4x4.identity,
+                MinY = -117f,
+                MaxY = -117f,
+            };
+
+            var data = FloraUnderwater.ComputeData(
+                new[] { upperSeabed, dryLowerTunnel },
+                51.1f, Rect.MinMaxRect(0, 0, 120, 120), true, waterSurface);
+
+            int upperCount = 0, lowerCount = 0;
+            foreach (var item in data.AllItems)
+            {
+                if (item.Position.y > 0f) upperCount++;
+                else if (item.Position.y < -50f) lowerCount++;
+            }
+            Assert.That(upperCount, Is.GreaterThan(50), "the real upper-pool seabed keeps its underwater flora");
+            Assert.That(lowerCount, Is.EqualTo(0), "a dry floor separated from upper water by solid rock gets zero underwater flora");
+        }
+
+        [Test]
+        public void GagazetCavesAreIndoorsWithNoSeaFlora()
+        {
+            var cave6 = FoliageWindTable.ForRoom("/map/mtgz/mtgz06/");
+            var cave7 = FoliageWindTable.ForRoom("/map/mtgz/mtgz07/");
+            var trail = FoliageWindTable.ForRoom("/map/mtgz/mtgz00/");
+            Assert.That(cave6.Strength, Is.LessThanOrEqualTo(FloraBiomeRules.IndoorWindMax), "mtgz06 Mountain Cave is indoors");
+            Assert.That(cave7.Strength, Is.LessThanOrEqualTo(FloraBiomeRules.IndoorWindMax), "mtgz07 Submerged Passage is indoors");
+            Assert.That(trail.Strength, Is.GreaterThan(0.5f), "mtgz00 open mountain trail keeps ExposedWind");
+            Assert.IsFalse(FloraBiomeRules.AllowsSeaFlora(cave6.Strength, 0f, false), "mtgz06 refuses sea flora even if ceiling probe is absent");
+            Assert.IsFalse(FloraBiomeRules.AllowsSeaFlora(cave7.Strength, 0f, false), "mtgz07 refuses sea flora even if ceiling probe is absent");
         }
     }
 }

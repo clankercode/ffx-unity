@@ -38,6 +38,7 @@ ROOM_WIND = {
     "slik02": 0.55, "swin00": 0.55, "swin02": 0.55,
     "klyt05": 0.04, "klyt06": 0.04, "klyt07": 0.04, "klyt09": 0.04,
     "klyt10": 0.04, "klyt11": 0.04, "klyt12": 0.04,
+    "mtgz06": 0.04, "mtgz07": 0.04,
 }
 FAMILY_WIND = {
     "klyt": 0.10, "mcfr": 0.10,
