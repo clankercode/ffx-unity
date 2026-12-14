@@ -7,6 +7,8 @@ using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.FieldMenu;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.UIElements;
 
 namespace FFXU.Tests
@@ -186,6 +188,91 @@ namespace FFXU.Tests
             // Zero allocation check for steady-state held/idle ticks.
             _view.StepHeldDirectionForTest(0, 20.0);
             Assert.That(Allocations.Least(() => _view.StepHeldDirectionForTest(0, 20.1)), Is.Zero);
+        }
+
+        [Test]
+        public void PauseViewTapOnOtherAxisWhileHoldingDirectionIsNotSwallowed()
+        {
+            var prevBg = InputSystem.settings.backgroundBehavior;
+            InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+            var kb = InputSystem.AddDevice<Keyboard>("HoldRepeatAxisTestKb");
+            kb.MakeCurrent();
+            try
+            {
+                BuildPauseView();
+                _view.WarmUp(null);
+                _view.OpenForTest();
+                _view.SelectHome(PauseView.HomeRow.Settings);
+                var options = _view.Options;
+                options.SetCategory(OptionsPanel.GraphicsPage);
+                Assert.That(options.SelectedRowForTest, Is.EqualTo(-1), "starts on category column");
+
+                // Frame 0: idle
+                InputSystem.QueueStateEvent(kb, new KeyboardState());
+                InputSystem.Update();
+                _view.PollOpenKeysForTest(kb, null, 10.00);
+
+                // Frame 1: press and hold Down (moves category column down one)
+                InputSystem.QueueStateEvent(kb, new KeyboardState(Key.DownArrow));
+                InputSystem.Update();
+                _view.PollOpenKeysForTest(kb, null, 10.02);
+                Assert.That(options.SelectedRowForTest, Is.EqualTo(-1), "Down stays in category column");
+
+                // Frame 2: while STILL holding Down, tap Right to enter rows -> must NOT be swallowed!
+                InputSystem.QueueStateEvent(kb, new KeyboardState(Key.DownArrow, Key.RightArrow));
+                InputSystem.Update();
+                _view.PollOpenKeysForTest(kb, null, 10.04);
+                Assert.That(options.SelectedRowForTest, Is.GreaterThanOrEqualTo(0),
+                    "tapping Right while Down is still held must enter the rows instead of being swallowed");
+
+                // Frame 3: release Right while Down is still held -> must NOT synthesize a spurious Down step!
+                int rowBeforeRelease = options.SelectedRowForTest;
+                InputSystem.QueueStateEvent(kb, new KeyboardState(Key.DownArrow));
+                InputSystem.Update();
+                _view.PollOpenKeysForTest(kb, null, 10.08);
+                Assert.That(options.SelectedRowForTest, Is.EqualTo(rowBeforeRelease),
+                    "releasing Right while Down stays held must not synthesize a premature Down step");
+            }
+            finally
+            {
+                if (kb != null && kb.added) InputSystem.RemoveDevice(kb);
+                InputSystem.settings.backgroundBehavior = prevBg;
+            }
+        }
+
+        [Test]
+        public void MenuRepeatDirectionsHandlesSameFrameReleaseRepressAndZeroAlloc()
+        {
+            var dirs = default(MenuRepeatDirections);
+            // Press Down at t=10.00 -> fires once.
+            Assert.That(dirs.StepMask(2, 2, 10.00), Is.EqualTo(2));
+            // Held at t=10.05 -> waiting for initial delay (200 ms).
+            Assert.That(dirs.StepMask(2, 0, 10.05), Is.EqualTo(0));
+            // Release+repress of Down inside a single poll at t=10.08 -> held=2, fresh=2 -> fires immediately!
+            Assert.That(dirs.StepMask(2, 2, 10.08), Is.EqualTo(2));
+            // Initial delay restarted at 10.08, so t=10.22 (140 ms later) must NOT fire yet.
+            Assert.That(dirs.StepMask(2, 0, 10.22), Is.EqualTo(0));
+            // Fires at t=10.28 (200 ms after 10.08).
+            Assert.That(dirs.StepMask(2, 0, 10.28), Is.EqualTo(2));
+            // Same-frame press+release tap on Right while Down is held -> emits Right without disturbing Down.
+            Assert.That(dirs.StepMask(2, 8, 10.30), Is.EqualTo(8));
+            // Zero allocation check on active repeating & held ticks.
+            double t = 10.40;
+            Assert.That(Allocations.Least(() =>
+            {
+                t += 0.016;
+                dirs.StepMask(2, 0, t);
+            }), Is.Zero);
+        }
+
+        [Test]
+        public void OldSettingsJsonWithoutMenuRepeatSpeedDefaultsToFast()
+        {
+            string oldJson = "{\n  \"Speed\": 2.0,\n  \"ClickToMove\": true\n}\n";
+            File.WriteAllText(Path.Combine(Paths.Data, "settings.json"), oldJson);
+            var loaded = UserSettings.Load(Paths.Data);
+            Assert.That(loaded.MenuRepeatSpeed, Is.EqualTo((int)MenuRepeatSpeed.Fast),
+                "an old settings.json missing MenuRepeatSpeed must default to Fast");
         }
     }
 }
