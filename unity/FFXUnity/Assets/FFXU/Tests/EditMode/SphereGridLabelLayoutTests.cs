@@ -1174,5 +1174,229 @@ namespace FFXU.Tests
             Assert.That(allPre, Is.EqualTo(""));
             Assert.That(allSuf, Is.EqualTo(" Orb"), "must intersect across all ordinary activators");
         }
+
+        [Test]
+        public void StockTooltipFollowsHorizontallyShiftedChipHandlesLiveGainAndClearsHiddenPool()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var board = BuildTestBoard(view, actMask: 0x7f);
+            var text = BuildUiText("en", "Defense +3", "Accuracy +3");
+            PopulateAllSphereKindsForTest(board, text, includeSyntheticModSphere: false, includeZeroCounts: false);
+            // Keep 12 held extra spheres so row 2 stays a single line beside stats at 1920x1080@100%.
+            for (int i = 0; i < board.SphereCount; i++)
+            {
+                int id = board.Spheres[i].ItemId;
+                if (id > 0x2056 && id != 0x2060 && id != 0x2061)
+                    board.Spheres[i].Count = 0;
+            }
+
+            var snap = new Snapshot();
+            snap.Save.Valid = true;
+            snap.Save.Members.Add(new PartyMember
+            {
+                MaxHp = 6430, MaxMp = 213,
+                Stats = new byte[] { 82, 53, 7, 13, 44, 17, 34, 20 },
+            });
+            type.GetField("_lastSnapshot", Any)!.SetValue(view, snap);
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+            type.GetField("_open", Any)!.SetValue(view, true);
+
+            var renderTop = type.GetMethod("RenderTopBar", Any)!;
+            var renderStats = type.GetMethod("RenderStats", Any)!;
+            renderTop.Invoke(view, new object[] { 0 });
+            renderStats.Invoke(view, new object[] { snap, 0 });
+            host.LayoutAt(1920, 1080, 1.0f, view);
+
+            var tooltip = host.Root.Q<VisualElement>("sphere-stock-tooltip")!;
+            var tipLabel = tooltip.Q<Label>("sphere-stock-tooltip-text")!;
+            var extraBar = host.Root.Q<VisualElement>("sphere-extra-stock-bar")!;
+            var topBar = host.Root.Q<VisualElement>("sphere-topbar")!;
+            float topHBefore = topBar.worldBound.height;
+
+            // Hover chip 0 (0x204c Special Sphere, count 2).
+            Assert.That(view.HoverStockChipForTest(0x204c), Is.True);
+            host.LayoutAt(1920, 1080, 1.0f, view);
+            Rect chip0Before = extraBar[0].worldBound;
+            Rect tipBefore = tooltip.worldBound;
+            Assert.That(Mathf.Abs(tipBefore.xMin - chip0Before.xMin), Is.LessThan(2f),
+                $"tooltip should align with hovered chip before shift (tip={tipBefore}, chip={chip0Before})");
+
+            // Drop several LATER spheres to 0 so chip 0 stays 0x204c on the same 1-line top bar,
+            // shifting right under justify-content: flex-end without changing _topBar's outer height/width.
+            int[] toDrop = { 0x2055, 0x2056, 0x2060, 0x2061 };
+            foreach (int id in toDrop)
+            {
+                Assert.That(board.TryFindSphere(id, out int idx), Is.True);
+                board.Spheres[idx].Count = 0;
+            }
+            renderTop.Invoke(view, new object[] { 0 });
+            host.LayoutAt(1920, 1080, 1.0f, view);
+
+            Assert.That(Mathf.Abs(topBar.worldBound.height - topHBefore), Is.LessThan(1f),
+                "top bar outer height should remain unchanged on single-line shift");
+            Rect chip0After = extraBar[0].worldBound;
+            Rect tipAfter = tooltip.worldBound;
+            Assert.That(chip0After.xMin - chip0Before.xMin, Is.GreaterThan(80f),
+                $"right-aligned chip 0 should have shifted right when later chips disappeared (before={chip0Before}, after={chip0After})");
+            Assert.That(Mathf.Abs(tipAfter.xMin - chip0After.xMin), Is.LessThan(2f),
+                $"tooltip must reposition when hovered chip shifts horizontally without top-bar resize (tip={tipAfter}, chip={chip0After})");
+
+            // Live sphere gain: gain count on hovered sphere (2 -> 5) and gain a previously-hidden sphere (0 -> 3).
+            Assert.That(board.TryFindSphere(0x204c, out int speIdx), Is.True);
+            Assert.That(board.TryFindSphere(0x2062, out int telIdx), Is.True);
+            board.Spheres[speIdx].Count = 5;
+            board.Spheres[telIdx].Count = 3;
+            renderTop.Invoke(view, new object[] { 0 });
+            host.LayoutAt(1920, 1080, 1.0f, view);
+            Assert.That(tipLabel.text, Does.Contain("Special Sphere").And.Contain("5"),
+                "hovered tooltip must update count live when sphere is gained");
+            Assert.That(view.ExtraStockLabelAt(view.ExtraStockCount - 1), Is.EqualTo("Tel 3"),
+                "newly gained non-basic sphere must appear immediately");
+            Assert.That(Mathf.Abs(tooltip.worldBound.xMin - extraBar[0].worldBound.xMin), Is.LessThan(2f),
+                "tooltip must track chip 0 shifting left when a later sphere is gained");
+
+            // Steady-state RenderTopBar while hovering a chip allocates 0 bytes.
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+            renderTop.Invoke(view, new object[] { 0 });
+            long allocSteady = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Assert.That(allocSteady, Is.EqualTo(0L), "steady-state RenderTopBar while hovering a stock chip must allocate 0 bytes");
+
+            // Hidden pooled chips must not retain stale item IDs.
+            var extraChipsField = type.GetField("_extraStockChips", Any)!;
+            var extraChipsArr = (Array)extraChipsField.GetValue(view)!;
+            var hiddenChip = extraChipsArr.GetValue(view.ExtraStockCount)!;
+            int hiddenItemId = (int)hiddenChip.GetType().GetProperty("ItemId", Any)!.GetValue(hiddenChip)!;
+            Assert.That(hiddenItemId, Is.EqualTo(0), "hidden pooled stock chip must clear its ItemId");
+
+            // Gaining an earlier sphere shifts pooled slots -> tooltip must hide instead of showing a stale item.
+            Assert.That(board.TryFindSphere(0x204e, out int whtIdx), Is.True);
+            board.Spheres[whtIdx].Count = 0;
+            renderTop.Invoke(view, new object[] { 0 });
+            Assert.That(view.HoverStockChipForTest(0x204f), Is.True);
+            board.Spheres[whtIdx].Count = 2;
+            renderTop.Invoke(view, new object[] { 0 });
+            Assert.That(tooltip.style.display.value, Is.EqualTo(DisplayStyle.None),
+                "tooltip must hide when gaining an earlier sphere shifts the hovered pooled slot to another item");
+        }
+
+        [Test]
+        public void ExtraSphereStockLayoutMatrixBothLooksAllViewportsAndFooterToolbar()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var board = BuildTestBoard(view, actMask: 0x7f);
+            var text = BuildUiText("en", "Defense +3", "Accuracy +3");
+            PopulateAllSphereKindsForTest(board, text, includeSyntheticModSphere: false, includeZeroCounts: false);
+
+            var snap = new Snapshot();
+            snap.Save.Valid = true;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                snap.Save.Members.Add(new PartyMember
+                {
+                    MaxHp = 6430, MaxMp = 213,
+                    Stats = new byte[] { 82, 53, 7, 13, 44, 17, 34, 20 },
+                });
+            }
+            type.GetField("_lastSnapshot", Any)!.SetValue(view, snap);
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+            type.GetField("_open", Any)!.SetValue(view, true);
+
+            var renderTop = type.GetMethod("RenderTopBar", Any)!;
+            var renderStats = type.GetMethod("RenderStats", Any)!;
+            var renderFooter = type.GetMethod("RenderFooter", Any)!;
+            renderTop.Invoke(view, new object[] { 0 });
+            renderStats.Invoke(view, new object[] { snap, 0 });
+            renderFooter.Invoke(view, new object[] { snap, text, 0, 1, false });
+
+            var topBar = host.Root.Q<VisualElement>("sphere-topbar")!;
+            var header = topBar.Q<VisualElement>("sphere-topbar-header")!;
+            var hero = header.Q(className: "sg-hero")!;
+            var partyBar = header.Q(className: "sg-party-bar")!;
+            var stockBar = header.Q(className: "sg-stock-bar")!;
+            var stats = host.Root.Q<VisualElement>("sphere-stats")!;
+            var dockArea = host.Root.Q<VisualElement>("sphere-dock-area")!;
+            var panelBox = host.Root.Q<VisualElement>("sphere-panel")!;
+            var inspectorBox = host.Root.Q<VisualElement>("sphere-inspector")!;
+            var footerLeft = host.Root.Q<VisualElement>("sphere-title")!;
+            var toolbar = host.Root.Q<VisualElement>("sphere-toolbar")!;
+            Ui.Show(panelBox, true);
+            Ui.Show(inspectorBox, true);
+
+            var sizes = new (int W, int H)[] { (1280, 720), (1920, 1080), (2560, 1080), (1024, 768) };
+            float[] scales = { 1.0f, InterfaceScale.Max };
+            bool[] looks = { false, true };
+
+            foreach (bool classic in looks)
+            {
+                sgRoot.EnableInClassList("sg-classic", classic);
+                string lookName = classic ? "Classic" : "Remastered";
+                foreach (var (w, h) in sizes)
+                {
+                    foreach (float scale in scales)
+                    {
+                        string tag = $"{lookName} {w}x{h}@{Mathf.RoundToInt(scale * 100)}%";
+                        host.LayoutAt(w, h, scale, view);
+
+                        var chips = VisibleExtraStockChips(host.Root);
+                        Assert.That(chips.Count, Is.EqualTo(25), $"{tag}: all 25 extra spheres must be visible");
+
+                        Rect topR = topBar.worldBound;
+                        Rect hdrR = header.worldBound;
+                        Rect heroR = hero.worldBound;
+                        Rect partyR = partyBar.worldBound;
+                        Rect basicR = stockBar.worldBound;
+                        Rect statR = stats.worldBound;
+                        Rect dockR = dockArea.worldBound;
+                        Rect panelR = panelBox.worldBound;
+                        Rect inspR = inspectorBox.worldBound;
+                        Rect footR = footerLeft.worldBound;
+                        Rect toolR = toolbar.worldBound;
+
+                        // Row 1 header elements never overlap each other.
+                        Assert.That(heroR.xMax, Is.LessThanOrEqualTo(partyR.xMin + 1f),
+                            $"{tag}: hero overlapped party pills (hero={heroR}, party={partyR})");
+                        Assert.That(partyR.xMax, Is.LessThanOrEqualTo(basicR.xMin + 1f),
+                            $"{tag}: party pills overlapped basic stock bar (party={partyR}, basic={basicR})");
+                        Assert.That(basicR.xMax, Is.LessThanOrEqualTo(topR.xMax + 1f),
+                            $"{tag}: basic stock bar overflowed top bar (basic={basicR}, top={topR})");
+
+                        // Top bar clears docks, panels, inspector, footer and toolbar.
+                        Assert.That(topR.yMax, Is.LessThanOrEqualTo(dockR.yMin + 1f),
+                            $"{tag}: top bar overlapped dock area (top={topR}, dock={dockR})");
+                        Assert.That(topR.yMax, Is.LessThanOrEqualTo(panelR.yMin + 1f),
+                            $"{tag}: top bar overlapped Use Sphere panel (top={topR}, panel={panelR})");
+                        Assert.That(topR.yMax, Is.LessThanOrEqualTo(inspR.yMin + 1f),
+                            $"{tag}: top bar overlapped Inspector (top={topR}, insp={inspR})");
+                        Assert.That(dockR.yMax, Is.LessThanOrEqualTo(toolR.yMin + 1f),
+                            $"{tag}: dock area pushed into bottom toolbar (dock={dockR}, toolbar={toolR})");
+                        Assert.That(footR.xMax, Is.LessThanOrEqualTo(toolR.xMin + 1f),
+                            $"{tag}: footer overlapped bottom toolbar (footer={footR}, toolbar={toolR})");
+
+                        for (int i = 0; i < chips.Count; i++)
+                        {
+                            Rect cr = chips[i].worldBound;
+                            Assert.That(cr.xMin, Is.GreaterThanOrEqualTo(topR.xMin - 1f), $"{tag}: chip {i} left overflow");
+                            Assert.That(cr.xMax, Is.LessThanOrEqualTo(topR.xMax + 1f), $"{tag}: chip {i} right overflow");
+                            Assert.That(cr.yMin, Is.GreaterThanOrEqualTo(hdrR.yMax - 1f), $"{tag}: chip {i} overlapped header");
+                            Assert.That(cr.yMax, Is.LessThanOrEqualTo(topR.yMax + 1f), $"{tag}: chip {i} bottom overflow");
+                            bool clearRight = cr.xMin >= statR.xMax - 1f;
+                            bool clearBelow = cr.yMin >= statR.yMax - 1f;
+                            Assert.That(clearRight || clearBelow, Is.True,
+                                $"{tag}: chip {i} overlapped stats (chip={cr}, stats={statR})");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

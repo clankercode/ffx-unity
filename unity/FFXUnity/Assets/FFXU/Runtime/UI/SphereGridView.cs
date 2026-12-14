@@ -104,6 +104,11 @@ namespace FFXU.Runtime.UI
         private StockChip? _hoveredStockChip;
         private int _hoveredStockItemId;
         private bool _stockTooltipVisible;
+        private int _stockTooltipLastItemId;
+        private int _stockTooltipLastCount = int.MinValue;
+        private string _stockTooltipLastName = "";
+        private Color _stockTooltipLastColor;
+        private bool _stockTooltipHasColor;
 
         // Sweep progress banner & transient notice toast
         private readonly VisualElement _sweepBanner;
@@ -394,7 +399,7 @@ namespace FFXU.Runtime.UI
             header.Add(stockBar);
             for (int i = 0; i < 5; i++)
                 _stockChips[i] = new StockChip(stockBar, BasicSphereItems[i], BasicSphereColors[i], BasicSphereTags[i],
-                    OnStockChipEnter, OnStockChipLeave);
+                    OnStockChipEnter, OnStockChipLeave, OnStockChipGeometryChanged);
 
             _subRow = new VisualElement { name = "sphere-topbar-subrow", pickingMode = PickingMode.Ignore };
             _subRow.AddToClassList("sg-topbar-subrow");
@@ -421,7 +426,8 @@ namespace FFXU.Runtime.UI
             _subRow.Add(_extraStockBar);
             for (int i = 0; i < SphereGridBoard.MaxSpheres; i++)
             {
-                var chip = new StockChip(_extraStockBar, 0, Color.white, "", OnStockChipEnter, OnStockChipLeave);
+                var chip = new StockChip(_extraStockBar, 0, Color.white, "",
+                    OnStockChipEnter, OnStockChipLeave, OnStockChipGeometryChanged);
                 chip.Root.name = $"sphere-extra-stock-{i}";
                 Ui.Show(chip.Root, false);
                 _extraStockChips[i] = chip;
@@ -1174,8 +1180,17 @@ namespace FFXU.Runtime.UI
                     _sphereCommonPrefix = "";
                     _sphereCommonSuffix = "";
                     _extraStockCount = 0;
+                    for (int i = 0; i < _extraStockChips.Length; i++)
+                    {
+                        _extraStockChips[i].Clear();
+                        Ui.Show(_extraStockChips[i].Root, false);
+                    }
                     _hoveredStockChip = null;
                     _hoveredStockItemId = 0;
+                    _stockTooltipLastItemId = 0;
+                    _stockTooltipLastCount = int.MinValue;
+                    _stockTooltipLastName = "";
+                    _stockTooltipHasColor = false;
                     HideStockTooltip();
                     _helpShownLength = -1;
                     _footerMember = _footerKind = _footerCursor = _footerMode = _footerActMask = int.MinValue;
@@ -1851,7 +1866,10 @@ namespace FFXU.Runtime.UI
                 Ui.Show(chip.Root, true);
             }
             for (int i = extraCount; i < _extraStockChips.Length; i++)
+            {
+                _extraStockChips[i].Clear();
                 Ui.Show(_extraStockChips[i].Root, false);
+            }
             Ui.Show(_extraStockBar, extraCount > 0);
             SyncSubRowVisibility();
 
@@ -1904,12 +1922,34 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        private void OnStockChipGeometryChanged(StockChip chip)
+        {
+            if (_stockTooltipVisible && ReferenceEquals(_hoveredStockChip, chip))
+                PositionStockTooltip();
+        }
+
         private void ShowStockTooltip(StockChip chip)
         {
-            _stockTooltipDot.style.backgroundColor = chip.DotColor;
-            Ui.Text(_stockTooltipText, $"{chip.FullName}  ×{chip.Count}");
-            _stockTooltipVisible = true;
-            Ui.Show(_stockTooltip, true);
+            if (!_stockTooltipHasColor || chip.DotColor != _stockTooltipLastColor)
+            {
+                _stockTooltipHasColor = true;
+                _stockTooltipLastColor = chip.DotColor;
+                _stockTooltipDot.style.backgroundColor = chip.DotColor;
+            }
+            if (chip.ItemId != _stockTooltipLastItemId
+                || chip.Count != _stockTooltipLastCount
+                || !string.Equals(chip.FullName, _stockTooltipLastName, StringComparison.Ordinal))
+            {
+                _stockTooltipLastItemId = chip.ItemId;
+                _stockTooltipLastCount = chip.Count;
+                _stockTooltipLastName = chip.FullName;
+                Ui.Text(_stockTooltipText, $"{chip.FullName}  ×{chip.Count}");
+            }
+            if (!_stockTooltipVisible)
+            {
+                _stockTooltipVisible = true;
+                Ui.Show(_stockTooltip, true);
+            }
             PositionStockTooltip();
         }
 
@@ -3187,7 +3227,7 @@ namespace FFXU.Runtime.UI
             internal string LabelText => _label.text;
 
             internal StockChip(VisualElement parent, int itemId, Color color, string tag,
-                Action<StockChip> onEnter, Action<StockChip> onLeave)
+                Action<StockChip> onEnter, Action<StockChip> onLeave, Action<StockChip> onGeometryChanged)
             {
                 ItemId = itemId;
                 _tag = tag;
@@ -3198,6 +3238,7 @@ namespace FFXU.Runtime.UI
                 Root.AddToClassList("sg-stock-chip");
                 Root.RegisterCallback<PointerEnterEvent>(_ => onEnter(this));
                 Root.RegisterCallback<PointerLeaveEvent>(_ => onLeave(this));
+                Root.RegisterCallback<GeometryChangedEvent>(_ => onGeometryChanged(this));
 
                 _dot = new VisualElement { pickingMode = PickingMode.Ignore };
                 _dot.AddToClassList("sg-stock-dot");
@@ -3214,6 +3255,12 @@ namespace FFXU.Runtime.UI
             internal void SetFullName(string fullName)
             {
                 FullName = fullName;
+            }
+
+            internal void Clear()
+            {
+                ItemId = 0;
+                FullName = "";
             }
 
             internal void SetCount(int count)
