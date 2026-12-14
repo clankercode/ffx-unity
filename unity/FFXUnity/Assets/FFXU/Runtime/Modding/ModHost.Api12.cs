@@ -173,6 +173,7 @@ namespace FFXU.Modding
             ModMenuAction action = null;
             foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
             if (action == null || action.Fn == null) return "the mod no longer has that action";
+            PushState(m);
             Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;
         }
@@ -343,6 +344,7 @@ namespace FFXU.Modding
             }
             t.Set("members", DynValue.NewTable(members));
             m.Args1[0] = DynValue.NewTable(t);
+            PushState(m);
             Invoke(m, g.Done, m.Args1, EventBudgetMs, "grant_ap callback");
         }
 
