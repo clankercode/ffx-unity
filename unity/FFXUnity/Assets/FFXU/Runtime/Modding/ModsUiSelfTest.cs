@@ -185,15 +185,46 @@ namespace FFXU.Modding
             ui.Pause.SetCategoryForTest(OptionsPanel.ModsPageIndex);
             for (int f = 0; f < 5; f++) yield return null;
 
-            PcMenuModCard boss = null, broken = null;
+            PcMenuModCard boss = null, broken = null, airship = null;
             for (int i = 0; i < options.ModCardsForTest.Count; i++)
             {
                 if (options.ModCardsForTest[i].Id == "boss-bars") boss = options.ModCardsForTest[i];
                 else if (options.ModCardsForTest[i].Id == "broken-demo") broken = options.ModCardsForTest[i];
+                else if (options.ModCardsForTest[i].Id == "airship-helper") airship = options.ModCardsForTest[i];
             }
             if (boss == null) { Finish(false, "boss-bars card missing on Settings › Mods"); yield break; }
             if (broken == null || !broken.HasError) { Finish(false, "broken-demo error card missing or not in error state"); yield break; }
+            if (airship == null) { Finish(false, "airship-helper card missing on Settings › Mods"); yield break; }
             yield return CaptureStill($"{_prefix}mods-closed.png");
+
+            // Verify B355 Airship Helper card toggles on cleanly in place and exposes its Bool button-group setting.
+            int airshipVerBefore = ModsPage.Version;
+            var airshipRootBefore = airship.Root;
+            airship.Model.Toggle?.Invoke();
+            yield return WaitSeconds(0.25);
+            if (!airship.IsEnabled || !airship.HasSettings || ModsPage.Version != airshipVerBefore || !ReferenceEquals(airship.Root, airshipRootBefore))
+            {
+                Finish(false, $"airship-helper card toggle-on failed (enabled={airship.IsEnabled}, hasSettings={airship.HasSettings}, ver={ModsPage.Version}/{airshipVerBefore})");
+                yield break;
+            }
+            airship.SetExpanded(true, Time.realtimeSinceStartupAsDouble, animate: false);
+            yield return null;
+            if (airship.ActiveSettings.Count == 0 || airship.ActiveSettings[0].Choice == null)
+            {
+                Finish(false, $"airship-helper setting did not render as ChoiceRow (count={airship.ActiveSettings.Count})");
+                yield break;
+            }
+            string airshipRep = airship.ActiveSettings[0].Choice.LayoutReport(out bool airshipFits);
+            if (!airshipFits)
+            {
+                Finish(false, $"airship-helper ChoiceRow overflow at {Screen.width}x{Screen.height}: {airshipRep}");
+                yield break;
+            }
+            airship.SetExpanded(false, Time.realtimeSinceStartupAsDouble, animate: false);
+            airship.Model.Toggle?.Invoke();
+            yield return WaitSeconds(0.25);
+            if (airship.IsEnabled) { Finish(false, "airship-helper toggle-off failed"); yield break; }
+            Debug.Log("ffx selftest mods-ui: ok   Airship Helper card verified (on/off, Bool ChoiceRow, LayoutReport)");
 
             // Keyboard-only walk into Mods rows down to boss-bars (confirming closed settings are skipped).
             yield return _input.Tap(Key.RightArrow);

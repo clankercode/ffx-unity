@@ -52,6 +52,8 @@ namespace FFXU.Tests
             OptionsPanel.AlwaysSensorFlagForTest = false;
             OptionsPanel.MessageSkipArgForTest = null;
             OptionsPanel.SkipFmvArgForTest = null;
+            OptionsPanel.SkipCutsceneArgForTest = null;
+            OptionsPanel.EscMusicArgForTest = null;
             OptionsPanel.BlitzAutoTechCopyArgForTest = null;
             OptionsPanel.BlitzAutoTechCopyFlagForTest = false;
             _view?.Dispose();
@@ -199,10 +201,12 @@ namespace FFXU.Tests
             new object[] { OptionsPanel.GraphicsPage, "Anime4K quality", 2 },
             new object[] { OptionsPanel.GraphicsPage, "Apply to", 2 },
             new object[] { OptionsPanel.GraphicsPage, "Skip FMV button", 2 },
+            new object[] { OptionsPanel.GraphicsPage, "Skip cutscene button", 2 },
             new object[] { OptionsPanel.GraphicsPage, "60 fps movies", 2 },
 
             new object[] { OptionsPanel.AudioPage, "Music speed", 2 },
             new object[] { OptionsPanel.AudioPage, "Ambience speed", 2 },
+            new object[] { OptionsPanel.AudioPage, "Music in the Esc menu", 2 },
 
             new object[] { OptionsPanel.GamePage, "Game speed", 10 },
             new object[] { OptionsPanel.GamePage, "Flickering lights at normal speed", 2 },
@@ -221,6 +225,7 @@ namespace FFXU.Tests
 
             new object[] { OptionsPanel.ControlsPage, "First person turns the leader", 2 },
             new object[] { OptionsPanel.ControlsPage, "Click to move", 2 },
+            new object[] { OptionsPanel.ControlsPage, "Menu repeat speed", 3 },
 
             new object[] { OptionsPanel.InterfacePage, "Auto-hide cursor", 2 },
             new object[] { OptionsPanel.InterfacePage, "Show FPS", 2 },
