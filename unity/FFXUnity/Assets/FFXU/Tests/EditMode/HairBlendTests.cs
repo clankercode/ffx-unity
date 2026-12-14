@@ -13,11 +13,12 @@ namespace FFXU.Tests
         private const string Character = "PS3Data/Shaders/PhyreChrLitShader.fx#00";
 
         /// <summary>A D3D11 pass of the import's <c>ffx_passes</c> (the character passes all cull FRONT, front_ccw false).</summary>
-        private static string Pass(string name, bool atc = false, bool blend = false, bool readsCut = true) =>
-            "{\"pass\":\"" + name + "\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":true,\"depth_func\":\"LESS_EQUAL\","
-            + "\"alpha_to_coverage\":" + (atc ? "true" : "false") + ",\"ps_reads\":[\""
+        private static string Pass(string name, bool atc = false, bool blend = false, bool readsCut = true,
+            bool depthWrite = true, string blendSrc = "SRC_ALPHA", string blendDst = "INV_SRC_ALPHA", string blendOp = "ADD") =>
+            "{\"pass\":\"" + name + "\",\"cull\":\"FRONT\",\"front_ccw\":false,\"depth_write\":" + (depthWrite ? "true" : "false")
+            + ",\"depth_func\":\"LESS_EQUAL\",\"alpha_to_coverage\":" + (atc ? "true" : "false") + ",\"ps_reads\":[\""
             + (readsCut ? "AlphaThreshold" : "MaterialColour") + "\"]"
-            + (blend ? ",\"blend\":{\"src\":\"SRC_ALPHA\",\"dst\":\"INV_SRC_ALPHA\"}" : "") + "}";
+            + (blend ? ",\"blend\":{\"src\":\"" + blendSrc + "\",\"dst\":\"" + blendDst + "\",\"op\":\"" + blendOp + "\"}" : "") + "}";
 
         /// <summary>The Transparent pass of c002 material 4 (Yuna's hair, ALPHA_ENABLED).</summary>
         private static string HairPass() => Pass("Transparent", blend: true);
@@ -400,6 +401,58 @@ namespace FFXU.Tests
                 Object.DestroyImmediate(mRikku); Object.DestroyImmediate(mOpaque);
                 Object.DestroyImmediate(go);
             }
+        }
+
+        [Test]
+        public void NonDepthWritingOrAdditiveCharacterPassesStaySinglePass()
+        {
+            // Review (B336): FFXU_CardCore draws opaque (Blend One Zero) with ZWrite On. A character pass that does
+            // not write depth or uses a non-alpha-over blend (e.g. additive/subtractive glow) must never be split into
+            // an opaque depth-writing core pass or gain a shadow caster.
+            var noWriteX = Extras(Pass("Transparent", blend: true, depthWrite: false), "\"ALPHA_ENABLED\":\"1\"", .1);
+            var additiveX = Extras(Pass("Transparent", blend: true, depthWrite: true, blendSrc: "SRC_ALPHA", blendDst: "ONE"), "\"ALPHA_ENABLED\":\"1\"", .1);
+            var subX = Extras(Pass("Transparent", blend: true, depthWrite: true, blendOp: "REV_SUBTRACT"), "\"ALPHA_ENABLED\":\"1\"", .1);
+            var mNoWrite = Card(noWriteX, 0, 3);
+            var mAdditive = Card(additiveX, 1, 3);
+            var mSub = Card(subX, 2, 3);
+            try
+            {
+                Assert.That(mNoWrite.GetShaderPassEnabled(ClassicMaterials.CardCorePassName), Is.False, "depth_write=false must not enable FFXU_CardCore");
+                Assert.That(mNoWrite.GetFloat(ClassicMaterials.CardCoreCutId), Is.GreaterThan(1.5f));
+                Assert.That(mNoWrite.GetFloat("_ZWrite"), Is.EqualTo(0f));
+                ShadowSettings.Material(mNoWrite, "chr", ClassicMaterials.IsOrderedCard(noWriteX));
+                Assert.That(mNoWrite.GetShaderPassEnabled("ShadowCaster"), Is.False, "depth_write=false card must not cast shadows");
+
+                Assert.That(mAdditive.GetShaderPassEnabled(ClassicMaterials.CardCorePassName), Is.False, "additive blend must not enable FFXU_CardCore");
+                Assert.That(mAdditive.GetFloat(ClassicMaterials.CardCoreCutId), Is.GreaterThan(1.5f));
+                Assert.That(mAdditive.GetFloat("_DstBlend"), Is.EqualTo((float)BlendMode.One));
+
+                Assert.That(mSub.GetShaderPassEnabled(ClassicMaterials.CardCorePassName), Is.False, "subtractive blend must not enable FFXU_CardCore");
+                Assert.That(mSub.GetFloat(ClassicMaterials.CardCoreCutId), Is.GreaterThan(1.5f));
+            }
+            finally
+            {
+                Object.DestroyImmediate(mNoWrite);
+                Object.DestroyImmediate(mAdditive);
+                Object.DestroyImmediate(mSub);
+            }
+        }
+
+        [Test]
+        public void TryGetCardCorePassRejectsUnconfiguredDefaultCharacterMaterials()
+        {
+            // Review (B336): a fresh Material(ClassicCharacter) (e.g. StandInHumanoid) has FFXU_CardCore enabled by
+            // Unity's shader default while _CardCoreCut defaults to 2 (disabled). TryGetCardCorePass must return false
+            // so offscreen stages never emit a wasted extra core draw call.
+            var shader = Resources.Load<Shader>("ClassicCharacter");
+            Assert.That(shader, Is.Not.Null);
+            var plain = new Material(shader);
+            try
+            {
+                Assert.That(ClassicMaterials.TryGetCardCorePass(plain, out int pass), Is.False);
+                Assert.That(pass, Is.EqualTo(-1));
+            }
+            finally { Object.DestroyImmediate(plain); }
         }
     }
 }
