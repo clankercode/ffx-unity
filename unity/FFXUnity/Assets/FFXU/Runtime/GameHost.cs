@@ -222,6 +222,9 @@ namespace FFXU.Runtime
                     foreach (var (name, value) in GameSettings.FastLoadEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
+                    // --selftest-input-speed / --input-trace (diagnostics, lane B333): per-update pad trace
+                    if (GameSettings.Flag("selftest-input-speed") || GameSettings.Flag("input-trace"))
+                        Environment.SetEnvironmentVariable("FFXU_INPUT_TRACE", "1");
                     // --stop-game-at=SECONDS (dev/test hook, lane B220): stops the native game thread on purpose after SECONDS
                     if (GameSettings.Arg("stop-game-at") is { Length: > 0 } stopAt)
                         Environment.SetEnvironmentVariable("FFXU_STOP_GAME_AT", stopAt);
@@ -761,13 +764,16 @@ namespace FFXU.Runtime
 
         private void OnDestroy()
         {
-            if (Instance != this) return;
+            if (Instance == this)
+            {
 #if UNITY_EDITOR
-            SuspendEditorGame();
+                SuspendEditorGame();
 #else
-            StopGame();
+                StopGame();
 #endif
-            Instance = null;
+                Instance = null;
+            }
+            _input.Dispose();
         }
 
         private void StopGame()
