@@ -1,0 +1,236 @@
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
+using FFXU.Runtime.UI.Battle;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FFXU.Tests.EditMode
+{
+    /// <summary>Lane B339: Cid's airship avatar rule and side-on framing.</summary>
+    public sealed class AirshipPortraitTests
+    {
+        private static BattlerInfo MakeBattler(int index, int iconType, int id = 0) =>
+            new BattlerInfo { Index = index, IconType = iconType, Id = id, Slot = 0, Flags = 0x11 };
+
+        [Test]
+        public void PicksAirshipBattlerByGameIconType()
+        {
+            var cid = MakeBattler(21, BattlePortraits.AirshipIconType, 0x1095);
+            Assert.That(BattlePortraits.IsAirshipBattler(cid), Is.True);
+        }
+
+        [Test]
+        public void RefusesOrdinaryPartyFiendBossAndAeonBattlers()
+        {
+            Assert.That(BattlePortraits.IsAirshipBattler(null), Is.False);
+            Assert.That(BattlePortraits.IsAirshipBattler(MakeBattler(0, 0x00)), Is.False, "party member");
+            Assert.That(BattlePortraits.IsAirshipBattler(MakeBattler(4, BattlePortraits.AirshipIconType)), Is.False, "party index never airship");
+            Assert.That(BattlePortraits.IsAirshipBattler(MakeBattler(8, 0x08)), Is.False, "party aeon");
+            Assert.That(BattlePortraits.IsAirshipBattler(MakeBattler(20, 0x14)), Is.False, "fiend");
+            Assert.That(BattlePortraits.IsAirshipBattler(MakeBattler(20, 0x15)), Is.False, "boss");
+            Assert.That(BattlePortraits.IsAirshipBattler(MakeBattler(20, 0x16)), Is.False, "numbered boss");
+            Assert.That(BattlePortraits.IsAirshipBattler(MakeBattler(20, 0x08)), Is.False, "enemy aeon");
+        }
+
+        [Test]
+        public void AirshipMapPartFilterKeepsShipAndRejectsSkyDomeAndSkirts()
+        {
+            var hull = new Bounds(new Vector3(0, -270, 50), new Vector3(308, 595, 537));
+            var wings = new Bounds(new Vector3(0, -100, 96), new Vector3(632, 305, 846));
+            var skyDome = new Bounds(new Vector3(0, 3500, 0), new Vector3(13408, 5173, 13408));
+            Assert.That(BattlePortraits.IsAirshipMapPart(hull, isSkirt: false), Is.True);
+            Assert.That(BattlePortraits.IsAirshipMapPart(wings, isSkirt: false), Is.True);
+            Assert.That(BattlePortraits.IsAirshipMapPart(skyDome, isSkirt: false), Is.False, "sky dome excluded");
+            Assert.That(BattlePortraits.IsAirshipMapPart(hull, isSkirt: true), Is.False, "horizon skirt excluded");
+        }
+
+        [Test]
+        public void AimAirshipFramesWholeShipSideOn()
+        {
+            // Fahrenheit airship world bounds (ssbt00/ssbt01/hiku15: 632 wide X, 766 tall Y, 846 long Z).
+            var ship = new Bounds(new Vector3(0f, -180f, 95f), new Vector3(632f, 766f, 846f));
+            bool ok = BattlePortraits.AimAirship(ship, new Vector3(140f, 10f, -35f), out var centre, out var dir, out float radius);
+            Assert.That(ok, Is.True);
+            Assert.That(Vector3.Distance(centre, ship.center), Is.LessThan(1e-2f));
+            Assert.That(Mathf.Abs(dir.magnitude - 1f), Is.LessThan(1e-3f));
+            // Side-on to the long axis (Z): horizontal X component dominates over Z.
+            Assert.That(Mathf.Abs(dir.x), Is.GreaterThan(0.75f), $"expected side-on view (got dir={dir})");
+            Assert.That(dir.y, Is.GreaterThan(0.05f).And.LessThan(0.45f), "slightly elevated");
+            Assert.That(radius, Is.GreaterThan(300f).And.LessThan(800f));
+        }
+    }
+
+    /// <summary>Lane B339: mirrored actor roots and mirrored-bone skinning winding rules.</summary>
+    public sealed class MirroredPartWindingTests
+    {
+        /// <summary>Builds a game actor World matrix (row-vector S * R * 0.001 + translation).</summary>
+        private static float[] GameWorld(Vector3 scale, float yawRad, Vector3 pos)
+        {
+            float cy = Mathf.Cos(yawRad), sy = Mathf.Sin(yawRad);
+            // Matches calc_element.rs: diag(sx*d, sy*d, sz*d) * Ry(yaw) in row-vector form.
+            const float d = 0.001f;
+            float sx = scale.x * d, syv = scale.y * d, sz = scale.z * d;
+            return new float[]
+            {
+                sx * cy,  0f,  -sx * sy, 0f,
+                0f,       syv,  0f,      0f,
+                sz * sy,  0f,   sz * cy, 0f,
+                pos.x,    pos.y, pos.z,  1f,
+            };
+        }
+
+        private static float[] BoneTranslation(Vector3 local) => new float[]
+        {
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            local.x, local.y, local.z, 1f,
+        };
+
+        [Test]
+        public void MirroredActorRootKeepsNegativeDeterminantAndMatchesBonePoint()
+        {
+            // Sin's Right Fin in ssbt01: Scale = (-10, 10, 10), Yaw = pi/2, Position = (-1205, -440, 428).
+            var world = GameWorld(new Vector3(-10f, 10f, 10f), Mathf.PI * 0.5f, new Vector3(-1205f, -440f, 428f));
+            var scale = StateView3D.RootScale(world);
+            Assert.That(scale.x * scale.y * scale.z, Is.LessThan(0f), "mirrored root must keep negative determinant");
+
+            var bone = BoneTranslation(new Vector3(12f, -5f, 23f));
+            var actor = new Actor { World = world, Bones = new List<Bone> { new Bone { Matrix = bone } } };
+            Vector3 expected = GameStateView.BonePoint(world, bone);
+            Vector3 actual = StateView3D.GameBone(actor, 0).GetColumn(3);
+            Assert.That(Vector3.Distance(actual, expected), Is.LessThan(1e-2f),
+                $"mirrored root bone mismatch: actual {actual} vs game {expected}");
+        }
+
+        [Test]
+        public void AllEightAxisSignCombinationsMatchGameBonePoint()
+        {
+            float[] signs = { -1f, 1f };
+            var bone = BoneTranslation(new Vector3(7.5f, -3.2f, 11.4f));
+            foreach (float sx in signs)
+                foreach (float sy in signs)
+                    foreach (float sz in signs)
+                    {
+                        var world = GameWorld(new Vector3(sx * 2f, sy * 3f, sz * 4f), 0.7f, new Vector3(10f, -20f, 30f));
+                        var actor = new Actor { World = world, Bones = new List<Bone> { new Bone { Matrix = bone } } };
+                        Vector3 expected = GameStateView.BonePoint(world, bone);
+                        Vector3 actual = StateView3D.GameBone(actor, 0).GetColumn(3);
+                        Assert.That(Vector3.Distance(actual, expected), Is.LessThan(1e-2f),
+                            $"sign ({sx},{sy},{sz}): actual {actual} vs expected {expected}");
+                    }
+        }
+
+        [Test]
+        public void SkinMirrorCullDetectsOnlySkinningParityDisagreement()
+        {
+            var pos = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, Vector3.one);
+            var neg = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(-1f, 1f, 1f));
+            var negAll = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(-10f, -10f, -10f));
+
+            // Positive draw + positive bone + positive bind -> no flip.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(pos, pos, 1f), Is.False);
+            // Negative root transform (Sin's Right Fin): both draw and bone inherit root mirror -> Unity flips cull -> no extra flip.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, negAll, 1f), Is.False);
+            // Positive draw + mirrored bone -> mirror baked into skinning -> MUST flip cull.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(pos, neg, 1f), Is.True);
+            // Negative draw + positive bone (double mirror) -> Unity flips cull but world winding is unflipped -> MUST flip cull.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(negAll, pos, 1f), Is.True);
+            // Positive draw + positive bone + mirrored bindpose -> MUST flip cull.
+            Assert.That(SkinMirrorCull.NeedsCullFlip(pos, pos, -1f), Is.True);
+
+            Assert.That(SkinMirrorCull.FlippedCull(CullMode.Back), Is.EqualTo(CullMode.Front));
+            Assert.That(SkinMirrorCull.FlippedCull(CullMode.Front), Is.EqualTo(CullMode.Back));
+            Assert.That(SkinMirrorCull.FlippedCull(CullMode.Off), Is.EqualTo(CullMode.Off));
+        }
+
+        [Test]
+        public void SkinMirrorCullFlipsAndRestoresSingleSidedMaterialAndKeepsDoubleSided()
+        {
+            var shader = Resources.Load<Shader>("ClassicCharacter") ?? Shader.Find("FFXU/Classic/Character");
+            Assert.That(shader, Is.Not.Null, "ClassicCharacter shader required");
+            var root = new GameObject("skin-mirror-test");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            var mesh = new Mesh();
+            var singleSided = new Material(shader);
+            var doubleSided = new Material(shader);
+            var cull = new SkinMirrorCull();
+            try
+            {
+                boneGo.transform.SetParent(root.transform, false);
+                smrGo.transform.SetParent(root.transform, false);
+
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, new Vector3(1, 1, 0) };
+                mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back, Vector3.back };
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.SetTriangles(new[] { 1, 3, 2 }, 1);
+                mesh.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+
+                singleSided.SetFloat("_Cull", (float)CullMode.Back);
+                doubleSided.SetFloat("_Cull", (float)CullMode.Off);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { singleSided, doubleSided };
+
+                // Normal pose: untouched.
+                cull.SyncRenderer(smr);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+                Assert.That(smr.sharedMaterials[1].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Off));
+
+                // Mirror the bone while the renderer transform stays positive: single-sided flips Back -> Front, double-sided stays Off.
+                boneGo.transform.localScale = new Vector3(-1f, 1f, 1f);
+                cull.SyncRenderer(smr);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+                Assert.That(smr.sharedMaterials[1].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Off));
+
+                // Steady-state re-sync allocates zero bytes.
+                long before = AllocCounter.TotalBytes();
+                for (int k = 0; k < 20; k++) cull.SyncRenderer(smr);
+                long delta = AllocCounter.Since(before);
+                if (delta >= 0) Assert.That(delta, Is.EqualTo(0L), "steady-state SkinMirrorCull.SyncRenderer must not allocate");
+
+                // Unmirror the bone: single-sided restores back to original CullMode.Back.
+                boneGo.transform.localScale = Vector3.one;
+                cull.SyncRenderer(smr);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back));
+            }
+            finally
+            {
+                cull.Dispose();
+                Object.DestroyImmediate(singleSided);
+                Object.DestroyImmediate(doubleSided);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void MirroredActorPaddedBoundsMatchAcrossRotationAndDirectBasis()
+        {
+            var world = GameWorld(new Vector3(-10f, 10f, 10f), Mathf.PI * 0.5f, new Vector3(-1205f, -440f, 428f));
+            var root = GameStateView.FieldTransform(world);
+            var scale = StateView3D.RootScale(world);
+            var local = new Bounds(new Vector3(12f, -5f, 23f), new Vector3(4f, 6f, 8f));
+
+            var byDirect = GameStateView.PaddedActorBounds(root.Origin, in root.Basis, scale, local);
+            var byRot = GameStateView.PaddedActorBounds(root.Origin, root.Rotation, scale, local);
+            Assert.That(Vector3.Distance(byDirect.center, byRot.center), Is.LessThan(1e-2f),
+                $"mirrored frustum bounds disagreed: direct {byDirect.center} vs rotation {byRot.center}");
+            Assert.That(Vector3.Distance(byDirect.size, byRot.size), Is.LessThan(1e-2f));
+        }
+    }
+}
