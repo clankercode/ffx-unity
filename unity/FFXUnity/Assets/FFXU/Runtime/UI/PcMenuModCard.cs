@@ -190,7 +190,7 @@ namespace FFXU.Runtime.UI
             _onExpandToggle = onExpandToggle;
             _onStepSetting = onStepSetting;
             _onPickSetting = onPickSetting;
-            _expanded = startExpanded;
+            _expanded = startExpanded && (model.Settings?.Count ?? 0) > 0;
 
             Root = new VisualElement { name = "mod-card-" + Id, usageHints = UsageHints.DynamicTransform };
             Root.AddToClassList("pc-mod-card-clip");
@@ -368,17 +368,18 @@ namespace FFXU.Runtime.UI
             }
 
             bool hasSettings = _activeSettings.Count > 0;
+            if (!hasSettings && _expanded)
+            {
+                _expanded = false;
+                CardBox.EnableInClassList("pc-mod-card-open", false);
+                if (animate) _drawerAnim.AnimateTo(0f, now, DrawerDuration);
+                else _drawerAnim.Snap(0f);
+                ApplyDrawerClip();
+            }
             if (hasSettings != _hasSettings)
             {
                 _hasSettings = hasSettings;
                 Header.EnableInClassList("pc-mod-has-settings", hasSettings);
-                if (!hasSettings && _expanded)
-                {
-                    _expanded = false;
-                    CardBox.EnableInClassList("pc-mod-card-open", false);
-                    _drawerAnim.AnimateTo(0f, now, DrawerDuration);
-                    ApplyDrawerClip();
-                }
                 if (animate) _arrowAnim.AnimateTo(hasSettings ? 1f : 0f, now, TickDuration);
                 else _arrowAnim.Snap(hasSettings ? 1f : 0f);
                 ApplyArrowAppear();
