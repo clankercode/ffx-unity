@@ -3524,3 +3524,6 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   and no double cancel, hover cleared on click/scroll, Shop hover). 207/207, live 2 sizes, sweep 3/3. Owner check
   315. Follow-up: hover footer descriptions for Customize/Aeons ability rows, Equipment auto-abilities, the Sphere
   Grid Use-Sphere rows and Arena/Help rows.
+- **B353 ctb-chains landed 900270f4f** (2f3fbe881; agy Neon review: land, 2 fixes: outlier pruning only above 4x the
+  median radius, so 9 of 10 aeons keep every point; Core run once per update with 0 B alloc, 55/97 us). Anima's CTB
+  portrait 22% -> 83%. 82/82, sweep 3/3. Owner check 316.
