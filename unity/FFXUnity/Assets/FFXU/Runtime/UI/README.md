@@ -868,6 +868,24 @@ modal so the `Default: …` subtitle renders beside the name, fails when the
 subtitle's bottom is more than 1 px off the name's, captures both Remastered and Classic looks when `--rename-shots` is set,
 and closes cleanly back to field control.
 
+### Key hints: a message that only names keys is a block of badges (lane B361)
+
+A game message whose every line is one button icon, a separator (`:`, `：` or space) and non-empty words after it is
+drawn as one left-aligned block, not marked-up rich text: a column of key badges (`.message-key`, the intro skip
+hint's key look, with `.message-keys-classic` square badges in Classic look) and beside it a column of the words
+(leading separator stripped), one row each. In bare heavy windows (`kind=1/2`), each word row uses a stroke label
+and a sibling `.message-fill` white fill overlay so the words stay legible over dark or bright scenes. Bottom-right
+hints (such as Baaj's `{09:30}\n{0a:41}{0b:33}: Surface\n{0b:32}: Dive{0a:41}` at `(400, 400)`) anchor bottom-right
+inside the safe area with a 28 pt corner margin (`MessageView.KeyHintMargin`) across 16:9, 21:9, 4:3 and all
+Interface scales. The rule is `Text/KeyHintRows.Parse`: every non-empty line begins with a button icon FFXU knows,
+followed by a separator and non-empty words; blank lines, `{09:..}` and a colour code back to the default are
+skipped; non-button text short-circuits with zero allocation, and any other code, two keys on a line, missing
+separator (e.g. Japanese sentences) or empty words leaves the text as it was. `MessageView.Window.SetKeyHint` caches
+by string value (`StringComparison.Ordinal`) so steady updates never re-parse or rebuild, and `MessageView.Tick`
+re-labels badges immediately when `ButtonGlyphs.Version` or `LiveLook.Classic` changes. Tests: `KeyHintTests`.
+Live: `--selftest-swim-hint --devsave=104` (dev-tools.md). FFXU's own menu help lines (`[Esc] Close    [Enter]
+Confirm`) are a different style and are not key hints.
+
 ### Fast unvoiced message skip (`MessageSkip`, lane B98)
 
 Long unvoiced field dialogue lines are locked by the game's `TOTextScrollStep` text

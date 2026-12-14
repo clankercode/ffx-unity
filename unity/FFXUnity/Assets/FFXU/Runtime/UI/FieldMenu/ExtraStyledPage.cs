@@ -262,6 +262,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             void Mix(ulong v) { h = (h ^ v) * 1099511628211UL; }
             Mix((ulong)(uint)n); Mix((ulong)(uint)(hover + 1)); Mix((ulong)(uint)(scroll + 1)); Mix(classic ? 1UL : 0UL);
             Mix((ulong)(language?.GetHashCode() ?? 0));
+            Mix((ulong)Text.ButtonGlyphs.Version);
             if (s != null)
             {
                 foreach (var m in s.Save.Members)
