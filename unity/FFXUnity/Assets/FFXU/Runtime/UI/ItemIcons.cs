@@ -18,6 +18,13 @@ namespace FFXU.Runtime.UI
     {
         public const string AtlasPath = "ffx_data/gamedata/ps3data/menu_us/d3d11/icon.dds.phyre";
         public const string FallbackAtlasPath = "ffx_data/gamedata/ps3data/menu/d3d11/icon.dds.phyre";
+
+        /// <summary>
+        /// Lane B329: localized VBF path for sheet <c>0x3dc0</c> (<c>icon.dds.phyre</c>) matching
+        /// <c>TOGetShapTextureName</c> (<c>0x008ac8c0</c>).
+        /// </summary>
+        internal static string AtlasPathForLanguage(int language) =>
+            "ffx_data/gamedata/ps3data/" + LocalizedAssets.MenuFolderForLanguage(language) + "/d3d11/icon.dds.phyre";
         public const int Columns = 17;
         public const float CellWidth = 15f;
         public const float CellHeight = 18f;
@@ -30,7 +37,9 @@ namespace FFXU.Runtime.UI
         private static readonly short[] CachedIds = MakeUnknown();
         private static Texture2D? _atlas;
         private static Task<TextureResult?>? _loadTask;
-        private static int _loadStage; // 0 idle, 1 primary requested, 2 fallback requested, 3 finished/failed
+        private static int _loadStage; // 0 idle, 1 localized requested, 2 menu_us fallback, 3 menu fallback, 4 finished/failed
+        private static int _loadedLanguage = -1;
+        private static int _requestedLanguage = -1;
         private static bool _quittingHooked;
         private static Func<int, int>? _testLookup;
         private static bool _ownsAtlas = true;
@@ -103,17 +112,36 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Advances the one-time asynchronous icon-sheet load. Fast no-op (one check) once loaded or finished.
+        /// Advances the one-time asynchronous icon-sheet load (and reloads if the game's language changes).
+        /// Fast zero-alloc no-op once loaded for the active language.
         /// </summary>
         internal static void Tick()
         {
-            if (_atlas != null || _loadStage >= 3) return;
+            if (!_ownsAtlas) return;
+            int lang = ActiveLanguage();
+            int currentLang = _atlas != null ? _loadedLanguage : _requestedLanguage;
+            if (_loadStage >= 4 && (lang < 0 || lang == currentLang)) return;
             EnsureLoading();
+        }
+
+        private static int ActiveLanguage()
+        {
+            if (GameHost.Instance?.View.Current is not { } snap) return -1;
+            int lang = snap.World.Language;
+            return lang == LocalizedAssets.UnknownLanguage ? -1 : lang;
         }
 
         internal static void EnsureLoading()
         {
-            if (_atlas != null || _loadStage >= 3) return;
+            if (!_ownsAtlas) return;
+            int lang = ActiveLanguage();
+            if (_loadStage >= 4)
+            {
+                int currentLang = _atlas != null ? _loadedLanguage : _requestedLanguage;
+                if (lang < 0 || lang == currentLang) return;
+                _loadStage = 0;
+                _loadTask = null;
+            }
 
             if (_loadTask != null)
             {
@@ -126,20 +154,32 @@ namespace FFXU.Runtime.UI
                     UploadAtlas(r);
                     return;
                 }
-                if (_loadStage == 1 && StateView3D.Instance?.TextureRequests is { } fallbackFetch)
+                if (StateView3D.Instance?.TextureRequests is { } fallbackFetch)
                 {
-                    _loadStage = 2;
-                    _loadTask = fallbackFetch.Request("runtime", FallbackAtlasPath, 0);
-                    return;
+                    string requestedFolder = LocalizedAssets.MenuFolderForLanguage(_requestedLanguage);
+                    if (_loadStage == 1 && !string.Equals(requestedFolder, "menu_us", StringComparison.Ordinal))
+                    {
+                        _loadStage = 2;
+                        _loadTask = fallbackFetch.Request("runtime", AtlasPath, 0);
+                        return;
+                    }
+                    if (_loadStage <= 2 && !string.Equals(requestedFolder, "menu", StringComparison.Ordinal))
+                    {
+                        _loadStage = 3;
+                        _loadTask = fallbackFetch.Request("runtime", FallbackAtlasPath, 0);
+                        return;
+                    }
                 }
-                _loadStage = 3;
+                _loadStage = 4;
                 return;
             }
 
+            if (lang < 0) return;
             if (StateView3D.Instance?.Library is not { Open: true } lib) return;
             if (lib.TextureRequests is not { } fetch) return;
+            _requestedLanguage = lang;
             _loadStage = 1;
-            _loadTask = fetch.Request("runtime", AtlasPath, 0);
+            _loadTask = fetch.Request("runtime", AtlasPathForLanguage(lang), 0);
         }
 
         private static void UploadAtlas(TextureResult r)
@@ -154,9 +194,15 @@ namespace FFXU.Runtime.UI
             };
             tex.SetPixelData(r.Pixels, 0);
             tex.Apply(true, true);
+            if (_atlas != null && _ownsAtlas)
+            {
+                if (Application.isPlaying) Object.Destroy(_atlas);
+                else Object.DestroyImmediate(_atlas);
+            }
             _atlas = tex;
             _ownsAtlas = true;
-            _loadStage = 3;
+            _loadedLanguage = _requestedLanguage;
+            _loadStage = 4;
             AtlasVersion++;
             if (!_quittingHooked)
             {
@@ -190,6 +236,8 @@ namespace FFXU.Runtime.UI
             _ownsAtlas = true;
             _loadTask = null;
             _loadStage = 0;
+            _loadedLanguage = -1;
+            _requestedLanguage = -1;
             for (int i = 0; i < CachedIds.Length; i++) CachedIds[i] = Unknown;
             AtlasVersion++;
         }
@@ -201,7 +249,7 @@ namespace FFXU.Runtime.UI
             _atlas = atlas;
             _ownsAtlas = false;
             _testLookup = lookup;
-            _loadStage = atlas != null ? 3 : 0;
+            _loadStage = atlas != null ? 4 : 0;
             AtlasVersion++;
         }
 
