@@ -40,7 +40,8 @@ The room is walked through twice (`cloister.rs:202-210`, `313-315`):
    the puzzle solved (lane B268). There is nothing to skip.
 2. After Seymour and Shiva (story 1545) the party comes back in from the antechamber. Crossing the
    intact ice bridge runs `w35 e4` (1542 to 1549): the bridge breaks and the story becomes 1550.
-   That is the start of the trial, not its end.
+   That is the start of the trial, not its end. `w35 e4` itself writes no story. It requests three
+   other entries, and the script stores 1550 in worker 0 (three places) and once in worker 35.
 3. Solving the puzzle rebuilds the bridge and writes `g_SaveData + 0x486` = 1. The story stays
    1550.
 4. The trial is over when the party leaves forward through `w44 e4` into the Great Hall. There
