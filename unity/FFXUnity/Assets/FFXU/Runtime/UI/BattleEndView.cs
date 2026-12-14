@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using FFXU.Api;
 using FFXU.Runtime.UI.Battle;
+using FFXU.Runtime.UI.FieldMenu;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -24,6 +25,10 @@ namespace FFXU.Runtime.UI
     /// pre-fade frame captured by <see cref="ResultsBackdropCapture"/> (the overworld camera before the battle, or the
     /// battle's last unfaded frame). Classic and the no-capture fallback keep the sea-glass gradient
     /// (<see cref="Backdrop"/>). The panel, its rows, the gear exchange and all text stay sharp on top.
+    ///
+    /// Lane B360 (owner report 2026-12-14 10:08): each row of the gear won shows the piece's slot dots (the field
+    /// menu's, <see cref="EquipmentModel.SlotDots"/>) and its sell value (<see cref="SellValue"/>, the game's own
+    /// price from the native record); the card under the pointer says the exact price.
     /// </summary>
     internal sealed class BattleEndView : IDisposable
     {
@@ -63,8 +68,17 @@ namespace FFXU.Runtime.UI
         private readonly List<ushort> _gearIds = new();
         private readonly byte[] _gearRecords = new byte[WonGearCard.RecordBytes * 6];
         private int _gearRecordCount;
+        // Lane B360 (owner report 2026-12-14 10:08): each piece's slot dots (the field menu's) and its sell value in
+        // its row. A row that cannot hold name, dots, value and owner on one line runs on two (GearRowParts); the
+        // rows' texts are written again only when their record changes, as the rest of this screen.
+        private readonly GearRowParts _gearParts;
+        private readonly List<string> _gearDots = new(), _gearValues = new(), _dotsShown = new(), _valuesShown = new();
+        private readonly List<bool> _partsValid = new();
+        private readonly List<WonGearCard.Record> _partsRecord = new();
+        /// <summary>For the checks with staged results (<see cref="Staged"/>): the native records the rows read.</summary>
+        internal byte[] StagedGearRecords;
         private readonly VisualElement _card;
-        private readonly Label _cardName, _cardKind, _cardStats, _cardFormula;
+        private readonly Label _cardName, _cardKind, _cardStats, _cardFormula, _cardSell;
         private readonly Label[] _cardRows = new Label[WonGearCard.Rows];
         private readonly List<string> _cardLines = new();
         private readonly Func<int, string> _abilityName;
@@ -479,6 +493,7 @@ namespace FFXU.Runtime.UI
             _gearColumn.AddToClassList(GearColumnClass);
             _gearBox = Box(_gearColumn, "br-gear-box");
             _gear = ui.Menu(_gearBox, "spoils-gear");
+            _gearParts = new GearRowParts(_gear);
             _noGear = Ui.Label(_gearColumn, "br-empty", "No equipment");
             // the pointer over a row of the gear won shows its card (the rows' own hover only moves the game's cursor)
             _gear.Root.RegisterCallback<PointerMoveEvent>(e => _hoverRow = GearRowAt(e.position));
@@ -517,6 +532,7 @@ namespace FFXU.Runtime.UI
             _cardName = Ui.Label(_card, "br-card-name");
             _cardKind = Ui.Label(_card, "br-card-kind");
             _cardStats = Ui.Label(_card, "br-card-stats");
+            _cardSell = Ui.Label(_card, "br-card-sell");
             _cardFormula = Ui.Label(_card, "br-card-formula");
             for (int i = 0; i < _cardRows.Length; i++) _cardRows[i] = Ui.Label(_card, "br-card-ability");
             Ui.Show(_card, false);
@@ -758,7 +774,7 @@ namespace FFXU.Runtime.UI
                 _gearOwners.Add(OwnerName(s, text, g.Character));
                 _gearIds.Add(g.Id);
             }
-            float gearRowH = _exchange ? (tight ? ExchangeTightRowH : NormalItemH) : (tight ? TightItemH : NormalItemH);
+            float gearRowH = GearRowHeight(_exchange, tight);
             float heldRowH = tight ? ExchangeTightRowH : NormalItemH;
             SetAnim(ref _gearRowHeightAnim, gearRowH, snapInitial || _gearNames.Count == 0);
             SetAnim(ref _gearBoxHeightAnim, _gearNames.Count * gearRowH, snapInitial);
@@ -769,8 +785,9 @@ namespace FFXU.Runtime.UI
 
             _gear.Present(_gearNames, _exchange && (_side == 1 || _picked) ? e.CursorWon : -1, scope, null,
                 !_exchange || wonActive ? null : _otherSide, _gearOwners, null);
-            _gearRecordCount = _gearNames.Count == 0 || Staged != null ? 0
+            _gearRecordCount = _gearNames.Count == 0 ? 0 : Staged != null ? ReadStagedGear()
                 : (GameHost.Instance?.Game?.BattleEndGear(_gearRecords) ?? 0);
+            ShowGearParts();
             _cursorRow = wonActive && e.CursorWon >= 0 ? e.CursorWon : -1;
             _lastGearCount = _gearNames.Count;
             _lastText = text;
@@ -941,6 +958,12 @@ namespace FFXU.Runtime.UI
         /// <summary>For the checks: as if the pointer were over gear row <paramref name="row"/> (-1 off).</summary>
         internal void HoverGearRowForTest(int row) => _hoverRow = row;
         internal string GearOwnerText(int row) => _gear.RowCount(row);
+        /// <summary>Lane B360, for the checks: gear row <paramref name="row"/>'s slot dots and sell value as shown ("" none).</summary>
+        internal string GearDotsText(int row) => (uint)row < (uint)_gearDots.Count ? _gearDots[row] : "";
+        internal string GearValueText(int row) => (uint)row < (uint)_gearValues.Count ? _gearValues[row] : "";
+        /// <summary>For the checks: whether gear row <paramref name="row"/> runs on two lines, and its card's price line.</summary>
+        internal bool GearRowTwoLine(int row) => _gearParts.IsTwoLine(row);
+        internal string CardSellText => _cardSell.text;
 
         /// <summary>
         /// Shows the card of the gear row under the pointer (or, in the exchange, under the game's cursor on the gear
@@ -966,6 +989,9 @@ namespace FFXU.Runtime.UI
                 string stats = WonGearCard.StatsLine(in r), formula = WonGearCard.FormulaLine(in r);
                 Ui.Text(_cardStats, stats); Ui.Show(_cardStats, stats.Length > 0);
                 Ui.Text(_cardFormula, formula); Ui.Show(_cardFormula, formula.Length > 0);
+                // Lane B360: what the piece sells for, exact (the row's value is abbreviated)
+                string sell = SellValue.CardText(in r);
+                Ui.Text(_cardSell, sell); Ui.Show(_cardSell, sell.Length > 0);
                 WonGearCard.AbilityLines(in r, _abilityName, _cardLines);
                 for (int i = 0; i < _cardRows.Length; i++)
                 {
@@ -992,6 +1018,59 @@ namespace FFXU.Runtime.UI
             if (Math.Abs(_card.style.left.value.value - local.x) > 0.5f) _card.style.left = local.x;
             if (Math.Abs(_card.style.top.value.value - local.y) > 0.5f) _card.style.top = local.y;
         }
+
+        /// <summary>Lane B360: the records the staged results' rows read (the checks), as the game's call would fill them.</summary>
+        private int ReadStagedGear()
+        {
+            byte[] staged = StagedGearRecords;
+            if (staged == null || staged.Length < WonGearCard.RecordBytes) return 0;
+            int count = Math.Min(staged.Length, _gearRecords.Length) / WonGearCard.RecordBytes;
+            Array.Clear(_gearRecords, 0, _gearRecords.Length);
+            Array.Copy(staged, _gearRecords, count * WonGearCard.RecordBytes);
+            return count;
+        }
+
+        /// <summary>
+        /// Lane B360: each gear row's slot dots and sell value from its record, both kept from the update before unless
+        /// the record changed (the rows' text is only written on a change, as the rest of this screen).
+        /// </summary>
+        private void ShowGearParts()
+        {
+            int rows = _gearNames.Count;
+            while (_dotsShown.Count < rows)
+            {
+                _dotsShown.Add("");
+                _valuesShown.Add("");
+                _partsValid.Add(false);
+                _partsRecord.Add(default);
+            }
+            _gearDots.Clear();
+            _gearValues.Clear();
+            for (int row = 0; row < rows; row++)
+            {
+                int index = WonGearCard.Find(_gearRecords, _gearRecordCount, _gearIds[row]);
+                var r = index >= 0 ? WonGearCard.Read(_gearRecords, index) : default;
+                var shown = _partsRecord[row];
+                bool same = (index >= 0) == _partsValid[row] && (index < 0 || WonGearCard.Same(in r, in shown));
+                if (!same)
+                {
+                    _partsValid[row] = index >= 0;
+                    _partsRecord[row] = r;
+                    _dotsShown[row] = index >= 0 ? WonGearCard.SlotDots(in r) : "";
+                    _valuesShown[row] = index >= 0 ? SellValue.RowText(in r) : "";
+                }
+                _gearDots.Add(_dotsShown[row]);
+                _gearValues.Add(_valuesShown[row]);
+            }
+            _gearParts.Sync(_gearDots, _gearValues);
+        }
+
+        /// <summary>A gear row's height for the mode: its one-line height, or the two-line height while any row runs on two.</summary>
+        private float GearRowHeight(bool exchange, bool tight) => GearRowHeightOf(_gearParts, exchange, tight);
+
+        /// <summary>As above for a list's parts (the checks lay the rows out the same way).</summary>
+        internal static float GearRowHeightOf(GearRowParts parts, bool exchange, bool tight) =>
+            parts.RowHeight(exchange ? (tight ? ExchangeTightRowH : NormalItemH) : tight ? TightItemH : NormalItemH);
 
         private int LookupWeaponModel(long key)
         {
@@ -1055,7 +1134,7 @@ namespace FFXU.Runtime.UI
             float spoilsH = availPanelH - 26f - headH - apHeadH - targetApH - 10f - fullBlockH - hintH;
             float colInnerH = spoilsH - 17f;
             float titleH = _wonTitle.layout.height > 1f ? _wonTitle.layout.height + 6f : 36.8f;
-            float gearRowH = _exchange ? (tight ? ExchangeTightRowH : NormalItemH) : (tight ? TightItemH : NormalItemH);
+            float gearRowH = GearRowHeight(_exchange, tight);
             float textRowsBottom = titleH + (_exchange ? ExchangeGearTop : 0f) + _lastGearCount * gearRowH;
             float availH = colInnerH - textRowsBottom;
 
@@ -1273,6 +1352,17 @@ namespace FFXU.Runtime.UI
                     _lastTrayKey = int.MinValue;
                     ApplySpoilModelsLayout(false, _lastGearFull, measuredFull);
                 }
+            }
+
+            // Lane B360: a gear row that does not fit on one line runs on two; the row and box heights follow. The
+            // first reading after the screen opens is the rows' own shape while the panel is still fading in: a snap
+            bool snap = !_gearParts.LaidOut;
+            if (_gearParts.RefreshLayout())
+            {
+                float gearRowH = GearRowHeight(_exchange, _count > 4);
+                SetAnim(ref _gearRowHeightAnim, gearRowH, snap);
+                SetAnim(ref _gearBoxHeightAnim, _lastGearCount * gearRowH, snap);
+                _lastTrayKey = int.MinValue;
             }
 
             // Step all layout/size animators (returns false immediately once settled: zero style writes when idle).
@@ -1652,7 +1742,7 @@ namespace FFXU.Runtime.UI
             // Measure the actual rendered column title height (font + bottom padding + border + 6px margin-bottom ≈ 36.8px)
             // so releasing _spoils.style.height to auto after the exchange transition moves by 0 px.
             float titleH = _wonTitle.layout.height > 1f ? _wonTitle.layout.height + 6f : 36.8f;
-            float gearRowH = exchangeCols ? (tight ? ExchangeTightRowH : NormalItemH) : (tight ? TightItemH : NormalItemH);
+            float gearRowH = GearRowHeight(exchangeCols, tight);
             float trayH = _trayWantEmpty ? 0f : (_trayHeightAnim.Target + _trayMarginAnim.Target);
             float gearColH = 17f + titleH + (exchangeCols ? ExchangeGearTop : 0f)
                 + (gearCount > 0 ? gearCount * gearRowH : EmptyLineH) + trayH;
@@ -1708,7 +1798,7 @@ namespace FFXU.Runtime.UI
             _lastFrameAnimating = false;
             _lastFrameCurveStep = 0f;
             _lastHeldCount = _lastGearCount = _lastItemCount = 0;
-
+            _gearParts.Reset();
             _appliedHeadMargin = _appliedApHeight = _appliedApOpacity = -1f;
             _appliedCountedH = _appliedCountedM = _appliedCountedO = -1f;
             _appliedNoItemsH = _appliedNoItemsO = -1f;
@@ -2383,6 +2473,162 @@ namespace FFXU.Runtime.UI
             }
 
             internal void Sync(int slot) => _viewport.Sync(slot);
+        }
+    }
+
+    /// <summary>
+    /// Lane B360 (owner report 2026-12-14 10:08): what each gear row of the results screen shows beside its name: the
+    /// piece's slot dots (the field menu's, <see cref="EquipmentModel.SlotDots"/>) and its sell value
+    /// (<see cref="SellValue"/>). A row keeps one line while its name, dots, value and owner fit; one that does not fit
+    /// runs on two lines (class <c>br-gear-two-line</c>): the name and its owner at the top, the dots and the value in
+    /// one box (<c>br-gear-facts</c>) at the bottom right. The row neither wraps nor sorts its children: a wrapped row
+    /// with <c>order</c> and <c>align-content: center</c> got its lines laid above the row (measured in EditMode in
+    /// this lane), so the second line is positioned instead.
+    /// The widths come from UI Toolkit's last layout pass, so the view asks <see cref="RefreshLayout"/> each Tick and
+    /// gives the rows their height when it says the lines changed. Nothing is written while the rows keep their lines.
+    /// </summary>
+    internal sealed class GearRowParts
+    {
+        internal const string DotsClass = "equip-row-dots", ValueClass = "br-gear-value", FactsClass = "br-gear-facts",
+            ProbeClass = "br-gear-probe", TwoLineClass = "br-gear-two-line";
+        /// <summary>A row on two lines: a line of 18 px text (22), one of the 13-15 px parts (19), 3 around each, and its border.</summary>
+        internal const float TwoLineRowH = 48f;
+        /// <summary>
+        /// The room the dots and the owner take besides their own width: their margins in <c>ffxu-battle-results.uss</c>
+        /// (14 before the dots on one line, 8 before the owner; the dots' own 8 after them, and the cursor mark with
+        /// its margins, are read from the style). The others are not read back: on two lines the owner's left margin
+        /// is auto.
+        /// </summary>
+        internal const float DotsGap = 14f, OwnerGap = 8f;
+        /// <summary>A row keeps one line only with this much room to spare (a layout lands on whole points).</summary>
+        private const float Slack = 0.5f;
+
+        private sealed class Part
+        {
+            internal readonly VisualElement Row;
+            internal readonly Label Name, Probe, Dots, Value;
+            /// <summary>The dots and the value together: one item after the name, or the second line's box.</summary>
+            internal readonly VisualElement Facts;
+            internal VisualElement Mark;
+            internal Label Owner;
+            internal string DotsText = "", ValueText = "";
+            internal bool TwoLine;
+
+            internal Part(VisualElement row, VisualElement name)
+            {
+                Row = row;
+                // a hidden twin of the name's text in the name's own classes: the width the shown name needs when whole
+                Name = name as Label ?? new Label();
+                Probe = new Label(Name.text) { name = "gear-name-probe", enableRichText = false, pickingMode = PickingMode.Ignore };
+                foreach (string c in Name.GetClasses()) Probe.AddToClassList(c);
+                Probe.AddToClassList(ProbeClass);
+                Dots = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
+                Dots.AddToClassList(DotsClass);
+                Value = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
+                Value.AddToClassList(ValueClass);
+                Facts = new VisualElement { pickingMode = PickingMode.Ignore };
+                Facts.AddToClassList(FactsClass);
+                Facts.Add(Dots);
+                Facts.Add(Value);
+                int at = row.IndexOf(name) + 1;
+                row.Insert(at, Probe);
+                row.Insert(at + 1, Facts);
+                Ui.Show(Dots, false);
+                Ui.Show(Value, false);
+            }
+        }
+
+        private readonly MenuList _list;
+        private readonly List<Part> _parts = new();
+        private bool _laidOut;
+
+        /// <summary>True once a layout pass has been read since the last <see cref="Reset"/> (the screen opened).</summary>
+        internal bool LaidOut => _laidOut;
+
+        /// <summary>The screen opened again: the next reading is the rows' own shape, not a change to animate.</summary>
+        internal void Reset() => _laidOut = false;
+
+        /// <summary>True while any shown row runs on two lines (the rows' height follows).</summary>
+        internal bool AnyTwoLine { get; private set; }
+
+        internal GearRowParts(MenuList list) => _list = list;
+
+        internal bool IsTwoLine(int row) => (uint)row < (uint)_parts.Count && _parts[row].TwoLine;
+
+        /// <summary>A gear row's height: <paramref name="oneLine"/> on one line, <see cref="TwoLineRowH"/> while a row runs on two.</summary>
+        internal float RowHeight(float oneLine) => AnyTwoLine && oneLine < TwoLineRowH ? TwoLineRowH : oneLine;
+
+        /// <summary>Writes each row's dots and value ("" shows nothing) and makes the parts of new rows.</summary>
+        internal void Sync(IReadOnlyList<string> dots, IReadOnlyList<string> values)
+        {
+            int count = Math.Min(dots.Count, values.Count);
+            while (_parts.Count < count && _list.RowElement(_parts.Count) is { } row && _list.RowTextElement(_parts.Count) is { } name)
+                _parts.Add(new Part(row, name));
+            for (int i = 0; i < count && i < _parts.Count; i++)
+            {
+                var p = _parts[i];
+                string name = _list.RowText(i);
+                if (p.Probe.text != name) p.Probe.text = name;
+                if (p.DotsText != dots[i])
+                {
+                    p.DotsText = dots[i];
+                    Ui.Text(p.Dots, dots[i]);
+                    Ui.Show(p.Dots, dots[i].Length > 0);
+                    Ui.Show(p.Facts, p.DotsText.Length > 0 || p.ValueText.Length > 0);
+                }
+                if (p.ValueText != values[i])
+                {
+                    p.ValueText = values[i];
+                    Ui.Text(p.Value, values[i]);
+                    Ui.Show(p.Value, values[i].Length > 0);
+                    Ui.Show(p.Facts, p.DotsText.Length > 0 || p.ValueText.Length > 0);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reads the last layout pass and puts each shown row on the line, or the two lines, it needs. True when a row
+        /// changed (the view then gives the rows their height); nothing is written while the rows keep their lines.
+        /// </summary>
+        internal bool RefreshLayout()
+        {
+            bool changed = false, any = false, read = false;
+            int shown = _list.ShownRows;
+            for (int i = 0; i < _parts.Count && i < shown; i++)
+            {
+                var p = _parts[i];
+                float have = p.Row.contentRect.width, name = p.Probe.layout.width;
+                if (have <= 0f || name <= 0f) continue;       // not laid out yet
+                read = true;
+                p.Owner ??= p.Row.Q<Label>(className: "ui-count");
+                p.Mark ??= p.Row.Q(className: "ui-cursor");
+                var owner = p.Owner;
+                var mark = p.Mark;
+                float facts = (Width(p.Dots) > 0f ? Width(p.Dots) + p.Dots.resolvedStyle.marginRight : 0f) + Width(p.Value);
+                float need = (Shown(mark) ? mark.layout.width + mark.resolvedStyle.marginLeft + mark.resolvedStyle.marginRight : 0f)
+                    + name + NameMargins(p.Name) + (facts > 0f ? facts + DotsGap : 0f)
+                    + (Shown(owner) ? owner.layout.width + OwnerGap : 0f);
+                bool twoLine = need > have - Slack;
+                any |= twoLine;
+                if (twoLine == p.TwoLine) continue;
+                p.TwoLine = twoLine;
+                p.Row.EnableInClassList(TwoLineClass, twoLine);
+                changed = true;
+            }
+            if (changed) AnyTwoLine = any;
+            if (read) _laidOut = true;
+            return changed;
+        }
+
+        private static bool Shown(VisualElement e) => e != null && e.resolvedStyle.display != DisplayStyle.None;
+
+        private static float Width(VisualElement e) => Shown(e) ? e.layout.width : 0f;
+
+        /// <summary>The room the name's classes put around it (its twin, laid out on its own, does not take it).</summary>
+        private static float NameMargins(VisualElement name)
+        {
+            var s = name.resolvedStyle;
+            return s.marginLeft + s.marginRight;
         }
     }
 }

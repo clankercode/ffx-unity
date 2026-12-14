@@ -2,19 +2,26 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using FFXU.Runtime.UI.FieldMenu;
 
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
     /// Lane B182 (owner report 2026-12-09 22:00): what the results screen's card says about a piece of gear won, from
-    /// the native record <c>ffxu_battle_end_gear</c> writes (20 bytes: <c>u16</c> id, <c>u16</c> name, <c>u8</c>
+    /// the native record <c>ffxu_battle_end_gear</c> writes (24 bytes: <c>u16</c> id, <c>u16</c> name, <c>u8</c>
     /// character, <c>u8</c> kind (1 armour), <c>u8</c> formula, <c>u8</c> power, <c>u8</c> crit, <c>u8</c> slots, four
-    /// <c>u16</c> abilities, <c>u16</c> spare). The ability names are the game's (the caller names the ids).
+    /// <c>u16</c> abilities, <c>u16</c> spare, <c>u32</c> sell price). The ability names are the game's (the caller
+    /// names the ids). Lane B360 (owner report 2026-12-14 10:08) added the price, the slot dots of a row and the value.
     /// </summary>
     public static class WonGearCard
     {
-        public const int RecordBytes = 20;
+        public const int RecordBytes = 24;
         public const int Rows = 4;
+        /// <summary>
+        /// The price word of a record written before the game loaded its ability prices (it keeps them in its work area
+        /// only while the weapon shop runs): no value can be given for the piece yet.
+        /// </summary>
+        public const uint SellUnknown = 0xffff_ffff;
 
         public struct Record
         {
@@ -22,8 +29,11 @@ namespace FFXU.Runtime.UI.Battle
             public byte Character, Formula, Power, Crit, Slots;
             public bool Armor;
             public int Ability0, Ability1, Ability2, Ability3;
+            /// <summary>What the game's shop pays for the piece (<see cref="SellUnknown"/> until it knows).</summary>
+            public uint Sell;
 
             public int Ability(int i) => i switch { 0 => Ability0, 1 => Ability1, 2 => Ability2, _ => Ability3 };
+            public bool SellKnown => Sell != SellUnknown;
         }
 
         public static Record Read(byte[] buffer, int index)
@@ -43,6 +53,7 @@ namespace FFXU.Runtime.UI.Battle
                 Ability1 = U16(buffer, o + 12),
                 Ability2 = U16(buffer, o + 14),
                 Ability3 = U16(buffer, o + 16),
+                Sell = (uint)(buffer[o + 20] | buffer[o + 21] << 8 | buffer[o + 22] << 16 | buffer[o + 23] << 24),
             };
         }
 
@@ -59,7 +70,34 @@ namespace FFXU.Runtime.UI.Battle
         public static bool Same(in Record a, in Record b) =>
             a.Id == b.Id && a.Name == b.Name && a.Character == b.Character && a.Armor == b.Armor
             && a.Formula == b.Formula && a.Power == b.Power && a.Crit == b.Crit && a.Slots == b.Slots
-            && a.Ability0 == b.Ability0 && a.Ability1 == b.Ability1 && a.Ability2 == b.Ability2 && a.Ability3 == b.Ability3;
+            && a.Ability0 == b.Ability0 && a.Ability1 == b.Ability1 && a.Ability2 == b.Ability2 && a.Ability3 == b.Ability3
+            && a.Sell == b.Sell;
+
+        /// <summary>How many of the four ability places hold an ability.</summary>
+        public static int FilledAbilities(in Record r)
+        {
+            int filled = 0;
+            for (int i = 0; i < Rows; i++) if (!GearPiece.Empty(r.Ability(i))) filled++;
+            return filled;
+        }
+
+        /// <summary>
+        /// The slots the piece has for its dots: its slot count, or up to its last ability when the record holds more
+        /// (the field menu's rule, <c>EquipmentGear.EffectiveSlots</c>), at most four.
+        /// </summary>
+        public static int SlotCount(in Record r)
+        {
+            int last = 0;
+            for (int i = 0; i < Rows; i++) if (!GearPiece.Empty(r.Ability(i))) last = i + 1;
+            int slots = Math.Max(r.Slots, last);
+            return slots > Rows ? Rows : slots;
+        }
+
+        /// <summary>
+        /// The piece's slots as the field menu's equipment list draws them (<see cref="EquipmentModel.SlotDots"/>): one
+        /// dot a slot, filled for an ability and hollow for a free slot, none for a piece without slots.
+        /// </summary>
+        public static string SlotDots(in Record r) => EquipmentModel.SlotDots(SlotCount(in r), FilledAbilities(in r));
 
         /// <summary>"Weapon" or "Armour", and whom it is for (empty name: the kind alone).</summary>
         public static string KindLine(in Record r, string? owner) =>
@@ -87,9 +125,7 @@ namespace FFXU.Runtime.UI.Battle
         public static void AbilityLines(in Record r, Func<int, string> name, List<string> into)
         {
             into.Clear();
-            int filled = 0;
-            for (int i = 0; i < Rows; i++) if (!GearPiece.Empty(r.Ability(i))) filled = i + 1;
-            int slots = Math.Min(Rows, Math.Max(r.Slots, filled));
+            int slots = SlotCount(in r);
             for (int i = 0; i < slots; i++)
             {
                 int a = r.Ability(i);
@@ -99,5 +135,45 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         private static ushort U16(byte[] b, int o) => (ushort)(b[o] | b[o + 1] << 8);
+    }
+
+    /// <summary>
+    /// Lane B360 (owner report 2026-12-14 10:08): what a piece of gear won would sell for, as the results screen says
+    /// it: the game's own sell price (<c>MenuShop_WeaponSellPrice</c>, what the weapon shop's Sell list shows),
+    /// abbreviated from 10,000 gil. Whole numbers in integers, rounded half up:
+    /// <list type="bullet">
+    /// <item>under 10,000: the whole number with the game's digit groups (<c>9,999</c>);</item>
+    /// <item>from 10,000: thousands (<c>10k</c> for 10,000 and 10,499, <c>11k</c> for 10,500, <c>123k</c> for
+    /// 123,000, <c>999k</c> for 999,499);</item>
+    /// <item>from 999,500, which rounds to a thousand thousands: millions with one decimal, a plain <c>.0</c> dropped
+    /// (<c>1M</c> for 999,500 up to 1,049,999, <c>1.1M</c> for 1,050,000, <c>1.2M</c> for 1,150,000).</item>
+    /// </list>
+    /// </summary>
+    public static class SellValue
+    {
+        /// <summary>After a value, as the shop's lists write a price ("9,999 G").</summary>
+        public const string Unit = " G";
+        private const long Most = 1_000_000_000_000;
+
+        public static string Abbreviate(long gil)
+        {
+            if (gil < 0) gil = 0;
+            else if (gil > Most) gil = Most;
+            if (gil < 10_000) return gil.ToString("N0", CultureInfo.InvariantCulture);
+            if (gil + 500 < 1_000_000) return ((gil + 500) / 1000).ToString(CultureInfo.InvariantCulture) + "k";
+            long tenths = (gil + 50_000) / 100_000;
+            return (tenths / 10).ToString(CultureInfo.InvariantCulture) + (tenths % 10 == 0 ? "" : "." + tenths % 10) + "M";
+        }
+
+        /// <summary>
+        /// A gear row's value: the abbreviated price and the unit; nothing for a piece that cannot be sold or whose
+        /// price the game has not loaded yet.
+        /// </summary>
+        public static string RowText(in WonGearCard.Record r) =>
+            r.SellKnown && r.Sell > 0 ? Abbreviate(r.Sell) + Unit : "";
+
+        /// <summary>The card's line: the exact price ("Sells for 12,500 G"); nothing while the price is not known.</summary>
+        public static string CardText(in WonGearCard.Record r) =>
+            !r.SellKnown ? "" : r.Sell == 0 ? "Cannot be sold" : "Sells for " + r.Sell.ToString("N0", CultureInfo.InvariantCulture) + Unit;
     }
 }

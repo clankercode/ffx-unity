@@ -213,3 +213,23 @@
     border-top-width: 1px; border-top-color: rgba(52, 89, 96, 0.6);
 }
 .br-card-ability.br-card-empty { color: #7f9e9a; -unity-font-style: italic; }
+
+/* lane B360 (owner report 2026-12-14 10:08): a piece's slot dots and its sell value in its row, and the card's
+   sell line. The dots are the field menu's: the same class and glyphs (EquipmentModel.SlotDots). #spoils-gear Label
+   is more specific than .equip-row-dots, so the field menu's values (ffxu-equipment.uss) are restated here, and an
+   EditMode test holds the two equal. The dots and the value travel in one box after the name. */
+#spoils-gear Label.equip-row-dots { margin: 0 8px 0 0; padding: 0; font-size: 13px; letter-spacing: 2px; color: #9ad1c4; flex-shrink: 0; }
+#spoils-gear Label.br-gear-value { font-size: 15px; color: #ffe1aa; margin: 0; flex-shrink: 0; }
+#spoils-gear .br-gear-facts { flex-direction: row; align-items: center; flex-shrink: 0; margin: 0 0 0 14px; }
+/* the name's twin: the width the name needs when whole */
+#spoils-gear Label.br-gear-probe { position: absolute; visibility: hidden; flex-shrink: 0; }
+#spoils-gear .ui-row { position: relative; }
+/* Two lines (GearRowParts): the name, the cursor and the owner at the top, the dots and the value at the bottom right.
+   The row neither wraps nor sorts its children: a wrapped row with order and align-content: center got its lines
+   above the row (lane B360, EditMode). Label.ui-copy matches the selectors of the margin rule above (equal
+   specificity, the later wins). */
+#spoils-gear .br-gear-two-line > Label.ui-copy, #spoils-gear .br-gear-two-line > Label.ui-cursor,
+#spoils-gear .br-gear-two-line > Label.ui-count { align-self: flex-start; margin-top: 3px; }
+#spoils-gear .br-gear-two-line > Label.ui-count { margin-left: auto; padding-left: 8px; }
+#spoils-gear .br-gear-two-line > .br-gear-facts { position: absolute; right: 6px; bottom: 3px; margin: 0; }
+.br-card-sell { font-size: 15px; color: #ffe1aa; margin: 0 0 2px 0; }
