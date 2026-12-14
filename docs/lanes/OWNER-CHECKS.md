@@ -2143,6 +2143,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Confirm until they close, and the scene goes on to the Chamber of the Fayth without the skip offered again.
      Result:
 
+292. **FFX-2 Yuna and Rikku at low HP** (B316 x2-low-hp, 19640b006). Turn on the FFX-2 models (Settings › Graphics ›
+     Character models), start a battle and drop both below 50% HP: in their kneel and W-sit, hips, legs, Yuna's
+     half-skirt and Rikku's shorts stay joined and grounded, and move smoothly. Check attacks, KO, Stone and victory
+     too, and an HD field room. Known: Yuna's braid still falls forward over her chest in the deep kneel.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
