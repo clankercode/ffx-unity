@@ -165,7 +165,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             Snapshot? snapshot,
             IAbilitiesText text,
             int listScrollOverride = -1,
-            int targetScrollOverride = -1)
+            int targetScrollOverride = -1,
+            int hoveredIndex = -1)
         {
             Tabs.Clear(); Cells.Clear(); Targets.Clear();
             Visible = s.Open;
@@ -224,11 +225,19 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             EmptyMessage = s.RowCount == 0 ? $"{(MemberName.Length > 0 ? MemberName : "This member")} has no abilities yet." : "";
 
-            // ---- the row under the cursor: name, cost, what the game says about it ----
-            ushort detailId = s.TargetOpen && s.Command != 0 ? s.Command : (cursor >= 0 ? s.Rows[cursor].Id : (ushort)0);
+            // ---- the hovered row (while not picking a target), else the row under the cursor ----
+            bool isHoverDetail = !s.TargetOpen && hoveredIndex >= 0 && hoveredIndex < s.RowCount;
             int detailRow = -1;
-            if (detailId != 0)
-                for (int i = 0; i < s.RowCount; i++) if (s.Rows[i].Id == detailId) { detailRow = i; break; }
+            if (isHoverDetail)
+            {
+                detailRow = hoveredIndex;
+            }
+            else
+            {
+                ushort detailId = s.TargetOpen && s.Command != 0 ? s.Command : (cursor >= 0 ? s.Rows[cursor].Id : (ushort)0);
+                if (detailId != 0)
+                    for (int i = 0; i < s.RowCount; i++) if (s.Rows[i].Id == detailId) { detailRow = i; break; }
+            }
             if (detailRow >= 0)
             {
                 var r = s.Rows[detailRow];
@@ -238,7 +247,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                 DetailUse = !r.FieldUse ? "Battle only"
                     : DetailNotEnoughMp ? "Not enough MP"
                     : r.Usable ? "Can be used now" : "No one needs it now";
-                Description = Describe(s, r.Id, text);
+                Description = isHoverDetail && detailRow != cursor ? text.KernelHelp(r.Id) : Describe(s, r.Id, text);
             }
             else
             {
@@ -321,7 +330,8 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         /// <summary>A key of everything drawn, so the page rebuilds only when it changes.</summary>
         public static ulong ChangeKey(AbilitiesState s, Snapshot? snapshot, bool classic,
-            string? language = null, int glyphVersion = 0, int listScrollOverride = -1, int targetScrollOverride = -1)
+            string? language = null, int glyphVersion = 0, int listScrollOverride = -1, int targetScrollOverride = -1,
+            int hoveredIndex = -1)
         {
             ulong h = 1469598103934665603UL;
             void Mix(ulong v) { h ^= v; h *= 1099511628211UL; }
@@ -329,6 +339,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Mix((ulong)glyphVersion);
             Mix((ulong)(listScrollOverride + 2));
             Mix((ulong)(targetScrollOverride + 2));
+            Mix((ulong)(hoveredIndex + 2));
             if (language != null) for (int i = 0; i < language.Length; i++) Mix(language[i]);
             Mix(s.Flags); Mix(s.Chr); Mix(s.Members); Mix(s.Mp); Mix(s.MaxMp); Mix(s.CtrlState);
             Mix((ulong)(s.CursorRow + 2)); Mix(s.Column); Mix(s.VisibleLines); Mix((ulong)(s.TopLine + 2)); Mix((ulong)s.RowCount);

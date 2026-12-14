@@ -37,6 +37,10 @@ namespace FFXU.Runtime.RoomMap
         public static VisualElement? Corner => Instance?._corner;
         /// <summary>The place's name under the minimap (lane B248: a mod window under the minimap goes under it too).</summary>
         public static VisualElement? Caption => Instance?._caption;
+        /// <summary>True while the corner minimap is actually drawn on screen (not off, faded out, or expanded into the room map).</summary>
+        public static bool MinimapShown => Instance != null && Instance._shown > 0.01f && Instance._state.Eased < 0.01f
+            && (Instance._picture == null || (Instance._picture.style.display != DisplayStyle.None
+                && Instance._picture.resolvedStyle.display != DisplayStyle.None));
 
         private const float Margin = 22, MiniPitch = 56, RoomPitch = 52, Fov = 30, RoomCorner = 18;
         private const int MaxLabels = 24;
