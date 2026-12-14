@@ -23,7 +23,8 @@
 //! (`opu_mdc_break`'s shatter slots).
 //!
 //! Each change of the game's refusal (its reason and level) is logged once: `ffxu speed-up: ...`.
-//! `FFXU_SPEED_UP_REFUSALS=1` keeps the game's answer at every speed (the "before" of an A/B).
+//! `FFXU_SPEED_UP_REFUSALS=1` (the player's `--speed-up-refusals`) keeps the game's answer at every speed (the "before"
+//! of an A/B).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
