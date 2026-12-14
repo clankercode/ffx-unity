@@ -12,8 +12,9 @@ using Debug = UnityEngine.Debug;
 namespace FFXU.Runtime.UI.Battle
 {
     /// <summary>
-    /// Lane B360's live check: <c>--selftest-results-gear --devsave=7 --battle=8,0,4 --battle-win</c>. Fights a
-    /// battle that drops equipment (8,0,4 Garuda), waits for the results screen and logs each row of "Equipment won"
+    /// Lane B360's live check: <c>--selftest-results-gear --devsave=79 --battle=17,0,1</c>. Fights a battle that drops
+    /// equipment (17,0,1 Luca Garuda: an Ice Brand; no <c>--battle-win</c>, whose forced end rolls no drops), waits for
+    /// the results screen and logs each row of "Equipment won"
     /// as text: its name, slot dots, sell value, owner, whether it runs on two lines, and the boxes of its parts.
     /// It passes when every row shows the dots and the value its native record says, both worked out here from the
     /// record's own bytes (apart from the game's readers), and no part leaves its row.
@@ -35,7 +36,7 @@ namespace FFXU.Runtime.UI.Battle
         private bool _seenUpdate;
         private bool _finish, _shotDone, _countedFlips;
         private string _lastMode = "";
-        private (int field, int group, int formation) _battle = (8, 0, 4);
+        private (int field, int group, int formation) _battle = (17, 0, 1);
         private string _shotPath = "";
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -49,7 +50,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             _started = Time.realtimeSinceStartupAsDouble;
             _limit = GameSettings.Int("selftest-timeout", 280);
-            string[] parts = (GameSettings.Arg("battle") ?? "8,0,4").Split(',');
+            string[] parts = (GameSettings.Arg("battle") ?? "17,0,1").Split(',');
             if (parts.Length == 3 && int.TryParse(parts[0], out int f) && int.TryParse(parts[1], out int g)
                 && int.TryParse(parts[2], out int n))
                 _battle = (f, g, n);
@@ -229,7 +230,7 @@ namespace FFXU.Runtime.UI.Battle
                 float right = row.worldBound.xMax - (rs.paddingRight + rs.borderRightWidth) * scale;
                 foreach (var child in row.Query<VisualElement>().ToList())
                 {
-                    if (child.ClassListContains("br-gear-probe") || child.ClassListContains("br-gear-facts")
+                    if (child == row || child.ClassListContains("br-gear-probe") || child.ClassListContains("br-gear-facts")
                         || child.resolvedStyle.display == DisplayStyle.None)
                         continue;
                     Rect b = child.worldBound;
