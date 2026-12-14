@@ -127,10 +127,24 @@ namespace FFXU.Runtime
             if (wantListener != _listenerHeld)
             {
                 _listenerHeld = wantListener;
-                _setListener(wantListener);
+                if (wantListener)
+                {
+                    // Set ignoreListenerPause on replacement music/ambience BEFORE pausing the listener so Unity's
+                    // audio thread never sees AudioListener.pause == true with ignoreListenerPause == false.
+                    if (nextMask != prevMask) _onMaskChanged?.Invoke(nextMask);
+                    _setListener(true);
+                }
+                else
+                {
+                    // Unpause the listener BEFORE clearing ignoreListenerPause so music/ambience stay continuous.
+                    _setListener(false);
+                    if (nextMask != prevMask) _onMaskChanged?.Invoke(nextMask);
+                }
             }
-            if (nextMask != prevMask)
+            else if (nextMask != prevMask)
+            {
                 _onMaskChanged?.Invoke(nextMask);
+            }
 
             if (nextMask == AudioBusMask.None)
             {

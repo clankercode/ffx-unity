@@ -216,7 +216,7 @@ namespace FFXU.Runtime.Media
             public Cue? Cue;
             public AudioReplacements.Sound? Sound;
             public Channel(AudioSource source) => Source = source;
-            public void Stop() { Source.Stop(); Source.clip = null; Cue = null; Sound = null; }
+            public void Stop() { Source.Stop(); Source.clip = null; Source.ignoreListenerPause = false; Cue = null; Sound = null; }
         }
 
         private sealed class Cue
