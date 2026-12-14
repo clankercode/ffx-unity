@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using Unity.Profiling;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.Looks.AmbientOcclusion;
 
@@ -93,6 +94,72 @@ namespace FFXU.Runtime.Rooms3D
             return list;
         }
 
+        private static bool TryParseWalk(string? text, out Vector3 goal)
+        {
+            goal = Vector3.zero;
+            if (string.IsNullOrEmpty(text)) return false;
+            var parts = text!.Split(',');
+            if (parts.Length != 2
+                || !float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+                || !float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
+                return false;
+            goal = new Vector3(x, 0, z);
+            return true;
+        }
+
+        private IEnumerator WalkTo(Vector3 goal)
+        {
+            Key[] arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
+            bool[] down = new bool[4];
+            void SetArrow(int i, bool on)
+            {
+                if (down[i] == on) return;
+                down[i] = on;
+                if (ScanCode.Of(arrows[i]) is int scan) Host.Game?.ScanInput(scan, on);
+            }
+            void ReleaseAll() { for (int i = 0; i < 4; i++) SetArrow(i, false); }
+
+            Host.Capture(this, true);
+            float side = 1f, best = float.MaxValue;
+            double deadline = Time.realtimeSinceStartupAsDouble + 12.0, progressed = Time.realtimeSinceStartupAsDouble;
+            bool flipped = false;
+            try
+            {
+                while (Time.realtimeSinceStartupAsDouble < deadline)
+                {
+                    Progress("walk");
+                    var s = Host.View.Current;
+                    var cam = StateView3D.ClassicCamera;
+                    if (s == null || cam == null || !s.World.PlayerControl || s.World.MapChange) { ReleaseAll(); break; }
+                    Vector3 pos = Vector3.zero;
+                    bool found = false;
+                    foreach (var a in s.Actors)
+                        if (a.Kind == 0 && a.Id == 1) { pos = GameStateView.FieldPoint(a.Position); found = true; break; }
+                    if (!found) { ReleaseAll(); break; }
+                    var delta = new Vector3(goal.x - pos.x, 0, goal.z - pos.z);
+                    float dist = delta.magnitude;
+                    if (dist < 14f) break;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (dist < best - 1f) { best = dist; progressed = now; }
+                    else if (!flipped && now - progressed > 2.0) { flipped = true; side = -side; best = float.MaxValue; progressed = now; }
+                    else if (now - progressed > 4.0) break;
+                    var dir = delta / dist;
+                    var fwd = new Vector3(cam.transform.forward.x, 0, cam.transform.forward.z).normalized;
+                    var rgt = new Vector3(cam.transform.right.x, 0, cam.transform.right.z).normalized;
+                    float ahead = Vector3.Dot(dir, fwd), across = Vector3.Dot(dir, rgt) * side;
+                    SetArrow(0, ahead > .38f); SetArrow(1, ahead < -.38f);
+                    SetArrow(2, across < -.38f); SetArrow(3, across > .38f);
+                    yield return null;
+                }
+            }
+            finally
+            {
+                ReleaseAll();
+                Host.Capture(this, false);
+            }
+            yield return Frames(20, "walk-settle");
+        }
+
         private IEnumerator Run()
         {
             double bootEnd = Time.realtimeSinceStartupAsDouble + 120;
@@ -108,6 +175,7 @@ namespace FFXU.Runtime.Rooms3D
             int devsaveMap = Host.View.Current?.World.Map ?? -1;
             var maps = Ints(GameSettings.Arg("rooms-3d-maps"));
             var look = new HashSet<int>(Ints(GameSettings.Arg("rooms-3d-look")));
+            bool hasWalk = TryParseWalk(GameSettings.Arg("rooms-3d-walk"), out var walkGoal);
             bool pictures = GameSettings.Flag("rooms-3d-pictures");
             int costSeconds = GameSettings.Int("rooms-3d-cost", 0);
             int costMap = GameSettings.Int("rooms-3d-cost-map", maps.Count > 0 ? maps[0] : 0);
@@ -126,6 +194,7 @@ namespace FFXU.Runtime.Rooms3D
                 return Math.Max(0, recMain.LastValue * 1e-6 - wp - wf);
             }
 
+            bool costRan = false;
             for (int mi = 0; mi < maps.Count; mi++)
             {
                 int map = maps[mi];
@@ -168,6 +237,7 @@ namespace FFXU.Runtime.Rooms3D
                 string level = snap?.World.Level ?? "";
                 string key = ShadowRule.Key(level);
                 if (!arrived) { Log($"map {map}: never arrived (at {level})"); _rows.Add($"{map}\t{key}\t{level}\tnot-arrived"); continue; }
+                if (mi == 0 && hasWalk) yield return WalkTo(walkGoal);
                 var room = world.RebuiltRoom;
                 string head = string.Format(CultureInfo.InvariantCulture, "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7}\t{8:F4}\t{9:F4}\t{10:F4}\t{11:F2}\t{12:F2}\t{13}\t{14:F2}\t{15}",
                     map, key, level, room != null ? 1 : 0, room?.Drawing == true ? 1 : 0, room == null ? "none" : room.Drawing ? "" : room.Why,
@@ -191,8 +261,9 @@ namespace FFXU.Runtime.Rooms3D
                 yield return Frames(3, $"flat {key}");
                 yield return Capture(t => b = t);
                 RebuiltRoom.ForceFlat = false;
-                var d = Compare(a!, b!, pictures ? Path.Combine(_dir, $"{map:000}-{key}-diff8.png") : null);
-                if (pictures) { Save(a!, $"{map:000}-{key}-rebuilt.jpg"); Save(b!, $"{map:000}-{key}-flat.jpg"); }
+                string stem = mi == 0 && hasWalk ? $"{map:000}-s{room.Scene}-{key}" : $"{map:000}-{key}";
+                var d = Compare(a!, b!, pictures ? Path.Combine(_dir, $"{stem}-diff8.png") : null);
+                if (pictures) { Save(a!, $"{stem}-rebuilt.jpg"); Save(b!, $"{stem}-flat.jpg"); }
                 Destroy(a); Destroy(b);
                 _rows.Add(head + string.Format(CultureInfo.InvariantCulture, "\t{0:F4}\t{1}\t{2:F5}\t{3:F5}\t{4}", d.Mean, d.Max, d.Share8, d.Share32, d.Box));
                 Log(string.Format(CultureInfo.InvariantCulture, "diff {0} (map {1}): mean={2:F4} max={3} share8={4:F5} share32={5:F5} box32={6}",
@@ -210,8 +281,8 @@ namespace FFXU.Runtime.Rooms3D
                     yield return Frames(8, $"look flat {key}");
                     yield return Capture(t => b = t);
                     RebuiltRoom.ForceFlat = false;
-                    var dl = Compare(a!, b!, Path.Combine(_dir, $"{map:000}-{key}-look-diff8.png"));
-                    Save(a!, $"{map:000}-{key}-look-rebuilt.jpg"); Save(b!, $"{map:000}-{key}-look-flat.jpg");
+                    var dl = Compare(a!, b!, Path.Combine(_dir, $"{stem}-look-diff8.png"));
+                    Save(a!, $"{stem}-look-rebuilt.jpg"); Save(b!, $"{stem}-look-flat.jpg");
                     Destroy(a); Destroy(b);
                     Log(string.Format(CultureInfo.InvariantCulture, "look {0}: rebuilt vs flat with shadows High + SSAO: mean={1:F4} max={2} share8={3:F5} box8={4}",
                         key, dl.Mean, dl.Max, dl.Share8, dl.Box8));
@@ -219,9 +290,9 @@ namespace FFXU.Runtime.Rooms3D
                 AmbientOcclusionRuntime.SetOverride(null);
                 OptionsPanelShadows(null);
                 Host.HoldPause(this, false);
-                if (costSeconds > 0 && map == costMap) yield return MeasureCost(costSeconds, key);
+                if (costSeconds > 0 && map == costMap && !costRan) { costRan = true; yield return MeasureCost(costSeconds, key); }
             }
-            if (maps.Count > 0 && costSeconds > 0 && !maps.Contains(costMap)) Log($"cost map {costMap} not in the list: no cost run");
+            if (maps.Count > 0 && costSeconds > 0 && !costRan) Log($"cost map {costMap} not in the list: no cost run");
             File.WriteAllLines(Path.Combine(_dir, "rooms.tsv"), _rows);
             if (rebuilt == 0 && !MapLayers.RebuildOff) _failures.Add("no room was rebuilt");
             Finish(_failures.Count == 0, _failures.Count == 0 ? $"{rebuilt} rooms rebuilt and compared ({maps.Count} asked)" : string.Join("; ", _failures));

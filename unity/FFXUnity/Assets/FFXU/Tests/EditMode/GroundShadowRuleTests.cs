@@ -313,5 +313,47 @@ namespace FFXU.Tests.EditMode
             Assert.That(Vector4.Distance(sampled.Torso, full.Torso), Is.LessThan(1e-3f));
             Assert.That(Vector4.Distance(sampled.Head, full.Head), Is.LessThan(1e-3f));
         }
+
+        [Test]
+        public void GroundShadowShaderProvidesDirectRebuiltFloorPass()
+        {
+            // Lane B352: because rebuilt 2D rooms no longer write walk-mesh FloorDepth into activeDepthTexture,
+            // GroundShadowView (Shadows Off / fallback) projects onto the walk-mesh floor directly via GroundShadowFloor.
+            var shader = Resources.Load<Shader>("FfxuGroundShadow");
+            Assert.That(shader, Is.Not.Null);
+            var mat = new Material(shader);
+            try
+            {
+                Assert.That(mat.FindPass("GroundShadow"), Is.EqualTo(0));
+                Assert.That(mat.FindPass("GroundShadowNoStencil"), Is.EqualTo(1));
+                Assert.That(mat.FindPass("GroundShadowFloor"), Is.EqualTo(2),
+                    "GroundShadowFloor pass must exist for rebuilt 2D room walk-mesh projection");
+            }
+            finally { Object.DestroyImmediate(mat); }
+        }
+
+        [Test]
+        public void ProjectionTargetsRouteRebuiltTwoDFloorsDirectlyWithoutActiveFloorDepth()
+        {
+            // Pure 3D room: depth-projected boxes only.
+            GroundShadowRule.ProjectionTargets(rebuiltHasActiveFloor: false, has3DMap: true, out bool boxes, out bool floor);
+            Assert.IsTrue(boxes);
+            Assert.IsFalse(floor);
+
+            // Classic flat 2D room: depth-projected boxes only (no active walk-mesh floor).
+            GroundShadowRule.ProjectionTargets(rebuiltHasActiveFloor: false, has3DMap: false, out boxes, out floor);
+            Assert.IsTrue(boxes);
+            Assert.IsFalse(floor);
+
+            // 2D-only rebuilt room (sins00, kami01, znkd12): direct walk-mesh floor pass only.
+            GroundShadowRule.ProjectionTargets(rebuiltHasActiveFloor: true, has3DMap: false, out boxes, out floor);
+            Assert.IsFalse(boxes);
+            Assert.IsTrue(floor);
+
+            // Hybrid 3D+2D rebuilt room (luca04, lchb10, slik04): boxes for 3D geometry + floor pass for painted areas.
+            GroundShadowRule.ProjectionTargets(rebuiltHasActiveFloor: true, has3DMap: true, out boxes, out floor);
+            Assert.IsTrue(boxes);
+            Assert.IsTrue(floor);
+        }
     }
 }
