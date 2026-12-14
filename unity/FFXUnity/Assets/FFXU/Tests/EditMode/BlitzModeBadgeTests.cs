@@ -1,5 +1,8 @@
 // FFXU (lane B368, blitz-mode-badge): radar movement mode badge, Manual B camera-forward rim cue, and probe gate.
 using System;
+using System.Globalization;
+using System.IO;
+using System.Text.RegularExpressions;
 using FFXU.Runtime.Cameras;
 using FFXU.Runtime.SelfTests;
 using FFXU.Runtime.UI.Blitz;
@@ -160,6 +163,81 @@ namespace FFXU.Tests
             Assert.That(BlitzSelfTest.ManualAArrowWithinTolerance(hasArrow: true, errArrowVsExpected: -2.1f), Is.False);
             Assert.That(BlitzSelfTest.ManualAArrowWithinTolerance(hasArrow: false, errArrowVsExpected: 0f), Is.False);
             Assert.That(BlitzSelfTest.ManualAArrowWithinTolerance(hasArrow: true, errArrowVsExpected: float.NaN), Is.False);
+        }
+
+        [Test]
+        public void ModeBadgeStyleIsReadableAt720pInBothLooks()
+        {
+            string ussPath = Path.Combine(Application.dataPath, "FFXU", "Runtime", "UI", "Resources", "ffxu.uss");
+            string uss = File.ReadAllText(ussPath);
+
+            string remastered = CssRuleBody(uss, @"(?<=^|\n)\.blitz-radar-mode\s*\{");
+            string classic = CssRuleBody(uss, @"(?<=^|\n)\.blitz-radar-classic\s+\.blitz-radar-mode\s*\{");
+            Assert.That(remastered, Is.Not.Null, "Missing .blitz-radar-mode rule in ffxu.uss");
+            Assert.That(classic, Is.Not.Null, "Missing .blitz-radar-classic .blitz-radar-mode rule in ffxu.uss");
+
+            // At 1280x720 (0.8x panel scale), 14px shrinks to ~11px; require >= 16px so it reads at a glance.
+            float fontSize = CssPx(remastered, "font-size");
+            Assert.That(fontSize, Is.GreaterThanOrEqualTo(16f),
+                $"Mode badge font-size ({fontSize}px) is too small at 1280x720");
+
+            // Both looks need an opaque-enough dark pill backing + bright foreground (>= 7:1 contrast even over white floor glow).
+            var remFg = CssColor(remastered, "color");
+            var remBg = CssColor(remastered, "background-color");
+            Assert.That(remBg.a, Is.GreaterThanOrEqualTo(0.75f),
+                "Remastered mode badge needs a dark pill background so bright pool floor glow cannot wash it out");
+            Assert.That(ContrastOverWhite(remFg, remBg), Is.GreaterThanOrEqualTo(7.0),
+                "Remastered mode badge contrast over bright background must be >= 7:1");
+
+            var clsFg = CssColor(classic, "color");
+            var clsBg = CssColor(classic, "background-color");
+            Assert.That(clsBg.a, Is.GreaterThanOrEqualTo(0.75f),
+                "Classic mode badge needs a dark pill background");
+            Assert.That(ContrastOverWhite(clsFg, clsBg), Is.GreaterThanOrEqualTo(7.0),
+                "Classic mode badge contrast over bright background must be >= 7:1");
+            Assert.That(Regex.IsMatch(classic, @"border-radius\s*:\s*0\b"), Is.True,
+                "Classic mode badge must keep square corners (border-radius: 0)");
+        }
+
+        private static string CssRuleBody(string uss, string selectorPattern)
+        {
+            var m = Regex.Match(uss, selectorPattern + @"([^}]*)\}");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        private static float CssPx(string body, string prop)
+        {
+            var m = Regex.Match(body, Regex.Escape(prop) + @"\s*:\s*([0-9.]+)px");
+            Assert.That(m.Success, Is.True, $"Missing {prop} in rule: {body}");
+            return float.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+        }
+
+        private static Color CssColor(string body, string prop)
+        {
+            var m = Regex.Match(body, @"(?<![-\w])" + Regex.Escape(prop) + @"\s*:\s*rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)");
+            Assert.That(m.Success, Is.True, $"Missing {prop} in rule: {body}");
+            float r = float.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) / 255f;
+            float g = float.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture) / 255f;
+            float b = float.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture) / 255f;
+            float a = m.Groups[4].Success ? float.Parse(m.Groups[4].Value, CultureInfo.InvariantCulture) : 1f;
+            return new Color(r, g, b, a);
+        }
+
+        private static double RelativeLuminance(float r, float g, float b)
+        {
+            double Lin(float c) => c <= 0.04045f ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            return 0.2126 * Lin(r) + 0.7152 * Lin(g) + 0.0722 * Lin(b);
+        }
+
+        // Worst-case composite: pill over radar box (~0.6 alpha) over pure white floor glow -> conservatively composite pill directly over white.
+        private static double ContrastOverWhite(Color fg, Color bg)
+        {
+            float br = bg.r * bg.a + (1f - bg.a);
+            float bgc = bg.g * bg.a + (1f - bg.a);
+            float bb = bg.b * bg.a + (1f - bg.a);
+            double l1 = RelativeLuminance(fg.r, fg.g, fg.b);
+            double l2 = RelativeLuminance(br, bgc, bb);
+            return (Math.Max(l1, l2) + 0.05) / (Math.Min(l1, l2) + 0.05);
         }
     }
 }
