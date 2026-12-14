@@ -475,7 +475,6 @@ namespace FFXU.Runtime.UI.Battle
             return line.ToString();
         }
 
-        private const string BoneName = "SkeletonNode_";
         private static readonly List<Matrix4x4> Binds = new();
         private static readonly List<(int Element, float Y, Transform Bone)> Bound = new();
         private static readonly List<SkinnedMeshRenderer> RigSkins = new();
@@ -1928,7 +1927,7 @@ namespace FFXU.Runtime.UI.Battle
                 {
                     Animation.RigReadAudit.NotePortraitBody(mapped: false);
                     int element = b.HasHead ? HeadElement(model) : -1;
-                    list.Body = PortraitBody.Sample(model, element >= 0 ? BoneName + element : null);
+                    list.Body = PortraitBody.Sample(model, element);
                 }
             }
             int count = list.Body != null ? list.Body.Pose(Posed) : 0;

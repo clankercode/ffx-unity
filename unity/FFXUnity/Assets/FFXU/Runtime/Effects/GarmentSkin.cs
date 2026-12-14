@@ -22,8 +22,6 @@ namespace FFXU.Runtime.Effects
         /// </summary>
         internal static readonly bool Old = GameSettings.Flag("garment-old") || GameSettings.Arg("garment-old") != null;
 
-        internal const string NodePrefix = "SkeletonNode_";
-
         /// <summary>The model's thighs in its rig map (<paramref name="left"/>, <paramref name="right"/>: their elements).</summary>
         internal static bool Thighs(Animation.RigMap map, out int left, out int right)
         {
