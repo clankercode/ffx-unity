@@ -2215,6 +2215,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Party lines, boxed tutorials, choices and route-map labels look as before.
      Result:
 
+305. **Boss kill and overkill play out on the bar** (B338 bossbar-kill-overkill, 42331d239). Kill and overkill a boss
+     and a few fiends in Remastered and Classic: the killing damage plays out over the emptied bar and plate. Cycle
+     Settings › Mods › Boss bars › Overkill style through all four looks.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

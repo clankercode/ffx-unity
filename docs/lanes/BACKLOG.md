@@ -3459,3 +3459,7 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Owner check 304.
 - **Batch land 3** (B336 + B337, one combined check): POSTLAND OK (Unity check, one EditMode run with the union
   filter).
+- **B338 bossbar-kill-overkill landed 42331d239** (d59bdc075; agy Neon review: land, 2 fix rounds): the killing damage
+  plays out over the dead bar and plate; four Overkill looks in Settings › Mods › Boss bars. POSTLAND OK (Unity check,
+  EditMode `BossBar|Modding|HudAnim|BattleInfo|Lua`). Follow-up: pre-warm 8 `_underLabels` in `ModHudView.Attach()`
+  to drop the one-time 3-5 ms spike on the first look-D overkill of a session. Owner check 305. B340 builds on it.
