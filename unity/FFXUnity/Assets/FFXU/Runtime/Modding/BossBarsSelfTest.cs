@@ -34,9 +34,9 @@ namespace FFXU.Modding
         private const int ConfirmKey = 0x1c;
 
         private string _mode = "";
-        private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
+        private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "", _ovStyle = "";
         private int _costSeconds, _clipSeconds;
-        private bool _doAttack, _doSensor, _doPeers, _doPhases, _forceClassic;
+        private bool _doAttack, _doSensor, _doPeers, _doPhases, _doKill, _doOverkill, _forceClassic;
         private bool _started, _finish;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -61,6 +61,9 @@ namespace FFXU.Modding
             test._doSensor = GameSettings.HasFlag(cmdArgs, "boss-bars-sensor");
             test._doPeers = GameSettings.HasFlag(cmdArgs, "boss-bars-peers");
             test._doPhases = GameSettings.HasFlag(cmdArgs, "boss-bars-phases");
+            test._doKill = GameSettings.HasFlag(cmdArgs, "boss-bars-kill");
+            test._doOverkill = GameSettings.HasFlag(cmdArgs, "boss-bars-overkill");
+            test._ovStyle = GameSettings.Arg("boss-bars-ov-style") ?? "";
             test._forceClassic = test._mode == "classic" || GameSettings.HasFlag(cmdArgs, "boss-bars-classic");
             try { test.PrepareFolders(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -157,6 +160,7 @@ namespace FFXU.Modding
             Debug.Log($"ffx selftest boss-bars: loaded (classic={LiveLook.Classic}, settings={mod.DeclaredSettings.Count})");
 
             if (_doPeers) mods.Host.SetModSettingValue(ModId, "multiboss_layout", "peers");
+            if (!string.IsNullOrEmpty(_ovStyle)) mods.Host.SetModSettingValue(ModId, "overkill_style", _ovStyle);
 
             if (GameSettings.Arg("battle") is not { Length: > 0 } battleArg)
             {
@@ -297,7 +301,7 @@ namespace FFXU.Modding
             }
 
             // Optional attack + 60 fps clip recording (verifies HP drop, chip trail, damage float in motion)
-            if (_doAttack || _clipSeconds > 0)
+            if ((_doAttack || _clipSeconds > 0) && !_doKill && !_doOverkill)
             {
                 int beforeHp = 0;
                 string atkBladeId = _doPeers ? "peer_1_blade" : "boss_blade";
@@ -350,6 +354,13 @@ namespace FFXU.Modding
                     yield return clipCo;
                     Debug.Log($"ffx selftest boss-bars: clip {clipDir} frames={clip.Kept} median={clip.Median:F1}ms p95={clip.P95:F1}ms");
                 }
+            }
+
+            // Optional kill / overkill live verification + 60 fps clip (lane B338)
+            if (_doKill || _doOverkill)
+            {
+                yield return CaptureKillOrOverkill(host, mods, expectBoss, _doOverkill, deadline);
+                if (_finish) yield break;
             }
 
             // Optional multi-form phase progression (e.g. Yunalesca forms 1 -> 2 -> 3 Final Form via Supercharge + AutoBattle)
@@ -441,6 +452,125 @@ namespace FFXU.Modding
             }
             host.Game.SetSpeed(1.0);
             if (host.View.Current is { } endSnap && endSnap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
+        }
+
+        private IEnumerator CaptureKillOrOverkill(GameHost host, ModRuntime mods, bool expectBoss, bool wantOverkill, double deadline)
+        {
+            const int F2Supercharge = 0x3c;
+            const int F4AutoBattle = 0x3e;
+            string bladeId = _doPeers ? "peer_1_blade" : "boss_blade";
+
+            if (wantOverkill)
+            {
+                // Turn on Supercharge (F2) so the attack hits for 9,999 -> guaranteed overkill on bosses and fiends
+                if (host.View.Current is { } s0 && !s0.Boosters.Powerup)
+                {
+                    host.Tap(F2Supercharge);
+                    yield return new WaitForSecondsRealtime(0.25f);
+                }
+            }
+            else if (expectBoss)
+            {
+                // Chip the boss down under AutoBattle at x8 until HP <= 220 so the finishing blow is a plain kill (non-overkill)
+                mods.HudView.TryGetBarState(ModId, bladeId, out _, out _, out int hpStart, out _, out _);
+                if (hpStart > 220)
+                {
+                    host.Game.SetSpeed(8.0);
+                    double nextTap = 0.0;
+                    double chipDeadline = Math.Min(deadline - 20.0, Time.realtimeSinceStartupAsDouble + 75.0);
+                    while (Time.realtimeSinceStartupAsDouble < chipDeadline)
+                    {
+                        var snap = host.View.Current;
+                        if (snap == null || !snap.World.Battle) break;
+                        if (mods.HudView.TryGetBarState(ModId, bladeId, out _, out _, out int hpCur, out _, out _) && hpCur <= 220)
+                            break;
+                        double now = Time.realtimeSinceStartupAsDouble;
+                        if (now >= nextTap)
+                        {
+                            nextTap = now + 0.45;
+                            if (!snap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
+                            else SelfTestInput.TapIfIdle(host, ConfirmKey, 2);
+                        }
+                        yield return null;
+                    }
+                    // Turn off AutoBattle and return to 1x speed at the next command window
+                    double offEnd = Time.realtimeSinceStartupAsDouble + 15.0;
+                    double offTap = 0.0;
+                    while (Time.realtimeSinceStartupAsDouble < offEnd)
+                    {
+                        var snap = host.View.Current;
+                        if (snap == null || !snap.World.Battle) break;
+                        if (snap.Boosters.AutoBattle)
+                        {
+                            double now = Time.realtimeSinceStartupAsDouble;
+                            if (now >= offTap) { offTap = now + 0.45; host.Tap(F4AutoBattle); }
+                        }
+                        else if (snap.Menus.BattleWindow != 0) break;
+                        yield return null;
+                    }
+                    host.Game.SetSpeed(1.0);
+                    yield return new WaitForSecondsRealtime(0.4f);
+                }
+            }
+
+            // Wait for command window if battle is still open (unless chip already landed a kill!)
+            int clipDur = _clipSeconds > 0 ? _clipSeconds : (wantOverkill ? 8 : 5);
+            string clipDir = Path.Combine(_shots, _shotTag + (wantOverkill ? "-overkill-clip" : "-kill-clip"));
+            var clip = new FrameClip();
+            Coroutine clipCo = StartCoroutine(clip.Record(clipDir, clipDur));
+
+            bool sawFloat = false;
+            ModHudFloatKind expectedKind = wantOverkill ? ModHudFloatKind.Overkill : ModHudFloatKind.Kill;
+            HudFloatSample seenSample = default;
+            double killSeenAt = -1.0;
+            bool shotPeak = false, shotBurn = false;
+            double actDeadline = Math.Min(deadline - 5.0, Time.realtimeSinceStartupAsDouble + Math.Max(14.0, clipDur + 6.0));
+            double nextAttackAt = Time.realtimeSinceStartupAsDouble + 0.25;
+            bool confirmedAttack = false;
+
+            while (Time.realtimeSinceStartupAsDouble < actDeadline)
+            {
+                double now = Time.realtimeSinceStartupAsDouble;
+                if (!sawFloat && mods.HudView.TryFindLiveFloat(ModId, now, out var sample, expectedKind))
+                {
+                    sawFloat = true;
+                    seenSample = sample;
+                    killSeenAt = now;
+                    Debug.Log($"ffx selftest boss-bars: observed {sample.Kind} float value={sample.Value} style={sample.OverkillStyle} scale={sample.BaseScale:F2} kt={sample.Kt:F3}s");
+                }
+                if (sawFloat)
+                {
+                    double elapsed = now - killSeenAt;
+                    if (!shotPeak && elapsed >= (wantOverkill ? 0.30 : 0.22))
+                    {
+                        shotPeak = true;
+                        yield return Shot(_shotTag + (wantOverkill ? "-ov-peak" : "-kill-peak"));
+                    }
+                    if (wantOverkill && !shotBurn && elapsed >= 2.85)
+                    {
+                        shotBurn = true;
+                        yield return Shot(_shotTag + "-ov-burn");
+                    }
+                    if (elapsed >= (wantOverkill ? 3.8 : 1.6)) break;
+                }
+                else if (host.View.Current is { } s && s.World.Battle && s.Menus.BattleWindow != 0 && now >= nextAttackAt)
+                {
+                    host.TapUpdates(ConfirmKey, 1);
+                    if (!confirmedAttack) { confirmedAttack = true; nextAttackAt = now + 0.35; }
+                    else { confirmedAttack = false; nextAttackAt = now + 1.8; }
+                }
+                yield return null;
+            }
+
+            yield return clipCo;
+            Debug.Log($"ffx selftest boss-bars: clip {clipDir} frames={clip.Kept} median={clip.Median:F1}ms p95={clip.P95:F1}ms");
+
+            if (!sawFloat)
+            {
+                Finish(false, $"expected {expectedKind} float never appeared (liveFloats={mods.HudView.LiveFloatCount(Time.realtimeSinceStartupAsDouble)}, detached={mods.HudView.DetachedFloatCount(Time.realtimeSinceStartupAsDouble)})");
+                yield break;
+            }
+            Debug.Log($"ffx selftest boss-bars: {(wantOverkill ? "overkill" : "kill")} verified ({seenSample.Kind} -{seenSample.Value})");
         }
 
         private static ProfilerRecorder Recorder(string name)

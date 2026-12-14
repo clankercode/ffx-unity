@@ -416,6 +416,7 @@ namespace FFXU.Modding
     {
         public const int ChipSparkCount = 14;
         public const int ShardCount = 30;
+        public const int BurnEmberCount = 34;
         public const int FlareSparkCount = 16;
 
         public readonly struct Spark
@@ -440,6 +441,9 @@ namespace FFXU.Modding
             SSpin = new float[ShardCount], SSz = new float[ShardCount], SLife = new float[ShardCount];
         private static readonly bool[] SH = new bool[ShardCount];
 
+        private static readonly float[] EU = new float[BurnEmberCount], ED0 = new float[BurnEmberCount],
+            ELife = new float[BurnEmberCount], ERise = new float[BurnEmberCount], EDr = new float[BurnEmberCount], ER = new float[BurnEmberCount];
+
         private static readonly float[] FU = new float[FlareSparkCount], FLife = new float[FlareSparkCount],
             FRise = new float[FlareSparkCount], FR = new float[FlareSparkCount];
 
@@ -459,6 +463,12 @@ namespace FFXU.Modding
                 SU[i] = Rnd(); SVx[i] = (Rnd() - 0.5f) * 150f; SVy[i] = -60f - 110f * Rnd();
                 SSpin[i] = (Rnd() - 0.5f) * 900f; SSz[i] = 4f + 7f * Rnd();
                 SLife[i] = 0.6f + 0.5f * Rnd(); SH[i] = Rnd() > 0.4f;
+            }
+            seed = 23;
+            for (int i = 0; i < BurnEmberCount; i++)
+            {
+                EU[i] = Rnd(); ED0[i] = Rnd() * 0.14f; ELife[i] = 0.6f + 0.5f * Rnd();
+                ERise[i] = 22f + 30f * Rnd(); EDr[i] = (Rnd() - 0.5f) * 18f; ER[i] = 1.0f + 2.0f * Rnd();
             }
             seed = 31;
             for (int i = 0; i < FlareSparkCount; i++)
@@ -500,6 +510,21 @@ namespace FFXU.Modding
             return new Shard(x, y, SSz[i] * (1f - 0.4f * p) * s, SSpin[i] * sec * Mathf.Deg2Rad, (1f - p) * (1f - p), SH[i]);
         }
 
+        /// <summary>Deterministic burn-away ember rising off the burning epithet or Look D OVERKILL word (seed 23, matching HpPhase.ember).</summary>
+        public static Spark BurnEmber(int i, double tSec, float x0, float w, float yBase, float s)
+        {
+            if (i < 0 || i >= BurnEmberCount) return default;
+            double age = tSec - EU[i] * HudPhaseAnim.BurnSpan - ED0[i];
+            if (age < 0.0 || age > ELife[i]) return default;
+            float p = (float)(age / ELife[i]);
+            return new Spark(
+                x0 + EU[i] * w + EDr[i] * p * s,
+                yBase - (5f + ERise[i] * p) * s,
+                ER[i] * s,
+                Mathf.Min(1f, p * 6f) * (1f - p),
+                EU[i] > 0.5f);
+        }
+
         public static Spark FlareSpark(int i, double tSec, float xa, float xb, float y, float s)
         {
             double born = HudPhaseAnim.FlareAt + FU[i] * HudPhaseAnim.FlareDur * 0.9;
@@ -514,7 +539,10 @@ namespace FFXU.Modding
     /// <summary>Boss phase transition timeline (3.22 s) and 0-HP shatter clock (seconds).</summary>
     public sealed class HudPhaseAnim
     {
-        public const double BurnTotal = 0.84, AshDur = 0.70, IgniteAt = 0.56, IgniteDur = 0.70;
+        public const double BurnSpan = 0.42, BurnLen = 0.42;
+        public const double BurnTotal = BurnSpan + BurnLen, AshDur = 0.70, IgniteAt = 0.56, IgniteDur = 0.70;
+        public const uint BurnHot = 0xFF8A2A, BurnAsh = 0x5A1A08;
+        public const float BurnHotAt = 0.45f;
         public const double StrikeAt = 0.82, StrikeTotal = 0.70, FlareAt = 0.82, FlareDur = 0.90, FlareFade = 0.22;
         public const double SweepFade = 0.20, DeathFlashDur = 0.52, ShatterDur = 1.20;
         public const double SurgeAt = HudBarAnim.RefillDelay + HudBarAnim.RefillDuration; // 2.60 s
@@ -558,6 +586,22 @@ namespace FFXU.Modding
         public double SinceZero(double now) => now - _zero;
         public bool Active(double now) { double t = now - _start; return t >= 0.0 && t < EndDur; }
         public bool Shattering(double now) { double t = now - _zero; return t >= 0.0 && t < ShatterDur; }
+
+        /// <summary>Per-glyph left-to-right burn-away curve (matching HpPhase.burn: stagger BurnSpan, per-glyph BurnLen, rise 3 units).</summary>
+        public static void BurnGlyph(int i, int n, double tSec, out float a, out float dy, out float heat)
+        {
+            double p = (tSec - (n > 0 ? (double)i / n : 0.0) * BurnSpan) / BurnLen;
+            float q = HudGeom.Clamp01(p);
+            a = 1f - HudGeom.Smooth(p);
+            dy = -3f * q;
+            heat = q;
+        }
+
+        /// <summary>Burning glyph heat colour ramp: rgb -> BurnHot at BurnHotAt -> dark ember BurnAsh (matching HpPhase.burn_rgb).</summary>
+        public static uint BurnRgb(uint rgb, float heat) =>
+            heat < BurnHotAt
+                ? HudGeom.MixRgb(rgb, BurnHot, heat / BurnHotAt)
+                : HudGeom.MixRgb(BurnHot, BurnAsh, (heat - BurnHotAt) / (1f - BurnHotAt));
 
         public static float DeathFlash(double tz) => tz < 0.0 || tz >= DeathFlashDur ? 0f : 0.5f * (float)(1.0 - tz / DeathFlashDur);
 
@@ -610,6 +654,10 @@ namespace FFXU.Modding
         public void Reset() { _alpha = 0.0; _last = _hideAt = double.NaN; }
         public float Alpha => (float)_alpha;
 
+        /// <summary>True while a group should keep rendering: either normally wanted, or holding past battle-end / hide for live floats.</summary>
+        public static bool ShouldHold(bool showPlace, bool visible, bool hidden, bool keepForFloats, double keepSec, bool everShown) =>
+            (showPlace && visible) || (!hidden && keepForFloats && keepSec > 0.0 && everShown);
+
         public float Update(bool show, bool ending, double now, double fadeDur, double holdDur, double keepSec = 0.0)
         {
             double dt = double.IsNaN(_last) ? 0.0 : Math.Max(0.0, now - _last);
@@ -632,35 +680,41 @@ namespace FFXU.Modding
     /// <summary>Four Overkill float styles (0 D Crimson Radiance default, 1 A Gilded Break, 2 B Crimson Shatter, 3 C Radiant).</summary>
     public sealed class HudOverkillStyle
     {
+        /// <summary>Cinzel's cap height per em (CSS px): Look D's OVERKILL word is centred on its caps (HpOverkillLayout.WORD_CAP).</summary>
+        public const float WordCap = 0.70f;
+
         public string Key, Label;
         public double DurSec, StampSec, FlashSec, ShakeSec, BurstSec;
         public float FadeOutFrom, Rise, ScalePeak, ScaleRest, BloomR, ShakePx, BurstR, TagPx;
-        public uint Top, Bottom, Glow, BurstRgb, TagRgb;
+        public uint Top, Bottom, Glow, Hot = 0xFFFFFF, BurstRgb, TagRgb;
         public int BurstCount;
         public bool Rays, Ring, HasWordActor;
         public double WordDurSec, WordTauSec, WordTauPxSec, WordLsAccFrom, WordLsAccTo, WordFadeSec;
-        public float WordPxFrom, WordPxTo, WordLsEm, WordLsV0, WordLsV1, WordBehindA;
+        public float WordPxFrom, WordPxTo, WordLsEm, WordLsV0, WordLsV1, WordHaloMax, WordBurnDim, WordBehindA;
         public uint WordRgbFrom, WordRgbTo;
 
         public double TotalSec => HasWordActor ? Math.Max(DurSec, WordDurSec) : DurSec;
+        public double WordFadeFrom => WordDurSec - WordFadeSec;
 
         public static readonly HudOverkillStyle CrimsonRadiance = new HudOverkillStyle
         {
             Key = "D", Label = "Crimson Radiance", DurSec = 2.10, FadeOutFrom = 0.66f, Rise = 36f,
             StampSec = 0.24, ScalePeak = 1.80f, ScaleRest = 1.52f,
-            Top = 0xFFE4DC, Bottom = 0xE0304E, Glow = 0xFF2A3A, FlashSec = 0.20, BloomR = 58f,
+            Top = 0xFFE4DC, Bottom = 0xE0304E, Glow = 0xFF2A3A, Hot = 0xFFFFFF, FlashSec = 0.20, BloomR = 58f,
             ShakePx = 3f, ShakeSec = 0.28, BurstCount = 18, BurstR = 56f, BurstSec = 0.62, Rays = true, BurstRgb = 0xFFB48A,
             Ring = true, TagRgb = 0xFFD98A, TagPx = 15f,
-            HasWordActor = true, WordDurSec = 3.42, WordTauSec = 0.42, WordPxFrom = 15f, WordPxTo = 30f, WordTauPxSec = 0.48,
+            HasWordActor = true, WordDurSec = 2.58 + HudPhaseAnim.BurnSpan + HudPhaseAnim.BurnLen,
+            WordTauSec = 0.42, WordPxFrom = 15f, WordPxTo = 30f, WordTauPxSec = 0.48,
             WordLsEm = 0.213f, WordLsV0 = 0.0333f, WordLsV1 = 0.667f, WordLsAccFrom = 1.50, WordLsAccTo = 2.40,
-            WordFadeSec = 0.84, WordBehindA = 0.78f, WordRgbFrom = 0xFFD98A, WordRgbTo = 0xFF9A2A,
+            WordHaloMax = 4.4f, WordFadeSec = HudPhaseAnim.BurnSpan + HudPhaseAnim.BurnLen, WordBurnDim = 0.35f,
+            WordBehindA = 0.78f, WordRgbFrom = 0xFFD98A, WordRgbTo = 0xFF9A2A,
         };
 
         public static readonly HudOverkillStyle GildedBreak = new HudOverkillStyle
         {
             Key = "A", Label = "Gilded Break", DurSec = 1.70, FadeOutFrom = 0.62f, Rise = 26f,
             StampSec = 0.26, ScalePeak = 1.60f, ScaleRest = 1.38f,
-            Top = 0xFFF6D8, Bottom = 0xF3B53A, Glow = 0xFF9A2A, FlashSec = 0.18, BloomR = 46f,
+            Top = 0xFFF6D8, Bottom = 0xF3B53A, Glow = 0xFF9A2A, Hot = 0xFFFFFF, FlashSec = 0.18, BloomR = 46f,
             ShakePx = 3f, ShakeSec = 0.26, BurstCount = 18, BurstR = 60f, BurstSec = 0.70, Rays = false, BurstRgb = 0xFFD27A,
             Ring = true, TagRgb = 0xFFDF8A, TagPx = 13f,
         };
@@ -669,7 +723,7 @@ namespace FFXU.Modding
         {
             Key = "B", Label = "Crimson Shatter", DurSec = 1.70, FadeOutFrom = 0.62f, Rise = 22f,
             StampSec = 0.22, ScalePeak = 1.75f, ScaleRest = 1.42f,
-            Top = 0xFFE4DC, Bottom = 0xE0304E, Glow = 0xFF2A3A, FlashSec = 0.14, BloomR = 52f,
+            Top = 0xFFE4DC, Bottom = 0xE0304E, Glow = 0xFF2A3A, Hot = 0xFFFFFF, FlashSec = 0.14, BloomR = 52f,
             ShakePx = 5f, ShakeSec = 0.32, BurstCount = 24, BurstR = 74f, BurstSec = 0.52, Rays = true, BurstRgb = 0xFF8A86,
             Ring = false, TagRgb = 0xFF9C86, TagPx = 13f,
         };
@@ -678,7 +732,7 @@ namespace FFXU.Modding
         {
             Key = "C", Label = "Radiant", DurSec = 1.90, FadeOutFrom = 0.60f, Rise = 32f,
             StampSec = 0.32, ScalePeak = 1.45f, ScaleRest = 1.32f,
-            Top = 0xFFFFFF, Bottom = 0xFFDF8A, Glow = 0xFFE7A0, FlashSec = 0.24, BloomR = 64f,
+            Top = 0xFFFFFF, Bottom = 0xFFDF8A, Glow = 0xFFE7A0, Hot = 0xFFFFFF, FlashSec = 0.24, BloomR = 64f,
             ShakePx = 0f, ShakeSec = 0.0, BurstCount = 10, BurstR = 44f, BurstSec = 0.90, Rays = false, BurstRgb = 0xFFF0C0,
             Ring = true, TagRgb = 0xFFF0C0, TagPx = 13f,
         };
@@ -722,36 +776,84 @@ namespace FFXU.Modding
             a = 0.7f * (1f - u) * (1f - u);
         }
 
-        public void BurstParticle(int i, double kt, out float x, out float y, out float r, out float a, out float ang)
+        /// <summary>Classic tag (looks A/B/C): fades in over 120 ms after a 40 ms delay, striking in from 1.6x spacing over 220 ms.</summary>
+        public void TagAt(double kt, out float a, out float spread)
         {
-            if (i < 0 || i >= BurstCount || kt < 0.0 || kt >= BurstSec) { x = y = r = a = ang = 0f; return; }
+            float u = HudGeom.EaseOutCubic((kt - 0.04) / 0.22);
+            a = HudGeom.Smooth((kt - 0.04) / 0.12);
+            spread = 1f + 0.6f * (1f - u);
+        }
+
+        public void BurstParticle(int i, double kt, out float x, out float y, out float r, out float a, out float ang) =>
+            BurstParticle(i, kt, out x, out y, out r, out a, out ang, out _);
+
+        public void BurstParticle(int i, double kt, out float x, out float y, out float r, out float a, out float ang, out float dist)
+        {
+            if (i < 0 || i >= BurstCount || kt < 0.0 || kt >= BurstSec) { x = y = r = a = ang = dist = 0f; return; }
             float u = (float)(kt / BurstSec);
             ang = i * 2.39996f + 0.37f * Mathf.Sin(i * 12.9898f);
             float sf = Mathf.Sin(i * 78.233f) * 43758.547f;
             float sp = 0.55f + 0.45f * (sf - Mathf.Floor(sf));
-            float d = BurstR * sp * HudGeom.EaseOutCubic(u);
-            x = Mathf.Cos(ang) * d * 1.6f;
-            y = Mathf.Sin(ang) * d * 0.75f - 6f * u;
+            dist = BurstR * sp * HudGeom.EaseOutCubic(u);
+            x = Mathf.Cos(ang) * dist * 1.6f;
+            y = Mathf.Sin(ang) * dist * 0.75f - 6f * u;
             a = (1f - HudGeom.Smooth((u - 0.35f) / 0.65f)) * HudGeom.Smooth(u / 0.06f);
             r = (Rays ? 1.1f : 1.6f + 1.2f * (1f - sp)) * (1f - 0.5f * u);
         }
 
-        public void WordAt(double kt, out float a, out float travel, out float px, out float lsEm, out uint rgb)
+        /// <summary>Letter spacing added by <paramref name="kt"/> seconds (em): integral of C1 smoothstep speed ramp (HpOverkillWordStyle.widen).</summary>
+        public float Widen(double kt)
         {
-            if (!HasWordActor || kt < 0.0 || kt >= WordDurSec) { a = travel = px = lsEm = 0f; rgb = TagRgb; return; }
-            travel = (float)(1.0 - Math.Exp(-kt / WordTauSec));
-            float aIn = HudGeom.Smooth((kt - 0.02) / 0.14);
-            double fadeFrom = WordDurSec - WordFadeSec;
-            float burnFade = 1f - HudGeom.Smooth((kt - fadeFrom) / WordFadeSec);
-            a = aIn * burnFade * (1f + (WordBehindA - 1f) * travel);
-            px = WordPxFrom + (WordPxTo - WordPxFrom) * (float)(1.0 - Math.Exp(-kt / WordTauPxSec));
+            if (!HasWordActor || kt <= 0.0) return 0f;
             double w = WordLsAccTo - WordLsAccFrom;
             double x = Math.Clamp((kt - WordLsAccFrom) / w, 0.0, 1.0);
             double extra = w * (x * x * x - x * x * x * x * 0.5) + Math.Max(0.0, kt - WordLsAccTo);
-            lsEm = WordLsEm + (float)(WordLsV0 * kt + (WordLsV1 - WordLsV0) * extra);
+            return (float)(WordLsV0 * kt + (WordLsV1 - WordLsV0) * extra);
+        }
+
+        /// <summary>Spacing widening rate (em/s) at <paramref name="kt"/> seconds (HpOverkillWordStyle.widen_speed).</summary>
+        public float WidenSpeed(double kt) =>
+            !HasWordActor ? 0f : WordLsV0 + (WordLsV1 - WordLsV0) * HudGeom.Smooth((kt - WordLsAccFrom) / (WordLsAccTo - WordLsAccFrom));
+
+        public void WordAt(double kt, out float a, out float travel, out float px, out float lsEm, out uint rgb) =>
+            WordAt(kt, out a, out travel, out px, out lsEm, out _, out rgb);
+
+        public void WordAt(double kt, out float a, out float travel, out float px, out float lsEm, out float halo, out uint rgb)
+        {
+            if (!HasWordActor || kt < 0.0 || kt >= WordDurSec) { a = travel = px = lsEm = halo = 0f; rgb = TagRgb; return; }
+            travel = kt <= 0.0 ? 0f : (float)(1.0 - Math.Exp(-kt / WordTauSec));
+            float aIn = HudGeom.Smooth((kt - 0.02) / 0.14);
+            a = aIn * (1f - WordBurnDim * HudGeom.Smooth((kt - WordFadeFrom) / WordFadeSec)) * (1f + (WordBehindA - 1f) * travel);
+            px = WordPxFrom + (WordPxTo - WordPxFrom) * (float)(1.0 - Math.Exp(-kt / WordTauPxSec));
+            lsEm = WordLsEm + Widen(kt);
+            halo = WordHaloMax * travel * travel;
             float ct = HudGeom.Smooth(kt / (WordDurSec * 0.8));
             rgb = HudGeom.MixRgb(WordRgbFrom, WordRgbTo, ct);
         }
+
+        public float WordAlphaAt(double kt)
+        {
+            if (!HasWordActor || kt < 0.0 || kt >= WordDurSec) return 0f;
+            float travel = kt <= 0.0 ? 0f : (float)(1.0 - Math.Exp(-kt / WordTauSec));
+            float aIn = HudGeom.Smooth((kt - 0.02) / 0.14);
+            return aIn * (1f - WordBurnDim * HudGeom.Smooth((kt - WordFadeFrom) / WordFadeSec)) * (1f + (WordBehindA - 1f) * travel);
+        }
+
+        /// <summary>Glyph <paramref name="i"/> of <paramref name="n"/> at <paramref name="kt"/> seconds: whole before WordFadeFrom, then burns left-to-right.</summary>
+        public void WordGlyph(int i, int n, double kt, out float a, out float dy, out float heat) =>
+            HudPhaseAnim.BurnGlyph(i, n, kt - WordFadeFrom, out a, out dy, out heat);
+
+        /// <summary>Look D word caps centre Y (pixels, matching HpOverkillLayout.word_centre: spawn 3 units over stamping number -> final number centre).</summary>
+        public float WordCentreY(float travel, float restBaselineY, float nsz, float s)
+        {
+            float px0 = (HasWordActor ? WordPxFrom : TagPx) * s;
+            float spawn = restBaselineY - nsz * ScaleAt(0.0) - 3f * s - px0 * WordCap * 0.5f;
+            float end = restBaselineY - Rise * s - nsz * ScaleRest * 0.42f;
+            return spawn + (end - spawn) * travel;
+        }
+
+        /// <summary>Look D word centre X (pixels, fixed at the number's rest centre so stamp scale and shake never move it).</summary>
+        public float WordCenterX(float rx, float lw) => rx - lw * ScaleRest * 0.5f;
     }
 
     /// <summary>One live floating damage/heal/kill/overkill label sample.</summary>
@@ -796,12 +898,15 @@ namespace FFXU.Modding
         private int _countFrom, _countTo;
         private double _countStart = double.NegativeInfinity;
         private bool _countSeen;
+        public float LastAnchorX, LastAnchorY;
+        public bool HasLastAnchor;
 
         public void Reset()
         {
             Array.Clear(_s, 0, _s.Length);
             _countSeen = false;
             _countStart = double.NegativeInfinity;
+            HasLastAnchor = false;
         }
 
         public void SetCountTarget(int hp, double now, bool snap)
@@ -827,7 +932,7 @@ namespace FFXU.Modding
             return Mathf.RoundToInt(_countFrom + (_countTo - _countFrom) * HudGeom.EaseOutCubic(t / CountSec));
         }
 
-        public void Spawn(int value, ModHudFloatKind kind, int overkillStyle, float baseScale, float ax, float ay, double now)
+        public void Spawn(int value, ModHudFloatKind kind, int overkillStyle, float baseScale, float ax, float ay, double now, bool promote = false)
         {
             if (value == 0) return;
             int newest = -1;
@@ -837,19 +942,35 @@ namespace FFXU.Modding
                     && (newest < 0 || _s[i].Born > _s[newest].Born))
                     newest = i;
             }
-            if (newest >= 0 && now - _s[newest].Last <= MergeSec
-                && Math.Sign(_s[newest].Value) == Math.Sign(value)
-                && (_s[newest].Kind == ModHudFloatKind.Hit || _s[newest].Kind == ModHudFloatKind.Heal))
+            // Late overkill promotion: upgrade a freshly spawned plain Kill slot in-place without doubling its value.
+            if (kind == ModHudFloatKind.Overkill && newest >= 0 && _s[newest].Kind == ModHudFloatKind.Kill
+                && (promote ? now - _s[newest].Last <= 0.60 : (now - _s[newest].Last <= 0.25 && Math.Abs(_s[newest].Value) == Math.Abs(value))))
             {
-                _s[newest].Value += value;
+                _s[newest].Kind = ModHudFloatKind.Overkill;
+                _s[newest].KillAt = now;
                 _s[newest].Last = now;
-                if (kind == ModHudFloatKind.Kill || kind == ModHudFloatKind.Overkill)
-                {
-                    _s[newest].Kind = kind;
-                    _s[newest].KillAt = now;
-                    _s[newest].OverkillStyle = overkillStyle;
-                }
+                _s[newest].OverkillStyle = overkillStyle;
+                if (Math.Abs(value) > Math.Abs(_s[newest].Value)) _s[newest].Value = value;
                 return;
+            }
+            if (newest >= 0 && !promote && now - _s[newest].Last <= MergeSec)
+            {
+                bool newestIsHeal = _s[newest].Kind == ModHudFloatKind.Heal;
+                bool incomingIsHeal = kind == ModHudFloatKind.Heal;
+                bool mergeableKind = (newestIsHeal && incomingIsHeal)
+                    || (_s[newest].Kind == ModHudFloatKind.Hit && !incomingIsHeal);
+                if (mergeableKind)
+                {
+                    _s[newest].Value += value;
+                    _s[newest].Last = now;
+                    if (kind == ModHudFloatKind.Kill || kind == ModHudFloatKind.Overkill)
+                    {
+                        _s[newest].Kind = kind;
+                        _s[newest].KillAt = now;
+                        _s[newest].OverkillStyle = overkillStyle;
+                    }
+                    return;
+                }
             }
 
             int flying = 0, oldest = -1;
@@ -921,29 +1042,33 @@ namespace FFXU.Modding
             if (!Live(i, now)) return false;
             var s = _s[i];
             double age = now - s.Born;
+            double p = age / DurSec;
             var ov = HudOverkillStyle.Of(s.OverkillStyle);
             double d = s.Kind == ModHudFloatKind.Overkill ? Math.Max(DurSec, ov.DurSec) : DurSec;
             double pf = (now - s.Last) / d;
             float fo = s.Kind == ModHudFloatKind.Overkill ? ov.FadeOutFrom : FadeOutFrom;
             float a = HudGeom.Smooth(age / FadeInSec) * (1f - HudGeom.Smooth(Math.Min(1.0, (pf - fo) / (1.0 - fo))));
+            if (pf >= 1.0) a = 0f;
             if (!double.IsPositiveInfinity(s.Retire))
                 a *= 1f - HudGeom.Smooth((now - s.Retire) / RetireSec);
 
-            float push = 0f;
+            float kt = (s.Kind == ModHudFloatKind.Hit || s.Kind == ModHudFloatKind.Heal || double.IsNaN(s.KillAt))
+                ? 0f : (float)Math.Max(0.0, now - s.KillAt);
+            float startEase = HudGeom.Smooth(age / (FadeInSec * 1.5));
+            float dy = s.Kind == ModHudFloatKind.Overkill
+                ? -(ov.Rise * HudGeom.EaseOutCubic((kt - ov.StampSec) / (d - ov.StampSec)) * startEase)
+                : -(RisePx * HudGeom.EaseOutCubic(p) * startEase);
             for (int j = 0; j < Slots; j++)
             {
                 if (j == i || !Live(j, now) || _s[j].Born <= s.Born) continue;
-                push += PushPx * HudGeom.EaseOutCubic((now - _s[j].Born) / PushSec);
+                dy -= PushPx * HudGeom.EaseOutCubic((now - _s[j].Born) / PushSec);
             }
-            float rise = s.Kind == ModHudFloatKind.Overkill ? ov.Rise : RisePx;
-            float dy = -(rise * HudGeom.EaseOutCubic(age / d) + push);
-            float kt = double.IsNaN(s.KillAt) ? 0f : (float)Math.Max(0.0, now - s.KillAt);
             float scale = s.Kind == ModHudFloatKind.Overkill
                 ? ov.ScaleAt(kt)
-                : 1f + (ScalePeak - 1f) * (1f - HudGeom.EaseOutCubic((now - s.Last) / 0.18));
-            float glow = 0.55f * (1f - HudGeom.Smooth((now - s.Last) / 0.55));
+                : 1f + (ScalePeak - 1f) * HudGeom.EaseOutCubic(p / 0.35);
+            float glow = s.Kind == ModHudFloatKind.Overkill ? a : 0.55f * a;
             sample = new HudFloatSample(s.Value, dy, a, scale, glow, s.Kind, kt, s.OverkillStyle, s.BaseScale, s.AnchorX, s.AnchorY);
-            return a > 0.002f || (s.Kind == ModHudFloatKind.Overkill && ov.HasWordActor && kt < ov.WordDurSec);
+            return a > 0.002f || (s.Kind == ModHudFloatKind.Overkill && ov.HasWordActor && ov.WordAlphaAt(kt) > 0.002f);
         }
 
         private bool Live(int i, double now)
@@ -957,6 +1082,85 @@ namespace FFXU.Modding
             if (s.Kind != ModHudFloatKind.Overkill) return DurSec;
             var ov = HudOverkillStyle.Of(s.OverkillStyle);
             return Math.Max(DurSec, ov.TotalSec);
+        }
+    }
+
+    /// <summary>
+    /// Fixed-capacity pool of orphaned <see cref="HudFloatChannel"/>s whose owning bar or group was removed while a
+    /// float was still in flight, so killing blows and overkill animations always play out in full (zero per-frame alloc).
+    /// </summary>
+    public sealed class HudDetachedFloatPool
+    {
+        public const int MaxDetached = 16;
+
+        public struct Entry
+        {
+            public string ModId;
+            public HudFloatChannel Channel;
+            public Rect DrawnRect;
+            public float Scale, DefAx, DefAy;
+            public bool Active;
+        }
+
+        private readonly Entry[] _entries = new Entry[MaxDetached];
+
+        public int Capacity => MaxDetached;
+        public ref Entry At(int index) => ref _entries[index];
+
+        public void Detach(string modId, HudFloatChannel channel, Rect drawnRect, float scale, float defAx, float defAy, double now)
+        {
+            if (channel == null || channel.Remaining(now) <= 0.0) return;
+            int pick = -1;
+            double minRem = double.MaxValue;
+            for (int i = 0; i < MaxDetached; i++)
+            {
+                if (!_entries[i].Active || _entries[i].Channel == null || _entries[i].Channel.Remaining(now) <= 0.0)
+                {
+                    pick = i;
+                    break;
+                }
+                double r = _entries[i].Channel.Remaining(now);
+                if (r < minRem) { minRem = r; pick = i; }
+            }
+            if (pick < 0) pick = 0;
+            _entries[pick] = new Entry
+            {
+                ModId = modId ?? "",
+                Channel = channel,
+                DrawnRect = drawnRect,
+                Scale = scale > 0f ? scale : 1f,
+                DefAx = defAx,
+                DefAy = defAy,
+                Active = true,
+            };
+        }
+
+        public void Prune(double now)
+        {
+            for (int i = 0; i < MaxDetached; i++)
+            {
+                if (_entries[i].Active && (_entries[i].Channel == null || _entries[i].Channel.Remaining(now) <= 0.0))
+                    _entries[i] = default;
+            }
+        }
+
+        public void ClearMod(string modId)
+        {
+            for (int i = 0; i < MaxDetached; i++)
+            {
+                if (_entries[i].Active && string.Equals(_entries[i].ModId, modId, StringComparison.Ordinal))
+                    _entries[i] = default;
+            }
+        }
+
+        public void Clear() => Array.Clear(_entries, 0, MaxDetached);
+
+        public int ActiveCount(double now)
+        {
+            int n = 0;
+            for (int i = 0; i < MaxDetached; i++)
+                if (_entries[i].Active && _entries[i].Channel != null && _entries[i].Channel.Remaining(now) > 0.0) n++;
+            return n;
         }
     }
 

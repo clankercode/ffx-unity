@@ -26,6 +26,7 @@ function M.new()
     row = {},
     threat = {},
     dmg_accum = {},
+    overkill_seen = {},
     joint_until = -1e18,
     od_held = {},
     fiends = {},
@@ -66,6 +67,7 @@ function M.battle_start(st, scene, now_ms)
   st.row = {}
   st.threat = {}
   st.dmg_accum = {}
+  st.overkill_seen = {}
   st.joint_until = -1e18
   st.od_held = {}
   st.fiends = {}
@@ -91,6 +93,7 @@ function M.drop(st)
   st.row = {}
   st.threat = {}
   st.dmg_accum = {}
+  st.overkill_seen = {}
   st.joint_until = -1e18
   st.od_held = {}
   st.fiends = {}
@@ -142,6 +145,12 @@ local function is_helper_slot(st, slot)
     if st.helpers[i].slot == slot then return true end
   end
   return false
+end
+
+-- Record an overkill word/flag cue (from ffxu.on("damage", who, 0, "overkill"))
+function M.note_overkill(st, target_slot)
+  if not st.open or not target_slot then return end
+  st.overkill_seen[target_slot] = true
 end
 
 -- Record a damage event (from ffxu.on("damage", ...))
@@ -233,6 +242,43 @@ end
 local function observe_bar(st, bar, by_slot, is_main, role_tag)
   local a = by_slot[bar.slot]
   if not a then
+    local dealt = st.dmg_accum[bar.slot] or 0
+    local ok_seen = st.overkill_seen[bar.slot] == true
+    -- A killed boss/co-boss/helper can leave STAT_INBATTLE (+0xdc8 = 0) on the same tick its HP hits 0:
+    -- when damage or an overkill cue landed on this live slot, finish the kill and float its damage.
+    if bar.hp > 0 and (dealt > 0 or ok_seen) then
+      st.dmg_accum[bar.slot] = 0
+      st.overkill_seen[bar.slot] = nil
+      local shown = (dealt >= bar.hp) and dealt or bar.hp
+      bar.hp = 0
+      bar.present = false
+      bar.targeted = false
+      bar.kill_seq = bar.kill_seq + 1
+      bar.kill_shown = shown
+      bar.kill_overkill = ok_seen
+      st.events[#st.events + 1] = {
+        type = ok_seen and "overkill" or "kill",
+        role = role_tag,
+        slot = bar.slot,
+        value = shown,
+        revealed = bar.revealed,
+      }
+      return true
+    end
+    -- Late overkill popup arriving one or two ticks after a vanished kill promotes the live kill float.
+    if bar.hp <= 0 and bar.kill_seq > 0 and not bar.kill_overkill and ok_seen then
+      st.overkill_seen[bar.slot] = nil
+      bar.kill_overkill = true
+      st.events[#st.events + 1] = {
+        type = "overkill",
+        role = role_tag,
+        slot = bar.slot,
+        value = bar.kill_shown,
+        revealed = bar.revealed,
+        promote = true,
+      }
+      return true
+    end
     if bar.present then
       bar.present = false
       bar.targeted = false
@@ -257,8 +303,12 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
 
   local revealed = a.revealed == true
   local targeted = a.targeted == true
+  local ok_seen = st.overkill_seen[bar.slot] == true
+  local ok_now = (a.overkill == true) or ok_seen
+  local late_ok = bar.hp <= 0 and hp <= 0 and bar.kill_seq > 0 and not bar.kill_overkill and ok_now
   local changed = (hp ~= bar.hp) or (max_hp ~= bar.max_hp) or (not bar.present)
     or (stage ~= bar.stage) or (revealed ~= bar.revealed) or (targeted ~= bar.targeted)
+    or late_ok
 
   if not changed then return false end
 
@@ -267,21 +317,34 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
   if hp ~= bar.hp or max_hp ~= bar.max_hp then
     st.dmg_accum[bar.slot] = 0
   end
+  if ok_seen then
+    st.overkill_seen[bar.slot] = nil
+  end
 
   local new_max_kills = new_max and (is_main or cat.is_pagoda(bar.monster_id))
-  local killed = prev_hp > 0 and (hp <= 0 or (new_max_kills and (dealt > 0 or a.overkill)))
+  local killed = prev_hp > 0 and (hp <= 0 or (new_max_kills and (dealt > 0 or ok_now)))
 
   if killed then
     local shown = (dealt >= prev_hp) and dealt or prev_hp
     bar.kill_seq = bar.kill_seq + 1
     bar.kill_shown = shown
-    bar.kill_overkill = (a.overkill == true)
+    bar.kill_overkill = ok_now
     st.events[#st.events + 1] = {
       type = bar.kill_overkill and "overkill" or "kill",
       role = role_tag,
       slot = bar.slot,
       value = shown,
       revealed = revealed or bar.revealed,
+    }
+  elseif late_ok then
+    bar.kill_overkill = true
+    st.events[#st.events + 1] = {
+      type = "overkill",
+      role = role_tag,
+      slot = bar.slot,
+      value = bar.kill_shown,
+      revealed = revealed or bar.revealed,
+      promote = true,
     }
   elseif not new_max then
     local delta = hp - prev_hp
@@ -449,6 +512,7 @@ function M.update(st, enemies, now_ms)
       st.co = co
       st.helpers = helpers
       st.dmg_accum = {}
+      st.overkill_seen = {}
       st.primary = 1
       st.primary_since = now_ms or 0
       st.row = {}
@@ -558,11 +622,16 @@ function M.update(st, enemies, now_ms)
       elseif prev and prev.live and prev.monster_id == a.monster_id then
         local dealt = st.dmg_accum[a.slot] or 0
         st.dmg_accum[a.slot] = 0
+        local ok_now = (a.overkill == true) or (st.overkill_seen[a.slot] == true)
+        st.overkill_seen[a.slot] = nil
         local killed = (a.hp or 0) <= 0
         if killed then
           local shown = (dealt >= prev.hp) and dealt or prev.hp
+          prev.kill_seq = (prev.kill_seq or 0) + 1
+          prev.kill_shown = shown
+          prev.kill_overkill = ok_now
           st.events[#st.events + 1] = {
-            type = a.overkill and "overkill" or "kill",
+            type = ok_now and "overkill" or "kill",
             role = "fiend",
             slot = a.slot,
             value = shown,
@@ -573,22 +642,59 @@ function M.update(st, enemies, now_ms)
         prev.live = false
         prev.targeted = false
         changed = true
+      elseif prev and not prev.live and prev.monster_id == a.monster_id
+          and (prev.kill_seq or 0) > 0 and not prev.kill_overkill
+          and ((a.overkill == true) or (st.overkill_seen[a.slot] == true)) then
+        st.overkill_seen[a.slot] = nil
+        prev.kill_overkill = true
+        st.events[#st.events + 1] = {
+          type = "overkill",
+          role = "fiend",
+          slot = a.slot,
+          value = prev.kill_shown or 0,
+          revealed = (a.revealed == true) or prev.revealed,
+          promote = true,
+        }
+        changed = true
       end
     end
   end
 
-  -- Mark any vanished fiends as non-live
+  -- Mark any vanished fiends as non-live (or promote a vanished fiend's recent kill on late overkill)
   for slot, f in pairs(st.fiends) do
     if f.live and not active_slots[slot] then
       local dealt = st.dmg_accum[slot] or 0
       st.dmg_accum[slot] = 0
+      local ok_seen = st.overkill_seen[slot] == true
+      st.overkill_seen[slot] = nil
       local shown = (dealt >= f.hp) and dealt or f.hp
       if shown > 0 then
-        st.events[#st.events + 1] = { type = "kill", role = "fiend", slot = slot, value = shown, revealed = f.revealed }
+        f.kill_seq = (f.kill_seq or 0) + 1
+        f.kill_shown = shown
+        f.kill_overkill = ok_seen
+        st.events[#st.events + 1] = {
+          type = ok_seen and "overkill" or "kill",
+          role = "fiend",
+          slot = slot,
+          value = shown,
+          revealed = f.revealed,
+        }
       end
       f.hp = 0
       f.live = false
       f.targeted = false
+      changed = true
+    elseif not f.live and (f.kill_seq or 0) > 0 and not f.kill_overkill and st.overkill_seen[slot] then
+      st.overkill_seen[slot] = nil
+      f.kill_overkill = true
+      st.events[#st.events + 1] = {
+        type = "overkill",
+        role = "fiend",
+        slot = slot,
+        value = f.kill_shown or 0,
+        revealed = f.revealed,
+        promote = true,
+      }
       changed = true
     end
   end

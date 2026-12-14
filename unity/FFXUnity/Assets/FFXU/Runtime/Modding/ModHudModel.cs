@@ -375,6 +375,7 @@ namespace FFXU.Modding
         public ModHudFloatKind Kind;
         public int OverkillStyle; // 0 D Crimson Radiance, 1 A Gilded Break, 2 B Crimson Shatter, 3 C Radiant
         public float Scale;
+        public bool Promote;
         public long Seq;
     }
 }

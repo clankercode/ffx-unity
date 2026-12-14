@@ -12,7 +12,7 @@ using UnityEngine.UIElements;
 
 namespace FFXU.Modding
 {
-    internal sealed class ModHudView
+    public sealed class ModHudView
     {
         private const int MaxVerts = 24000;
         private const int MaxIndices = 48000;
@@ -20,9 +20,14 @@ namespace FFXU.Modding
         private const int MaxBackIndices = 8192;
         private const int MaxGlassVerts = 256;
         private const int MaxGlassIndices = 512;
+        private const int MaxFrontVerts = 6144;
+        private const int MaxFrontIndices = 12288;
         private const int MaxFollowInputs = 16;
         private const int MaxChannelsPerGroup = 8;
         private const int MaxPooledLabels = 256;
+        private static readonly string[] OverkillLetters = { "O", "V", "E", "R", "K", "I", "L", "L" };
+        // Cinzel Bold glyph advances (in em) so per-letter OVERKILL spacing matches the font's Roman proportions.
+        private static readonly float[] OverkillLetterEm = { 0.84f, 0.68f, 0.58f, 0.67f, 0.68f, 0.35f, 0.56f, 0.56f };
 
         // Herald palette constants
         private const uint ColGold = 0xF3B53A, ColCrimson = 0xE0304E, ColRim = 0x8E93B4, ColRimDead = 0x6E7186;
@@ -36,9 +41,9 @@ namespace FFXU.Modding
             internal GroupState Parent;
             internal readonly HudFadeAnim Fade = new HudFadeAnim();
             internal Rect DrawnRect, EasedRect;
-            internal bool HasEased, Shown;
-            internal float FollowOffset;
-            internal bool FollowPlaced;
+            internal bool HasEased, Shown, EverShown;
+            internal float FollowOffset, LastHeadX, LastHeadY, LastDepth;
+            internal bool FollowPlaced, HasLastHead;
             internal float FollowAlpha = 1f;
             internal double ShakeStart = double.NegativeInfinity;
             internal int SeenShakeSeq;
@@ -115,6 +120,36 @@ namespace FFXU.Modding
             internal bool HasGrad, Outline, Watermark, Used;
             internal int Align = -1;
             internal float OutlineWidth = -1f;
+            internal float HaloRadius = -1f;
+            internal uint HaloColor = uint.MaxValue;
+        }
+
+        private sealed class HudOverlayCanvas : VisualElement
+        {
+            internal readonly Vertex[] Verts = new Vertex[MaxFrontVerts];
+            internal readonly ushort[] Indices = new ushort[MaxFrontIndices];
+            internal int VertCount, IndexCount;
+
+            internal HudOverlayCanvas()
+            {
+                name = "mod-hud-front-canvas";
+                pickingMode = PickingMode.Ignore;
+                style.position = Position.Absolute;
+                style.left = 0; style.top = 0; style.right = 0; style.bottom = 0;
+                generateVisualContent += OnGenerate;
+            }
+
+            internal new void Clear() { VertCount = 0; IndexCount = 0; }
+
+            private void OnGenerate(MeshGenerationContext ctx)
+            {
+                if (VertCount > 0 && IndexCount > 0)
+                {
+                    var m = ctx.Allocate(VertCount, IndexCount);
+                    for (int i = 0; i < VertCount; i++) m.SetNextVertex(Verts[i]);
+                    for (int i = 0; i < IndexCount; i++) m.SetNextIndex(Indices[i]);
+                }
+            }
         }
 
         private sealed class HudMeshCanvas : VisualElement
@@ -192,6 +227,8 @@ namespace FFXU.Modding
         private readonly List<ModHudPlate> _gonePlates = new List<ModHudPlate>();
         private readonly List<ModHudText> _goneTexts = new List<ModHudText>();
         private readonly List<PooledLabel> _labels = new List<PooledLabel>(64);
+        private readonly List<PooledLabel> _underLabels = new List<PooledLabel>(16);
+        private readonly HudDetachedFloatPool _detached = new HudDetachedFloatPool();
         private readonly List<Rect> _hudAvoid = new List<Rect>(16);
         private readonly Rect[] _hudAvoidArr = new Rect[16];
         private readonly HudFollowLayout.Input[] _followIn = new HudFollowLayout.Input[MaxFollowInputs];
@@ -199,6 +236,7 @@ namespace FFXU.Modding
         private readonly GroupState[] _followGroups = new GroupState[MaxFollowInputs];
         private readonly int[] _floatCachedVals = new int[32];
         private readonly string[] _floatCachedStrs = new string[32];
+        private readonly float[] _wordGx = new float[8];
 
         // Reusable polygon scratch buffers (zero per-frame alloc)
         private readonly Vector2[] _polyA = new Vector2[16];
@@ -209,19 +247,20 @@ namespace FFXU.Modding
         private readonly Vector2[] _curvePts = new Vector2[32];
         private readonly Vector2[] _ringPts = new Vector2[50];
 
-        private VisualElement _rootLayer, _labelLayer;
+        private VisualElement _rootLayer, _underLabelLayer, _labelLayer;
         private HudMeshCanvas _canvas;
+        private HudOverlayCanvas _frontCanvas;
         private int _hudVersion = -1;
         private long _lastFloatSeq;
         private double _lastNow = double.NaN;
         private float _canvasW, _canvasH;
-        private bool _canvasHadContent;
+        private bool _canvasHadContent, _frontHadContent;
 
         internal int ShownGroups { get; private set; }
         internal int ShownBars { get; private set; }
         internal int ShownPlates { get; private set; }
 
-        internal ModHudView(ModHost host) => _host = host;
+        public ModHudView(ModHost host) => _host = host;
 
         private bool Attach()
         {
@@ -234,11 +273,18 @@ namespace FFXU.Modding
             UiOrder.AddUnderGameUi(root, _rootLayer);
             _canvas = new HudMeshCanvas();
             _rootLayer.Add(_canvas);
+            _underLabelLayer = new VisualElement { name = "mod-hud-under-labels", pickingMode = PickingMode.Ignore };
+            _underLabelLayer.style.position = Position.Absolute;
+            _underLabelLayer.style.left = 0; _underLabelLayer.style.top = 0; _underLabelLayer.style.right = 0; _underLabelLayer.style.bottom = 0;
+            _rootLayer.Add(_underLabelLayer);
             _labelLayer = new VisualElement { name = "mod-hud-labels", pickingMode = PickingMode.Ignore };
             _labelLayer.style.position = Position.Absolute;
             _labelLayer.style.left = 0; _labelLayer.style.top = 0; _labelLayer.style.right = 0; _labelLayer.style.bottom = 0;
             _rootLayer.Add(_labelLayer);
+            _frontCanvas = new HudOverlayCanvas();
+            _rootLayer.Add(_frontCanvas);
             _labels.Clear();
+            _underLabels.Clear();
             _hudVersion = -1;
             return true;
         }
@@ -248,7 +294,8 @@ namespace FFXU.Modding
             if (!Attach()) return;
             double dt = double.IsNaN(_lastNow) ? 0.0 : Math.Max(0.0, Math.Min(0.25, now - _lastNow));
             _lastNow = now;
-            if (_hudVersion != _host.HudVersion) SyncModels();
+            bool modelsDirty = _hudVersion != _host.HudVersion;
+            if (modelsDirty) SyncAddModels();
 
             _canvasW = _rootLayer.layout.width;
             _canvasH = _rootLayer.layout.height;
@@ -256,9 +303,13 @@ namespace FFXU.Modding
             if (_canvasW <= 1f || _canvasH <= 1f) return;
 
             ConsumeFloats(now);
+            if (modelsDirty) DetachAndRemoveGoneModels(now);
+            PruneDetached(now);
 
             _canvas.Clear();
+            _frontCanvas.Clear();
             for (int i = 0; i < _labels.Count; i++) _labels[i].Used = false;
+            for (int i = 0; i < _underLabels.Count; i++) _underLabels[i].Used = false;
 
             float scale = Mathf.Max(0.35f, _canvasH / 1080f);
             bool anyGlass = false;
@@ -282,8 +333,10 @@ namespace FFXU.Modding
                 gs.Scale = scale;
                 gs.Shown = false;
                 bool showPlace = !hidden && Wanted(g.Show, battle, gameMenu);
-                double keep = g.KeepForFloats ? MaxChannelRemaining(gs, now) : 0.0;
-                gs.Alpha = gs.Fade.Update(showPlace && g.Visible, g.Ending || !showPlace, now, g.FadeDuration, g.HoldDuration, keep);
+                double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, now) : 0.0;
+                bool wantShow = HudFadeAnim.ShouldHold(showPlace, g.Visible, hidden, g.KeepForFloats, keep, gs.EverShown);
+                gs.Alpha = gs.Fade.Update(wantShow, g.Ending || !showPlace || !g.Visible, now, g.FadeDuration, g.HoldDuration, keep);
+                if (gs.Alpha > 0.002f) gs.EverShown = true;
                 if (g.ShakeSeq != gs.SeenShakeSeq) { gs.SeenShakeSeq = g.ShakeSeq; gs.ShakeStart = now; }
                 if (g.SwapSeq != gs.SeenSwapSeq) { gs.SeenSwapSeq = g.SwapSeq; gs.SwapStart = now; }
                 ComputeShake(gs, now);
@@ -292,7 +345,23 @@ namespace FFXU.Modding
 
                 if (g.Follow >= 0)
                 {
-                    if (followCount < MaxFollowInputs && TryProjectBattler(g.Follow, out float hx, out float hy, out float depth))
+                    bool projected = TryProjectBattler(g.Follow, out float hx, out float hy, out float depth);
+                    if (projected)
+                    {
+                        gs.LastHeadX = hx;
+                        gs.LastHeadY = hy;
+                        gs.LastDepth = depth;
+                        gs.HasLastHead = true;
+                    }
+                    else if (gs.HasLastHead && (g.Ending || keep > 0.0))
+                    {
+                        // Keep a dying/dead fiend pinned at its last head point so its kill/overkill float plays out cleanly.
+                        hx = gs.LastHeadX;
+                        hy = gs.LastHeadY;
+                        depth = gs.LastDepth;
+                        projected = true;
+                    }
+                    if (followCount < MaxFollowInputs && projected)
                     {
                         float w = g.Width * scale, h = g.Height * scale;
                         if (gs.Plates.Count > 0 && _plates.TryGetValue(gs.Plates[0], out var ps))
@@ -387,10 +456,28 @@ namespace FFXU.Modding
                 DrawGroup(gs, now, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
             }
 
+            // Pass 4: draw detached floats that outlived removed bars/groups
+            if (!hidden)
+            {
+                int detachedCacheIdx = 16;
+                for (int i = 0; i < _detached.Capacity; i++)
+                {
+                    ref var e = ref _detached.At(i);
+                    if (!e.Active || e.Channel == null) continue;
+                    DrawFloatChannel(e.Channel, e.DrawnRect, e.Scale, e.DefAx, e.DefAy, now, 1f, ref detachedCacheIdx);
+                }
+            }
+
             // Hide unused pooled labels
             for (int i = 0; i < _labels.Count; i++)
             {
                 var pl = _labels[i];
+                if (!pl.Used && pl.Container.style.display != DisplayStyle.None)
+                    pl.Container.style.display = DisplayStyle.None;
+            }
+            for (int i = 0; i < _underLabels.Count; i++)
+            {
+                var pl = _underLabels[i];
                 if (!pl.Used && pl.Container.style.display != DisplayStyle.None)
                     pl.Container.style.display = DisplayStyle.None;
             }
@@ -406,6 +493,12 @@ namespace FFXU.Modding
             {
                 _canvas.MarkDirtyRepaint();
                 _canvasHadContent = hasContent;
+            }
+            bool frontContent = _frontCanvas.VertCount > 0;
+            if (frontContent || _frontHadContent)
+            {
+                _frontCanvas.MarkDirtyRepaint();
+                _frontHadContent = frontContent;
             }
         }
 
@@ -1377,120 +1470,283 @@ namespace FFXU.Modding
 
         // ---- Floating Damage / Heal / Kill / Overkill Numbers -------------------------------------------------------
 
-        private void DrawFloats(GroupState gs, double now, float alpha)
+        private void ResolveChannelAnchor(GroupState gs, string chName, HudFloatChannel ch, out float defAx, out float defAy)
         {
             float s = gs.Scale;
             Rect gr = gs.DrawnRect;
+            defAx = gs.Model.Follow >= 0 ? gr.xMax - 6f * s : gr.xMax - 10f * s;
+            defAy = gs.Model.Follow >= 0 ? gr.y + 14.5f * s : gr.y + 66f * s;
+
+            for (int ti = 0; ti < gs.Texts.Count; ti++)
+            {
+                var tx = gs.Texts[ti];
+                if (string.Equals(tx.FloatChannel, chName, StringComparison.Ordinal))
+                {
+                    defAx = HudGeom.FloatChannelAnchorX(gr, tx, s);
+                    if (tx.Align == 2 && !string.IsNullOrEmpty(tx.Suffix)
+                        && _texts.TryGetValue(tx, out var lts) && lts.SuffixMeasuredWidth > 1f)
+                    {
+                        defAx = gr.xMax + tx.X * s - lts.SuffixMeasuredWidth - 2f * s;
+                    }
+                    defAy = gr.y + tx.Y * s;
+                    ch.LastAnchorX = defAx;
+                    ch.LastAnchorY = defAy;
+                    ch.HasLastAnchor = true;
+                    return;
+                }
+            }
+
+            // Match plate by id (co_1, helper_1, fiend_p_21) or sole plate in a fiend follow-group
+            ModHudPlate matchedPlate = null;
+            for (int pi = 0; pi < gs.Plates.Count; pi++)
+            {
+                var p = gs.Plates[pi];
+                if (string.Equals(p.Id, chName, StringComparison.Ordinal)) { matchedPlate = p; break; }
+            }
+            if (matchedPlate == null && gs.Plates.Count == 1) matchedPlate = gs.Plates[0];
+            if (matchedPlate != null && _plates.TryGetValue(matchedPlate, out var ps))
+            {
+                float x0 = gs.Model.Follow >= 0 ? gr.x : gr.x + matchedPlate.X * s;
+                float y0 = gs.Model.Follow >= 0 ? gr.y : gr.y + matchedPlate.Y * s;
+                float w = gs.Model.Follow >= 0 ? gr.width : matchedPlate.Width * s;
+                float h = gs.Model.Follow >= 0 ? gr.height : matchedPlate.Height * s;
+                float x1 = x0 + w, y1 = y0 + h;
+                if (matchedPlate.Style == ModHudPlateStyle.CoBoss)
+                {
+                    float rightEdge = x1 - 16f * s;
+                    float maxW = 0f;
+                    if (matchedPlate.ShowMaxHp && matchedPlate.MaxHp > 0)
+                    {
+                        float maxSize = Mathf.Max(10f, matchedPlate.MaxSize * s);
+                        string maxStr = HudTextFormat.CachedSlashMax(matchedPlate.MaxHp, ref ps.CachedMaxVal, ref ps.CachedMaxStr);
+                        maxW = EstimateTextWidth(maxStr, maxSize, 0f);
+                    }
+                    defAx = rightEdge - maxW - (maxW > 0f ? 2f * s : 0f);
+                    defAy = y0 + 20f * s;
+                }
+                else if (matchedPlate.Style == ModHudPlateStyle.Ink)
+                {
+                    float inset = 2f * s;
+                    float ix0 = x0 + inset, ix1 = x1 - inset;
+                    float by0 = y0 + 2f * s, by1 = y1 - 2f * s;
+                    float iw = Mathf.Max(4f, ix1 - ix0);
+                    float tip = Mathf.Min(11f * s, iw * 0.25f);
+                    float padL = ix0 + tip + 2f * s, padR = ix1 - tip - 2f * s;
+                    float hpSize = Mathf.Max(10f, matchedPlate.HpSize * s);
+                    string hpStr = matchedPlate.MaxHp > 0 ? HudTextFormat.CachedNumber(matchedPlate.Hp, ref ps.CachedHpVal, ref ps.CachedHpStr) : "";
+                    float hpW = EstimateTextWidth(hpStr, hpSize, 0.3f * s);
+                    float compRight = (padL + padR + hpW) * 0.5f;
+                    defAx = compRight + (padR - compRight) * ps.FullFactor;
+                    float ly = by1 - 5f * s;
+                    defAy = by0 + (ly - by0) * 0.80f;
+                }
+                else
+                {
+                    float bx0 = x0 + 2f * s, bx1 = x1 - 2f * s, by1 = y1 - 2f * s;
+                    bool hasText = (matchedPlate.Style == ModHudPlateStyle.Tile && (matchedPlate.ShowName || matchedPlate.ShowHp))
+                        || matchedPlate.Style == ModHudPlateStyle.Numbers;
+                    float by0 = by1 - (hasText ? 4f : 6f) * s;
+                    defAx = bx1 - 4f * s;
+                    defAy = by0 - 2f * s;
+                }
+                ch.LastAnchorX = defAx;
+                ch.LastAnchorY = defAy;
+                ch.HasLastAnchor = true;
+                return;
+            }
+
+            if (ch.HasLastAnchor)
+            {
+                defAx = ch.LastAnchorX;
+                defAy = ch.LastAnchorY;
+            }
+            else
+            {
+                ch.LastAnchorX = defAx;
+                ch.LastAnchorY = defAy;
+                ch.HasLastAnchor = true;
+            }
+        }
+
+        private void DrawFloats(GroupState gs, double now, float alpha)
+        {
             int cacheIdx = 0;
             foreach (var kv in gs.Channels)
             {
-                string chName = kv.Key;
                 var ch = kv.Value;
-                float defAx = gs.Model.Follow >= 0 ? gr.xMax - 6f * s : gr.xMax - 10f * s;
-                float defAy = gs.Model.Follow >= 0 ? gr.y + 2f * s : gr.y + 66f * s;
-                for (int ti = 0; ti < gs.Texts.Count; ti++)
+                ResolveChannelAnchor(gs, kv.Key, ch, out float defAx, out float defAy);
+                DrawFloatChannel(ch, gs.DrawnRect, gs.Scale, defAx, defAy, now, alpha, ref cacheIdx);
+            }
+        }
+
+        private void DrawFloatChannel(HudFloatChannel ch, Rect gr, float s, float defAx, float defAy, double now, float alpha, ref int cacheIdx)
+        {
+            for (int i = 0; i < HudFloatChannel.Slots; i++)
+            {
+                if (!ch.Sample(i, now, out var l)) continue;
+                float sc = l.BaseScale;
+                float us = sc * s;
+                float baseFont = Mathf.Max(10f, 21f * us);
+                float baseAx = (l.AnchorX == 0f && l.AnchorY == 0f) ? defAx : (l.AnchorX < 0f ? gr.xMax + l.AnchorX * s : gr.x + l.AnchorX * s);
+                float restAy = (l.AnchorX == 0f && l.AnchorY == 0f) ? defAy : gr.y + l.AnchorY * s;
+                float ay = restAy + l.Dy * us;
+                int ci = (cacheIdx++) % _floatCachedVals.Length;
+                int signedVal = l.Kind == ModHudFloatKind.Heal ? Math.Abs(l.Value) : -Math.Abs(l.Value);
+                string txt = HudTextFormat.CachedSignedDelta(signedVal, ref _floatCachedVals[ci], ref _floatCachedStrs[ci]);
+
+                if (l.Kind == ModHudFloatKind.Overkill)
                 {
-                    var tx = gs.Texts[ti];
-                    if (string.Equals(tx.FloatChannel, chName, StringComparison.Ordinal))
+                    var ov = HudOverkillStyle.Of(l.OverkillStyle);
+                    float la = l.Alpha * alpha;
+                    ov.Shake(l.Kt, out float sx, out float sy);
+                    float ox = sx * us, oy = sy * us;
+                    float nx = baseAx + ox, ny = ay + oy;
+                    float h = baseFont * l.Scale;
+                    float restNumW = EstimateTextWidth(txt, baseFont, 0.4f * us);
+                    float scaledW = restNumW * l.Scale;
+                    float cx = nx - scaledW * 0.5f;
+                    float cy = ny - h * 0.42f;
+
+                    // 1. Dual elliptical radial bloom behind overkill number (matching BarRenderer.HpBars.cs glow_fan)
+                    ov.Bloom(l.Kt, out float ba, out float br);
+                    if (ba > 0.004f && la > 0.002f)
                     {
-                        defAx = HudGeom.FloatChannelAnchorX(gr, tx, s);
-                        if (tx.Align == 2 && !string.IsNullOrEmpty(tx.Suffix)
-                            && _texts.TryGetValue(tx, out var lts) && lts.SuffixMeasuredWidth > 1f)
-                        {
-                            defAx = gr.xMax + tx.X * s - lts.SuffixMeasuredWidth - 2f * s;
-                        }
-                        defAy = gr.y + tx.Y * s;
-                        break;
+                        float rxb = (scaledW * 0.5f + ov.BloomR * us) * br;
+                        float ryb = (h * 0.6f + ov.BloomR * 0.45f * us) * br;
+                        AddGlowFan(cx, cy, rxb, ryb, ov.Glow, 0.55f * ba * la);
+                        AddGlowFan(cx, cy, rxb * 0.55f, ryb * 0.55f, ov.Hot, 0.35f * ba * la);
                     }
-                }
-                for (int i = 0; i < HudFloatChannel.Slots; i++)
-                {
-                    if (!ch.Sample(i, now, out var l)) continue;
-                    float sc = l.BaseScale;
-                    float baseFont = Mathf.Max(10f, 21f * sc * s);
-                    float ax = (l.AnchorX == 0f && l.AnchorY == 0f) ? defAx : (l.AnchorX < 0f ? gr.xMax + l.AnchorX * s : gr.x + l.AnchorX * s);
-                    float ay = ((l.AnchorX == 0f && l.AnchorY == 0f) ? defAy : gr.y + l.AnchorY * s) + l.Dy * sc * s;
-                    int ci = cacheIdx++ % _floatCachedVals.Length;
-                    int signedVal = l.Kind == ModHudFloatKind.Heal ? Math.Abs(l.Value) : -Math.Abs(l.Value);
-                    string txt = HudTextFormat.CachedSignedDelta(signedVal, ref _floatCachedVals[ci], ref _floatCachedStrs[ci]);
 
-                    if (l.Kind == ModHudFloatKind.Overkill)
+                    // 2. Expanding elliptical ring with tapering stroke (matching BarRenderer.HpBars.cs ellipse)
+                    ov.RingAt(l.Kt, out float rr, out float ra);
+                    if (ra > 0.004f && la > 0.002f)
                     {
-                        var ov = HudOverkillStyle.Of(l.OverkillStyle);
-                        ov.Shake(l.Kt, out float sx, out float sy);
-                        float nx = ax + sx * sc * s, ny = ay + sy * sc * s;
-                        float numSize = baseFont * l.Scale;
-                        float numW = EstimateTextWidth(txt, numSize, 0.4f * s);
-                        float cx = nx - numW * 0.5f, cy = ny - numSize * 0.48f;
+                        float rxr = (scaledW * 0.5f + 10f * us) + ov.BloomR * 1.3f * us * rr;
+                        float ryr = h * 0.55f + ov.BloomR * 0.5f * us * rr;
+                        float rw = Mathf.Max(1f, 2.2f * (1f - rr) * us + 0.6f);
+                        AddEllipseOutline(cx, cy, rxr, ryr, rw, HudGeom.Rgb(ov.BurstRgb, ra * la), 40);
+                    }
 
-                        // Bloom behind overkill number
-                        ov.Bloom(l.Kt, out float ba, out float br);
-                        if (ba > 0.01f)
+                    // 3. Look D: OVERKILL word actor strictly BEHIND the number (_underLabelLayer)
+                    if (ov.HasWordActor)
+                    {
+                        ov.WordAt(l.Kt, out float wa, out float travel, out float wpx, out float lsEm, out float wHalo, out uint wrgb);
+                        if (wa > 0.004f)
                         {
-                            float rad = ov.BloomR * br * sc * s;
-                            for (int k = 3; k >= 1; k--)
-                                AddCircle(cx, cy, rad * (k / 3f), HudGeom.Rgb(ov.Glow, 0.14f * ba * alpha), 18);
+                            float baseWSize = Mathf.Max(10f, ov.WordPxTo * us);
+                            float curWSize = Mathf.Max(10f, wpx * us);
+                            float wk = curWSize / baseWSize;
+                            float tls = lsEm * wpx * us;
+                            float tw = 0f;
+                            for (int gi = 0; gi < OverkillLetters.Length; gi++)
+                            {
+                                _wordGx[gi] = tw;
+                                float adv = OverkillLetterEm[gi] * baseWSize * wk;
+                                tw += adv + (gi < OverkillLetters.Length - 1 ? tls : 0f);
+                            }
+                            float wcx = ov.WordCenterX(baseAx, restNumW);
+                            float wcy = ov.WordCentreY(travel, restAy, baseFont, us);
+                            float wx0 = wcx - tw * 0.5f;
+                            float wbl = wcy + curWSize * HudOverkillStyle.WordCap * 0.5f;
+                            float wty = wbl - curWSize * 0.92f;
+                            // Step back while the crimson number is readable; come forward as the number fades
+                            float waEff = wa * alpha * (1f - 0.5f * travel * l.Alpha);
+                            float haloPx = wHalo * us;
+
+                            for (int gi = 0; gi < OverkillLetters.Length; gi++)
+                            {
+                                ov.WordGlyph(gi, OverkillLetters.Length, l.Kt, out float ga, out float gdy, out float gheat);
+                                if (ga <= 0.004f) continue;
+                                float letterA = waEff * ga;
+                                if (letterA <= 0.003f) continue;
+                                uint gcol = HudPhaseAnim.BurnRgb(wrgb, gheat);
+                                PlaceLabel(OverkillLetters[gi], "cinzel", baseWSize, 0f, gcol, letterA,
+                                    wx0 + _wordGx[gi], wty + gdy * us, 0, true, false, wk, wk, 0f,
+                                    underLayer: true, haloRadius: haloPx, haloColor: gcol);
+                            }
+
+                            // Rising burn-away embers during the last 840 ms (drawn OVER text on _frontCanvas)
+                            if (l.Kt >= ov.WordFadeFrom)
+                            {
+                                double bt = l.Kt - ov.WordFadeFrom;
+                                for (int ei = 0; ei < HudSparks.BurnEmberCount; ei++)
+                                {
+                                    var em = HudSparks.BurnEmber(ei, bt, wx0, tw, wbl, us);
+                                    if (em.A <= 0.01f) continue;
+                                    AddFrontCircle(em.X, em.Y, em.R * 3.2f, HudGeom.Rgb(0xFF8A2A, em.A * 0.22f * alpha), 12);
+                                    AddFrontCircle(em.X, em.Y, em.R * 1.8f, HudGeom.Rgb(0xFF8A2A, em.A * 0.30f * alpha), 10);
+                                    AddFrontCircle(em.X, em.Y, Mathf.Max(0.8f, em.R), HudGeom.Rgb(em.Hot ? 0xFFE7A0u : 0xFFB25Au, em.A * alpha), 8);
+                                }
+                            }
                         }
-                        // Expanding ring
-                        ov.RingAt(l.Kt, out float rr, out float ra);
-                        if (ra > 0.01f)
-                            AddCircleOutline(cx, cy, (numW * 0.5f + 10f * s + ov.BloomR * rr * sc * s) * 0.85f,
-                                Mathf.Max(1f, 2f * s), HudGeom.Rgb(ov.TagRgb, ra * alpha), 24);
-                        // Burst rays or embers
+                    }
+
+                    // 4. Overkill number itself: white-hot easing to vertical gradient (ov.Top -> ov.Bottom), soft glow, sub-pixel scale
+                    if (la > 0.002f)
+                    {
+                        float heat = ov.Heat(l.Kt);
+                        uint nTop = HudGeom.MixRgb(ov.Top, ov.Hot, heat);
+                        uint nBot = HudGeom.MixRgb(ov.Bottom, ov.Hot, heat * 0.85f);
+                        uint nMid = HudGeom.MixRgb(nTop, nBot, 0.55f);
+                        uint nLow = HudGeom.MixRgb(nTop, nBot, 0.80f);
+                        // Soft coloured glow tight behind the digits
+                        AddGlowFan(cx, cy, scaledW * 0.55f + 6f * us, h * 0.65f + 5f * us, ov.Glow, 0.34f * la);
+                        // Render at fixed peak font size and apply smooth sub-pixel transform scale so the stamp punch never snaps
+                        float peakFont = Mathf.Max(10f, baseFont * ov.ScalePeak);
+                        float nk = (baseFont * l.Scale) / peakFont;
+                        PlaceLabel(txt, "barlow", peakFont, 0.4f * us * ov.ScalePeak, nTop, la,
+                            nx, ny - peakFont * 0.94f * nk, 2, true, false, nk, nk, 0f,
+                            true, nMid, nLow, nBot);
+                    }
+
+                    // 5. Burst rays or embers drawn OVER the number (_frontCanvas, white-hot every 3rd particle)
+                    if (la > 0.002f)
+                    {
                         for (int k = 0; k < ov.BurstCount; k++)
                         {
-                            ov.BurstParticle(k, l.Kt, out float px, out float py, out float pr, out float pa, out float ang);
-                            if (pa <= 0.01f) continue;
-                            float bx = cx + px * sc * s, by = cy + py * sc * s;
+                            ov.BurstParticle(k, l.Kt, out float px, out float py, out float pr, out float pa, out float ang, out float dist);
+                            if (pa <= 0.004f) continue;
+                            float bx = cx + px * us, by = cy + py * us;
+                            uint pcol = (k % 3 == 0) ? ov.Hot : ov.BurstRgb;
+                            float paEff = pa * la;
                             if (ov.Rays)
                             {
-                                float len = 10f * sc * s;
-                                AddLine(bx, by, bx - Mathf.Cos(ang) * len, by - Mathf.Sin(ang) * len, Mathf.Max(1f, pr * s), HudGeom.Rgb(ov.BurstRgb, pa * alpha));
+                                float dx = Mathf.Cos(ang) * 1.6f, dy = Mathf.Sin(ang) * 0.75f;
+                                float dlen = Mathf.Sqrt(dx * dx + dy * dy);
+                                if (dlen > 1e-4f) { dx /= dlen; dy /= dlen; }
+                                float len = Mathf.Min(dist, 16f) * us;
+                                AddFrontLine(bx - dx * len, by - dy * len, bx, by, Mathf.Max(1f, pr * us), HudGeom.Rgb(pcol, paEff));
                             }
                             else
                             {
-                                AddCircle(bx, by, Mathf.Max(1f, pr * sc * s), HudGeom.Rgb(ov.BurstRgb, pa * alpha), 8);
+                                AddFrontCircle(bx, by, pr * 2.6f * us, HudGeom.Rgb(ov.Glow, 0.25f * paEff), 10);
+                                AddFrontCircle(bx, by, Mathf.Max(0.8f, pr * us), HudGeom.Rgb(pcol, paEff), 8);
                             }
-                        }
-                        // OVERKILL word actor (Crimson Radiance glides behind number, grows, widens, burns)
-                        if (ov.HasWordActor)
-                        {
-                            ov.WordAt(l.Kt, out float wa, out float travel, out float wpx, out float lsEm, out uint wrgb);
-                            if (wa > 0.01f)
-                            {
-                                float wSize = Mathf.Max(10f, wpx * sc * s);
-                                float restY = ay - l.Dy * sc * s;
-                                float spawnY = restY - baseFont * ov.ScaleAt(0.0) - 8f * sc * s;
-                                float endY = restY - ov.Rise * sc * s - baseFont * ov.ScaleRest * 0.42f;
-                                float wy = spawnY + (endY - spawnY) * travel;
-                                float wx = ax - EstimateTextWidth(txt, baseFont * ov.ScaleRest, 0.4f * s) * 0.5f;
-                                PlaceLabel("OVERKILL", "cinzel", wSize, lsEm * wSize, wrgb, wa * alpha,
-                                    wx, wy - wSize * 0.52f, 1, true, false, 1f, 1f, 0f);
-                            }
-                        }
-                        else if (l.Alpha > 0.01f)
-                        {
-                            float tSize = Mathf.Max(10f, ov.TagPx * sc * s);
-                            PlaceLabel("OVERKILL", "cinzel", tSize, 3.2f * sc * s, ov.TagRgb, l.Alpha * alpha,
-                                cx, ny - numSize - tSize * 0.9f, 1, true, false, 1f, 1f, 0f);
-                        }
-                        // Number itself
-                        if (l.Alpha > 0.01f)
-                        {
-                            uint nCol = HudGeom.MixRgb(ov.Top, 0xFFFFFF, ov.Heat(l.Kt));
-                            PlaceLabel(txt, "barlow", numSize, 0.4f * s, nCol, l.Alpha * alpha,
-                                nx, ny - numSize * 0.95f, 2, true, false, 1f, 1f, 0f);
                         }
                     }
-                    else if (l.Alpha > 0.005f)
+
+                    // 6. Classic tag (looks A / B / C): strikes in from 1.6x spacing after 40 ms delay, damped shake
+                    if (!ov.HasWordActor && la > 0.002f)
                     {
-                        uint topCol = l.Kind == ModHudFloatKind.Heal ? 0xD8FFF0u : 0xFFF6D8u;
-                        uint botCol = l.Kind == ModHudFloatKind.Heal ? 0x3CC489u : 0xF0A21Eu;
-                        float numSize = baseFont * l.Scale;
-                        PlaceLabel(txt, "barlow", numSize, 0.4f * s, topCol, l.Alpha * alpha,
-                            ax, ay - numSize * 0.94f, 2, true, false, 1f, 1f, 0f,
-                            true, HudGeom.MixRgb(topCol, botCol, 0.55f), HudGeom.MixRgb(topCol, botCol, 0.80f), botCol);
+                        ov.TagAt(l.Kt, out float tga, out float spread);
+                        if (tga > 0.004f)
+                        {
+                            float tSize = Mathf.Max(10f, ov.TagPx * us);
+                            float tls = 3.2f * us * spread;
+                            float tagBase = ny - h - 3f * us;
+                            PlaceLabel("OVERKILL", "cinzel", tSize, tls, ov.TagRgb, tga * la,
+                                cx + ox * 0.5f, tagBase - tSize * 0.94f, 1, true, false, 1f, 1f, 0f);
+                        }
                     }
+                }
+                else if (l.Alpha > 0.005f)
+                {
+                    uint topCol = l.Kind == ModHudFloatKind.Heal ? 0xD8FFF0u : 0xFFE8BCu;
+                    uint botCol = l.Kind == ModHudFloatKind.Heal ? 0x3CC489u : 0xFF8A3Cu;
+                    float numSize = baseFont * l.Scale;
+                    PlaceLabel(txt, "barlow", numSize, 0.4f * us, topCol, l.Alpha * alpha,
+                        baseAx, ay - numSize * 0.94f, 2, true, false, 1f, 1f, 0f,
+                        true, HudGeom.MixRgb(topCol, botCol, 0.55f), HudGeom.MixRgb(topCol, botCol, 0.80f), botCol);
                 }
             }
         }
@@ -1528,15 +1784,18 @@ namespace FFXU.Modding
 
         private float PlaceLabel(string text, string font, float size, float ls, uint rgb, float alpha,
             float x, float y, int align, bool outline, bool watermark, float sx, float sy, float maxW,
-            bool gradient = false, uint colorMid = 0, uint colorLow = 0, uint colorBot = 0)
+            bool gradient = false, uint colorMid = 0, uint colorLow = 0, uint colorBot = 0,
+            bool underLayer = false, float haloRadius = 0f, uint haloColor = 0)
         {
             if (string.IsNullOrEmpty(text) || alpha <= 0.002f) return 0f;
+            var pool = underLayer ? _underLabels : _labels;
+            var layer = underLayer ? _underLabelLayer : _labelLayer;
             PooledLabel pl = null;
-            for (int i = 0; i < _labels.Count; i++)
-                if (!_labels[i].Used) { pl = _labels[i]; break; }
+            for (int i = 0; i < pool.Count; i++)
+                if (!pool[i].Used) { pl = pool[i]; break; }
             if (pl == null)
             {
-                if (_labels.Count >= MaxPooledLabels) return 0f;
+                if (pool.Count >= MaxPooledLabels) return 0f;
                 var c = new VisualElement { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
                 c.style.position = Position.Absolute;
                 c.style.left = 0; c.style.top = 0;
@@ -1545,9 +1804,9 @@ namespace FFXU.Modding
                 var fill = MakeRawLabel();
                 c.Add(stroke);
                 c.Add(fill);
-                _labelLayer.Add(c);
+                layer.Add(c);
                 pl = new PooledLabel { Container = c, Stroke = stroke, Fill = fill };
-                _labels.Add(pl);
+                pool.Add(pl);
             }
             pl.Used = true;
 
@@ -1583,11 +1842,14 @@ namespace FFXU.Modding
                 if (pl.Stroke.style.display != DisplayStyle.Flex) pl.Stroke.style.display = DisplayStyle.Flex;
                 ApplyLabelMetrics(pl.Stroke, text, fontDef, size, ls, ta, maxW,
                     textChanged, fontChanged, sizeChanged, lsChanged, alignChanged, maxWChanged);
-                if (pl.Outline != outline || pl.Watermark != watermark || Mathf.Abs(pl.OutlineWidth - ow) > 0.05f || (watermark && pl.Color != rgb))
+                if (pl.Outline != outline || pl.Watermark != watermark || Mathf.Abs(pl.OutlineWidth - ow) > 0.05f
+                    || Mathf.Abs(pl.HaloRadius - haloRadius) > 0.08f || ((watermark || haloRadius > 0.3f) && pl.HaloColor != (watermark ? rgb : haloColor)))
                 {
                     pl.Outline = outline;
                     pl.Watermark = watermark;
                     pl.OutlineWidth = ow;
+                    pl.HaloRadius = haloRadius;
+                    pl.HaloColor = watermark ? rgb : haloColor;
                     var sst = pl.Stroke.style;
                     if (watermark)
                     {
@@ -1598,6 +1860,19 @@ namespace FFXU.Modding
                             offset = Vector2.zero,
                             blurRadius = Mathf.Max(8f, size * 0.22f),
                             color = (Color)HudGeom.Rgb(rgb, 0.72f),
+                        };
+                    }
+                    else if (haloRadius > 0.3f)
+                    {
+                        // Tight FINAL FORM-like coloured glow trace + crisp dark outline behind Look D OVERKILL letters
+                        sst.color = new Color(0.015f, 0.015f, 0.045f, 0.85f);
+                        sst.unityTextOutlineWidth = ow;
+                        sst.unityTextOutlineColor = new Color(0.015f, 0.015f, 0.045f, 0.80f);
+                        sst.textShadow = new TextShadow
+                        {
+                            offset = Vector2.zero,
+                            blurRadius = Mathf.Clamp(haloRadius * 1.6f, 1.5f, 10f),
+                            color = (Color)HudGeom.Rgb(haloColor, 0.62f),
                         };
                     }
                     else
@@ -1620,6 +1895,7 @@ namespace FFXU.Modding
                 pl.Outline = false;
                 pl.Watermark = false;
                 pl.OutlineWidth = 0f;
+                pl.HaloRadius = 0f;
             }
 
             // Front full-weight fill label (unityTextOutlineWidth is ALWAYS 0 so thin strokes like "A" crossbar stay intact)
@@ -1675,12 +1951,12 @@ namespace FFXU.Modding
             if (Mathf.Abs(pl.Opacity - alpha) > 0.003f) { pl.Opacity = alpha; cst.opacity = alpha; }
 
             float tx = align == 1 ? x - estW * sx * 0.5f : align == 2 ? x - estW * sx : x;
-            if (float.IsNaN(pl.Tx) || Mathf.Abs(pl.Tx - tx) > 0.05f || Mathf.Abs(pl.Ty - y) > 0.05f)
+            if (float.IsNaN(pl.Tx) || Mathf.Abs(pl.Tx - tx) > 0.005f || Mathf.Abs(pl.Ty - y) > 0.005f)
             {
                 pl.Tx = tx; pl.Ty = y;
                 cst.translate = new Translate(tx, y);
             }
-            if (Mathf.Abs(pl.ScaleX - sx) > 0.002f || Mathf.Abs(pl.ScaleY - sy) > 0.002f)
+            if (Mathf.Abs(pl.ScaleX - sx) > 0.0005f || Mathf.Abs(pl.ScaleY - sy) > 0.0005f)
             {
                 pl.ScaleX = sx; pl.ScaleY = sy;
                 cst.transformOrigin = new TransformOrigin(0f, 0f);
@@ -1839,6 +2115,18 @@ namespace FFXU.Modding
             gs.ShakeDy = gs.Model.ShakeAmp * gs.Scale * 0.5f * k * k * Mathf.Cos(w * 1.3f);
         }
 
+        private double MaxChannelRemainingWithChildren(GroupState gs, double now)
+        {
+            double max = MaxChannelRemaining(gs, now);
+            foreach (var other in _groups.Values)
+            {
+                if (!ReferenceEquals(other.Parent, gs)) continue;
+                double cr = MaxChannelRemaining(other, now);
+                if (cr > max) max = cr;
+            }
+            return max;
+        }
+
         private static double MaxChannelRemaining(GroupState gs, double now)
         {
             double max = 0.0;
@@ -1866,13 +2154,10 @@ namespace FFXU.Modding
 
         // ---- Sync models & float triggers from ModHost --------------------------------------------------------------
 
-        private void SyncModels()
+        private void SyncAddModels()
         {
             _hudVersion = _host.HudVersion;
-            _goneGroups.Clear();
-            foreach (var g in _groups.Keys) if (!ContainsRef(_host.HudGroups, g)) _goneGroups.Add(g);
-            for (int i = 0; i < _goneGroups.Count; i++) _groups.Remove(_goneGroups[i]);
-            _groupsByKey.Clear();
+            // Rebuild active group bindings while keeping gone groups addressable until ConsumeFloats + DetachAndRemoveGoneModels run.
             for (int i = 0; i < _host.HudGroups.Count; i++)
             {
                 var g = _host.HudGroups[i];
@@ -1926,6 +2211,45 @@ namespace FFXU.Modding
             }
         }
 
+        private void DetachAndRemoveGoneModels(double now)
+        {
+            _goneGroups.Clear();
+            foreach (var g in _groups.Keys) if (!ContainsRef(_host.HudGroups, g)) _goneGroups.Add(g);
+            for (int i = 0; i < _goneGroups.Count; i++)
+            {
+                var g = _goneGroups[i];
+                if (_groups.TryGetValue(g, out var gs))
+                {
+                    bool modRunning = _host.Find(g.ModId) is { Running: true };
+                    if (modRunning && g.KeepForFloats && gs.Channels.Count > 0)
+                    {
+                        foreach (var kv in gs.Channels)
+                        {
+                            var ch = kv.Value;
+                            if (ch.Remaining(now) <= 0.0) continue;
+                            ResolveChannelAnchor(gs, kv.Key, ch, out float ax, out float ay);
+                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now);
+                        }
+                    }
+                    string key = g.ModId + "\0" + g.Id;
+                    if (_groupsByKey.TryGetValue(key, out var cur) && ReferenceEquals(cur, gs))
+                        _groupsByKey.Remove(key);
+                    _groups.Remove(g);
+                }
+            }
+        }
+
+        private void PruneDetached(double now)
+        {
+            _detached.Prune(now);
+            for (int i = 0; i < _detached.Capacity; i++)
+            {
+                ref var e = ref _detached.At(i);
+                if (e.Active && _host.Find(e.ModId) is not { Running: true })
+                    e = default;
+            }
+        }
+
         private void ConsumeFloats(double now)
         {
             var list = _host.HudFloats;
@@ -1934,7 +2258,21 @@ namespace FFXU.Modding
                 var f = list[i];
                 if (f.Seq <= _lastFloatSeq) continue;
                 _lastFloatSeq = f.Seq;
-                if (!_groupsByKey.TryGetValue(f.ModId + "\0" + f.GroupId, out var gs)) continue;
+                if (!_groupsByKey.TryGetValue(f.ModId + "\0" + f.GroupId, out var gs))
+                {
+                    // Group was created, floated, and removed in the same update before ModHudView ticked:
+                    // preserve the float directly in the detached pool while the owning mod is running.
+                    if (_host.Find(f.ModId) is { Running: true })
+                    {
+                        var orphan = new HudFloatChannel();
+                        orphan.Spawn(f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now, f.Promote);
+                        float sc = _canvasH > 1f ? Mathf.Max(0.35f, _canvasH / 1080f) : 1f;
+                        float cx = _canvasW > 1f ? _canvasW * 0.5f : 640f;
+                        float cy = _canvasH > 1f ? _canvasH * 0.25f : 220f;
+                        _detached.Detach(f.ModId, orphan, new Rect(cx - 200f * sc, cy, 400f * sc, 60f * sc), sc, cx, cy, now);
+                    }
+                    continue;
+                }
                 string key = string.IsNullOrEmpty(f.Channel) ? "default" : f.Channel;
                 if (!gs.Channels.TryGetValue(key, out var ch))
                 {
@@ -1948,7 +2286,7 @@ namespace FFXU.Modding
                         gs.Channels[key] = ch = new HudFloatChannel();
                     }
                 }
-                ch.Spawn(f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now);
+                ch.Spawn(f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now, f.Promote);
             }
             _host.ClearConsumedFloats(_lastFloatSeq);
         }
@@ -2183,13 +2521,90 @@ namespace FFXU.Modding
         private void AddCircleOutline(float cx, float cy, float r, float width, Color32 col, int segs)
         {
             if (col.a == 0 || r <= 0.5f || segs < 3) return;
-            float prevX = cx + r, prevY = cy;
+            AddEllipseOutline(cx, cy, r, r, width, col, segs);
+        }
+
+        private void AddEllipseOutline(float cx, float cy, float rx, float ry, float width, Color32 col, int segs)
+        {
+            if (col.a == 0 || rx <= 0.5f || ry <= 0.5f || segs < 3) return;
+            float prevX = cx + rx, prevY = cy;
             for (int i = 1; i <= segs; i++)
             {
                 float a = i * (Mathf.PI * 2f / segs);
-                float nx = cx + Mathf.Cos(a) * r, ny = cy + Mathf.Sin(a) * r;
+                float nx = cx + Mathf.Cos(a) * rx, ny = cy + Mathf.Sin(a) * ry;
                 AddLine(prevX, prevY, nx, ny, width, col);
                 prevX = nx; prevY = ny;
+            }
+        }
+
+        /// <summary>Smooth elliptical radial gradient fan (opaque-ish center -> transparent rim, matching BarRenderer.HpBars.cs glow_fan).</summary>
+        private void AddGlowFan(float cx, float cy, float rx, float ry, uint rgb, float centerAlpha)
+        {
+            const int segs = 32;
+            if (centerAlpha <= 0.002f || rx <= 0.5f || ry <= 0.5f) return;
+            if (_canvas.VertCount + segs + 1 > MaxVerts || _canvas.IndexCount + segs * 3 > MaxIndices) return;
+            Color32 c0 = HudGeom.Rgb(rgb, centerAlpha);
+            Color32 c1 = HudGeom.Rgb(rgb, 0f);
+            int vc = _canvas.VertCount;
+            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(cx, cy, Vertex.nearZ), tint = c0 };
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * (Mathf.PI * 2f / segs);
+                _canvas.Verts[_canvas.VertCount++] = new Vertex
+                {
+                    position = new Vector3(cx + Mathf.Cos(a) * rx, cy + Mathf.Sin(a) * ry, Vertex.nearZ),
+                    tint = c1,
+                };
+            }
+            for (int i = 0; i < segs; i++)
+            {
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)vc;
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(vc + 1 + i);
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(vc + 1 + ((i + 1) % segs));
+            }
+        }
+
+        private void AddFrontLine(float x0, float y0, float x1, float y1, float width, Color32 col)
+        {
+            if (_frontCanvas == null || col.a == 0 || width <= 0f) return;
+            if (_frontCanvas.VertCount + 4 > MaxFrontVerts || _frontCanvas.IndexCount + 6 > MaxFrontIndices) return;
+            float dx = x1 - x0, dy = y1 - y0;
+            float len = Mathf.Sqrt(dx * dx + dy * dy);
+            if (len < 1e-4f) return;
+            float nx = -dy / len * width * 0.5f, ny = dx / len * width * 0.5f;
+            int v0 = _frontCanvas.VertCount;
+            _frontCanvas.Verts[_frontCanvas.VertCount++] = new Vertex { position = new Vector3(x0 - nx, y0 - ny, Vertex.nearZ), tint = col };
+            _frontCanvas.Verts[_frontCanvas.VertCount++] = new Vertex { position = new Vector3(x1 - nx, y1 - ny, Vertex.nearZ), tint = col };
+            _frontCanvas.Verts[_frontCanvas.VertCount++] = new Vertex { position = new Vector3(x1 + nx, y1 + ny, Vertex.nearZ), tint = col };
+            _frontCanvas.Verts[_frontCanvas.VertCount++] = new Vertex { position = new Vector3(x0 + nx, y0 + ny, Vertex.nearZ), tint = col };
+            _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)v0;
+            _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)(v0 + 1);
+            _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)(v0 + 2);
+            _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)v0;
+            _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)(v0 + 2);
+            _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)(v0 + 3);
+        }
+
+        private void AddFrontCircle(float cx, float cy, float r, Color32 col, int segs)
+        {
+            if (_frontCanvas == null || col.a == 0 || r <= 0.1f || segs < 3) return;
+            if (_frontCanvas.VertCount + segs + 1 > MaxFrontVerts || _frontCanvas.IndexCount + segs * 3 > MaxFrontIndices) return;
+            int vc = _frontCanvas.VertCount;
+            _frontCanvas.Verts[_frontCanvas.VertCount++] = new Vertex { position = new Vector3(cx, cy, Vertex.nearZ), tint = col };
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * (Mathf.PI * 2f / segs);
+                _frontCanvas.Verts[_frontCanvas.VertCount++] = new Vertex
+                {
+                    position = new Vector3(cx + Mathf.Cos(a) * r, cy + Mathf.Sin(a) * r, Vertex.nearZ),
+                    tint = col,
+                };
+            }
+            for (int i = 0; i < segs; i++)
+            {
+                _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)vc;
+                _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)(vc + 1 + i);
+                _frontCanvas.Indices[_frontCanvas.IndexCount++] = (ushort)(vc + 1 + ((i + 1) % segs));
             }
         }
 
@@ -2293,13 +2708,77 @@ namespace FFXU.Modding
             return false;
         }
 
+        /// <summary>EditMode-safe model/float sync &amp; detachment step without needing a UIDocument.</summary>
+        public void SyncAndConsumeForTest(double now)
+        {
+            bool modelsDirty = _hudVersion != _host.HudVersion;
+            if (modelsDirty) SyncAddModels();
+            ConsumeFloats(now);
+            if (modelsDirty) DetachAndRemoveGoneModels(now);
+            PruneDetached(now);
+        }
+
+        public int DetachedFloatCount(double now) => _detached.ActiveCount(now);
+
+        public int LiveFloatCount(double now)
+        {
+            int n = 0;
+            foreach (var gs in _groups.Values)
+                foreach (var ch in gs.Channels.Values)
+                    for (int i = 0; i < HudFloatChannel.Slots; i++)
+                        if (ch.Sample(i, now, out _)) n++;
+            for (int i = 0; i < _detached.Capacity; i++)
+            {
+                ref var e = ref _detached.At(i);
+                if (!e.Active || e.Channel == null) continue;
+                for (int k = 0; k < HudFloatChannel.Slots; k++)
+                    if (e.Channel.Sample(k, now, out _)) n++;
+            }
+            return n;
+        }
+
+        public bool TryFindLiveFloat(string modId, double now, out HudFloatSample found, ModHudFloatKind? filterKind = null)
+        {
+            found = default;
+            foreach (var gs in _groups.Values)
+            {
+                if (!string.Equals(gs.Model.ModId, modId, StringComparison.Ordinal)) continue;
+                foreach (var ch in gs.Channels.Values)
+                {
+                    for (int i = 0; i < HudFloatChannel.Slots; i++)
+                    {
+                        if (!ch.Sample(i, now, out var sample)) continue;
+                        if (filterKind.HasValue && sample.Kind != filterKind.Value) continue;
+                        found = sample;
+                        return true;
+                    }
+                }
+            }
+            for (int i = 0; i < _detached.Capacity; i++)
+            {
+                ref var e = ref _detached.At(i);
+                if (!e.Active || e.Channel == null || !string.Equals(e.ModId, modId, StringComparison.Ordinal)) continue;
+                for (int k = 0; k < HudFloatChannel.Slots; k++)
+                {
+                    if (!e.Channel.Sample(k, now, out var sample)) continue;
+                    if (filterKind.HasValue && sample.Kind != filterKind.Value) continue;
+                    found = sample;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         internal void Dispose()
         {
             _groups.Clear(); _bars.Clear(); _plates.Clear(); _texts.Clear(); _groupsByKey.Clear();
+            _detached.Clear();
             _labels.Clear();
+            _underLabels.Clear();
             _rootLayer?.RemoveFromHierarchy();
-            _rootLayer = _labelLayer = null;
+            _rootLayer = _underLabelLayer = _labelLayer = null;
             _canvas = null;
+            _frontCanvas = null;
             HudGlassBackdrop.Dispose();
         }
     }
