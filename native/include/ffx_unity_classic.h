@@ -42,8 +42,9 @@ int32_t ffxu_message_text(ffxu_game *g, uint32_t update, uint32_t window, const 
 int32_t ffxu_message_windows(ffxu_game *g, uint32_t update, uint8_t *out, uint32_t cap);
 /* Lane B164: runtime 2D layer alpha, offset/scale transforms and UI prerender
  * flags as of update (negative: newest). Binary: "LYRS", LE32 update, LE32
- * flags (bit 0 UI prerender active, bit 1 UI suppressed outside battle), LE32
- * count; then per layer (24 bytes): LE16 scene, LE16 id, LE f32 sx, sy, tx, ty,
+ * flags (bit 0 UI prerender active, bit 1 UI suppressed outside battle, bit 2
+ * active 2D layers hidden via rcbgScene +0 bit 0 / PhyreScene_resetMapObjects),
+ * LE32 count; then per layer (24 bytes): LE16 scene, LE16 id, LE f32 sx, sy, tx, ty,
  * alpha (0..1). Lane B214: the buffer ends with LE32, the change counter as of
  * what was read (ffxu_layer_states_version). Returns 1 when anything was read
  * (from lane B214: at least the counter, when no 2D layers are loaded), else 0. */

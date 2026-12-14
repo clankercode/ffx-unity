@@ -1125,5 +1125,45 @@ namespace FFXU.Tests
                 view.Dispose();
             }
         }
+
+        [Test]
+        public void CellDrawsSortHeldWeaponAndArmourOpaquesBeforeBodyCardFringes()
+        {
+            // Review (B336): ordered character card fringes draw with ZWrite Off (q3020..3099), so opaque and card-core
+            // draws of held weapons and armour (q2000/q2450) must sort before all character card fringes (matching
+            // BattlePortraits) instead of overwriting hair/cloth fringes behind them.
+            var body = new System.Collections.Generic.List<PartyPickerStage.DrawCall>
+            {
+                new PartyPickerStage.DrawCall { Submesh = 0, Pass = 0, Queue = 2000 },
+                new PartyPickerStage.DrawCall { Submesh = 1, Pass = 7, Queue = ClassicMaterials.CardCoreQueue },
+                new PartyPickerStage.DrawCall { Submesh = 1, Pass = 0, Queue = 3099 },
+            };
+            var weapon = new System.Collections.Generic.List<PartyPickerStage.DrawCall>
+            {
+                new PartyPickerStage.DrawCall { Submesh = 10, Pass = 0, Queue = 2000 },
+                new PartyPickerStage.DrawCall { Submesh = 11, Pass = 7, Queue = ClassicMaterials.CardCoreQueue },
+                new PartyPickerStage.DrawCall { Submesh = 11, Pass = 0, Queue = 3099 },
+            };
+            var armour = new System.Collections.Generic.List<PartyPickerStage.DrawCall>
+            {
+                new PartyPickerStage.DrawCall { Submesh = 20, Pass = 0, Queue = 2000 },
+            };
+            var scratch = new System.Collections.Generic.List<PartyPickerStage.DrawCall>();
+
+            var merged = PartyPickerStage.CellDrawsOf(body, weapon, armour, scratch);
+            Assert.That(merged.Count, Is.EqualTo(7));
+            Assert.That(merged[0].Queue, Is.EqualTo(2000));
+            Assert.That(merged[1].Queue, Is.EqualTo(2000));
+            Assert.That(merged[2].Queue, Is.EqualTo(2000));
+            Assert.That(merged[3].Queue, Is.EqualTo(ClassicMaterials.CardCoreQueue));
+            Assert.That(merged[4].Queue, Is.EqualTo(ClassicMaterials.CardCoreQueue));
+            Assert.That(merged[5].Queue, Is.EqualTo(3099));
+            Assert.That(merged[6].Queue, Is.EqualTo(3099));
+            Assert.That(merged[5].Submesh, Is.EqualTo(1), "stable order preserves body fringe before weapon fringe at equal queue");
+            Assert.That(merged[6].Submesh, Is.EqualTo(11));
+
+            // No gear: returns the body list directly without copying.
+            Assert.That(PartyPickerStage.CellDrawsOf(body, null, null, scratch), Is.SameAs(body));
+        }
     }
 }

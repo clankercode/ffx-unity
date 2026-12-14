@@ -14,7 +14,7 @@ namespace FFXU.Runtime
     /// well under 90 s (the full <c>--selftest-ops-cameras</c>, <see cref="OpsCamerasTest"/>, takes about 7 minutes and
     /// stays the lanes' check). A separate entry: it shares none of the full check's stages.
     /// <list type="number">
-    /// <item>The operations menu: a double tap of <c>\</c> opens it, a second double tap closes it.</item>
+    /// <item>The operations menu: a tap of <c>\</c> opens it, a second tap closes it.</item>
     /// <item>Free: the camera moves (W held) while the game is held; leaving it, the game runs on.</item>
     /// <item>Third and First person: drawn, the leader walks with the forward key, and back in Game; First person hides
     /// the leader's model and Game shows it again.</item>
@@ -108,16 +108,16 @@ namespace FFXU.Runtime
             Debug.Log($"ffx selftest ops-cameras-quick: in the field at {State!.World.Level}, update {State.Update}");
 
             // ---- the operations menu: open and close ----
-            yield return _input.DoubleTapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
+            yield return _input.TapAndWait(Key.Backslash, () => OperationsMenu.Open, StallSeconds,
                 onFrame: () => Progress("opening the operations menu"));
-            Verdict(OperationsMenu.Open, "a double tap of \\ opened the operations menu");
+            Verdict(OperationsMenu.Open, "a tap of \\ opened the operations menu");
             if (_finish) yield break;
-            yield return Seconds(.6, "menu open, past the double-tap window");
-            yield return _input.DoubleTapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
+            yield return Seconds(.3, "menu open");
+            yield return _input.TapAndWait(Key.Backslash, () => !OperationsMenu.Open && !Host.Captured, StallSeconds,
                 onFrame: () => Progress("closing the operations menu"));
-            Verdict(!OperationsMenu.Open, "a second double tap closed it");
+            Verdict(!OperationsMenu.Open, "a second tap closed it");
             if (_finish) yield break;
-            yield return Seconds(.6, "after closing the menu");
+            yield return Seconds(.3, "after closing the menu");
 
             // ---- Free: the camera moves, the game is held, and runs on after ----
             modes.Ask(CameraMode.Free);

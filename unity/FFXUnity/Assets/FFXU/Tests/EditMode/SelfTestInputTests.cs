@@ -3,7 +3,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using FFXU.Runtime;
-using FFXU.Runtime.Operations;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine.InputSystem;
@@ -75,44 +74,29 @@ namespace FFXU.Tests
             return (presses, releases, edges);
         }
 
+        [TestCase(5)]
         [TestCase(12)]
         [TestCase(15)]
-        [TestCase(17)]
-        [TestCase(20)]
         [TestCase(30)]
         [TestCase(60)]
         [TestCase(120)]
         [TestCase(300)]
-        public void DoubleTapLandsInsideDefaultWindowAtAnyFrameRate(int fps)
+        public void TapHoldsAndReleasesForAtLeastDefaultDurationsAtAnyFrameRate(int fps)
         {
             double dt = 1.0 / fps;
             var (presses, releases, _) = SimulateKey(Key.Backslash,
-                input => input.DoubleTap(Key.Backslash), _ => dt);
+                input => input.Tap(Key.Backslash), _ => dt);
 
-            Assert.That(presses.Count, Is.EqualTo(2), $"at {fps} fps: two distinct presses");
-            Assert.That(releases.Count, Is.EqualTo(2), $"at {fps} fps: two distinct releases");
-
-            var detector = new DoubleTap();
-            Assert.That(detector.Press(presses[0]), Is.False, "first press opens the window");
-            Assert.That(detector.Press(presses[1]), Is.True,
-                $"at {fps} fps: second press at +{presses[1] - presses[0]:F4} s must land inside {DoubleTap.DefaultWindow} s");
-
-            // Each tap stayed down for at least DefaultHoldSeconds (or one full frame at low FPS), and released for
-            // at least DefaultReleaseSeconds between the first release and the second press.
-            for (int i = 0; i < 2; i++)
-            {
-                double held = releases[i] - presses[i];
-                Assert.That(held, Is.GreaterThanOrEqualTo(SelfTestInput.DefaultHoldSeconds - 1e-6),
-                    $"at {fps} fps: tap {i} held {held:F4} s");
-            }
-            double gap = presses[1] - releases[0];
-            Assert.That(gap, Is.GreaterThanOrEqualTo(SelfTestInput.DefaultReleaseSeconds - 1e-6),
-                $"at {fps} fps: release gap {gap:F4} s");
+            Assert.That(presses.Count, Is.EqualTo(1), $"at {fps} fps: one press");
+            Assert.That(releases.Count, Is.EqualTo(1), $"at {fps} fps: one release");
+            double held = releases[0] - presses[0];
+            Assert.That(held, Is.GreaterThanOrEqualTo(SelfTestInput.DefaultHoldSeconds - 1e-6),
+                $"at {fps} fps: tap held {held:F4} s");
         }
 
         [TestCase(15)]
         [TestCase(300)]
-        public void TwoConsecutiveTapCallsAlsoLandInsideDoubleTapWindow(int fps)
+        public void TwoConsecutiveTapCallsKeepReleaseGapAtAnyFrameRate(int fps)
         {
             double dt = 1.0 / fps;
             IEnumerator TwoTaps(SelfTestInput input)
@@ -123,21 +107,27 @@ namespace FFXU.Tests
                 while (b.MoveNext()) yield return b.Current;
             }
 
-            var (presses, _, _) = SimulateKey(Key.Backslash, TwoTaps, _ => dt);
+            var (presses, releases, _) = SimulateKey(Key.Backslash, TwoTaps, _ => dt);
             Assert.That(presses.Count, Is.EqualTo(2));
-            var detector = new DoubleTap();
-            Assert.That(detector.Press(presses[0]), Is.False);
-            Assert.That(detector.Press(presses[1]), Is.True,
-                $"at {fps} fps: +{presses[1] - presses[0]:F4} s must fit in {DoubleTap.DefaultWindow} s");
+            Assert.That(releases.Count, Is.EqualTo(2));
+            Assert.That(presses[1] - releases[0], Is.GreaterThanOrEqualTo(SelfTestInput.DefaultReleaseSeconds - 1e-6),
+                $"at {fps} fps: release gap {presses[1] - releases[0]:F4} s");
         }
 
         [Test]
-        public void DoubleTapLandsUnderJitterySlowBoxFrames()
+        public void TapPreservesHoldAndReleaseUnderJitterySlowBoxFrames()
         {
             // Alternating slow (15 fps = 66.7 ms) and fast (120 fps = 8.3 ms) frames, with a 100 ms hitch.
             double[] pattern = { 1.0 / 15.0, 0.100, 1.0 / 120.0, 1.0 / 15.0, 1.0 / 60.0 };
-            var (presses, releases, _) = SimulateKey(Key.Backslash,
-                input => input.DoubleTap(Key.Backslash), frame => pattern[(frame - 1) % pattern.Length]);
+            IEnumerator TwoTaps(SelfTestInput input)
+            {
+                var a = input.Tap(Key.Backslash);
+                while (a.MoveNext()) yield return a.Current;
+                var b = input.Tap(Key.Backslash);
+                while (b.MoveNext()) yield return b.Current;
+            }
+
+            var (presses, releases, _) = SimulateKey(Key.Backslash, TwoTaps, frame => pattern[(frame - 1) % pattern.Length]);
 
             Assert.That(presses.Count, Is.EqualTo(2));
             Assert.That(releases.Count, Is.EqualTo(2));
@@ -146,10 +136,6 @@ namespace FFXU.Tests
                     $"jittery tap {i} hold must not collapse below DefaultHoldSeconds");
             Assert.That(presses[1] - releases[0], Is.GreaterThanOrEqualTo(SelfTestInput.DefaultReleaseSeconds - 1e-6),
                 "jittery release gap must not collapse below DefaultReleaseSeconds");
-            var detector = new DoubleTap();
-            Assert.That(detector.Press(presses[0]), Is.False);
-            Assert.That(detector.Press(presses[1]), Is.True,
-                $"jittery slow box: +{presses[1] - presses[0]:F4} s must fit in {DoubleTap.DefaultWindow} s");
         }
 
         [Test]
@@ -166,29 +152,6 @@ namespace FFXU.Tests
             double held = releases[0] - presses[0];
             Assert.That(held, Is.GreaterThanOrEqualTo(SelfTestInput.GameHoldSeconds - 1e-6),
                 $"after a 150 ms delivery hitch at 300 fps, Key.V stayed held {held:F4} s");
-        }
-
-        [TestCase(15)]
-        [TestCase(300)]
-        public void SingleTapPastWindowDoesNotTriggerDoubleTap(int fps)
-        {
-            double dt = 1.0 / fps;
-            IEnumerator SpacedTaps(SelfTestInput input)
-            {
-                var a = input.Tap(Key.Backslash);
-                while (a.MoveNext()) yield return a.Current;
-                var pause = input.WaitSeconds(DoubleTap.DefaultWindow + 0.1);
-                while (pause.MoveNext()) yield return pause.Current;
-                var b = input.Tap(Key.Backslash);
-                while (b.MoveNext()) yield return b.Current;
-            }
-
-            var (presses, _, _) = SimulateKey(Key.Backslash, SpacedTaps, _ => dt);
-            Assert.That(presses.Count, Is.EqualTo(2));
-            var detector = new DoubleTap();
-            Assert.That(detector.Press(presses[0]), Is.False);
-            Assert.That(detector.Press(presses[1]), Is.False,
-                $"at {fps} fps: +{presses[1] - presses[0]:F4} s should be past the double-tap window");
         }
 
         [TestCase(15)]
@@ -276,15 +239,20 @@ namespace FFXU.Tests
         [TestCase(15, 0.140)]
         [TestCase(60, 0.180)]
         [TestCase(300, 0.220)]
-        public void DoubleTapLandsWithSingleHitchInMiddle(int fps, double hitchSeconds)
+        public void TapPreservesHoldAndReleaseWithSingleHitchInMiddle(int fps, double hitchSeconds)
         {
-            // A single long frame right in the middle of a double tap (frame 2, during the first hold, and frame 3,
-            // on the first release) must still land both presses inside DoubleTap.DefaultWindow without collapsing holds.
             double dt = 1.0 / fps;
+            IEnumerator TwoTaps(SelfTestInput input)
+            {
+                var a = input.Tap(Key.Backslash);
+                while (a.MoveNext()) yield return a.Current;
+                var b = input.Tap(Key.Backslash);
+                while (b.MoveNext()) yield return b.Current;
+            }
+
             foreach (int hitchFrame in new[] { 2, 3 })
             {
-                var (presses, releases, _) = SimulateKey(Key.Backslash,
-                    input => input.DoubleTap(Key.Backslash),
+                var (presses, releases, _) = SimulateKey(Key.Backslash, TwoTaps,
                     frame => frame == hitchFrame ? hitchSeconds : dt);
 
                 Assert.That(presses.Count, Is.EqualTo(2), $"fps={fps} hitchFrame={hitchFrame}");
@@ -294,10 +262,6 @@ namespace FFXU.Tests
                         $"fps={fps} hitchFrame={hitchFrame}: tap {i} hold collapsed");
                 Assert.That(presses[1] - releases[0], Is.GreaterThanOrEqualTo(SelfTestInput.DefaultReleaseSeconds - 1e-6),
                     $"fps={fps} hitchFrame={hitchFrame}: release gap collapsed");
-                var detector = new DoubleTap();
-                Assert.That(detector.Press(presses[0]), Is.False);
-                Assert.That(detector.Press(presses[1]), Is.True,
-                    $"fps={fps} hitchFrame={hitchFrame} hitch={hitchSeconds:F3}s: +{presses[1] - presses[0]:F4} s exceeded {DoubleTap.DefaultWindow} s");
             }
         }
 

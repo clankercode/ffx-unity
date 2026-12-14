@@ -8,7 +8,7 @@ using UnityEngine;
 namespace FFXU.Runtime.Operations
 {
     /// <summary>
-    /// The rows of the operations menu (a double tap of <c>\</c>, every build). A feature adds a row with one call, from
+    /// The rows of the operations menu (<c>\</c>, every build). A feature adds a row with one call, from
     /// anywhere, before or after the menu is built, as it adds a row to the Developer page:
     /// <code>OperationRows.Toggle("Camera", "Show the boom", () => show, v => show = v);</code>
     /// A row is a name, a value to show and a step back or forward (<see cref="DeveloperPage.Row"/>); the menu draws
@@ -63,29 +63,5 @@ namespace FFXU.Runtime.Operations
         {
             if (List.RemoveAll(row => row.Section == section) > 0) Version++;
         }
-    }
-
-    /// <summary>
-    /// Two presses of one key within <see cref="Window"/> seconds make a double tap; the press that completes one starts
-    /// nothing (a third press is a new first). Pure, for the tests.
-    /// </summary>
-    public sealed class DoubleTap
-    {
-        /// <summary>The owner's "double tap": about 350 ms between the two presses.</summary>
-        public const double DefaultWindow = 0.35;
-        public double Window = DefaultWindow;
-        private double _first = double.NegativeInfinity;
-
-        /// <summary>A press at <paramref name="now"/> (seconds); true when it completes a double tap.</summary>
-        public bool Press(double now)
-        {
-            // a microsecond of slack: 1.35 - 1.0 is a hair over 0.35 in binary
-            if (now - _first <= Window + 1e-6 && now >= _first) { _first = double.NegativeInfinity; return true; }
-            _first = now;
-            return false;
-        }
-
-        /// <summary>Forgets a first press (focus lost, the key went to someone else).</summary>
-        public void Reset() => _first = double.NegativeInfinity;
     }
 }

@@ -134,6 +134,8 @@ namespace FFXU.Runtime
             return string.Join(", ", names);
         }
         internal IReadOnlyList<ClassicLibrary.Part> MapParts => _map != null ? _map.Parts : (IReadOnlyList<ClassicLibrary.Part>)System.Array.Empty<ClassicLibrary.Part>();
+        /// <summary>Lane B339: the active map instance (used by Cid's airship CTB avatar).</summary>
+        internal ClassicLibrary.Instance? MapInstance => _map;
         /// <summary>The classic library (B8's loading showcase reads what it already holds).</summary>
         internal ClassicLibrary? Library => _library;
         public (int Models, int PosedBones) Posed { get; private set; }
@@ -1056,6 +1058,7 @@ namespace FFXU.Runtime
             if (_library == null || n.Instance == null) return false;
             var game = Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true));
             if (game == null || game.Kind != Animation.RigKind.Person) return false;
+            n.MirrorCull.Dispose();
             n.Instance.DisposeCloth();
             Destroy(n.Instance.Root);
             n.Instance = Animation.StandInHumanoid.Build(n.Root.transform);
@@ -1854,6 +1857,7 @@ namespace FFXU.Runtime
             public ulong CharTexAnimApplied;
             public BodyOverride? Override;
             public ActorFader? Fader;
+            public readonly SkinMirrorCull MirrorCull = new();
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
             { Id = id; GameModel = gameModel; Model = visualModel; PoolKey = poolKey; }
         }
@@ -2062,7 +2066,7 @@ namespace FFXU.Runtime
                 n.Root.SetActive(active);
                 if (reservePortrait)
                 {
-                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    DisposeActorFade(ref n.Fader, n.MirrorCull);
                     n.Root.transform.SetPositionAndRotation(new Vector3(0f, -10000f, 0f), Quaternion.identity);
                     n.Root.transform.localScale = Vector3.one;
                     _reserveHolderNodes.Add(a.Slot);
@@ -2118,13 +2122,13 @@ namespace FFXU.Runtime
                 _reserveHolderCache.Remove(a.Slot);
                 if (!active || n.Instance == null)
                 {
-                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    DisposeActorFade(ref n.Fader, n.MirrorCull);
                     continue;
                 }
                 if (portraitOnly)
                 {
                     // Off-camera CTB avatars posed only on HiddenLayer stay opaque and avoid cloning fade materials.
-                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    DisposeActorFade(ref n.Fader, n.MirrorCull);
                 }
                 else
                 {
@@ -2133,15 +2137,7 @@ namespace FFXU.Runtime
                     float opacity = ActorFader.Opacity(a, previous, f.Alpha, view.Cut);
                     if (!_noVfxActors) opacity = Mathf.Min(opacity, vfxOpacity);
                     if (forced >= 0f) opacity = Mathf.Min(opacity, forced);
-                    if (opacity >= .999f)
-                    {
-                        if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
-                    }
-                    else
-                    {
-                        n.Fader ??= new ActorFader();
-                        n.Fader.Apply(n.Instance, opacity);
-                    }
+                    ApplyActorFade(ref n.Fader, n.MirrorCull, n.Instance.Root, opacity);
                 }
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
                 else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
@@ -2151,9 +2147,16 @@ namespace FFXU.Runtime
                 // review (B168): and on the stand-in, in either look (it is retargeted in both)
                 // lane B176: and on swapped high-detail field models (posed through the animation layer)
                 if ((mappedSeam || standIns || highDetail || Looks.ModelDetail.ModelDetailSettings.AnyX2Active) && a.Parent >= 0 && over == null) _socketProps.Add(n);
-                // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4)
+                // the size the game gives the character in its root matrix (an aeon's: Valefor's is 4;
+                // Sin's right fin carries a negative determinant: snap across handedness flips instead of lerping through zero)
                 var size = RootScale(a.World);
-                if (f.Previous != null) size = Vector3.Lerp(RootScale(f.Previous.World), size, f.Alpha);
+                if (f.Previous != null)
+                {
+                    var prevSize = RootScale(f.Previous.World);
+                    size = PoseBlend.OtherHand(prevSize, size)
+                        ? (PoseBlend.PickFirst(f.Alpha) ? prevSize : size)
+                        : Vector3.Lerp(prevSize, size, f.Alpha);
+                }
                 n.Root.transform.localScale = size;
                 models++;
                 if (!_noHiddenParts)
@@ -2194,12 +2197,17 @@ namespace FFXU.Runtime
             if (_socketProps.Count > 0) PlaceOnSockets(_socketProps, deferDirect: true);
             PlaceReserveGear();
             // lane B116: procedural eyelid-bone blink on swapped c10x field models (after PoseBatch writes rest poses).
+            // lane B339: keep single-sided skinned cull parity in sync with mirrored bones/bindposes (0 alloc steady state).
             float dt = Time.unscaledDeltaTime;
             bool worldPaused = view.Current?.World.Paused == true;
             foreach (var n in _actors.Values)
             {
-                if (n.Blink != null && n.Root != null && n.Root.activeSelf)
-                    n.Blink.Tick(gameUpdate, dt, worldPaused);
+                if (n.Root != null && n.Root.activeSelf)
+                {
+                    if (n.Blink != null) n.Blink.Tick(gameUpdate, dt, worldPaused);
+                    if (n.Instance != null)
+                        n.MirrorCull.Sync(n.Instance, n.Fader, maybeBoneMirrored: n.Bones == null || n.Bones.HasMirroredBone);
+                }
             }
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
             // read, is not complete either (a held picture taken before shows the room without its layers, or the
@@ -2211,6 +2219,34 @@ namespace FFXU.Runtime
             TrimPool();
         }
 
+        /// <summary>
+        /// Restores <paramref name="mirrorCull"/> before <paramref name="fader"/> captures or releases materials so
+        /// <see cref="ActorFader"/> always captures and restores the actor's real library materials rather than a
+        /// <see cref="SkinMirrorCull"/> clone.
+        /// </summary>
+        internal static void ApplyActorFade(ref ActorFader? fader, SkinMirrorCull mirrorCull, GameObject root, float opacity)
+        {
+            if (opacity >= .999f)
+            {
+                DisposeActorFade(ref fader, mirrorCull);
+                return;
+            }
+            if (fader == null)
+            {
+                mirrorCull.Restore();
+                fader = new ActorFader();
+            }
+            fader.Apply(root, opacity);
+        }
+
+        internal static void DisposeActorFade(ref ActorFader? fader, SkinMirrorCull mirrorCull)
+        {
+            if (fader == null) return;
+            mirrorCull.Restore();
+            fader.Dispose();
+            fader = null;
+        }
+
         /// <summary>The pool keeps a few models for the next room. Called after this frame has claimed what it needs.</summary>
         private void TrimPool()
         {
@@ -2218,6 +2254,7 @@ namespace FFXU.Runtime
             {
                 var n = _actorPool[0].Node;
                 _actorPool.RemoveAt(0);
+                n.MirrorCull.Dispose();
                 n.Fader?.Dispose();
                 n.Fader = null;
                 n.Instance?.DisposeCloth();
@@ -2232,6 +2269,7 @@ namespace FFXU.Runtime
             {
                 var n = _ready[0].Node;
                 _ready.RemoveAt(0);
+                n.MirrorCull.Dispose();
                 n.Fader?.Dispose();
                 n.Fader = null;
                 n.Instance?.DisposeCloth();
@@ -2267,7 +2305,23 @@ namespace FFXU.Runtime
                 float length = Mathf.Sqrt(x * x + y * y + z * z) * 1000f;
                 return length > 1e-3f && !float.IsNaN(length) && !float.IsInfinity(length) ? length : 1f;
             }
-            return new Vector3(Axis(world, 0), Axis(world, 1), Axis(world, 2));
+            float sx = Axis(world, 0), sy = Axis(world, 1), sz = Axis(world, 2);
+            // Lane B339: GameStateView.FieldTransform preserves the reflection in its Basis, whose GetRotationQuaternion
+            // negates all three columns so R(q) = -Basis (det +1). Carrying the negative determinant sign onto all three
+            // scale components recovers R(q) * diag(-sx, -sy, -sz) = +Basis * diag(sx, sy, sz) for every reflection.
+            // Use the normalised determinant with FieldTransform's 1e-5 fallback threshold so degenerate/sheared matrices
+            // whose FieldTransform fell back to Basis.Identity (det +1) stay positive here too.
+            Vector3 r0 = new(world[0], world[1], world[2]);
+            Vector3 r1 = new(world[4], world[5], world[6]);
+            Vector3 r2 = new(world[8], world[9], world[10]);
+            float l0 = r0.magnitude, l1 = r1.magnitude, l2 = r2.magnitude;
+            if (l0 > 1e-6f && l1 > 1e-6f && l2 > 1e-6f)
+            {
+                float normDet = Vector3.Dot(Vector3.Cross(r0 / l0, r1 / l1), r2 / l2);
+                if (float.IsFinite(normDet) && normDet <= -1e-5f)
+                    return new Vector3(-sx, -sy, -sz);
+            }
+            return new Vector3(sx, sy, sz);
         }
         /// <summary>The time a frame's character placement and posing takes, in milliseconds (a running average).</summary>
         public double PoseMs { get; private set; }
@@ -2848,6 +2902,7 @@ namespace FFXU.Runtime
         }
         private void Pool(ActorNode n)
         {
+            n.MirrorCull.Dispose();
             n.Fader?.Dispose();
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
@@ -2972,6 +3027,10 @@ namespace FFXU.Runtime
             internal bool PresentInBuf1;
             internal bool HasBatchPose;
             internal int PresentSolidCount, PastSolidCount;
+            internal bool HasRestMirroredBone { get; }
+            internal bool PresentHasMirroredBone, PastHasMirroredBone, OverrideHasMirroredBone;
+            /// <summary>Lane B339: true iff any rest, decoded, or override bone carries a negative determinant.</summary>
+            internal bool HasMirroredBone => HasRestMirroredBone || PresentHasMirroredBone || PastHasMirroredBone || OverrideHasMirroredBone || DirectOverride;
             internal long Decoded { get => _decoded; set => _decoded = value; }
             internal Actor? PresentOf { get => _presentOf; set => _presentOf = value; }
             internal int BatchOffset { get; private set; }
@@ -3125,18 +3184,22 @@ namespace FFXU.Runtime
                 _descs = new NativeBoneDesc[_bones.Length];
                 _savedPresent = new NativePose[_bones.Length];
                 _savedPast = new NativePose[_bones.Length];
+                bool restMirrored = false;
                 for (int i = 0; i < _bones.Length; i++)
                 {
                     var rm = _bones[i].RestMatrix;
                     _rest[i] = new Pose(rm);
+                    var rp = NativePose.FromMatrix(rm);
+                    if (rp.Scale.x * rp.Scale.y * rp.Scale.z < 0f) restMirrored = true;
                     _descs[i] = new NativeBoneDesc
                     {
                         Parent = _bones[i].Parent,
                         Element = _bones[i].Element,
                         RestMatrix = rm,
-                        RestPose = NativePose.FromMatrix(rm),
+                        RestPose = rp,
                     };
                 }
+                HasRestMirroredBone = restMirrored;
                 // Lane B159: mixed skinned+rigid models (32 models including m133 Crane, m110 Oblitzerator, m111, m131,
                 // m132, s006/s024/s026..s028) carry both a SkinnedMeshRenderer and rigid MeshRenderers driven by
                 // Models[id].Base. Always build rigid entries for non-skinned parts.
@@ -3177,7 +3240,7 @@ namespace FFXU.Runtime
                 }
                 return rigid.ToArray();
             }
-            public void Invalidate() { _decoded = -1; _presentOf = null; Retarget?.ResetDecoded(); }
+            public void Invalidate() { _decoded = -1; _presentOf = null; PresentHasMirroredBone = PastHasMirroredBone = OverrideHasMirroredBone = false; Retarget?.ResetDecoded(); }
             private Pose CurrentPose(int i)
             {
                 if (_batch != null)
@@ -3606,11 +3669,11 @@ namespace FFXU.Runtime
             }
             _poseBatch.Dispose();
             _deathFades.Clear();
-            foreach (var actor in _actors.Values) { actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
-            foreach (var actor in _actorPool) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
-            foreach (var actor in _ready) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
-            foreach (var actor in _claimed.Values) { actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
-            foreach (var actor in _spareLoads) { actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
+            foreach (var actor in _actors.Values) { actor.MirrorCull.Dispose(); actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
+            foreach (var actor in _actorPool) { actor.Node.MirrorCull.Dispose(); actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
+            foreach (var actor in _ready) { actor.Node.MirrorCull.Dispose(); actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
+            foreach (var actor in _claimed.Values) { actor.MirrorCull.Dispose(); actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
+            foreach (var actor in _spareLoads) { actor.MirrorCull.Dispose(); actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
             foreach (var list in _staging.Values)
                 foreach (var task in list)
                     if (task.IsCompletedSuccessfully) task.Result?.DisposeCloth();
