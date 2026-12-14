@@ -2228,7 +2228,7 @@ namespace FFXU.Modding
                             var ch = kv.Value;
                             if (ch.Remaining(now) <= 0.0) continue;
                             ResolveChannelAnchor(gs, kv.Key, ch, out float ax, out float ay);
-                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now);
+                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now, g.Id, kv.Key);
                         }
                     }
                     string key = g.ModId + "\0" + g.Id;
@@ -2258,22 +2258,23 @@ namespace FFXU.Modding
                 var f = list[i];
                 if (f.Seq <= _lastFloatSeq) continue;
                 _lastFloatSeq = f.Seq;
+                string key = string.IsNullOrEmpty(f.Channel) ? "default" : f.Channel;
                 if (!_groupsByKey.TryGetValue(f.ModId + "\0" + f.GroupId, out var gs))
                 {
-                    // Group was created, floated, and removed in the same update before ModHudView ticked:
-                    // preserve the float directly in the detached pool while the owning mod is running.
+                    // Group already removed: refine an in-flight detached float on promote, else preserve a new orphan float.
                     if (_host.Find(f.ModId) is { Running: true })
                     {
+                        if (f.Promote && _detached.TryPromote(f.ModId, f.GroupId, key, f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now))
+                            continue;
                         var orphan = new HudFloatChannel();
                         orphan.Spawn(f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now, f.Promote);
                         float sc = _canvasH > 1f ? Mathf.Max(0.35f, _canvasH / 1080f) : 1f;
                         float cx = _canvasW > 1f ? _canvasW * 0.5f : 640f;
                         float cy = _canvasH > 1f ? _canvasH * 0.25f : 220f;
-                        _detached.Detach(f.ModId, orphan, new Rect(cx - 200f * sc, cy, 400f * sc, 60f * sc), sc, cx, cy, now);
+                        _detached.Detach(f.ModId, orphan, new Rect(cx - 200f * sc, cy, 400f * sc, 60f * sc), sc, cx, cy, now, f.GroupId, key);
                     }
                     continue;
                 }
-                string key = string.IsNullOrEmpty(f.Channel) ? "default" : f.Channel;
                 if (!gs.Channels.TryGetValue(key, out var ch))
                 {
                     if (gs.Channels.Count >= MaxChannelsPerGroup)

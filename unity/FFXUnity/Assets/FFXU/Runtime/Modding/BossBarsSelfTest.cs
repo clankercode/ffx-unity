@@ -544,6 +544,11 @@ namespace FFXU.Modding
                     if (!shotPeak && elapsed >= (wantOverkill ? 0.30 : 0.22))
                     {
                         shotPeak = true;
+                        if (mods.HudView.TryFindLiveFloat(ModId, now, out var peakSample, expectedKind))
+                        {
+                            seenSample = peakSample;
+                            Debug.Log($"ffx selftest boss-bars: peak {peakSample.Kind} float value={peakSample.Value} style={peakSample.OverkillStyle} scale={peakSample.BaseScale:F2} kt={peakSample.Kt:F3}s");
+                        }
                         yield return Shot(_shotTag + (wantOverkill ? "-ov-peak" : "-kill-peak"));
                     }
                     if (wantOverkill && !shotBurn && elapsed >= 2.85)
