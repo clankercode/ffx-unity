@@ -569,7 +569,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
             body.Rig = rig;
             // lane B345: what it falls through, from the battle's own underwater flag (one rule for every battle)
             rig.SetMedium(RagdollMedium.For(BattleData.Shared.View.Water, _forcedMedium));
-            body.Age = 0;
+            body.Age = 0; body.Settled = false;
+            body.Seed = FreeSeed(_bodies);
             // what the body was doing (the game's own motion of its root), and a stagger away from the attacker (or fiends)
             var velocity = Vector3.zero;
             if (view.Previous is { } prev && FindActor(prev, a.Slot, a.Id) is { } before && view.Interpolates(before, a))
@@ -779,6 +780,20 @@ namespace FFXU.Runtime.Battle.Ragdolls
         }
 
         /// <summary>
+        /// Lane B345: the smallest number no body lying now has (0, 1, 2 for a party): each body afloat at once gets its
+        /// own hover height and drift, whoever the fighters are. No allocation.
+        /// </summary>
+        internal static int FreeSeed(List<RagdollBody> bodies)
+        {
+            for (int seed = 0; ; seed++)
+            {
+                bool used = false;
+                foreach (var b in bodies) if (b.Seed == seed) { used = true; break; }
+                if (!used) return seed;
+            }
+        }
+
+        /// <summary>
         /// Lane B345, each step under water: the body has no weight of its own; a soft spring holds its hips at its hover
         /// height (what is left of its weight under it), and a slow drift and tumble, fading over the medium's settle
         /// time, move it about. Once the drift has faded and the body hangs still at its height, nothing is added: it
@@ -789,12 +804,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
             float fade = medium.Fade(body.Age);
             var hips = rig.Parts[0].Body;
             float rising = hips.linearVelocity.y;
-            float target = medium.HoverHeight(rig.Size, body.Battler);
-            // settled: no force at all (no weight under water either), so the bodies can sleep where they float
-            if (fade <= 0 && Mathf.Abs(above - target) < .15f * rig.Size && Mathf.Abs(rising) < .05f * rig.Size) return;
-            float lift = medium.Lift(above, rising, rig.Size, body.Battler, Gravity);
-            var drift = fade > 0 ? medium.DriftAt(body.Age, body.Battler) * (fade * rig.Size) : Vector3.zero;
-            var tumble = fade > 0 ? medium.TumbleAt(body.Age, body.Battler) * fade : Vector3.zero;
+            // settled at the height the spring and what is left of its weight hold it at: no force at all (no gravity under
+            // water either), so the bodies can sleep where they float
+            body.Settled = fade <= 0 && medium.Settled(body.Settled, above, rising, rig.Size, body.Seed, Gravity);
+            if (body.Settled) return;
+            float lift = medium.Lift(above, rising, rig.Size, body.Seed, Gravity);
+            var drift = fade > 0 ? medium.DriftAt(body.Age, body.Seed) * (fade * rig.Size) : Vector3.zero;
+            var tumble = fade > 0 ? medium.TumbleAt(body.Age, body.Seed) * fade : Vector3.zero;
             var push = new Vector3(drift.x, lift + drift.y, drift.z);
             if (RagdollGuard.On && (!RagdollGuard.Speed(push, RagdollGuard.MostSpeed) || !RagdollGuard.Speed(tumble, RagdollGuard.MostSpin))) return;
             for (int b = 0; b < rig.Parts.Length; b++)

@@ -39,7 +39,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// Under water: 4% of the body's weight is left (it sinks very slowly where nothing holds it), the hover spring
-        /// holds the hips about a body above the floor (high enough that the hanging legs clear it: the 4% left sinks them about 2.4 units below the spring's target), the water's drag is several times the air's,
+        /// holds the hips about a body above the floor (high enough that the hanging legs clear it; the 4% left sinks them
+        /// about 2.4 units below the spring's target, <see cref="RestHeight"/>), the water's drag is several times the air's,
         /// and the drift and tumble fade out over 9 s of game time.
         /// </summary>
         public static readonly RagdollMedium Under = new RagdollMedium(true, 1.6f, 3.2f, .95f, 1.4f, .04f, .09f, .55f, 9f, 1.5f);
@@ -76,8 +77,28 @@ namespace FFXU.Runtime.Battle.Ragdolls
             return Tumble * new Vector3(Mathf.Sin(age * .31f + p), Mathf.Sin(age * .23f + 2 * p), Mathf.Sin(age * .37f + 3 * p));
         }
 
-        /// <summary>The hips' height above the floor body <paramref name="seed"/> floats at, in units (spread so bodies don't stack).</summary>
+        /// <summary>
+        /// The spring's target for body <paramref name="seed"/> (<see cref="RagdollDirector.FreeSeed"/>: 0, 1, 2 for the
+        /// bodies afloat together), in units above the floor: spread so bodies don't stack.
+        /// </summary>
         public float HoverHeight(float size, int seed) => Hover <= 0 ? 0 : (Hover + .1f * (seed % 3)) * size;
+
+        /// <summary>
+        /// Where the hips come to rest, in units above the floor: the spring's target less the droop of what is left of
+        /// the body's weight (<see cref="Weight"/> · g / <see cref="Spring"/>, about 2.4 units under water).
+        /// </summary>
+        public float RestHeight(float size, int seed, float gravity) => Hover <= 0 ? 0 : HoverHeight(size, seed) - Weight * gravity / Spring;
+
+        /// <summary>
+        /// Settled under water (nothing is added, so the body can sleep where it floats): within 0.15 body sizes of
+        /// <see cref="RestHeight"/> and slow; once settled, it stays so until knocked 0.4 body sizes off or moving
+        /// at 0.2 body sizes a second (no switching on and off at the band's edge).
+        /// </summary>
+        public bool Settled(bool was, float above, float rising, float size, int seed, float gravity)
+        {
+            float off = Mathf.Abs(above - RestHeight(size, seed, gravity)), speed = Mathf.Abs(rising);
+            return was ? off < .4f * size && speed < .2f * size : off < .15f * size && speed < .05f * size;
+        }
 
         /// <summary>
         /// The vertical acceleration on every body of a rig whose hips are <paramref name="above"/> units above the floor and
