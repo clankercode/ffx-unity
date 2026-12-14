@@ -1688,7 +1688,9 @@ namespace FFXU.Runtime.UI
                     GameVerticalPadding(frame.Kind, pitchView,
                         BareHere(snap.World.Battle, frame, layout.Options.Length)));
                 w.SetBodyText(w.Pitched ? w.PitchTag + parts.Body : parts.Body);
-                Ui.Show(w.BodyWrap, parts.Body.Length != 0);
+                // Lane B361: a text that only names keys is a block of key badges, not marked-up letters
+                bool keyHint = w.SetKeyHint(layout.Options.Length == 0 ? decoded : null, ButtonGlyphs.Version);
+                Ui.Show(w.BodyWrap, parts.Body.Length != 0 && !keyHint);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
                 // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
@@ -1835,6 +1837,17 @@ namespace FFXU.Runtime.UI
         internal bool MoreWantedForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreWanted;
         internal bool MoreDrawnForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreDrawn;
 
+        /// <summary>
+        /// Lane B361, for tests and the swim-hint self-test: window <paramref name="id"/>'s key badges and the
+        /// labels of its words (one per line) while it is drawn as a key hint (<see cref="Window.SetKeyHint"/>).
+        /// </summary>
+        internal bool KeyHintForTest(int id, out Label[] badges, out Label[] words)
+        {
+            badges = null;
+            words = null;
+            return _windows.TryGetValue(id, out var w) && w.KeyHint(out badges, out words);
+        }
+
         internal void ShowForTest(string text, int x, int y, bool bare = false)
         {
             _testLine = text; _testX = x; _testY = y; _testBare = bare;
@@ -1869,7 +1882,8 @@ namespace FFXU.Runtime.UI
                 : ("", layout.Body);
             w.SetSpeaker(parts.Item1, nameStyle);
             w.SetBodyText(parts.Item2);
-            Ui.Show(w.BodyWrap, layout.Body.Length != 0);
+            bool keyHint = w.SetKeyHint(line, ButtonGlyphs.Version);
+            Ui.Show(w.BodyWrap, layout.Body.Length != 0 && !keyHint);
             Ui.Show(w.Rows.Root, false);
             Ui.Show(w.Panel, true);
             w.Seen = true; w.State = 2; w.Openness = 1;
@@ -2267,6 +2281,90 @@ namespace FFXU.Runtime.UI
                 Place();
             }
 
+            /// <summary>
+            /// Lane B361: the body as a key hint. A <paramref name="raw"/> whose every line is one button icon and
+            /// words (<see cref="KeyHintRows.Parse"/>) is drawn as a block: each line's key a badge, its words beside
+            /// it, all from one left edge. Any other text (null too) is the rich text in <see cref="Body"/> again.
+            /// <paramref name="version"/> (<see cref="ButtonGlyphs.Version"/>) re-labels the badges when the device
+            /// or a binding changed. Says whether the block is shown.
+            /// </summary>
+            internal bool SetKeyHint(string raw, int version)
+            {
+                if (!ReferenceEquals(raw, _keyRaw))
+                {
+                    _keyRaw = raw;
+                    _keyRows = raw == null ? null : KeyHintRows.Parse(raw);
+                    _keyBuilt = false;
+                }
+                if (_keyRows == null)
+                {
+                    if (KeyShown) { Ui.Show(Keys, false); KeyShown = false; }
+                    return false;
+                }
+                if (!_keyBuilt) BuildKeys(version);
+                else if (version != _keyVersion) LabelKeys(version);
+                SyncKeyStyle();
+                if (!KeyShown) { Ui.Show(Keys, true); KeyShown = true; }
+                return true;
+            }
+            private string _keyRaw = "";
+            private KeyHintRows _keyRows;
+            private bool _keyBuilt;
+            private int _keyVersion = -1;
+            internal bool KeyShown { get; private set; }
+            internal readonly VisualElement Keys, KeyColumn, WordColumn;
+            private readonly List<Label> _keyBadges = new(), _keyWords = new();
+
+            private void BuildKeys(int version)
+            {
+                _keyBuilt = true;
+                KeyColumn.Clear();
+                WordColumn.Clear();
+                _keyBadges.Clear();
+                _keyWords.Clear();
+                for (int i = 0; i < _keyRows.Count; i++)
+                {
+                    var badge = new Label { name = "message-key", pickingMode = PickingMode.Ignore };
+                    badge.enableRichText = false;
+                    badge.AddToClassList("message-key");
+                    KeyColumn.Add(badge);
+                    _keyBadges.Add(badge);
+                    Label words = Ui.Label(WordColumn, "ui-copy", _keyRows[i].Words);
+                    words.name = "message-key-text";
+                    words.enableRichText = false;
+                    _keyWords.Add(words);
+                }
+                LabelKeys(version);
+            }
+
+            private void LabelKeys(int version)
+            {
+                _keyVersion = version;
+                for (int i = 0; i < _keyRows.Count; i++)
+                    Ui.Text(_keyBadges[i], _keyRows.Label(i, UserSettings.Current, ButtonGlyphs.Current));
+            }
+
+            /// <summary>The words take the body's own face and size (both are set in code).</summary>
+            private void SyncKeyStyle()
+            {
+                for (int i = 0; i < _keyWords.Count; i++)
+                {
+                    Label words = _keyWords[i];
+                    if (!words.style.unityFontDefinition.Equals(Body.style.unityFontDefinition))
+                        words.style.unityFontDefinition = Body.style.unityFontDefinition;
+                    if (!words.style.fontSize.Equals(Body.style.fontSize))
+                        words.style.fontSize = Body.style.fontSize;
+                }
+            }
+
+            /// <summary>Lane B361, for tests and the self-test: the block's badges and its word labels.</summary>
+            internal bool KeyHint(out Label[] badges, out Label[] words)
+            {
+                badges = _keyBadges.ToArray();
+                words = _keyWords.ToArray();
+                return KeyShown;
+            }
+
             internal void SyncTight()
             {
                 // Lane B154: a corner-placed window (a name tag, a small menu) or a plateless one is as wide as its
@@ -2310,6 +2408,17 @@ namespace FFXU.Runtime.UI
                 _speaker.enableRichText = false;
                 Ui.Show(_speaker, false);
                 Panel.Add(BodyWrap);
+                // Lane B361: a key hint's rows (SetKeyHint), drawn in place of the body's text
+                Keys = new VisualElement { name = "message-keys", pickingMode = PickingMode.Ignore };
+                Keys.AddToClassList("message-keys");
+                KeyColumn = new VisualElement { name = "message-key-column", pickingMode = PickingMode.Ignore };
+                KeyColumn.AddToClassList("message-key-column");
+                WordColumn = new VisualElement { name = "message-key-words", pickingMode = PickingMode.Ignore };
+                WordColumn.AddToClassList("message-key-words");
+                Keys.Add(KeyColumn);
+                Keys.Add(WordColumn);
+                Ui.Show(Keys, false);
+                Panel.Add(Keys);
                 Body = Ui.Label(BodyWrap);
                 Body.enableRichText = true;
                 // lane B200: the fill over the body's stroke (Remastered bare lines), a sibling in BodyWrap (a child of
