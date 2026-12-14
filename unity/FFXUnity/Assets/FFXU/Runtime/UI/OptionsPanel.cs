@@ -1021,7 +1021,7 @@ namespace FFXU.Runtime.UI
             else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: false, Now()); Refresh(ModsPageIndex, false); }
             RefreshModKeys(); // lane B91
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
-            for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
+            for (int i = 0; i < _pages.Length; i++) Refresh(i, false, animate: false);
             for (int i = 0; i < _audio.Count; i++) _audio[i].Refresh();
             _scale?.Refresh(); // lane B273
             _subtitleScale?.Refresh(); // lane B282
@@ -1216,7 +1216,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Rebuilds the labels whose value changed (all of the page's when <paramref name="all"/>).</summary>
-        private void Refresh(int page, bool all)
+        private void Refresh(int page, bool all, bool animate = true)
         {
             var rows = _rows[page];
             for (int i = 0; i < rows.Count; i++)
@@ -1243,12 +1243,12 @@ namespace FFXU.Runtime.UI
                 }
                 if (row.Choice != null)
                 {
-                    row.Choice.Refresh(); // lane B318 / B357: its button follows the value (the speed keys and F7 change it too)
+                    row.Choice.Refresh(animate && _open); // lane B318 / B357: its button follows the value (the speed keys and F7 change it too)
                     if (row.Choice.IsAnimating) _choicesAnimating = true;
                     if (row.StatusText != null)
                     {
                         string st = row.StatusText();
-                        row.Choice.SetNote(!row.Enabled && !string.IsNullOrEmpty(st) ? st : null);
+                        row.Choice.SetNote(!string.IsNullOrEmpty(st) ? st : null);
                     }
                 }
                 if (row.Button == null || !row.IsVisible) continue;
@@ -1328,12 +1328,6 @@ namespace FFXU.Runtime.UI
             foreach (int choice in QuickSlotChoices) if (Math.Abs(choice - slots) < Math.Abs(best - slots)) best = choice;
             return best;
         }
-        private static string ModeName(FullScreenMode mode) => mode switch
-        {
-            FullScreenMode.FullScreenWindow => "Borderless",
-            FullScreenMode.Windowed or FullScreenMode.MaximizedWindow => "Windowed",
-            _ => "Fullscreen",
-        };
         private static int Cycle(int i, int d, int n) => i < 0 ? d > 0 ? 0 : n - 1 : (i + d + n) % n;
 
         // ---- Applying settings ----
@@ -1786,7 +1780,8 @@ namespace FFXU.Runtime.UI
                 return;
             }
             // A runtime copy of the pipeline asset: the tracked asset is never changed (the editor would save it).
-            if (!_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
+            // Never overwrite ProjectSettings' pipeline references outside Play mode (EditMode tests would serialize {fileID: 0}).
+            if (Application.isPlaying && !_pipelineCopied && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset shipped)
             {
                 var copy = UnityEngine.Object.Instantiate(shipped);
                 copy.name = shipped.name + " (runtime)";
@@ -2293,15 +2288,10 @@ namespace FFXU.Runtime.UI
             }
             if (_scrollOpeningCard != null)
             {
-                if (_scrollOpeningCard.DrawerAnimatingOpen)
-                {
-                    if (_page == ModsPageIndex && _pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
-                        _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
-                }
-                else
-                {
+                if (_page == ModsPageIndex && _pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
+                    _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+                if (!_scrollOpeningCard.DrawerAnimatingOpen)
                     _scrollOpeningCard = null;
-                }
             }
             _modsAnimating = anyLeft;
         }

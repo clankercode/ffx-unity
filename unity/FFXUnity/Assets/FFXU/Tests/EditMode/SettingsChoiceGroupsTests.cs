@@ -146,10 +146,27 @@ namespace FFXU.Tests
             row.Tick(1.0);
             row.Pick(2);
             Assert.That(row.IsAnimating, Is.True, "switching choice starts the ~120 ms transition");
+            Assert.That(row.Tick(1.0), Is.True, "anchors start on first tick");
             Assert.That(row.Tick(1.05), Is.True, "still animating mid-flight");
             Assert.That(row.Tick(1.15), Is.False, "settles after 120 ms");
             Assert.That(row.IsAnimating, Is.False);
             Assert.That(Allocations.Least(() => row.Tick(2.0)), Is.Zero, "settled ChoiceRow Tick allocates 0 bytes");
+
+            // Regression (review Finding 1): a later pick after an idle gap must still animate over 120 ms, not snap in 0 frames.
+            row.Pick(1);
+            Assert.That(row.IsAnimating, Is.True);
+            Assert.That(row.Tick(5.0), Is.True, "first tick after idle gap anchors _animStart to 5.0");
+            Assert.That(row.Tick(5.06), Is.True, "mid-flight 60 ms later");
+            Assert.That(row.Tick(5.15), Is.False, "settles after 120 ms");
+
+            // Regression (review Finding 2): rapid A -> B -> C -> A mid-flight leaves no button stuck with inline opacity.
+            row.Pick(0); row.Tick(6.0); row.Tick(6.04);
+            row.Pick(1); row.Tick(6.06);
+            row.Pick(2); row.Tick(6.08);
+            row.Pick(0); row.Tick(6.10);
+            row.Tick(6.30);
+            for (int i = 0; i < row.Buttons.Count; i++)
+                Assert.That(row.Buttons[i].style.opacity.keyword, Is.EqualTo(StyleKeyword.Null), $"button {i} must not keep dimmed inline opacity");
         }
 
         private static readonly object[][] MigratedRowsTable =
@@ -235,6 +252,32 @@ namespace FFXU.Tests
                 Assert.That(buttons.Count, Is.EqualTo(expectedButtons), $"'{name}' button count");
             else
                 Assert.That(buttons.Count, Is.GreaterThanOrEqualTo(3), $"'{name}' button count");
+
+            // Read/write round-trip check for every enabled/visible migrated row (rows like Look or
+            // environment-gated Graphics rows that need live hardware/scene stay verified if enabled).
+            if (name == "Anime4K quality")
+            {
+                UserSettings.Current.Upscale.Kind = UpscalerKind.Anime4k;
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(page);
+            }
+            else if (name == "Allow cheat mods")
+            {
+                UserSettings.Current.Mods = true;
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(page);
+            }
+            if (_view.Options.TryRowEnabledForTest(page, name, out bool enabled, out _) && enabled
+                && name != "Look" && name != "Window mode" && name != "Game speed")
+            {
+                Assert.That(_view.Options.TryRowTextForTest(page, name, out string before), Is.True);
+                Assert.That(_view.Options.FocusAndStepRowForTest(page, name, 1), Is.True, $"stepping '{name}'");
+                Assert.That(_view.Options.TryRowTextForTest(page, name, out string after), Is.True);
+                Assert.That(after, Is.Not.EqualTo(before), $"'{name}' should change value when stepped");
+                Assert.That(_view.Options.FocusAndStepRowForTest(page, name, -1), Is.True, $"restoring '{name}'");
+                Assert.That(_view.Options.TryRowTextForTest(page, name, out string restored), Is.True);
+                Assert.That(restored, Is.EqualTo(before), $"'{name}' should restore when stepped back");
+            }
         }
 
         [Test]

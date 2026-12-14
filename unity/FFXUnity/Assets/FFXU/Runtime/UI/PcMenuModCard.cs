@@ -754,6 +754,7 @@ namespace FFXU.Runtime.UI
             {
                 WarnClip.style.display = DisplayStyle.Flex;
                 WarnClip.style.height = StyleKeyword.Auto;
+                WarnClip.style.marginBottom = 6f;
                 WarnClip.style.opacity = 1f;
                 WarnClip.style.overflow = Overflow.Visible;
                 return;
@@ -762,6 +763,7 @@ namespace FFXU.Runtime.UI
             {
                 WarnClip.style.display = DisplayStyle.None;
                 WarnClip.style.height = 0f;
+                WarnClip.style.marginBottom = 0f;
                 WarnClip.style.opacity = 0f;
                 WarnClip.style.overflow = Overflow.Hidden;
                 return;
@@ -770,6 +772,7 @@ namespace FFXU.Runtime.UI
             WarnClip.style.display = DisplayStyle.Flex;
             WarnClip.style.overflow = Overflow.Hidden;
             WarnClip.style.height = h * v;
+            WarnClip.style.marginBottom = 6f * v;
             WarnClip.style.opacity = v;
         }
 
