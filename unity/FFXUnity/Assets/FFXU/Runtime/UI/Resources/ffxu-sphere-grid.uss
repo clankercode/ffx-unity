@@ -704,7 +704,8 @@
 
 .sg-insp-actions {
     flex-direction: row;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-self: flex-start;
     margin-top: 6px;
 }
 
@@ -720,6 +721,7 @@
     border-color: rgba(132, 200, 186, 0.55);
     border-radius: 5px;
     white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .sg-btn:hover {

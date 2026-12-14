@@ -108,6 +108,7 @@ namespace FFXU.Runtime.UI
         private readonly Button _btnMove;
         private readonly Button _btnSweep;
         private readonly Button _btnActivate;
+        private readonly UnlockedChipRow _inspActionsRow;
 
         // Right dock: Game list panel (Command / Items / Confirm / Help)
         private readonly VisualElement _panelBox;
@@ -486,6 +487,8 @@ namespace FFXU.Runtime.UI
             _btnActivate.AddToClassList("sg-btn");
             _btnActivate.AddToClassList("sg-btn-gold");
             actions.Add(_btnActivate);
+
+            _inspActionsRow = new UnlockedChipRow(_inspectorBox, actions, new VisualElement[] { _btnMove, _btnSweep, _btnActivate });
 
             Ui.Show(_inspectorBox, false);
 
@@ -1168,6 +1171,7 @@ namespace FFXU.Runtime.UI
             float inspMaxW = Mathf.Clamp(areaWidth - 392f, 300f, Mathf.Max(300f, areaWidth - 36f));
             _inspectorBox.style.maxWidth = inspMaxW;
             _inspChipRow.SetBoxMaxWidth(inspMaxW);
+            _inspActionsRow.SetBoxMaxWidth(inspMaxW);
         }
 
         private bool SyncDockLayout(Rect area, float dockWorldY)
@@ -1495,6 +1499,7 @@ namespace FFXU.Runtime.UI
                 _btnActivate.EnableInClassList("sg-btn-disabled", !enabled);
             }
 
+            _inspActionsRow.ResetForContentChange();
             Ui.Show(_inspectorBox, true);
         }
 
@@ -2588,6 +2593,16 @@ namespace FFXU.Runtime.UI
                     chips[i].Root.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
             }
 
+            internal UnlockedChipRow(VisualElement box, VisualElement row, VisualElement[] items)
+            {
+                _box = box;
+                _row = row;
+                _box.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+                _row.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+                for (int i = 0; i < items.Length; i++)
+                    items[i].RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
+            }
+
             internal void SetBoxMaxWidth(float maxWidth)
             {
                 if (maxWidth <= 1f || Mathf.Abs(maxWidth - _boxMaxWidth) <= 0.5f) return;
@@ -2657,7 +2672,7 @@ namespace FFXU.Runtime.UI
                     return;
                 }
 
-                bool needWrap = neededW > maxInnerW + 0.5f;
+                bool needWrap = _wrapping ? neededW > maxInnerW - 3f : neededW > maxInnerW + 0.5f;
                 if (needWrap)
                 {
                     if (!_wrapping)

@@ -491,6 +491,69 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void InspectorActionButtonsNeverFalseWrapOrClipAtFractionalPanelScale()
+        {
+            using var host = new LayoutHost();
+            using var view = new SphereGridView(host.Root);
+            var type = typeof(SphereGridView);
+            var sgRoot = host.Root.Q<VisualElement>("sphere-grid")!;
+            Ui.Show(sgRoot, true);
+
+            var board = (SphereGridBoard)type.GetField("_board", Any)!.GetValue(view)!;
+            board.ResetSynthetic(gridKind: 0, joinedMask: 0x7f);
+            board.SetKind(1, bits: 0x0102, amount: 3, glyph: 0x04);
+            board.AddNode(0, 0, kind: 1, actMask: 0x01);
+            board.AddNode(40, 0, kind: 1, actMask: 0x00);
+            board.AddLink(0, 1);
+            board.AddSphere(0x2046, sphereId: 0, count: 10, behaviour: 1, activates: 0x0103, range: 1, special: 0);
+            board.RebuildAdjacencyIfNeeded();
+            board.CursorNode = 0;
+            board.CurrentChr = 0;
+            board.SetCharacter(0, 0, 10);
+
+            var text = BuildUiText("en", "Defense +3", "Defense +3");
+            var kernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(text)!;
+            kernel[0x2046] = "Power Sphere";
+            type.GetField("_lastText", Any)!.SetValue(view, text);
+            type.GetField("_open", Any)!.SetValue(view, true);
+
+            view.InspectNodeForTest(1);
+
+            var inspector = host.Root.Q<VisualElement>("sphere-inspector")!;
+            var actions = inspector.Q<VisualElement>(className: "sg-insp-actions")!;
+            var btnMove = (Button)type.GetField("_btnMove", Any)!.GetValue(view)!;
+            var btnSweep = (Button)type.GetField("_btnSweep", Any)!.GetValue(view)!;
+            var btnActivate = (Button)type.GetField("_btnActivate", Any)!.GetValue(view)!;
+
+            var viewports = new (string Name, int W, int H, float Scale)[]
+            {
+                ("1280x720@100", 1280, 720, 1.0f),
+                ("1920x1080@100", 1920, 1080, 1.0f),
+                ("2625x1347@100", 2625, 1347, 1.0f),
+                ("2560x1080@100", 2560, 1080, 1.0f),
+                ("3440x1440@100", 3440, 1440, 1.0f),
+            };
+
+            foreach (var vp in viewports)
+            {
+                host.LayoutAt(vp.W, vp.H, vp.Scale, view);
+                Rect ir = inspector.worldBound;
+                Rect ar = actions.worldBound;
+                Rect bm = btnMove.worldBound;
+                Rect bs = btnSweep.worldBound;
+                Rect ba = btnActivate.worldBound;
+
+                Assert.That(bm.yMax, Is.LessThanOrEqualTo(ir.yMax + 1f), $"{vp.Name}: Move button clipped bottom of inspector (insp={ir}, btn={bm})");
+                Assert.That(bs.yMax, Is.LessThanOrEqualTo(ir.yMax + 1f), $"{vp.Name}: Sweep button clipped bottom of inspector (insp={ir}, btn={bs})");
+                Assert.That(ba.yMax, Is.LessThanOrEqualTo(ir.yMax + 1f), $"{vp.Name}: Activate button clipped bottom of inspector (insp={ir}, btn={ba})");
+                Assert.That(ba.yMax, Is.LessThanOrEqualTo(ar.yMax + 1f), $"{vp.Name}: Activate button overflowed actions container (actions={ar}, btn={ba})");
+                Assert.That(Mathf.Abs(bs.yMin - bm.yMin), Is.LessThan(3f), $"{vp.Name}: Sweep button falsely wrapped onto a second line (move={bm}, sweep={bs})");
+                Assert.That(Mathf.Abs(ba.yMin - bm.yMin), Is.LessThan(3f), $"{vp.Name}: Activate button falsely wrapped onto a second line (move={bm}, act={ba})");
+                Assert.That(ba.xMax, Is.LessThanOrEqualTo(ir.xMax + 1f), $"{vp.Name}: Activate button overflowed right of inspector (insp={ir}, btn={ba})");
+            }
+        }
+
+        [Test]
         public void SphereGridStylesForbidMidNameWrappingOnAllNodeAndStatusLabels()
         {
             string uss = File.ReadAllText(Path.Combine(
