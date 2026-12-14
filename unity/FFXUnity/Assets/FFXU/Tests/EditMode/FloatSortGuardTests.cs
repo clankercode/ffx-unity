@@ -14,8 +14,9 @@ namespace FFXU.Tests.EditMode
     /// Lane B315: Unity's Mono <c>Array.Sort</c> and <c>List&lt;float&gt;.Sort()</c> allocate a comparer on every call,
     /// so code that runs in play sorts floats with <c>FFXU.Runtime.Effects.FloatSort</c> (lane B312). This reads every
     /// C# file under <c>Assets/FFXU/Runtime</c> and fails on a sort of a float array or <c>List&lt;float&gt;</c> the
-    /// file declares, outside the tests (which may keep Mono sorts) and the allow-list below (checks and benches, each
-    /// with a reason). It is a lexical rule: a float sorted through another name is not seen.
+    /// file declares, outside the tests (which may keep Mono sorts) and the allow-list below (FloatSort's own NaN
+    /// case, and checks and benches, each with a reason). It is a lexical rule: a float sorted through another name
+    /// is not seen.
     /// </summary>
     public sealed class FloatSortGuardTests
     {
@@ -23,6 +24,7 @@ namespace FFXU.Tests.EditMode
         private static readonly Dictionary<string, (int Count, string Reason)> AllowList = new(StringComparer.Ordinal)
         {
             ["Debug/BenchSamples.cs"] = (1, "BenchSeries.Dist: benches and self-tests only, never play"),
+            ["Effects/FloatSort.cs"] = (2, "FloatSort.Sort: with a NaN in the range it gives Mono's own order (review B315)"),
             ["Look/Foliage/FoliageViews.cs"] = (1, "Densest: the foliage self-check's picture views"),
             ["Media/MovieView.cs"] = (1, "CardPicture.Read: the movie card self-check's reading of a picture"),
         };
