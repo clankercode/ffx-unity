@@ -394,6 +394,36 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void ANumberOnTheClockKeepsTheClocksTicksWhenTheSpeedRisesAgain()
+        {
+            // ×4, then ×1, then ×4 while one number lives. At ×1 it stays on the real clock, so the second switch
+            // must not take the clock's ticks since the last read from it (it takes them only from the game's numbers)
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            rig.RunTo(0.2f);
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+            rig.Speed = 1f;
+            rig.Update();
+            float age = rig.Hud.PopAge(0);
+            Assert.That(age, Is.InRange(6.9f, 7.6f), "born at age 1, then 0.2 s (6 ticks) on the real clock at ×4, and on it still at ×1");
+
+            rig.Hud.TickPops(rig.Snap.Update, 0.1f); // a long frame with no read: the clock's 3 ticks
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(age + 2.9f, age + 3.1f));
+            rig.Speed = 4f;
+            rig.Update();
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(age + 2.9f, age + 3.1f), "the clock's 3 ticks are still the number's at the switch");
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+
+            // it goes at its real time: 30 - (age + 3) ticks from now
+            float then = rig.Time;
+            rig.RunTo(then + (Life - age - 3f) / 30f - 0.05f);
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"));
+            rig.RunTo(then + (Life - age - 3f) / 30f + 4 * FrameTime);
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "gone at its time at ×1, counted through both switches");
+        }
+
+        [Test]
         public void UnderTheGamesOwnMenuNothingIsDrawnAndTheNumbersWait()
         {
             var rig = new Rig(4f);
