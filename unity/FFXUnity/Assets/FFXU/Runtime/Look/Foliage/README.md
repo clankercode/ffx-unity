@@ -184,11 +184,14 @@ Built on R6/R9 for dense woods and paved paths (Remastered look only; Classic st
     shaded dune passed it (the Oasis, `bika00`). Dirt paths (`mihn06`, lum .41) keep their moss.
   - **Desert room (`FloraBiomeRules.IsDesertRoom`):** no ground-grass materials and ≥ 75% of the level opaque floor
     area is sand. A desert is never a natural room, so its palms don't bring moss, tufts or meadows.
-  - **Sea flora gate (`FloraBiomeRules.AllowsSeaFlora`):** the seabed scatter (`FloraUnderwater`) grows only under
-    open water: the room's live `IndoorFactor < .85` and (a sky or wind > .05). Roofed, still water gets none: Via
-    Purifico (`bvyt10`, indoor 1.00, no wind) and Luca's covered pools (`lchb04/05`). Gagazet's cave pool (`mtgz06`)
-    keeps its seabed plants: live, its indoor factor is 0.00 and its wind 0.66 (a natural pool open to the mountain).
-    Offline census indoor factors (B126's) disagree for some rooms (mtgz06 1.0 there); the player's log is the truth.
+  - **Sea flora gate (`FloraBiomeRules.AllowsSeaFlora` & `FloraUnderwater.SolidOccluder`):** the seabed scatter
+    (`FloraUnderwater`) grows only under open water: the room's live `IndoorFactor < .85` and (a sky or wind > .05).
+    Roofed, still water gets none: Via Purifico (`bvyt10`, indoor 1.00, no wind), Luca's covered pools (`lchb04/05`),
+    and Gagazet's underground caves (`mtgz06/07`, lane B369: `Indoors` wind override and ceiling coverage no longer
+    skips tall >450 u or zone-culled cave shells). Per surface, `FloraUnderwater.SolidOccluder` (lane B369) rejects any
+    candidate seabed point separated from the water plane above it by an opaque non-water map triangle (clearance 1.5 u),
+    preventing dry lower walkways/decks beneath an upper water surface (`mtgz07`, `mtgz06`, `swin00/02`, `slik00/11`,
+    `znkd08/09`, `lchb02/03`) from ever receiving underwater flora.
   - **View fade (`Foliage.hlsl` `FloraViewFade`):** an item that would cover > 40% of the drawing camera's view height
     fades, gone at 70%, in every flora instance shader (grass, bushes, cover, detail, joint plants, sea plants). It
     follows the camera's lens, so the game's narrow cutscene cameras are never blocked.

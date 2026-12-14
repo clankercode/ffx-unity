@@ -1954,8 +1954,10 @@ namespace FFXU.Runtime.Looks.Foliage
                         {
                             ct.ThrowIfCancellationRequested();
                             var p = setup.Parts[pi];
-                            if (p.IsSky || !p.Visible) continue;
-                            if (p.MaxY - p.MinY > FloraVines.MaxSkyPartHeight) continue;
+                            // Lane B369: skip only actual sky domes here; tall multi-level cave shells (e.g. mtgz06,
+                            // 518-663 u) and zone-culled cave sections (mtgz07) are real roofs whose per-triangle
+                            // height above each walk cell is already bounded by MarkCeilingTriangles (22..450 u).
+                            if (p.IsSky) continue;
                             var md = p.MeshData;
                             int limit = Math.Min(md.SubmeshTris.Length, p.MatIndices.Length);
                             for (int s = 0; s < limit && covered.Count < walkCells.Count; s++)
