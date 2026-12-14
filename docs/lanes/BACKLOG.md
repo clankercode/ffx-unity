@@ -3308,3 +3308,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Owner check 286. Follow-ups: (a) under `--speed=4` the self-test's battle tap spills a Confirm into the results
   screen (harness only; the view runs on real time); (b) re-measure `--results-smooth-cost --exclusive` on a quiet
   x-left; (c) reuse `SpoilsModelStage` slots if gear-count churn ever needs 0 B/frame.
+- **B315 float-sort-rest landed e5b969ce1** (c2b555eaa; glm54 lane, glm54 review: land with follow-ups, 4 fixes: NaN
+  order as Mono's 8b9b0e5cb, guard sees `this.`/`base.` sorts f4fe99f05, cloth cost tests as a ratio to a same-run
+  machine loop 6ddbd3741 + 9434e6e4d). Ten float sorts in `Runtime/` on `FloatSort` (0 B per frame), `--fx-verify`
+  total logged once on quit. Post-land compile + filtered EditMode 302: 301/0/1. No owner check (nothing visible).
+  Follow-ups: (a) the guard is lexical (a float list reached through a name its file doesn't declare is unseen);
+  (b) a job-shaped cost reference would also cancel job starvation; (c) the domain-reload half of the exit-hook
+  check was reasoned, not run.
