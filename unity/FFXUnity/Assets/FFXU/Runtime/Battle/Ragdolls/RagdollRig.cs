@@ -43,6 +43,13 @@ namespace FFXU.Runtime.Battle.Ragdolls
             /// <summary>Where a pusher's body was moved to last.</summary>
             public Vector3 Target;
             public Quaternion TargetTurn;
+            /// <summary>
+            /// Lane B345: the body's turn in its parent body's frame at the rest pose (the model's bind pose): what its
+            /// joint's limits are measured from, and what <see cref="Bend"/> measures against.
+            /// </summary>
+            public Quaternion RestTurn;
+            /// <summary>Lane B345: the joint's limits at the fall (wide enough for the pose it fell in), eased to the plan's.</summary>
+            public float SwingFrom, TwistFrom;
         }
 
         public readonly Part[] Parts;
@@ -53,6 +60,28 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public readonly float Size;
         public int Shoves;
         public bool Awake { get; private set; }
+        /// <summary>
+        /// Lane B345: the joints were made about the rest pose (the model's bind pose), not the pose the body fell in.
+        /// False for a pusher, a rig made without the rest pose, or the legacy <c>--ragdoll-rest=fall</c>.
+        /// </summary>
+        public bool FromRest { get; private set; }
+        /// <summary>Lane B345: what the body moves through (air, or water: no weight, drag).</summary>
+        public RagdollMedium Medium { get; private set; } = RagdollMedium.Air;
+        /// <summary>Lane B345: the farthest body from the first at the rest pose (the body's length lying straight).</summary>
+        public float RestSpread { get; private set; }
+        /// <summary>
+        /// Lane B345: game seconds over which a joint's limits go from what the fall pose needed to the plan's. A body that
+        /// fell curled (a low-HP kneel, a hit) unfolds over this time instead of snapping open.
+        /// </summary>
+        public const float EaseTime = 1.2f;
+        /// <summary>Degrees added to the fall pose's bend when a joint's limits are widened for it.</summary>
+        private const float EaseMargin = 6f, WidestLimit = 177f;
+        private float _easeLeft;
+        /// <summary>
+        /// Lane B345 dev switch (<c>--ragdoll-rest=fall</c>, the self-check's census): joints made about the pose the
+        /// body fell in, as before B345 (its limits then hold a curled fall curled). Off: about the rest pose.
+        /// </summary>
+        internal static bool LegacyFallRest;
         /// <summary>
         /// Lane B278: why this rig can't be given to PhysX (null: it can). A body at a non-finite or absurd place, a turn
         /// that is no rotation or a capsule of no size crashes the native step; the director drops a broken rig (the
@@ -106,11 +135,16 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// The bodies of <paramref name="plan"/> for a skeleton of <paramref name="bones"/> (parents first), made where the
-        /// bones are now: a joint's limits are about the pose it is made in, so a body falls from the pose it was drawn
-        /// in with every joint inside its limits (nothing snaps). Left kinematic: <see cref="Pose"/> lets a limp rig go.
-        /// Allocates (once per fall; a pusher once per character).
+        /// bones are now. Lane B345: a joint's limits are about the pose it is made in, so a limp rig's joints are made
+        /// with the bones in their <paramref name="rest"/> pose (each bone's local pose at rest, the model's bind pose:
+        /// limits about a body lying straight), then the bodies go back to where the bones are now. A joint the fall pose
+        /// bends past its limits starts with them widened to fit and eases to the plan's over <see cref="EaseTime"/>
+        /// (<see cref="Ease"/>): a body that fell curled unfolds, and nothing snaps. Without <paramref name="rest"/> (or
+        /// with <see cref="LegacyFallRest"/>) the joints are made about the pose now, as before B345. Left kinematic:
+        /// <see cref="Pose"/> lets a limp rig go. Allocates (once per fall; a pusher once per character).
         /// </summary>
-        public RagdollRig(RagdollPlan plan, IReadOnlyList<Transform> bones, Transform parent, bool pusher, float mass, PhysicsMaterial? material = null)
+        public RagdollRig(RagdollPlan plan, IReadOnlyList<Transform> bones, Transform parent, bool pusher, float mass, PhysicsMaterial? material = null,
+            IReadOnlyList<Matrix4x4>? rest = null)
         {
             Plan = plan; Pusher = pusher;
             Root = new GameObject(pusher ? "R5 pusher" : "R5 ragdoll");
@@ -167,10 +201,203 @@ namespace FFXU.Runtime.Battle.Ragdolls
             }
             Size = RagdollGuard.Finite(worldSize) && worldSize > 0 ? worldSize : plan.Size;
             if (RagdollGuard.On && !(Size > 0 && Size <= RagdollGuard.MostSize)) Break($"its size {Size}");
-            if (!pusher && Broken == null) Joints(plan, bones);
+            if (pusher || Broken != null) return;
+            // each joint's pivot (its lead bone) in its own body's frame and in its parent body's, from the pose now: the
+            // bodies are where they fall from, so the pivots meet exactly when they are let go
+            int count = Parts.Length;
+            var nowAt = new Vector3[count]; var nowTurn = new Quaternion[count];
+            var anchor = new Vector3[count]; var connected = new Vector3[count];
+            for (int b = 0; b < count; b++)
+            {
+                Place(Parts[b], out nowAt[b], out nowTurn[b]);
+                int up = plan.Bodies[b].Parent;
+                anchor[b] = Parts[b].At.InverseTransformPoint(Parts[b].Lead.position);
+                if (up >= 0) connected[b] = Parts[up].At.InverseTransformPoint(Parts[b].Lead.position);
+            }
+            // lane B345: the bodies' turns at the rest pose: each joint is made with its bodies turned so (only the turns
+            // count: a joint's limits are about the turn between its bodies when it is made; its pivots are fixed above)
+            var restAt = new Vector3[count]; var restTurn = new Quaternion[count];
+            bool hasRest = rest != null && rest.Count == bones.Count && RestPlaces(bones, rest, restAt, restTurn);
+            if (!hasRest) for (int b = 0; b < count; b++) { restAt[b] = nowAt[b]; restTurn[b] = nowTurn[b]; }
+            FromRest = hasRest && !LegacyFallRest;
+            for (int b = 0; b < count; b++)
+            {
+                int up = plan.Bodies[b].Parent;
+                Parts[b].RestTurn = up < 0 ? Quaternion.identity : Quaternion.Inverse(restTurn[up]) * restTurn[b];
+                RestSpread = Mathf.Max(RestSpread, (restAt[b] - restAt[0]).magnitude);
+            }
+            if (FromRest) MoveAll(restAt, restTurn);
+            Joints(plan, anchor, connected);
+            if (!FromRest) return;
+            MoveAll(nowAt, nowTurn);
+            Widen(plan, nowTurn);
         }
 
-        private void Joints(RagdollPlan plan, IReadOnlyList<Transform> bones)
+        /// <summary>
+        /// Lane B345: each body's place and turn with the bones in their rest pose (each bone's local pose set to
+        /// <paramref name="rest"/> for the reading, then put back). False when the rest pose gives a place or turn PhysX
+        /// can't take (the joints are then made about the pose now).
+        /// </summary>
+        private bool RestPlaces(IReadOnlyList<Transform> bones, IReadOnlyList<Matrix4x4> rest, Vector3[] at, Quaternion[] turn)
+        {
+            int n = bones.Count;
+            var savedAt = new Vector3[n]; var savedTurn = new Quaternion[n];
+            for (int i = 0; i < n; i++) bones[i].GetLocalPositionAndRotation(out savedAt[i], out savedTurn[i]);
+            bool ok = true;
+            try
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    // the local rest as the bone driver keeps it (a TRS of the bone's local pose at load; a mirrored scale
+                    // decomposed as StateView3D does)
+                    var pose = new StateView3D.Pose(rest[i]);
+                    if (!pose.Solid || !RagdollGuard.Finite(pose.Position) || !RagdollGuard.Turn(pose.Rotation)) continue;
+                    bones[i].SetLocalPositionAndRotation(pose.Position, pose.Rotation);
+                }
+                for (int b = 0; b < Parts.Length; b++)
+                {
+                    Place(Parts[b], out at[b], out turn[b]);
+                    if (!RagdollGuard.Place(at[b]) || !RagdollGuard.Turn(turn[b])) ok = false;
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < n; i++) bones[i].SetLocalPositionAndRotation(savedAt[i], savedTurn[i]);
+            }
+            return ok;
+        }
+
+        /// <summary>Puts every (kinematic) body at <paramref name="at"/> and <paramref name="turn"/>, its transform and PhysX's.</summary>
+        private void MoveAll(Vector3[] at, Quaternion[] turn)
+        {
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                Parts[b].At.SetPositionAndRotation(at[b], turn[b]);
+                Parts[b].Body.position = at[b]; Parts[b].Body.rotation = turn[b];
+            }
+        }
+
+        /// <summary>
+        /// Lane B345: a joint the pose now (<paramref name="turn"/>) bends further from the rest pose than its limits starts
+        /// with them widened to hold it (plus a margin); <see cref="Ease"/> brings them to the plan's.
+        /// </summary>
+        private void Widen(RagdollPlan plan, Quaternion[] turn)
+        {
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                var body = plan.Bodies[b];
+                if (part.Joint == null || body.Parent < 0) continue;
+                float bend = Quaternion.Angle(part.RestTurn, Quaternion.Inverse(turn[body.Parent]) * turn[b]);
+                if (!RagdollGuard.Finite(bend)) bend = 0;
+                float need = Mathf.Min(bend + EaseMargin, WidestLimit);
+                part.SwingFrom = Mathf.Max(body.Swing, need);
+                part.TwistFrom = Mathf.Max(body.Twist, need);
+                if (part.SwingFrom > body.Swing || part.TwistFrom > body.Twist)
+                {
+                    Limits(part.Joint, part.SwingFrom, part.TwistFrom);
+                    _easeLeft = EaseTime;
+                }
+            }
+        }
+
+        private static void Limits(ConfigurableJoint joint, float swing, float twist)
+        {
+            joint.lowAngularXLimit = new SoftJointLimit { limit = -twist };
+            joint.highAngularXLimit = new SoftJointLimit { limit = twist };
+            joint.angularYLimit = joint.angularZLimit = new SoftJointLimit { limit = swing };
+        }
+
+        /// <summary>Lane B345: whether the joints' limits are still easing from the fall pose's to the plan's.</summary>
+        public bool Easing => _easeLeft > 0;
+
+        /// <summary>
+        /// Lane B345, before each physics step of <paramref name="seconds"/>: the joints' limits from what the fall pose
+        /// needed towards the plan's, smoothly, over <see cref="EaseTime"/>. No allocation; nothing once eased.
+        /// </summary>
+        public void Ease(float seconds)
+        {
+            if (_easeLeft <= 0 || Broken != null) return;
+            _easeLeft = Mathf.Max(0, _easeLeft - seconds);
+            float k = RagdollReturn.Smooth(1 - _easeLeft / EaseTime);
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                ref var part = ref Parts[b];
+                var body = Plan.Bodies[b];
+                if (part.Joint == null || part.SwingFrom <= body.Swing && part.TwistFrom <= body.Twist) continue;
+                Limits(part.Joint, Mathf.Lerp(part.SwingFrom, body.Swing, k), Mathf.Lerp(part.TwistFrom, body.Twist, k));
+            }
+        }
+
+        /// <summary>
+        /// Lane B345: what the body moves through. Under water its bodies have no weight of their own (the director holds
+        /// them at a hover height) and the water's drag; in air, gravity and the light drag R5 gave them.
+        /// </summary>
+        public void SetMedium(in RagdollMedium medium)
+        {
+            Medium = medium;
+            if (Pusher) return;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                var rb = Parts[b].Body;
+                rb.useGravity = !medium.Water;
+                rb.linearDamping = medium.LinearDamping;
+                rb.angularDamping = medium.AngularDamping;
+            }
+        }
+
+        /// <summary>
+        /// Lane B345, for the checks: how far the joints bend from the rest pose, in degrees: the mean over every joint, the
+        /// most at a trunk joint and the most at any. A body lying straight reads little; one that stayed curled, a lot.
+        /// </summary>
+        public void Bend(out float mean, out float trunk, out float most)
+        {
+            mean = trunk = most = 0;
+            int joints = 0;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                int up = Plan.Bodies[b].Parent;
+                if (up < 0) continue;
+                float a = Quaternion.Angle(Parts[b].RestTurn, Quaternion.Inverse(Parts[up].Body.rotation) * Parts[b].Body.rotation);
+                mean += a; joints++;
+                most = Mathf.Max(most, a);
+                if (Plan.Bodies[b].Joint == RagdollJoint.Trunk) trunk = Mathf.Max(trunk, a);
+            }
+            if (joints > 0) mean /= joints;
+        }
+
+        /// <summary>
+        /// Lane B345, the low-HP pose rule: how far past its own limits about the rest pose the most bent joint is, in
+        /// degrees (0: every joint within them). A joint's reach is its swing and twist together. A body that unfolded
+        /// reads about 0 (the solver gives a few degrees); one held in the pose it fell in (a kneel, a curl) reads tens.
+        /// <paramref name="worst"/> is that joint's body (-1: none past).
+        /// </summary>
+        public float Over(out int worst)
+        {
+            float most = 0; worst = -1;
+            for (int b = 0; b < Parts.Length; b++)
+            {
+                int up = Plan.Bodies[b].Parent;
+                if (up < 0) continue;
+                float a = Quaternion.Angle(Parts[b].RestTurn, Quaternion.Inverse(Parts[up].Body.rotation) * Parts[b].Body.rotation);
+                float over = a - (Plan.Bodies[b].Swing + Plan.Bodies[b].Twist);
+                if (over > most) { most = over; worst = b; }
+            }
+            return most;
+        }
+
+        /// <summary>The name of body <paramref name="b"/>'s lead bone (for the checks' lines).</summary>
+        public string PartName(int b) => b >= 0 && b < Parts.Length ? BoneName(b) : "-";
+
+        /// <summary>Lane B345, for the checks: the farthest body from the first now, as a share of <see cref="RestSpread"/> (1: lying as long as at rest).</summary>
+        public float Spread()
+        {
+            float most = 0;
+            for (int b = 1; b < Parts.Length; b++) most = Mathf.Max(most, (Parts[b].Body.position - Parts[0].Body.position).magnitude);
+            return RestSpread > 1e-4f ? most / RestSpread : 1;
+        }
+
+        private void Joints(RagdollPlan plan, Vector3[] anchors, Vector3[] connected)
         {
             for (int b = 0; b < Parts.Length; b++)
             {
@@ -193,19 +420,19 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 var at = Parts[b].At;
                 var joint = at.gameObject.AddComponent<ConfigurableJoint>();
                 Parts[b].Joint = joint;
-                var pivot = bones[body.Lead].position;
-                joint.anchor = at.InverseTransformPoint(pivot);
+                joint.anchor = anchors[b];
                 // the twist axis runs along the limb: from where it hangs to its middle
-                var along = at.InverseTransformPoint(at.position) - joint.anchor;
+                var along = -joint.anchor;
                 joint.axis = along.sqrMagnitude > 1e-6f * Size * Size ? along.normalized : Vector3.up;
                 joint.secondaryAxis = Mathf.Abs(Vector3.Dot(joint.axis, Vector3.right)) < .9f ? Vector3.right : Vector3.forward;
-                joint.autoConfigureConnectedAnchor = true;
+                // lane B345: the pivot in the parent body's frame, from the pose it falls in (the joint may be made with the
+                // bodies turned to the rest pose, where Unity would work out another)
+                joint.autoConfigureConnectedAnchor = false;
                 joint.connectedBody = Parts[body.Parent].Body;
+                joint.connectedAnchor = connected[b];
                 joint.xMotion = joint.yMotion = joint.zMotion = ConfigurableJointMotion.Locked;
                 joint.angularXMotion = joint.angularYMotion = joint.angularZMotion = ConfigurableJointMotion.Limited;
-                joint.lowAngularXLimit = new SoftJointLimit { limit = -body.Twist };
-                joint.highAngularXLimit = new SoftJointLimit { limit = body.Twist };
-                joint.angularYLimit = joint.angularZLimit = new SoftJointLimit { limit = body.Swing };
+                Limits(joint, body.Swing, body.Twist);
                 joint.enableCollision = false;
                 joint.enablePreprocessing = false;
                 // a joint pulled well apart is put back: no stretched limbs (only then: projection is not physical, and a
