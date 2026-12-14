@@ -1336,7 +1336,8 @@ namespace FFXU.Tests.EditMode
                 string rigJson = RigMapTests.PersonJson("m130", 3,
                     new[] { ("Hips", 0), ("Head", 2) },
                     System.Array.Empty<(string, int, Vector3)>(),
-                    System.Array.Empty<(string, int[])>());
+                    System.Array.Empty<(string, int[])>(),
+                    kind: "creature");
                 var map = FFXU.Runtime.Animation.RigMap.Parse(rigJson, out string rigErr);
                 Assert.That(map, Is.Not.Null, rigErr);
                 var classicView = new FFXU.Runtime.Animation.ClassicRigView(rootGo) { Instance = inst, Bones = driver };
