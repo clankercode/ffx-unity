@@ -135,6 +135,7 @@ namespace FFXU.Runtime.UI
         private int _openedAt;
         private long _pending;
         private string _note = "";
+        private MenuRepeatState _navRepeat;
         internal bool Blocking => _open;
         internal bool UsingPad => _pad;
         internal bool UsingPlayStation => _playStation;
@@ -538,7 +539,7 @@ namespace FFXU.Runtime.UI
             // The Escape route and the open branch's reads (keys, pads, the parameters query): no side effects.
             var route = PcMenuRouting.Route(host.View.Current, host.Captured);
             _ = PcMenuRouting.PadOpens(route) && PcMenuRouting.Claimed;
-            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), false, false, false);
+            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), 0, 0, false, false, false);
             if (host.Game is { } game) _ = game.IsPaused && PcMenuCore.ParametersEnabled(game);
             PcMenuJit.Prepare();
             Open(host, host.Game, false, false, null, true);
@@ -639,6 +640,7 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Rename && RenameModalOpen?.Invoke() == true) return;
             if (_options.Editing)
             {
+                _navRepeat.Reset();
                 // lane B54: any key but Esc (which stops) goes to the row; the Controls page refuses one another
                 // column holds and says which
                 var pressed = Key.None;
@@ -649,19 +651,47 @@ namespace FFXU.Runtime.UI
                 return;
             }
             int pad = GameInput.PressedPad(p);
-            if (view || pad != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
-            HandleOpenInput(OpenKeys(k, pad, escape, view, settings));
+            int padHeld = GameInput.HeldPadDir(p);
+            int heldDir = ReadHeldDir(k, padHeld);
+            int steppedDir = _navRepeat.Step(heldDir, Time.realtimeSinceStartupAsDouble) ? heldDir : 0;
+            if (view || pad != 0 || padHeld != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
+            HandleOpenInput(OpenKeys(k, pad, heldDir, steppedDir, escape, view, settings));
         }
 
-        private static MenuKeys OpenKeys(Keyboard k, int pad, bool escape, bool view, bool settings) => new MenuKeys
+        private static int ReadHeldDir(Keyboard k, int padHeld)
+        {
+            if (k != null)
+            {
+                if (k.upArrowKey.isPressed) return 1;
+                if (k.downArrowKey.isPressed) return 2;
+                if (k.leftArrowKey.isPressed) return 4;
+                if (k.rightArrowKey.isPressed) return 8;
+            }
+            return padHeld;
+        }
+
+        /// <summary>Lane B359: drives PauseView directional hold-repeat in EditMode tests without hardware input.</summary>
+        internal void StepHeldDirectionForTest(int heldDir, double now)
+        {
+            int stepped = _navRepeat.Step(heldDir, now) ? heldDir : 0;
+            HandleOpenInput(new MenuKeys
+            {
+                Up = stepped == 1,
+                Down = stepped == 2,
+                Left = stepped == 4,
+                Right = stepped == 8,
+            });
+        }
+
+        private static MenuKeys OpenKeys(Keyboard k, int pad, int heldDir, int steppedDir, bool escape, bool view, bool settings) => new MenuKeys
         {
             Escape = escape, View = view, Settings = settings, Pad = pad,
             Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true
                 || PcMenuRouting.MouseBack,
-            Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true,
-            Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true,
-            Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
-            Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
+            Up = steppedDir == 1 || (heldDir == 0 && (pad == 1 || k?.upArrowKey.wasPressedThisFrame == true)),
+            Down = steppedDir == 2 || (heldDir == 0 && (pad == 2 || k?.downArrowKey.wasPressedThisFrame == true)),
+            Left = steppedDir == 4 || (heldDir == 0 && (pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true)),
+            Right = steppedDir == 8 || (heldDir == 0 && (pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true)),
             Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
             Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
             AnyKey = k?.anyKey.wasPressedThisFrame == true,
@@ -842,7 +872,7 @@ namespace FFXU.Runtime.UI
             long began = Measurements != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             _host = host; _game = game; _open = true; _dirty = true; _direct = settings; _pad = pad;
             _playStation = device is UnityEngine.InputSystem.DualShock.DualShockGamepad;
-            _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0;
+            _openedAt = Time.frameCount; _cursor = 0; _note = ""; AppliedGil = 0; _navRepeat.Reset();
             if (!dry)
             {
                 if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.Ui);
@@ -1176,7 +1206,7 @@ namespace FFXU.Runtime.UI
             if (_page == Page.Saves) { SavesPage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Rename) { RenamePage?.Invoke(false); _page = Page.Home; }
             if (_page == Page.Quit) LeftQuit?.Invoke(); // lane B14
-            _open = false; _options.Hide(); _mods.Hide(); _dim.pickingMode = PickingMode.Ignore;
+            _open = false; _navRepeat.Reset(); _options.Hide(); _mods.Hide(); _dim.pickingMode = PickingMode.Ignore;
             if (!dry) _background.Stop();
             _wasLive = false;
             _presentHome = true; _closedAt = Time.frameCount;

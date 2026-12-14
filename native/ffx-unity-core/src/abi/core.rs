@@ -432,6 +432,12 @@ pub unsafe extern "C" fn ffxu_speed_running(g: *mut Game) -> f64 {
     unsafe { with_game(g, |g| g.running_speed()) }
 }
 
+/// Process-wide menu directional hold-repeat speed preset (0 Normal, 1 Fast, 2 Fastest; lane B359).
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_menu_repeat_speed(preset: i32) -> i32 {
+    crate::input_timing::set_repeat_speed(preset)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_set_paused(g: *mut Game, on: i32) -> i32 {
     unsafe { with_game(g, |g| i32::from(g.set_paused(on != 0))) }
