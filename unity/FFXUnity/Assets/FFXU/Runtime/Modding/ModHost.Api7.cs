@@ -8,6 +8,10 @@ namespace FFXU.Modding
     public sealed partial class ModHost
     {
         private static readonly string[] SetupStatNames = { "hp", "sp", "en", "at", "pa", "bl", "sh", "ca" };
+        // lane B368: cached Lua strings for blitz movement mode (0 Auto, 1 Manual A, 2 Manual B)
+        private static readonly DynValue BlitzModeAuto = DynValue.NewString("auto");
+        private static readonly DynValue BlitzModeManualA = DynValue.NewString("manual_a");
+        private static readonly DynValue BlitzModeManualB = DynValue.NewString("manual_b");
 
         /// <summary>Adds API 7 (<c>ffxu.blitz</c>) to an API 7+ mod's sandbox before <c>ffxu</c> is locked.</summary>
         private void Api7(Mod m, Table ffxu)
@@ -35,6 +39,15 @@ namespace FFXU.Modding
                 t.Set("clock", DynValue.NewNumber(s.Clock));
                 if (s.SecondsLeft >= 0) t.Set("seconds_left", DynValue.NewNumber(s.SecondsLeft));
                 if (s.HolderKnown) t.Set("holder", DynValue.NewNumber(s.Holder));
+                if (!s.Tutorial)
+                {
+                    DynValue mode = s.Movement == BlitzState.MovementAuto ? BlitzModeAuto
+                        : s.Movement == BlitzState.MovementManualA ? BlitzModeManualA
+                        : s.Movement == BlitzState.MovementManualB ? BlitzModeManualB
+                        : null;
+                    if (mode != null) t.Set("movement", mode);
+                }
+                if (s.HasCameraYaw) t.Set("camera_yaw", DynValue.NewNumber(s.CameraYaw));
                 t.Set("menu", s.PassMenu ? DynValue.NewString("pass") : s.ActionMenu ? DynValue.NewString("action")
                     : s.MenuUp ? DynValue.NewString("other") : DynValue.Nil);
                 if (s.PassMenu && s.PassTarget < BlitzState.Slots) t.Set("pass_target", DynValue.NewNumber(s.PassTarget));

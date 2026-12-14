@@ -276,6 +276,26 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
     font-size: 15px;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
+/* lane B368: movement mode badge in the empty bottom-left corner outside the pool circle */
+.blitz-radar-foot {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 4px;
+    flex-direction: row;
+    justify-content: flex-start;
+}
+.blitz-radar-mode {
+    color: rgb(240, 248, 255);
+    font-size: 16px;
+    -unity-font-style: bold;
+    background-color: rgba(8, 20, 40, 0.80);
+    border-color: rgba(150, 210, 255, 0.45);
+    border-width: 1px;
+    border-radius: 4px;
+    padding: 1px 6px;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
+}
 .blitz-radar-plot {
     width: 100%;
     height: 100%;
@@ -286,6 +306,12 @@ Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68,
     border-radius: 0;
     background-color: rgba(0, 0, 0, 0.55);
     border-color: rgba(255, 255, 255, 0.6);
+}
+.blitz-radar-classic .blitz-radar-mode {
+    color: rgb(255, 255, 255);
+    background-color: rgba(0, 0, 0, 0.80);
+    border-color: rgba(255, 255, 255, 0.50);
+    border-radius: 0;
 }
 /* lane B180 (blitz-ui-3): the holder's techniques beside the play menu, the team menus' player cards */
 .blitz-card {
