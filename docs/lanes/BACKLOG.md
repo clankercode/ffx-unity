@@ -3502,3 +3502,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   sins02 field (2211, cause unproven); Leaping Swing ground-effect texture error and similar moves (2233); Anima's
   CTB avatar too wide from her chains (2148); map fog of war + forced-direction waterfalls (2150, feature); recheck
   Sinspawn Genais kill/overkill on bars after B338 (1919, build 177).
+- **B341 keeper-battlefield landed 8e5e6d4c9** (62097a78c; agy Neon review: land, 3 fixes: truncated 2D layer link
+  reads never set the flag, `LayerStates.Reset` clears Flags/Update, an active rebuilt room hides on camera-less
+  frames). The game unlinks dome02's 2D layers for the fight (`rcbgScene +0` bit 0 via Native 0x802c/0x802d);
+  `FLAG_LAYERS_UNLINKED` now hides them, their fills and SSAO. Native 747/0/4, 36/36, sweep 3/3; POSTLAND OK. Owner
+  check 311 (also the owner's "mines don't show" in this fight). Follow-up: `ClassicProjectedLayer.shader` doesn't
+  read per-layer `_LayerAlpha` for rooms that fade single 2D layers with `MapPartSetAlpha`.

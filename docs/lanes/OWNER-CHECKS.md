@@ -2246,6 +2246,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      grants refuse while a save is loading; clicking a button while the filter box has focus moves focus off it.
      Result:
 
+311. **Spectral Keeper's arena is clear** (B341 keeper-battlefield, 8e5e6d4c9). Fight Spectral Keeper from the
+     Zanarkand cloister in both looks: the stone cloister floor is gone; the blue spiral arena, all 6 glyph
+     circles, the Glyph Mines, the boss and the party are drawn. After the fight the cloister is back, and ordinary
+     2D rooms (Besaid beach, the Farplane gates) look as before, also after F7.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
