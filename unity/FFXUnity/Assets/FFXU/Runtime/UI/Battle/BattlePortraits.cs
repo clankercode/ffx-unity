@@ -2099,9 +2099,7 @@ namespace FFXU.Runtime.UI.Battle
             if (mode == PortraitMode.Quadruped)
             {
                 // from the side and a little in front: the way its head points along the body, turned to the camera's side
-                Vector3 mid = Vector3.zero;
-                for (int i = 0; i < count; i++) mid += Posed[i];
-                if (count > 0) mid /= count;
+                Vector3 mid = PortraitFraming.CoreCentre(Posed, count);
                 var forward = head - mid;
                 forward.y = 0;
                 if (forward.sqrMagnitude > 1e-6f)

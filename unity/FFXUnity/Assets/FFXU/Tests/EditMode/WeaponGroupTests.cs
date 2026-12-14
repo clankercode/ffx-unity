@@ -282,8 +282,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(Mathf.Abs(faceCentre.y - 18.75f), Is.LessThan(1f), "face stays centered on head/crown");
             Assert.That(faceCentre.y, Is.GreaterThan(naiveCentre.y + 1f), "long weapon would shift centre down if included in framing");
 
-            // 2. Humanoid framing (e.g. Kimahri as a foe m112) also frames strictly from the character's own points:
-            // adding a long weapon's vertices would shift/shrink the portrait, so PortraitFraming.Fit runs on body points only.
+            // 2. Humanoid framing (e.g. Kimahri as a foe m112) runs on body points only (held weapons are separate actors),
+            // and lane B353's outlier-robust core also ensures a thin protruding lance/prop attached to the model itself
+            // cannot zoom out or pull the face frame even though naive raw bounds would more than double.
             var bodyPts = new List<Vector3>();
             for (int x = 0; x < 4; x++)
                 for (int y = 0; y < 8; y++)
@@ -300,11 +301,13 @@ namespace FFXU.Tests.EditMode
             for (int k = 0; k < 20; k++)
                 withWeapon.Add(new Vector3(5f + k * 0.1f, 14f + k * 2.2f, 0));
             var withWeaponArr = withWeapon.ToArray();
-            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, withWeaponArr, withWeaponArr.Length, head, dir, out var bloatedCentre, out float bloatedRadius), Is.True);
+            float rawBodyY = 20f, rawWeaponY = 14f + 19 * 2.2f;
+            Assert.That(rawWeaponY, Is.GreaterThan(rawBodyY * 2.5f), "sanity: the protruding lance more than doubles raw bounds");
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, withWeaponArr, withWeaponArr.Length, head, dir, out var weaponCentre, out float weaponRadius), Is.True);
 
-            Assert.That(bloatedRadius, Is.GreaterThan(fitRadius * 2f), "including a shoulder-held long weapon would zoom out Humanoid framing");
-            Assert.That(Vector3.Distance(bloatedCentre, fitCentre), Is.GreaterThan(5f), "including a shoulder-held long weapon would shift Humanoid framing");
             Assert.That(fitRadius, Is.LessThan(10f), "body-only Humanoid framing stays tight on head and shoulders");
+            Assert.That(weaponRadius, Is.EqualTo(fitRadius).Within(fitRadius * 0.2f), "lane B353: attached protruding weapon must not zoom out Humanoid framing");
+            Assert.That(Vector3.Distance(weaponCentre, fitCentre), Is.LessThan(fitRadius * 0.25f), "lane B353: attached protruding weapon must not shift Humanoid framing");
         }
 
         [Test]
