@@ -139,6 +139,28 @@ namespace FFXU.Runtime.Effects
         // Lane B354: lazy 512x512 Render World To Texture ("RWTT") target for ground-shatter battle moves.
         internal readonly RwttTarget Rwtt = new();
         internal bool NeedsRwttRender => Rwtt.NeedsRender;
+        private bool _rwttInBattle;
+        private int _rwttScreenW, _rwttScreenH;
+        private float _rwttRenderScale;
+        private readonly List<(string Texture, Look State, bool Linear)> _rwttMatKeys = new(4);
+
+        internal void ReleaseRwtt(bool clearState)
+        {
+            if (_materials.Count > 0)
+            {
+                _rwttMatKeys.Clear();
+                foreach (var kv in _materials)
+                    if (kv.Key.Texture == RwttTextureName) _rwttMatKeys.Add(kv.Key);
+                for (int i = 0; i < _rwttMatKeys.Count; i++)
+                {
+                    var key = _rwttMatKeys[i];
+                    CoreUtils.Destroy(_materials[key]);
+                    _materials.Remove(key);
+                }
+                _rwttMatKeys.Clear();
+            }
+            Rwtt.Release(clearState);
+        }
         private static readonly bool KeepUnset = GameSettings.Flag("keep-unset-colours");
         private static readonly string? FxSkip = GameSettings.Arg("fx-skip") is { Length: > 0 } s ? s : null;
         private static readonly bool Disabled = Environment.GetEnvironmentVariable("FFX_NO_VFX") != null;
@@ -233,7 +255,8 @@ namespace FFXU.Runtime.Effects
                 _seen = -1;
                 _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
                 _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
-                Rwtt.Reset();
+                ReleaseRwtt(clearState: true);
+                _rwttInBattle = false;
                 FlickerReset();
                 AtOneReset();
                 Shown = (0, 0, 0);
@@ -249,7 +272,10 @@ namespace FFXU.Runtime.Effects
                 _waitingRestore = false;
                 _seen = -1;
             }
-            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); Rwtt.Reset(); FlickerReset(); }
+            bool battleEnded = _rwttInBattle && !state.World.Battle;
+            _rwttInBattle = state.World.Battle;
+            if (levelChanged) { _cursor.Reset(); _blend.Reset(); ResetGrowthHold(); ReleaseRwtt(clearState: true); FlickerReset(); }
+            else if (battleEnded && (Rwtt.IsAllocated || Rwtt.State.Enabled)) ReleaseRwtt(clearState: true);
             // lane R10: refresh whether the falling-water look hides the game's falls before AtOne runs, so
             // switching at >1x (Settings or F7) updates AtOne on this frame too (no double-draw or vanish)
             bool hidesFalls = Looks.FallingWater.FallingWaterRuntime.Hides;
@@ -263,7 +289,18 @@ namespace FFXU.Runtime.Effects
             {
                 _lookRevision = Looks.LiveLook.Revision;
                 _pending = true;
+                if (Rwtt.IsAllocated || Rwtt.State.Enabled) ReleaseRwtt(clearState: false);
                 if (!levelChanged && Capture.Draws.Count > 0) EnsureDrawFiltersCaptured();
+            }
+            int sw = Screen.width, sh = Screen.height;
+            float rScale = QualitySettings.renderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp ? urp.renderScale : 1f;
+            bool resChanged = (_rwttScreenW != 0 && (_rwttScreenW != sw || _rwttScreenH != sh))
+                || (_rwttRenderScale > 0f && Mathf.Abs(_rwttRenderScale - rScale) > 1e-4f);
+            _rwttScreenW = sw; _rwttScreenH = sh; _rwttRenderScale = rScale;
+            if (resChanged && (Rwtt.IsAllocated || Rwtt.State.Enabled))
+            {
+                ReleaseRwtt(clearState: false);
+                _pending = true;
             }
             // lane B43: the always-1x list's effects on their own clock above 1x (held under the Esc menu, as the
             // texture animations are; a paused game hands over no newer state, so they stop at the one shown)
@@ -426,7 +463,7 @@ namespace FFXU.Runtime.Effects
             falls?.Begin(_level, Capture.Update);
             _startsUploaded = false;
             int used = 0, drawn = 0, textured = 0;
-            bool polledRwtt = false;
+            bool polledRwtt = false, hasRwttDraw = false;
             Grow(ref _indices, Capture.IndexCount);
             // lane B76: what each vertex is, from the decode (one pass, not a check per primitive corner)
             byte[] flags = Capture.VertexFlags();
@@ -492,6 +529,7 @@ namespace FFXU.Runtime.Effects
                 var material = MaterialFor(textureKey, state, d.Pass == PassAfterPost, update, fetch);
                 BenchProbe.End("fx.build-material", probe);
                 if (!material) { used = first; continue; }
+                if (rwttDraw) hasRwttDraw = true;
                 if (fb || state.NeedsScreenCopy) { NeedsCopy[d.Pass] = true; if (fb) NoteFrameBuffer(Capture, d); }
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
                 if (id != null) _shownIds.Add(id);
@@ -501,6 +539,12 @@ namespace FFXU.Runtime.Effects
                     _parts[last] = (material, d.Pass, p.First, used - p.First, topology);
                 else _parts.Add((material, d.Pass, first, used - first, topology));
             }
+            if (!hasRwttDraw)
+            {
+                if (!polledRwtt && Rwtt.State.Enabled) Rwtt.Poll();
+                if (!Rwtt.State.Enabled && Rwtt.IsAllocated) ReleaseRwtt(clearState: true);
+            }
+            Rwtt.SetActiveInCapture(hasRwttDraw);
             falls?.End();
             Shown = (drawn, textured, update);
             _usedIndices = used;

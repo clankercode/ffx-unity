@@ -166,16 +166,21 @@ namespace FFXU.Runtime.Effects
         private string _renderedLevel = "";
         private bool _renderedClassic;
         private bool _hasRendered;
+        private bool _activeInCapture;
 
         public RwttState State => _state;
         public RTHandle ColorHandle => _color;
         public RenderTexture Texture => _color != null ? _color.rt : null;
+        public bool IsAllocated => _color != null && _color.rt != null;
+        public bool ActiveInCapture => _activeInCapture;
+
+        public void SetActiveInCapture(bool active) => _activeInCapture = active;
 
         public bool NeedsRender
         {
             get
             {
-                if (!_state.Enabled || _state.Generation == 0) return false;
+                if (!_activeInCapture || !_state.Enabled || _state.Generation == 0) return false;
                 var world = StateView3D.Instance;
                 if (world == null || world.MapParts.Count == 0) return false;
                 string level = world.MapLevel ?? "";
@@ -222,18 +227,30 @@ namespace FFXU.Runtime.Effects
             _hasRendered = true;
         }
 
-        public void Reset()
-        {
-            _hasRendered = false;
-            _renderedGeneration = 0;
-            _renderedLevel = "";
-        }
-
-        public void Dispose()
+        /// <summary>
+        /// Releases the 512x512 RWTT render texture (battle end, room change, look switch, resolution change,
+        /// RWTT deactivation, or quit). When <paramref name="clearState"/> is true, also clears the cached
+        /// native enabled/generation state so a later room or look switch cannot trigger a stale render.
+        /// </summary>
+        public void Release(bool clearState = false)
         {
             _color?.Release();
             _color = null;
             _hasRendered = false;
+            _renderedGeneration = 0;
+            _renderedLevel = "";
+            if (clearState)
+            {
+                _activeInCapture = false;
+                _state.Enabled = false;
+                _state.Generation = 0;
+            }
         }
+
+        public void Reset() => Release(clearState: true);
+
+        public void Dispose() => Release(clearState: true);
+
+        internal void SetStateForTest(in RwttState state) => _state = state;
     }
 }
