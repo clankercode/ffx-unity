@@ -467,7 +467,8 @@ namespace FFXU.Runtime
 
         private string? _census;
         private readonly List<int> _censusOrder = new();
-        private int _censusAt = -1, _censusPhase, _censusShots, _censusVictim = -1, _censusHits;
+        private int _censusAt = -1, _censusPhase, _censusShots, _censusVictim = -1, _censusHits, _censusMeasured;
+        private readonly List<int> _censusSkipped = new();
         private double _censusLowAt = -1, _censusFellAt, _censusTargetAt = -1, _censusAimedAt = -10, _censusTapAt;
         private string _censusSig = "";
 
@@ -483,14 +484,18 @@ namespace FFXU.Runtime
             if (!s.World.Battle || s.Menus.BattleEnd.Open) { Finish(false, $"the battle ended during the census ({_censusAt + 1} of {_censusOrder.Count})"); return; }
             if (_censusOrder.Count == 0)
             {
+                // the party's fighters in the battle (a party battler's index is its character: Rikku is 6), the smallest
+                // HP first (=low: the quickest to bring down, before the fiends KO anyone)
                 foreach (var b in s.Battlers)
-                    if (b.Index < 3 && b.Exists && !b.Dead && BattleHudView.ActorOf(s, b.Index) is { } a && GameStateView.Drawn(a)) _censusOrder.Add(b.Index);
+                    if (b.Index < BattlerInfo.FirstMonster && b.Exists && !b.Dead && BattleHudView.ActorOf(s, b.Index) is { } a && GameStateView.Drawn(a))
+                        _censusOrder.Add(b.Index);
                 if (_censusOrder.Count == 0) { Finish(false, "no front-line fighter to census"); return; }
+                if (_census == "low") _censusOrder.Sort((x, y) => MaxHp(s, x).CompareTo(MaxHp(s, y)));
+                _censusAt = 0;
                 _censusPhase = _census == "low" ? 0 : 1;
                 Debug.Log($"ffx selftest ragdolls: census of battlers {string.Join(", ", _censusOrder)}");
             }
             if (_censusPhase == 0) { CensusLower(host, s, now); return; }
-            if (_censusAt < 0) _censusAt = 0;
             int battler = _censusOrder[_censusAt];
             var body = Body(director, battler);
             switch (_censusPhase)
@@ -524,13 +529,8 @@ namespace FFXU.Runtime
                     WaitOnGame(10);
                     Progress($"census: battler {battler} handed back");
                     if (body != null) break;
-                    _censusAt++;
-                    _censusPhase = 1; _since = now; _deadline = 0;
-                    if (_censusAt >= _censusOrder.Count)
-                    {
-                        Debug.Log($"ffx selftest ragdolls: census done: {_censusOrder.Count} fighter(s)");
-                        Next(Step.Done, now);
-                    }
+                    _censusMeasured++;
+                    CensusNext(now);
                     break;
             }
         }
@@ -569,25 +569,59 @@ namespace FFXU.Runtime
                 Verdict(Mathf.Abs(lowest) < 2.5f && inside > 0, $"census {body.Model.Name} in air: on the floor (lowest {lowest:F1}) inside the arena");
         }
 
-        /// <summary>Census =low: the party's own Attacks bring each front-line fighter under half its HP (none KO'd).</summary>
+        /// <summary>The census moves to its next fighter (=low: brought down first), or ends.</summary>
+        private void CensusNext(double now)
+        {
+            _censusAt++;
+            _censusPhase = _census == "low" ? 0 : 1;
+            _censusLowAt = -1; _censusHits = 0; _since = now; _deadline = 0;
+            if (_censusAt < _censusOrder.Count) return;
+            Debug.Log($"ffx selftest ragdolls: census done: {_censusMeasured} fighter(s) measured"
+                + (_censusSkipped.Count > 0 ? $", skipped (KO'd by the game first): {string.Join(", ", _censusSkipped)}" : ""));
+            Verdict(_censusMeasured > 0 && _censusMeasured * 2 >= _censusOrder.Count,
+                $"census measured {_censusMeasured} of {_censusOrder.Count} fighter(s) (at least half)");
+            Next(Step.Done, now);
+        }
+
+        /// <summary>
+        /// Census =low: the party's own Attacks bring the next fighter under half its HP (the game's low-HP pose: Yuna and
+        /// Rikku kneel), then it is measured at once, before the fiends' turns can KO it. A fighter the game KOs first
+        /// is skipped (logged).
+        /// </summary>
         private void CensusLower(GameHost host, Snapshot s, double now)
         {
             var ui = UI.Ui.Instance;
             var data = BattleData.Shared;
             if (ui?.Battle == null) { Finish(false, "census: no battle UI"); return; }
-            int need = -1;
-            foreach (int i in _censusOrder)
+            int need = _censusOrder[_censusAt];
+            bool dead = true, low = false;
+            foreach (var b in s.Battlers)
+                if (b.Index == need && b.Exists) { dead = b.Dead; low = b.Hp > 0 && 2 * b.Hp < b.MaxHp; }
+            if (dead)
             {
-                foreach (var b in s.Battlers)
-                    if (b.Index == i && b.Exists && !b.Dead && 2 * b.Hp >= b.MaxHp && need < 0) need = i;
+                Debug.Log($"ffx selftest ragdolls: census: battler {need} KO'd by the game before it could be measured at low HP; skipped");
+                _censusSkipped.Add(need);
+                CensusNext(now);
+                return;
             }
-            foreach (int i in _censusOrder)
-                foreach (var b in s.Battlers)
-                    if (b.Index == i && b.Dead) { Finish(false, $"census: battler {i} KO'd by the game while its HP was brought down"); return; }
             string sig = $"{need}:{s.Menus.BattleWindow}:{s.Menus.BattleDepth}:{s.Menus.BattleTarget.Open}:{data.View.ActingActor}:{s.Messages.Count}:{_censusHits}";
             if (sig != _censusSig) { _censusSig = sig; _motion++; }
             WaitOnGame(180);
-            Progress($"census: bringing HP down ({_censusHits} hit(s); battler {need} next)");
+            Progress($"census: bringing battler {need}'s HP down ({_censusHits} hit(s))");
+            if (low)
+            {
+                // a moment for the game to blend it into its low-HP pose
+                if (_censusLowAt < 0)
+                {
+                    _censusLowAt = now;
+                    Debug.Log($"ffx selftest ragdolls: census: battler {need} under half its HP ({Hp(s, need)}/{MaxHp(s, need)}) after {_censusHits} hit(s); "
+                        + "settling into the low-HP pose");
+                }
+                if (now - _censusLowAt < 1.5) return;
+                Shot($"census-b{need}-low-hp", s);
+                _censusPhase = 1; _since = now; _deadline = 0;
+                return;
+            }
             if (s.Messages.Count > 0) { if (now >= _censusTapAt) { host.Tap(Confirm); _censusTapAt = now + .25; } return; }
             if (s.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
             {
@@ -602,23 +636,17 @@ namespace FFXU.Runtime
             }
             _censusTargetAt = -1; _censusAimedAt = -10;
             if (s.Menus.BattleWindow == 0 || s.Menus.BattleDepth != 0 || data.View.ActingActor != BattleView.NoActor || !ui.Battle.PanelOpen) return;
-            if (need < 0)
-            {
-                // a moment for the game to blend each into its low-HP pose
-                if (_censusLowAt < 0)
-                {
-                    _censusLowAt = now;
-                    Debug.Log($"ffx selftest ragdolls: census: every front-line fighter under half its HP after {_censusHits} hit(s); settling into the low-HP pose");
-                }
-                if (now - _censusLowAt < 1.5) return;
-                Shot("census-low-hp", s);
-                _censusPhase = 1; _since = now; _deadline = 0;
-                return;
-            }
-            if (_censusHits > 60) { Finish(false, $"census: 60 hits and battler {need} still over half its HP"); return; }
+            if (_censusHits > 40) { Finish(false, $"census: 40 hits and battler {need} still over half its HP"); return; }
             int actor = data.View.List.Actor;
-            // the party's own Attack on the fighter still over half (never on itself: then a fiend, to pass the turn)
+            // the party's own Attack on it. On its own turn it hits the healthiest other fighter (a fiend only when no
+            // other fighter stands), so the fiends live and the battle lasts until every fighter is measured.
             _censusVictim = need != actor ? need : -1;
+            if (_censusVictim < 0)
+            {
+                int most = 0;
+                foreach (var b in s.Battlers)
+                    if (b.Exists && !b.Dead && b.Index < BattlerInfo.FirstMonster && b.Index != need && b.Hp > most) { most = b.Hp; _censusVictim = b.Index; }
+            }
             if (_censusVictim < 0) foreach (var b in s.Battlers) if (b.Exists && !b.Dead && b.Index >= BattlerInfo.FirstMonster) { _censusVictim = b.Index; break; }
             if (now >= _censusTapAt)
             {

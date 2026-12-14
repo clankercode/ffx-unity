@@ -39,10 +39,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// Under water: 4% of the body's weight is left (it sinks very slowly where nothing holds it), the hover spring
-        /// holds the hips about three quarters of a body above the floor, the water's drag is several times the air's,
+        /// holds the hips about a body above the floor (high enough that the hanging legs clear it: the 4% left sinks them about 2.4 units below the spring's target), the water's drag is several times the air's,
         /// and the drift and tumble fade out over 9 s of game time.
         /// </summary>
-        public static readonly RagdollMedium Under = new RagdollMedium(true, 1.6f, 3.2f, .72f, 1.4f, .04f, .09f, .55f, 9f, 1.4f);
+        public static readonly RagdollMedium Under = new RagdollMedium(true, 1.6f, 3.2f, .95f, 1.4f, .04f, .09f, .55f, 9f, 1.5f);
 
         /// <summary>
         /// The medium for the game's water bits (<see cref="UI.Battle.BattleView.Water"/>; -1 from a library without
