@@ -2275,6 +2275,10 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Items, Abilities and Shop previews their description and puts it back after a click, scroll or moving off,
      without moving the game cursor.
      Result:
+316. **CTB portraits of aeons and big monsters** (B353 ctb-chains, 900270f4f). In a battle with Anima (or any aeon),
+     both looks: Anima's turn-order portrait shows her head and shoulders, not a tiny figure lost in her chains.
+     Valefor keeps her wings, Mindy her sisters' framing, Ixion his tail; party portraits look as before.
+     Result:
 
 ## Done
 
