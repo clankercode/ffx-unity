@@ -74,6 +74,8 @@ namespace FFXU.Runtime.Effects.Remaster
         public abstract void Capture(Effects.EffectDrawView.Frame frame, Func<int, string> idOf, string level);
         /// <summary>Whether the classic draw <paramref name="draw"/> of the last <see cref="Capture"/> is hidden.</summary>
         public abstract bool SkipsDraw(int draw);
+        /// <summary>Lane B331: read-only check matching <see cref="SkipsDraw"/> without mutating counters.</summary>
+        public virtual bool IsDrawSkipped(int draw) => SkipsDraw(draw);
         /// <summary>
         /// A map change to <paramref name="level"/>. The new room's capture may already be read (its cards hidden and
         /// stood in for); a filter that keyed itself to that level keeps it. Default: <see cref="EffectReplacement.Kill"/>.
@@ -223,6 +225,17 @@ namespace FFXU.Runtime.Effects.Remaster
                 if (FilterOn(Filters[i].Setting)) Filters[i].Filter.Capture(frame, idOf, level);
         }
 
+        /// <summary>Lane B331: read-only check matching <see cref="SkipsDraw"/> without incrementing <see cref="SkippedDraws"/>.</summary>
+        public static bool IsDrawSkipped(int draw)
+        {
+            for (int i = 0; i < Filters.Count; i++)
+            {
+                var f = Filters[i];
+                if (FilterOn(f.Setting) && f.Filter.IsDrawSkipped(draw)) return true;
+            }
+            return false;
+        }
+
         /// <summary>Lane B197, the host's call: whether a per-draw replacement hides the shown capture's draw <paramref name="draw"/>.</summary>
         public static bool SkipsDraw(int draw)
         {
@@ -354,24 +367,26 @@ namespace FFXU.Runtime.Effects.Remaster
             return entry.Handler;
         }
 
+        /// <summary>Lane B331: read-only check matching <see cref="Skips"/> without incrementing <see cref="SkippedDraws"/>.</summary>
+        public static bool IsSkipped(string id, uint owner)
+        {
+            if (owner != 0)
+            {
+                uint kind = owner >> 24;
+                return kind == KindWeaponFire
+                    ? (Master && SkipWeaponFire && WeaponFireTakenFor(owner))
+                    : Taken.Contains(FxEvent.OwnerKeyOfWord(owner));
+            }
+            return id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
+        }
+
         /// <summary>
         /// Whether a classic draw is skipped: <paramref name="id"/> is its effect's stable id (null: none),
         /// <paramref name="owner"/> its recreated-effect owner word (0: none). <c>EffectDrawView</c> asks per draw.
         /// </summary>
         public static bool Skips(string id, uint owner)
         {
-            bool skip;
-            if (owner != 0)
-            {
-                uint kind = owner >> 24;
-                skip = kind == KindWeaponFire
-                    ? (Master && SkipWeaponFire && WeaponFireTakenFor(owner))
-                    : Taken.Contains(FxEvent.OwnerKeyOfWord(owner));
-            }
-            else
-            {
-                skip = id != null && Entries.TryGetValue(id, out var entry) && !entry.Event && On(entry);
-            }
+            bool skip = IsSkipped(id, owner);
             if (skip) SkippedDraws++;
             return skip;
         }

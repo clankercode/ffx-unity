@@ -1,6 +1,7 @@
 // FFXU (lane B43, always-1x): the always-1x list's effects played at the game's normal rate whatever its speed.
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -27,6 +28,13 @@ namespace FFXU.Runtime.Effects
 
         internal void Start(double ticks) { Head = Old = SegStart = ticks; Running = true; Fading = false; Fade = 1; }
         internal void Stop() { Running = false; Fading = false; Fade = 1; }
+
+        /// <summary>Lane B331: cross-fades to <paramref name="newest"/> when a newly classified flickering light joins mid-room.</summary>
+        internal void JumpToNewest(double newest)
+        {
+            if (!Running || newest <= Head) return;
+            Old = Head; Head = SegStart = newest; Fade = 0; Fading = true; Jumps++;
+        }
 
         /// <summary>A drawn frame <paramref name="dt"/> wall seconds after the last; <paramref name="newest"/> is the ticks of the newest state kept.</summary>
         internal void Advance(double dt, bool held, double newest)
@@ -63,6 +71,14 @@ namespace FFXU.Runtime.Effects
         private AtOnePlayhead _atHead;
         private bool _atActive, _atRetry;
         private readonly Mesh _atMesh = new Mesh { name = "FFX FXDR always 1x" };
+        private readonly MaterialPropertyBlock _atProps = new();
+        private Vector3[] _atStartPositions = new Vector3[1024];
+        private Vector4[] _atStartColours = new Vector4[1024];
+        private float _atBlendWeight = 1f;
+        private bool _atGpuBlended;
+        private double _atUploadedTickA = double.NaN, _atUploadedTickB = double.NaN, _atUploadedFade = double.NaN;
+        private uint _atUploadedUpdateA, _atUploadedUpdateB;
+        private int _atMeshUploads;
         private int[] _atIndices = new int[1024];
         private readonly List<(Material Material, int Pass, int First, int Count, MeshTopology Topology)> _atParts = new(32);
         // the game ticks of the last snapshots, by update (a capture is of one of them)
@@ -72,6 +88,74 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<(ulong, int), int> _atAt = new(256);
         private readonly Dictionary<ulong, int> _atNth = new(256);
         private TextureFetcher _atFetch;
+        // lane B331: runtime flickering-light rule (zero allocations per capture)
+        private readonly FlickerLightClassifier _flicker = new();
+        private Func<int, bool> _placedByMatrixFn;
+        // lane B331: remember draw keys and exclusive ppp program pointers of AtOne effects in the current room so
+        // a draw whose ppp object expires before fxowner's update-end snapshot (owner == 0) is still owned by AtOne
+        // and never double-drawn in Build as a one-update bright flash at >1x
+        private readonly HashSet<ulong> _atKeys = new(512);
+        private readonly HashSet<uint> _atProgs = new(64);
+        private readonly HashSet<uint> _nonAtProgs = new(64);
+
+        private bool PlacedByMatrixAt(int drawIndex) => _owners.PlacedByMatrixAt(drawIndex);
+        private bool IsAtOneEffect(string id) => AlwaysAtOne.Effect(id) || _flicker.IsFlickering(id);
+        private bool IsAtOneDraw(string id, ulong key)
+        {
+            if (id != null) return IsAtOneEffect(id);
+            if (key == 0) return false;
+            if (_atKeys.Contains(key)) return true;
+            uint prog = (uint)key;
+            return _atProgs.Contains(prog) && !_nonAtProgs.Contains(prog);
+        }
+        private bool AtOneReplaced(int drawIndex, string id, Draw d) =>
+            FallTaken(id, d)
+            || (Looks.Underwater.UnderwaterRuntime.Replaces && IsUnderwaterOverlay(id, d, out _))
+            || Remaster.EffectReplacements.IsSkipped(id, FxOwner(drawIndex))
+            || Remaster.EffectReplacements.IsDrawSkipped(drawIndex);
+
+        private void FlickerReset()
+        {
+            _flicker.Reset();
+            _atKeys.Clear();
+            _atProgs.Clear();
+            _nonAtProgs.Clear();
+        }
+
+        /// <summary>Lane B331: runs the flickering-light classifier on the freshly decoded capture and updates AtOne key memory.</summary>
+        private void FlickerObserve()
+        {
+            if (!AlwaysAtOne.On) return;
+            _flicker.Observe(Capture, _idOfFn ??= IdOf, _placedByMatrixFn ??= PlacedByMatrixAt);
+            if (_flicker.Changed)
+            {
+                _atKeys.Clear();
+                _atProgs.Clear();
+                _nonAtProgs.Clear();
+                if (_atActive) _pending = true;
+            }
+            if (!_atActive) return;
+            for (int i = 0; i < Capture.Draws.Count; i++)
+            {
+                ulong key = Capture.Draws[i].Key;
+                if (key == 0) continue;
+                string id = _owners.IdAt(i, _level ?? "");
+                if (id == null) continue;
+                uint prog = (uint)key;
+                if (IsAtOneEffect(id))
+                {
+                    if (!AtOneReplaced(i, id, Capture.Draws[i]))
+                    {
+                        if (_atKeys.Count < 512) _atKeys.Add(key);
+                        if (_atProgs.Count < 64) _atProgs.Add(prog);
+                    }
+                }
+                else
+                {
+                    if (_nonAtProgs.Count < 64) _nonAtProgs.Add(prog);
+                }
+            }
+        }
 
         /// <summary>For the checks: the game ticks the listed effects have played through (30 a wall second whatever the speed).</summary>
         internal double AtOneTicks => _atActive ? _atHead.Advanced : _atBypassTicks;
@@ -93,12 +177,25 @@ namespace FFXU.Runtime.Effects
                 if (!_atActive)
                 {
                     string id = _owners.IdAt(i, _level ?? "");
-                    if (!AlwaysAtOne.Effect(id) || FallTaken(id, f.Draws[i])) continue;
+                    if (!IsAtOneDraw(id, f.Draws[i].Key) || AtOneReplaced(i, id, f.Draws[i])) continue;
                 }
                 var d = f.Draws[i];
                 draws++;
                 int visible = d.VisibleVertices;
-                for (int k = d.First; k < d.First + visible; k++) sum += f.Colours[k].a + f.Colours[k].r + f.Positions[k].y * .001;
+                bool gpuLerp = _atActive && _atGpuBlended && _atBlendWeight < 1f;
+                for (int k = d.First; k < d.First + visible; k++)
+                {
+                    var p = f.Positions[k];
+                    var c = f.Colours[k];
+                    if (gpuLerp)
+                    {
+                        p = Vector3.LerpUnclamped(_atStartPositions[k], p, _atBlendWeight);
+                        var sc = _atStartColours[k];
+                        c = Color.LerpUnclamped(new Color(sc.x, sc.y, sc.z, sc.w), c, _atBlendWeight);
+                    }
+                    if (!ValidPoint(p) || Unset(c)) continue;
+                    sum += c.a + c.r + p.y * .001;
+                }
             }
             return (draws, sum);
         }
@@ -167,16 +264,20 @@ namespace FFXU.Runtime.Effects
         {
             // the kept states go with the room, the stopped effect or the switch: nothing is held for later
             _atStates.Clear(); _atPool.Clear(); _atLatest.Clear(); _atMix.Clear(); _atParts.Clear();
+            _atKeys.Clear(); _atProgs.Clear(); _nonAtProgs.Clear();
             _atLatestTicks = double.NaN; _atHead.Stop(); _lastShownTicks = double.NaN;
+            _atGpuBlended = false; _atBlendWeight = 1f;
+            _atUploadedTickA = _atUploadedTickB = _atUploadedFade = double.NaN;
+            _atUploadedUpdateA = _atUploadedUpdateB = 0;
         }
 
         /// <summary>
         /// A new capture while active: its listed draws are the newest state, kept while they are within the stretch
         /// being played. None (the effect stopped, or a script took it away): nothing listed is drawn, as the game has it.
         /// </summary>
-        private void AtOneTake(Api.Snapshot state) => AtOneTakeAt(TicksOf(Capture.Update, state));
+        private void AtOneTake(Api.Snapshot state, bool flickerJoined = false) => AtOneTakeAt(TicksOf(Capture.Update, state), flickerJoined);
 
-        private void AtOneTakeAt(double ticks)
+        private void AtOneTakeAt(double ticks, bool flickerJoined = false)
         {
             if (!_atActive) return;
             if (_growthAppliedRevision != Revision || _growthAppliedUpdate != Capture.Update) ApplyGrowthHold();
@@ -184,7 +285,7 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 string id = _owners.IdAt(i, _level);
-                if (AlwaysAtOne.Effect(id) && !FallTaken(id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
+                if (IsAtOneDraw(id, Capture.Draws[i].Key) && !AtOneReplaced(i, id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
             }
             if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
             // lane B261: withhold held tail slots so AppendBlend never blends from them on the next state
@@ -203,6 +304,15 @@ namespace FFXU.Runtime.Effects
             {
                 _atHead.Start(ticks); Keep(_atLatest, ticks, Capture.Update);
                 // drawn from this frame on (AtOneFrame has already run this frame)
+                AtOneDraw(Capture.Update);
+                return;
+            }
+            if (flickerJoined)
+            {
+                // lane B331: a newly classified light joined mid-room; keep this state and cross-fade to it so the
+                // light does not disappear while the playhead finishes playing older states that lacked it
+                Keep(_atLatest, ticks, Capture.Update);
+                _atHead.JumpToNewest(ticks);
                 AtOneDraw(Capture.Update);
                 return;
             }
@@ -309,9 +419,11 @@ namespace FFXU.Runtime.Effects
                         {
                             var p = a.Positions[m.First + k];
                             var c = a.Colours[m.First + k];
-                            if (!Blendable(p, c)) continue;
-                            _atMix.Positions[d.First + k] = Vector3.LerpUnclamped(p, _atMix.Positions[d.First + k], w);
-                            _atMix.Colours[d.First + k] = Color.LerpUnclamped(c, _atMix.Colours[d.First + k], w);
+                            var bp = _atMix.Positions[d.First + k];
+                            var bc = _atMix.Colours[d.First + k];
+                            if (!Blendable(p, c) || !Blendable(bp, bc)) continue;
+                            _atMix.Positions[d.First + k] = Vector3.LerpUnclamped(p, bp, w);
+                            _atMix.Colours[d.First + k] = Color.LerpUnclamped(c, bc, w);
                         }
                     }
                 }
@@ -327,17 +439,129 @@ namespace FFXU.Runtime.Effects
             }
         }
 
-        /// <summary>The listed draws as drawn now (the head's, and during a jump the old side's fading out), uploaded to their own mesh.</summary>
-        private void AtOneDraw(uint fetchUpdate)
+        /// <summary>
+        /// Lane B331: fills <see cref="_atMix"/> with <paramref name="b"/> and <see cref="_atStartPositions"/>/<see cref="_atStartColours"/>
+        /// with matched vertices from <paramref name="a"/> (or <paramref name="b"/> itself where unmatched/jumped), so
+        /// ClassicEffect.shader's GPU blend (<c>_ffx_fx_t</c> via <see cref="_atProps"/>) interpolates every frame inside
+        /// the 30 Hz bracket without rebuilding or re-uploading <see cref="_atMesh"/> on every rendered frame.
+        /// </summary>
+        private void AppendGpuPair(Frame a, Frame b, bool hasNext, double span)
         {
+            _atAt.Clear(); _atNth.Clear();
+            if (hasNext)
+            {
+                for (int i = 0; i < a.Draws.Count; i++)
+                {
+                    var x = a.Draws[i];
+                    _atNth.TryGetValue(x.Key, out int n); _atNth[x.Key] = n + 1;
+                    _atAt[(x.Key, n)] = i;
+                }
+                _atNth.Clear();
+            }
+            foreach (var src in b.Draws) CopyDraw(b, src, _atMix);
+            int verts = _atMix.VertexCount;
+            if (verts == 0) return;
+            Grow(ref _atStartPositions, verts);
+            Grow(ref _atStartColours, verts);
+            Array.Copy(_atMix.Positions, 0, _atStartPositions, 0, verts);
+            MemoryMarshal.Cast<Color, Vector4>(_atMix.Colours.AsSpan(0, verts)).CopyTo(_atStartColours);
+            if (!hasNext) return;
+            float warp2 = WarpDistance * (float)Math.Max(span, 1);
+            warp2 *= warp2;
+            for (int di = 0; di < _atMix.Draws.Count; di++)
+            {
+                var d = _atMix.Draws[di];
+                _atNth.TryGetValue(d.Key, out int n); _atNth[d.Key] = n + 1;
+                if (d.Key == 0 || !_atAt.TryGetValue((d.Key, n), out int j)) continue;
+                var m = a.Draws[j];
+                if (m.Vertices != d.Vertices || m.Texture != d.Texture) continue;
+                int group = EffectBlend.Group(d.Vertices);
+                for (int g = 0; g + group <= d.Vertices; g += group)
+                {
+                    bool jumped = false;
+                    for (int k = g; k < g + group && !jumped; k++)
+                    {
+                        var p = a.Positions[m.First + k];
+                        jumped = Blendable(p, a.Colours[m.First + k]) && (_atMix.Positions[d.First + k] - p).sqrMagnitude > warp2;
+                    }
+                    if (jumped) continue;
+                    for (int k = g; k < g + group; k++)
+                    {
+                        var p = a.Positions[m.First + k];
+                        var c = a.Colours[m.First + k];
+                        var bp = _atMix.Positions[d.First + k];
+                        var bc = _atMix.Colours[d.First + k];
+                        if (!Blendable(p, c) || !Blendable(bp, bc)) continue;
+                        _atStartPositions[d.First + k] = p;
+                        _atStartColours[d.First + k] = new Vector4(c.r, c.g, c.b, c.a);
+                    }
+                }
+            }
+        }
+
+        /// <summary>The listed draws as drawn now (the head's, and during a jump the old side's fading out), uploaded to their own mesh.</summary>
+        private void AtOneDraw(uint fetchUpdate, bool forceCpu = false)
+        {
+            if (_atStates.Count == 0) { _atMix.Clear(); _atParts.Clear(); _atGpuBlended = false; return; }
+
+            if (!forceCpu && !_atHead.Fading)
+            {
+                double at = _atHead.Head;
+                int idx = 0;
+                while (idx + 1 < _atStates.Count && _atStates[idx + 1].Ticks <= at) idx++;
+                var (a, ta, updateA) = _atStates[idx];
+                bool hasNext = idx + 1 < _atStates.Count && at > ta;
+                var (b, tb, updateB) = hasNext ? _atStates[idx + 1] : (a, ta, updateA);
+                AtOneSource = updateA;
+                AtOneSourceTicks = ta;
+                _atBlendWeight = hasNext && tb > ta ? Mathf.Clamp01((float)((at - ta) / (tb - ta))) : 1f;
+                _atProps.SetFloat(FxWeightId, _atBlendWeight);
+                if (!_atRetry && _atGpuBlended
+                    && _atUploadedTickA == ta && _atUploadedTickB == tb
+                    && _atUploadedUpdateA == updateA && _atUploadedUpdateB == updateB)
+                    return;
+
+                _atMix.Clear();
+                AppendGpuPair(a, b, hasNext, hasNext ? tb - ta : 1.0);
+                if (!BuildAtOneParts(fetchUpdate)) { _atGpuBlended = false; return; }
+                Sanitise(_atMix.Positions, _atMix.VertexCount);
+                Sanitise(_atStartPositions, _atMix.VertexCount);
+                Upload(_atMesh, _atMix.Positions, _atMix.Colours, _atMix.Uvs, _atMix.VertexCount, _atIndices, _atParts,
+                    _atStartPositions, _atStartColours);
+                _atMeshUploads++;
+                _atGpuBlended = true;
+                _atUploadedTickA = ta; _atUploadedTickB = tb;
+                _atUploadedUpdateA = updateA; _atUploadedUpdateB = updateB;
+                _atUploadedFade = double.NaN;
+                return;
+            }
+
+            // Cross-fade path (0.2 s every 3 s jump) or explicit CPU-blend test path: cap cross-fade re-uploads to 60 Hz.
+            if (!forceCpu && !_atRetry && !_atGpuBlended && !double.IsNaN(_atUploadedFade)
+                && Math.Abs(_atHead.Fade - _atUploadedFade) < (1.0 / 60.0) && _atHead.Fade < 1.0)
+                return;
+
             _atMix.Clear();
-            if (_atStates.Count == 0) { _atParts.Clear(); return; }
             float share = _atHead.HeadWeight;
             AtOneSource = AppendAt(_atHead.Head, share);
             if (_atHead.Fading) AppendAt(_atHead.Old, 1 - share);
+            _atGpuBlended = false;
+            _atBlendWeight = 1f;
+            _atProps.SetFloat(FxWeightId, 1f);
+            if (!BuildAtOneParts(fetchUpdate)) return;
+            Sanitise(_atMix.Positions, _atMix.VertexCount);
+            Upload(_atMesh, _atMix.Positions, _atMix.Colours, _atMix.Uvs, _atMix.VertexCount, _atIndices, _atParts);
+            _atMeshUploads++;
+            _atUploadedFade = _atHead.Fade;
+            _atUploadedTickA = _atUploadedTickB = double.NaN;
+        }
+
+        private bool BuildAtOneParts(uint fetchUpdate)
+        {
             _atParts.Clear();
             _atRetry = false;
             Grow(ref _atIndices, _atMix.IndexCount);
+            byte[] flags = _atMix.VertexFlags();
             int used = 0;
             foreach (var d in _atMix.Draws)
             {
@@ -348,7 +572,7 @@ namespace FFXU.Runtime.Effects
                 string textureKey = look.Textured ? d.Texture : "";
                 if (look.Textured && (textureKey.Length == 0 || textureKey == "NoTexture")) continue;
                 int first = used;
-                used = AppendPrimitives(_atMix, d, _atIndices, used, look.Textured);
+                used = AppendPrimitives(_atMix, d, _atIndices, used, flags, look.Textured);
                 if (used == first) continue;
                 var material = MaterialFor(textureKey, look, d.Pass == PassAfterPost, fetchUpdate, _atFetch);
                 // a texture still being read: drawn once it is there
@@ -358,9 +582,8 @@ namespace FFXU.Runtime.Effects
                     _atParts[last] = (material, d.Pass, p.First, used - p.First, topology);
                 else _atParts.Add((material, d.Pass, first, used - first, topology));
             }
-            if (used == 0) { _atParts.Clear(); return; }
-            Sanitise(_atMix.Positions, _atMix.VertexCount);
-            Upload(_atMesh, _atMix.Positions, _atMix.Colours, _atMix.Uvs, _atMix.VertexCount, _atIndices, _atParts);
+            if (used == 0) { _atParts.Clear(); return false; }
+            return true;
         }
 
         private bool AtOneHasPass(int pass)
@@ -372,25 +595,46 @@ namespace FFXU.Runtime.Effects
         private void AtOneDrawPass(RasterCommandBuffer cmd, int pass)
         {
             for (int i = 0; i < _atParts.Count; i++)
-                if (_atParts[i].Pass == pass) cmd.DrawMesh(_atMesh, Matrix4x4.identity, _atParts[i].Material, i);
+                if (_atParts[i].Pass == pass) cmd.DrawMesh(_atMesh, Matrix4x4.identity, _atParts[i].Material, i, 0, _atProps);
         }
 
         /// <summary>Lane R10: a fall the falling-water look draws instead (never kept here).</summary>
         private bool FallTaken(string id, Draw d) => _fallsHidden && Looks.FallingWater.FallingWaterRules.Effect(id) && CanTakeFall(d, Capture.Blends);
 
-        /// <summary>Whether Build leaves draw <paramref name="id"/> out: a listed effect while it plays on its own clock.</summary>
-        private bool AtOneSkips(string id) => _atActive && AlwaysAtOne.Effect(id);
+        /// <summary>Whether Build leaves draw <paramref name="id"/>/<paramref name="key"/> out: a listed or rule-classified flickering light while it plays on its own clock.</summary>
+        private bool AtOneSkips(string id, ulong key) => _atActive && IsAtOneDraw(id, key);
+
+        /// <summary>Lane B331, for EditMode tests: exposes <see cref="AtOneSkips"/>.</summary>
+        internal bool AtOneSkipsForTest(string id, ulong key) => AtOneSkips(id, key);
+
+        /// <summary>Lane B331, for census and tests: whether effect <paramref name="id"/> is currently put at 1×.</summary>
+        internal bool IsAtOneForCensus(string id) => AlwaysAtOne.On && IsAtOneEffect(id);
+
+        /// <summary>Lane B331, for census and diagnostics: whether the runtime rule (not only the hand list) classified <paramref name="id"/>.</summary>
+        internal bool IsFlickerRuleMatch(string id) => _flicker.IsFlickering(id);
+
+        /// <summary>Lane B331, for EditMode tests: whether AlwaysAtOne is active at <paramref name="speed"/>.</summary>
+        internal bool AtOneActiveForTest(double speed) => AlwaysAtOne.On && UpdateCursor.Steps(speed);
 
         /// <summary>Lane B261, for EditMode tests: feeds Capture into the real always-1x pipeline (GrowthHold + AtOneTake + Keep).</summary>
-        internal void AtOneTakeForTest(string level, uint[] ownerWords, double ticks, Texture2D texture)
+        internal void AtOneTakeForTest(string level, uint[] ownerWords, double ticks, Texture2D texture, uint[] ownerFlags = null)
         {
-            _atActive = true;
+            _atActive = AlwaysAtOne.On;
             _level = level;
-            int need = 4 + 4 * ownerWords.Length;
+            int placeCount = ownerFlags != null ? ownerWords.Length : 0;
+            int need = 4 + 4 * ownerWords.Length + 20 * placeCount;
             if (_owners.Bytes.Length < need) _owners.Bytes = new byte[need];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(0, 4), (uint)ownerWords.Length);
             for (int i = 0; i < ownerWords.Length; i++)
                 System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(4 + 4 * i, 4), ownerWords[i]);
+            int at = 4 + 4 * ownerWords.Length;
+            for (int i = 0; i < placeCount; i++)
+            {
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(at, 4), ownerWords[i]);
+                Array.Clear(_owners.Bytes, at + 4, 12);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(at + 16, 4), ownerFlags[i]);
+                at += 20;
+            }
             _owners.Index(need, Capture.Draws.Count);
             if (texture != null)
             {
@@ -403,16 +647,27 @@ namespace FFXU.Runtime.Effects
             }
             Revision++;
             ApplyGrowthHold();
-            AtOneTakeAt(ticks);
+            EnsureDrawFiltersCaptured();
+            FlickerObserve();
+            AtOneTakeAt(ticks, _flicker.Changed);
         }
 
-        /// <summary>Lane B261, for EditMode tests: builds the always-1x mesh at playhead <paramref name="headTicks"/>.</summary>
+        /// <summary>Lane B261, for EditMode tests: builds the always-1x mesh at playhead <paramref name="headTicks"/> (CPU blend so AtOneMixForTest holds blended vertices).</summary>
         internal void AtOneDrawAtForTest(double headTicks)
         {
             _atHead.Head = headTicks;
-            AtOneDraw(Capture.Update);
+            AtOneDraw(Capture.Update, forceCpu: true);
         }
 
+        /// <summary>Lane B331, for EditMode tests: exercises the steady-state GPU-blend path at <paramref name="headTicks"/>.</summary>
+        internal void AtOneDrawGpuAtForTest(double headTicks)
+        {
+            _atHead.Head = headTicks;
+            AtOneDraw(Capture.Update, forceCpu: false);
+        }
+
+        internal int AtOneMeshUploadsForTest => _atMeshUploads;
+        internal float AtOneBlendWeightForTest => _atBlendWeight;
         internal Mesh AtOneMeshForTest => _atMesh;
         internal Frame AtOneMixForTest => _atMix;
         internal int AtOnePartCountForTest => _atParts.Count;
