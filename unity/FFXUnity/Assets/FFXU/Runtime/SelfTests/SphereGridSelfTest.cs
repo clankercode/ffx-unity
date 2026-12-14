@@ -971,8 +971,9 @@ namespace FFXU.Runtime
                     double tNow = Time.realtimeSinceStartupAsDouble;
                     if (tNow >= nextReopenTap && (edgeHost.View.Current is not { } cur || !cur.SphereGrid.Open))
                     {
-                        edgeHost.TapUpdates(Enter, 3);
-                        nextReopenTap = tNow + 1.2;
+                        // lane B313: the timer moves only when a press was queued, never behind an Enter still in flight
+                        if (SelfTestInput.TapIfIdle(edgeHost, Enter, 3))
+                            nextReopenTap = tNow + 1.2;
                     }
                     if (tNow - reopenWait > 15.0)
                     {
