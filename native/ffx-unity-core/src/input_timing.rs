@@ -30,6 +30,7 @@ pub(crate) const TO_GET_PAD_STATUS: u32 = 0x008b_7cd0;
 pub(crate) const TO_MENU_GET_PAD_STATUS: u32 = 0x008b_e500;
 pub(crate) const PAD_REPEAT_BUTTON: u32 = 0x0088_9980;
 pub(crate) const ABMAP_READ_PAD: u32 = 0x00a5_7520;
+pub(crate) const INPUT_MANAGER_CLEAR_HOLD_TIMERS: u32 = 0x0063_1270;
 pub(crate) const INPUT_MANAGER_UPDATE_HOLD_TIMERS: u32 = 0x0063_30e0;
 pub(crate) const VIRTUOS_IS_REP_BUTTON: u32 = 0x0063_13a0;
 pub(crate) const TK_MENU_LIST_WINDOW_CTRL: u32 = 0x008b_44b0;
@@ -300,11 +301,14 @@ impl PadRepeatPacer {
     }
 }
 
-/// 29-bit pacer for `InputManager_UpdateHoldTimers` (`0x0063_30e0`) and `Virtuos::InputManager::isRepButton` (`0x0063_13a0`).
+/// 29-bit pacer for `InputManager_UpdateHoldTimers` (`0x0063_30e0`), `InputManager_ClearHoldTimers`
+/// (`0x0063_1270`), and `Virtuos::InputManager::isRepButton` (`0x0063_13a0`).
+/// Mirrors FFX's original split: `on_update` tracks hold starts and releases without latching initial
+/// edges, and `consume_is_rep` evaluates due repeats on demand when `isRepButton` is actually called
+/// (so short-circuited callers like `TOBtlGetChangePad` never receive a stale press 33 ms later).
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct InputManagerPacer {
     channels: [RepeatChannel; 29],
-    pending_rep: u32,
 }
 
 impl InputManagerPacer {
@@ -314,35 +318,37 @@ impl InputManagerPacer {
 
     pub(crate) fn on_update(&mut self, cur: u32, prev: u32, now_secs: f64, profile: RepeatProfile) {
         let trg = cur & !prev;
-        let mut fired = 0u32;
         for (i, ch) in self.channels.iter_mut().enumerate() {
             let bit = 1u32 << i;
-            if trg & bit != 0 {
-                ch.start_fresh(now_secs, profile);
-                fired |= bit;
-            } else if cur & bit != 0 {
-                if ch.step_held(now_secs, profile) {
-                    fired |= bit;
-                }
-            } else {
+            if cur & bit == 0 {
                 ch.clear();
+            } else if trg & bit != 0 || !ch.active {
+                ch.start_fresh(now_secs, profile);
             }
         }
-        // Keep only still-held bits pending; merge newly due repeats for this poll tick.
-        self.pending_rep = (self.pending_rep & cur) | fired;
     }
 
     #[must_use]
-    pub(crate) fn consume_is_rep(&mut self, cur: u32, prev: u32, mask: u32) -> bool {
+    pub(crate) fn consume_is_rep(
+        &mut self,
+        cur: u32,
+        prev: u32,
+        mask: u32,
+        now_secs: f64,
+        profile: RepeatProfile,
+    ) -> bool {
         if (prev & mask) == 0 && (cur & mask) != 0 {
-            self.pending_rep &= !(cur & mask);
             return true;
         }
-        let avail = self.pending_rep & mask & 0x1fff_ffff;
-        if avail != 0 {
-            let lowest = avail.isolate_lowest_one();
-            self.pending_rep &= !lowest;
-            return true;
+        let active_mask = mask & cur & 0x1fff_ffff;
+        if active_mask == 0 {
+            return false;
+        }
+        for (i, ch) in self.channels.iter_mut().enumerate() {
+            let bit = 1u32 << i;
+            if active_mask & bit != 0 && ch.step_held(now_secs, profile) {
+                return true;
+            }
         }
         false
     }
@@ -826,6 +832,18 @@ fn abmap_read_pad_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     ret
 }
 
+fn input_manager_clear_hold_timers_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
+    let ret = next.call(exec, args);
+    if !exec.shared().clock.is_real() {
+        return ret;
+    }
+    input_mgr_pacer()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .reset();
+    ret
+}
+
 fn input_manager_update_hold_timers_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     let ret = next.call(exec, args);
     if !exec.shared().clock.is_real() {
@@ -858,6 +876,8 @@ fn virtuos_is_rep_button_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     if this == 0 {
         return Ret::eax(0);
     }
+    let now_secs = clock().now_secs_f64();
+    let profile = active_profile();
     let mem = ArenaMem {
         arena: Arc::clone(exec.shared().arena()),
     };
@@ -866,7 +886,7 @@ fn virtuos_is_rep_button_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
     let hit = input_mgr_pacer()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .consume_is_rep(cur, prev, mask);
+        .consume_is_rep(cur, prev, mask, now_secs, profile);
     Ret::eax(u32::from(hit))
 }
 
@@ -928,6 +948,13 @@ pub(crate) fn register(table: &mut Table) {
     assert!(
         table.chain(ABMAP_READ_PAD, Link::Rust(abmap_read_pad_hook)),
         "AbmapReadPad ({ABMAP_READ_PAD:#010x}) not in table"
+    );
+    assert!(
+        table.chain(
+            INPUT_MANAGER_CLEAR_HOLD_TIMERS,
+            Link::Rust(input_manager_clear_hold_timers_hook)
+        ),
+        "InputManager_ClearHoldTimers ({INPUT_MANAGER_CLEAR_HOLD_TIMERS:#010x}) not in table"
     );
     assert!(
         table.chain(
@@ -1479,12 +1506,12 @@ mod tests {
             for tick in 0..120u32 {
                 let t = 10.0 + f64::from(tick) / 60.0;
                 pacer.on_update(MASK_DOWN, prev, t, prof);
-                if pacer.consume_is_rep(MASK_DOWN, prev, MASK_DOWN) {
+                if pacer.consume_is_rep(MASK_DOWN, prev, MASK_DOWN, t, prof) {
                     hits += 1;
                 }
                 // On repeat ticks (prev != 0), a second query in the same tick must not double-fire.
                 if prev != 0 {
-                    assert!(!pacer.consume_is_rep(MASK_DOWN, prev, MASK_DOWN));
+                    assert!(!pacer.consume_is_rep(MASK_DOWN, prev, MASK_DOWN, t, prof));
                 }
                 prev = MASK_DOWN;
             }
@@ -1501,5 +1528,39 @@ mod tests {
         assert_eq!(set_repeat_speed(-5), 0);
         assert_eq!(set_repeat_speed(99), 2);
         assert_eq!(set_repeat_speed(1), 1);
+    }
+
+    #[test]
+    fn input_manager_pacer_does_not_double_fire_when_press_tick_was_short_circuited() {
+        // Models TOBtlGetChangePad (`0x008a_2160`): on press frame 0, `repeat_at & 0x4000 != 0`
+        // short-circuits `|| inputIsRepButton(0x0800_0000)`. On frame 1 (33 ms later),
+        // `repeat_at & 0x4000 == 0` so `isRepButton(0x0800_0000)` IS called while the key is
+        // still held. It must NOT fire a stale initial-press repeat at 33 ms!
+        const MASK_DOWN: u32 = 0x0800_0000;
+        let prof = RepeatProfile::for_speed(RepeatSpeed::Fast);
+        let mut pacer = InputManagerPacer::default();
+
+        // Frame 0 (t = 10.000): fresh press; isRepButton NOT called (short-circuited).
+        pacer.on_update(MASK_DOWN, 0, 10.000, prof);
+
+        // Frame 1 (t = 10.033): still held; isRepButton IS called -> must be false!
+        pacer.on_update(MASK_DOWN, MASK_DOWN, 10.033, prof);
+        assert!(
+            !pacer.consume_is_rep(MASK_DOWN, MASK_DOWN, MASK_DOWN, 10.033, prof),
+            "short-circuited fresh press must NOT fire a stale repeat 33ms later"
+        );
+        // Still false at 150ms, fires at 200ms (Fast initial delay).
+        pacer.on_update(MASK_DOWN, MASK_DOWN, 10.150, prof);
+        assert!(!pacer.consume_is_rep(MASK_DOWN, MASK_DOWN, MASK_DOWN, 10.150, prof));
+        pacer.on_update(MASK_DOWN, MASK_DOWN, 10.200, prof);
+        assert!(pacer.consume_is_rep(MASK_DOWN, MASK_DOWN, MASK_DOWN, 10.200, prof));
+
+        // ClearHoldTimers (`reset`) clears in-flight hold progress cleanly.
+        pacer.reset();
+        pacer.on_update(MASK_DOWN, MASK_DOWN, 10.250, prof);
+        assert!(
+            !pacer.consume_is_rep(MASK_DOWN, MASK_DOWN, MASK_DOWN, 10.250, prof),
+            "after ClearHoldTimers, a still-held button must wait full initial delay again"
+        );
     }
 }
