@@ -122,6 +122,34 @@ namespace FFXU.Modding
             }
             return n;
         }
+
+        /// <summary>Approximate pixel width of a HUD text string for layout and suffix alignment (zero alloc).</summary>
+        public static float EstimateTextWidth(string text, float size, float ls)
+        {
+            if (string.IsNullOrEmpty(text)) return 0f;
+            float sum = 0f;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                sum += (c == ' ' || c == ',' || c == '.' || c == ':' || c == '/') ? size * 0.25f
+                     : (c >= '0' && c <= '9') ? size * 0.46f
+                     : (c == 'I' || c == 'i' || c == 'l') ? size * 0.34f
+                     : (c == 'W' || c == 'M') ? size * 0.80f
+                     : size * 0.60f;
+            }
+            return sum + Math.Max(0, text.Length - 1) * ls;
+        }
+
+        /// <summary>Anchor X for a float channel linked to <paramref name="tx"/> (clears right-aligned suffix).</summary>
+        public static float FloatChannelAnchorX(Rect gr, ModHudText tx, float s)
+        {
+            float ax = tx.Align == 1 ? gr.x + gr.width * 0.5f + tx.X * s
+                     : tx.Align == 2 ? gr.xMax + tx.X * s
+                     : gr.x + tx.X * s;
+            if (tx.Align == 2 && !string.IsNullOrEmpty(tx.Suffix))
+                ax -= EstimateTextWidth(tx.Suffix, Mathf.Max(10f, tx.SuffixSize * s), 0f) + 2f * s;
+            return ax;
+        }
     }
 
     /// <summary>One frame of animated bar fractions.</summary>

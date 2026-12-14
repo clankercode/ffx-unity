@@ -662,5 +662,38 @@ ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40
             Assert.That(view.Battlers[0].ExtraFlags, Is.EqualTo(2));
             Assert.That(view.Battlers[0].OverkillSpent, Is.True);
         }
+
+        // ---- 9. Overdrive live update without HP change & float anchor suffix clearance -----------------------------
+
+        [Test]
+        public void OverdriveUpdatesWithoutHpChangeAndFloatAnchorClearsSuffix()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            // Overdrive Sin (m140) starts with OD 20/100; HP stays fixed while OD fills to 100/100
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sin", MonsterId = 0x1000 + 140, Hp = 140000, MaxHp = 140000, Targetable = true, Limit = 20, LimitMax = 100, LimitBar = true });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+
+            ModHudBar odBar = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_od") odBar = b;
+            Assert.That(odBar, Is.Not.Null);
+            Assert.That(odBar.Value, Is.EqualTo(0.20f).Within(1e-3f));
+            Assert.That(odBar.IsFull, Is.False);
+
+            // Only OD changes; HP is unchanged -> boss_od must still update live
+            var b0 = _state.Battlers[0]; b0.Limit = 100; _state.Battlers[0] = b0;
+            host.Fire(ModEvent.Update);
+            Assert.That(odBar.Value, Is.EqualTo(1.0f).Within(1e-3f));
+            Assert.That(odBar.IsFull, Is.True);
+
+            // Right-aligned HP text with " / 3,000" suffix shifts damage float left so it does not collide with "/ 3,000"
+            var gr = new Rect(100, 100, 900, 104);
+            var withSuffix = new ModHudText { Align = 2, X = -10, Suffix = " / 3,000", SuffixSize = 15f };
+            var noSuffix = new ModHudText { Align = 2, X = -10, Suffix = "" };
+            float axWith = HudGeom.FloatChannelAnchorX(gr, withSuffix, 1f);
+            float axPlain = HudGeom.FloatChannelAnchorX(gr, noSuffix, 1f);
+            Assert.That(axWith, Is.LessThan(axPlain - 30f), "damage float anchor must clear right-aligned '/ max' suffix");
+        }
     }
 }

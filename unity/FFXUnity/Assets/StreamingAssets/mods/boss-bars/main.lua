@@ -585,7 +585,8 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
     local show_nums = want_numbers and hp_vis and b.max_hp > 0
     ffxu.draw.text(pfx .. "_nums", {
       group = "boss_peers_row",
-      text = format_n0(b.hp),
+      use_count = true,
+      count = b.hp,
       suffix = " / " .. format_n0(b.max_hp),
       font = "barlow",
       suffix_font = "barlow-semibold",
