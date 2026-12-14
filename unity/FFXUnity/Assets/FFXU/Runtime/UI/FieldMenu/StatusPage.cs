@@ -91,6 +91,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public MenuList? Rows => null;
         /// <summary>Lane B150/B162: hosts the member strip atop the Status page while on main Status.</summary>
         public VisualElement? StripHost => _model.InSubPage ? null : _stripSlot;
+        public bool HasOwnBackButton => true;
 
         internal StatusPageState State => _state;
         internal StatusPageModel Model => _model;
