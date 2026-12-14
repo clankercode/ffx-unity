@@ -115,7 +115,7 @@ namespace FFXU.Runtime.SelfTests
                 PauseView.HoldGlyphSlicesForTest = false;
                 for (int k = 0; k < 4 && host.View.Current is { } c0 && c0.Menus.MainMask != 0; k++)
                 {
-                    host.TapUpdates(CancelScan);
+                    SelfTestInput.TapIfIdle(host, CancelScan);
                     yield return WaitSeconds(0.35);
                 }
                 yield return WaitUntil(() => host.View.Current is { } cs && cs.Menus.MainMask == 0 && ui.Pause.Warm, "close early Triangle, Esc menu warm");
@@ -144,7 +144,7 @@ namespace FFXU.Runtime.SelfTests
                 // Double-Back closes Items (list -> top bar -> Triangle).
                 for (int k = 0; k < 4 && ui.Field.ItemsPage.Open; k++)
                 {
-                    host.TapUpdates(CancelScan);
+                    SelfTestInput.TapIfIdle(host, CancelScan);
                     yield return WaitSeconds(0.35);
                 }
                 yield return WaitUntil(() => !ui.Field.ItemsPage.Open && host.View.Current is { } cs && (cs.Menus.MainMask & 2u) != 0, "close Items");

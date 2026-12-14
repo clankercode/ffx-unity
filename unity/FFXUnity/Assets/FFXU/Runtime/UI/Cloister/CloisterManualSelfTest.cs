@@ -589,7 +589,7 @@ namespace FFXU.Runtime.UI.Cloister
                         Steer(host, goal - p, 1f);
                         yield return _input.WaitSeconds(0.12);
                         Steer(host, Vector3.zero, 1f);
-                        host.TapUpdates(0x1c, 2);
+                        SelfTestInput.TapIfIdle(host, 0x1c, 2);
                         yield return _input.WaitSeconds(0.35);
                         if (host.View.Current is { } s2 && (!s2.World.PlayerControl || s2.Messages.Count > 0))
                         {
