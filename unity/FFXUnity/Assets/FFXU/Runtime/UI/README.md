@@ -429,6 +429,17 @@ update, the battlers' names, and the results model. The models in
 only a little), `BattleHudView.Cover` moves `battle-safe` off screen and hides
 the damage numbers, and `BattleMenuView.Cover` hides the target marks.
 
+- **Damage numbers at speed** (lane B330). A number's age and life are game
+  ticks, so above ×1 `BattleHudView` times each number on FFXU's real clock and
+  keeps its own copy of one the game dropped until the clock reaches its life:
+  the 29 ticks it has at ×1. Numbers are tracked from one update to the next
+  (battler, value, word, colour, style, an age that does not go back), so a new
+  number of the same text is another number, stacking over the copies (draw
+  order: the copies, the oldest first, then the game's numbers). At most 32
+  copies, the oldest going first; a room change or the battle's end clears all;
+  the look switch ends the copies. At ×1 and below a number is the game's own,
+  dropped when the game drops it. `BattlePopLingerTests` covers the rule.
+
 - **Names.** A battler's name is the battle actor's own (the one
   `MsBtlReadMonster` copied in), decoded in the player's language. The game
   letters fiends only in its CTB icons; here two or more fiends that share a name
