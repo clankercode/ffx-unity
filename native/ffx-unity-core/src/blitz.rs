@@ -1594,4 +1594,24 @@ mod tests {
         assert_eq!(s.status, [0; SLOTS]);
         assert_eq!(s.sleep, [0; SLOTS]);
     }
+
+    #[test]
+    fn sleep_i32_descriptor_clamps_negative_and_overflow() {
+        // Shipped bltz0000/bltz0002 declare v95/v94 as i32[16] in storage 6.
+        let f = fake(Layout::First, b"bl/bltz0000");
+        desc(&f, v::SLEEP, var::I32, 6, 0x4700, 16);
+        let values: [i32; SLOTS] = [-5, 0, 1, 800, 1500, 0, 0, 0, -1, 42, 0, 0, 0, 800, 0, 0];
+        for (slot, val) in (0u32..).zip(values.iter()) {
+            f.put(BLOCK + ST6_OFF + 0x4700 + 4 * slot, &val.to_le_bytes());
+        }
+        let s = read(&f, 11);
+        assert_eq!((s.status[0], s.sleep[0]), (0, 0), "negative clamps to awake");
+        assert_eq!((s.status[1], s.sleep[1]), (0, 0));
+        assert_eq!((s.status[2], s.sleep[2]), (STATUS_ASLEEP, 1));
+        assert_eq!((s.status[3], s.sleep[3]), (STATUS_ASLEEP, 800));
+        assert_eq!((s.status[4], s.sleep[4]), (STATUS_ASLEEP, 800), "above 800 clamps to 800");
+        assert_eq!((s.status[8], s.sleep[8]), (0, 0));
+        assert_eq!((s.status[9], s.sleep[9]), (STATUS_ASLEEP, 42));
+        assert_eq!((s.status[13], s.sleep[13]), (STATUS_ASLEEP, 800));
+    }
 }

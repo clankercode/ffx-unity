@@ -68,8 +68,8 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// The match record's size as this side takes it ("FXBZ" v3: v2's 800 bytes and lane B362's 32-byte sleep
-        /// block; <c>BlitzState.WireBytes</c> in FFXU.Runtime says the same).
+        /// The match record's size as this side takes it ("FXBZ" v3: v2's 800 bytes and lane B362's 48-byte status and
+        /// sleep block; <c>BlitzState.WireBytes</c> in FFXU.Runtime says the same).
         /// </summary>
         public const int BlitzRecordBytes = 848;
 
