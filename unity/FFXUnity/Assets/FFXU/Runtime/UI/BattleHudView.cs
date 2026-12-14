@@ -420,8 +420,8 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// Hides a number's label. Lane B330: a label hidden for the first time allocates once (UI Toolkit's; later
-        /// hides of it nothing), so for the allocation count that frame changed a label, as one that made it did.
+        /// Hides a number's label. Lane B330: for the allocation count the frame that hides it changed a label, as
+        /// one that made it did (a label's first style writes allocate, UI Toolkit's; see <see cref="TakePop"/>).
         /// </summary>
         private void HidePop(Pop p)
         {
@@ -442,6 +442,11 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < _pops.Count; i++) if (!_pops[i].Tracked) { _pops[i].Tracked = true; return _pops[i]; }
             var label = Ui.Label(_root, "ui-pop");
             UiOrder.PlaceUnderBattleModal(label); // over battle HUD, under Scan / Esc menu / toasts / bug report
+            // UI Toolkit builds a label's inline style at its first style write, and the first write of its place
+            // costs another: both here, in the frame that made the label, so no later frame pays for them (review of
+            // lane B330: 240 B landed in a steady frame right after a label was made at ×8)
+            label.style.opacity = 0f;
+            label.style.left = 0f;
             var pop = new Pop(label) { Tracked = true };
             _pops.Add(pop);
             if (CountAllocations) _allocChanged = true; // lane B330: a label was made in this frame
@@ -500,6 +505,9 @@ namespace FFXU.Runtime.UI
 
         /// <summary>For the checks (lane B330): whether number <paramref name="index"/> is still the game's own.</summary>
         internal bool PopLive(int index) => (uint)index < (uint)_popCount && _tracked[index].Live;
+
+        /// <summary>For the checks (lane B330 review): the label of number <paramref name="index"/>, null none.</summary>
+        internal VisualElement PopLabel(int index) => (uint)index < (uint)_popCount ? _tracked[index].Label : null;
 
         /// <summary>For the checks (lane B330): how many older numbers number <paramref name="index"/> stacks over, -1 none.</summary>
         internal int PopAbove(int index) => (uint)index < (uint)_popCount ? _tracked[index].Above : -1;
