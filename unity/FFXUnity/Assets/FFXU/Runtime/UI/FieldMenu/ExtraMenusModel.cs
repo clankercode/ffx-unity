@@ -107,10 +107,14 @@ namespace FFXU.Runtime.UI.FieldMenu
             }
             if (st.Focus == ExtraMenusState.FocusAeonGrowth) BuildGrowth(st, t, hover);
             else if (st.Focus == ExtraMenusState.FocusAeonStats) BuildAttributes(st, t, hover);
+            string aeonKeys = Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
+                + Text.ButtonGlyphs.Label(Text.GameButton.R1);
             Hint = st.Focus switch
             {
-                ExtraMenusState.FocusAeonCommands => "◀ ▶ choose a view · Confirm opens it · L1/R1 aeon · Back leaves",
-                ExtraMenusState.FocusAeonList => "▲ ▼ or L1/R1 aeon · Confirm opens the view · Back to the views",
+                ExtraMenusState.FocusAeonCommands =>
+                    "◀ ▶ choose a view · Confirm opens it · " + aeonKeys + " aeon · Back leaves",
+                ExtraMenusState.FocusAeonList =>
+                    "▲ ▼ or " + aeonKeys + " aeon · Confirm opens the view · Back to the views",
                 ExtraMenusState.FocusAeonGrowth or ExtraMenusState.FocusAeonStats =>
                     "Click a row or ▲ ▼ then Confirm · wheel scrolls · Back",
                 _ => "Back",
