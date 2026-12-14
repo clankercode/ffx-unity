@@ -671,5 +671,71 @@ namespace FFXU.Tests
             Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Midpoint),
                 $"clipping wings must not flip Midpoint into {PortraitFraming.Classify(shape)} ({shape})");
         }
+
+        [Test]
+        public void FitFallbackRunsCoreOnceAndSteadyStateAllocatesZeroBytes()
+        {
+            // Anima-like 192-point cloud (148 body + 44 far chains) and compact 192-point cloud.
+            var body = Box(new Vector3(22, 34, 13), Vector3.zero, per: 6); // 216
+            var compact192 = new Vector3[PortraitBody.Most];
+            System.Array.Copy(body, compact192, PortraitBody.Most);
+
+            var chains = Join(
+                Chain(new Vector3(-32, 4, -20), new Vector3(-88, 2, -90), 11),
+                Chain(new Vector3(32, 4, -20), new Vector3(88, 2, -90), 11),
+                Chain(new Vector3(-32, 4, 10), new Vector3(-88, 6, 70), 11),
+                Chain(new Vector3(32, 4, 10), new Vector3(88, 6, 70), 11));
+            var anima192 = new Vector3[PortraitBody.Most];
+            System.Array.Copy(body, anima192, 148);
+            System.Array.Copy(chains, 0, anima192, 148, 44);
+
+            var head = new Vector3(0, 33, 0);
+            var farHead = new Vector3(0, 120, 0); // triggers Humanoid n < 6 fallback to FrameAll
+            var dir = new Vector3(.40f, .14f, .90f);
+
+            // Warm-up JIT
+            PortraitFraming.Fit(PortraitMode.Humanoid, anima192, anima192.Length, head, dir, out _, out _);
+            PortraitFraming.Fit(PortraitMode.Midpoint, compact192, compact192.Length, head, dir, out _, out _);
+
+            // 1. Fit fallback (n < 6 -> FrameAll) must not re-run Core a second time.
+            int beforeCalls = PortraitFraming.CoreCalls;
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, anima192, anima192.Length, farHead, dir, out _, out _), Is.True);
+            Assert.That(PortraitFraming.CoreCalls - beforeCalls, Is.EqualTo(1), "Fit fallback must reuse already-computed Core points");
+
+            // 1b. Quadruped single-pass path (Core -> MeanPoint -> FitCore) matches CoreCentre + Fit while calling Core once.
+            var quadScratch = (Vector3[])anima192.Clone();
+            beforeCalls = PortraitFraming.CoreCalls;
+            int coreN = PortraitFraming.Core(quadScratch, quadScratch.Length, quadScratch, out _);
+            var singleMid = PortraitFraming.MeanPoint(quadScratch, coreN);
+            Assert.That(PortraitFraming.FitCore(PortraitMode.Quadruped, quadScratch, coreN, head, dir, out var singleC, out float singleR), Is.True);
+            Assert.That(PortraitFraming.CoreCalls - beforeCalls, Is.EqualTo(1), "single-pass Quadruped framing must call Core once");
+            Assert.That(singleMid, Is.EqualTo(PortraitFraming.CoreCentre(anima192, anima192.Length)));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Quadruped, anima192, anima192.Length, head, dir, out var refC, out float refR), Is.True);
+            Assert.That(singleC, Is.EqualTo(refC));
+            Assert.That(singleR, Is.EqualTo(refR));
+
+            // 2. Measure per-portrait-update cost and verify strictly 0 B allocated (including 320-point rigid boxes).
+            var rigid320 = new Vector3[320];
+            for (int i = 0; i < rigid320.Length; i++) rigid320[i] = compact192[i % compact192.Length];
+
+            const int rounds = 200;
+            long b0 = System.GC.GetAllocatedBytesForCurrentThread();
+            var swFast = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < rounds; i++)
+                PortraitFraming.Fit(PortraitMode.Midpoint, compact192, compact192.Length, head, dir, out _, out _);
+            swFast.Stop();
+            var swSlow = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < rounds; i++)
+                PortraitFraming.Fit(PortraitMode.Humanoid, anima192, anima192.Length, head, dir, out _, out _);
+            swSlow.Stop();
+            PortraitFraming.Fit(PortraitMode.Midpoint, rigid320, rigid320.Length, head, dir, out _, out _);
+            long alloc = System.GC.GetAllocatedBytesForCurrentThread() - b0;
+
+            double fastUs = swFast.Elapsed.TotalMilliseconds * 1000.0 / rounds;
+            double slowUs = swSlow.Elapsed.TotalMilliseconds * 1000.0 / rounds;
+            Debug.Log($"ffx portraits perf: Fit 192pt fast={fastUs:F1}us/call slow(outliers)={slowUs:F1}us/call alloc={alloc}B");
+
+            Assert.That(alloc, Is.EqualTo(0L), "steady-state portrait Core+Fit must allocate 0 bytes (up to 320 points)");
+        }
     }
 }
