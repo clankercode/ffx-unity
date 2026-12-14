@@ -194,6 +194,7 @@ namespace FFXU.Runtime.UI
             if ((uint)row >= (uint)count) return;
             Move(row);
             if (!confirm) return;
+            BlurFilter();
             if (_richMode)
             {
                 ActivateRichRow(_visible[row]);
@@ -224,15 +225,18 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Tests: clicks button <paramref name="buttonIndex"/> of rich row <paramref name="row"/>.</summary>
-        internal bool ClickButtonForTest(int row, int buttonIndex)
+        internal bool ClickButtonForTest(int row, int buttonIndex) => ClickInlineButton(row, buttonIndex);
+
+        private bool ClickInlineButton(int row, int buttonIndex)
         {
             if (!_richMode || (uint)row >= (uint)_visible.Count) return false;
             var r = _visible[row];
             if (r.Kind != RowKind.ButtonRow || r.Action == null || (uint)buttonIndex >= (uint)r.Action.Buttons.Count) return false;
+            BlurFilter();
             _cursor = row;
             _buttonCursor = buttonIndex;
             Present();
-            Run(_group, r.Action, r.Action.Buttons[buttonIndex]);
+            if (_group != null) Run(_group, r.Action, r.Action.Buttons[buttonIndex]);
             return true;
         }
 
@@ -350,7 +354,7 @@ namespace FFXU.Runtime.UI
             {
                 _filterOn = filterWanted;
                 Ui.Show(_filter, filterWanted);
-                if (!filterWanted) { _filterText = ""; _filter.SetValueWithoutNotify(""); }
+                if (!filterWanted) { BlurFilter(); _filterText = ""; _filter.SetValueWithoutNotify(""); }
             }
             if (_level == Level.Actions && _group != null)
             {
@@ -509,10 +513,7 @@ namespace FFXU.Runtime.UI
                     });
                     btn.RegisterCallback<ClickEvent>(e =>
                     {
-                        _cursor = rowIndex;
-                        _buttonCursor = btnIdx;
-                        Present();
-                        if (_group != null) Run(_group, action, b);
+                        ClickInlineButton(rowIndex, btnIdx);
                         e.StopPropagation();
                     });
                     line.Add(btn);

@@ -403,5 +403,50 @@ namespace FFXU.Tests
             _view.SelectHome(PauseView.HomeRow.Mods);
             Assert.That(page.Current, Is.EqualTo(ModActionsView.Level.Mods), "reopening with multiple mods must start on the Mods list");
         }
+
+        [Test]
+        public void FilterFocusReleasesOnRichClickAndWhenFilterHides()
+        {
+            var g1 = MakeRichGroup();
+            var g2 = new ModActionGroup { ModId = "other", Name = "Other Mod" };
+            for (int i = 0; i < 10; i++)
+                g2.Actions.Add(new ModAction { Id = "o" + i, Label = "Other " + i, Run = () => null });
+            ModActions.Set(new[] { g1, g2 });
+
+            Build();
+            _view.TickOpen(null, false);
+            _view.SelectHome(PauseView.HomeRow.Mods);
+            var page = _view.ModsViewForTest;
+            _view.HandleOpenInput(Keys(confirm: true)); // open Grant AP & Spheres
+            Assert.That(page.IsRichActions, Is.True);
+            Assert.That(page.FilterShown, Is.True);
+
+            // Focus filter, then click an inline button: filter focus must release so arrows navigate the list
+            _view.HandleOpenInput(Keys(toggle: true));
+            Assert.That(page.FilterHasKeys, Is.True);
+            Assert.That(page.FilterFocusable, Is.True);
+            Assert.That(page.ClickButtonForTest(1, 0), Is.True);
+            Assert.That(page.FilterHasKeys, Is.False, "clicking an inline button must release filter focus");
+            Assert.That(page.FilterFocusable, Is.False, "filter must not stay focusable after clicking a button");
+            _view.HandleOpenInput(Keys(down: true));
+            Assert.That(page.Cursor, Is.EqualTo(2), "down arrow moves list cursor after clicking button");
+
+            // Focus filter, then click a section header: filter focus must release
+            _view.HandleOpenInput(Keys(toggle: true));
+            Assert.That(page.FilterHasKeys, Is.True);
+            page.Select(2, true);
+            Assert.That(page.FilterHasKeys, Is.False, "clicking a section header must release filter focus");
+            Assert.That(page.FilterFocusable, Is.False);
+
+            // Focus filter, then shrink action count below FilterAt: hiding the filter must also blur and clear pending focus
+            _view.HandleOpenInput(Keys(toggle: true));
+            Assert.That(page.FilterFocusable, Is.True);
+            Publish(1, 2);
+            _view.TickOpen(null, false);
+            page.TickFocusForTest();
+            Assert.That(page.FilterShown, Is.False);
+            Assert.That(page.FilterHasKeys, Is.False);
+            Assert.That(page.FilterFocusable, Is.False, "hiding the filter must clear its focusable state");
+        }
     }
 }
