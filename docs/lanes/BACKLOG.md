@@ -3595,3 +3595,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   0.349 rad); Manual A (`PlayerSetDirFix(1, 0)`) gives exact 45°. FFXU input and the radar frame are right (32/32 live,
   0.0° arrow error). Added: 5 EditMode tests, `--blitz-diagonals` probe, read-only `GameInput` test hooks. Owner
   check 331. Follow-up B368 blitz-mode-badge: mode label + Manual B camera-forward mark, Lua `movement`, probe gate.
+- **B368 blitz-mode-badge landed 9ec42255e** (0b43d643e; agy Neon review: land, 2 fixes: label 16 px bold on a dark
+  pill for 720p, stale `CameraYaw` cleared on decode). Radar mode label per mode, Manual B rim wedge from the live
+  camera yaw (the game's latched yaw would need an FXBZ v4 bump and goes stale off-possession), Lua `movement` and
+  `camera_yaw` on `ffxu.blitz.state()` (API 7, additive), 2° Manual A probe gate. 220/220, sweep 3/3. Owner check
+  333. Follow-up: `--blitz-diagonals-mode=shots` should assert all 3 mode captures ran.
