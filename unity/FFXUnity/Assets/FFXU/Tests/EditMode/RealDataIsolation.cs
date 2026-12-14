@@ -181,8 +181,10 @@ public sealed class RealDataIsolation
         Viewport.CutsceneSetting = CutsceneWidth.Sixteen9;
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
+        SkipCutsceneButton.ForcedEnabled = null;
         OptionsPanel.SkipFmvArgForTest = null;
         OptionsPanel.EscMusicArgForTest = null;
+        OptionsPanel.SkipCutsceneArgForTest = null;
         OptionsPanel.MessageSkipArgForTest = null;
         OptionsPanel.ApShareArgForTest = null;
         OptionsPanel.ApShareFlagForTest = false;

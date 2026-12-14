@@ -2063,6 +2063,10 @@ impl Platform for UnityPlatform {
                 if let Some(k) = crate::blitz_techcopy::held_key() {
                     s[usize::from(k)] |= 0x80;
                 }
+                // lane B344: the cutscene skip's Confirm, one update down and one up
+                if let Some(k) = crate::cutscene_skip::held_key() {
+                    s[usize::from(k)] |= 0x80;
+                }
                 s.resize(size, 0);
                 Ok(s)
             }

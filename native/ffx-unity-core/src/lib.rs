@@ -64,6 +64,7 @@ mod lightning; // lane B248 (thunder-plains): the Thunder Plains' lightning dodg
 mod ronso; // lane B270 (ronso-hint): Kimahri's Ronso Rages and enemy Lancet learn commands
 mod capture; // lane B291 (capture-helper): arena captures, Capture weapons, enemy arena fiends (shared with B289)
 mod msg_skip; // lane B98 (msg-skip): fast unvoiced message dismiss
+mod cutscene_skip; // lane B344 (cutscene-skip-fast): the skip's Confirm, one press per two game updates
 mod overdrive; // lane B28 (battle-polish)
 mod parts; // lane B22 (baaj-models)
 mod primers; // lane B297 (minimap-fixes): the Al Bhed primers placed in the rooms
