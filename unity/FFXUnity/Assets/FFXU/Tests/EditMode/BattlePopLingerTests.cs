@@ -80,22 +80,34 @@ namespace FFXU.Tests
 
             internal uint Next => Snap.Update + 1;
 
-            /// <summary>The game's next update with its numbers, read by the view.</summary>
-            internal void Update()
+            /// <summary>
+            /// The game's next frame with its numbers, read by the view; with <paramref name="read"/> false not read, for
+            /// a frame of the game that runs several of its ticks before the view reads it (<see cref="RunInFrames"/>).
+            /// </summary>
+            internal void Update(bool read = true)
             {
                 Snap.Update++;
                 Snap.Effects.Numbers.Clear();
                 foreach (var hit in Hits) if (hit.At(Snap.Update) is { } n) Snap.Effects.Numbers.Add(n);
-                Hud.Render(Snap, Text);
+                if (read) Hud.Render(Snap, Text);
             }
+
+            /// <summary>The view reads the game's numbers as they are listed now.</summary>
+            internal void Read() => Hud.Render(Snap, Text);
 
             /// <summary>One 60 fps frame: the updates that fall in it, then the frame's clock.</summary>
             internal void Frame()
             {
                 _due += FrameTime * 30f * _speed;
                 while (_due >= 1d) { _due -= 1d; Update(); }
-                Hud.TickPops(Snap.Update, FrameTime);
-                Time += FrameTime;
+                Frame(FrameTime);
+            }
+
+            /// <summary>One drawn frame of <paramref name="dt"/> seconds: only the frame's clock.</summary>
+            internal void Frame(float dt)
+            {
+                Hud.TickPops(Snap.Update, dt);
+                Time += dt;
             }
 
             /// <summary>One frame of a game that gives no update (paused, loading): only the frame's clock.</summary>
@@ -243,6 +255,29 @@ namespace FFXU.Tests
             Assert.That(rig.Hud.PopLive(0), Is.False, "the game dropped the second meanwhile: its copy stays");
             rig.RunTo(born + X1Time + 4 * FrameTime);
             Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "the second went at its own time at ×1");
+        }
+
+        [Test]
+        public void TheOldestOfTwoNumbersOfOneTextKeepsItsOwnClock()
+        {
+            // The game's list is the oldest first. Between two reads at a speed the game runs several ticks: the
+            // first number is 7 and a second of the same text, put an update after it, is 6: the second is a new one,
+            // whatever the first one's clock is by then
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 123));
+            rig.Update();
+            Assert.That(rig.Hud.PopAge(0), Is.EqualTo(1f), "the first number, age 1: its clock starts");
+            rig.Hits.Add(new Hit(rig.Next, Foe, 123));
+            for (int i = 0; i < 6; i++) rig.Update(read: false);     // six updates of the game before the view reads
+            for (int i = 0; i < 3; i++) rig.Frame(FrameTime);        // the clock's 1.5 ticks meanwhile
+            rig.Read();
+
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(2), "two numbers: the first, and the new one over it");
+            Assert.That(rig.Hud.PopAbove(0), Is.Zero);
+            Assert.That(rig.Hud.PopAbove(1), Is.EqualTo(1), "the new number stacks over the first");
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(2.45f, 2.55f),
+                "the oldest drawn is the first number, on its own clock (1 tick and the 1.5 since)");
+            Assert.That(rig.Hud.PopAge(1), Is.EqualTo(1f), "the new one starts its own clock");
         }
 
         [Test]
