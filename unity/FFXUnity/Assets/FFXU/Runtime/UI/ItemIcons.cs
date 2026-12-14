@@ -119,7 +119,8 @@ namespace FFXU.Runtime.UI
         {
             if (!_ownsAtlas) return;
             int lang = ActiveLanguage();
-            if (_loadStage >= 4 && (_atlas == null || lang < 0 || lang == _loadedLanguage)) return;
+            int currentLang = _atlas != null ? _loadedLanguage : _requestedLanguage;
+            if (_loadStage >= 4 && (lang < 0 || lang == currentLang)) return;
             EnsureLoading();
         }
 
@@ -134,13 +135,13 @@ namespace FFXU.Runtime.UI
         {
             if (!_ownsAtlas) return;
             int lang = ActiveLanguage();
-            if (_atlas != null && _loadStage >= 4)
+            if (_loadStage >= 4)
             {
-                if (lang < 0 || lang == _loadedLanguage) return;
+                int currentLang = _atlas != null ? _loadedLanguage : _requestedLanguage;
+                if (lang < 0 || lang == currentLang) return;
                 _loadStage = 0;
                 _loadTask = null;
             }
-            if (_loadStage >= 4) return;
 
             if (_loadTask != null)
             {
@@ -155,13 +156,14 @@ namespace FFXU.Runtime.UI
                 }
                 if (StateView3D.Instance?.TextureRequests is { } fallbackFetch)
                 {
-                    if (_loadStage == 1 && _requestedLanguage != 1)
+                    string requestedFolder = LocalizedAssets.MenuFolderForLanguage(_requestedLanguage);
+                    if (_loadStage == 1 && !string.Equals(requestedFolder, "menu_us", StringComparison.Ordinal))
                     {
                         _loadStage = 2;
                         _loadTask = fallbackFetch.Request("runtime", AtlasPath, 0);
                         return;
                     }
-                    if (_loadStage <= 2 && _requestedLanguage != 0)
+                    if (_loadStage <= 2 && !string.Equals(requestedFolder, "menu", StringComparison.Ordinal))
                     {
                         _loadStage = 3;
                         _loadTask = fallbackFetch.Request("runtime", FallbackAtlasPath, 0);
