@@ -1,7 +1,8 @@
 // FFXU (lane B327): EditMode tests for GcPauseWatch, the collector's stops seen by a spinning thread.
 // The rules are Step's, a pure function of one turn: these give it made-up stalls and counts, with no sleep and no
 // wait on a thread (the flake of releases 141, 164, 169 and 173 was a Lowest-priority spinner nobody scheduled). The
-// last one runs the real thread, and is skipped, never failed, when the spinner is starved.
+// last one runs the real thread, and is skipped, never failed, when the spinner takes no long-stall turn after
+// the collect (a busy box); one that takes a turn and sees no collection fails it.
 using System.Threading;
 using FFXU.Runtime.Allocation;
 using NUnit.Framework;
@@ -190,8 +191,10 @@ namespace FFXU.Tests.EditMode
         public void TheSpinnerSeesACollectionItRunsThrough()
         {
             // The one test on the real thread. The spinner is Lowest-priority: on a busy box it may not turn for the
-            // whole wait (releases 141, 164, 169 and 173), which says nothing about the watch. So a spinner that saw
-            // nothing is skipped with the reason, never failed; what the rules count is the Step tests' business.
+            // whole wait (releases 141, 164, 169 and 173), which says nothing about the watch. So a spinner that took
+            // no long-stall turn after the collect is skipped with the reason, never failed; what the rules count is
+            // the Step tests' business. One that took a turn after the collect and counted no collection fails it:
+            // with the rules right, the first long-stall turn after a collection sees its count.
             const int delayMs = 300, waitMs = 2000;
             // the spinner's first count comes 300 ms late: Start returns only once it is taken, so the collect
             // right after Start is seen (without that wait it came before the first count, release 141's flake)
@@ -207,16 +210,28 @@ namespace FFXU.Tests.EditMode
                         startMs);
                 }
                 Assert.That(startMs, Is.GreaterThanOrEqualTo(delayMs / 2), "Start waits for the spinner's first count");
+                var before = GcPauseWatch.Read();
                 System.GC.Collect(2, System.GCCollectionMode.Forced, blocking: true, compacting: true);
-                var seen = WaitForAPause(waitMs);
-                if (seen.Pauses < 1)
+                // The collector stops the spinner a few milliseconds after this: a stall of its own in that time is
+                // an other stall seen before the collector's count moved, not after. What it counted by the end of
+                // the collect is left out below; from then on a long-stall turn of the spinner is a collection.
+                var collected = GcPauseWatch.Read();
+                var seen = WaitForAPause(waitMs, before.Pauses);
+                if (seen.Pauses == before.Pauses && seen.OtherStalls == collected.OtherStalls)
                 {
-                    // What was seen, not a conclusion: a spinner that looked after the collect and counted no
-                    // collection means Step is broken, and the Step tests say so; one that never looked is a busy box.
+                    // What was seen, not a conclusion: nothing since the collect means the spinner took no
+                    // long-stall turn in the wait. Not scheduled (a busy box), or the collector's stop fell
+                    // between two of its turns, which Step can't see either.
                     Assert.Ignore(
-                        "no collection counted in {1} ms after the collect ({2} other stall(s) were; first count {0} ms after Start): the Lowest-priority spinner was not scheduled to look, a busy box, or Step counts wrongly",
-                        startMs, waitMs, seen.OtherStalls);
+                        "no long-stall turn in {1} ms after the collect (first count {0} ms after Start): "
+                        + "the Lowest-priority spinner was not scheduled, a busy box, "
+                        + "or the stop fell between two of its turns",
+                        startMs, waitMs);
                 }
+                Assert.That(seen.Pauses, Is.GreaterThan(before.Pauses),
+                    "the spinner took {0} long-stall turn(s) after the collect and counted no collection "
+                    + "(first count {1} ms after Start)",
+                    seen.OtherStalls - collected.OtherStalls, startMs);
                 Assert.That(seen.TotalMs, Is.GreaterThan(0));
                 Assert.That(seen.LongestMs, Is.LessThanOrEqualTo(seen.TotalMs));
                 Assert.That(seen.LongestMs, Is.LessThan(5000), "a stop, not a hang");
@@ -224,11 +239,11 @@ namespace FFXU.Tests.EditMode
             finally { GcPauseWatch.Stop(); }
         }
 
-        static (int Pauses, double TotalMs, double LongestMs, int OtherStalls) WaitForAPause(int waitMs)
+        static (int Pauses, double TotalMs, double LongestMs, int OtherStalls) WaitForAPause(int waitMs, int pausesSoFar)
         {
             var waited = System.Diagnostics.Stopwatch.StartNew();
             var seen = GcPauseWatch.Read();
-            while (seen.Pauses < 1 && waited.ElapsedMilliseconds < waitMs)
+            while (seen.Pauses <= pausesSoFar && waited.ElapsedMilliseconds < waitMs)
             {
                 Thread.Sleep(10);
                 seen = GcPauseWatch.Read();
