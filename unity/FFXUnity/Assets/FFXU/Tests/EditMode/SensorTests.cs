@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using FFXU.Api;
+using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.UI;
 using FFXU.Runtime.UI.Battle;
@@ -711,6 +712,44 @@ namespace FFXU.Tests
                 view.RenderTargetHelp(text, st);
             });
             Assert.AreEqual("", view.ShownOverkill);
+        }
+
+        [Test]
+        public void KernelOverkillReadsTheMonsterRecordsStatOverkill()
+        {
+            // the enemy editor's record keys its values "group.field": the kernel monster stat is "stats.overkill"
+            Assert.AreEqual(188, SensorSelfTest.KernelOverkill(
+                "{\"id\":9,\"values\":{\"name\":\"Dingo\",\"stats.hp\":125,\"stats.overkill\":188}}", out string note));
+            Assert.AreEqual("", note);
+
+            Assert.IsNull(SensorSelfTest.KernelOverkill("{\"values\":{\"name\":\"Dingo\",\"stats.hp\":125}}", out note),
+                "a record without the value");
+            StringAssert.Contains("no overkill value", note);
+            Assert.IsNull(SensorSelfTest.KernelOverkill("{\"values\":{\"stats.overkill\":\"many\"}}", out note),
+                "the value must be a whole number");
+            Assert.IsNull(SensorSelfTest.KernelOverkill("no kernel record for monster 9", out note),
+                "the reader's error text is not a record");
+            StringAssert.StartsWith("unreadable", note);
+
+            // the real record the self-test holds the line against (monster 9, the fiend of its battle), when the
+            // game's files are here
+            string? gameDir = Paths.Game;
+            if (string.IsNullOrEmpty(gameDir) || !File.Exists(Path.Combine(gameDir, "data", "FFX_Data.vbf")))
+                Assert.Ignore("FFX_GAME_DIR not available in this test environment");
+            string mods = Path.Combine(Path.GetTempPath(), "ffxu-sensor-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string json = FfxGame.EditorMonsterGet(gameDir!, mods, "en", 9);
+                int? overkill = SensorSelfTest.KernelOverkill(json, out note);
+                Assert.IsNotNull(overkill, note);
+                Assert.Greater(overkill!.Value, 0, "the fiend's record holds an overkill threshold");
+                // read straight off the reader's own text, so the parse is not checked against itself
+                StringAssert.Contains("\"stats.overkill\":" + overkill.Value, json);
+            }
+            finally
+            {
+                if (Directory.Exists(mods)) Directory.Delete(mods, true);
+            }
         }
     }
 }

@@ -422,20 +422,37 @@ namespace FFXU.Runtime.UI.Battle
             int id = monster;
             _kernelTask = System.Threading.Tasks.Task.Run(() =>
             {
-                try
-                {
-                    var record = Newtonsoft.Json.Linq.JObject.Parse(FfxGame.EditorMonsterGet(gameDir, mods, language, id));
-                    var value = record["values"]?["overkill"];
-                    _kernelValue = value != null && value.Type == Newtonsoft.Json.Linq.JTokenType.Integer ? (int)value : null;
-                    _kernelNote = _kernelValue == null ? "the record has no overkill value" : "the monster record's overkill";
-                }
-                catch (Exception e)
-                {
-                    _kernelValue = null;
-                    _kernelNote = "unreadable: " + e.Message;
-                }
+                int? value = KernelOverkill(FfxGame.EditorMonsterGet(gameDir, mods, language, id), out string note);
+                _kernelNote = note.Length > 0 ? note : "the monster record's overkill";
+                _kernelValue = value;
             });
             return false;
+        }
+
+        /// <summary>
+        /// Lane B319: the overkill threshold a monster record holds, from the JSON the enemy editor's reader
+        /// returns for it (<c>ffxu_editor_monster_get</c>: <c>values</c> keyed <c>group.field</c>, the kernel
+        /// monster stat being <c>stats.overkill</c>). Null, with the reason in <paramref name="note"/>, when the
+        /// record has no such value or the text is not a record.
+        /// </summary>
+        internal static int? KernelOverkill(string recordJson, out string note)
+        {
+            try
+            {
+                var value = Newtonsoft.Json.Linq.JObject.Parse(recordJson)?["values"]?["stats.overkill"];
+                if (value == null || value.Type != Newtonsoft.Json.Linq.JTokenType.Integer)
+                {
+                    note = "the record has no overkill value";
+                    return null;
+                }
+                note = "";
+                return (int)value;
+            }
+            catch (Exception e)
+            {
+                note = "unreadable: " + e.Message;
+                return null;
+            }
         }
 
         private void RunSummon(GameHost host, Snapshot s, BattleData data, double now)
