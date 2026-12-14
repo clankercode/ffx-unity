@@ -1,7 +1,8 @@
 # Lane B354 ground-effects (agy Gemini 4 Neon, high)
 
 You own lane B354 in the worktree `/data/projects/ffx-unity-wt/ground-effects` (branch `lane/ground-effects`).
-The brief is `docs/lanes/briefs/B354-ground-effects.md`. Read it, then do it, the whole class, with tests that fail first and
+The brief is `docs/lanes/briefs/B354-ground-effects.md`. Read it, then do it, the whole class,
+with tests that fail first and
 live pictures.
 
 ## Rules
