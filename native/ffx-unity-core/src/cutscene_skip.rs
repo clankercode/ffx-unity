@@ -28,7 +28,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
-use ffx_host::arena::Arena;
+use ffx_bridge::{IMAGE_BASE, Mem};
+use ffx_host::arena::{Arena, ArenaRef};
 use ffx_host::exec::Shared;
 
 use crate::battle::Source;
@@ -103,8 +104,25 @@ fn u32_at<S: Source>(src: &S, addr: u32) -> u32 {
     read::<S, 4>(src, addr).map_or(0, u32::from_le_bytes)
 }
 
+/// Image base of the guest `FFX.exe` mapping (for rebasing `ffx.sym` addresses like `ffx_bridge::Mem::rebase`).
+pub trait ImageBase {
+    fn image_base(&self) -> u32 {
+        IMAGE_BASE
+    }
+
+    fn rebase(&self, sym: u32) -> u32 {
+        sym.wrapping_sub(IMAGE_BASE).wrapping_add(self.image_base())
+    }
+}
+
+impl ImageBase for Arc<Arena> {
+    fn image_base(&self) -> u32 {
+        ArenaRef(self).image_base()
+    }
+}
+
 /// Whether window `w`'s records say it is a choice or a number entry.
-fn is_choice<S: Source>(src: &S, w: u32, mode: u8, flags: u16) -> bool {
+fn is_choice<S: Source + ImageBase>(src: &S, w: u32, mode: u8, flags: u16) -> bool {
     if mode & MODE_CHOICE_OR_NUMBER != 0 || (flags >> 8) != 0 {
         return true;
     }
@@ -121,7 +139,9 @@ fn is_choice<S: Source>(src: &S, w: u32, mode: u8, flags: u16) -> bool {
             return true;
         }
         let pad = u32_at(src, to.wrapping_add(0xfc));
-        if pad == TO_FUNC_PAD_MESSAGE_SELECT || pad == TO_FUNC_PAD_MESSAGE_INPUT_VALUE {
+        if pad == src.rebase(TO_FUNC_PAD_MESSAGE_SELECT)
+            || pad == src.rebase(TO_FUNC_PAD_MESSAGE_INPUT_VALUE)
+        {
             return true;
         }
     }
@@ -130,7 +150,7 @@ fn is_choice<S: Source>(src: &S, w: u32, mode: u8, flags: u16) -> bool {
 
 /// Reads the game's state for one update; `hidden` are the windows a pickup toast hides (bit `i`: window `i`).
 #[must_use]
-pub fn sample<S: Source>(src: &S, hidden: u32) -> Sample {
+pub fn sample<S: Source + ImageBase>(src: &S, hidden: u32) -> Sample {
     let mut s = Sample::default();
     let bank = u8_at(src, ATEL_BANK).cast_signed().clamp(0, 1).cast_unsigned();
     for w in 0..8u32 {
@@ -346,12 +366,26 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    #[derive(Default)]
-    struct Fake(RefCell<HashMap<u32, u8>>);
+    struct Fake {
+        bytes: RefCell<HashMap<u32, u8>>,
+        image_base: u32,
+    }
+
+    impl Default for Fake {
+        fn default() -> Self {
+            Self::with_image_base(IMAGE_BASE)
+        }
+    }
 
     impl Fake {
+        fn with_image_base(image_base: u32) -> Self {
+            Self {
+                bytes: RefCell::new(HashMap::new()),
+                image_base,
+            }
+        }
         fn put(&self, addr: u32, bytes: &[u8]) {
-            let mut m = self.0.borrow_mut();
+            let mut m = self.bytes.borrow_mut();
             for (i, b) in (0u32..).zip(bytes) {
                 m.insert(addr + i, *b);
             }
@@ -367,11 +401,17 @@ mod tests {
 
     impl Source for Fake {
         fn read(&self, addr: u32, out: &mut [u8]) -> bool {
-            let m = self.0.borrow();
+            let m = self.bytes.borrow();
             for (i, b) in (0u32..).zip(out.iter_mut()) {
                 *b = m.get(&addr.wrapping_add(i)).copied().unwrap_or(0);
             }
             true
+        }
+    }
+
+    impl ImageBase for Fake {
+        fn image_base(&self) -> u32 {
+            self.image_base
         }
     }
 
@@ -574,5 +614,24 @@ mod tests {
         crate::msg_skip::set_cutscene_skip_active(false);
         assert_eq!(held_key(), None, "cancel must immediately clear held Confirm");
         reset();
+    }
+
+    #[test]
+    fn sample_rebases_pad_handler_addresses_against_image_base() {
+        let shifted = 0x0100_0000u32;
+        for sym in [TO_FUNC_PAD_MESSAGE_SELECT, TO_FUNC_PAD_MESSAGE_INPUT_VALUE] {
+            let rebased = sym.wrapping_sub(IMAGE_BASE).wrapping_add(shifted);
+            let f = Fake::with_image_base(shifted);
+            f.window(3, 2, MODE_WAITING, 0);
+            f.put(TO_MSG_WINDOWS + 12, &0x0400_0000u32.to_le_bytes());
+            f.put(0x0400_00fc, &rebased.to_le_bytes());
+            assert!(sample(&f, 0).choice, "rebased pad handler {rebased:#x} (sym {sym:#x}) must register as choice");
+
+            let raw = Fake::with_image_base(shifted);
+            raw.window(3, 2, MODE_WAITING, 0);
+            raw.put(TO_MSG_WINDOWS + 12, &0x0400_0000u32.to_le_bytes());
+            raw.put(0x0400_00fc, &sym.to_le_bytes());
+            assert!(!sample(&raw, 0).choice, "un-rebased symbol {sym:#x} at shifted base must not match");
+        }
     }
 }
