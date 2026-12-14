@@ -274,8 +274,7 @@ namespace FFXU.Modding
             }
             if (refused != null)
             {
-                _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
-                _services.Toast(m.Id, Clip($"{m.Name}: {what} refused: {refused}", ToastLength), true);
+                RefuseCheat(m, what, refused);
                 return Answer(refused);
             }
             _grants.Add(new PendingGrant { Mod = m, Ticket = ticket, Done = done.IsNil() ? null : done, IsAirship = true });
@@ -389,7 +388,7 @@ namespace FFXU.Modding
                 : summary;
 
             _services.Log(m.Id, "cheat unlock airship: " + summary, !ok);
-            _services.Toast(m.Id, Clip($"{m.Name}: {toastSummary}", ToastLength), !ok);
+            _services.Toast(m.Id, ok ? Clip($"{m.Name}: {toastSummary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);
 
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);

@@ -130,7 +130,7 @@ namespace FFXU.Tests
             Assert.That(cheats.Grants, Is.Empty);
             Assert.That(cheats.Logs("plain"), Has.Some.Contains("refused: " + ModHost.CheatsNotAsked));
             Assert.That(cheats.Logs("plain"), Does.Contain("r:false:" + ModHost.CheatsNotAsked));
-            Assert.That(cheats.Calls, Has.Some.StartsWith("toast plain: Mod plain: grant 100 AP to Tidus refused"));
+            Assert.That(cheats.Calls, Has.Some.StartsWith("toast plain: Mod plain: " + ModHost.CheatsNotAsked), "the toast is the reason first");
         }
 
         [Test]

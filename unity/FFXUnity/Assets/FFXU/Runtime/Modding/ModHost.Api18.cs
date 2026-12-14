@@ -42,6 +42,16 @@ namespace FFXU.Modding
         private static readonly DynValue PrimersNoGameAnswer =
             DynValue.NewTuple(DynValue.Nil, DynValue.NewString("no game is loaded"));
 
+        /// <summary>
+        /// <c>ffxu.cheats.learn_primers("scanned")</c>'s reasons when there is nothing to learn from the saves (the
+        /// toast says each short: <see cref="CheatRefusalToast"/>).
+        /// </summary>
+        public const string NoScanReason = "no saves were scanned yet";
+        /// <summary>Every scanned save holds no primer at all.</summary>
+        public const string NoPrimersReason = "your saves hold no primers";
+        /// <summary>Every primer the saves hold is known already.</summary>
+        public const string NothingNewReason = "your saves hold no primer you do not know yet";
+
         public sealed partial class Mod
         {
             /// <summary>The mod's UI calls (<c>ffxu.ui.*</c>) since the host's frame last moved (for the tests).</summary>
@@ -225,7 +235,7 @@ namespace FFXU.Modding
                 int known = _services is IModPrimers primers ? primers.PrimersKnown() : -1;
                 if (known < 0) refused = "no game is loaded";
                 else if (_state.Battle) refused = "not in battle";
-                else if (fromSaves && why == null && (mask & ~(uint)known) == 0) refused = "your saves hold no primer you do not know yet";
+                else if (fromSaves && why == null && (mask & ~(uint)known) == 0) refused = NothingNewReason;
             }
             if (refused == null) refused = why;
             if (refused == null)
@@ -242,8 +252,7 @@ namespace FFXU.Modding
             }
             if (refused != null)
             {
-                _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
-                _services.Toast(m.Id, Clip($"{m.Name}: {what} refused: {refused}", ToastLength), true);
+                RefuseCheat(m, what, refused);
                 return Answer(refused);
             }
             _grants.Add(new PendingGrant { Mod = m, Ticket = ticket, Done = done.IsNil() ? null : done, IsPrimers = true });
@@ -273,10 +282,14 @@ namespace FFXU.Modding
                 fromSaves = true;
                 what = "learn primers from my saves";
                 PrimerScanResult scan = _services is IModPrimers primers ? primers.TakeFinishedPrimerScan(true) : null;
-                if (scan == null) { why = "no saves were scanned yet"; return 0; }
+                if (scan == null) { why = NoScanReason; return 0; }
                 if (scan.Error != null) { why = "the scan failed: " + scan.Error; return 0; }
-                if (scan.Union == 0) { why = "your saves hold no primers"; return 0; }
-                what = $"learn {scan.UnionCount} primer{(scan.UnionCount == 1 ? "" : "s")} from my saves";
+                if (scan.Union == 0) { why = NoPrimersReason; return 0; }
+                // The count is the button's (lane B370): the primers the saves hold and the player does not know yet,
+                // which is what there is to learn, not the union of every save. With no game loaded all of them count.
+                int known = _services is IModPrimers reader ? reader.PrimersKnown() : -1;
+                int count = Primers.Count(known < 0 ? scan.Union : scan.Union & ~(uint)known);
+                what = $"learn {count} primer{(count == 1 ? "" : "s")} from my saves";
                 return scan.Union;
             }
             if (target.Type == DataType.Table)
@@ -357,7 +370,7 @@ namespace FFXU.Modding
             }
 
             _services.Log(m.Id, "cheat learn primers: " + summary, !ok);
-            _services.Toast(m.Id, Clip($"{m.Name}: {summary}", ToastLength), !ok);
+            _services.Toast(m.Id, ok ? Clip($"{m.Name}: {summary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);
 
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);

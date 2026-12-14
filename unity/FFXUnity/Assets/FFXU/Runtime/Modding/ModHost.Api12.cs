@@ -203,6 +203,35 @@ namespace FFXU.Modding
             return cheats.CheatsAllowed ? DynValue.True : CheatsOffAnswer;
         }
 
+        /// <summary>What the toast says after the mod's name while Allow cheat mods is off: short enough to show whole.</summary>
+        public const string CheatsOffToast = "cheats are off";
+
+        /// <summary>
+        /// A refused cheat's toast (lane B370): the mod's name, then the reason first. The pickup feed shows a toast
+        /// on one line (about 37 characters), so a toast that named what was asked first cut the reason off
+        /// ("Primer Helper: learn 25 primers from …"). While cheat mods are off, which every player of a cheat mod
+        /// meets, the reason is said short; the log line and the answer to the mod keep the whole one.
+        /// </summary>
+        public static string CheatRefusalToast(string modName, string refused) =>
+            Clip($"{modName}: {ToastReason(refused)}", ToastLength);
+
+        /// <summary>What a reason says in a toast: a long one is said short, so it shows whole after a mod's name.</summary>
+        private static string ToastReason(string refused)
+        {
+            if (refused == CheatsOff) return CheatsOffToast;
+            if (refused == NoScanReason) return "no saves scanned yet";
+            if (refused == NoPrimersReason) return "no primers in saves";
+            if (refused == NothingNewReason) return "nothing new in saves";
+            return refused;
+        }
+
+        /// <summary>One refused cheat: one log line with what was asked and the whole reason, and a toast that leads with the reason.</summary>
+        private void RefuseCheat(Mod m, string what, string refused)
+        {
+            _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
+            _services.Toast(m.Id, CheatRefusalToast(m.Name, refused), true);
+        }
+
         private DynValue GrantAp(Mod m, CallbackArguments a)
         {
             uint mask = WhoMask(a[0]);
@@ -226,8 +255,7 @@ namespace FFXU.Modding
             }
             if (refused != null)
             {
-                _services.Log(m.Id, $"cheat {what}: refused: {refused}", true);
-                _services.Toast(m.Id, Clip($"{m.Name}: {what} refused: {refused}", ToastLength), true);
+                RefuseCheat(m, what, refused);
                 return Answer(refused);
             }
             _grants.Add(new PendingGrant { Mod = m, Ticket = ticket, Done = done.IsNil() ? null : done });
@@ -355,7 +383,7 @@ namespace FFXU.Modding
             string error = result == null ? "the game dropped the request" : (string)result["error"] ?? "";
             string summary = ok ? Summary(result) : "refused: " + error;
             _services.Log(m.Id, "cheat grant AP: " + summary, !ok);
-            _services.Toast(m.Id, Clip($"{m.Name}: grant AP {summary}", ToastLength), !ok);
+            _services.Toast(m.Id, ok ? Clip($"{m.Name}: grant AP {summary}", ToastLength) : CheatRefusalToast(m.Name, error), !ok);
             if (g.Done == null || !m.Running) return;
             var t = new Table(m.Script);
             t.Set("ok", DynValue.NewBoolean(ok));
