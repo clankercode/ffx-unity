@@ -346,8 +346,10 @@ namespace FFXU.Runtime.UI
             _popFast = fast;
             if (clock != 0f)
                 for (int i = 0; i < drawn.Count; i++) if (drawn[i].OnClock) drawn[i].Real += clock;
-            // the oldest first, so that a new number beside an older one of the same text never takes that one's place
-            for (int i = count - 1; i >= 0; i--)
+            // The game's list is the oldest first, and the oldest is matched first: each number takes the oldest drawn
+            // number of its text that can be it. A new one beside an older one of the same text never takes that one's
+            // place (matched first, it took the older number's clock and left the older one a new one).
+            for (int i = 0; i < count; i++)
             {
                 var n = numbers[i];
                 Pop best = null;
