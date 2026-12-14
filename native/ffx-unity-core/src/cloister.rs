@@ -218,6 +218,11 @@ const BEVELLE_STEPS: [Step; 1] = [Step {
     entry: 4,
     done_story: None,
 }];
+// Zanarkand (dome0700, map 320, lane B321): solving all 6 tile patterns runs w39 e46 (or e47),
+// which sets story = 2775; walking through doorway w42 e4 at story == 2775 enters dome0200
+// (map 317, ent 0), where w11 e2 starts the Spectral Keeper boss fight (dome02_00, m129) and
+// writes story = 2780 -> map 320 ent 1 -> w33 e2 (story = 2785 -> dome0300, map 318).
+// Stopping at w42 e4 / map 317 story 2775 skips the trial to the boss instead of past it.
 const ZANARKAND_STEPS: [Step; 2] = [
     Step {
         worker: 39,
@@ -225,8 +230,8 @@ const ZANARKAND_STEPS: [Step; 2] = [
         done_story: Some(2775),
     },
     Step {
-        worker: 33,
-        entry: 2,
+        worker: 42,
+        entry: 4,
         done_story: None,
     },
 ];
@@ -364,8 +369,8 @@ pub const TRIALS: [Trial; 6] = [
             entry: 46,
         }),
         tail: Some(Tail {
-            story: Some(2785),
-            map: 318,
+            story: Some(2775),
+            map: 317,
             entrance: 0,
             fade: None,
         }),
@@ -1772,9 +1777,22 @@ mod tests {
 
         let zan = trial_for_room(320).expect("Zanarkand");
         assert_eq!(zan.done_story, 2775);
-        assert_eq!(zan.steps, &[Step { worker: 39, entry: 46, done_story: Some(2775) }, Step { worker: 33, entry: 2, done_story: None }]);
+        assert_eq!(
+            zan.steps,
+            &[
+                Step { worker: 39, entry: 46, done_story: Some(2775) },
+                Step { worker: 42, entry: 4, done_story: None },
+            ]
+        );
         assert_eq!(zan.chest.map(|c| (c.worker, c.entry, c.bit, c.room_flag)), Some((32, 2, 32, None)));
-        assert!(zan.stall.is_some() && zan.tail.is_some());
+        assert_eq!(
+            zan.stall,
+            Some(Stall::StoryNotRunning { story: 2767, worker: 39, entry: 46 })
+        );
+        assert_eq!(
+            zan.tail,
+            Some(Tail { story: Some(2775), map: 317, entrance: 0, fade: None })
+        );
 
         // Every cloister has a distinct Anima bit in save+0xc5c covering all 6 Baaj statues (0x3f).
         let mut all_bits = 0u8;
@@ -2158,9 +2176,11 @@ mod tests {
             // Bevelle (bvyt1100): first visit 2135, exit room 226 (bvyt1200) sets 2145.
             (306, 2135, true, "Bevelle first visit"),
             (306, 2145, false, "Bevelle done"),
-            // Zanarkand (dome0700): first visit 2767, w39 e46 sets 2775, w33 e2 sets 2785 -> room 318.
+            // Zanarkand (dome0700): first visit 2767; w39 e46 sets 2775, w42 e4 enters dome0200 (317, Spectral Keeper),
+            // which sets 2780 and returns to dome0700 where w33 e1 runs w33 e2 (2785 -> dome0300, 318).
             (320, 2767, true, "Zanarkand first visit"),
-            (320, 2775, false, "Zanarkand tile puzzle done"),
+            (320, 2775, false, "Zanarkand tile puzzle done (before Spectral Keeper)"),
+            (320, 2780, false, "Zanarkand post-Spectral Keeper (before w33 e2)"),
             (320, 2785, false, "Zanarkand post-exit"),
             (320, 2970, false, "Zanarkand revisit"),
         ];
@@ -2423,8 +2443,8 @@ mod tests {
     }
 
     #[test]
-    fn zanarkand_stall_fallback_requires_story_2767_and_w39_not_in_e46() {
-        let f = safe_room(320, 2767, b"zn/znkd0900\0");
+    fn zanarkand_stall_fallback_stops_at_boss_room_317_story_2775() {
+        let f = safe_room(320, 2767, b"do/dome0700\0");
         f.u16(CTRL0 + ctrl::ACTORS, 40);
         f.u16(CTRL0 + ctrl::WORKERS, 40);
         f.u32(CTRL0 + ctrl::WORK, 0x0200_0000);
@@ -2432,6 +2452,7 @@ mod tests {
         let mut m = Machine::new();
         assert_eq!(m.start(&read_live(&f, 1, false), false, 100), Ok(()));
         let s0 = m.tick(&read_live(&f, 2, false), 116).expect("step 0");
+        assert!(matches!(s0, Action::Step { step_index: 0, worker: 39, entry: 46, .. }));
         m.on_action_ran(&s0, 116, 10);
 
         f.u32(VCOUNT, 10);
@@ -2439,14 +2460,79 @@ mod tests {
 
         f.u32(VCOUNT, 10 + STALL_VCOUNT);
         let tail = m.tick(&read_live(&f, 4, true), 2000).expect("zanarkand tail");
-        assert!(matches!(
-            tail,
-            Action::Tail {
-                room: 320,
-                tail: Tail { story: Some(2785), map: 318, entrance: 0, fade: None },
-                ..
+        assert!(
+            matches!(
+                tail,
+                Action::Tail {
+                    room: 320,
+                    tail: Tail { story: Some(2775), map: 317, entrance: 0, fade: None },
+                    ..
+                }
+            ),
+            "Zanarkand stall fallback must stop at dome0200 (map 317, story 2775) before Spectral Keeper, got {tail:?}"
+        );
+        m.on_action_ran(&tail, 2000, 10 + STALL_VCOUNT);
+
+        // Landing in dome0200 (map 317) at story 2775 finishes the skip cleanly with fallback flag.
+        f.u16(SAVE_DATA, 317);
+        f.u16(CURRENT_MAP, 317);
+        f.u16(SAVE_DATA + STORY_OFF, 2775);
+        assert!(m.tick(&read_live(&f, 5, false), 2500).is_none());
+        let rec = m.record();
+        assert_eq!(rec.skip_state, STATE_DONE);
+        assert_eq!(rec.room, 317);
+        assert_eq!(rec.story, 2775);
+        assert!(!rec.unfinished);
+        assert_ne!(rec.flags & FLAG_USED_FALLBACK, 0);
+    }
+
+    #[test]
+    fn zanarkand_steps_enter_boss_room_317_and_preserve_prize() {
+        for take_prize in [false, true] {
+            let f = safe_room(320, 2767, b"do/dome0700\0");
+            let mut m = Machine::new();
+            assert_eq!(m.start(&read_live(&f, 1, false), take_prize, 1000), Ok(()));
+
+            let mut t = 1016u64;
+            if take_prize {
+                let chest = m.tick(&read_live(&f, 2, false), t).expect("chest w32 e2");
+                assert!(matches!(chest, Action::Chest { chest: Chest { worker: 32, entry: 2, bit: 32, .. }, .. }));
+                m.on_action_ran(&chest, t, 0);
+                f.u8(SAVE_DATA + CHEST_OFF, 32);
+                t += 50;
+                assert!(m.tick(&read_live(&f, 3, false), t).is_none());
+                t += CHEST_SETTLE_MS;
+                assert!(m.tick(&read_live(&f, 4, false), t).is_none());
+                t += 16;
             }
-        ));
+
+            // Step 0: w39 e46 (done_story 2775).
+            let s0 = m.tick(&read_live(&f, 5, false), t).expect("step 0 w39 e46");
+            assert!(matches!(s0, Action::Step { step_index: 0, room: 320, worker: 39, entry: 46, .. }));
+            m.on_action_ran(&s0, t, 10);
+
+            // While story < 2775, step 1 must wait.
+            assert!(m.tick(&read_live(&f, 6, false), t + 100).is_none());
+
+            // Once story reaches 2775, step 1 must request w42 e4 (doorway to dome0200, NOT w33 e2).
+            f.u16(SAVE_DATA + STORY_OFF, 2775);
+            let s1 = m.tick(&read_live(&f, 7, false), t + 200).expect("step 1 w42 e4");
+            assert!(
+                matches!(s1, Action::Step { step_index: 1, room: 320, worker: 42, entry: 4, .. }),
+                "Zanarkand step 1 must be w42 e4 (boss room door), got {s1:?}"
+            );
+            m.on_action_ran(&s1, t + 200, 20);
+
+            // Entering dome0200 (317) at story 2775 ends the skip cleanly.
+            f.u16(SAVE_DATA, 317);
+            f.u16(CURRENT_MAP, 317);
+            assert!(m.tick(&read_live(&f, 8, false), t + 400).is_none());
+            let rec = m.record();
+            assert_eq!(rec.skip_state, STATE_DONE);
+            assert_eq!((rec.room, rec.story), (317, 2775));
+            assert_eq!(rec.flags & FLAG_PRIZE_TAKEN != 0, take_prize);
+            assert_eq!(rec.chest_bits, if take_prize { 32 } else { 0 });
+        }
     }
 
     #[test]
