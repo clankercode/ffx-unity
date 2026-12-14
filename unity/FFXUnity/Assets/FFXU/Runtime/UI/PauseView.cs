@@ -700,7 +700,11 @@ namespace FFXU.Runtime.UI
             // lane B344: the native pacer starts (or stops) with the skip itself, not a frame later through Ui's push,
             // so a cancel and a restart in one frame still start a new count
             if (result == CutsceneSkip.TriggerResult.Cancelled) game.SetCutsceneSkipActive(false);
-            if (result == CutsceneSkip.TriggerResult.Started) game.SetCutsceneSkipActive(true);
+            if (result == CutsceneSkip.TriggerResult.Started)
+            {
+                game.SetCutsceneSkipUiHold(false);
+                game.SetCutsceneSkipActive(true);
+            }
             if (result == CutsceneSkip.TriggerResult.Started)
             {
                 _speedNoticeUntil = 0;
@@ -1210,7 +1214,7 @@ namespace FFXU.Runtime.UI
         }
         public void Dispose()
         {
-            if (_skip.Active) _skip.Cancel(_setSpeed, CutsceneSkip.StopReason.GameStopped, _clearTap);
+            if (_skip.Active) CancelSkip(_game, CutsceneSkip.StopReason.GameStopped);
             _skipInput.Release();
             if (_open) Resume();
             _background.Dispose();

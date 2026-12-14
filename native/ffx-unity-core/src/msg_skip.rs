@@ -159,6 +159,8 @@ pub fn set_cutscene_skip_active(active: bool) {
     if active && !was {
         // lane B344: a new skip's press count and choice flag start now, before the pacer's first update
         crate::cutscene_skip::started();
+    } else if !active && was {
+        crate::cutscene_skip::stopped();
     }
 }
 
@@ -1630,6 +1632,13 @@ fn on_msg_close_window(e: &mut Exec, args: &Args, next: Next) -> Ret {
 }
 
 #[cfg(test)]
+pub(crate) fn tests_lock() -> std::sync::MutexGuard<'static, ()> {
+    tests::HOOK_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1980,7 +1989,7 @@ mod tests {
         register(&mut table);
     }
 
-    static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     struct HookTestGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
 

@@ -51,10 +51,20 @@ const CTRL_CONTROL: u8 = 0x02;
 const BTL_STATUS: u32 = 0x0112_a8e0;
 const BATTLE_PENDING: u32 = 0x0112_a8e2;
 const MENU_MAIN_MASK: u32 = 0x0184_08ec;
-/// The Triangle-menu loop (`g_MovieFading`), the pause (`g_PauseOn`) and the Esc menu's pointer.
+/// The Triangle-menu loop (`g_MovieFading`), the pause (`g_PauseOn`), the Triangle menu's open word (`TOMenuTryOpen`),
+/// the dummy-controller demo flag (`g_TkMenuDummyControlerFlag`) and the Esc menu's pointer.
 const MENU_OPEN: u32 = 0x0134_0824;
 const PAUSE_ON: u32 = 0x0134_0828;
+const MENU_OPEN_WORD: u32 = 0x025d_16c0;
+const MENU_DUMMY_CONTROLER_FLAG: u32 = 0x0186_a430;
 const ESC_MENU: u32 = 0x00cc_c870;
+/// `g_SaveMachineState` (1..=6 saving, 0xb..=0x11 loading, 0x15..=0x1b Al Bhed merge; `SaveLoadView.MachineShowsScreen`)
+/// and `g_SaveScreenState` (0 closed, nonzero open/closing).
+const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
+const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
+/// Movie playback: `g_MessageWindowMode` (`1` during movie subtitles) and `g_FMVPlayerManager` (`+0x6d0` playing).
+const MESSAGE_WINDOW_MODE: u32 = 0x0186_59bc;
+const FMV_MANAGER: u32 = 0x00cd_ed3c;
 /// `g_CurrentMapNo` (`u16`): the title (0x17), the project-logo/boot map (0x15c) and the Blitzball match (62, whose
 /// HUD windows read as open messages) are never pressed, as C#'s skip stops on them (review of lane B344).
 const CURRENT_MAP: u32 = crate::cloister::CURRENT_MAP;
@@ -107,6 +117,9 @@ fn is_choice<S: Source>(src: &S, w: u32, mode: u8, flags: u16) -> bool {
     }
     let to = u32_at(src, TO_MSG_WINDOWS + 4 * w);
     if to != 0 {
+        if u16_at(src, to.wrapping_add(0x1c)) != 0 || u16_at(src, to.wrapping_add(0x1e)) != 0 {
+            return true;
+        }
         let pad = u32_at(src, to.wrapping_add(0xfc));
         if pad == TO_FUNC_PAD_MESSAGE_SELECT || pad == TO_FUNC_PAD_MESSAGE_INPUT_VALUE {
             return true;
@@ -140,6 +153,12 @@ pub fn sample<S: Source>(src: &S, hidden: u32) -> Sample {
     let esc = u32_at(src, ESC_MENU);
     let esc_up = esc != 0
         && (u8_at(src, esc.wrapping_add(0x70)) != 0 || u32_at(src, esc.wrapping_add(0xe4)).cast_signed() >= 0);
+    let fmv = u32_at(src, FMV_MANAGER);
+    let movie_playing = fmv != 0 && u8_at(src, fmv.wrapping_add(0x6d0)) != 0;
+    let save_machine = matches!(
+        u32_at(src, SAVE_MACHINE_STATE),
+        1..=6 | 0xb..=0x11 | 0x15..=0x1b
+    );
     let map = u16_at(src, CURRENT_MAP);
     s.blocked = bank != 0
         || NEVER_PRESS_MAPS.contains(&map)
@@ -147,8 +166,14 @@ pub fn sample<S: Source>(src: &S, hidden: u32) -> Sample {
         || u8_at(src, BATTLE_PENDING) != 0
         || u32_at(src, MENU_MAIN_MASK) != 0
         || u32_at(src, MENU_OPEN) != 0
+        || u32_at(src, MENU_OPEN_WORD) != 0
+        || u8_at(src, MENU_DUMMY_CONTROLER_FLAG) != 0
         || u8_at(src, PAUSE_ON) != 0
         || esc_up
+        || save_machine
+        || u32_at(src, SAVE_SCREEN_STATE) != 0
+        || u32_at(src, MESSAGE_WINDOW_MODE) == 1
+        || movie_playing
         || u8_at(src, CTRL_WORK) & CTRL_CONTROL != 0;
     s
 }
@@ -220,13 +245,19 @@ static GENERATION: AtomicU64 = AtomicU64::new(0);
 static UI_HOLD: AtomicBool = AtomicBool::new(false);
 
 /// C#'s skip sees a movie or an FFXU screen that owns input (`true`) or not (`false`).
-pub fn set_ui_hold(hold: bool) {
-    UI_HOLD.store(hold, Ordering::Release);
+pub fn set_ui_hold(hold_on: bool) {
+    UI_HOLD.store(hold_on, Ordering::Release);
+    if hold_on {
+        hold(false);
+    }
 }
 
 /// The key held for the game now, if any (read by the platform's keyboard state).
 #[must_use]
 pub fn held_key() -> Option<u8> {
+    if !crate::msg_skip::cutscene_skip_active() || UI_HOLD.load(Ordering::Acquire) {
+        return None;
+    }
     let h = HELD.load(Ordering::Acquire);
     #[allow(clippy::cast_possible_truncation)] // the low byte
     (h & 0x100 != 0).then_some(h as u8)
@@ -249,11 +280,18 @@ pub fn choice_seen() -> bool {
 }
 
 /// A skip starts (`msg_skip::set_cutscene_skip_active` false to true): the count and the choice flag C# reads belong to
-/// the new skip from now on (the pacer's own count starts again on its first update of it).
+/// the new skip from now on (the pacer's own count starts again on its first update of it). Any stale UI hold from a
+/// previous skip that stopped on `StopReason.Ui` is cleared because C# already checked `!uiBlocked && !movieActive`.
 pub fn started() {
+    UI_HOLD.store(false, Ordering::Release);
     GENERATION.fetch_add(1, Ordering::AcqRel);
     CHOICE_SEEN.store(false, Ordering::Release);
     PRESSES.store(0, Ordering::Release);
+}
+
+/// A skip stops (`msg_skip::set_cutscene_skip_active` true to false): drop any held Confirm at once.
+pub fn stopped() {
+    hold(false);
 }
 
 /// Clears everything on game stop.
@@ -292,10 +330,13 @@ pub fn observe(shared: &Arc<Shared>) {
         let press = t.step(active, s);
         if GENERATION.load(Ordering::Acquire) == generation {
             PRESSES.store(t.presses(), Ordering::Release);
-            CHOICE_SEEN.store(active && s.choice, Ordering::Release);
+            if active && s.choice {
+                CHOICE_SEEN.store(true, Ordering::Release);
+            }
         }
+        let live_press = press && crate::msg_skip::cutscene_skip_active() && !UI_HOLD.load(Ordering::Acquire);
         LIVE.store(active, Ordering::Release);
-        hold(press);
+        hold(live_press);
     }));
 }
 
@@ -470,5 +511,68 @@ mod tests {
         p.begin(2);
         assert!(p.step(true, plain));
         assert_eq!(p.presses(), 1, "only the new skip's press");
+    }
+
+    #[test]
+    fn sample_blocks_save_screens_movies_dummy_controller_and_menu_open_word() {
+        let cases: [(u32, &[u8], &str); 8] = [
+            (0x00ce_72e8, &1u32.to_le_bytes(), "save machine saving"),
+            (0x00ce_72e8, &0xbu32.to_le_bytes(), "save machine loading"),
+            (0x00ce_72e8, &0x15u32.to_le_bytes(), "save machine Al Bhed merge"),
+            (0x00cc_b994, &1u32.to_le_bytes(), "save screen open"),
+            (0x0186_59bc, &1u32.to_le_bytes(), "movie subtitle mode"),
+            (0x025d_16c0, &1u32.to_le_bytes(), "menu open word"),
+            (0x0186_a430, &[1], "dummy controller demo"),
+            (0x00ce_72e8, &6u32.to_le_bytes(), "save machine end of save range"),
+        ];
+        for (addr, bytes, label) in cases {
+            let f = Fake::default();
+            f.window(0, 2, MODE_WAITING, 0);
+            f.put(addr, bytes);
+            assert!(sample(&f, 0).blocked, "{label}");
+        }
+        // Idle / post-merge save machine states (0, 0xa, 0x14) must not block normal dialogue.
+        for idle in [0u32, 0xa, 0x14] {
+            let f = Fake::default();
+            f.window(0, 2, MODE_WAITING, 0);
+            f.put(0x00ce_72e8, &idle.to_le_bytes());
+            assert!(!sample(&f, 0).blocked, "idle save machine {idle:#x}");
+        }
+        // Playing FMV manager (g_FMVPlayerManager -> +0x6d0 != 0) blocks natively.
+        let f = Fake::default();
+        f.window(0, 2, MODE_WAITING, 0);
+        f.put(0x00cd_ed3c, &0x0600_0000u32.to_le_bytes());
+        f.put(0x0600_06d0, &[1]);
+        assert!(sample(&f, 0).blocked, "FMV manager playing");
+        // TO_MSG_WINDOWS selection mode words (+0x1c, +0x1e) mark a choice.
+        for off in [0x1cu32, 0x1eu32] {
+            let f = Fake::default();
+            f.window(2, 2, MODE_WAITING, 0);
+            f.put(TO_MSG_WINDOWS + 8, &0x0400_0000u32.to_le_bytes());
+            f.put(0x0400_0000 + off, &1u16.to_le_bytes());
+            assert!(sample(&f, 0).choice, "TO_MSG_WINDOWS +{off:#x} selection mode");
+        }
+    }
+
+    #[test]
+    fn cancel_and_ui_hold_drop_confirm_immediately_and_new_skip_clears_stale_ui_hold() {
+        let _lock = crate::msg_skip::tests_lock();
+        reset();
+        crate::msg_skip::set_cutscene_skip_active(true);
+        hold(true);
+        assert_eq!(held_key(), Some(CONFIRM_SCAN));
+        // Raising UI_HOLD drops Confirm immediately (without waiting for the next observer update).
+        set_ui_hold(true);
+        assert_eq!(held_key(), None, "UI hold must immediately clear held Confirm");
+        // Stopping a UI-held skip and starting a new skip must not inherit the stale UI_HOLD.
+        crate::msg_skip::set_cutscene_skip_active(false);
+        crate::msg_skip::set_cutscene_skip_active(true);
+        assert!(!UI_HOLD.load(Ordering::Acquire), "new skip must clear stale UI_HOLD");
+        hold(true);
+        assert_eq!(held_key(), Some(CONFIRM_SCAN));
+        // Stopping the skip drops Confirm immediately (even if observer hasn't run yet).
+        crate::msg_skip::set_cutscene_skip_active(false);
+        assert_eq!(held_key(), None, "cancel must immediately clear held Confirm");
+        reset();
     }
 }
