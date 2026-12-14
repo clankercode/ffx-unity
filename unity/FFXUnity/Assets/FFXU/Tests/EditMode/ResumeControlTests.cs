@@ -13,13 +13,13 @@ namespace FFXU.Tests
     /// </summary>
     public sealed class ResumeControlTests
     {
+        // The start value itself (Turn set after TurnIdentity) is checked from the static initialiser's IL by
+        // StaticTablesGuardTests.TheStaticInitialiserStoresTurnIdentityBeforeTurn: re-running GameInput's static
+        // constructor here (as this test once did) left compiled code on freed arrays and crashed the run (lane B363).
         [Test]
-        public void TheInputTurnStartsAsTheIdentity()
+        public void TheInputTurnIdentityIsTheUnitTurn()
         {
-            // run GameInput's static initialisers again, as a fresh session does (other tests may have set Turn)
-            typeof(GameInput).TypeInitializer!.Invoke(null, null);
             Assert.That(GameInput.TurnIdentity, Is.EqualTo(new Vector4(1, 0, 0, 1)));
-            Assert.That(GameInput.Turn, Is.EqualTo(GameInput.TurnIdentity), "a fresh session must start with no input turn");
         }
 
         [Test]
