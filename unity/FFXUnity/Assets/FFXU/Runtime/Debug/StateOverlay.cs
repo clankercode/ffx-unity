@@ -239,7 +239,7 @@ namespace FFXU.Runtime
                 winRow.Add(new Button(() => Request(g => g.RequestBattleWin(), battle: true)) { text = "Win this battle" });
                 actions.Add(winRow);
             }
-            var speed = new FloatField("Core speed (0.25–8×)") { value = (float)(GameHost.Instance?.Game?.Speed ?? 1) };
+            var speed = new FloatField("Core speed (0.25–16×)") { value = (float)(GameHost.Instance?.Game?.Speed ?? 1) };
             AttachAction(actions, speed, "Apply", () =>
             {
                 if (GameHost.Instance?.Game is { } game) speed.value = (float)game.SetSpeed(speed.value);
