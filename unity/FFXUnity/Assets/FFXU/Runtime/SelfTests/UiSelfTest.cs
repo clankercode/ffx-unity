@@ -450,26 +450,6 @@ namespace FFXU.Runtime.UI
             if (element != null) SelfTestInput.SendPointer(element, click, pointerType);
         }
 
-        /// <summary>
-        /// Lane B318 (speed-16x): a mouse's click on a UI Toolkit <see cref="Button"/>: the press and the release its
-        /// Clickable acts on. (<see cref="SelfTestInput.SendPointer"/>'s mouse click is a bare ClickEvent, which the game's
-        /// MenuList rows take and a Button does not.)
-        /// </summary>
-        private static void MouseClick(Button button)
-        {
-            var at = button.worldBound.center;
-            using (var down = PointerDownEvent.GetPooled(new UnityEngine.Event { type = UnityEngine.EventType.MouseDown, button = 0, mousePosition = at }))
-            {
-                down.target = button;
-                button.SendEvent(down);
-            }
-            using (var up = PointerUpEvent.GetPooled(new UnityEngine.Event { type = UnityEngine.EventType.MouseUp, button = 0, mousePosition = at }))
-            {
-                up.target = button;
-                button.SendEvent(up);
-            }
-        }
-
         private bool FieldReady(Snapshot s, double now)
         {
             if (s.World.Map != 70 || !s.World.PlayerControl || !WorldReady(s)) { _readySince = -1; return false; }
@@ -589,7 +569,7 @@ namespace FFXU.Runtime.UI
                     if (next != UserSettings.SpeedIndex(UserSettings.Current.Speed))
                     {
                         _clickedSpeed = UserSettings.Current.Speed;
-                        MouseClick(row.Buttons[next]);
+                        SelfTestInput.SendPointer(row.Buttons[next], true, "mouse"); // the click the page's rows take
                     }
                     _entered = now;
                     break;

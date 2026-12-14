@@ -70,8 +70,11 @@ namespace FFXU.Runtime.UI
                     line.Add(group);
                 }
                 int index = i;
-                var button = new Button(() => Click(index)) { text = labels[i], tooltip = name + ": " + labels[i], focusable = false, usageHints = UsageHints.DynamicColor };
+                var button = new Button { text = labels[i], tooltip = name + ": " + labels[i], focusable = false, usageHints = UsageHints.DynamicColor };
                 button.AddToClassList("pc-choice");
+                // A click is the ClickEvent the panel sends after a press and a release on the same button (mouse, pen or
+                // touch), handled as the page's other rows handle theirs.
+                button.RegisterCallback<ClickEvent>(e => { Click(index); e.StopPropagation(); });
                 group.Add(button);
                 _buttons[i] = button;
             }
