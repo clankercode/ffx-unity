@@ -100,7 +100,7 @@
 /* Lane B323 (intro-skip-hint): bottom-right skip hint on non-skip input during intro / FMV, clear of Skip FMV (bottom-left) and subtitles (bottom-centre). */
 .intro-skip-hint { position: absolute; right: 28px; bottom: 28px; flex-direction: row; align-items: center; max-width: 90%; padding: 7px 15px 7px 13px; background-color: rgba(13, 36, 45, 0.90); border-width: 1px; border-color: #4c777a; border-left-width: 3px; border-left-color: #84c8ba; border-radius: 4px; }
 .intro-skip-key { margin: 0 7px; padding: 2px 8px; font-size: 15px; -unity-font-style: bold; color: #ffe1aa; background-color: rgba(9, 26, 33, 0.92); border-width: 1px; border-color: #84c8ba; border-radius: 3px; white-space: nowrap; flex-shrink: 0; }
-.intro-skip-text { margin: 0; padding: 0; font-size: 17px; color: #f1e9cd; white-space: nowrap; flex-shrink: 1; }
+.intro-skip-text { margin: 0; padding: 0; font-size: 17px; color: #f1e9cd; white-space: nowrap; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
 .intro-skip-classic { background-color: rgba(14, 18, 28, 0.90); border-color: #8ea4c8; border-left-width: 2px; border-left-color: #d6e2f5; border-radius: 0; }
 .intro-skip-classic .intro-skip-key { color: #ffffff; background-color: rgba(24, 32, 48, 0.95); border-color: #c8d8f0; border-radius: 0; }
 .intro-skip-classic .intro-skip-text { color: #ffffff; }
