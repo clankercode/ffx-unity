@@ -392,16 +392,23 @@ namespace FFXU.Runtime.Effects
             bool testAlways = (flags & 0x800u) != 0 || depthClear || noiseBlur || noiseBlurAdd || screenFilter;
             bool writeDepth = (flags & 0x40u) != 0 || groundSpecial || depthClear || screenFilter;
             // D3D11 NClip VFX passes set CullMode=FRONT, FrontCounterClockwise=false (cull CW, keep CCW).
-            // Under Gd.Space.Point's X-mirror without index reversal, D3D11 CW becomes Unity CCW (back), so CullMode.Back.
+            // World and camera are both X-mirrored (preserving screen winding), and AppendPrimitives swaps (b, c),
+            // turning D3D11 CW into Unity CCW (back), so CullMode.Back (matching ClassicMaterials.StateOf).
             CullMode cull = (flags & 0x8000u) != 0 ? CullMode.Back : CullMode.Off;
-            float alphaClip = (flags & 0x100000u) != 0 ? 0.03f : ((flags & 0x208u) == 0x208u ? 0.003f : 0f);
+            // Exact DXBC alpha-clip thresholds across VfxZWriteAlphaTestShader (0x100048: 0.03),
+            // VfxETNBledingZWriteShader / VfxETNBlendingZWriteLightShader (0x248 / 0x20248: 0.01),
+            // and VfxETNBledingShader (0x208: 0.003); 0x8248 (NClip) and 0x249 (ZMat) have no discard.
+            float alphaClip = (flags & 0x100000u) != 0 ? 0.03f
+                : (flags == 0x248u || flags == 0x20248u) ? 0.01f
+                : flags == 0x208u ? 0.003f
+                : 0f;
             int specialForm = groundSpecial ? GroundSpecialForm
                 : persZClear ? PersZClearForm
                 : zClear ? ZClearForm
                 : grayScale ? GrayScaleForm
                 : (noiseBlur || noiseBlurAdd) ? ClipSpaceTexForm
                 : screenFilter ? ClipSpaceScreenFilterForm
-                : (dttSpecial && !framebuffer) ? DttSpecialForm
+                : dttSpecial ? DttSpecialForm
                 : -1;
             var result = new Look {
                 Form = specialForm >= 0 ? specialForm : 0,
@@ -412,14 +419,16 @@ namespace FFXU.Runtime.Effects
                 Write = writeDepth,
                 Mask = depthClear ? 0 : 15,
                 U = d.AddressU, V = d.AddressV,
-                Src = (groundSpecial || screenFilter) ? BlendMode.One : BlendMode.SrcAlpha,
-                Dst = (groundSpecial || screenFilter) ? BlendMode.Zero : BlendMode.OneMinusSrcAlpha,
+                Src = (groundSpecial || screenFilter || dttSpecial) ? BlendMode.One : BlendMode.SrcAlpha,
+                Dst = (groundSpecial || screenFilter) ? BlendMode.Zero
+                    : noiseBlurAdd ? BlendMode.One
+                    : BlendMode.OneMinusSrcAlpha,
                 SrcAlpha = BlendMode.One,
                 DstAlpha = (groundSpecial || screenFilter) ? BlendMode.Zero : BlendMode.OneMinusSrcAlpha
             };
-            if (framebuffer && !noiseBlur && !screenFilter) return result;
+            if (framebuffer && !noiseBlur && !noiseBlurAdd && !screenFilter && !dttSpecial) return result;
             int fallback = Blend(d.Flags);
-            if (!groundSpecial && !depthClear && !screenFilter && fallback != 0)
+            if (!groundSpecial && !depthClear && !screenFilter && !noiseBlurAdd && !dttSpecial && fallback != 0)
             {
                 result.Dst = BlendMode.One;
                 result.Op = fallback == 2 ? BlendOp.ReverseSubtract : BlendOp.Add;

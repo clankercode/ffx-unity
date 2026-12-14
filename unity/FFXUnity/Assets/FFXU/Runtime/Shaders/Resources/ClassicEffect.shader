@@ -76,11 +76,9 @@ Shader "FFXU/Classic/Effect"
                     #endif
                 } else if (_Form==7 || _Form==9 || _Form==10) {
                     // Lane B354: clip-space VFX shaders (VfxZClearShader 0x40000000, VfxNoiseBlur* 0x20000000/0x08000000,
-                    // VfxScreenFilterShader 0x10000): undo Gd.Space.Point's X mirror and map D3D11 NDC [0..1] depth.
-                    float clipY=p.y;
-                    #if UNITY_UV_STARTS_AT_TOP
-                        clipY=-clipY;
-                    #endif
+                    // VfxScreenFilterShader 0x10000): undo Gd.Space.Point's X mirror, match active RT/backbuffer Y via
+                    // _ProjectionParams.x, and map D3D11 NDC [0..1] depth.
+                    float clipY=p.y*_ProjectionParams.x;
                     float d=saturate(p.z);
                     #if UNITY_REVERSED_Z
                         float clipZ=1-d;
@@ -141,7 +139,7 @@ Shader "FFXU/Classic/Effect"
                             uv=screenUv;
                         }
                     } else {
-                        uv=0.5+(i.uv-0.5)*scale;
+                        uv=(_Form==9 || _Form==10) ? i.uv : (0.5+(i.uv-0.5)*scale);
                         #if UNITY_UV_STARTS_AT_TOP
                             if (_Form!=10) uv.y=1-uv.y;
                         #else
@@ -177,11 +175,12 @@ Shader "FFXU/Classic/Effect"
                 #endif
                 // Lane B354: VfxGroundSpecialShader (0x80000000): RWTT where |worldY| > 0.1, scene colour copy otherwise.
                 if (_Form==5) {
-                    float3 rgb=abs(i.worldY)>0.1 ? t.rgb
+                    bool raised=abs(i.worldY)>0.1;
+                    float3 rgb=raised ? t.rgb
                         : SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,GetNormalizedScreenSpaceUV(i.p)).rgb;
                     float4 gc=float4(saturate(rgb),1);
                     #if FFX_AFTER_POST
-                        gc.rgb=SRGBToLinear(gc.rgb);
+                        if (raised) gc.rgb=SRGBToLinear(gc.rgb);
                     #endif
                     return gc;
                 }
@@ -195,7 +194,12 @@ Shader "FFXU/Classic/Effect"
                     c=float4(g,g,g,c.a);
                 }
                 else if (_Form==10) c=t*i.c;
-                else if (_Form==11) c=float4(t.rgb*i.c.rgb,i.c.a);
+                else if (_Form==11) {
+                    // Lane B354: VfxDttSpecialShader (0x1000): premultiplied (2*t.rgb*i.c.rgb)*(2*i.c.a), a=2*i.c.a, discard if 2*i.c.a>1.
+                    float a=i.c.a*2.0;
+                    if (1.0-a<0.0) discard;
+                    c=float4(t.rgb*i.c.rgb*(a*2.0),a);
+                }
                 else if (_Form==1) c.rgb=c.a*min(c.rgb,1);
                 else if (_Form==2) c=float4(2*i.c.a*i.c.rgb,i.c.a);
                 else if (_Form==3) c=float4(2*i.c.a*i.c.rgb,2*i.c.a);

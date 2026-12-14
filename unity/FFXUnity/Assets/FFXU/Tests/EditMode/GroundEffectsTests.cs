@@ -157,7 +157,9 @@ namespace FFXU.Tests.EditMode
             Assert.That(alphaTest.AlphaClip, Is.EqualTo(0.03f).Within(1e-5f));
 
             var noBlend = EffectDrawView.LookOf(new EffectDrawView.Draw { Flags = 0x248u, Texture = "tex", BlendAt = 0 }, blends);
-            Assert.That(noBlend.AlphaClip, Is.EqualTo(0.003f).Within(1e-5f));
+            Assert.That(noBlend.AlphaClip, Is.EqualTo(0.01f).Within(1e-5f));
+            var noBlendNoZ = EffectDrawView.LookOf(new EffectDrawView.Draw { Flags = 0x208u, Texture = "tex", BlendAt = 0 }, blends);
+            Assert.That(noBlendNoZ.AlphaClip, Is.EqualTo(0.003f).Within(1e-5f));
         }
 
         [Test]
@@ -404,6 +406,57 @@ namespace FFXU.Tests.EditMode
                 view.DisposeForTest();
                 UnityEngine.Object.DestroyImmediate(tex);
             }
+        }
+
+        [Test]
+        public void DttSpecialNoiseBlurAddEtnAlphaClipAndClipSpaceMatchGameShaders()
+        {
+            // VfxDttSpecialShader (0x1000) with FrameBuffer (Anima dismiss DTT) must keep DttSpecialForm and ONE/INV_SRC_ALPHA blend.
+            byte[] dttBlends = { 1, 2, 6, 1, 2, 1, 1, 15 };
+            var dttFb = EffectDrawView.LookOf(new EffectDrawView.Draw
+            {
+                Flags = 0x1000u,
+                Texture = EffectDrawView.FrameBufferName,
+                Technique = 1,
+                BlendAt = 0,
+            }, dttBlends);
+            Assert.That(dttFb.Form, Is.EqualTo(EffectDrawView.DttSpecialForm));
+            Assert.That(dttFb.Src, Is.EqualTo(BlendMode.One));
+            Assert.That(dttFb.Dst, Is.EqualTo(BlendMode.OneMinusSrcAlpha));
+
+            // VfxNoiseBlurShaderAdditive (0x08000000) with D3D11FrameBuffer must keep additive blend (SRC_ALPHA / ONE).
+            byte[] addBlends = { 1, 5, 2, 1, 2, 1, 1, 15 };
+            var noiseAddFb = EffectDrawView.LookOf(new EffectDrawView.Draw
+            {
+                Flags = 0x08000000u,
+                Texture = EffectDrawView.D3D11FrameBufferName,
+                Technique = 1,
+                BlendAt = 0,
+            }, addBlends);
+            Assert.That(noiseAddFb.Dst, Is.EqualTo(BlendMode.One));
+
+            // Exact DXBC alpha-clip thresholds across VfxETNBleding* variants:
+            // 0x248 (VfxETNBledingZWriteShader) and 0x20248 (Light) discard at 0.01;
+            // 0x208 (VfxETNBledingShader) discards at 0.003;
+            // 0x8248 (NClip) and 0x249 (ZMat) have no discard in DXBC.
+            Assert.That(EffectDrawView.LookOf(new EffectDrawView.Draw { Flags = 0x248u, Texture = "t", BlendAt = -1 }).AlphaClip,
+                Is.EqualTo(0.01f).Within(1e-5f));
+            Assert.That(EffectDrawView.LookOf(new EffectDrawView.Draw { Flags = 0x20248u, Texture = "t", BlendAt = -1 }).AlphaClip,
+                Is.EqualTo(0.01f).Within(1e-5f));
+            Assert.That(EffectDrawView.LookOf(new EffectDrawView.Draw { Flags = 0x208u, Texture = "t", BlendAt = -1 }).AlphaClip,
+                Is.EqualTo(0.003f).Within(1e-5f));
+            Assert.That(EffectDrawView.LookOf(new EffectDrawView.Draw { Flags = 0x8248u, Texture = "t", BlendAt = -1 }).AlphaClip,
+                Is.EqualTo(0f));
+            Assert.That(EffectDrawView.LookOf(new EffectDrawView.Draw { Flags = 0x249u, Texture = "t", BlendAt = -1 }).AlphaClip,
+                Is.EqualTo(0f));
+
+            // ClassicEffect.shader: clip-space Y uses _ProjectionParams.x, clip-space Form 9/10 skips 16:9 scale on 21:9,
+            // and Form 11 matches VfxDttSpecialShader (premultiplied 4*vc.a, 2*vc.a alpha, clip(1 - 2*vc.a)).
+            string shaderPath = Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicEffect.shader");
+            string src = File.ReadAllText(shaderPath);
+            Assert.That(src, Does.Contain("p.y*_ProjectionParams.x"), "clip-space Y uses _ProjectionParams.x for RT/backbuffer parity");
+            Assert.That(src, Does.Contain("(_Form==9 || _Form==10) ? i.uv"), "clip-space screen effects keep 1:1 UVs on 21:9");
+            Assert.That(src, Does.Contain("if (1.0-a<0.0) discard;"), "VfxDttSpecialShader Form 11 clip(1 - 2*vc.a)");
         }
     }
 }
