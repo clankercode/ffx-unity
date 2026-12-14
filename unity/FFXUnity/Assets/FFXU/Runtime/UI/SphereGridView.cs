@@ -669,6 +669,13 @@ namespace FFXU.Runtime.UI
             _toolbar.Add(_btnBack);
 
             _root.Add(_toolbar);
+            _toolbar.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (Mathf.Abs(e.newRect.width - e.oldRect.width) <= 0.5f) return;
+                float w = _lastFooterMaxAreaW;
+                _lastFooterMaxAreaW = -1f;
+                SyncFooterMaxWidth(w > 100f ? w : _canvasEl.contentRect.width);
+            });
 
             Ui.Show(_root, false);
             _cost = GameSettings.Flag("sphere-grid-cost");
@@ -1324,9 +1331,9 @@ namespace FFXU.Runtime.UI
         {
             if (areaWidth <= 100f || Mathf.Abs(areaWidth - _lastFooterMaxAreaW) <= 1f) return;
             _lastFooterMaxAreaW = areaWidth;
-            // Reserve room for the bottom-right zoom toolbar (~340px + 18px margin) while letting the footer expand
-            // rightwards up to the cap at every aspect ratio and Interface scale.
-            float footerMaxW = Mathf.Clamp(areaWidth - 380f, 220f, Mathf.Max(220f, areaWidth - 36f));
+            // Reserve room for the bottom-right zoom toolbar (its measured width + 18px margins + a gap) while letting
+            // the footer expand rightwards up to the cap at every aspect ratio and Interface scale.
+            float footerMaxW = Mathf.Clamp(areaWidth - ToolbarReserve(), 220f, Mathf.Max(220f, areaWidth - 36f));
             _footerLeft.style.maxWidth = footerMaxW;
             _footerChipRow.SetBoxMaxWidth(footerMaxW);
 
@@ -1335,6 +1342,15 @@ namespace FFXU.Runtime.UI
             _hoverChipRow.SetBoxMaxWidth(hoverMaxW);
 
             SyncInspectorMaxWidth(areaWidth);
+        }
+
+        // Width the bottom-right toolbar takes from the bottom row: its measured width (any buttons a later change
+        // adds count too), its 18px right margin, the footer's 18px left margin and an 8px gap.
+        private float ToolbarReserve()
+        {
+            float tw = _toolbar.layout.width;
+            if (float.IsNaN(tw) || tw < 1f) tw = 400f;
+            return tw + 18f + 18f + 8f;
         }
 
         private void SyncInspectorMaxWidth(float areaWidth = -1f)
