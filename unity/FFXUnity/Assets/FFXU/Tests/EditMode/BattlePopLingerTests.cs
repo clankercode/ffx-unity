@@ -648,5 +648,21 @@ namespace FFXU.Tests
             Assert.That(busy, Is.Zero, "every steady frame empty, by the collector's own count (" + bytes + " B in " + busy + " of " + steady
                 + " frames); the numbers' code allocating in a steady frame would fill them all");
         }
+
+        [Test]
+        public void ANewLabelsFirstPlacingAllocatesNothing()
+        {
+            // UI Toolkit builds a label's inline style at its first style write, and the first write of its place
+            // costs another: in the player at ×8 the second landed in the frame after the one that made the label
+            // (240 B in a steady frame). Both are paid where the label is made
+            if (!AllocCounter.Available) Assert.Ignore("this editor has no allocation counter");
+            var rig = new Rig(8f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            var label = rig.Hud.PopLabel(0);
+            Assert.That(label, Is.Not.Null, "the number's label, made in the frame that read it");
+            int placed = Allocations.OnThisThread(() => { label.style.opacity = 1f; label.style.left = 12f; label.style.top = 34f; });
+            Assert.That(placed, Is.Zero, "its first placing allocates nothing: paid where the label was made");
+        }
     }
 }
