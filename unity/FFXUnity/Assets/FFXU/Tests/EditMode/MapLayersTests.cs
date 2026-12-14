@@ -427,5 +427,33 @@ namespace FFXU.Tests
             Assert.That(dnBlock, Does.Contain("lc.a*=_LayerAlpha;"),
                 "DepthOnly / DepthNormals FFX_LAYER pass must apply _LayerAlpha before clip");
         }
+
+        [Test]
+        public void LayerStatesResetClearsFlagsAndUpdateOnUnloadedRead()
+        {
+            var buf = new byte[16 + 24 + 4];
+            buf[0] = (byte)'L'; buf[1] = (byte)'Y'; buf[2] = (byte)'R'; buf[3] = (byte)'S';
+            BitConverter.TryWriteBytes(buf.AsSpan(4, 4), 200u);
+            BitConverter.TryWriteBytes(buf.AsSpan(8, 4), LayerStates.FlagLayersUnlinked | LayerStates.FlagUiActive);
+            BitConverter.TryWriteBytes(buf.AsSpan(12, 4), 1u);
+            BitConverter.TryWriteBytes(buf.AsSpan(40, 4), 7u);
+
+            var states = new LayerStates();
+            Assert.That(states.Parse(buf), Is.True);
+            Assert.That(states.LayersUnlinked, Is.True);
+            Assert.That(states.UiDrawn(battle: true), Is.True);
+            Assert.That(states.Update, Is.EqualTo(200u));
+
+            // 4-byte counter-only response (no 2D layers loaded): must clear stale flags and update
+            var unloaded = new byte[4];
+            BitConverter.TryWriteBytes(unloaded, 8u);
+            Assert.That(states.Parse(unloaded), Is.False);
+            Assert.That(states.HasVersion, Is.True);
+            Assert.That(states.Version, Is.EqualTo(8u));
+            Assert.That(states.Flags, Is.EqualTo(0u));
+            Assert.That(states.LayersUnlinked, Is.False);
+            Assert.That(states.UiDrawn(battle: true), Is.False);
+            Assert.That(states.Update, Is.EqualTo(0u));
+        }
     }
 }

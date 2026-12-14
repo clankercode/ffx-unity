@@ -65,9 +65,11 @@ namespace FFXU.Interop
             return false;
         }
 
-        /// <summary>Nothing held: no entries, no counter.</summary>
+        /// <summary>Nothing held: no entries, no flags, no counter.</summary>
         internal void Reset()
         {
+            Update = 0;
+            Flags = 0;
             Entries.Clear();
             HasVersion = false;
             Version = 0;
