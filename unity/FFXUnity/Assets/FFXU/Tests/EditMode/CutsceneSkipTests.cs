@@ -87,50 +87,52 @@ namespace FFXU.Tests
             // Plain waiting dialogue must be seen in 2 distinct snapshots in a row before tapping, with a 1-update hold.
             var talking = CutsceneSnapshot(100);
             talking.Messages.Add(PlainDialog());
-            Assert.That(skip.Tick(talking, false, false, true, 0, v => speed = v, (_, h) => { taps++; lastHoldUpdates = h; }, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(talking, false, false, 0, v => speed = v, (_, h) => { taps++; lastHoldUpdates = h; }, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
             Assert.That(taps, Is.Zero, "first snapshot of waiting window must not tap yet");
 
             // Same snapshot update repeated does not count as a second snapshot.
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, h) => { taps++; lastHoldUpdates = h; }, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, 0, v => speed = v, (_, h) => { taps++; lastHoldUpdates = h; }, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.Zero, "duplicate snapshot update must not satisfy 2-snapshot gate");
 
             talking.Update = 101;
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, h) => { taps++; lastHoldUpdates = h; }, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, 0, v => speed = v, (_, h) => { taps++; lastHoldUpdates = h; }, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(1));
             Assert.That(lastHoldUpdates, Is.EqualTo(1), "confirm tap must hold for 1 update");
 
             // TapGapUpdates paces subsequent taps even after 2 snapshots.
             talking.Update = 104;
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
             talking.Update = 105;
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(1), "must wait TapGapUpdates between taps");
 
             talking.Update = 109;
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(2));
 
-            // Unfocused window does not queue confirm taps.
+            // Lane B322: the skip itself asks nothing about the window's focus (the host's auto-input hold sees to
+            // it that its taps go in an unfocused window too); the gap still paces them.
             talking.Update = 120;
-            skip.Tick(talking, false, false, focused: false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            skip.Tick(talking, false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(2), "the waiting line is seen again before the next tap");
             talking.Update = 121;
-            skip.Tick(talking, false, false, focused: false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
-            Assert.That(taps, Is.EqualTo(2), "must not queue confirm taps while unfocused");
+            skip.Tick(talking, false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(3), "and tapped again once the gap has passed");
 
             // Brief control blip (< ControlHoldUpdates) does not stop skipping.
-            Assert.That(skip.Tick(CutsceneSnapshot(122, playerControl: true), false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(CutsceneSnapshot(122, playerControl: true), false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
             Assert.That(skip.Active, Is.True);
-            Assert.That(skip.Tick(CutsceneSnapshot(125, playerControl: false), false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(CutsceneSnapshot(125, playerControl: false), false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
 
             // Sustained control (>= ControlHoldUpdates) stops fast-forward and restores player speed.
-            Assert.That(skip.Tick(CutsceneSnapshot(130, playerControl: true), false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(CutsceneSnapshot(130, playerControl: true), false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
-            Assert.That(skip.Tick(CutsceneSnapshot(144, playerControl: true), false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(CutsceneSnapshot(144, playerControl: true), false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
-            var stop = skip.Tick(CutsceneSnapshot(145, playerControl: true), false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
+            var stop = skip.Tick(CutsceneSnapshot(145, playerControl: true), false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed);
             Assert.That(stop, Is.EqualTo(CutsceneSkip.StopReason.Control));
             Assert.That(skip.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.5));
@@ -148,16 +150,16 @@ namespace FFXU.Tests
 
             // State == 1 (opening) with Mode 0x10 must not be tapped.
             var opening = WithMessage(CutsceneSnapshot(101), PlainDialog(state: 1, mode: CutsceneSkip.WaitingModeBit));
-            skip.Tick(opening, false, false, true, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
+            skip.Tick(opening, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
             opening.Update = 102;
-            skip.Tick(opening, false, false, true, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
+            skip.Tick(opening, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
             Assert.That(taps, Is.Zero, "state 1 opening message must not be tapped");
 
             // State == 2 without Mode 0x10 (auto-closing / non-waiting line) must not be tapped.
             var nonWaiting = WithMessage(CutsceneSnapshot(103), PlainDialog(state: 2, mode: 0x00));
-            skip.Tick(nonWaiting, false, false, true, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
+            skip.Tick(nonWaiting, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
             nonWaiting.Update = 104;
-            skip.Tick(nonWaiting, false, false, true, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
+            skip.Tick(nonWaiting, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
             Assert.That(taps, Is.Zero, "plain message without Mode 0x10 waiting bit must not be tapped");
         }
 
@@ -176,7 +178,7 @@ namespace FFXU.Tests
                     Update = u,
                     World = new World { Map = 17, PlayerControl = true, MapChange = true },
                 };
-                var reason = skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
+                var reason = skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
                 Assert.That(reason, Is.EqualTo(CutsceneSkip.StopReason.None));
                 Assert.That(skip.Active, Is.True);
             }
@@ -216,7 +218,7 @@ namespace FFXU.Tests
                 int taps = 0;
                 Assert.That(active.OnChord(CutsceneSnapshot(), false, null, false, 2.0, v => speed = v),
                     Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-                var stop = active.Tick(c.Snap, false, false, true, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
+                var stop = active.Tick(c.Snap, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed);
                 Assert.That(stop, Is.EqualTo(c.Expected), $"{c.Name}: must stop with {c.Expected}");
                 Assert.That(active.Active, Is.False, $"{c.Name}: inactive after stop");
                 Assert.That(speed, Is.EqualTo(2.0), $"{c.Name}: restored speed");
@@ -237,13 +239,13 @@ namespace FFXU.Tests
             double speed = 1.0;
             Assert.That(skip.OnChord(fieldAfterBattle, false, null, false, speed, v => speed = v),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            Assert.That(skip.Tick(WithMenu(CutsceneSnapshot(101), battleWindow: 1), false, false, true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
+            Assert.That(skip.Tick(WithMenu(CutsceneSnapshot(101), battleWindow: 1), false, false, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
 
             // Inside an actual battle (World.Battle == true), BattleWindow is live and blocks both HasBlockingMenu and CutsceneSkip.
             var liveBattle = WithMenu(new Snapshot { Update = 102, World = new World { Map = 17, Battle = true } }, battleWindow: 1);
             Assert.That(CutsceneSkip.HasBlockingMenu(liveBattle), Is.True, "live BattleWindow during battle");
-            Assert.That(skip.Tick(liveBattle, false, false, true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
+            Assert.That(skip.Tick(liveBattle, false, false, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.Battle));
         }
 
@@ -255,7 +257,7 @@ namespace FFXU.Tests
             Assert.That(skip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
 
-            var stop = skip.Tick(CutsceneSnapshot(101), movieActive: false, uiBlocked: true, focused: true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
+            var stop = skip.Tick(CutsceneSnapshot(101), movieActive: false, uiBlocked: true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
             Assert.That(stop, Is.EqualTo(CutsceneSkip.StopReason.Ui));
             Assert.That(skip.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.5));
@@ -296,11 +298,11 @@ namespace FFXU.Tests
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
             skip.NoteHandSpeed();
             var control = CutsceneSnapshot(130, playerControl: true);
-            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            skip.Tick(control, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
             control.Update = 144;
-            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            skip.Tick(control, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
             control.Update = 145;
-            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
+            Assert.That(skip.Tick(control, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.Control));
             Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed), "the hand-picked speed stays");
 
@@ -320,74 +322,48 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void AnUnfocusedWindowHoldsTheSkipAndTheFocusTakesItBack()
+        public void TheSkipGoesOnAndTapsWithoutAnyWordAboutTheWindowsFocus()
         {
+            // Lane B322 undoes B215's hold: the controller has no focus input any more. Unfocused, the host tells the
+            // game it is active while the skip runs (GameHost.HoldAutoInput), so the skip keeps its speed and taps
+            // exactly as focused; this is the same ticks as before the focus went, with nothing held back.
             var skip = new CutsceneSkip();
             double speed = 2.0;
-            int taps = 0;
+            int taps = 0, speedWrites = 0;
             var talking = WithMessage(CutsceneSnapshot(100), PlainDialog());
-            Assert.That(skip.OnChord(talking, false, null, false, speed, v => speed = v, _ => { }),
+            Assert.That(skip.OnChord(talking, false, null, false, speed, v => { speed = v; speedWrites++; }, _ => { }),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
             Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
-            Assert.That(skip.Held, Is.False);
+            int writesAtStart = speedWrites;
 
-            // Focus lost: nothing reaches the game then, so the skip must not run its speed blind. It waits at the
-            // player's speed.
+            // A line that waits: tapped at the observed pacing, the speed left alone (never written back to the
+            // player's and up again).
             talking.Update = 101;
-            Assert.That(skip.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed),
+            Assert.That(skip.Tick(talking, false, false, 0, v => { speed = v; speedWrites++; }, (_, _) => taps++, _ => { }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
-            Assert.That(skip.Active, Is.True);
-            Assert.That(skip.Held, Is.True);
-            Assert.That(speed, Is.EqualTo(2.0), "unfocused, the player's speed stands in");
             talking.Update = 102;
-            skip.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed);
-            Assert.That(taps, Is.Zero, "must not queue confirm taps while unfocused");
-            Assert.That(speed, Is.EqualTo(2.0), "the speed is set when the focus changes, not every tick");
-
-            // Focus back: the skip's speed and its taps return.
-            talking.Update = 103;
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed);
+            skip.Tick(talking, false, false, 0, v => { speed = v; speedWrites++; }, (_, _) => taps++, _ => { }, currentSpeed: speed);
+            Assert.That(taps, Is.EqualTo(1), "the second snapshot of the waiting line is tapped");
             Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
-            Assert.That(skip.Held, Is.False);
-            talking.Update = 104;
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => { }, currentSpeed: speed);
-            Assert.That(taps, Is.EqualTo(1), "the waiting dialogue is tapped again once the window is focused");
+            Assert.That(speedWrites, Is.EqualTo(writesAtStart), "the speed is not written again while the skip runs");
+            Assert.That(skip.Active, Is.True);
 
             // The end still gives the player their speed.
             var control = CutsceneSnapshot(130, playerControl: true);
-            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            skip.Tick(control, false, false, 0, v => { speed = v; speedWrites++; }, (_, _) => { }, _ => { }, currentSpeed: speed);
             control.Update = 144;
-            skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
+            skip.Tick(control, false, false, 0, v => { speed = v; speedWrites++; }, (_, _) => { }, _ => { }, currentSpeed: speed);
             control.Update = 145;
-            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
+            Assert.That(skip.Tick(control, false, false, 0, v => { speed = v; speedWrites++; }, (_, _) => { }, _ => { }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.Control));
             Assert.That(speed, Is.EqualTo(2.0));
-        }
-
-        [Test]
-        public void ASkipThatEndsWhileUnfocusedLeavesThePlayersSpeed()
-        {
-            var skip = new CutsceneSkip();
-            double speed = 1.5;
-            Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v, _ => { }),
-                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            var control = CutsceneSnapshot(110, playerControl: true);
-            skip.Tick(control, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
-            Assert.That(speed, Is.EqualTo(1.5));
-            control.Update = 120;
-            skip.Tick(control, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
-            control.Update = 125;
-            Assert.That(skip.Tick(control, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
-                Is.EqualTo(CutsceneSkip.StopReason.Control));
             Assert.That(skip.Active, Is.False);
-            Assert.That(skip.Held, Is.False);
-            Assert.That(speed, Is.EqualTo(1.5));
         }
-
         [Test]
-        public void AHandPickedSpeedStaysThroughTheHoldAndBack()
+        public void AHandPickedSpeedIsLeftAloneWhileTheSkipRuns()
         {
-            // Picked while focused, then the window loses focus.
+            // Picked while the skip runs (the operations menu's Speed row, a mod's request, the developer panel):
+            // every tick leaves it alone, and so does the skip's end.
             var skip = new CutsceneSkip();
             double speed = 1.0;
             Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v, _ => { }),
@@ -395,52 +371,93 @@ namespace FFXU.Tests
             skip.NoteHandSpeed();
             speed = 4.0;
             var talking = WithMessage(CutsceneSnapshot(101), PlainDialog());
-            skip.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
-            Assert.That(skip.Held, Is.True);
-            Assert.That(speed, Is.EqualTo(4.0), "unfocused, a hand-picked speed is left alone");
-            talking.Update = 102;
-            skip.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
-            Assert.That(speed, Is.EqualTo(4.0), "focused again, a hand-picked speed is left alone");
-
-            // Picked during the hold (a mod's request while the player is in another window).
-            var picked = new CutsceneSkip();
-            speed = 1.0;
-            Assert.That(picked.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v, _ => { }),
-                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            talking.Update = 103;
-            picked.Tick(talking, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
-            Assert.That(speed, Is.EqualTo(1.0));
-            picked.NoteHandSpeed();
-            speed = 4.0;
-            talking.Update = 104;
-            picked.Tick(talking, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed);
-            Assert.That(speed, Is.EqualTo(4.0), "the focus returning must not override the hand-picked speed");
-            Assert.That(picked.Cancel(v => speed = v, CutsceneSkip.StopReason.UserCancel, currentSpeed: speed), Is.True);
+            for (uint u = 102; u < 140; u++)
+            {
+                talking.Update = u;
+                Assert.That(skip.Tick(talking, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed),
+                    Is.EqualTo(CutsceneSkip.StopReason.None));
+                Assert.That(speed, Is.EqualTo(4.0), $"at update {u}: a hand-picked speed is left alone");
+            }
+            Assert.That(skip.Cancel(v => speed = v, CutsceneSkip.StopReason.UserCancel, currentSpeed: speed), Is.True);
             Assert.That(speed, Is.EqualTo(4.0), "nor the skip's end");
         }
-
         [Test]
-        public void AnUnfocusedTutorialSkipDoesNotStall()
+        public void ATutorialSkipWhoseGameStandsStillDoesNotStall()
         {
-            // Unfocused nothing taps, so the state cannot change: the stall clock waits for the focus.
+            // Lane B322: the window's focus is no longer an input. What can still stop the game is a hold (the window
+            // minimized with "Pause while minimized"): the snapshot's update counter stands still, nothing can progress,
+            // and the stall clock must not count that time. It counts the game's running time again once it moves.
             var skip = new CutsceneSkip();
             double speed = 1.0, now = 0;
-            var snap = TutorialGridSnapshot(100);
+            uint update = 100;
+            var snap = TutorialGridSnapshot(update);
             Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
             now = CutsceneSkip.StallSeconds * 3;
-            Assert.That(skip.Tick(snap, false, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.None));
+            Assert.That(skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                Is.EqualTo(CutsceneSkip.StopReason.None), "no update since the skip started: the game is not running");
             Assert.That(skip.Active, Is.True);
-            now += CutsceneSkip.StallSeconds - 0.1;
-            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.None));
-            now += 0.1;
-            Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
-                Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+            Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed), "and the skip's speed stands");
+            for (now += 0.25; now < CutsceneSkip.StallSeconds * 6; now += 0.25)
+            {
+                Assert.That(skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                    Is.EqualTo(CutsceneSkip.StopReason.None), $"the game still for {now:F2} s");
+            }
+            Assert.That(skip.Active, Is.True, "a held game is no stall, however long");
+
+            // The game moves again (four updates a second): the clock starts from here, not from the skip's start.
+            void Tick()
+            {
+                now += 0.25;
+                snap.Update = ++update;
+                skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now);
+            }
+            double woke = now;
+            for (int i = 0; i < 36; i++) Tick();
+            Assert.That(skip.Active, Is.True, $"{now - woke:F2} s of running time is under {CutsceneSkip.StallSeconds} s");
+            for (int i = 0; i < 4; i++) Tick();
+            Assert.That(skip.Active, Is.False, $"{now - woke:F2} s of running time without a change stops it");
+            Assert.That(skip.LastStop, Is.EqualTo(CutsceneSkip.StopReason.Stalled));
             Assert.That(speed, Is.EqualTo(1.0));
         }
 
+        [Test]
+        public void ATutorialSkipCountsOnlyTheRunningTimeOverAStillStretch()
+        {
+            // Running for a while, held for a minute, running again: the second stretch adds to the first, and the
+            // minute in between is not counted.
+            var skip = new CutsceneSkip();
+            double speed = 1.0, now = 0;
+            uint update = 100;
+            var snap = TutorialGridSnapshot(update);
+            Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            void Run(int ticks)
+            {
+                for (int i = 0; i < ticks; i++)
+                {
+                    now += 0.25;
+                    snap.Update = ++update;
+                    skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now);
+                }
+            }
+            void Hold(double seconds)
+            {
+                for (double t = 0; t < seconds; t += 0.25)
+                {
+                    now += 0.25;
+                    skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now);
+                }
+            }
+            Run(20);
+            Hold(60);
+            Assert.That(skip.Active, Is.True, "held for a minute: no stall");
+            Run(19);
+            Assert.That(skip.Active, Is.True, $"{20 * 0.25 + 19 * 0.25:F2} s of running time is under {CutsceneSkip.StallSeconds} s");
+            Run(1);
+            Assert.That(skip.Active, Is.False, $"{20 * 0.25 + 20 * 0.25:F2} s of running time stops it");
+            Assert.That(skip.LastStop, Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+        }
         [Test]
         public void HiddenPickupWindowIsNotTappedAndClosingChoiceDoesNotBlockStart()
         {
@@ -453,9 +470,9 @@ namespace FFXU.Tests
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started), "already-closing choice must not block starting skip");
 
             var hiddenMsg = WithMessage(CutsceneSnapshot(110), PlainDialog(window: 1, state: 2));
-            skip.Tick(hiddenMsg, false, false, true, hiddenMessages: 1u << 1, v => speed = v, (_, _) => taps++, currentSpeed: speed);
+            skip.Tick(hiddenMsg, false, false, hiddenMessages: 1u << 1, v => speed = v, (_, _) => taps++, currentSpeed: speed);
             hiddenMsg.Update = 111;
-            skip.Tick(hiddenMsg, false, false, true, hiddenMessages: 1u << 1, v => speed = v, (_, _) => taps++, currentSpeed: speed);
+            skip.Tick(hiddenMsg, false, false, hiddenMessages: 1u << 1, v => speed = v, (_, _) => taps++, currentSpeed: speed);
             Assert.That(taps, Is.Zero, "hidden pickup toast window must not be tapped");
         }
 
@@ -467,7 +484,7 @@ namespace FFXU.Tests
             double speed = 1.0;
             Assert.That(stopSkip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            var stop = stopSkip.Tick(CutsceneSnapshot(110), movieActive: true, uiBlocked: false, focused: true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
+            var stop = stopSkip.Tick(CutsceneSnapshot(110), movieActive: true, uiBlocked: false, 0, v => speed = v, (_, _) => { }, currentSpeed: speed);
             Assert.That(stop, Is.EqualTo(CutsceneSkip.StopReason.Movie));
             Assert.That(stopSkip.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.0));
@@ -478,17 +495,17 @@ namespace FFXU.Tests
             bool playing = false;
             Assert.That(seamless.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            Assert.That(seamless.Tick(CutsceneSnapshot(110), movieActive: true, false, true, 0, v => speed = v, (_, _) => { },
+            Assert.That(seamless.Tick(CutsceneSnapshot(110), movieActive: true, false, 0, v => speed = v, (_, _) => { },
                 skipMovie: () => { if (!playing) return false; movieSkips++; return true; }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
             Assert.That(movieSkips, Is.Zero);
             playing = true;
-            Assert.That(seamless.Tick(CutsceneSnapshot(111), movieActive: true, false, true, 0, v => speed = v, (_, _) => { },
+            Assert.That(seamless.Tick(CutsceneSnapshot(111), movieActive: true, false, 0, v => speed = v, (_, _) => { },
                 skipMovie: () => { movieSkips++; return true; }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
             Assert.That(movieSkips, Is.EqualTo(1));
             // Subsequent frames while movie closes must not re-call Skip or stop fast-forward.
-            Assert.That(seamless.Tick(CutsceneSnapshot(112), movieActive: true, false, true, 0, v => speed = v, (_, _) => { },
+            Assert.That(seamless.Tick(CutsceneSnapshot(112), movieActive: true, false, 0, v => speed = v, (_, _) => { },
                 skipMovie: () => { movieSkips++; return false; }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
             Assert.That(movieSkips, Is.EqualTo(1));
@@ -510,7 +527,7 @@ namespace FFXU.Tests
             Action tick = () =>
             {
                 snap.Update++;
-                skip.Tick(snap, false, false, true, 0, setSpeed, tapConfirm, clearTap, skipMovie, CutsceneSkip.SkipSpeed);
+                skip.Tick(snap, false, false, 0, setSpeed, tapConfirm, clearTap, skipMovie, CutsceneSkip.SkipSpeed);
             };
             tick();
             Assert.That(Allocations.Least(tick), Is.EqualTo(0));
@@ -530,7 +547,7 @@ namespace FFXU.Tests
             var active = new CutsceneSkip();
             Assert.That(active.OnChord(CutsceneSnapshot(), false, null, false, 2.0, v => speed = v),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            Assert.That(active.Tick(normal, false, false, true, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
+            Assert.That(active.Tick(normal, false, false, 0, v => speed = v, (_, _) => { }, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.Menu));
             Assert.That(active.Active, Is.False);
             Assert.That(speed, Is.EqualTo(2.0));
@@ -566,20 +583,20 @@ namespace FFXU.Tests
             Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
 
-            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            skip.Tick(snap, false, false, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.Zero, "first snapshot of the tutorial message must not tap");
 
             snap.Update = 101;
-            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            skip.Tick(snap, false, false, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(1));
             Assert.That(lastScan, Is.EqualTo(CutsceneSkip.ConfirmScan));
             Assert.That(lastHold, Is.EqualTo(CutsceneSkip.TutorialTapHoldUpdates));
 
             snap.Update = 124;
-            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            skip.Tick(snap, false, false, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(1), "the observed tutorial gap is 24 game updates");
             snap.Update = 125;
-            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
+            skip.Tick(snap, false, false, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, _ => clears++, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(2));
         }
 
@@ -592,16 +609,16 @@ namespace FFXU.Tests
             var snap = TutorialGridSnapshot(100);
             Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v), Is.EqualTo(CutsceneSkip.TriggerResult.Started));
 
-            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
+            skip.Tick(snap, false, false, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(1), "the tutorial's panel/confirmation states take a player's Confirm even without a message");
             Assert.That(lastScan, Is.EqualTo(CutsceneSkip.ConfirmScan));
             Assert.That(lastHold, Is.EqualTo(CutsceneSkip.TutorialTapHoldUpdates));
 
             snap.Update = 123;
-            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
+            skip.Tick(snap, false, false, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(1), "the tutorial confirmation uses the observed 24-update cadence");
             snap.Update = 124;
-            skip.Tick(snap, false, false, true, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
+            skip.Tick(snap, false, false, 0, v => speed = v, (scan, hold) => { taps++; lastScan = scan; lastHold = hold; }, currentSpeed: speed);
             Assert.That(taps, Is.EqualTo(2));
         }
 
@@ -627,7 +644,7 @@ namespace FFXU.Tests
                 var skip = new CutsceneSkip();
                 Assert.That(skip.OnChord(CutsceneSnapshot(), false, null, false, speed, v => speed = v),
                     Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-                Assert.That(skip.Tick(c.Snap, false, false, true, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
+                Assert.That(skip.Tick(c.Snap, false, false, 0, v => speed = v, (_, _) => taps++, _ => clears++, currentSpeed: speed),
                     Is.EqualTo(c.Expected), c.Name);
                 Assert.That(skip.Active, Is.False, c.Name);
                 Assert.That(taps, Is.Zero, c.Name);
@@ -642,25 +659,25 @@ namespace FFXU.Tests
             // A tutorial line that waits while the event runs. The event's frame goes up every tick and is no
             // progress: the key used to hash it unconditionally, so a line that never advanced always looked like
             // progress and this stop never fired (lane B215, the fault lane B213 found in the self-test's key).
+            // Lane B322: the game runs (its update counter moves), so the clock counts.
             double speed = 1.0, now = 0;
             int clears = 0;
-            uint frame = 1000;
-            var snap = WithMessage(TutorialGridSnapshot(100), PlainDialog(window: 0));
+            uint frame = 1000, update = 100;
+            var snap = WithMessage(TutorialGridSnapshot(update), PlainDialog(window: 0));
             CutsceneSkip.StopReason Tick(CutsceneSkip skip)
             {
                 snap.World.EventFrame = ++frame;
-                return skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++,
+                snap.Update = ++update;
+                now += 0.25;
+                return skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, _ => clears++,
                     currentSpeed: speed, clock: () => now);
             }
 
             var stuck = new CutsceneSkip();
             Assert.That(stuck.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++, () => now),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.None));
-
-            now = CutsceneSkip.StallSeconds - 0.1;
-            Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.None));
-            now = CutsceneSkip.StallSeconds;
+            while (now < CutsceneSkip.StallSeconds - 0.5) Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.None), $"at {now:F2} s");
+            Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.None), $"{CutsceneSkip.StallSeconds - 0.25:F2} s is under the limit");
             Assert.That(Tick(stuck), Is.EqualTo(CutsceneSkip.StopReason.Stalled));
             Assert.That(stuck.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.0));
@@ -671,15 +688,14 @@ namespace FFXU.Tests
             now = 0;
             Assert.That(moving.OnChord(snap, false, null, false, speed, v => speed = v, _ => clears++, () => now),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            now = 4.0;
+            while (now < 4.0) Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.None));
             snap.SphereGrid.Cursor = 1;
+            double restarted = now + 0.25;
             Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.None));
-            now = 4.0 + CutsceneSkip.StallSeconds - 0.1;
+            while (now < restarted + CutsceneSkip.StallSeconds - 0.5) Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.None), $"at {now - restarted:F2} s");
             Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.None));
-            now = 4.0 + CutsceneSkip.StallSeconds;
             Assert.That(Tick(moving), Is.EqualTo(CutsceneSkip.StopReason.Stalled));
         }
-
         [Test]
         public void ProgressKeyIsTheTutorialStateNotAClock()
         {
@@ -721,20 +737,21 @@ namespace FFXU.Tests
         public void ASilentTutorialDemoIsNotAStall()
         {
             double speed = 1.0, now = 0;
-            uint frame = 1000;
-            var snap = TutorialGridSnapshot(100);
+            uint frame = 1000, update = 100;
+            var snap = TutorialGridSnapshot(update);
             var skip = new CutsceneSkip();
             Assert.That(skip.OnChord(snap, false, null, false, speed, v => speed = v, _ => { }, () => now),
                 Is.EqualTo(CutsceneSkip.TriggerResult.Started));
-            for (now = 0.5; now <= CutsceneSkip.StallSeconds * 3; now += 0.5)
+            for (int i = 0; i < (int)(CutsceneSkip.StallSeconds * 3 * 4); i++)
             {
+                now += 0.25;
+                snap.Update = ++update;
                 snap.World.EventFrame = ++frame;
-                Assert.That(skip.Tick(snap, false, false, true, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
-                    Is.EqualTo(CutsceneSkip.StopReason.None), $"at {now:F1} s");
+                Assert.That(skip.Tick(snap, false, false, 0, v => speed = v, (_, _) => { }, _ => { }, currentSpeed: speed, clock: () => now),
+                    Is.EqualTo(CutsceneSkip.StopReason.None), $"at {now:F2} s");
             }
             Assert.That(skip.Active, Is.True);
         }
-
         [Test]
         public void TutorialGridCloseReturnsControlAndRestoresSpeed()
         {
@@ -746,17 +763,17 @@ namespace FFXU.Tests
             Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed));
 
             var closing = TutorialControllerSnapshot(105);
-            Assert.That(skip.Tick(closing, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(closing, false, false, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
 
             var control = CutsceneSnapshot(110, map: 71, playerControl: true);
-            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(control, false, false, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
             control.Update = 124;
-            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(control, false, false, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.None));
             control.Update = 125;
-            Assert.That(skip.Tick(control, false, false, true, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
+            Assert.That(skip.Tick(control, false, false, 0, v => speed = v, (_, _) => { }, _ => clears++, currentSpeed: speed),
                 Is.EqualTo(CutsceneSkip.StopReason.Control));
             Assert.That(skip.Active, Is.False);
             Assert.That(speed, Is.EqualTo(1.5));
