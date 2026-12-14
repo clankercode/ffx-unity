@@ -62,6 +62,8 @@ the main thread. That is the cost of running the game's code as ports, so the le
 **Kilika at 21 ticks a second.** Its frame took 46 ms, past the 33 ms frame, and `Sg_CanSpeedUp` answers no on that map
 (114 of 130 updates), so `Sg_FrameSync` holds one tick per update and game time falls behind (0.7× real time).
 Besaid's frame was 34 ms, about at the limit, and there `Sg_CanSpeedUp` says yes, so it keeps 30 ticks a second.
+Kilika's woods are one of eight levels where `Sg_CanSpeedUp` refuses while the player has control; above x1 FFXU now
+answers yes there as the PC booster does (lane B351, `docs/dev-tools.md`, "Game speed folds ticks in every room").
 
 **The battle's ×4 spikes.** At ×4 the slow updates come in runs: updates 777 to 800 took 80 to 106 ms each. The hitch
 sampler puts them in the game's own update (the effects' particles `pppDrawShapeCamera*`, `Ch_CalcMiddle`'s jobs, the
