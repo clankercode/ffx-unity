@@ -3411,3 +3411,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   470) in both looks; Rikku and Tidus blink cleanly. Cost within noise (≤ +0.02 ms main/GPU), 0 B/frame, sweep 3/3.
   Owner check 297. Follow-ups: HD field models (`c10x`) and FFX-2 outfits (`x2_*`) get no CTA (UVs differ; B116
   procedural blink stays); OpenGL cost not timed separately.
+- **B331 light-flicker-1x landed 37fa82394** (c190c17d9; owner bug 1051; agy Neon lane, agy Neon review: land with
+  follow-ups, 5 fix commits: false positives cut (dock ripples, `FrameBuffer`/video programs, far/degenerate draws, flat
+  water; `ptkl10` 44 → 11, `znkd10` 19 → 10, `guad06` 16 → 9), `EffectDrawFilter` before AtOne (no pyrefly double
+  draw), GPU-blended AtOne mesh (×4 cost +1.83 → +0.03 ms, 0 B/frame), settled effects stop scanning, mixed 3D+flat
+  lights kept and stable visit to visit (7/8 rooms identical). Live `mtgz07` both looks PASS, sweep 3/3. Owner check
+  298. Follow-ups: `RoomAnimTest --room-anim-warp` should wait for unpaused (`bsil00` rig import); 2D layer lamp
+  animations (`kami01/02`, `hiku05`) stay at game speed; `hiku08-fp24` sits on the 3 s dwell boundary.
