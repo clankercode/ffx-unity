@@ -44,8 +44,18 @@ const ATEL_BANK: u32 = 0x0132_6b82;
 const MSG_TABLE: u32 = 0x0186_8a90;
 /// `TOGetTable` window records (`+0xfc` the window's pad handler).
 const TO_MSG_WINDOWS: u32 = 0x0186_76f0;
+const TO_FUNC_PAD_MESSAGE_NORMAL: u32 = 0x008b_64a0;
 const TO_FUNC_PAD_MESSAGE_SELECT: u32 = 0x008b_64e0;
 const TO_FUNC_PAD_MESSAGE_INPUT_VALUE: u32 = 0x008b_62b0;
+/// Unvoiced dialogue and auto-advance type bits (`g_AtelMsgWindows +0x18`, matching `msg_skip.rs`).
+const ATEL_TYPE_UNVOICED_DIALOGUE: u32 = 0x1000;
+const ATEL_TYPE_AUTO_ADVANCE: u32 = 0x0400;
+/// Voice playback flags (`msg_skip.rs`): never press an unvoiced-type heuristic while a voice plays.
+const VOICE_STANDBY_FLAG: u32 = 0x0132_5ad4;
+const VOICE_START_FLAG: u32 = 0x0132_5adc;
+const VOICE_PLAYING_FLAG: u32 = 0x0132_5ae4;
+const SOUND_WAIT_FLAG: u32 = 0x0132_5aec;
+const SND_VOICE_FLAGS: u32 = 0x0132_ff10;
 /// The control work byte (`& 2`: the player has control; the snapshot's `player_control`).
 const CTRL_WORK: u32 = 0x0132_5ba0;
 const CTRL_CONTROL: u8 = 0x02;
@@ -148,6 +158,45 @@ fn is_choice<S: Source + ImageBase>(src: &S, w: u32, mode: u8, flags: u16) -> bo
     false
 }
 
+/// Whether any voice flag is currently active (matching `msg_skip::is_voice_active`).
+fn is_voice_active<S: Source>(src: &S) -> bool {
+    if u32_at(src, VOICE_STANDBY_FLAG) != 0
+        || u32_at(src, VOICE_START_FLAG) != 0
+        || u32_at(src, VOICE_PLAYING_FLAG) != 0
+        || u32_at(src, SOUND_WAIT_FLAG) != 0
+    {
+        return true;
+    }
+    for i in 0..4u32 {
+        if u32_at(src, SND_VOICE_FLAGS + i * 4) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether an open (`state == 2`) non-choice window is an eligible unvoiced field dialogue window that accepts Confirm
+/// even before `Native_MsgWait` sets `MODE_WAITING` (0x10): either still crawling (`st2e == 1`, where `msg_skip`
+/// waives the lock during a cutscene skip and fast-forwards/dismisses on Confirm) or paused on an earlier `{01}` page
+/// (`st2e == 2`, where `mode` stays 0 forever until Confirm turns the page).
+fn unvoiced_dialogue_waiting<S: Source + ImageBase>(src: &S, at: u32, w: u32, flags: u16) -> bool {
+    if (flags & 0x0f) != 0 || is_voice_active(src) {
+        return false;
+    }
+    let atel_type = u32_at(src, at + 0x18);
+    if (atel_type & ATEL_TYPE_UNVOICED_DIALOGUE) == 0 || (atel_type & ATEL_TYPE_AUTO_ADVANCE) != 0 {
+        return false;
+    }
+    let to = u32_at(src, TO_MSG_WINDOWS + 4 * w);
+    if to == 0 {
+        return false;
+    }
+    u16_at(src, to) == 1
+        && u16_at(src, to.wrapping_add(0x12)) == 0
+        && u32_at(src, to.wrapping_add(0xfc)) == src.rebase(TO_FUNC_PAD_MESSAGE_NORMAL)
+        && matches!(u16_at(src, to.wrapping_add(0x2e)), 1..=3)
+}
+
 /// Reads the game's state for one update; `hidden` are the windows a pickup toast hides (bit `i`: window `i`).
 #[must_use]
 pub fn sample<S: Source + ImageBase>(src: &S, hidden: u32) -> Sample {
@@ -166,7 +215,11 @@ pub fn sample<S: Source + ImageBase>(src: &S, hidden: u32) -> Sample {
             continue;
         }
         let text = u32_at(src, at + 8);
-        if state == 2 && mode & MODE_WAITING != 0 && text != 0 && hidden & (1 << w) == 0 {
+        if state == 2
+            && text != 0
+            && hidden & (1 << w) == 0
+            && (mode & MODE_WAITING != 0 || unvoiced_dialogue_waiting(src, at, w, flags))
+        {
             s.waiting |= 1 << w;
         }
     }
@@ -633,5 +686,41 @@ mod tests {
             raw.put(0x0400_00fc, &sym.to_le_bytes());
             assert!(!sample(&raw, 0).choice, "un-rebased symbol {sym:#x} at shifted base must not match");
         }
+    }
+
+    #[test]
+    fn sample_advances_unvoiced_dialogue_pages_before_mode_waiting_and_skips_voiced_or_auto() {
+        const TO_NORMAL: u32 = 0x008b_64a0;
+        let setup_unvoiced = |image_base: u32, atel_type: u32, st2e: u16, auto_12: u16, pad_fn: u32| {
+            let f = Fake::with_image_base(image_base);
+            f.window(0, 2, 0, 0x0080);
+            f.put(ATEL_MSG_WINDOWS + 0x18, &atel_type.to_le_bytes());
+            f.put(TO_MSG_WINDOWS, &0x0400_0000u32.to_le_bytes());
+            f.put(0x0400_0000, &1u16.to_le_bytes()); // in_use
+            f.put(0x0400_0012, &auto_12.to_le_bytes()); // auto_12
+            f.put(0x0400_002e, &st2e.to_le_bytes()); // st2e (1 crawling, 2 waiting on {01} page turn)
+            f.put(0x0400_00fc, &pad_fn.to_le_bytes());
+            f
+        };
+
+        // Multi-page ({01}) Al Bhed / plain unvoiced dialogue at state=2, mode=0 (crawling st2e=1 or page-wait st2e=2).
+        for (atel_type, st2e) in [(0x3002u32, 1u16), (0x7002, 2), (0x3002, 3)] {
+            let f = setup_unvoiced(IMAGE_BASE, atel_type, st2e, 0, TO_NORMAL);
+            assert_eq!(sample(&f, 0).waiting, 1, "type={atel_type:#x} st2e={st2e} must press even when mode=0");
+        }
+        // Shifted image base must match rebased TO_FUNC_PAD_MESSAGE_NORMAL.
+        let shifted = 0x0100_0000u32;
+        let rebased_normal = TO_NORMAL.wrapping_sub(IMAGE_BASE).wrapping_add(shifted);
+        let f = setup_unvoiced(shifted, 0x3002, 2, 0, rebased_normal);
+        assert_eq!(sample(&f, 0).waiting, 1, "rebased TO_FUNC_PAD_MESSAGE_NORMAL must match");
+
+        // Voiced line, auto-advance flag, msg_auto_12, active voice, or non-normal pad handler must NOT press.
+        assert_eq!(sample(&setup_unvoiced(IMAGE_BASE, 0x2002, 2, 0, TO_NORMAL), 0).waiting, 0, "voiced/caption type");
+        assert_eq!(sample(&setup_unvoiced(IMAGE_BASE, 0x3402, 2, 0, TO_NORMAL), 0).waiting, 0, "auto-advance type");
+        assert_eq!(sample(&setup_unvoiced(IMAGE_BASE, 0x3002, 2, 1, TO_NORMAL), 0).waiting, 0, "msg_auto_12");
+        assert_eq!(sample(&setup_unvoiced(IMAGE_BASE, 0x3002, 2, 0, 0), 0).waiting, 0, "no normal pad handler");
+        let voiced = setup_unvoiced(IMAGE_BASE, 0x3002, 2, 0, TO_NORMAL);
+        voiced.put(0x0132_5ae4, &1u32.to_le_bytes()); // VOICE_PLAYING_FLAG
+        assert_eq!(sample(&voiced, 0).waiting, 0, "active voice flag");
     }
 }
