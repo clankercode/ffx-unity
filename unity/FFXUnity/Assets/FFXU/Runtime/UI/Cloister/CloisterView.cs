@@ -26,6 +26,8 @@ namespace FFXU.Runtime.UI.Cloister
         private readonly CloisterOfferState _offer = new();
         private readonly Action<int, bool> _onRowSelect;
         private readonly Action<int, int> _tapConfirm;
+        /// <summary>Lane B332: the skip's hold on the host's auto-input while it may send its Confirm.</summary>
+        private readonly AutoInputHold _input = new("the cloister skip");
 
         private CloisterState _state;
         private CutsceneSkip.PlainMessageConfirmer _confirmer;
@@ -50,12 +52,14 @@ namespace FFXU.Runtime.UI.Cloister
         internal bool Choice1Greyed => _greyed[0];
         internal string StatusText => _noticeVisible ? _noticeText : "";
         internal string LastResult { get; private set; } = "";
+        /// <summary>Confirm taps the skip has sent this run (the checks' log lines).</summary>
+        internal int Taps { get; private set; }
         internal string? PrizeName => _prizeName;
 
         internal CloisterView(VisualElement root, Ui ui)
         {
             _onRowSelect = OnRowSelect;
-            _tapConfirm = (scan, updates) => _host?.TapUpdates(scan, updates);
+            _tapConfirm = (scan, updates) => { Taps++; _host?.TapUpdates(scan, updates); };
 
             _panel = Ui.Panel(Ui.Safe(root), "cloister-offer", 560); // lane B11
             Ui.Center(_panel);
@@ -306,7 +310,15 @@ namespace FFXU.Runtime.UI.Cloister
         {
             _host = host;
             _game = game;
+            // Lane B332: the skip's Confirm taps are FFXU's own input, so they go on in an unfocused window: while the
+            // skip may send them it holds the host's auto-input (the game told active) and on every other tick it lets go
+            // (the skip ended, a choice stopped it, a menu, a battle, a map change, the view blocked). One sync a tick.
+            _input.Sync(host, TickCore(host, game, s, uiBlocked, now));
+        }
 
+        /// <summary>The tick's work; true when the skip may send its Confirm now (<see cref="CloisterRules.SendsInput"/>).</summary>
+        private bool TickCore(GameHost host, FfxGame game, Snapshot s, bool uiBlocked, double now)
+        {
             if (game.CloisterStateBytes(_wire) >= CloisterState.WireBytes
                 && CloisterState.TryDecode(_wire, out var decoded))
             {
@@ -316,7 +328,7 @@ namespace FFXU.Runtime.UI.Cloister
             {
                 HidePanel();
                 if (_speedHeld) ReleaseSpeed(game, host);
-                return;
+                return false;
             }
 
             // Handle active skip: confirm plain dialogue boxes using CutsceneSkip's exact rule.
@@ -346,17 +358,12 @@ namespace FFXU.Runtime.UI.Cloister
                     ReleaseSpeed(game, host);
                     LastResult = "Skip stopped: a choice opened";
                     ShowNotice(LastResult, now + CloisterRules.ResultNoticeSeconds);
-                    return;
+                    return false;
                 }
 
-                bool canConfirm = host.Focused
-                    && !uiBlocked
-                    && !s.World.Battle
-                    && !s.World.Paused
-                    && !s.World.MapChange
-                    && !s.World.SceneLoading
-                    && !CutsceneSkip.HasBlockingMenu(s)
-                    && !CutsceneSkip.HasNameEntry(s);
+                // Lane B332: the window's focus is not an input. Unfocused, the skip's hold stands in for it, so its
+                // Confirm goes on as in a focused window while the player's own keys still wait for the window.
+                bool canConfirm = CloisterRules.SendsInput(skipActive: true, s, uiBlocked);
 
                 if (canConfirm)
                 {
@@ -367,7 +374,7 @@ namespace FFXU.Runtime.UI.Cloister
                 {
                     _confirmer.Reset();
                 }
-                return;
+                return canConfirm;
             }
 
             // Handle completed / stopped outcome once and clear it natively.
@@ -437,12 +444,14 @@ namespace FFXU.Runtime.UI.Cloister
                     Debug.Log($"ffx cloister: offer shown for {_state.TrialName} (room {_state.Room}, story {_state.Story}, hasChest={_state.HasChest}, chestOpen={_state.ChestOpen})");
                 }
             }
+                    return false;
         }
 
         internal void Dispose()
         {
             if (_state.Active || _speedHeld)
                 CancelSkip(_game, _host);
+            _input.Release();
         }
     }
 }

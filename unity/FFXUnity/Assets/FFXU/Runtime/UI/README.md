@@ -971,3 +971,27 @@ shops (`0x2e` / `0x2d`) use `ShopView` (lane B102).
 Player check: `--selftest-arena=probe|preunlock|unlocked|shops|help --devsave=82
 [--arena-shots=DIR]` and `--selftest-tutorial-machines=calm|kilika|help
 --devsave=82 [--tutorial-machines-shots=DIR]`.
+
+## FFXU's own input in an unfocused window (lanes B322, B332)
+
+A run of FFXU's own input goes on while another window has the focus. Its owner keeps an `AutoInputHold`
+(`Runtime/AutoInputHold.cs`) in step each tick: `Sync(host, want)` takes the host's auto-input the tick the run
+starts and gives it back the tick it ends, is cancelled, is blocked or its view closes. While it is held the
+native game is told its window is active and the run's taps go (`GameInput.Gates`); the player's own keys, mouse
+and pads still wait for the window. The host drops every hold when it fails, and switches the input off when the
+UI's tick fails twice (`GameHost.DisableAutoInput`).
+
+Owners: the cutscene skip (`PauseView`, B322), every goal of the Sphere Grid driver (`SphereGridView.Pump`), the
+cloister skip (`CloisterView.Tick`, `CloisterRules.SendsInput`), auto Tech Copy (`Ui`, while the match record says
+the core holds Confirm), the opening's logo skip with Skip intro (`OpeningView`) and a load's way out of the game's
+menus (`SaveController.TickPending`).
+
+A run is input sent long after the player's last action at the window (a sweep takes up to two minutes, a skip or a
+Tech Copy needs no click at all). The answer to a click (a list's walk to a row, a tab or a button's one tap) is
+not a run: it is bounded to about two seconds by its driver and follows a click at the window, so it keeps waiting
+for the focus. Click-to-move's stick is the player's steering and stops at a focus loss as before.
+
+Checks: `AutoInputRunTests` (EditMode); live, `--selftest-sphere-grid=upgrade --grid-unfocused` and
+`--selftest-cloister=skip --cloister-unfocused` (`--grid-plant-hold`, `--cloister-plant-hold` plant the old
+behaviour). The host logs `ffx input: FFXU's own input held by ...` and `... let go by ...` on each change, and F12's
+input line names who holds.

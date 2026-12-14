@@ -36,6 +36,10 @@ namespace FFXU.Runtime.UI
         internal bool StoppedSavesOpen => _stoppedSaves;
         private bool _stoppedSaves;
         internal Cloister.CloisterView Cloister { get; private set; }
+        /// <summary>Lane B332: auto Tech Copy's hold on the host's auto-input while the native core holds its Confirm.</summary>
+        private readonly AutoInputHold _techCopyInput = new("auto Tech Copy");
+        /// <summary>Lane B332: auto Tech Copy's hold on the host's auto-input while the native core holds its Confirm.</summary>
+        private readonly AutoInputHold _techCopyInput = new("auto Tech Copy");
         internal NameEntryView NameEntry { get; private set; }
         internal Shop.ShopView Shop { get; private set; }
         internal FieldMenuView Field => _field;
@@ -641,6 +645,14 @@ namespace FFXU.Runtime.UI
                     Battle.Render(s, _text);
                     bool blitzBlocked = Pause.Blocking || _menuSaves || _menuRename;
                     Blitz.Render(s, game, blitzBlocked);
+                    // Lane B332: while the native core holds Confirm for a Tech Copy the match record says so, read here once
+                    // per game update: the hold is taken the update it starts and let go the update it ends (a match that ends
+                    // clears the record, and a failed host drops every hold)
+                    _techCopyInput.Sync(host, FFXU.Runtime.UI.Blitz.BlitzAutoTechCopy.SendsInput(Blitz.State));
+                    // Lane B332: while the native core holds Confirm for a Tech Copy the match record says so, read here once
+                    // per game update: the hold is taken the update it starts and let go the update it ends (a match that ends
+                    // clears the record, and a failed host drops every hold)
+                    _techCopyInput.Sync(host, FFXU.Runtime.UI.Blitz.BlitzAutoTechCopy.SendsInput(Blitz.State));
                     // lane B283: a line for each auto Tech Copy result (the game's own message doesn't name the tech)
                     if (_techCopyResults.Step(Blitz.State, _techCopyName) is { } techCopyLine) Notice(techCopyLine);
                     if (MessageView.IsBlitzEvent(s.World.Event)) BlitzCards.Render(Blitz.State, s, _text, blitzBlocked);
@@ -743,7 +755,13 @@ namespace FFXU.Runtime.UI
             }
             catch (Exception e)
             {
-                if (_reportedFailure) return;
+                if (_reportedFailure)
+                {
+                    // Lane B332: the tick failed again. A view after the failing line may never pump again, so a run of FFXU's
+                    // own input could never let its hold go: every hold goes and none is taken again this session.
+                    GameHost.Instance?.DisableAutoInput();
+                    return;
+                }
                 _reportedFailure = true;
                 Debug.LogException(e);
             }
