@@ -25,6 +25,9 @@ namespace FFXU.Runtime
 
         private static bool _automated, _requested;
         internal static bool IsShowing { get; private set; }
+        /// <summary>Lane B349: the live FPS card element for shared HUD keep-out avoidance (null when hidden).</summary>
+        internal static VisualElement? CardElement => IsShowing ? _cardInstance : null;
+        private static VisualElement? _cardInstance;
 
         // This is the player's preference; F9 and the welcome screen only suppress the display.
         /// <summary>What the player asked for (- and Settings), even in an automated run, which never shows it
@@ -194,7 +197,7 @@ namespace FFXU.Runtime
             var root = document.rootVisualElement;
             root.pickingMode = PickingMode.Ignore;
             var safe = UI.SafeArea.Create(root); // lane B11
-            var card = _card = new VisualElement { pickingMode = PickingMode.Ignore };
+            var card = _card = _cardInstance = new VisualElement { pickingMode = PickingMode.Ignore };
             card.style.position = Position.Absolute;
             card.style.left = Left;
             card.style.top = Top;
@@ -316,8 +319,13 @@ namespace FFXU.Runtime
         {
             IsShowing = false;
             if (_card != null) _card.style.display = DisplayStyle.None;
+            if (ReferenceEquals(_cardInstance, _card)) _cardInstance = null;
         }
 
-        private void OnDestroy() { if (_settings != null) Destroy(_settings); }
+        private void OnDestroy()
+        {
+            if (ReferenceEquals(_cardInstance, _card)) _cardInstance = null;
+            if (_settings != null) Destroy(_settings);
+        }
     }
 }

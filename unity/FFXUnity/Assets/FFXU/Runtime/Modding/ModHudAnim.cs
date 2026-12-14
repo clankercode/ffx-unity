@@ -1,6 +1,7 @@
 // FFXU (lane B320, boss-bars / API 14): pure deterministic real-time animations, geometry, and layout math for HUD elements.
 // Adapts the animation curves, palettes, and layout rules of ffx-bossbars (Unlicense OR CC0-1.0). Zero per-frame heap allocations.
 using System;
+using FFXU.Runtime.UI;
 using UnityEngine;
 
 namespace FFXU.Modding
@@ -1290,7 +1291,7 @@ namespace FFXU.Modding
         }
     }
 
-    /// <summary>Pure front-to-back fiend plate placement with HUD avoidance, boss-band avoidance, and overlap resolution.</summary>
+    /// <summary>Pure front-to-back fiend plate placement using the shared smooth <see cref="HudAvoidance"/> rule.</summary>
     public static class HudFollowLayout
     {
         public struct Input
@@ -1298,6 +1299,7 @@ namespace FFXU.Modding
             public int Slot;
             public float HeadX, HeadY, Width, Height, Depth;
             public float PrevOffset;
+            public float PrevOffsetX;
             public bool WasPlaced;
         }
 
@@ -1307,12 +1309,25 @@ namespace FFXU.Modding
             public Rect Rect;
             public float Alpha;
             public float Offset;
+            public float OffsetX;
             public bool Placed;
         }
 
-        public static float EaseAlpha(double dtSec) => 1f - Mathf.Exp(-18f * (float)Math.Max(0.0, dtSec));
+        public static float EaseAlpha(double dtSec) => HudAvoidance.EaseAlpha(dtSec);
 
         public static int Place(Input[] inputs, int count, Rect[] hudRects, int hudCount, bool hasBossBand, Rect bossBand,
+            float layerW, float layerH, float gap, float inset, ModHudOverlap overlap, ModHudAvoidHud hudMode, float hudFade,
+            float motion, Output[] outputs)
+        {
+            int hc = hudRects != null ? Math.Min(hudCount, Math.Min(hudRects.Length, 32)) : 0;
+            Span<HudKeepOut> hudKeepOuts = stackalloc HudKeepOut[hc];
+            for (int i = 0; i < hc; i++)
+                hudKeepOuts[i] = new HudKeepOut(hudRects[i], HudAvoidDir.Up, screenEdge: true);
+            return Place(inputs, count, hudKeepOuts, hasBossBand, bossBand, layerW, layerH, gap, inset,
+                overlap, hudMode, hudFade, motion, outputs);
+        }
+
+        public static int Place(Input[] inputs, int count, ReadOnlySpan<HudKeepOut> hudKeepOuts, bool hasBossBand, Rect bossBand,
             float layerW, float layerH, float gap, float inset, ModHudOverlap overlap, ModHudAvoidHud hudMode, float hudFade,
             float motion, Output[] outputs)
         {
@@ -1331,6 +1346,23 @@ namespace FFXU.Modding
                 inputs[i] = cur;
             }
 
+            float margin = HudAvoidance.DefaultMargin(gap);
+            var viewport = new Rect(inset, inset, Mathf.Max(0f, layerW - 2f * inset), Mathf.Max(0f, layerH - 2f * inset));
+            int hudCount = hudKeepOuts.Length;
+
+            // Stack-allocated keep-out list (HUD + boss band + up to 16 placed fiends; zero heap alloc).
+            const int MaxKeepOuts = 64;
+            Span<HudKeepOut> keepOuts = stackalloc HudKeepOut[MaxKeepOuts];
+            int staticCount = 0;
+            if (hudMode == ModHudAvoidHud.MoveUp)
+            {
+                for (int h = 0; h < hudCount && staticCount < MaxKeepOuts; h++)
+                    if (hudKeepOuts[h].IsValid)
+                        keepOuts[staticCount++] = hudKeepOuts[h];
+            }
+            if (hasBossBand && bossBand.width > 0.5f && bossBand.height > 0.5f && staticCount < MaxKeepOuts)
+                keepOuts[staticCount++] = new HudKeepOut(bossBand, HudAvoidDir.Vertical, screenEdge: false);
+
             int n = 0;
             for (int k = 0; k < count && n < outputs.Length; k++)
             {
@@ -1339,46 +1371,28 @@ namespace FFXU.Modding
                 if (half <= 0f || layerH < 2f * inset + b.Height) continue;
                 float cx = Mathf.Clamp(b.HeadX, inset + half, layerW - inset - half);
                 float baseTop = Mathf.Clamp(b.HeadY - gap - b.Height, inset, layerH - inset - b.Height);
-                float y = baseTop;
-                if (b.WasPlaced) y = Mathf.Clamp(baseTop + b.PrevOffset * (1f - motion), inset, layerH - inset - b.Height);
+                var baseRect = new Rect(cx - half, baseTop, half * 2f, b.Height);
 
-                bool blocked = false;
-                for (int iter = 0; iter < 12; iter++)
+                int totalKeepOuts = staticCount;
+                if (overlap == ModHudOverlap.Stack)
                 {
-                    float nextY = y;
-                    var r = new Rect(cx - half, y, half * 2f, b.Height);
-                    if (hasBossBand && Intersects(r, bossBand))
-                    {
-                        // Push below boss band if near top, else above
-                        float above = bossBand.yMin - gap - b.Height;
-                        float below = bossBand.yMax + gap;
-                        nextY = above >= inset ? above : below;
-                    }
-                    if (hudMode == ModHudAvoidHud.MoveUp)
-                    {
-                        for (int h = 0; h < hudCount; h++)
-                            if (Intersects(r, hudRects[h]))
-                                nextY = Mathf.Min(nextY, hudRects[h].yMin - gap - b.Height);
-                    }
-                    if (overlap == ModHudOverlap.Stack)
-                    {
-                        for (int p = 0; p < n; p++)
-                            if (Intersects(r, outputs[p].Rect))
-                                nextY = Mathf.Min(nextY, outputs[p].Rect.yMin - gap - b.Height);
-                    }
-                    if (Mathf.Abs(nextY - y) < 0.1f) break;
-                    if (nextY < inset) { blocked = true; break; }
-                    y = nextY;
+                    for (int p = 0; p < n && totalKeepOuts < MaxKeepOuts; p++)
+                        keepOuts[totalKeepOuts++] = new HudKeepOut(outputs[p].Rect, HudAvoidDir.Vertical, screenEdge: false);
                 }
-                if (blocked) continue;
 
-                var finalRect = new Rect(cx - half, y, half * 2f, b.Height);
+                // Stateless target offset from baseRect -> temporally eased over dt (zero feedback oscillation).
+                Vector2 targetOff = HudAvoidance.Resolve(baseRect, keepOuts.Slice(0, totalKeepOuts), viewport,
+                    gap, margin, b.PrevOffset, b.WasPlaced);
+                Vector2 curOff = HudAvoidance.StepOffset(new Vector2(b.PrevOffsetX, b.PrevOffset), targetOff, b.WasPlaced, motion);
+                var finalRect = HudAvoidance.ClampToViewport(
+                    new Rect(baseRect.x + curOff.x, baseRect.y + curOff.y, baseRect.width, baseRect.height), viewport);
+
                 float alpha = 1f;
                 if (hudMode == ModHudAvoidHud.Fade || hudMode == ModHudAvoidHud.Hide)
                 {
                     for (int h = 0; h < hudCount; h++)
                     {
-                        if (!Intersects(finalRect, hudRects[h])) continue;
+                        if (!hudKeepOuts[h].IsValid || !Intersects(finalRect, hudKeepOuts[h].Bounds)) continue;
                         alpha = hudMode == ModHudAvoidHud.Hide ? 0f : hudFade;
                         break;
                     }
@@ -1394,15 +1408,15 @@ namespace FFXU.Modding
                     Slot = b.Slot,
                     Rect = finalRect,
                     Alpha = alpha,
-                    Offset = y - baseTop,
+                    Offset = finalRect.y - baseRect.y,
+                    OffsetX = finalRect.x - baseRect.x,
                     Placed = true,
                 };
             }
             return n;
         }
 
-        public static bool Intersects(Rect a, Rect b) =>
-            a.xMin < b.xMax && a.xMax > b.xMin && a.yMin < b.yMax && a.yMax > b.yMin;
+        public static bool Intersects(Rect a, Rect b) => HudAvoidance.Intersects(a, b);
     }
 
     /// <summary>

@@ -301,7 +301,8 @@ end)
 
 ### The bundled mod: Encounter counter
 
-`StreamingAssets/mods/encounters` is FFXU's first element built in Lua: a window in the field with the battles fought,
+`StreamingAssets/mods/encounters` is FFXU's first element built in Lua: a left-side field window (`anchor = "top_left"`,
+clear of the top-right minimap and pushed smoothly below FPS HUD / booster badges when shown) with the battles fought,
 won, fled and lost, the gil they brought and the last result, a Reset button, and in battle an HP bar over each enemy
 Sensor or Scan has shown. H shows or hides it. Its totals live in `ffxu.store` (`keep_store`), so editing its
 `main.lua` while the game runs reloads it with the counts intact. Turn it on in Settings › Mods.
@@ -722,10 +723,16 @@ end)
 
 ### The bundled mod: Capture helper
 
-`StreamingAssets/mods/capture-helper` floats "Captured x/10" (`follow = enemy.index`, `area = "full"`) over each
-living enemy in battle that the arena lists with fewer than 10 captures, while one of the first three party members
-has a Capture weapon. Fiends at 10 and enemies the arena doesn't list show nothing. It redraws on `battle_start`,
-`enemies_changed` and `captures_changed` and does no per-update work. It is off by default; Settings › Mods turns it on.
+`StreamingAssets/mods/capture-helper` shows a compact left-side battle panel (`anchor = "top_left"`, `show = "battle"`,
+clear of fiend health bars, command menu, and minimap) listing each living arena fiend species in the battle with fewer
+than 10 captures (`Name  x/10`), while one of the first three party members has a Capture weapon. Fiends at 10 and
+enemies the arena doesn't list show nothing. It redraws on `battle_start`, `enemies_changed` and `captures_changed` and
+does no per-update work. It is off by default; Settings › Mods turns it on.
+
+All mod windows (`ModWindows`) and retained HUD groups (`ModHudView`) share `HudAvoidance`: each standing HUD piece
+(command menu, tabs, help box, party HP, CTB bar, battle camera bar, boss bar, minimap, FPS HUD, booster badges, and
+anchored mod windows) declares a directional keep-out rectangle, and nearby movable pieces receive a smooth push that is
+0 beyond a margin and ramps continuously as they approach, temporally eased over time so pieces never snap or jitter.
 
 ## API version 14
 

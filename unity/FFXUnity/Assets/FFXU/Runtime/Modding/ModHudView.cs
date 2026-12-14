@@ -42,7 +42,7 @@ namespace FFXU.Modding
             internal readonly HudFadeAnim Fade = new HudFadeAnim();
             internal Rect DrawnRect, EasedRect;
             internal bool HasEased, Shown, EverShown;
-            internal float FollowOffset, LastHeadX, LastHeadY, LastDepth;
+            internal float FollowOffset, FollowOffsetX, LastHeadX, LastHeadY, LastDepth;
             internal bool FollowPlaced, HasLastHead;
             internal float FollowAlpha = 1f;
             internal double ShakeStart = double.NegativeInfinity;
@@ -230,8 +230,8 @@ namespace FFXU.Modding
         private readonly List<PooledLabel> _labels = new List<PooledLabel>(64);
         private readonly List<PooledLabel> _underLabels = new List<PooledLabel>(16);
         private readonly HudDetachedFloatPool _detached = new HudDetachedFloatPool();
-        private readonly List<Rect> _hudAvoid = new List<Rect>(16);
-        private readonly Rect[] _hudAvoidArr = new Rect[16];
+        private readonly List<HudKeepOut> _hudKeepOuts = new List<HudKeepOut>(32);
+        private readonly HudKeepOut[] _hudKeepOutArr = new HudKeepOut[32];
         private readonly HudFollowLayout.Input[] _followIn = new HudFollowLayout.Input[MaxFollowInputs];
         private readonly HudFollowLayout.Output[] _followOut = new HudFollowLayout.Output[MaxFollowInputs];
         private readonly GroupState[] _followGroups = new GroupState[MaxFollowInputs];
@@ -337,13 +337,15 @@ namespace FFXU.Modding
                     gs.Alpha = 0f;
                     gs.Shown = false;
                     gs.FollowPlaced = false;
+                    gs.FollowOffset = 0f;
+                    gs.FollowOffsetX = 0f;
                     gs.HasLastHead = false;
                     gs.Channels.Clear();
                 }
             }
         }
 
-        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false)
+        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false, ModWindows windows = null)
         {
             if (!Attach()) return;
             HandleTransitions(battle, s.World.Map);
@@ -387,11 +389,12 @@ namespace FFXU.Modding
             bool hasBossBand = false;
             Rect bossBand = default;
 
-            // Collect live battle HUD avoid rects (zero alloc)
-            _hudAvoid.Clear();
-            if (battle) BattleHudView.CollectAvoidRects(_rootLayer, _hudAvoid);
-            int hudCount = Math.Min(_hudAvoid.Count, _hudAvoidArr.Length);
-            for (int i = 0; i < hudCount; i++) _hudAvoidArr[i] = _hudAvoid[i];
+            // Collect live directional HUD keep-outs (battle HUD chrome + top-left FPS/boosters + anchored mod windows; zero alloc)
+            _hudKeepOuts.Clear();
+            HudAvoidance.CollectChromeKeepOuts(_rootLayer, battle, includeMinimap: false, _hudKeepOuts);
+            windows?.CollectAnchoredKeepOuts(_rootLayer, _hudKeepOuts);
+            int hudCount = Math.Min(_hudKeepOuts.Count, _hudKeepOutArr.Length);
+            for (int i = 0; i < hudCount; i++) _hudKeepOutArr[i] = _hudKeepOuts[i];
 
             // Pass 1: evaluate fades, triggers, and screen-anchored groups (including boss band)
             int shownGroups = 0, shownBars = 0, shownPlates = 0;
@@ -412,7 +415,7 @@ namespace FFXU.Modding
                 if (g.SwapSeq != gs.SeenSwapSeq) { gs.SeenSwapSeq = g.SwapSeq; gs.SwapStart = animNow; }
                 ComputeShake(gs, animNow);
 
-                if (gs.Alpha <= 0.002f) { gs.FollowPlaced = false; continue; }
+                if (gs.Alpha <= 0.002f) { gs.FollowPlaced = false; gs.FollowOffset = 0f; gs.FollowOffsetX = 0f; continue; }
 
                 if (g.Follow >= 0)
                 {
@@ -453,6 +456,7 @@ namespace FFXU.Modding
                             Height = h,
                             Depth = depth,
                             PrevOffset = gs.FollowOffset,
+                            PrevOffsetX = gs.FollowOffsetX,
                             WasPlaced = gs.FollowPlaced,
                         };
                         followCount++;
@@ -496,7 +500,8 @@ namespace FFXU.Modding
             {
                 var firstG = _followGroups[0].Model;
                 float motion = HudFollowLayout.EaseAlpha(dt);
-                int placed = HudFollowLayout.Place(_followIn, followCount, _hudAvoidArr, hudCount, hasBossBand, bossBand,
+                int placed = HudFollowLayout.Place(_followIn, followCount,
+                    new ReadOnlySpan<HudKeepOut>(_hudKeepOutArr, 0, hudCount), hasBossBand, bossBand,
                     _canvasW, _canvasH, firstG.Gap * scale, 8f * scale, firstG.Overlap, firstG.AvoidHud, firstG.HudFadeAlpha,
                     motion, _followOut);
                 for (int i = 0; i < followCount; i++) _followGroups[i].FollowPlaced = false;
@@ -506,6 +511,7 @@ namespace FFXU.Modding
                     var gs = _followGroups[o.Slot];
                     gs.DrawnRect = o.Rect;
                     gs.FollowOffset = o.Offset;
+                    gs.FollowOffsetX = o.OffsetX;
                     gs.FollowPlaced = true;
                     gs.FollowAlpha = o.Alpha;
                     gs.Shown = true;
@@ -2135,11 +2141,14 @@ namespace FFXU.Modding
                 // Keep centered between left margin and CTB bar on the right (matching HpBarLayout)
                 float leftBound = 24f * s;
                 float rightBound = _canvasW * (1630f / 1920f) - 12f * s;
-                for (int i = 0; i < _hudAvoid.Count; i++)
+                for (int i = 0; i < _hudKeepOuts.Count; i++)
                 {
-                    var r = _hudAvoid[i];
-                    if (r.xMin > _canvasW * 0.65f && r.yMin < _canvasH * 0.35f)
+                    var k = _hudKeepOuts[i];
+                    var r = k.Bounds;
+                    if (k.Dir == HudAvoidDir.Left && r.xMin > _canvasW * 0.65f && r.yMin < _canvasH * 0.35f)
                         rightBound = Mathf.Min(rightBound, r.xMin - 12f * s);
+                    else if (k.Dir == HudAvoidDir.Right && r.xMax < _canvasW * 0.35f && r.yMin < _canvasH * 0.35f && r.yMax > g.Y * s)
+                        leftBound = Mathf.Max(leftBound, r.xMax + 12f * s);
                 }
                 float cx = _canvasW * 0.5f;
                 float half = Mathf.Min(cx - leftBound, rightBound - cx);
@@ -2792,6 +2801,30 @@ namespace FFXU.Modding
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Lane B349: appends live keep-out rectangles of all currently shown API 14 HUD groups (boss bar, fiend
+        /// plates, helper plates) in <paramref name="dstLayer"/>'s local coordinates so battler-following mod windows
+        /// smoothly avoid them. Zero heap allocations.
+        /// </summary>
+        internal void CollectDrawnKeepOuts(VisualElement dstLayer, List<HudKeepOut> into)
+        {
+            if (_rootLayer == null || dstLayer == null || into == null) return;
+            var groups = _host.HudGroups;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                if (!_groups.TryGetValue(groups[i], out var gs) || !gs.Shown || gs.Alpha <= 0.01f) continue;
+                Rect r = gs.DrawnRect;
+                if (r.width <= 1f || r.height <= 1f) continue;
+                if (!ReferenceEquals(_rootLayer, dstLayer))
+                {
+                    var wb = _rootLayer.LocalToWorld(r);
+                    r = dstLayer.WorldToLocal(wb);
+                }
+                if (r.width > 1f && r.height > 1f)
+                    into.Add(new HudKeepOut(r, HudAvoidDir.Vertical, screenEdge: false));
+            }
         }
 
         internal bool TryGetGroupShown(string modId, string groupId, out Rect drawn, out float alpha)

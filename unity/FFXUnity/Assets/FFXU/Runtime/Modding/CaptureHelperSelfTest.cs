@@ -31,10 +31,13 @@ namespace FFXU.Modding
     internal sealed class CaptureHelperSelfTest : MonoBehaviour
     {
         private const string ModId = "capture-helper";
+        private const string BossBarsId = "boss-bars";
+        private const string EncountersId = "encounters";
 
         private string _mode = "";
         private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
         private int _costSeconds;
+        private bool _withBossBars, _withEncounters, _fieldShot, _forceClassic;
         private bool _started, _finish;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -53,6 +56,11 @@ namespace FFXU.Modding
                 : Path.IsPathRooted(shotsArg) ? shotsArg : Path.Combine(Paths.Data, shotsArg);
             test._shotTag = GameSettings.Arg("capture-shot-tag") ?? "";
             test._costSeconds = GameSettings.Int("capture-cost", 0);
+            var cmdArgs = Environment.GetCommandLineArgs();
+            test._withBossBars = GameSettings.HasFlag(cmdArgs, "capture-with-boss-bars");
+            test._withEncounters = GameSettings.HasFlag(cmdArgs, "capture-with-encounters");
+            test._fieldShot = GameSettings.HasFlag(cmdArgs, "capture-field-shot");
+            test._forceClassic = GameSettings.HasFlag(cmdArgs, "capture-classic");
             try { test.PrepareFolders(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -64,23 +72,42 @@ namespace FFXU.Modding
             ModRuntime.StoreOverride = test._stores;
         }
 
+        private static void CopyDir(string src, string dst)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (var file in Directory.GetFiles(src))
+                if (!file.EndsWith(".meta", StringComparison.Ordinal))
+                    File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), true);
+            foreach (var sub in Directory.GetDirectories(src))
+                CopyDir(sub, Path.Combine(dst, Path.GetFileName(sub)));
+        }
+
+        private void CopyBundledEnabled(string id, bool requireDisabled)
+        {
+            string src = Path.Combine(Application.streamingAssetsPath, "mods", id);
+            if (!Directory.Exists(src)) throw new IOException($"missing bundled mod folder {src}");
+            string dst = Path.Combine(_bundled, id);
+            CopyDir(src, dst);
+            string toml = Path.Combine(dst, "mod.toml");
+            if (File.Exists(toml))
+            {
+                string text = File.ReadAllText(toml);
+                if (requireDisabled && !text.Contains("enabled = false"))
+                    throw new IOException($"the bundled {id}'s mod.toml lacks 'enabled = false'");
+                if (text.Contains("enabled = false"))
+                    File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
+            }
+        }
+
         private void PrepareFolders()
         {
             foreach (var dir in new[] { _folder, _bundled, _stores })
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             Directory.CreateDirectory(_folder);
             Directory.CreateDirectory(_shots);
-            string src = Path.Combine(Application.streamingAssetsPath, "mods", ModId);
-            if (!Directory.Exists(src)) throw new IOException($"missing bundled mod folder {src}");
-            string dst = Path.Combine(_bundled, ModId);
-            Directory.CreateDirectory(dst);
-            foreach (var file in Directory.GetFiles(src))
-                if (!file.EndsWith(".meta", StringComparison.Ordinal))
-                    File.Copy(file, Path.Combine(dst, Path.GetFileName(file)));
-            string toml = Path.Combine(dst, "mod.toml");
-            string text = File.ReadAllText(toml);
-            if (!text.Contains("enabled = false")) throw new IOException("the bundled capture-helper's mod.toml lacks 'enabled = false'");
-            File.WriteAllText(toml, text.Replace("enabled = false", "enabled = true"));
+            CopyBundledEnabled(ModId, requireDisabled: true);
+            if (_withBossBars) CopyBundledEnabled(BossBarsId, requireDisabled: false);
+            if (_withEncounters) CopyBundledEnabled(EncountersId, requireDisabled: false);
         }
 
         private void Update()
@@ -90,13 +117,23 @@ namespace FFXU.Modding
             StartCoroutine(Run(host));
         }
 
+        private static bool HasCaptureRow(ModWindow w, int arenaId, int index)
+        {
+            if (w == null) return false;
+            string id = arenaId >= 0 ? "a" + arenaId : "i" + index;
+            for (int i = 0; i < w.Count; i++)
+                if (string.Equals(w.Items[i].Id, id, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
         private static string Describe(ModRuntime mods)
         {
             var s = mods.State;
+            var cap = mods.Window(ModId, "capture");
             var enemies = new List<string>();
             foreach (var b in s.Battlers)
                 if (b.Enemy)
-                    enemies.Add($"#{b.Index}(arena={b.ArenaId},captures={b.Captures},dead={b.Dead},label={(mods.Window(ModId, "cap" + b.Index) != null ? "yes" : "no")})");
+                    enemies.Add($"#{b.Index}(arena={b.ArenaId},captures={b.Captures},dead={b.Dead},row={(HasCaptureRow(cap, b.ArenaId, b.Index) ? "yes" : "no")})");
             return $"battle={s.Battle} known={s.ArenaKnown} ready={s.CaptureReady} members=[{string.Join(",", s.CaptureMembers)}] "
                 + $"weapons=[{string.Join(",", s.CaptureWeapons)}] enemies=[{string.Join(", ", enemies)}] shown={mods.WindowsShown}";
         }
@@ -114,6 +151,7 @@ namespace FFXU.Modding
         {
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 180);
             if (_mode != "capture" && _mode != "no-capture") { Finish(false, $"unknown mode '{_mode}' (use capture or no-capture)"); yield break; }
+            if (_forceClassic) FFXU.Runtime.Looks.LiveLook.Set(true, "selftest-capture-helper");
 
             ModRuntime mods = null;
             double modWait = Time.realtimeSinceStartupAsDouble;
@@ -150,6 +188,11 @@ namespace FFXU.Modding
             Debug.Log("ffx selftest capture-helper: field: " + Describe(mods));
             if (FFXU.Interop.FfxGame.MissingNative is { Length: > 0 } missing) { Finish(false, missing); yield break; }
             if (!mods.State.ArenaKnown) { Finish(false, "the arena list was not read in the field: " + Describe(mods)); yield break; }
+            if (_fieldShot)
+            {
+                for (int i = 0; i < 15; i++) yield return null;
+                yield return Shot((string.IsNullOrEmpty(_shotTag) ? _mode : _shotTag) + "-field");
+            }
 
             if (_mode == "capture")
             {
@@ -181,12 +224,13 @@ namespace FFXU.Modding
             foreach (var line in host.Game.RequestResults()) Debug.Log("ffx selftest capture-helper: native: " + line);
             Debug.Log("ffx selftest capture-helper: battle ready: " + Describe(mods));
 
-            if (mods.Host.Handles(ModEvent.Update) || mods.Host.Handles(ModEvent.Frame))
+            if (!_withBossBars && !_withEncounters && (mods.Host.Handles(ModEvent.Update) || mods.Host.Handles(ModEvent.Frame)))
             { Finish(false, "capture-helper still holds an update or frame handler"); yield break; }
 
             bool wantReady = _mode == "capture";
             if (mods.State.CaptureReady != wantReady)
             { Finish(false, $"expected ready={wantReady}: " + Describe(mods)); yield break; }
+            var capWin = mods.Window(ModId, "capture");
             int enemies = 0, labels = 0, arena = 0;
             foreach (var b in mods.State.Battlers)
             {
@@ -194,13 +238,13 @@ namespace FFXU.Modding
                 enemies++;
                 if (b.ArenaId >= 0) arena++;
                 bool want = wantReady && !b.Dead && b.ArenaId >= 0 && b.Captures < FFXU.Interop.FfxGame.CaptureMax;
-                bool has = mods.Window(ModId, "cap" + b.Index) != null;
-                if (want != has) { Finish(false, $"enemy #{b.Index}: label {(has ? "shown" : "missing")}: " + Describe(mods)); yield break; }
+                bool has = HasCaptureRow(capWin, b.ArenaId, b.Index);
+                if (want != has) { Finish(false, $"enemy #{b.Index}: capture row {(has ? "shown" : "missing")}: " + Describe(mods)); yield break; }
                 if (has) labels++;
             }
             if (enemies == 0) { Finish(false, "no enemies in the battle"); yield break; }
-            if (wantReady && labels == 0) { Finish(false, "no label shown (no arena fiend under 10 in this battle?): " + Describe(mods)); yield break; }
-            if (!wantReady && mods.WindowsShown != 0) { Finish(false, "windows shown without a capture weapon: " + Describe(mods)); yield break; }
+            if (wantReady && (capWin == null || labels == 0)) { Finish(false, "no capture panel shown (no arena fiend under 10 in this battle?): " + Describe(mods)); yield break; }
+            if (!wantReady && capWin != null) { Finish(false, "capture panel shown without a capture weapon: " + Describe(mods)); yield break; }
             yield return Shot(string.IsNullOrEmpty(_shotTag) ? _mode : _shotTag);
 
             var costLines = new List<string>();
