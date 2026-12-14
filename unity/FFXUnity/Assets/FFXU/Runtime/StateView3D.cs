@@ -335,7 +335,7 @@ namespace FFXU.Runtime
             // The new room's characters start loading with the map, hidden, so the reveal is not waiting on them.
             if (MapLevel != s.World.Level) PrepareIncoming(view);
             UpdateMap(s, view);
-            _prefetch.Tick(_library, host.Game, s, MapLevel, _parkedAssetLevel);
+            _prefetch.Tick(_library, host.Game, s, MapLevel, _mapAssetLevel, _parkedAssetLevel);
             // Keep the previous world and its camera until the incoming map is ready.
             if (MapLevel != s.World.Level)
             {
@@ -591,7 +591,13 @@ namespace FFXU.Runtime
                 }
                 else
                 {
-                    if (model != null) { model.DisposeSkirts(); Destroy(model.Root); _library!.Unload("map", _loadingAssetLevel); }
+                    if (model != null)
+                    {
+                        model.DisposeSkirts();
+                        Destroy(model.Root);
+                        if (_loadingAssetLevel != _mapAssetLevel && _loadingAssetLevel != _parkedAssetLevel)
+                            _library!.Unload("map", _loadingAssetLevel);
+                    }
                     _loadingMap = null;
                 }
             }

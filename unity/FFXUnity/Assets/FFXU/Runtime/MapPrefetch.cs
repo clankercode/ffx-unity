@@ -48,10 +48,10 @@ namespace FFXU.Runtime
             return false;
         }
 
-        internal void Tick(ClassicLibrary library, FfxGame game, Snapshot s, string shown, string parkedAssetLevel = "")
+        internal void Tick(ClassicLibrary library, FfxGame game, Snapshot s, string shown, string shownAssetLevel = "", string parkedAssetLevel = "")
         {
             var w = s.World;
-            string shownAsset = LocalizedAssets.MapLevel(shown, w.Language);
+            string shownAsset = shownAssetLevel.Length > 0 ? shownAssetLevel : LocalizedAssets.MapLevel(shown, w.Language);
 
             // 1. As soon as MapChange names the destination map (1.5-2.2s before World.Level flips),
             // start importing its .glb/.map2d immediately and begin glTFast read once cached on disk.

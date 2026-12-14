@@ -33,12 +33,30 @@ namespace FFXU.Runtime
         internal static string MapLevel(string level, int language)
         {
             if (string.IsNullOrEmpty(level)) return level ?? "";
+            // Zero-allocation fast path for the canonical live World.Level called every frame by StateView3D.
+            if (string.Equals(level, "/map/hiku/hiku21/", StringComparison.Ordinal))
+                return Hiku21LevelForLanguage(language);
             int idx = level.IndexOf("hiku21", StringComparison.OrdinalIgnoreCase);
             if (idx < 0) return level;
             string replacement = Hiku21NameForLanguage(language);
             if (string.Equals(replacement, "hiku21", StringComparison.Ordinal)) return level;
             return level.Substring(0, idx) + replacement + level.Substring(idx + 6);
         }
+
+        private static string Hiku21LevelForLanguage(int language) => language switch
+        {
+            0 => "/map/hiku/hiku21/",
+            1 => "/map/hiku/hiku22/",
+            2 => "/map/hiku/hiku24/",
+            3 => "/map/hiku/hiku26/",
+            4 => "/map/hiku/hiku23/",
+            5 => "/map/hiku/hiku25/",
+            9 => "/map/hiku/hiku29/",
+            10 => "/map/hiku/hiku28/",
+            11 => "/map/hiku/hiku30/",
+            18 => "/map/hiku/hiku27/",
+            _ => "/map/hiku/hiku21/",
+        };
 
         /// <summary>
         /// The 6-byte replacement for <c>"hiku21"</c> from <c>FFX.exe</c>'s <c>graphicFieldMapLoad</c> jump table
