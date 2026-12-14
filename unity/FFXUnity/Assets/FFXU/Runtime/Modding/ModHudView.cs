@@ -1394,6 +1394,11 @@ namespace FFXU.Modding
                     if (string.Equals(tx.FloatChannel, chName, StringComparison.Ordinal))
                     {
                         defAx = HudGeom.FloatChannelAnchorX(gr, tx, s);
+                        if (tx.Align == 2 && !string.IsNullOrEmpty(tx.Suffix)
+                            && _texts.TryGetValue(tx, out var lts) && lts.SuffixMeasuredWidth > 1f)
+                        {
+                            defAx = gr.xMax + tx.X * s - lts.SuffixMeasuredWidth - 2f * s;
+                        }
                         defAy = gr.y + tx.Y * s;
                         break;
                     }

@@ -1196,10 +1196,10 @@ namespace FFXU.Modding
         public const float NameLowMix = 0.22f;
         public const float NameBotMix = 0.42f;
 
-        // Blade & glass design constants
+        // Blade & glass design constants (GlassFrostTopAlpha calibrated for Unity Linear-space blending to match sRGB 0.16)
         public const float BladeY0 = 77f, BladeY1 = 93f, BladeHeight = 16f, BladeTip = 16f, BladeRim = 3f;
         public const float GlassWashAlpha = 0.48f, GlassTintMix = 0.42f, GlassTintWashAlpha = 0.52f;
-        public const float GlassFrostTopAlpha = 0.16f, GlassShadeBottomAlpha = 0.30f;
+        public const float GlassFrostTopAlpha = 0.06f, GlassShadeBottomAlpha = 0.30f;
 
         /// <summary>Fill pass outline width is always zero so SDF outlines never eat inward into thin glyph strokes.</summary>
         public const float FillOutlineWidth = 0f;

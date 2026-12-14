@@ -192,6 +192,15 @@ namespace FFXU.Modding
                 yield break;
             }
 
+            if (GameSettings.Arg("party") is { Length: 16 } partyHex)
+            {
+                var bytes = new byte[8];
+                for (int i = 0; i < 8; i++) bytes[i] = Convert.ToByte(partyHex.Substring(2 * i, 2), 16);
+                Debug.Log(host.Game.SetBattleParty(bytes)
+                    ? $"ffx selftest boss-bars: battle party {partyHex}"
+                    : "ffx selftest boss-bars: --party not written");
+            }
+
             if (!host.Game.RequestBattle(f, g, n))
             {
                 Finish(false, $"RequestBattle({f},{g},{n}) refused: {host.Game.LastError}");
@@ -319,7 +328,12 @@ namespace FFXU.Modding
                             {
                                 sawDrop = true;
                                 Debug.Log($"ffx selftest boss-bars: attack hit! hp {beforeHp}->{hpNow} fill={fNow:F3} chip={cNow:F3}");
-                                if (clip == null) yield return Shot(_shotTag + "-hit");
+                                if (clip == null)
+                                {
+                                    // Let the damage float rise clear of the HP digits while the chip is still in its 0.60 s hold
+                                    yield return new WaitForSecondsRealtime(0.28f);
+                                    yield return Shot(_shotTag + "-hit");
+                                }
                                 break;
                             }
                         }
