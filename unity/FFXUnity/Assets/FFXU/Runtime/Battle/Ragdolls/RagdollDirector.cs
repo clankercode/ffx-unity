@@ -811,12 +811,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             Vector3? attackerPos = attackerActor != null && GameStateView.Drawn(attackerActor) ? GameStateView.FieldPoint(attackerActor.Position) : (Vector3?)null;
             foreach (var n in s.Effects.Numbers)
             {
-                if (n.Colour == 1 || n.Value <= 0) continue;
-                bool seen = false;
-                foreach (var o in prev.Effects.Numbers) if (o.Battler == n.Battler && o.Value == n.Value && o.Word == n.Word) { seen = true; break; }
                 var directBody = Find(n.Battler);
-                bool catchupLethal = seen && directBody is { Limp: true, Pushes: 0 } && s.Update - directBody.KoUpdate <= 4 && n.Age <= 6;
-                if (!catchupLethal && (seen || n.Age > 3)) continue;
+                var (push, catchupLethal) = ClassifyHitNumber(
+                    n, s.Effects.Numbers, prev.Effects.Numbers,
+                    directBody is { Limp: true }, directBody?.Pushes ?? 0,
+                    s.Update, directBody?.KoUpdate ?? 0);
+                if (!push) continue;
                 if (BattleHudView.ActorOf(s, n.Battler) is not { } target) continue;
                 var targetPos = GameStateView.FieldPoint(target.Position);
                 int maxHp = MaxHpOf(s, n.Battler);
@@ -838,6 +838,54 @@ namespace FFXU.Runtime.Battle.Ragdolls
                     Blast(targetPos, 90f, splashSpeed, $"a {(physical ? "physical" : "magic")} hit of {n.Value} on battler {n.Battler}");
                 }
             }
+        }
+
+        /// <summary>
+        /// Lane B334: whether a floating battle number represents a live HP-damage hit (excludes heals Colour=1,
+        /// overkill text Colour=2, MP damage Word=0x3a, Miss/Immune/Overkill words Word!=0, zero-digit/non-positive
+        /// entries, and expired numbers).
+        /// </summary>
+        internal static bool IsHpDamageHit(BattleNumber n) =>
+            n.Colour == 0 && n.Word == 0 && n.Digits > 0 && n.Value > 0 && (n.Life == 0 || n.Age < n.Life);
+
+        /// <summary>
+        /// Lane B334: classifies a floating battle number for ragdoll impulse delivery. Matches previous numbers only
+        /// when <c>o.Age &lt; n.Age</c> so multi-hit attacks with repeated identical damage values are not dropped, and
+        /// limits lethal catch-up to the youngest valid HP hit on that battler so an earlier non-lethal hit cannot
+        /// steal <c>Pushes == 0</c>. Pure and 0 B allocation.
+        /// </summary>
+        internal static (bool Push, bool CatchupLethal) ClassifyHitNumber(
+            BattleNumber n,
+            List<BattleNumber> current,
+            List<BattleNumber> previous,
+            bool isLimpDirect,
+            int directPushes,
+            uint update,
+            uint koUpdate)
+        {
+            if (!IsHpDamageHit(n)) return (false, false);
+            bool seen = false;
+            for (int i = 0; i < previous.Count; i++)
+            {
+                var o = previous[i];
+                if (o.Battler == n.Battler && o.Value == n.Value && o.Word == n.Word && o.Colour == n.Colour && o.Age < n.Age)
+                {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen && n.Age <= 3) return (true, false);
+            if (isLimpDirect && directPushes == 0 && update >= koUpdate && update - koUpdate <= 4 && n.Age <= 6)
+            {
+                for (int i = 0; i < current.Count; i++)
+                {
+                    var other = current[i];
+                    if (other.Battler == n.Battler && IsHpDamageHit(other) && other.Age < n.Age)
+                        return (false, false);
+                }
+                return (true, true);
+            }
+            return (false, false);
         }
 
         private static int MaxHpOf(Snapshot s, int battler)
@@ -886,7 +934,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // lane B278: a push from a place, reach or speed PhysX can't take is not given (a NaN kick crashes the step)
             if (RagdollGuard.On && (!RagdollGuard.Place(at) || !RagdollGuard.Finite(reach) || !RagdollGuard.Finite(speed) || reach <= 0)) return;
             bool any = false;
-            float loggedSpeed = speed;
+            float loggedSpeed = 0f;
             foreach (var body in _bodies)
             {
                 if (body.Rig is not { } rig || body.Returning || rig.Broken != null) continue;
@@ -906,7 +954,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 rig.Parts[0].Body.AddTorque(Vector3.Cross(Vector3.up, dir) * (5f * falloff), ForceMode.VelocityChange);
                 body.Pushes++;
                 body.PushedSpeed = Mathf.Max(body.PushedSpeed, kick.magnitude);
-                if (isDirect) loggedSpeed = bodySpeed;
+                loggedSpeed = Mathf.Max(loggedSpeed, bodySpeed);
                 any = true;
             }
             if (!any) return;

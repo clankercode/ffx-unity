@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using FFXU.Api;
 using FFXU.Runtime;
 using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Battle.Ragdolls;
@@ -1306,6 +1307,58 @@ namespace FFXU.Tests
                 }
                 long used = AllocCounter.Since(b0);
                 Assert.That(used, Is.EqualTo(0), $"HitPushSpeed/HitPushDirection must allocate 0 B (got {used} B, {acc}, {v})");
+            }
+        }
+
+        [Test]
+        public void HitNumberClassificationHandlesMultiHitMissesMpAndCatchup()
+        {
+            static BattleNumber Num(byte battler, int value, byte digits, byte colour, byte word, byte age, byte life = 30) =>
+                new BattleNumber { Battler = battler, Value = value, Digits = digits, Colour = colour, Word = word, Age = age, Life = life };
+
+            var empty = new List<BattleNumber>();
+
+            // Miss, Immune, Overkill text, MP loss, Heal, 0-damage, and expired numbers never push
+            var ignored = new List<BattleNumber>
+            {
+                Num(1, -1, 0, 0, 0x3b, 0),   // Miss
+                Num(1, -1, 0, 0, 0x3c, 0),   // Immune
+                Num(1, -1, 0, 2, 0x3d, 0),   // Overkill word
+                Num(1, 120, 3, 0, 0x3a, 0),  // MP drain (value > 0, colour 0, word 0x3a)
+                Num(1, 1500, 4, 1, 0, 0),    // Heal (colour 1)
+                Num(1, 0, 1, 0, 0, 0),       // 0 damage
+                Num(1, 999, 3, 0, 0, 30, 30), // Expired (Age >= Life)
+            };
+            foreach (var n in ignored)
+                Assert.That(RagdollDirector.ClassifyHitNumber(n, ignored, empty, true, 0, 100, 100).Push, Is.False,
+                    $"non-HP-damage number (val={n.Value} col={n.Colour} word=0x{n.Word:x} age={n.Age}) must not push");
+
+            // Multi-hit with repeated identical damage values (e.g. 9999 then 9999): second hit (Age=0) is not shadowed by first (Age=3 -> 4)
+            var prevMulti = new List<BattleNumber> { Num(1, 9999, 4, 0, 0, 3) };
+            var curMulti = new List<BattleNumber> { Num(1, 9999, 4, 0, 0, 4), Num(1, 9999, 4, 0, 0, 0) };
+            Assert.That(RagdollDirector.ClassifyHitNumber(curMulti[0], curMulti, prevMulti, true, 1, 105, 100).Push, Is.False, "aged first hit stays seen");
+            var secondHit = RagdollDirector.ClassifyHitNumber(curMulti[1], curMulti, prevMulti, true, 1, 105, 100);
+            Assert.That(secondHit.Push, Is.True, "second identical multi-hit (Age=0) must push");
+            Assert.That(secondHit.CatchupLethal, Is.False);
+
+            // Multi-hit lethal catch-up: earlier non-lethal hit (Age=4) must yield to the younger lethal hit (Age=1)
+            var prevCatchup = new List<BattleNumber> { Num(1, 100, 3, 0, 0, 3), Num(1, 2500, 4, 0, 0, 0) };
+            var curCatchup = new List<BattleNumber> { Num(1, 100, 3, 0, 0, 4), Num(1, 2500, 4, 0, 0, 1) };
+            Assert.That(RagdollDirector.ClassifyHitNumber(curCatchup[0], curCatchup, prevCatchup, true, 0, 110, 110).Push, Is.False,
+                "older non-lethal hit must not steal catch-up push");
+            var lethalCatchup = RagdollDirector.ClassifyHitNumber(curCatchup[1], curCatchup, prevCatchup, true, 0, 110, 110);
+            Assert.That(lethalCatchup.Push, Is.True, "youngest lethal hit delivers catch-up push");
+            Assert.That(lethalCatchup.CatchupLethal, Is.True);
+
+            // Zero allocations per call
+            if (AllocCounter.Available)
+            {
+                var r = RagdollDirector.ClassifyHitNumber(curMulti[1], curMulti, prevMulti, true, 1, 105, 100);
+                long b0 = AllocCounter.TotalBytes();
+                for (int i = 0; i < 1000; i++)
+                    r = RagdollDirector.ClassifyHitNumber(curCatchup[i & 1], curCatchup, prevCatchup, true, 0, 110, 110);
+                long used = AllocCounter.Since(b0);
+                Assert.That(used, Is.EqualTo(0), $"ClassifyHitNumber must allocate 0 B (got {used} B, {r})");
             }
         }
     }
