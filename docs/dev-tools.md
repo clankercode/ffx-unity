@@ -154,7 +154,14 @@
   where the pool's own count of free workers says some 1550; the stock file is asked for on a thread of its own: the
   picture must still come within 5 s), and `--movie-import-on-pool` with it asks for the file on that pool, as before
   lane B223 (a read that brings nothing, ended by the limit; take S well past that, 40 or more, so the pool is still
-  filled when the movie ends); `--movie-shots=DIR` asks for pictures of the window
+  filled when the movie ends); lane B347: `--movie-reload-at=S` (0.5) loads the run's developer save (`--devsave`)
+  again S seconds after its movie opened, while that movie's stock file is still read (use it with
+  `--movie-slow-import=6`, which keeps the read going), as the owner's quick load over `SIN_us` did; the view closes
+  over the read, the save's movie opens again and the check's rules then hold for it (its picture must come). Before
+  the lane the gate of the one ask stayed shut for the rest of the run and the second open showed its card and ended
+  at 10 s. A movie open 3 s (`MovieView.AskWatchSeconds`) with no read of its file going on, no replacement and its
+  decoder not asked to prepare logs `open N s with no read of its stock file going on (...)` with the gate's state and
+  asks for the file anyway (never beside a read still going on); `--movie-shots=DIR` asks for pictures of the window
   while the still shows (`NAME-still-Card.png`, `NAME-still-Frame.png`), of the picture that follows it
   (`NAME-picture-after-the-still.png`), without a still, of the picture a second in (`NAME-picture.png`) and, with
   `--movie-fill-pool`, of the window 2 s after the fill ended (`after-the-fill.png`); the
