@@ -32,6 +32,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public bool Open => _open;
         public MenuList? Rows => null;
         public VisualElement? StripHost => null;
+        public bool HasOwnBackButton => true;
 
         protected readonly VisualElement Layer, Panel, Body, LeftColumn, RightColumn;
         protected readonly Label TitleLabel, Badge;

@@ -232,12 +232,21 @@ namespace FFXU.Modding
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-04-unlocked-all.png"));
 
             // 4. Open airship Password screen -> verify helper window stays shown beside it & toggle Show passwords
-            yield return TapKey(host, DownScan, 0.35f);
+            for (int tries = 0; tries < 4; tries++)
+            {
+                yield return TapKey(host, DownScan, 0.45f);
+                var w1 = WindowMessage(host.View.Current, 1);
+                if (w1 != null && BytesHash(w1) != mainW1Hash) break;
+            }
             yield return TapKey(host, ConfirmScan, 0.55f); // opens Al Bhed riddles box (Window 0)
-            yield return TapKey(host, ConfirmScan, 0.45f); // confirms box -> opens NameEntry password screen
             waitUntil = Time.realtimeSinceStartupAsDouble + 8.0;
             while (Time.realtimeSinceStartupAsDouble < waitUntil && Ui.Instance?.NameEntry?.Open != true)
-                yield return null;
+            {
+                if (WindowMessage(host.View.Current, 0) != null)
+                    yield return TapKey(host, ConfirmScan, 0.5f);
+                else
+                    yield return null;
+            }
             if (Ui.Instance?.NameEntry?.Open != true)
             {
                 Finish(false, "password screen (NameEntry) did not open");
@@ -285,35 +294,58 @@ namespace FFXU.Modding
                 if (cur != null && (IsLayerShown(cur, 10) || IsLayerShown(cur, 11))) break;
                 yield return null;
             }
-            yield return new WaitForSecondsRealtime(0.5f);
+            yield return new WaitForSecondsRealtime(0.4f);
+
+            // Scroll to the newly unlocked bottom of the destination list (Up wraps from row 0 to the last row,
+            // which after Unlock All is a newly unlocked Search/Password destination; if Up didn't move, scroll Down).
+            var listW1Before = WindowMessage(host.View.Current, 1);
+            ulong listW1Hash = listW1Before != null ? BytesHash(listW1Before) : 0;
+            yield return TapKey(host, UpScan, 0.35f);
+            var listW1AfterUp = WindowMessage(host.View.Current, 1);
+            if (listW1Before != null && listW1AfterUp != null && BytesHash(listW1AfterUp) == listW1Hash)
+            {
+                for (int step = 0; step < 20; step++)
+                    yield return TapKey(host, DownScan, 0.12f);
+            }
+            yield return new WaitForSecondsRealtime(0.4f);
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-06-list-unlocked.png"));
 
-            // 6. Fly to unlocked Omega Ruins (list wraps: Up x3 from row 0 -> Zanarkand Ruins -> Mt. Gagazet -> Omega Ruins)
-            yield return TapKey(host, UpScan, 0.3f);
-            yield return TapKey(host, UpScan, 0.3f);
-            yield return TapKey(host, UpScan, 0.35f);
-            yield return TapKey(host, ConfirmScan, 0.55f); // Proceed?
-            yield return TapKey(host, ConfirmScan, 0.55f); // Yes -> fly!
+            // 6. Fly to the highlighted newly unlocked destination
+            yield return TapKey(host, ConfirmScan, 0.55f); // Confirm destination
+            yield return TapKey(host, ConfirmScan, 0.55f); // Confirm travel
 
             waitUntil = Time.realtimeSinceStartupAsDouble + 25.0;
             while (Time.realtimeSinceStartupAsDouble < waitUntil)
             {
                 var cur = host.View.Current;
-                if (cur != null && cur.World.Map == 258 && cur.World.PlayerControl && !cur.World.MapChange && !cur.World.SceneLoading
+                if (cur != null && cur.World.Map != 382 && cur.World.Map != 0 && cur.World.PlayerControl
+                    && !cur.World.MapChange && !cur.World.SceneLoading
                     && StateView3D.Instance?.MapLevel == cur.World.Level)
                     break;
                 yield return null;
             }
             UserSettings.Current.AllowCheatMods = savedAllow;
             var landed = host.View.Current;
-            if (landed == null || landed.World.Map != 258)
+            if (landed == null || !IsNewlyUnlockedDiscoverable(landed.World.Map, maskBefore))
             {
-                Finish(false, $"did not land on Omega Ruins (map 258); current map={landed?.World.Map} ({landed?.World.Level})");
+                Finish(false, $"did not land on a newly unlocked discoverable destination (maskBefore=0x{maskBefore:x3}); current map={landed?.World.Map} ({landed?.World.Level})");
                 yield break;
             }
             yield return new WaitForSecondsRealtime(0.7f);
-            yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-07-flew-omega-ruins.png"));
+            yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-07-flew-unlocked.png"));
             Finish(true, $"full ok: mask=0x{game.AirshipDestinations():x3}, landed map={landed.World.Map} ({landed.World.Level}), helperHiddenAfterLanding={!rt.IsWindowShown(ModId, ModId)}");
+        }
+
+        private static bool IsNewlyUnlockedDiscoverable(int map, int maskBefore)
+        {
+            return (map == 49 && (maskBefore & (1 << 0)) == 0)
+                || (map == 258 && (maskBefore & (1 << 2)) == 0)
+                || (map == 21 && ((maskBefore & (1 << 4)) == 0 || (maskBefore & (1 << 6)) == 0))
+                || (map == 92 && (maskBefore & (1 << 5)) == 0)
+                || (map == 22 && (maskBefore & (1 << 7)) == 0)
+                || (map == 58 && (maskBefore & (1 << 8)) == 0)
+                || (map == 254 && (maskBefore & (1 << 9)) == 0)
+                || (map == 137 && (maskBefore & (1 << 10)) == 0);
         }
 
         private IEnumerator TapKey(GameHost host, int scan, float waitAfter)

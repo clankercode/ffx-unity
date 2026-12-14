@@ -71,6 +71,12 @@ namespace FFXU.Modding
         public ModShow Show = ModShow.Field | ModShow.Battle;
         /// <summary>The battler the window floats over (0..31), or -1.</summary>
         public int Follow = -1;
+        /// <summary>
+        /// Lane B349: whether this window smoothly shifts away from standing HUD keep-outs. Defaults to false for
+        /// screen-anchored windows (so fixed-anchor user mods stay exactly where they asked) and true for
+        /// battler-following windows; mods opt in or out via <c>avoid_hud = true|false</c>.
+        /// </summary>
+        public bool AvoidHud;
         /// <summary>API 10 (lane B270): draw without panel chrome (transparent background, no border/padding), for floating icons.</summary>
         public bool Bare;
         public string Title = "";

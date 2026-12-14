@@ -182,17 +182,19 @@ namespace FFXU.Modding
             float width = (float)Clamp(Number(spec, "width", 0), 0, 1600), height = (float)Clamp(Number(spec, "height", 0), 0, 1200);
             var show = Show(spec, m.Manifest.Api >= 17);
             int follow = spec.Get("follow").IsNil() ? -1 : (int)Clamp(Number(spec, "follow", -1), -1, 31);
+            var avoidVal = spec.Get("avoid_hud");
+            bool avoidHud = avoidVal.IsNil() ? follow >= 0 : avoidVal.CastToBool();
             bool bare = m.Manifest.Api >= 10 && spec.Get("bare").CastToBool();
             string title = Clip(Text(spec, "title", ""), TitleLength);
             var onKey = spec.Get("on_key");
             if (!onKey.IsNil() && onKey.Type != DataType.Function && onKey.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.ui.window: on_key must be a function");
             if (w.Anchor != anchor || w.Full != (area == "full") || w.X != x || w.Y != y || w.Width != width || w.Height != height
-                || w.Show != show || w.Follow != follow || w.Bare != bare || w.Title != title)
+                || w.Show != show || w.Follow != follow || w.AvoidHud != avoidHud || w.Bare != bare || w.Title != title)
             {
                 bool bareChanged = w.Bare != bare;
                 w.Anchor = anchor; w.Full = area == "full"; w.X = x; w.Y = y; w.Width = width; w.Height = height;
-                w.Show = show; w.Follow = follow; w.Bare = bare; w.Title = title;
+                w.Show = show; w.Follow = follow; w.AvoidHud = avoidHud; w.Bare = bare; w.Title = title;
                 w.LayoutDirty = true;
                 if (bareChanged)
                 {
