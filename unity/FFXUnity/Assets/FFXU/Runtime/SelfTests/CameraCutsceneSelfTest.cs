@@ -1585,8 +1585,8 @@ namespace FFXU.Runtime
             double every = _tapEvery;
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _lastTap < every) return;
+            if (!SelfTestInput.TapIfIdle(host, Confirm, 2)) return;
             _lastTap = now;
-            host.TapUpdates(Confirm, 2);
         }
 
         /// <summary>The bug report's hold: the game parked at its frame boundary for <paramref name="seconds"/>.</summary>
