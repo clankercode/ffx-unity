@@ -609,8 +609,7 @@ namespace FFXU.Runtime.UI.Battle
                 var bones = skin.bones;
                 part.Mesh.GetBindposes(Binds);
                 for (int k = 0; k < bones.Length && k < Binds.Count; k++)
-                    if (bones[k] != null && bones[k].name.StartsWith(BoneName, System.StringComparison.Ordinal)
-                        && int.TryParse(bones[k].name.Substring(BoneName.Length), out int element) && element < a.Bones.Count)
+                    if (bones[k] != null && StateView3D.BoneDriver.TryParseSkeletonElement(bones[k].name, out int element) && element < a.Bones.Count)
                         Bound.Add((element, Binds[k].inverse.m13, bones[k]));
             }
             Binds.Clear();
@@ -890,8 +889,7 @@ namespace FFXU.Runtime.UI.Battle
                 var bones = skin.bones;
                 part.Mesh.GetBindposes(Binds);
                 for (int k = 0; k < bones.Length && k < Binds.Count; k++)
-                    if (bones[k] != null && bones[k].name.StartsWith(BoneName, System.StringComparison.Ordinal)
-                        && int.TryParse(bones[k].name.Substring(BoneName.Length), out int element))
+                    if (bones[k] != null && StateView3D.BoneDriver.TryParseSkeletonElement(bones[k].name, out int element))
                         Bound.Add((element, Binds[k].inverse.m13, bones[k]));
             }
             Binds.Clear();
@@ -1570,7 +1568,6 @@ namespace FFXU.Runtime.UI.Battle
             Animation.RigReadAudit.NotePortraitBody(mapped: false);
             int element = HeadElement(model);
             if (element < 0) { Debug.Log($"ffx portraits: {model.Root.name} has no head point in its table"); return; }
-            string bone = BoneName + element;
             int count = 0, total = 0;
             Vector3 min = Vector3.positiveInfinity, max = Vector3.negativeInfinity;
             Transform? found = null;
@@ -1579,7 +1576,8 @@ namespace FFXU.Runtime.UI.Battle
                 if (part.Renderer is not SkinnedMeshRenderer skin || !skin.enabled || part.Mesh == null || !part.Mesh.isReadable) continue;
                 var bones = skin.bones;
                 int j = -1;
-                for (int k = 0; k < bones.Length; k++) if (bones[k] != null && bones[k].name == bone) { j = k; break; }
+                for (int k = 0; k < bones.Length; k++)
+                    if (bones[k] != null && StateView3D.BoneDriver.TryParseSkeletonElement(bones[k].name, out int e) && e == element) { j = k; break; }
                 var mesh = part.Mesh;
                 total += mesh.vertexCount;
                 if (j < 0) continue;

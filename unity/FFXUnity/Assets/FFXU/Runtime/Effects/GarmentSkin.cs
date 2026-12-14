@@ -46,8 +46,7 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < bones.Length; i++)
                 for (var t = bones[i]; t != null; t = t.parent)
                 {
-                    string n = t.name;
-                    if (n.StartsWith(NodePrefix, StringComparison.Ordinal) && int.TryParse(n.AsSpan(NodePrefix.Length), out int element)
+                    if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int element)
                         && (element == left || element == right))
                     { depth[i] = t == bones[i] ? (byte)1 : (byte)2; break; }
                 }

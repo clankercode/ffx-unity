@@ -916,15 +916,13 @@ namespace FFXU.Runtime.Looks.ModelDetail
             var localRots = new Quaternion[count];
             var elems = new int[count];
 
-            const string prefix = "SkeletonNode_";
             for (int i = 0; i < count; i++)
             {
                 elems[i] = -1;
                 localRots[i] = Quaternion.identity;
                 if (nodes[i] is not JObject obj) { locals[i] = Matrix4x4.identity; continue; }
                 string? name = GltfExtras.Str(obj["name"]);
-                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(name.AsSpan(prefix.Length), out int e))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(name, out int e))
                     elems[i] = e;
 
                 locals[i] = ReadNodeLocalMatrix(obj, out localTrans[i], out localRots[i]);

@@ -2999,6 +2999,28 @@ namespace FFXU.Runtime
             /// <summary>For the tests: whether the last decode swapped <c>_present</c> into <c>_past</c> instead of recomputing.</summary>
             internal bool LastReusedPast { get; set; }
             internal Looks.ModelDetail.SkeletonRetargetMap? RetargetMap { get; }
+            /// <summary>
+            /// Lane B325: parses a character skeleton node name (<c>SkeletonNode_N</c> or a numbered copy such as
+            /// <c>SkeletonNode2_N</c> on Yunalesca's <c>m130</c> eye/tongue mesh) into its non-negative game bone
+            /// element id. Mirrors <c>ChrMeshInstances_buildSuffixes_006a2390</c>, which reads the number past the
+            /// prefix's <c>_</c> rather than hardcoding <c>"SkeletonNode_"</c>.
+            /// </summary>
+            internal static bool TryParseSkeletonElement(string? name, out int element)
+            {
+                element = -1;
+                const string stem = "SkeletonNode";
+                if (string.IsNullOrEmpty(name) || !name.StartsWith(stem, StringComparison.Ordinal))
+                    return false;
+                int i = stem.Length;
+                while (i < name.Length && name[i] >= '0' && name[i] <= '9') i++;
+                if (i >= name.Length - 1 || name[i] != '_')
+                    return false;
+                int start = i + 1;
+                for (int j = start; j < name.Length; j++)
+                    if (name[j] < '0' || name[j] > '9') return false;
+                return int.TryParse(name.AsSpan(start), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out element) && element >= 0;
+            }
             public BoneDriver(ClassicLibrary.Instance instance, Looks.ModelDetail.SkeletonRetargetMap? retarget = null)
             {
                 RetargetMap = retarget;
@@ -3012,8 +3034,7 @@ namespace FFXU.Runtime
                     if (t == root || t == null) return -1;
                     if (map.TryGetValue(t, out int i)) return i;
                     int parent = Add(t.parent);
-                    const string prefix = "SkeletonNode_";
-                    int rawElement = t.name.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(t.name.AsSpan(prefix.Length), out var e) ? e : -1;
+                    int rawElement = TryParseSkeletonElement(t.name, out var e) ? e : -1;
                     int element = rawElement;
                     Quaternion restRot = t.localRotation;
                     if (retarget != null && rawElement >= 0)
@@ -3265,12 +3286,9 @@ namespace FFXU.Runtime
                 _clipNodeByElement.Clear();
                 _clipRigidNode = Array.Empty<Transform?>();
                 if (_clipBases == null) return;
-                const string prefix = "SkeletonNode_";
                 foreach (var t in InstanceRoot.GetComponentsInChildren<Transform>(true))
                 {
-                    if (!t.name.StartsWith(prefix, StringComparison.Ordinal)
-                        || !int.TryParse(t.name.AsSpan(prefix.Length), out int e) || e < 0
-                        || _clipNodeByElement.ContainsKey(e)) continue;
+                    if (!TryParseSkeletonElement(t.name, out int e) || _clipNodeByElement.ContainsKey(e)) continue;
                     _clipNodeByElement.Add(e, t);
                     if (!_boneElements.ContainsKey(t)) _clipNodes.Add((t, e));
                 }
@@ -3695,13 +3713,11 @@ namespace FFXU.Runtime
             cache.Instance = holder.Instance;
             cache.AllBones.Clear();
             cache.ExtraBones.Clear();
-            const string prefix = "SkeletonNode_";
             var all = holder.Instance.Root.GetComponentsInChildren<Transform>(true);
             for (int i = 0; i < all.Length; i++)
             {
                 var t = all[i];
-                if (!t.name.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                if (!int.TryParse(t.name.AsSpan(prefix.Length), out int elem) || elem < 0) continue;
+                if (!BoneDriver.TryParseSkeletonElement(t.name, out int elem)) continue;
                 if (!cache.AllBones.ContainsKey(elem)) cache.AllBones.Add(elem, t);
                 if (holder.Bones != null && holder.Bones.ElementTransform(elem) == null)
                     cache.ExtraBones.Add((t, elem));
@@ -3832,9 +3848,8 @@ namespace FFXU.Runtime
                 for (int i = 0; i < raw.Length; i++)
                     if (raw[i] == rawElement) return n.Bones.BoneTransform(i);
             }
-            string wanted = "SkeletonNode_" + rawElement;
             foreach (var t in n.Instance.Root.GetComponentsInChildren<Transform>(true))
-                if (t.name == wanted) return t;
+                if (BoneDriver.TryParseSkeletonElement(t.name, out int e) && e == rawElement) return t;
             return null;
         }
         internal void ActorClothStats(ushort slot, out int activeSurfaces, out int activeDisplacements)
@@ -3852,9 +3867,7 @@ namespace FFXU.Runtime
         {
             if (bone != null && _actors.TryGetValue(slot, out var n) && n.Bones != null && n.Bones.TryMappedElement(bone, out element))
                 return element >= 0;
-            const string prefix = "SkeletonNode_";
-            if (bone != null && bone.name.StartsWith(prefix, StringComparison.Ordinal)
-                && int.TryParse(bone.name.AsSpan(prefix.Length), out element))
+            if (bone != null && BoneDriver.TryParseSkeletonElement(bone.name, out element))
                 return true;
             element = -1;
             return false;

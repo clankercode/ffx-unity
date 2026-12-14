@@ -1198,12 +1198,10 @@ namespace FFXU.Runtime.Looks.ModelDetail
         private static Dictionary<int, int> BuildNodeElements(JArray nodes)
         {
             var map = new Dictionary<int, int>();
-            const string prefix = "SkeletonNode_";
             for (int i = 0; i < nodes.Count; i++)
             {
                 string? name = GltfExtras.Str(nodes[i]?["name"]);
-                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(name.AsSpan(prefix.Length), out int elem))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(name, out int elem))
                     map[i] = elem;
             }
             return map;
@@ -1235,14 +1233,12 @@ namespace FFXU.Runtime.Looks.ModelDetail
             for (int i = 0; i < count; i++) parent[i] = -1;
             var locals = new Matrix4x4[count];
             var elems = new int[count];
-            const string prefix = "SkeletonNode_";
             for (int i = 0; i < count; i++)
             {
                 elems[i] = -1;
                 if (nodes[i] is not JObject obj) { locals[i] = Matrix4x4.identity; continue; }
                 string? name = GltfExtras.Str(obj["name"]);
-                if (name != null && name.StartsWith(prefix, StringComparison.Ordinal)
-                    && int.TryParse(name.AsSpan(prefix.Length), out int e))
+                if (StateView3D.BoneDriver.TryParseSkeletonElement(name, out int e))
                     elems[i] = e;
                 locals[i] = ReadLocalMatrix(obj);
                 if (obj["children"] is JArray kids)
