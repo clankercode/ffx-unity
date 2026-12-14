@@ -24,14 +24,19 @@ namespace FFXU.Runtime
         internal const ushort FlagStoneBattle = 2;
         internal const ushort FlagStoneEt = 4;
         internal const ushort FlagHsvValid = 8;
+        /// <summary>Lane B326: character shade colour tint (<c>Ch +0x330/+0x33c/+0x348</c>) differs from neutral (1, 1, 1).</summary>
+        internal const ushort FlagTintActive = 16;
 
         internal static readonly int HsvScaleId = Shader.PropertyToID("_FfxuHsvScale");
         internal static readonly int StoneParamsId = Shader.PropertyToID("_FfxuStoneParams");
+        internal static readonly int ActorTintId = Shader.PropertyToID("_FfxuActorTint");
 
         /// <summary>Inactive HSV sentinel (<c>w = -1</c>, matching the game's reset value).</summary>
         internal static readonly Vector4 DefaultHsv = new Vector4(0f, 0f, 0f, -1f);
         /// <summary>Fallback classic stone HSV when stone status is set without an active game HSV param.</summary>
         internal static readonly Vector4 FallbackStoneHsv = new Vector4(0f, -256f, 0f, 256f);
+        /// <summary>Neutral actor shade colour tint (<c>(1, 1, 1, 1)</c>).</summary>
+        internal static readonly Vector4 DefaultTint = Vector4.one;
 
         /// <summary>Remastered stone transition durations in game-clock seconds (smooth at ×1/×2/×4).</summary>
         internal const float TransitionInSeconds = 0.38f;
@@ -40,16 +45,23 @@ namespace FFXU.Runtime
         /// <summary>Diagnostic flag (<c>--no-petrify-look</c>) to capture before pictures without B193.</summary>
         internal static bool Disabled => _disabled;
         private static readonly bool _disabled = GameSettings.Flag("no-petrify-look");
+        /// <summary>Diagnostic flag (<c>--no-status-tint</c>) to capture before pictures/cost without B326.</summary>
+        internal static bool TintDisabled => _tintDisabled;
+        private static readonly bool _tintDisabled = GameSettings.Flag("no-status-tint");
 
         internal readonly struct Entry
         {
             public readonly ushort Flags;
             public readonly Vector4 Hsv;
+            public readonly Vector3 Tint;
 
-            public Entry(ushort flags, Vector4 hsv)
+            public Entry(ushort flags, Vector4 hsv) : this(flags, hsv, Vector3.one) { }
+
+            public Entry(ushort flags, Vector4 hsv, Vector3 tint)
             {
                 Flags = flags;
                 Hsv = hsv;
+                Tint = tint;
             }
 
             public bool HsvEnabled => (Flags & FlagHsvEnabled) != 0;
@@ -57,6 +69,7 @@ namespace FFXU.Runtime
             public bool StoneBattle => (Flags & FlagStoneBattle) != 0;
             public bool StoneEt => (Flags & FlagStoneEt) != 0;
             public bool IsStone => StoneBattle || StoneEt;
+            public bool HasTint => (Flags & FlagTintActive) != 0;
         }
 
         private sealed class SlotTransition
@@ -74,6 +87,7 @@ namespace FFXU.Runtime
         private static MaterialPropertyBlock? _resetBlock;
         private static readonly List<Material> SharedMaterialsScratch = new(16);
         private long _decoded = -1;
+        private uint _curUpdate;
         private double _lastGameTime = -1.0;
         private string _lastLevel = "";
         private bool _lastInBattle;
@@ -90,17 +104,47 @@ namespace FFXU.Runtime
             }
         }
 
-        /// <summary>Reads the update's actor HSV / stone table once per decoded snapshot.</summary>
-        public void Read(FfxGame game, long decoded, uint update)
+        /// <summary>Diagnostic count of slots currently carrying a non-neutral game shade tint (for self-tests).</summary>
+        public int TintSlotCount
+        {
+            get
+            {
+                int n = 0;
+                foreach (var kv in _cur)
+                    if (kv.Value.HasTint) n++;
+                return n;
+            }
+        }
+
+        /// <summary>Current raw shade tint RGB of <paramref name="slot"/> (neutral <see cref="Vector3.one"/> when absent).</summary>
+        internal Vector3 RawTintOf(ushort slot) =>
+            _cur.TryGetValue(slot, out var e) && e.HasTint ? e.Tint : Vector3.one;
+
+        /// <summary>Reads the update's actor HSV / tint / stone table once per decoded snapshot.</summary>
+        public void Read(FfxGame game, long decoded, uint update) => Read(game, decoded, update, update);
+
+        /// <summary>
+        /// Reads the actor HSV / tint / stone tables matching <paramref name="update"/> and
+        /// <paramref name="previousUpdate"/> once per decoded snapshot. When <paramref name="previousUpdate"/>
+        /// equals the last read update, reuses the cached dictionary without an extra native call;
+        /// otherwise fetches the exact previous update from the native ring buffer so ×2/×4 interpolation
+        /// never skips or steps.
+        /// </summary>
+        public void Read(FfxGame game, long decoded, uint update, uint previousUpdate)
         {
             if (decoded == _decoded) return;
-            bool consecutive = _decoded >= 0 && decoded == _decoded + 1;
+            bool canSwap = _decoded >= 0 && previousUpdate == _curUpdate && previousUpdate != update;
             _decoded = decoded;
-            if (consecutive)
+            if (canSwap)
             {
                 var swap = _prev;
                 _prev = _cur;
                 _cur = swap;
+            }
+            else if (previousUpdate != update)
+            {
+                int prevLen = game.ActorHsvInto(previousUpdate, ref _buffer);
+                Parse(_buffer, prevLen, _prev);
             }
             else
             {
@@ -108,6 +152,7 @@ namespace FFXU.Runtime
             }
             int length = game.ActorHsvInto(update, ref _buffer);
             Parse(_buffer, length, _cur);
+            _curUpdate = update;
         }
 
         /// <summary>For EditMode tests: advances current/previous native buffers directly.</summary>
@@ -122,11 +167,15 @@ namespace FFXU.Runtime
         internal static void Parse(byte[]? b, int length, Dictionary<ushort, Entry> into)
         {
             into.Clear();
-            if (b == null || length < 12 || length > b.Length
-                || b[0] != (byte)'A' || b[1] != (byte)'H' || b[2] != (byte)'S' || b[3] != (byte)'V')
+            if (b == null || length < 12 || length > b.Length || b[0] != (byte)'A' || b[1] != (byte)'H' || b[2] != (byte)'S')
                 return;
+            bool v2;
+            if (b[3] == (byte)'2') v2 = true;
+            else if (b[3] == (byte)'V') v2 = false;
+            else return;
+            int stride = v2 ? 32 : 20;
             int count = BitConverter.ToInt32(b, 8);
-            for (int i = 0, at = 12; i < count && at + 20 <= length; i++, at += 20)
+            for (int i = 0, at = 12; i < count && at + stride <= length; i++, at += stride)
             {
                 ushort slot = BitConverter.ToUInt16(b, at);
                 ushort flags = BitConverter.ToUInt16(b, at + 2);
@@ -136,7 +185,18 @@ namespace FFXU.Runtime
                 float w = BitConverter.ToSingle(b, at + 16);
                 if (!float.IsFinite(h) || !float.IsFinite(s) || !float.IsFinite(v) || !float.IsFinite(w))
                     continue;
-                into[slot] = new Entry(flags, new Vector4(h, s, v, w));
+                Vector3 tint = Vector3.one;
+                if (v2)
+                {
+                    float r = BitConverter.ToSingle(b, at + 20);
+                    float g = BitConverter.ToSingle(b, at + 24);
+                    float bl = BitConverter.ToSingle(b, at + 28);
+                    if (float.IsFinite(r) && float.IsFinite(g) && float.IsFinite(bl))
+                        tint = new Vector3(Mathf.Clamp(r, 0f, 2f), Mathf.Clamp(g, 0f, 2f), Mathf.Clamp(bl, 0f, 2f));
+                    else
+                        flags = (ushort)(flags & ~FlagTintActive);
+                }
+                into[slot] = new Entry(flags, new Vector4(h, s, v, w), tint);
             }
         }
 
@@ -158,6 +218,10 @@ namespace FFXU.Runtime
         /// <summary>True when <paramref name="hsv"/> and <paramref name="stone"/> match the default cleared shader state.</summary>
         public static bool IsDefault(Vector4 hsv, Vector4 stone) =>
             NearlyEqual(hsv, DefaultHsv) && NearlyEqual(stone, Vector4.zero);
+
+        /// <summary>True when <paramref name="hsv"/>, <paramref name="stone"/>, and <paramref name="tint"/> match the default cleared shader state.</summary>
+        public static bool IsDefault(Vector4 hsv, Vector4 stone, Vector4 tint) =>
+            NearlyEqual(hsv, DefaultHsv) && NearlyEqual(stone, Vector4.zero) && NearlyEqual(tint, DefaultTint);
 
         /// <summary>Current smoothed Remastered stone weight (0..1) for <paramref name="slot"/>.</summary>
         public float StoneWeightOf(ushort slot) =>
@@ -268,17 +332,50 @@ namespace FFXU.Runtime
             out Vector4 stoneParams,
             int holderSlot = -1)
         {
+            Evaluate(slot, inBattle, classic, blend, cut, invScale, out hsvScale, out stoneParams, out _, holderSlot);
+        }
+
+        /// <summary>
+        /// Computes the interpolated game HSV vector (<c>_FfxuHsvScale</c>), Remastered stone
+        /// parameters (<c>_FfxuStoneParams</c>), and game shade colour tint (<c>_FfxuActorTint</c>)
+        /// for <paramref name="slot"/> this frame. Pure logic, directly testable in EditMode.
+        /// </summary>
+        internal void Evaluate(
+            ushort slot,
+            bool inBattle,
+            bool classic,
+            float blend,
+            bool cut,
+            float invScale,
+            out Vector4 hsvScale,
+            out Vector4 stoneParams,
+            out Vector4 actorTint,
+            int holderSlot = -1)
+        {
+            Entry cur = default;
+            Entry prev = default;
+            bool hasCur = _cur.TryGetValue(slot, out cur);
+            bool hasPrev = !cut && _prev.TryGetValue(slot, out prev);
+
+            // 0. Game actor shade colour tint (both Classic and Remastered; Zombie/Berserk/Curse pulses & Ch_SetShadeCol).
+            if (_tintDisabled)
+            {
+                actorTint = DefaultTint;
+            }
+            else
+            {
+                Vector3 curTint = (hasCur && cur.HasTint) ? cur.Tint : Vector3.one;
+                Vector3 prevTint = (hasPrev && prev.HasTint) ? prev.Tint : Vector3.one;
+                Vector3 rgb = cut ? curTint : Vector3.Lerp(prevTint, curTint, Mathf.Clamp01(blend));
+                actorTint = new Vector4(rgb.x, rgb.y, rgb.z, 1f);
+            }
+
             if (_disabled)
             {
                 hsvScale = DefaultHsv;
                 stoneParams = Vector4.zero;
                 return;
             }
-
-            Entry cur = default;
-            Entry prev = default;
-            bool hasCur = _cur.TryGetValue(slot, out cur);
-            bool hasPrev = !cut && _prev.TryGetValue(slot, out prev);
 
             // 1. Game HSV pass (both Classic and Remastered).
             bool curHsv = hasCur && cur.HsvEnabled && cur.HsvValid;
@@ -341,9 +438,10 @@ namespace FFXU.Runtime
         }
 
         /// <summary>
-        /// Applies <c>_FfxuHsvScale</c> and <c>_FfxuStoneParams</c> to every character/cloth submesh
-        /// of <paramref name="model"/> only when the values changed from <paramref name="appliedHsv"/>
-        /// / <paramref name="appliedStone"/> (zero work in steady state).
+        /// Applies <c>_FfxuHsvScale</c>, <c>_FfxuStoneParams</c>, and <c>_FfxuActorTint</c> to every
+        /// character/cloth submesh of <paramref name="model"/> only when the values changed from
+        /// <paramref name="appliedHsv"/> / <paramref name="appliedStone"/> / <paramref name="appliedTint"/>
+        /// (zero work in steady state).
         /// </summary>
         public void Apply(
             ushort slot,
@@ -354,29 +452,36 @@ namespace FFXU.Runtime
             bool cut,
             ref Vector4 appliedHsv,
             ref Vector4 appliedStone,
+            ref Vector4 appliedTint,
             int holderSlot = -1)
         {
             float invScale = (!classic && inBattle && _transitions.Count > 0) ? StoneInvScaleOf(model) : 1f;
-            Evaluate(slot, inBattle, classic, blend, cut, invScale, out var hsv, out var stone, holderSlot);
-            if (NearlyEqual(hsv, appliedHsv) && NearlyEqual(stone, appliedStone))
+            Evaluate(slot, inBattle, classic, blend, cut, invScale, out var hsv, out var stone, out var tint, holderSlot);
+            if (NearlyEqual(hsv, appliedHsv) && NearlyEqual(stone, appliedStone) && NearlyEqual(tint, appliedTint))
                 return;
-            WriteModel(model, _block, hsv, stone);
+            WriteModel(model, _block, hsv, stone, tint);
             appliedHsv = hsv;
             appliedStone = stone;
+            appliedTint = tint;
         }
 
         /// <summary>Clears any cached transition state for <paramref name="slot"/> (actor replaced/removed).</summary>
         public void ClearSlot(ushort slot) => _transitions.Remove(slot);
 
-        /// <summary>Resets all HSV/stone overrides on a pooled or retired model instance.</summary>
+        /// <summary>Resets all HSV/stone/tint overrides on a pooled or retired model instance.</summary>
         public static void ResetModel(ClassicLibrary.Instance? model)
         {
             if (model == null) return;
             var block = _resetBlock ??= new MaterialPropertyBlock();
-            WriteModel(model, block, DefaultHsv, Vector4.zero);
+            WriteModel(model, block, DefaultHsv, Vector4.zero, DefaultTint);
         }
 
-        private static void WriteModel(ClassicLibrary.Instance model, MaterialPropertyBlock block, Vector4 hsv, Vector4 stone)
+        private static void WriteModel(
+            ClassicLibrary.Instance model,
+            MaterialPropertyBlock block,
+            Vector4 hsv,
+            Vector4 stone,
+            Vector4 tint)
         {
             var parts = model.Parts;
             for (int p = 0; p < parts.Count; p++)
@@ -388,11 +493,12 @@ namespace FFXU.Runtime
                 for (int s = 0; s < SharedMaterialsScratch.Count; s++)
                 {
                     var m = SharedMaterialsScratch[s];
-                    if (m == null || (!m.HasProperty(HsvScaleId) && !m.HasProperty(StoneParamsId)))
+                    if (m == null || (!m.HasProperty(HsvScaleId) && !m.HasProperty(StoneParamsId) && !m.HasProperty(ActorTintId)))
                         continue;
                     r.GetPropertyBlock(block, s);
                     block.SetVector(HsvScaleId, hsv);
                     block.SetVector(StoneParamsId, stone);
+                    block.SetVector(ActorTintId, tint);
                     r.SetPropertyBlock(block, s);
                 }
             }
