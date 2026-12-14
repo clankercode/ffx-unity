@@ -229,6 +229,256 @@ namespace FFXU.Tests
             Assert.That(speedB, Is.EqualTo(CutsceneSkip.SkipSpeed));
         }
 
+        /// <summary>Review finding 5: every speed in <see cref="UserSettings.Speeds"/> comes back exactly across every way a skip
+        /// can end (finish, cancel key, button click, choice/number/native choice, battle, room change, game stop, Esc/FFXU UI/menus,
+        /// name entry, pause, movie, stall, tutorial end, and continuing through focus loss before ending).</summary>
+        [Test]
+        public void SpeedRestoresAcrossEveryStopReasonAndExitPath()
+        {
+            foreach (double before in UserSettings.Speeds)
+            {
+                // 1. Finish (Control), chord cancel, Esc cancel, button click -> finish, button click -> cancel.
+                AssertRestores(before, CutsceneSkip.StopReason.Control, (skip, getSpeed, setSpeed) =>
+                {
+                    var s = CutsceneSnapshot(101, playerControl: true);
+                    for (uint u = 0; u <= CutsceneSkip.ControlHoldUpdates && skip.Active; u++)
+                    {
+                        s.Update = 101 + u;
+                        skip.Tick(s, false, false, 0, setSpeed, null, currentSpeed: getSpeed());
+                    }
+                }, "finish");
+
+                AssertRestores(before, CutsceneSkip.StopReason.UserCancel, (skip, getSpeed, setSpeed) =>
+                    Assert.That(skip.OnChord(CutsceneSnapshot(101), false, null, false, getSpeed(), setSpeed),
+                        Is.EqualTo(CutsceneSkip.TriggerResult.Cancelled)), "chord cancel");
+
+                AssertRestores(before, CutsceneSkip.StopReason.UserCancel, (skip, getSpeed, setSpeed) =>
+                    Assert.That(skip.Cancel(setSpeed, CutsceneSkip.StopReason.UserCancel, currentSpeed: getSpeed()), Is.True), "esc cancel");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Control, (skip, getSpeed, setSpeed) =>
+                {
+                    var s = CutsceneSnapshot(101, playerControl: true);
+                    for (uint u = 0; u <= CutsceneSkip.ControlHoldUpdates && skip.Active; u++)
+                    {
+                        s.Update = 101 + u;
+                        skip.Tick(s, false, false, 0, setSpeed, null, currentSpeed: getSpeed());
+                    }
+                }, "button click -> finish", fromButton: true);
+
+                AssertRestores(before, CutsceneSkip.StopReason.UserCancel, (skip, getSpeed, setSpeed) =>
+                    Assert.That(skip.Cancel(setSpeed, CutsceneSkip.StopReason.UserCancel, currentSpeed: getSpeed()), Is.True),
+                    "button click -> cancel", fromButton: true);
+
+                // 2. Choice reached (snapshot choice, number entry 0x40, native pacer choice).
+                AssertRestores(before, CutsceneSkip.StopReason.Choice, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(WithMessage(CutsceneSnapshot(101), ChoiceDialog()), false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "snapshot choice");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Choice, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(WithMessage(CutsceneSnapshot(101), new Message { Window = 0, State = 2, Mode = 0x40 | CutsceneSkip.WaitingModeBit, Choice = -1, Text = new byte[] { 1 } }),
+                        false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "number entry");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Choice, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(CutsceneSnapshot(101), false, false, 0, setSpeed, null, currentSpeed: getSpeed(), nativePresses: 1, nativeChoice: true), "native choice");
+
+                // 3. Battle starts.
+                AssertRestores(before, CutsceneSkip.StopReason.Battle, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(new Snapshot { Update = 101, World = new World { Map = 17, Battle = true } }, false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "battle");
+
+                // 4. Room change: mid-cutscene transition keeps x16 and restores once control returns in the new room;
+                //    transition into Title / Boot / Blitzball stops immediately and restores.
+                AssertRestores(before, CutsceneSkip.StopReason.Control, (skip, getSpeed, setSpeed) =>
+                {
+                    var changing = new Snapshot { Update = 101, World = new World { Map = 18, PlayerControl = true, MapChange = true } };
+                    Assert.That(skip.Tick(changing, false, false, 0, setSpeed, null, currentSpeed: getSpeed()), Is.EqualTo(CutsceneSkip.StopReason.None));
+                    Assert.That(getSpeed(), Is.EqualTo(CutsceneSkip.SkipSpeed), "mid-cutscene map change keeps skip speed");
+                    var loading = new Snapshot { Update = 102, World = new World { Map = 18, SceneLoading = true } };
+                    Assert.That(skip.Tick(loading, false, false, 0, setSpeed, null, currentSpeed: getSpeed()), Is.EqualTo(CutsceneSkip.StopReason.None));
+                    var arrived = CutsceneSnapshot(103, map: 18, playerControl: true);
+                    for (uint u = 0; u <= CutsceneSkip.ControlHoldUpdates && skip.Active; u++)
+                    {
+                        arrived.Update = 103 + u;
+                        skip.Tick(arrived, false, false, 0, setSpeed, null, currentSpeed: getSpeed());
+                    }
+                }, "room change -> finish");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Title, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(CutsceneSnapshot(101, map: PcMenuRouting.TitleMap), false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "room change -> title");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Blitzball, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(CutsceneSnapshot(101, map: CutsceneSkip.BlitzMatchMap), false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "room change -> blitzball");
+
+                // 5. Game stop.
+                AssertRestores(before, CutsceneSkip.StopReason.GameStopped, (skip, getSpeed, setSpeed) =>
+                    Assert.That(skip.Cancel(setSpeed, CutsceneSkip.StopReason.GameStopped, currentSpeed: getSpeed()), Is.True), "game stopped");
+
+                // 6. Esc menu (FFXU PauseView Ui stop, uiBlocked tick, game EscMenu, field menu, save screen, sphere grid),
+                //    name entry, pause, movie without callback.
+                AssertRestores(before, CutsceneSkip.StopReason.Ui, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(CutsceneSnapshot(101), false, uiBlocked: true, 0, setSpeed, null, currentSpeed: getSpeed()), "ui blocked");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Ui, (skip, getSpeed, setSpeed) =>
+                    Assert.That(skip.Cancel(setSpeed, CutsceneSkip.StopReason.Ui, currentSpeed: getSpeed()), Is.True), "pause menu open");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Menu, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(WithMenu(CutsceneSnapshot(101), escMenu: true), false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "game esc menu");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Menu, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(WithMenu(CutsceneSnapshot(101), saveState: 2), false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "save screen");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Menu, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(WithSphereGrid(CutsceneSnapshot(101)), false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "sphere grid");
+
+                AssertRestores(before, CutsceneSkip.StopReason.NameEntry, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(WithMenu(CutsceneSnapshot(101), mainMask: CutsceneSkip.NameEntryMask), false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "name entry");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Paused, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(new Snapshot { Update = 101, World = new World { Map = 17, Paused = true } }, false, false, 0, setSpeed, null, currentSpeed: getSpeed()), "paused");
+
+                AssertRestores(before, CutsceneSkip.StopReason.Movie, (skip, getSpeed, setSpeed) =>
+                    skip.Tick(CutsceneSnapshot(101), movieActive: true, false, 0, setSpeed, null, currentSpeed: getSpeed()), "movie");
+
+                // 7. Focus loss (lane B322: the skip keeps x16 while unfocused and still restores the exact speed on end).
+                AssertRestores(before, CutsceneSkip.StopReason.Control, (skip, getSpeed, setSpeed) =>
+                {
+                    var talking = WithMessage(CutsceneSnapshot(101), PlainDialog());
+                    Assert.That(skip.Tick(talking, false, false, 0, setSpeed, null, currentSpeed: getSpeed(), nativePresses: 1), Is.EqualTo(CutsceneSkip.StopReason.None));
+                    Assert.That(getSpeed(), Is.EqualTo(CutsceneSkip.SkipSpeed), "unfocused skip keeps x16");
+                    var control = CutsceneSnapshot(102, playerControl: true);
+                    for (uint u = 0; u <= CutsceneSkip.ControlHoldUpdates && skip.Active; u++)
+                    {
+                        control.Update = 102 + u;
+                        skip.Tick(control, false, false, 0, setSpeed, null, currentSpeed: getSpeed());
+                    }
+                }, "focus loss -> finish");
+            }
+
+            // Tutorial-only end and tutorial stall restore speed too.
+            foreach (double before in UserSettings.Speeds)
+            {
+                double speed = before;
+                var tutEnd = new CutsceneSkip();
+                Assert.That(tutEnd.OnChord(TutorialControllerSnapshot(100), false, null, false, speed, v => speed = v, tutorialOnly: true),
+                    Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+                Assert.That(tutEnd.Tick(CutsceneSnapshot(101), false, false, 0, v => speed = v, null, currentSpeed: speed),
+                    Is.EqualTo(CutsceneSkip.StopReason.TutorialEnd));
+                Assert.That(speed, Is.EqualTo(before), $"x{before} after TutorialEnd");
+
+                speed = before;
+                double now = 0;
+                uint upd = 100;
+                var snap = WithMessage(TutorialGridSnapshot(upd), PlainDialog());
+                var stalled = new CutsceneSkip();
+                Assert.That(stalled.OnChord(snap, false, null, false, speed, v => speed = v, clock: () => now),
+                    Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+                while (stalled.Active)
+                {
+                    now += 0.25;
+                    snap.Update = ++upd;
+                    stalled.Tick(snap, false, false, 0, v => speed = v, null, currentSpeed: speed, clock: () => now);
+                }
+                Assert.That(stalled.LastStop, Is.EqualTo(CutsceneSkip.StopReason.Stalled));
+                Assert.That(speed, Is.EqualTo(before), $"x{before} after Stalled");
+            }
+        }
+
+        private static void AssertRestores(
+            double before,
+            CutsceneSkip.StopReason expected,
+            Action<CutsceneSkip, Func<double>, Action<double>> endSkip,
+            string label,
+            bool fromButton = false)
+        {
+            var skip = new CutsceneSkip();
+            double speed = before;
+            Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v, fromButton: fromButton, frame: fromButton ? 10 : -1),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started), $"{label}: start from x{before}");
+            Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed), $"{label}: runs at x16");
+            endSkip(skip, () => speed, v => speed = v);
+            Assert.That(skip.Active, Is.False, $"{label}: inactive after {expected}");
+            Assert.That(skip.LastStop, Is.EqualTo(expected), $"{label}: stop reason");
+            Assert.That(speed, Is.EqualTo(before), $"{label}: x{before} restored");
+        }
+
+        /// <summary>Review finding 5: a hand-picked x16 (<see cref="CutsceneSkip.NoteHandSpeed"/>) stays across every stop reason.</summary>
+        [Test]
+        public void HandPickedSkipSpeedStaysAcrossEveryStopReason()
+        {
+            var stops = new CutsceneSkip.StopReason[]
+            {
+                CutsceneSkip.StopReason.Control,
+                CutsceneSkip.StopReason.Choice,
+                CutsceneSkip.StopReason.UserCancel,
+                CutsceneSkip.StopReason.Ui,
+                CutsceneSkip.StopReason.Battle,
+                CutsceneSkip.StopReason.Menu,
+                CutsceneSkip.StopReason.NameEntry,
+                CutsceneSkip.StopReason.Paused,
+                CutsceneSkip.StopReason.Title,
+                CutsceneSkip.StopReason.Blitzball,
+                CutsceneSkip.StopReason.Movie,
+                CutsceneSkip.StopReason.GameStopped,
+                CutsceneSkip.StopReason.Stalled,
+                CutsceneSkip.StopReason.TutorialEnd,
+            };
+            foreach (var reason in stops)
+            {
+                var skip = new CutsceneSkip();
+                double speed = 1.5;
+                Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v),
+                    Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+                skip.NoteHandSpeed();
+                Assert.That(skip.Cancel(v => speed = v, reason, currentSpeed: speed), Is.True);
+                Assert.That(skip.LastStop, Is.EqualTo(reason));
+                Assert.That(speed, Is.EqualTo(CutsceneSkip.SkipSpeed), $"hand-picked x16 must stay after {reason}");
+            }
+        }
+
+        /// <summary>Review finding 5: C# taps nothing while native presses advance, including across a cancel and restart.</summary>
+        [Test]
+        public void NativePacerRestartSuppressesCSharpTapsWhilePressesAdvanceAndResetsCount()
+        {
+            var skip = new CutsceneSkip();
+            double speed = 1.5;
+            int taps = 0;
+            Assert.That(skip.OnChord(CutsceneSnapshot(100), false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            var s = WithMessage(CutsceneSnapshot(100), PlainDialog());
+            long presses = 0;
+            for (uint u = 101; u <= 115; u++)
+            {
+                s.Update = u;
+                if (u % 5 == 0) presses++;
+                skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: presses);
+            }
+            Assert.That(taps, Is.Zero);
+            Assert.That(skip.Taps, Is.EqualTo(3));
+
+            // Cancel and start a new skip whose native generation resets nativePresses back to 0.
+            Assert.That(skip.Cancel(v => speed = v, CutsceneSkip.StopReason.UserCancel, currentSpeed: speed), Is.True);
+            Assert.That(speed, Is.EqualTo(1.5));
+            Assert.That(skip.OnChord(CutsceneSnapshot(116), false, null, false, speed, v => speed = v),
+                Is.EqualTo(CutsceneSkip.TriggerResult.Started));
+            long presses2 = 0;
+            for (uint u = 117; u <= 117 + CutsceneSkip.NativeFallbackUpdates + 8; u++)
+            {
+                s.Update = u;
+                if ((u - 116) % 10 == 0) presses2++;
+                skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: presses2);
+            }
+            Assert.That(taps, Is.Zero, "C# must still tap nothing while the restarted skip's native pacer advances");
+            Assert.That(skip.Taps, Is.EqualTo((int)presses2), "restarted skip counts only its own native presses");
+
+            // Once native stops advancing, C# fallback taps after NativeFallbackUpdates.
+            uint last = s.Update;
+            for (uint u = last + 1; u <= last + CutsceneSkip.NativeFallbackUpdates + CutsceneSkip.WaitingConfirmSnapshots; u++)
+            {
+                s.Update = u;
+                skip.Tick(s, false, false, 0, v => speed = v, (_, _) => taps++, currentSpeed: speed, nativePresses: presses2);
+            }
+            Assert.That(taps, Is.EqualTo(1));
+            Assert.That(skip.Taps, Is.EqualTo((int)presses2 + 1));
+        }
+
         [Test]
         public void InEngineCutsceneRequiresTwoWaitingSnapshotsHoldsOneUpdateAndRestoresSpeed()
         {
