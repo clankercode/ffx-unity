@@ -368,9 +368,10 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// Lane B345, the low-HP pose rule: how far past its own limits about the rest pose the most bent joint is, in
-        /// degrees (0: every joint within them). A joint's reach is its swing and twist together. A body that unfolded
-        /// reads about 0 (the solver gives a few degrees); one held in the pose it fell in (a kneel, a curl) reads tens.
-        /// <paramref name="worst"/> is that joint's body (-1: none past).
+        /// degrees (0: every joint within them). The turn from the rest pose is split as the joint limits it: a twist about
+        /// the joint's own axis (along the limb) against its twist limit, and the swing that is left against its swing
+        /// limit; the larger overshoot counts. A body that unfolded reads about 0 (the solver gives a few degrees); one held
+        /// in the pose it fell in (a kneel, a curl) reads tens. <paramref name="worst"/> is that joint's body (-1: none past).
         /// </summary>
         public float Over(out int worst)
         {
@@ -379,11 +380,29 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 int up = Plan.Bodies[b].Parent;
                 if (up < 0) continue;
-                float a = Quaternion.Angle(Parts[b].RestTurn, Quaternion.Inverse(Parts[up].Body.rotation) * Parts[b].Body.rotation);
-                float over = a - (Plan.Bodies[b].Swing + Plan.Bodies[b].Twist);
+                // the turn from the rest pose, in the body's own frame (where the joint's axis is given)
+                var turn = Quaternion.Inverse(Parts[b].RestTurn) * (Quaternion.Inverse(Parts[up].Body.rotation) * Parts[b].Body.rotation);
+                var axis = Parts[b].Joint != null ? Parts[b].Joint!.axis : Vector3.up;
+                SwingTwist(turn, axis, out float swing, out float twist);
+                float over = Mathf.Max(swing - Plan.Bodies[b].Swing, twist - Plan.Bodies[b].Twist);
                 if (over > most) { most = over; worst = b; }
             }
             return most;
+        }
+
+        /// <summary>
+        /// Lane B345: <paramref name="turn"/> split into a twist about <paramref name="axis"/> and the swing left
+        /// (turn = swing · twist), each as an angle in degrees (0..180).
+        /// </summary>
+        internal static void SwingTwist(Quaternion turn, Vector3 axis, out float swing, out float twist)
+        {
+            if (turn.w < 0) turn = new Quaternion(-turn.x, -turn.y, -turn.z, -turn.w);
+            var n = axis.sqrMagnitude > 1e-12f ? axis.normalized : Vector3.up;
+            float along = turn.x * n.x + turn.y * n.y + turn.z * n.z;
+            twist = 2 * Mathf.Atan2(Mathf.Abs(along), turn.w) * Mathf.Rad2Deg;
+            // the swing left once the twist (w, along·n, normalised) is taken out has scalar part |(w, along)|
+            float len = Mathf.Sqrt(turn.w * turn.w + along * along);
+            swing = 2 * Mathf.Acos(Mathf.Clamp01(len)) * Mathf.Rad2Deg;
         }
 
         /// <summary>The name of body <paramref name="b"/>'s lead bone (for the checks' lines).</summary>

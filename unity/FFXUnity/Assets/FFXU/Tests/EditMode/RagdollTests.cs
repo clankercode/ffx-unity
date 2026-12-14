@@ -468,20 +468,65 @@ namespace FFXU.Tests
                 + $"hips at most {water.HighestEver:F1}), fastest {water.Fastest:F2}, drifted {water.Drift:F1}; in air: hips {air.Hips:F1}, lowest {air.Lowest:F1}");
             Assert.That(air.Lowest, Is.InRange(-1.5f, 1.5f), "in air it lies on the floor");
             Assert.That(water.Lowest, Is.GreaterThan(1.5f), "under water it hangs off the floor");
-            Assert.That(water.Hips, Is.InRange(.4f * size, 1.3f * size), "at about its hover height");
+            float rest = RagdollMedium.Under.RestHeight(size, 0, RagdollDirector.Gravity);
+            Assert.That(water.Hips, Is.EqualTo(rest).Within(.1f * size), "at the height the spring and what is left of its weight hold it");
             Assert.That(water.HighestEver, Is.LessThan(1.6f * size), "never floats up out of the battle");
-            Assert.That(water.Drift, Is.InRange(.3f, 1.5f * size), "it drifted a little, and stayed near where it fell");
+            Assert.That(water.Drift, Is.InRange(1f, .5f * size), "it drifted a little, and stayed near where it fell");
             Assert.That(water.Fastest, Is.LessThan(1.2f), "settled once the drift has faded");
+        }
+
+        [Test]
+        public void UnderWaterABodySettlesAtTheHeightItsWeightLeavesItWhateverItsSize()
+        {
+            // lane B345 review: the settled band is about where the body really rests (the spring's target less the droop
+            // of its 4% weight, ~2.4 units), so a small model settles and sleeps too; once settled it stays so at the edge
+            var w = RagdollMedium.Under; float g = RagdollDirector.Gravity;
+            foreach (float size in new[] { 8f, 12f, 18f, 30f })
+            {
+                float rest = w.RestHeight(size, 0, g);
+                Assert.That(w.Lift(rest, 0, size, 0, g), Is.EqualTo(0f).Within(1e-3f), $"size {size}: no net force where it rests");
+                Assert.That(w.Settled(false, rest, 0, size, 0, g), Is.True, $"size {size}: settles where it rests");
+                Assert.That(w.Settled(false, w.HoverHeight(size, 0) + .2f * size, 0, size, 0, g), Is.False, $"size {size}: not settled well off it");
+                float edge = rest + .25f * size;
+                Assert.That(w.Settled(false, edge, 0, size, 0, g), Is.False, $"size {size}: does not settle at the band's edge");
+                Assert.That(w.Settled(true, edge, 0, size, 0, g), Is.True, $"size {size}: once settled, stays so at the edge");
+                Assert.That(w.Settled(true, rest, .3f * size, size, 0, g), Is.False, $"size {size}: woken by a push");
+            }
+        }
+
+        [Test]
+        public void TheLowHpRuleSplitsATurnIntoSwingAndTwistAsTheJointLimitsIt()
+        {
+            // lane B345 review: a turn is measured as the joint limits it (twist about its axis, swing of the rest), so a
+            // trunk 20° past its swing limit reads 20° past, not 20 less its twist limit
+            var axis = Vector3.up;
+            RagdollRig.SwingTwist(Quaternion.AngleAxis(50, Vector3.right), axis, out float swing, out float twist);
+            Assert.That(swing, Is.EqualTo(50f).Within(.01f)); Assert.That(twist, Is.EqualTo(0f).Within(.01f));
+            RagdollRig.SwingTwist(Quaternion.AngleAxis(70, axis), axis, out swing, out twist);
+            Assert.That(swing, Is.EqualTo(0f).Within(.01f)); Assert.That(twist, Is.EqualTo(70f).Within(.01f));
+            var both = Quaternion.AngleAxis(40, Vector3.forward) * Quaternion.AngleAxis(30, axis);
+            RagdollRig.SwingTwist(both, axis, out swing, out twist);
+            Assert.That(swing, Is.EqualTo(40f).Within(.01f)); Assert.That(twist, Is.EqualTo(30f).Within(.01f));
+            // the negative of a quaternion is the same turn
+            var neg = new Quaternion(-both.x, -both.y, -both.z, -both.w);
+            RagdollRig.SwingTwist(neg, axis, out float s2, out float t2);
+            Assert.That(s2, Is.EqualTo(40f).Within(.01f)); Assert.That(t2, Is.EqualTo(30f).Within(.01f));
         }
 
         [Test]
         public void BodiesUnderWaterFloatAtDifferentHeightsSoTheyNeverStack()
         {
             var size = 18f;
-            var a = RagdollMedium.Under.HoverHeight(size, 0);
-            var b = RagdollMedium.Under.HoverHeight(size, 1);
-            var c = RagdollMedium.Under.HoverHeight(size, 2);
-            Assert.That(new[] { a, b, c }.Distinct().Count(), Is.EqualTo(3));
+            // each body lying gets the smallest number free, whoever the fighters are (Tidus, Kimahri and Rikku are
+            // battlers 0, 3 and 6: by battler they would all float at one height)
+            var bodies = new List<RagdollBody>();
+            for (int i = 0; i < 3; i++) bodies.Add(new RagdollBody { Battler = 3 * i, Seed = RagdollDirector.FreeSeed(bodies) });
+            Assert.That(bodies.Select(x => x.Seed), Is.EqualTo(new[] { 0, 1, 2 }));
+            bodies.RemoveAt(1);
+            Assert.That(RagdollDirector.FreeSeed(bodies), Is.EqualTo(1), "a revived body's number goes to the next to fall");
+            var heights = bodies.Select(x => RagdollMedium.Under.HoverHeight(size, x.Seed)).Append(RagdollMedium.Under.HoverHeight(size, 1)).ToArray();
+            Assert.That(heights.Distinct().Count(), Is.EqualTo(3), "the three afloat at once at three heights");
+            Assert.That(heights.Max() - heights.Min(), Is.GreaterThanOrEqualTo(.2f * size - 1e-3f), "a tenth of a body apart");
             Assert.That(RagdollMedium.Air.HoverHeight(size, 1), Is.EqualTo(0f));
             // the drift differs per body, and is smooth (no jump from one step to the next)
             var d0 = RagdollMedium.Under.DriftAt(3, 0); var d1 = RagdollMedium.Under.DriftAt(3, 1);

@@ -558,6 +558,8 @@ namespace FFXU.Runtime
                 + $"lying {spread:F2} of its length, hips {above:F1} above the floor, lowest {lowest:F1}, {inside:F1} inside the arena, "
                 + $"{(inView ? "in" : "OUT OF")} the camera's view, size {rig.Size:F1}");
             if (RagdollRig.LegacyFallRest) return;
+            // without the rest pose the joints are about the pose it fell in, and "not curled" would hold by construction
+            Verdict(rig.FromRest, $"census {body.Model.Name}: joints made about the rest pose (a rig without it can't be judged)");
             // the rules (B345): every joint unfolded to within its own limits about the rest pose (a few degrees of the
             // solver's give); under water it hangs off the floor and in the camera's view; in air it lies on the floor
             Verdict(over < 10f, $"census {body.Model.Name}{(low ? " at low HP" : "")}: not curled (most past its limits about the rest pose "
