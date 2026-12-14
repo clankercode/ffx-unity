@@ -160,6 +160,8 @@ case ${1:-} in
         lane_name=$(basename -- "$remote")
         xboss_priority=${FFXU_XBOSS_PRIORITY:-normal}
         xboss_note=${FFXU_XBOSS_NOTE:-$lane_name}
+        xboss_hold_margin=${FFXU_XBOSS_HOLD_MARGIN:-60}
+        [[ $xboss_hold_margin =~ ^[0-9]+$ ]] || xboss_hold_margin=60
         # the GPU-use logger the GPU runs use and x-boss's ffx-multiplayer hold queue (tools/xboss-hold.sh, sourced there
         # below); a failed copy never stops a run here (x-boss refuses to start without the helper)
         [[ $gpu == 1 ]] && rsync -a --rsync-path="mkdir -p '$remote/tools' && rsync" "$root/tools/gpu-others.sh" \
@@ -171,9 +173,9 @@ case ${1:-} in
         # with a memory and CPU limit. The player's own exit status is the script's.
         status=0
         ssh -o BatchMode=yes "$host" bash -s -- "$remote" "$game" "$stamp" "$timeout" "$link_cache" "$headless" "$size" "$slots" "$gpu" \
-            "$(printf '%q' "$xboss_priority")" "$(printf '%q' "$xboss_note")" <<EOF || status=$?
+            "$(printf '%q' "$xboss_priority")" "$(printf '%q' "$xboss_note")" "$xboss_hold_margin" <<EOF || status=$?
 set -euo pipefail
-remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5 headless=\$6 size=\$7 slots=\$8 gpu=\$9 xboss_priority=\${10} xboss_note=\${11}
+remote=\$1 game=\$2 stamp=\$3 timeout=\$4 link_cache=\$5 headless=\$6 size=\$7 slots=\$8 gpu=\$9 xboss_priority=\${10} xboss_note=\${11} xboss_hold_margin=\${12:-60}
 cd "\$remote"
 [[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
 [[ -f "\$game/FFX.exe" ]] || { echo "No game at \$game" >&2; exit 2; }
@@ -181,6 +183,7 @@ run=.scratch/\$stamp; mkdir -p "\$run" classic
 if [[ \$link_cache == 1 ]]; then mkdir -p "\$run/data"; ln -sfn "\$PWD/classic" "\$run/data/classic"; fi
 export XDG_RUNTIME_DIR=/run/user/\$(id -u) FFX_NO_STEAM=1 FFX_GAME_DIR="\$game"
 status=0
+logged_exit=0
 tmc=\$HOME/src/tm-ci-lease/tmc
 # Retries two refusals that only mean "not yet": exit 75, another launch in progress (5 s, 24 times), and exit 1 with
 # "every instance number in 40-49 is in use", all ten FFXU instances taken by runs queued for the GPU (15 s, up to an
@@ -216,19 +219,199 @@ if [[ \$headless == 1 && \$gpu == 1 && -x \$tmc ]]; then
     done
     # ffx-multiplayer's live runs on x-boss (agreed 2026-12-06; FIFO + release priority in tools/xboss-hold.sh): while
     # the newest HOLDS/RELEASED line of their queue file is a HOLDS, at most one FFXU player here. Every player holds
-    # ~/.ffxu-mp-hold.lock (fd 7, until it exits): shared normally, alone while a HOLDS is open (in FIFO order via
-    # ~/.ffxu-mp-hold.q/, with FFXU_XBOSS_PRIORITY=release ahead of lane runs).
+    # ~/.ffxu-mp-hold.lock (fd 7) only while tmc runs: shared normally, alone while a HOLDS is open (in FIFO order via
+    # ~/.ffxu-mp-hold.q/, with FFXU_XBOSS_PRIORITY=release ahead of lane runs). Output while fd 7 is open goes to
+    # \$run/runner.{out,err} on disk so a dead/stalled ssh pipe can never block hold release, and a runner timeout caps
+    # the held phase at --timeout + margin.
     if [[ \$(hostname -s) == x-boss ]]; then
         [[ -r tools/xboss-hold.sh ]] || { echo 'No tools/xboss-hold.sh on x-boss (the copy from tools/xleft.sh failed).' >&2; exit 2; }
         . "\$PWD/tools/xboss-hold.sh"
+        held_xboss=0
+        cleaning_xboss=0
+        tmc_pid=""
+        watchdog_pid=""
+        tmc_out="\$PWD/\$run/runner.out"
+        tmc_err="\$PWD/\$run/runner.err"
+        tmc_rc_file="\$PWD/\$run/runner.rc"
+        tmc_launch_epoch=0
+        : > "\$tmc_out"
+        : > "\$tmc_err"
+        rm -f -- "\$tmc_rc_file"
+        stop_tmc_child_and_instance() {
+            if [[ -n \${tmc_pid:-} ]]; then
+                local pgid="" i
+                pgid=\$(ps -o pgid= -p "\$tmc_pid" 2>/dev/null | tr -d ' ' || true)
+                kill -TERM "\$tmc_pid" 2>/dev/null || true
+                if [[ -n \$pgid && \$pgid == "\$tmc_pid" ]]; then
+                    kill -TERM -- -"\$pgid" 2>/dev/null || true
+                fi
+                for i in 1 2 3 4 5 6 7 8 9 10; do
+                    kill -0 "\$tmc_pid" 2>/dev/null || break
+                    sleep 0.2
+                done
+                kill -KILL "\$tmc_pid" 2>/dev/null || true
+                if [[ -n \$pgid && \$pgid == "\$tmc_pid" ]]; then
+                    kill -KILL -- -"\$pgid" 2>/dev/null || true
+                fi
+                wait "\$tmc_pid" 2>/dev/null || true
+                tmc_pid=""
+            fi
+            local tmc_dir=\${FFXU_XBOSS_TMC_STATE_DIR:-\$HOME/.local/share/ffxu-multibox}
+            if [[ -d \$tmc_dir && -x \$tmc ]]; then
+                local inst=""
+                inst=\$(python3 -I - "\$tmc_dir" "\$PWD/\$run/data" "\$tmc_launch_epoch" 7>&- 2>/dev/null <<'PY' || true
+import glob, json, os, sys
+tmc_dir, data_dir = sys.argv[1], sys.argv[2]
+min_ep = float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else 0.0
+want = "--data-dir=" + data_dir
+best_inst = ""
+best_key = (-1.0, "")
+for path in sorted(glob.glob(os.path.join(tmc_dir, "state-*.json"))):
+    name = os.path.basename(path)
+    if not (name.startswith("state-") and name.endswith(".json")):
+        continue
+    inst_s = name[6:-5]
+    if not inst_s.isdigit():
+        continue
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        continue
+    if not isinstance(d, dict):
+        continue
+    if want not in (d.get("argv") or []):
+        continue
+    lval = d.get("launched_epoch")
+    if not isinstance(lval, (int, float)):
+        try:
+            lval = os.path.getmtime(path)
+        except OSError:
+            lval = 0.0
+    if min_ep and float(lval) < min_ep - 2.0:
+        continue
+    phase = d.get("phase") or ""
+    if ("exit_code" in d or "stopped_at" in d or phase in ("exited", "stopped")) and not d.get("dirty"):
+        continue
+    key = (float(lval), path)
+    if key >= best_key:
+        best_key = key
+        best_inst = inst_s
+if best_inst:
+    print(best_inst)
+PY
+                )
+                if [[ \$inst =~ ^[0-9]+$ ]]; then
+                    timeout --kill-after=3 15 "\$tmc" stop --game ffxu -i "\$inst" </dev/null >>"\$tmc_err" 2>&1 7>&- || true
+                fi
+            fi
+        }
+        runner_cleanup() {
+            local sig_rc=\${1:-}
+            if (( cleaning_xboss )); then
+                [[ -n \$sig_rc ]] && exit "\$sig_rc"
+                return 0
+            fi
+            cleaning_xboss=1
+            trap '' HUP INT TERM ALRM
+            if [[ -n \${tmc_pid:-} ]] || { (( held_xboss && tmc_launch_epoch > 0 )) && [[ ! -f \$tmc_rc_file ]]; }; then
+                stop_tmc_child_and_instance
+            fi
+            if (( held_xboss )); then
+                xboss_hold_release
+                held_xboss=0
+            fi
+            if [[ -n \${watchdog_pid:-} ]]; then
+                kill "\$watchdog_pid" 2>/dev/null || true
+                watchdog_pid=""
+            fi
+            if [[ \$sig_rc == 124 ]]; then
+                local ft=\${FFXU_XBOSS_HOLD_FLUSH_TIMEOUT:-5}
+                [[ \$ft =~ ^[1-9][0-9]*$ ]] || ft=5
+                printf '%s\n' "\$(hostname) run \$run exit 124" >> "\$tmc_err"
+                timeout --kill-after=2 "\$ft" bash -c 'cat "\$1"; cat "\$2" >&2' _ "\$tmc_out" "\$tmc_err" || true
+            fi
+            if [[ -n \$sig_rc ]]; then
+                exit "\$sig_rc"
+            fi
+        }
+        export FFXU_XBOSS_HOLD_DATA_DIR="\$PWD/\$run/data"
         xboss_hold_acquire "\$xboss_priority" "\$xboss_note"
+        held_xboss=1
+        [[ \$xboss_hold_margin =~ ^[0-9]+$ ]] || xboss_hold_margin=60
+        runner_timeout=\$(( timeout + xboss_hold_margin ))
+        kill_after=\${FFXU_XBOSS_HOLD_KILL_AFTER:-5}
+        [[ \$kill_after =~ ^[1-9][0-9]*$ ]] || kill_after=5
+        watchdog_secs=\$(( runner_timeout + kill_after + 5 ))
+        trap 'runner_cleanup' EXIT
+        trap 'runner_cleanup 129' HUP
+        trap 'runner_cleanup 130' INT
+        trap 'runner_cleanup 143' TERM
+        trap 'printf "x-boss runner cap (%ss) reached; releasing hold and exiting\n" "\$runner_timeout" >> "\$tmc_err"; runner_cleanup 124' ALRM
+        runner_pid=\${BASHPID:-\$\$}
+        runner_start=""
+        if _xboss_pid_info "\$runner_pid"; then runner_start=\$_xboss_proc_start; fi
+        (
+            spid=""
+            trap '[[ -n \$spid ]] && kill "\$spid" 2>/dev/null || true; exit 0' TERM INT
+            sleep "\$watchdog_secs" &
+            spid=\$!
+            wait "\$spid" 2>/dev/null || true
+            if _xboss_pid_alive "\$runner_pid" "\$runner_start"; then
+                kill -ALRM "\$runner_pid" 2>/dev/null || true
+                sleep 20 &
+                spid=\$!
+                wait "\$spid" 2>/dev/null || true
+                if _xboss_pid_alive "\$runner_pid" "\$runner_start"; then
+                    kill -KILL "\$runner_pid" 2>/dev/null || true
+                fi
+            fi
+        ) </dev/null >/dev/null 2>&1 7>&- &
+        watchdog_pid=\$!
+        tmc_launch_epoch=\$(date +%s 2>/dev/null || echo 0)
+        export -f tmc_launch_retry
+        timeout --kill-after="\$kill_after" "\$runner_timeout" \
+            bash -c 'set -uo pipefail; rc_file=\$1; shift; rc=0; tmc_launch_retry "\$@" || rc=\$?; printf "%s\n" "\$rc" > "\$rc_file"; exit "\$rc"' \
+            _ "\$tmc_rc_file" "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
+            --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
+            $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
+            </dev/null >"\$tmc_out" 2>"\$tmc_err" 7>&- &
+        tmc_pid=\$!
+        wait "\$tmc_pid" || status=\$?
+        tmc_pid=""
+        if [[ ! -f \$tmc_rc_file ]]; then
+            if [[ -n \$watchdog_pid ]]; then
+                kill "\$watchdog_pid" 2>/dev/null || true
+                wait "\$watchdog_pid" 2>/dev/null || true
+                watchdog_pid=""
+            fi
+            stop_tmc_child_and_instance
+            xboss_hold_release
+            held_xboss=0
+            printf 'x-boss runner cap (%ss) reached; released hold and exiting\n' "\$runner_timeout" >> "\$tmc_err"
+        else
+            xboss_hold_release
+            held_xboss=0
+            if [[ -n \$watchdog_pid ]]; then
+                kill "\$watchdog_pid" 2>/dev/null || true
+                wait "\$watchdog_pid" 2>/dev/null || true
+                watchdog_pid=""
+            fi
+        fi
+        printf '%s\n' "\$(hostname) run \$run exit \$status" >> "\$tmc_err"
+        logged_exit=1
+        flush_timeout=\${FFXU_XBOSS_HOLD_FLUSH_TIMEOUT:-5}
+        [[ \$flush_timeout =~ ^[1-9][0-9]*$ ]] || flush_timeout=5
+        timeout --kill-after=2 "\$flush_timeout" bash -c 'cat "\$1"; cat "\$2" >&2' _ "\$tmc_out" "\$tmc_err" || true
+    else
+        tmc_launch_retry "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
+            --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
+            $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
+            || status=\$?
     fi
-    tmc_launch_retry "\$tmc" launch --game ffxu $tmc_display --exe "\$PWD/player/FFXUnity.x86_64" --exe-arg=-force-vulkan \
-        --exe-arg=-logFile --exe-arg="\$PWD/\$run/player.log" --exe-arg=--data-dir="\$PWD/\$run/data" \
-        $tmc_args --holder "$lane_name" --note "tools/xleft.sh run --headless" --timeout "\$timeout" --wait-exit \
-        || status=\$?
 elif [[ \$headless == 1 ]]; then
     # the box's headless slots, shared by every lane
+    trap 'exec 8>&- || true' EXIT
     slot=""
     while [[ -z \$slot ]]; do
         for n in \$(seq 1 "\$slots"); do
@@ -248,12 +431,14 @@ elif [[ \$headless == 1 ]]; then
         timeout --kill-after=10 "\$timeout" nice -n 15 \
         xvfb-run -a -s "-screen 0 \${size}x24" player/FFXUnity.x86_64 -force-glcore \
         -screen-width "\${size%x*}" -screen-height "\${size#*x}" -screen-fullscreen 0 --mute \
-        -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
+        -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted 8>&- || status=\$?
+    exec 8>&-
 else
     # The box's GPU lock (the owner, 2026-12-04: "most of the time we don't actually need or want exclusivity"). A
     # normal GPU run holds it shared, so several play at once. A benchmark (--exclusive, at most 300 s) holds it
     # alone. A shared run queues behind an exclusive holder, and doesn't start while an exclusive run waits, so a
     # benchmark gets its turn (tmc's slot runs take turns the same way).
+    trap 'exec 8>&- || true' EXIT
     exclusive=$exclusive lockf=${gpu_lock:-\$HOME/x-left-gpu.lock}
     exec 8>"\$lockf"
     if [[ \$exclusive == 1 ]]; then
@@ -281,7 +466,7 @@ else
     # (tools/gpu-others.sh; the watcher doesn't keep the lock).
     gpuo=tools/gpu-others.sh watcher=""
     if [[ -x \$gpuo ]]; then
-        [[ \$exclusive == 1 ]] && { \$gpuo quiet 30 10 >&2 || true; }
+        [[ \$exclusive == 1 ]] && { \$gpuo quiet 30 10 >&2 8>&- || true; }
         \$gpuo watch 2 "\$PWD/player/FFXUnity.x86_64" "\$run/gpu-others.txt" 8>&- & watcher=\$!
     fi
     export WAYLAND_DISPLAY=\${WAYLAND_DISPLAY:-wayland-0} DISPLAY=\${DISPLAY:-:0}
@@ -295,13 +480,18 @@ else
         trap "kill -TERM \$pid 2>/dev/null || true; wait \$pid 2>/dev/null || true" TERM INT
         wait "\$pid"
     ' _ "\$run" "\$PWD/player/FFXUnity.x86_64" $gpu_flags $win_size_flags \
-        -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted || status=\$?
+        -logFile "\$PWD/\$run/player.log" --data-dir="\$PWD/\$run/data" $quoted 8>&- || status=\$?
+    exec 8>&-
     if [[ -n \$watcher ]]; then
         kill \$watcher 2>/dev/null || true; wait \$watcher 2>/dev/null || true
         echo "GPU during the run: \$(\$gpuo summary "\$run/gpu-others.txt")" >&2
     fi
 fi
-echo "\$(hostname) run \$run exit \$status" >&2
+if (( ! logged_exit )); then
+    flush_timeout=\${FFXU_XBOSS_HOLD_FLUSH_TIMEOUT:-5}
+    [[ \$flush_timeout =~ ^[1-9][0-9]*$ ]] || flush_timeout=5
+    timeout --kill-after=2 "\$flush_timeout" sh -c 'printf "%s\n" "\$1" >&2' _ "\$(hostname) run \$run exit \$status" || true
+fi
 exit \$status
 EOF
         rsync -a "$host:$remote/.scratch/$stamp/player.log" "$local_out/$stamp.log" 2>/dev/null || true
@@ -338,6 +528,7 @@ remote=$1 game=$2 slots=$3 base=$4 args=$5
 cd "$remote"
 [[ -x player/FFXUnity.x86_64 ]] || { echo 'No player on the box: run tools/xleft.sh sync first.' >&2; exit 2; }
 mkdir -p .build/player && ln -sfn "$PWD/player" .build/player/linux64
+trap 'exec 8>&- || true' EXIT
 slot=""
 while [[ -z $slot ]]; do
     for n in $(seq 1 "$slots"); do
@@ -349,7 +540,10 @@ while [[ -z $slot ]]; do
 done
 export XDG_RUNTIME_DIR=/run/user/$(id -u) FFX_GAME_DIR="$game" FFXU_SWEEP_REMOTE=1 FFXU_REFS=$base/ffxu-refs/gd-ffx
 eval "set -- $args"
-nice -n 15 python3 -I tools/sweep.py "$@"
+status=0
+nice -n 15 python3 -I tools/sweep.py "$@" 8>&- || status=$?
+exec 8>&-
+exit $status
 EOF
         mkdir -p "$root/.scratch/sweep"
         rsync -a "$host:$remote/.scratch/sweep/" "$root/.scratch/sweep/"
