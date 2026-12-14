@@ -105,11 +105,14 @@ namespace FFXU.Runtime.UI
         private VisualElement _noticeLayer, _saveNoticeBox;
         private Image _saveNoticePicture;
         private LookToast _lookToast;
+        private IntroSkipHintView _introSkipHint;
         internal bool SaveNoticeHasPicture => _saveNoticeUntil > 0 && _saveNoticePicture.image != null;
         /// <summary>Lane B86: F7 look status toast (for checks).</summary>
         internal bool LookToastShown => _lookToast != null && _lookToast.Shown;
         internal string LookToastText => _lookToast != null ? _lookToast.Text : "";
         internal Rect LookToastBounds => _lookToast != null ? _lookToast.Bounds : default;
+        /// <summary>Lane B323: bottom-right intro / FMV skip hint (for self-tests and checks).</summary>
+        internal IntroSkipHintView IntroSkipHint => _introSkipHint;
 
         // ---- lane B14, addendum 2: the Esc menu's Saves page, the quick save key, "Quick save and quit" ----
         private static readonly bool SelfEnding = Boot.IsSelfEnding(Environment.GetCommandLineArgs());
@@ -350,6 +353,7 @@ namespace FFXU.Runtime.UI
             _saveNoticeLabel = Label(_saveNoticeBox, "save-notice-text");
             Show(_saveNoticeBox, false); Show(_saveNoticePicture, false);
             _lookToast = new LookToast(_noticeLayer);
+            _introSkipHint = new IntroSkipHintView(root);
             if (_secondGame) SetSaveNotice("Another FFXU game is already running on this save folder.", RepairNoticeSeconds);
             _saveController.Repaired += OnRepaired;
             _saveController.GameSaved += e =>
@@ -509,6 +513,20 @@ namespace FFXU.Runtime.UI
             return false;
         }
 
+        /// <summary>
+        /// Lane B323: called from <see cref="GameHost.Update"/> right after <see cref="PauseView.ReadOpenInput"/> and
+        /// before <see cref="GameInput.Poll"/> so non-skip presses during the intro / FMV show the skip hint and are
+        /// withheld before reaching the native game.
+        /// </summary>
+        internal void ReadIntroSkipInput(GameHost host, FfxGame game)
+        {
+            if (_introSkipHint == null) return;
+            bool blocked = (Stopped is { Open: true }) || (Pause is { Blocking: true })
+                || (NameEntry is { Open: true }) || _saveScreen != 0 || _menuSaves || _stoppedSaves
+                || RoomMap.MapView.Active || StateOverlay.FullOpen || BugReports.Active || host.Captured;
+            _introSkipHint.ReadInput(host, game, _opening, blocked, Time.realtimeSinceStartupAsDouble);
+        }
+
         private void LateUpdate()
         {
             TickCursor();
@@ -576,6 +594,7 @@ namespace FFXU.Runtime.UI
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
+                _introSkipHint?.TickVisual(now, Looks.LiveLook.Classic, !PictureUp);
                 if (!_warmUpStarted)
                 {
                     // Pick the boot language once: the warm-up spans many frames, and UserSettings.Effective() allocates.
