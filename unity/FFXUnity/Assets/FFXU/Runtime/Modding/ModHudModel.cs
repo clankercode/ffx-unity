@@ -342,7 +342,7 @@ namespace FFXU.Modding
         public float Size = 16f, SuffixSize = 15f;
         public float LetterSpacing;
         public int Align; // 0 left, 1 center, 2 right
-        public float X, Y, MaxWidth, MinScale = 0.8f;
+        public float X, Y, MaxWidth, PlateMargin, MinScale = 0.8f;
         public bool Visible = true;
         public bool Uppercase;
         public uint Color = 0xF4F5F9, ColorMid = 0, ColorLow = 0, ColorBottom = 0, SuffixColor = 0xBCC0D8;
