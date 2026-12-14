@@ -157,6 +157,13 @@ impl RepeatChannel {
         self.active = false;
     }
 
+    pub(crate) fn shift_by(&mut self, dt: f64) {
+        if self.active && dt > 0.0 {
+            self.started_at += dt;
+            self.next_at += dt;
+        }
+    }
+
     pub(crate) fn start_fresh(&mut self, now_secs: f64, profile: RepeatProfile) {
         self.active = true;
         self.started_at = now_secs;
@@ -188,6 +195,8 @@ impl RepeatChannel {
 #[derive(Debug, Default, Clone, Copy)]
 pub(crate) struct RepeatPacer16 {
     channels: [RepeatChannel; 16],
+    last_time: Option<f64>,
+    was_inactive: bool,
 }
 
 impl RepeatPacer16 {
@@ -205,6 +214,14 @@ impl RepeatPacer16 {
         now_secs: f64,
         profile: RepeatProfile,
     ) -> u16 {
+        if self.was_inactive {
+            let dt = self.last_time.map_or(0.0, |prev| (now_secs - prev).max(0.0));
+            for ch in &mut self.channels {
+                ch.shift_by(dt);
+            }
+            self.was_inactive = false;
+        }
+        self.last_time = Some(now_secs);
         let mut out = 0u16;
         for (i, ch) in self.channels.iter_mut().enumerate() {
             let bit = 1u16 << i;
@@ -225,14 +242,20 @@ impl RepeatPacer16 {
         out
     }
 
-    /// Clears channels for buttons released while `g_TOPadGetCtrl == 0`, preserving still-held channels.
-    pub(crate) fn note_inactive(&mut self, held: u16) {
+    /// Clears channels for buttons released while `g_TOPadGetCtrl == 0`, and freezes still-held
+    /// channels across the inactive gap (matching B333's frozen `TO_PAD_ACC` semantics).
+    pub(crate) fn note_inactive(&mut self, held: u16, now_secs: f64) {
+        let dt = self.last_time.map_or(0.0, |prev| (now_secs - prev).max(0.0));
         for (i, ch) in self.channels.iter_mut().enumerate() {
             let bit = 1u16 << i;
             if held & bit == 0 {
                 ch.clear();
+            } else {
+                ch.shift_by(dt);
             }
         }
+        self.last_time = Some(now_secs);
+        self.was_inactive = true;
     }
 }
 
@@ -707,7 +730,9 @@ fn to_get_pad_status_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
             .call_cdecl(TK_GET_CONTROLER_ANALOG_HIST, &[0, 0, 3, 0])
             .unwrap_or(0x80) as u8;
         let chosen = ToPadTracker::combine_pad_and_stick(h, sx, sy);
-        let now = clock().now_secs();
+        let now_secs = clock().now_secs_f64();
+        #[allow(clippy::cast_possible_truncation)] // matches game's f32 TO_PAD_LAST
+        let now = now_secs as f32;
         let mut mem = ArenaMem {
             arena: Arc::clone(exec.shared().arena()),
         };
@@ -718,7 +743,7 @@ fn to_get_pad_status_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         to_pacer()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .note_inactive(chosen);
+            .note_inactive(chosen, now_secs);
         return ret;
     }
 
@@ -765,6 +790,10 @@ fn to_menu_get_pad_status_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret 
         .unwrap_or(0)
         == 1
     {
+        to_menu_pacer()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
         return ret;
     }
     let now_secs = clock().now_secs_f64();
@@ -898,7 +927,12 @@ fn list_window_pre_hook(
     down_state: u32,
     require_nonneg_45: bool,
 ) -> Ret {
-    if exec.shared().clock.is_real() {
+    if exec.shared().clock.is_real()
+        && exec
+            .call_cdecl(TK_MENU_GET_DUMMY_CONTROLER_FLAG, &[])
+            .unwrap_or(0)
+            != 1
+    {
         let w = args.arg(Conv::Cdecl, 0);
         if w != 0 {
             #[allow(clippy::cast_possible_truncation)]
@@ -1055,7 +1089,7 @@ mod tests {
                 #[allow(clippy::cast_possible_truncation)]
                 tr.record_inactive(mem, chosen, time as f32);
                 if let Some((pc, _)) = pacer {
-                    pc.note_inactive(chosen);
+                    pc.note_inactive(chosen, time);
                 }
             } else {
                 tr.restore_before_active(mem);
@@ -1562,5 +1596,154 @@ mod tests {
             !pacer.consume_is_rep(MASK_DOWN, MASK_DOWN, MASK_DOWN, 10.250, prof),
             "after ClearHoldTimers, a still-held button must wait full initial delay again"
         );
+    }
+
+    #[test]
+    fn confirm_held_across_long_ctrl_zero_gap_does_not_fire_repeat_on_return() {
+        // B333's record_inactive froze TO_PAD_ACC during ctrl == 0 gaps so holding Confirm
+        // across a >=200 ms menu transition or animation does not immediately fire rep on tick 1.
+        const CONFIRM: u16 = 0x0020;
+        let prof = RepeatProfile::for_speed(RepeatSpeed::Fast);
+        let mut mem = FakeMem::default();
+        let mut tr = ToPadTracker::default();
+        let mut pacer = RepeatPacer16::default();
+
+        let (_, trg1, rep1) = step_to_pad(&mut mem, Some(&mut tr), Some((&mut pacer, prof)), true, CONFIRM, 10.00);
+        assert_eq!(trg1 & CONFIRM, CONFIRM);
+        assert_eq!(rep1 & CONFIRM, CONFIRM);
+
+        // ctrl == 0 for 300 ms (> 200 ms initial delay) while Confirm stays held.
+        for k in 1..=10u32 {
+            step_to_pad(
+                &mut mem,
+                Some(&mut tr),
+                Some((&mut pacer, prof)),
+                false,
+                CONFIRM,
+                10.00 + f64::from(k) * 0.030,
+            );
+        }
+
+        // First active tick after the gap: must neither re-trigger nor fire a spurious repeat!
+        let (_, trg2, rep2) = step_to_pad(&mut mem, Some(&mut tr), Some((&mut pacer, prof)), true, CONFIRM, 10.33);
+        assert_eq!(trg2 & CONFIRM, 0, "still-held Confirm must not re-trigger after ctrl=0 gap");
+        assert_eq!(
+            rep2 & CONFIRM,
+            0,
+            "hold timer must freeze during ctrl=0 so Confirm does not fire rep on the first active tick"
+        );
+        // Holding for the full initial delay *after* resuming active ticks still repeats normally.
+        let (_, _, rep3) = step_to_pad(&mut mem, Some(&mut tr), Some((&mut pacer, prof)), true, CONFIRM, 10.54);
+        assert_eq!(rep3 & CONFIRM, CONFIRM, "still-held Confirm should repeat after 200ms active hold");
+    }
+
+    #[test]
+    fn tap_on_other_axis_while_holding_fires_once_without_disturbing_held_axis() {
+        const DOWN: u16 = 0x4000;
+        const RIGHT: u16 = 0x2000;
+        let prof = RepeatProfile::for_speed(RepeatSpeed::Fast);
+
+        // RepeatPacer16 (TOGetPadStatus / TOMenuGetPadStatus / AbmapReadPad):
+        let mut pacer = RepeatPacer16::default();
+        assert_eq!(pacer.step_mask(DOWN, DOWN, TO_PAD_SKIP_MASK, 10.00, prof), DOWN);
+        // 80ms later: Down is held, tap Right for 80ms (t = 10.08..10.16), then release Right.
+        let mut right_fires = 0u32;
+        for step in 0..5u32 {
+            let t = 10.08 + f64::from(step) * 0.016;
+            let trg = if step == 0 { RIGHT } else { 0 };
+            let out = pacer.step_mask(DOWN | RIGHT, trg, TO_PAD_SKIP_MASK, t, prof);
+            if out & RIGHT != 0 {
+                right_fires += 1;
+            }
+            assert_eq!(out & DOWN, 0, "Down must not fire prematurely at t={t:.3}");
+        }
+        assert_eq!(right_fires, 1, "80ms Right tap during held Down must fire Right exact once");
+        // Release Right at t = 10.18 -> Down still repeats on time at t = 10.20.
+        assert_eq!(pacer.step_mask(DOWN, 0, TO_PAD_SKIP_MASK, 10.18, prof), 0);
+        assert_eq!(pacer.step_mask(DOWN, 0, TO_PAD_SKIP_MASK, 10.20, prof), DOWN);
+
+        // InputManagerPacer:
+        const IM_DOWN: u32 = 1 << 14;
+        const IM_RIGHT: u32 = 1 << 13;
+        let mut im = InputManagerPacer::default();
+        im.on_update(IM_DOWN, 0, 10.00, prof);
+        assert!(im.consume_is_rep(IM_DOWN, 0, IM_DOWN, 10.00, prof));
+        im.on_update(IM_DOWN | IM_RIGHT, IM_DOWN, 10.08, prof);
+        assert!(im.consume_is_rep(IM_DOWN | IM_RIGHT, IM_DOWN, IM_RIGHT, 10.08, prof));
+        assert!(!im.consume_is_rep(IM_DOWN | IM_RIGHT, IM_DOWN, IM_DOWN, 10.08, prof));
+        im.on_update(IM_DOWN | IM_RIGHT, IM_DOWN | IM_RIGHT, 10.12, prof);
+        assert!(!im.consume_is_rep(IM_DOWN | IM_RIGHT, IM_DOWN | IM_RIGHT, IM_RIGHT, 10.12, prof));
+        im.on_update(IM_DOWN, IM_DOWN | IM_RIGHT, 10.20, prof);
+        assert!(im.consume_is_rep(IM_DOWN, IM_DOWN | IM_RIGHT, IM_DOWN, 10.20, prof));
+    }
+
+    #[test]
+    fn tk_menu_list_window_ctrl_scroll_cut_short_preserves_bounds_reversal_and_short_lists() {
+        use ffx_menu::tk::bridge::tk_menu_list_window_ctrl;
+        const W: u32 = 0x0100_0000;
+        const UP: u16 = 0x1000;
+        const DOWN: u16 = 0x4000;
+
+        let step = |mem: &mut FakeMem, rep: u16, trg: u16| {
+            cut_short_list_scroll(mem, W, rep, 9, 0xd, false);
+            tk_menu_list_window_ctrl(mem, W, &mut |_m, sym, _args| match sym {
+                0x008b_e410 => u32::from(rep),
+                0x008b_e470 => u32::from(rep),
+                0x008b_e4b0 => u32::from(trg),
+                _ => 0,
+            });
+        };
+
+        // 1. Short list (count=4 < visible=8): never enters scroll state, clamps at top/bottom.
+        let mut mem = FakeMem::default();
+        mem.write(W + 0x28, 2u32);
+        mem.write(W + 0x30, 4u16);
+        mem.write(W + 0x3a, 8u16);
+        for _ in 0..10 {
+            step(&mut mem, DOWN, 0);
+        }
+        assert_eq!(mem.read::<u16>(W + 0x48), 3, "short list clamps at count - 1");
+        assert_eq!(mem.read::<u16>(W + 0x32), 0, "short list top stays 0");
+        assert_eq!(mem.read::<u32>(W + 0x28), 2, "short list never enters scroll state");
+        for _ in 0..10 {
+            step(&mut mem, UP, 0);
+        }
+        assert_eq!(mem.read::<u16>(W + 0x48), 0, "short list clamps at 0");
+        assert_eq!(mem.read::<u16>(W + 0x32), 0);
+
+        // 2. Long list (count=12, visible=8): scroll to bottom, verify no skip & exact clamp,
+        //    reverse mid-scroll, and scroll back to top.
+        let mut mem = FakeMem::default();
+        mem.write(W + 0x28, 2u32);
+        mem.write(W + 0x30, 12u16);
+        mem.write(W + 0x3a, 8u16);
+        let mut prev_cursor = 0u16;
+        for i in 0..15 {
+            step(&mut mem, DOWN, if i == 0 { DOWN } else { 0 });
+            let cur = mem.read::<u16>(W + 0x48);
+            let top = mem.read::<u16>(W + 0x32);
+            let target = mem.read::<u16>(W + 0x34);
+            assert!(cur <= prev_cursor + 1, "must never skip an item ({prev_cursor} -> {cur})");
+            assert_eq!(top, target, "top and target must remain in sync");
+            assert!(cur >= top && cur < top + 8, "cursor {cur} must remain inside visible window [{top}, {})", top + 8);
+            prev_cursor = cur;
+        }
+        assert_eq!(mem.read::<u16>(W + 0x48), 11, "must stop cleanly at last item");
+        assert_eq!(mem.read::<u16>(W + 0x32), 4, "top must be count - visible = 4");
+        assert_eq!(mem.read::<u16>(W + 0x46), 0, "scroll timer must settle to 0 at bottom");
+        assert_eq!(mem.read::<u32>(W + 0x28), 2, "state must settle to idle (2) at bottom");
+
+        // Now step back up to 0: verify every single step decrements by at most 1 and lands at (0, 0).
+        for i in 0..15 {
+            step(&mut mem, UP, if i == 0 { UP } else { 0 });
+            let cur = mem.read::<u16>(W + 0x48);
+            let top = mem.read::<u16>(W + 0x32);
+            assert!(prev_cursor <= cur + 1, "up scroll must never skip an item ({prev_cursor} -> {cur})");
+            assert!(cur >= top && cur < top + 8, "cursor {cur} must stay inside [{top}, {})", top + 8);
+            prev_cursor = cur;
+        }
+        assert_eq!(mem.read::<u16>(W + 0x48), 0);
+        assert_eq!(mem.read::<u16>(W + 0x32), 0);
+        assert_eq!(mem.read::<u16>(W + 0x46), 0);
     }
 }
