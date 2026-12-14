@@ -369,22 +369,36 @@ local function step_primary(st, now_ms)
 end
 
 local function update_od(st, enemies)
-  local seen = {}
+  local changed = false
   for i = 1, #enemies do
     local a = enemies[i]
-    seen[a.slot] = true
     local cur = st.od_held[a.slot]
     local charge = a.od or 0
     local max_od = a.od_max or 0
     local shown = a.od_shown == true and max_od >= 1 and (a.hp or 0) > 0
     if shown then
-      st.od_held[a.slot] = { has = true, charge = charge, max = max_od, full = charge >= max_od, open = true }
+      local full = charge >= max_od
+      if not cur then
+        st.od_held[a.slot] = { has = true, charge = charge, max = max_od, full = full, open = true }
+        changed = true
+      elseif not cur.has or cur.charge ~= charge or cur.max ~= max_od or cur.full ~= full or not cur.open then
+        cur.has = true
+        cur.charge = charge
+        cur.max = max_od
+        cur.full = full
+        cur.open = true
+        changed = true
+      end
     elseif cur and cur.has then
       if (a.hp or 0) > 0 and max_od == 0 and not a.od_shown then
-        st.od_held[a.slot] = { has = true, charge = cur.charge, max = cur.max, full = cur.full, open = false }
+        if cur.open then
+          cur.open = false
+          changed = true
+        end
       end
     end
   end
+  return changed
 end
 
 -- enemies: array of { slot, monster_id, name, hp, max_hp, revealed, targetable, targeted, overkill, od, od_max, od_shown, on_screen }
@@ -470,7 +484,7 @@ function M.update(st, enemies, now_ms)
   end
 
   if step_primary(st, now_ms) then changed = true end
-  update_od(st, enemies)
+  if update_od(st, enemies) then changed = true end
 
   -- Fiends: ordinary enemies (not latched boss/co/helper, not listed boss/pagoda)
   local active_slots = st._active_slots

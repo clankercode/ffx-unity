@@ -1060,9 +1060,10 @@ namespace FFXU.Modding
             {
                 anyGlass = true;
                 var gt = HudGlassBackdrop.Texture;
-                if (gt != null && !LiveLook.Classic) AddGlassPoly(_polyA, 6, gt, alpha);
+                bool hasBlur = gt != null && !LiveLook.Classic;
+                if (hasBlur) AddGlassPoly(_polyA, 6, gt, alpha);
                 uint wash = p.Track == ModHudTrackStyle.TintedGlass ? HudGeom.MixRgb(ColTrack, p.TintColor, 0.42f) : ColTrack;
-                AddConvexPoly(_polyA, 6, HudGeom.Rgb(wash, (gt != null ? 0.50f : 0.64f) * alpha));
+                AddConvexPoly(_polyA, 6, HudGeom.Rgb(wash, (hasBlur ? 0.50f : 0.64f) * alpha));
             }
             else
             {
@@ -1303,9 +1304,7 @@ namespace FFXU.Modding
                     var tx = gs.Texts[ti];
                     if (string.Equals(tx.FloatChannel, chName, StringComparison.Ordinal))
                     {
-                        defAx = tx.Align == 1 ? gr.x + gr.width * 0.5f + tx.X * s
-                              : tx.Align == 2 ? gr.xMax + tx.X * s
-                              : gr.x + tx.X * s;
+                        defAx = HudGeom.FloatChannelAnchorX(gr, tx, s);
                         defAy = gr.y + tx.Y * s;
                         break;
                     }
@@ -1485,21 +1484,8 @@ namespace FFXU.Modding
             }
         }
 
-        private static float EstimateTextWidth(string text, float size, float ls)
-        {
-            if (string.IsNullOrEmpty(text)) return 0f;
-            float sum = 0f;
-            for (int i = 0; i < text.Length; i++)
-            {
-                char c = text[i];
-                sum += (c == ' ' || c == ',' || c == '.' || c == ':' || c == '/') ? size * 0.25f
-                     : (c >= '0' && c <= '9') ? size * 0.46f
-                     : (c == 'I' || c == 'i' || c == 'l') ? size * 0.34f
-                     : (c == 'W' || c == 'M') ? size * 0.80f
-                     : size * 0.60f;
-            }
-            return sum + Math.Max(0, text.Length - 1) * ls;
-        }
+        private static float EstimateTextWidth(string text, float size, float ls) =>
+            HudGeom.EstimateTextWidth(text, size, ls);
 
         // ---- Group placement & helpers -------------------------------------------------------------------------------
 
