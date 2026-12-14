@@ -485,7 +485,8 @@ Fields (slots 0-7 are the player's team, 8-15 the opponents; positions and facin
 - in a match: `score_ours`, `score_theirs`, `clock` (seconds into the half), `seconds_left` (when the half's length is
   known), `holder` (the ball holder's slot, when known), `menu` (`"pass"`, `"action"`, `"other"` or `nil`),
   `pass_target` (the slot the pass menu's cursor is on), `ball` `{ x, y, z }`, `swimmers` (a list of
-  `{ slot, ours, x, y, z, facing }`, `facing` in radians where the game gives one), and, for a holder of ours,
+  `{ slot, ours, x, y, z, facing, asleep, sleep }`, `facing` in radians where the game gives one; `asleep`
+  is true while a sleep tech has him out and `sleep` is his ticks left), and, for a holder of ours,
   `holder_hp` and `techs` (a list of `{ id, cost, offered, kind }`: every equipped technique; `offered` is false
   where the game leaves it off the play menu, `kind` is `"shoot"`, `"pass"` or `"other"`);
 - in the team menus: `players` (a list of `{ slot, player, mark, hp, sp, en, at, pa, bl, sh, ca }`; `mark` is the

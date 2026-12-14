@@ -68,13 +68,19 @@ namespace FFXU.Interop
         }
 
         /// <summary>
-        /// Copies the newest update's record ("FXBZ" v2, 800 bytes) into <paramref name="buffer"/> (at least 800
-        /// bytes). Returns 800 while a match or the team menus run; 0 otherwise, without a game, or with an older native
-        /// library.
+        /// The match record's size as this side takes it ("FXBZ" v3: v2's 800 bytes and lane B362's 32-byte sleep
+        /// block; <c>BlitzState.WireBytes</c> in FFXU.Runtime says the same).
+        /// </summary>
+        public const int BlitzRecordBytes = 848;
+
+        /// <summary>
+        /// Copies the newest update's record ("FXBZ" v3) into <paramref name="buffer"/> (at least
+        /// <see cref="BlitzRecordBytes"/> bytes). Returns that size while a match or the team menus run; 0 otherwise,
+        /// without a game, or with an older native library.
         /// </summary>
         public int BlitzState(byte[] buffer)
         {
-            if (_game == IntPtr.Zero || _noBlitzState || buffer == null || buffer.Length < 800) return 0;
+            if (_game == IntPtr.Zero || _noBlitzState || buffer == null || buffer.Length < BlitzRecordBytes) return 0;
             try
             {
                 return Math.Max(0, ffxu_blitz_state(_game, buffer, (uint)buffer.Length));

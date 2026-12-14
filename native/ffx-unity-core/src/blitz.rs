@@ -56,10 +56,12 @@ const MAX_VARS: u32 = 2048;
 
 /// Wire format constants (`native/include/ffx_unity_blitz.h`).
 pub const MAGIC: [u8; 4] = *b"FXBZ";
-pub const VERSION: u16 = 2;
-pub const BYTES: usize = 800;
-/// The v1 record's size: v2 keeps its first 384 bytes as they were.
+pub const VERSION: u16 = 3;
+pub const BYTES: usize = 848;
+/// The v1 record's size: every later version keeps its first 384 bytes as they were.
 pub const BYTES_V1: usize = 384;
+/// The v2 record's size (lane B180): v3 keeps its first 800 bytes as they were.
+pub const BYTES_V2: usize = 800;
 /// Equipped techniques a player can hold (`v7` caps at 5; `v6` keeps 5 a player).
 pub const TECHS: usize = 5;
 /// The team menus' per-slot stat rows: HP, SP, EN, AT, PA, BL, SH, CA.
@@ -87,6 +89,9 @@ pub const FLAG_PASS_MENU: u16 = 0x100;
 pub const TECH_AFFORDABLE: u8 = 0x01;
 pub const TECH_SHOOT: u8 = 0x02;
 pub const TECH_PASS: u8 = 0x04;
+
+/// `status[s]`: the swimmer is asleep (lane B362).
+pub const STATUS_ASLEEP: u8 = 0x01;
 
 /// The match variables, by `bltz0000` number (findings §1.1, l4-results).
 mod v {
@@ -121,6 +126,8 @@ mod v {
     pub const PLAYER: u32 = 173;
     /// Per slot: the bits that bar techniques (shoot needs < 4, pass < 64).
     pub const BARRED: u32 = 281;
+    /// Per slot: the ticks left asleep (800 when a sleep tech lands, 0 awake).
+    pub const SLEEP: u32 = 95;
     /// Per technique id: its HP cost (storage 4, 61 entries).
     pub const TECH_COST: u32 = 310;
     /// Save: each player's techniques, 5 a player (`v6[player * 5 + k]`).
@@ -283,6 +290,11 @@ pub struct BlitzState {
     pub setup_stats: [[i16; SLOTS]; SETUP_STATS],
     /// The message each window shows (an index into the event's table), `0xff` none or past 254.
     pub window_msg: [u8; WINDOWS],
+    // lane B362 (v3)
+    /// Per slot: the status bits (`STATUS_ASLEEP`).
+    pub status: [u8; SLOTS],
+    /// Per slot: the ticks left asleep (`v95`), 0 awake.
+    pub sleep: [u16; SLOTS],
     /// Lane B283: auto Tech Copy's counters this run (bytes 788..800).
     pub techcopy: crate::blitz_techcopy::Counts,
 }
@@ -326,6 +338,8 @@ impl Default for BlitzState {
             marks: [0xff; SLOTS],
             setup_stats: [[0; SLOTS]; SETUP_STATS],
             window_msg: [0xff; WINDOWS],
+            status: [0; SLOTS],
+            sleep: [0; SLOTS],
             techcopy: crate::blitz_techcopy::Counts { last_player: 0xff, ..Default::default() },
         }
     }
@@ -755,6 +769,13 @@ pub fn read<S: Source>(src: &S, update: u32) -> BlitzState {
             }
         }
     }
+    // lane B362: `v95[s] > 0` is asleep (the game's own minimap and its control check read it so); the tutorial's
+    // table has no such variable
+    for (slot, (status, ticks)) in (0u32..).zip(s.status.iter_mut().zip(s.sleep.iter_mut())) {
+        let left = vars.get(src, v::SLEEP, slot).unwrap_or(0).clamp(0, 800);
+        *ticks = u16::try_from(left).unwrap_or(0);
+        *status = if left > 0 { STATUS_ASLEEP } else { 0 };
+    }
     if layout != Layout::Tutorial {
         read_menus(src, &vars, layout, &mut s);
     }
@@ -794,13 +815,13 @@ fn read_menus<S: Source>(src: &S, vars: &Vars, layout: Layout, s: &mut BlitzStat
     }
 }
 
-/// Encodes `s` into the fixed 800-byte `"FXBZ"` v2 wire record (its first 384 bytes are v1's).
+/// Encodes `s` into the fixed 848-byte `"FXBZ"` v3 wire record (its first 384 bytes are v1's, 800 v2's).
 #[must_use]
 pub fn encode(s: &BlitzState) -> [u8; BYTES] {
     let mut b = [0u8; BYTES];
     b[0..4].copy_from_slice(&MAGIC);
     b[4..6].copy_from_slice(&VERSION.to_le_bytes());
-    #[allow(clippy::cast_possible_truncation)] // 800
+    #[allow(clippy::cast_possible_truncation)] // 848
     b[6..8].copy_from_slice(&(BYTES as u16).to_le_bytes());
     b[8..12].copy_from_slice(&s.update.to_le_bytes());
     b[12..14].copy_from_slice(&s.flags.to_le_bytes());
@@ -833,6 +854,7 @@ pub fn encode(s: &BlitzState) -> [u8; BYTES] {
         }
     }
     encode_v2(s, &mut b);
+    encode_v3(s, &mut b);
     b
 }
 
@@ -876,6 +898,14 @@ fn encode_v2(s: &BlitzState, b: &mut [u8; BYTES]) {
     b[797] = t.last_player;
     b[798] = t.state;
     b[799] = t.phase;
+}
+
+/// The v3 block (lane B362, `ffx_unity_blitz.h`): bytes 800..848, every slot's status and sleep ticks.
+fn encode_v3(s: &BlitzState, b: &mut [u8; BYTES]) {
+    b[800..816].copy_from_slice(&s.status);
+    for (i, t) in s.sleep.iter().enumerate() {
+        b[816 + 2 * i..818 + 2 * i].copy_from_slice(&t.to_le_bytes());
+    }
 }
 
 /// `g_MacroDic` (`0x01869eb0`): the loaded macro dictionary's section pointers, as `MacroDic_Section` reads them
@@ -1509,5 +1539,59 @@ mod tests {
         // lane B283: no auto Tech Copy counts in a record read outside the observer
         assert!(b[788..796].iter().all(|&x| x == 0));
         assert_eq!((b[796], b[797], b[798], b[799]), (0, 0xff, 0, 0));
+    }
+
+    /// Lane B362: `v95` per slot is 16 entries (the fake gives the other variables one).
+    fn with_sleep(f: &Fake, layout: Layout, ticks: &[u16; SLOTS]) {
+        let d = BLOCK + TABLE_OFF + layout.number(v::SLEEP).unwrap_or(0) * var::SIZE;
+        f.u32(d, (var::U16 << 28) | (6u32 << 25) | 0x4600);
+        f.u16(d + var::LENGTH, 16);
+        for (slot, t) in (0u32..).zip(ticks.iter()) {
+            f.u16(BLOCK + ST6_OFF + 0x4600 + 2 * slot, *t);
+        }
+    }
+
+    #[test]
+    fn a_sleeping_swimmer_is_read_and_encoded_per_slot() {
+        let f = fake(Layout::First, b"bl/bltz0000");
+        let mut ticks = [0u16; SLOTS];
+        ticks[1] = 800;
+        ticks[9] = 1;
+        with_sleep(&f, Layout::First, &ticks);
+        let s = read(&f, 3);
+        for (slot, &status) in s.status.iter().enumerate() {
+            let asleep = u8::from(slot == 1 || slot == 9);
+            assert_eq!(status, STATUS_ASLEEP * asleep, "slot {slot}");
+        }
+        assert_eq!(s.sleep[1], 800);
+        assert_eq!(s.sleep[9], 1);
+        assert_eq!(s.sleep[0], 0);
+        let b = encode(&s);
+        assert_eq!(&b[800..816], &[0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&b[816..820], &[0, 0, 0x20, 0x03]); // slot 0 awake, slot 1 at 800
+        assert_eq!(&b[834..836], &[1, 0]); // slot 9 at its last tick
+    }
+
+    #[test]
+    fn a_later_match_reads_sleep_from_its_own_numbering() {
+        assert_eq!(Layout::Later.number(95), Some(94));
+        let f = fake(Layout::Later, b"bl/bltz0002");
+        let mut ticks = [0u16; SLOTS];
+        ticks[3] = 777;
+        with_sleep(&f, Layout::Later, &ticks);
+        let s = read(&f, 5);
+        assert_ne!(s.flags & FLAG_LATER_MATCH, 0);
+        assert_eq!((s.status[3], s.sleep[3]), (STATUS_ASLEEP, 777));
+        assert_eq!((s.status[4], s.sleep[4]), (0, 0));
+    }
+
+    #[test]
+    fn the_tutorial_has_no_sleep() {
+        let f = fake(Layout::Tutorial, b"bl/bltz0005");
+        assert_eq!(Layout::Tutorial.number(95), None);
+        let s = read(&f, 9);
+        assert_ne!(s.flags & FLAG_TUTORIAL, 0);
+        assert_eq!(s.status, [0; SLOTS]);
+        assert_eq!(s.sleep, [0; SLOTS]);
     }
 }

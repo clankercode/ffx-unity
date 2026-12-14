@@ -1766,11 +1766,14 @@ the player's speed (B190).
 
 During a blitzball match (Atel event `bltz0000` in room 62; `bltz0002` in room 352 is an unused stub whose shipped
 message table contains `Msg Missing` placeholders), the native reader
-`ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v2, 800 bytes) gives the score, clock, holder, decision
+`ffxu_blitz_state` (`native/include/ffx_unity_blitz.h`, "FXBZ" v3, 848 bytes) gives the score, clock, holder, decision
 bytes, the 16 swimmers' and the ball's positions and four stat rows. Since v2 (B180) it also gives each swimmer's
 facing (the actor yaw), the pass menu's target, the holder's equipped techniques with their HP cost and whether the
 game's play menu offers them, the message each window shows, and in the team menus (`bltz0200`, room 347) the six
-players, their marks and eight stat rows. `ffxu_blitz_name(dict, entry)` gives a player (26) or technique (27) name. It reads them through the event's own variable table,
+players, their marks and eight stat rows. Since v3 (B362) it also gives every swimmer's
+status and sleep ticks (`v95`: 800 when a sleep tech lands, 0 awake; the radar darkens that swimmer's marker).
+`ffxu_blitz_name(dict, entry)` gives a player (26) or technique (27) name.
+It reads them through the event's own variable table,
 so all three script layouts (`bltz0000`, `bltz0002`, `bltz0005`) work. Outside a `bltz` event it returns 0 and costs one
 flag test. `BlitzRadar` draws the whole-pool radar beside the game's HUD, rotated from the keepers' positions (slots 5
 and 13, or target keeper slot 5 in `bltz0005`) so the opponents' goal is always on the left edge (orange bar) and ours
@@ -1880,6 +1883,14 @@ through the game's Set Mark menu, and the second half can then show Tech Copy wi
   Confirm after holding it for 15 updates (with a picture at update 7). It taps through the result screens (room 212)
   and passes when the story returns to room 124. `--blitz-probe` passes as soon as room 62 is seen. It logs the match
   record once a second (`ffx selftest blitz: match ...`).
+- `--blitz-sleep` (with `--selftest-blitz`, lane B362): the sleep marker's direct-state drill, so a run needn't land
+  a sleep tech. Once the radar shows the match (room 62), three of its swimmers are drawn asleep for a few frames, a
+  picture in each look with `--blitz-shots`, then the game's own state again; every swimmer's sleep state and marker
+  colour is logged (`sleep drill before|during|after`). The run passes when the drill's markers are their team's
+  colour darkened and every marker is back to normal after, and ends there. From developer save 24:
+  `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-sleep --blitz-drill=0 --blitz-warp=62,0
+  --blitz-warp-story=440 --blitz-seconds=240 --blitz-shots=sleep`. Any match logs `sleep change:` lines when the game
+  puts a swimmer to sleep or wakes him.
 - `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.
   `MAP:WORKER` walks (click-to-move) to that worker's talk point and presses Confirm. `MAP@X;Y;Z` walks to a point
   given in game space and presses Confirm on arrival, for the game's point triggers (type-3 workers), which run their

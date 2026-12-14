@@ -365,10 +365,11 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void TheWireRecordIs800BytesWithTheV2BlockAfterTheStatRows()
+        public void TheWireRecordIs848BytesWithTheV2BlockAfterTheStatRows()
         {
-            // lane B180: the native side asserts 800 (abi/blitz.rs); v1's 384 bytes end with the stat rows
-            Assert.That(BlitzState.WireBytes, Is.EqualTo(800));
+            // lane B180: the native side asserts the size (abi/blitz.rs; 848 since lane B362's v3); v1's 384 bytes end
+            // with the stat rows
+            Assert.That(BlitzState.WireBytes, Is.EqualTo(848));
             Assert.That(256 + sizeof(short) * BlitzState.Stats * BlitzState.Slots, Is.EqualTo(384),
                 "the stat rows (i16[4][16] at 256) end where v2's block starts");
             Assert.That(524 + sizeof(short) * BlitzState.SetupStats * BlitzState.Slots, Is.EqualTo(780), "set-up stats end at the windows");

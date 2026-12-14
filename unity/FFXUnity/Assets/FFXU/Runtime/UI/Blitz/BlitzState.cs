@@ -1,4 +1,4 @@
-// FFXU (lane B154, blitz-ui; v2 lane B180, blitz-ui-3): the decoded blitzball match record.
+// FFXU (lane B154, blitz-ui; v2 lane B180, blitz-ui-3; v3 lane B362, blitz-sleep-marker): the decoded match record.
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -6,15 +6,15 @@ using System.Buffers.Binary;
 namespace FFXU.Runtime.UI.Blitz
 {
     /// <summary>
-    /// A blitzball match as the game holds it (<c>"FXBZ"</c> v2, <c>native/include/ffx_unity_blitz.h</c>): the score,
+    /// A blitzball match as the game holds it (<c>"FXBZ"</c> v3, <c>native/include/ffx_unity_blitz.h</c>): the score,
     /// the clock, the holder, the decision bytes and every swimmer's and the ball's position; since v2 every
-    /// swimmer's facing, the pass menu's target, the holder's techniques and the team menus' stats (bltz0200).
-    /// Decoded in place: no allocation after construction.
+    /// swimmer's facing, the pass menu's target, the holder's techniques and the team menus' stats (bltz0200);
+    /// since v3 (lane B362) every swimmer's status and sleep ticks. Decoded in place: no allocation after construction.
     /// </summary>
     public sealed class BlitzState
     {
-        public const ushort WireVersion = 2;
-        public const int WireBytes = 800;
+        public const ushort WireVersion = 3;
+        public const int WireBytes = 848;
         public const int Slots = 16;
         public const int Stats = 4;
         /// <summary>The holder's equipped techniques at most (the game keeps 5 a player).</summary>
@@ -46,6 +46,9 @@ namespace FFXU.Runtime.UI.Blitz
         public const byte TechAffordable = 0x01;
         public const byte TechShoot = 0x02;
         public const byte TechPass = 0x04;
+        /// <summary><see cref="Status"/>: the game has the swimmer asleep (a sleep tech landed; he wakes when his
+        /// ticks run out).</summary>
+        public const byte StatusAsleep = 0x01;
 
         /// <summary>The team menus' stat rows, in the record's order (the game's Team Data panel draws them so).</summary>
         public enum SetupStat { HP = 0, SP = 1, EN = 2, AT = 3, PA = 4, BL = 5, SH = 6, CA = 7 }
@@ -87,6 +90,11 @@ namespace FFXU.Runtime.UI.Blitz
         public byte TechCopyFlags;
         /// <summary>The window's half (1 first, 2 second: the only one a press can work in, 3 over).</summary>
         public byte TechCopyPhase;
+        // lane B362 (v3): bytes 800..848
+        /// <summary>Each swimmer's status bits (<see cref="StatusAsleep"/>).</summary>
+        public readonly byte[] Status = new byte[Slots];
+        /// <summary>Each swimmer's ticks left asleep (800 when a sleep tech lands), 0 awake.</summary>
+        public readonly ushort[] Sleep = new ushort[Slots];
 
         public BlitzState() { Clear(); }
 
@@ -98,6 +106,8 @@ namespace FFXU.Runtime.UI.Blitz
         public bool PassMenu => (Flags & FlagPassMenu) != 0;
         public bool ActionMenu => (Flags & FlagActionMenu) != 0;
         public bool HasYaw(int slot) => (uint)slot < Slots && (YawMask & (1 << slot)) != 0;
+        /// <summary>The game has the swimmer asleep: the radar darkens his marker until he wakes.</summary>
+        public bool Asleep(int slot) => (uint)slot < Slots && (Status[slot] & StatusAsleep) != 0;
         public short SetupOf(SetupStat stat, int slot) =>
             (uint)slot < Slots ? Setup[(int)stat * Slots + slot] : (short)0;
         /// <summary>The message window <paramref name="window"/> shows, -1 none.</summary>
@@ -130,11 +140,12 @@ namespace FFXU.Runtime.UI.Blitz
             for (int i = 0; i < Windows; i++) WindowMessage[i] = 0xff;
             TechCopyChances = TechCopyPresses = TechCopyCopied = TechCopyMissed = 0;
             TechCopyLastTech = 0; TechCopyLastPlayer = 0xff; TechCopyFlags = 0; TechCopyPhase = 0;
+            Array.Clear(Status, 0, Slots); Array.Clear(Sleep, 0, Slots);
         }
 
         /// <summary>
         /// Decodes <paramref name="buffer"/>'s first <paramref name="length"/> bytes; false (and cleared) when it isn't a
-        /// whole v2 record.
+        /// whole v3 record.
         /// </summary>
         public bool Decode(byte[] buffer, int length)
         {
@@ -204,6 +215,12 @@ namespace FFXU.Runtime.UI.Blitz
             TechCopyLastPlayer = b[797];
             TechCopyFlags = b[798];
             TechCopyPhase = b[799];
+            // lane B362 (v3): bytes 800..848
+            for (int s = 0; s < Slots; s++)
+            {
+                Status[s] = b[800 + s];
+                Sleep[s] = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(816 + 2 * s));
+            }
             return true;
         }
 

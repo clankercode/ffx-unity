@@ -1,5 +1,5 @@
 // FFXU (lane B180, blitz-ui-3): mod API version 7: ffxu.blitz.state(), the blitzball match and the team menus as FFXU
-// reads them (the "FXBZ" v2 record behind the radar and the cards), read-only.
+// reads them (the "FXBZ" v3 record behind the radar and the cards), read-only.
 using FFXU.Runtime.UI.Blitz;
 using MoonSharp.Interpreter;
 
@@ -69,6 +69,9 @@ namespace FFXU.Modding
                 var w = Xyz(m, s.X[i], s.Y[i], s.Z[i]);
                 w.Set("slot", DynValue.NewNumber(i));
                 w.Set("ours", DynValue.NewBoolean(i < BlitzState.TeamSize));
+                // lane B362: a swimmer a sleep tech has out, and his ticks left
+                w.Set("asleep", DynValue.NewBoolean(s.Asleep(i)));
+                w.Set("sleep", DynValue.NewNumber(s.Sleep[i]));
                 if (s.HasYaw(i)) w.Set("facing", DynValue.NewNumber(s.Yaw[i]));
                 list.Set(++n, ReadOnly(m, w, "ffxu.blitz.state().swimmers[" + n + "]"));
             }
