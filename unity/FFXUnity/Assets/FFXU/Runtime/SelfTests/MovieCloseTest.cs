@@ -118,6 +118,19 @@ namespace FFXU.Runtime
             if (GameSettings.Flag("selftest-movie-close")) new GameObject("Movie close check").AddComponent<MovieCloseTest>();
         }
 
+        /// <summary>Lane B347: what failed about the movie's stock asks ("" when fine). Zero asks means the ask gate
+        /// stayed shut, not that a slow read was interrupted.</summary>
+        internal static string StockAskFault(string name, bool slowImport, bool reloaded, int asks, int stops)
+        {
+            if ((reloaded || slowImport) && asks == 0)
+                return reloaded
+                    ? $"{name}: the view never asked for the stock file after the earlier movie closed mid-read (asks 0, stops {stops}): the ask gate stayed shut"
+                    : $"{name}: the view never asked for the stock file (asks 0, stops {stops}): the ask gate stayed shut";
+            if (slowImport && (asks != 1 || stops != 0))
+                return $"{name}: the stock file's read was slow, and the view asked for the file {asks} time(s) and ended {stops} read(s): a read that keeps bringing bytes is left alone";
+            return "";
+        }
+
         /// <summary><c>--movie-walk</c>'s steps: a direction (<c>u</c>, <c>r</c>, <c>d</c>, <c>l</c>) and seconds, apart
         /// by commas (<c>u2.5,r1.5,u8</c>); seconds alone (<c>3</c>) mean up. An empty or malformed step ends the route
         /// there, said in <paramref name="why"/>.</summary>
@@ -270,7 +283,8 @@ namespace FFXU.Runtime
             // that movie's stock file is still being read (the owner's quick load over SIN_us at 0.5 s). The view closes over
             // the read; the save's movie opens again, and the check below then requires its picture: before the lane the
             // gate stayed shut and the second movie's file was never asked for (its card, then the end at 10 s)
-            if (GameSettings.Arg("movie-reload-at") != null)
+            bool reloaded = GameSettings.Arg("movie-reload-at") != null;
+            if (reloaded)
             {
                 float reloadAt = GameSettings.Float("movie-reload-at", .5f);
                 double firstBy = Time.realtimeSinceStartupAsDouble + 60;
@@ -359,9 +373,10 @@ namespace FFXU.Runtime
                         (MovieView.LastStillAfter >= 0 ? $"the still ({MovieView.LastStill}) from {MovieView.LastStillAfter:F1} s for {MovieView.LastStillFor:F1} s" : "no still shown") +
                         (MovieView.LastStalls > 0 ? $"; the picture stood still {MovieView.LastStalls} time(s)" : "");
                     Say($"{name}: {did}");
-                    if (slowImport > 0 && (MovieView.LastStockAsks != 1 || MovieView.LastStockStops != 0))
+                    string askFault = StockAskFault(name, slowImport > 0, reloaded, MovieView.LastStockAsks, MovieView.LastStockStops);
+                    if (askFault.Length > 0)
                     {
-                        Finish(false, $"{name}: the stock file's read was slow, and the view asked for the file {MovieView.LastStockAsks} time(s) and ended {MovieView.LastStockStops} read(s): a read that keeps bringing bytes is left alone");
+                        Finish(false, askFault);
                         yield break;
                     }
                     if (lost && MovieView.LastStockStops != 1)
