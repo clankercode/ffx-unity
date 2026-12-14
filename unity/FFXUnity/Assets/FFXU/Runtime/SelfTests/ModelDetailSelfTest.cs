@@ -75,6 +75,7 @@ namespace FFXU.Runtime
         private bool _checkSettings;
         private bool _leakSwapX2;
         private bool _lowHpBattle;
+        private bool _extraPoses;
         private float _costSeconds;
         private int _roomLeakCount;
         private int _jumpMap = -1, _jumpEnt, _jumpTargetMap = -1;
@@ -113,6 +114,7 @@ namespace FFXU.Runtime
             _checkSettings = GameSettings.Flag("md-check-settings");
             _leakSwapX2 = GameSettings.Flag("md-leak-swap-x2");
             _lowHpBattle = GameSettings.Flag("md-low-hp");
+            _extraPoses = GameSettings.Flag("md-extra-poses");
             if (float.TryParse(GameSettings.Arg("md-cost"), NumberStyles.Float, CultureInfo.InvariantCulture, out float cs) && cs > 0f)
                 _costSeconds = cs;
             _roomLeakCount = Math.Max(0, GameSettings.Int("md-room-leak", 0));
@@ -627,6 +629,9 @@ namespace FFXU.Runtime
             string lastSig = "";
             int hits = 0;
             int victim = -1;
+            bool capturedAttack = false;
+            bool capturedTransition = false;
+            bool prevYunaLow = false, prevRikkuLow = false;
             const int ConfirmKey = 0x1c;
 
             while (true)
@@ -652,6 +657,36 @@ namespace FFXU.Runtime
                 }
                 bool yunaLow = yuna.Hp * 2 < yuna.MaxHp;
                 bool rikkuLow = rikku.Hp * 2 < rikku.MaxHp;
+
+                // Review B316 (--md-extra-poses): capture an attack mid-swing and the full-HP -> low-HP transition.
+                if (_extraPoses && _shotDir.Length > 0)
+                {
+                    if (!capturedAttack && hits > 0 && (data.View.ActingActor == 1 || data.View.ActingActor == 6))
+                    {
+                        string atkModel = data.View.ActingActor == 1 ? "c002" : "c007";
+                        var atkActor = FindActor(s, atkModel);
+                        if (atkActor != null && atkActor.Motion != 0x21048u && atkActor.Motion != 0x71000u && atkActor.MotionFrame >= 4f)
+                        {
+                            capturedAttack = true;
+                            LogHipLegGaps(world, s, $"attack-{atkModel}");
+                            yield return CaptureSingleActor(host, world, s, atkActor, $"{_prefix}-attack-x2-{atkModel}-body.png", "attack");
+                        }
+                    }
+                    if (!capturedTransition && ((yunaLow && !prevYunaLow) || (rikkuLow && !prevRikkuLow)))
+                    {
+                        capturedTransition = true;
+                        string transModel = (yunaLow && !prevYunaLow) ? "c002" : "c007";
+                        // Wait a few frames for the hit recoil / kneel blend to start, then capture.
+                        for (int tf = 0; tf < 10; tf++) yield return null;
+                        if (host.View.Current is { } ts && FindActor(ts, transModel) is { } transActor)
+                        {
+                            LogHipLegGaps(world, ts, $"transition-{transModel}");
+                            yield return CaptureSingleActor(host, world, ts, transActor, $"{_prefix}-transition-x2-{transModel}-body.png", "transition");
+                        }
+                    }
+                }
+                prevYunaLow = yunaLow;
+                prevRikkuLow = rikkuLow;
 
                 string sig = $"Y{yuna.Hp}R{rikku.Hp}:{s.Menus.BattleWindow}:{s.Menus.BattleDepth}:{s.Menus.BattleTarget.Open}:{data.View.ActingActor}:{s.Messages.Count}";
                 if (sig != lastSig) { lastSig = sig; progressAt = now; }
@@ -734,6 +769,10 @@ namespace FFXU.Runtime
                 var rikkuAct = FindActor(clipSnap, "c007");
                 int half = _clipFrames / 2;
                 var clip = new UI.Battle.Overdrive.FrameClip(Path.GetFullPath(_clipDir), _clipFrames);
+                uint lastClipUpd = 0;
+                Vector3 lastPelvisPos = Vector3.zero;
+                Quaternion lastPelvisRot = Quaternion.identity;
+                int sameUpdateFrames = 0, sameUpdateBlended = 0;
                 for (int fi = 0; fi < _clipFrames; fi++)
                 {
                     var curSnap = host.View.Current ?? clipSnap;
@@ -744,7 +783,21 @@ namespace FFXU.Runtime
                         world.CloseUp = (cFrom, cAt);
                     }
                     yield return new WaitForEndOfFrame();
-                    clip.Frame(host.View.Current?.Update ?? 0u);
+                    uint curUpd = host.View.Current?.Update ?? 0u;
+                    if (focus != null && world.RigView(focus.Slot)?.Bone(CanonicalRig.Pelvis) is { } pBone)
+                    {
+                        if (fi > 0 && fi != half && curUpd == lastClipUpd)
+                        {
+                            sameUpdateFrames++;
+                            if (Vector3.Distance(pBone.position, lastPelvisPos) > 1e-5f
+                                || Quaternion.Angle(pBone.rotation, lastPelvisRot) > 1e-3f)
+                                sameUpdateBlended++;
+                        }
+                        lastClipUpd = curUpd;
+                        lastPelvisPos = pBone.position;
+                        lastPelvisRot = pBone.rotation;
+                    }
+                    clip.Frame(curUpd);
                 }
                 world.CloseUp = null;
                 world.CloseUpFov = 30f;
@@ -752,7 +805,7 @@ namespace FFXU.Runtime
                 double drain = Time.realtimeSinceStartupAsDouble + 15.0;
                 while (clip.Pending > 0 && Time.realtimeSinceStartupAsDouble < drain) yield return null;
                 clip.Close();
-                Debug.Log($"ffx low-hp: clip saved {_clipDir} frames={clip.Frames} skipped={clip.Skipped}");
+                Debug.Log($"ffx low-hp: clip saved {_clipDir} frames={clip.Frames} skipped={clip.Skipped} intraUpdateFrames={sameUpdateFrames} intraUpdateBlended={sameUpdateBlended}");
             }
 
             // 5. Capture low-HP FFX-2 shots (full + Yuna/Rikku body close-ups).
@@ -777,7 +830,130 @@ namespace FFXU.Runtime
             yield return CaptureActorBodies(host, world, $"{_prefix}-lowhp-ffx", captureFull: false);
             ModelDetailSettings.OverrideX2ForTest(null, null, null);
 
+            // 7. Review B316 (--md-extra-poses): re-enable FFX-2, KO Rikku (battler 6) for KO pose, then finish foes for Victory pose.
+            if (_extraPoses)
+            {
+                double x2Back = Time.realtimeSinceStartupAsDouble + 10.0;
+                while (Time.realtimeSinceStartupAsDouble < x2Back && host.View.Current is { } swBack)
+                {
+                    var yA = FindActor(swBack, "c002");
+                    var rA = FindActor(swBack, "c007");
+                    if (yA != null && rA != null
+                        && string.Equals(world.VisualModelName(yA.Slot), "x2_c001", StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(world.VisualModelName(rA.Slot), "x2_c026", StringComparison.OrdinalIgnoreCase)
+                        && world.ModelsPending == 0)
+                        break;
+                    yield return null;
+                }
+                bool capturedKo = false;
+                bool capturedVictory = false;
+                double extraDeadline = Time.realtimeSinceStartupAsDouble + 75.0;
+                double extraNextTap = 0;
+                double extraTargetOpenAt = -1;
+                double extraAimedAt = -10;
+                int extraVictim = -1;
+                while (Time.realtimeSinceStartupAsDouble < extraDeadline)
+                {
+                    yield return null;
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (host.View.Current is not { } es) continue;
+                    if (!es.World.Battle && !es.Menus.BattleEnd.Open) break;
+                    if (es.Menus.BattleEnd.Open)
+                    {
+                        if (!capturedVictory)
+                        {
+                            capturedVictory = true;
+                            for (int vf = 0; vf < 12; vf++) yield return null;
+                            LogHipLegGaps(world, host.View.Current, "victory-x2");
+                            if (_shotDir.Length > 0)
+                            {
+                                world.CloseUp = null;
+                                yield return new WaitForEndOfFrame();
+                                yield return SavePng(Path.Combine(Path.GetFullPath(_shotDir), $"{_prefix}-victory-x2-full.png"));
+                                if (host.View.Current is { } vs && FindActor(vs, "c002") is { } vy)
+                                    yield return CaptureSingleActor(host, world, vs, vy, $"{_prefix}-victory-x2-c002-body.png", "victory");
+                            }
+                        }
+                        break;
+                    }
+                    Battler? rB = FindBattler(es, 6);
+                    if (!capturedKo && rB != null && rB.Dead)
+                    {
+                        capturedKo = true;
+                        double koSettle = now + 1.0;
+                        while (Time.realtimeSinceStartupAsDouble < koSettle) yield return null;
+                        if (host.View.Current is { } ks && FindActor(ks, "c007") is { } kr)
+                        {
+                            LogHipLegGaps(world, ks, "ko-x2");
+                            yield return CaptureSingleActor(host, world, ks, kr, $"{_prefix}-ko-x2-c007-body.png", "ko");
+                        }
+                    }
+                    if (es.Messages.Count > 0)
+                    {
+                        if (now >= extraNextTap) { host.Tap(ConfirmKey); extraNextTap = now + 0.25; }
+                        continue;
+                    }
+                    if (es.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
+                    {
+                        if (extraTargetOpenAt < 0) { extraTargetOpenAt = now; continue; }
+                        if (extraVictim >= 0 && now - extraTargetOpenAt > 0.25 && now - extraAimedAt > 1.5)
+                        {
+                            extraAimedAt = now;
+                            data.PickTarget?.Invoke(extraVictim, true);
+                        }
+                        continue;
+                    }
+                    extraTargetOpenAt = -1;
+                    extraAimedAt = -10;
+                    if (es.Menus.BattleWindow == 0 || es.Menus.BattleDepth != 0 || data.View.ActingActor != BattleView.NoActor || !ui.Battle.PanelOpen)
+                        continue;
+                    int actor = data.View.List.Actor;
+                    extraVictim = -1;
+                    if (!capturedKo && rB != null && !rB.Dead && actor != 6)
+                        extraVictim = 6;
+                    else
+                    {
+                        foreach (var b in es.Battlers)
+                            if (b.Exists && !b.Dead && b.Index >= 20) { extraVictim = b.Index; break; }
+                    }
+                    if (now >= extraNextTap)
+                    {
+                        if (ui.Battle.Commands.Cursor > 0) host.Tap(CommandList.Up);
+                        else host.Tap(ConfirmKey);
+                        extraNextTap = now + 0.25;
+                    }
+                }
+                Debug.Log($"ffx low-hp extra poses: attack={capturedAttack} transition={capturedTransition} ko={capturedKo} victory={capturedVictory}");
+            }
+
             Finish(true, $"low-HP battle verification complete (prefix {_prefix}, hits={hits})");
+        }
+
+        private IEnumerator CaptureSingleActor(GameHost host, StateView3D world, Snapshot snap, Actor actor, string fileName, string label)
+        {
+            if (_shotDir.Length == 0) yield break;
+            bool paused = host.Game != null && host.Game.SetPaused(true);
+            for (int i = 0; i < 2; i++) yield return null;
+            HideUiForCloseups(true);
+            if (ComputeCamera(actor, world, "body", 0f, out var from, out var at, out float fov))
+            {
+                world.CloseUpFov = fov;
+                world.CloseUp = (from, at);
+                yield return null;
+                yield return null;
+                yield return new WaitForEndOfFrame();
+                string path = Path.Combine(Path.GetFullPath(_shotDir), fileName);
+                yield return SavePng(path);
+                Debug.Log(string.Format(CultureInfo.InvariantCulture,
+                    "ffx low-hp: shot {0} ({1}) actor={2} visual={3} update={4} mot=0x{5:x}@{6:F2}",
+                    fileName, label, actor.Model, world.VisualModelName(actor.Slot) ?? actor.Model,
+                    snap.Update, actor.Motion, actor.MotionFrame));
+            }
+            world.CloseUp = null;
+            world.CloseUpFov = 30f;
+            HideUiForCloseups(false);
+            if (paused) host.Game?.SetPaused(false);
+            yield return null;
         }
 
         private static Battler? FindBattler(Snapshot s, int index)
