@@ -335,6 +335,12 @@ namespace FFXU.Runtime
             {
                 foreach (double speed in new[] { 4.0, 8.0 })
                 {
+                    game.SetSpeed(1.0);
+                    for (int tries = 0; tries < 6 && ReadSpherePanel(game) && _sgPanel.Cursor > 0; tries++)
+                    {
+                        host.TapUpdatesIfIdle(ScanUp, 2);
+                        yield return _input.WaitSeconds(0.18);
+                    }
                     game.SetSpeed(speed);
                     yield return _input.WaitSeconds(0.25);
                     ReadSpherePanel(game);
