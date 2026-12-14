@@ -53,6 +53,8 @@ namespace FFXU.Runtime.SelfTests
         private int _warpMap = -1;
         private int _actorId = -1;
         private int[] _shopChoices = new int[] { 1 };
+        private int _battleField = 3, _battleGroup = 0, _battleForm = 0;
+        private bool _walkCheck;
         private string? _clipDir;
         private double _clipSpeed = 4.0;
         private bool _clipOnly;
@@ -80,6 +82,19 @@ namespace FFXU.Runtime.SelfTests
                 _holdSeconds = hs;
             _warpMap = GameSettings.Int("shop-warp", -1);
             _actorId = GameSettings.Int("shop-actor", -1);
+            _walkCheck = GameSettings.Flag("hold-repeat-walk");
+            string? battleArg = GameSettings.Arg("battle");
+            if (!string.IsNullOrEmpty(battleArg))
+            {
+                string[] bparts = battleArg!.Split(',');
+                if (bparts.Length == 3
+                    && int.TryParse(bparts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int bf)
+                    && int.TryParse(bparts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int bg)
+                    && int.TryParse(bparts[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int bn))
+                {
+                    _battleField = bf; _battleGroup = bg; _battleForm = bn;
+                }
+            }
             string? ch = GameSettings.Arg("shop-choice");
             if (!string.IsNullOrEmpty(ch))
             {
@@ -130,6 +145,13 @@ namespace FFXU.Runtime.SelfTests
             // Warm up gamepad registration.
             _input.SendPad(new GamepadState());
             yield return _input.WaitSeconds(0.2);
+
+            // 0. Optional field walk check at x4 (verifies field walking is unaffected by menu repeat hooks)
+            if (_walkCheck)
+            {
+                yield return MeasureFieldWalkAt4x(host, game);
+                if (_done) yield break;
+            }
 
             // 1. Shop Buy list (and optional 60 fps clip)
             if (_warpMap >= 0 || _actorId >= 0)
@@ -194,6 +216,28 @@ namespace FFXU.Runtime.SelfTests
             bool usePad,
             bool isDown,
             int maxIndex,
+            bool expectWraps) =>
+            MeasureHoldCore(label, speed, readCursor, readCount, usePad, isDown, isDown ? Key.DownArrow : Key.UpArrow, maxIndex, expectWraps);
+
+        private IEnumerator MeasureHoldKey(
+            string label,
+            double speed,
+            Func<int> readCursor,
+            Func<int> readCount,
+            Key key,
+            int maxIndex,
+            bool expectWraps) =>
+            MeasureHoldCore(label, speed, readCursor, readCount, usePad: false, isDown: true, key, maxIndex, expectWraps);
+
+        private IEnumerator MeasureHoldCore(
+            string label,
+            double speed,
+            Func<int> readCursor,
+            Func<int> readCount,
+            bool usePad,
+            bool isDown,
+            Key key,
+            int maxIndex,
             bool expectWraps)
         {
             int startCursor = readCursor();
@@ -207,7 +251,7 @@ namespace FFXU.Runtime.SelfTests
             if (usePad)
                 _input!.SendPad(new GamepadState().WithButton(isDown ? GamepadButton.DpadDown : GamepadButton.DpadUp, true));
             else
-                _input!.Press(isDown ? Key.DownArrow : Key.UpArrow);
+                _input!.Press(key);
 
             while (true)
             {
@@ -600,13 +644,61 @@ namespace FFXU.Runtime.SelfTests
             game.SetSpeed(1.0);
         }
 
+        private static bool TryPlayerPoint(Snapshot s, out Vector3 point)
+        {
+            for (int i = 0; i < s.Actors.Count; i++)
+            {
+                if (s.Actors[i].Player) { point = GameStateView.FieldPoint(s.Actors[i].Position); return true; }
+            }
+            point = Vector3.zero;
+            return false;
+        }
+
+        private IEnumerator MeasureFieldWalkAt4x(GameHost host, FfxGame game)
+        {
+            var s0 = host.View.Current!;
+            if (!TryPlayerPoint(s0, out Vector3 p0))
+            { Finish(false, "field-walk x4: player actor not found"); yield break; }
+            game.SetSpeed(4.0);
+            yield return _input!.WaitSeconds(0.2);
+
+            double t0 = Time.realtimeSinceStartupAsDouble;
+            _input.Press(Key.UpArrow);
+            double dist = 0;
+            Vector3 prev = p0;
+            int movedFrames = 0;
+            while (Time.realtimeSinceStartupAsDouble - t0 < 1.2)
+            {
+                var s = host.View.Current;
+                if (s != null && TryPlayerPoint(s, out Vector3 cur))
+                {
+                    double step = Vector3.Distance(prev, cur);
+                    if (step > 0.001) { dist += step; movedFrames++; prev = cur; }
+                }
+                yield return null;
+            }
+            _input.ReleaseKeys();
+            yield return _input.WaitSeconds(0.2);
+            game.SetSpeed(1.0);
+            yield return _input.WaitSeconds(0.2);
+
+            bool ok = dist >= 5.0 && movedFrames >= 10;
+            string line = string.Format(
+                CultureInfo.InvariantCulture,
+                "ffx hold-repeat: field-walk x4 1.2s: dist={0:0.00} moved_frames={1} map={2} {3}",
+                dist, movedFrames, s0.World.Map, ok ? "OK" : "FAIL");
+            Debug.Log(line);
+            _summary.Add(line);
+            if (!ok) _failures.Add($"field-walk x4 dist={dist:0.00} moved_frames={movedFrames}");
+        }
+
         // ---- 8. Battle command & target lists ----
 
         private IEnumerator MeasureBattle(GameHost host, FfxGame game, Ui ui)
         {
             game.SetSpeed(1.0);
-            if (!game.RequestBattle(34, 0, 0))
-            { Finish(false, $"RequestBattle(34,0,0) failed: {game.LastError}"); yield break; }
+            if (!game.RequestBattle(_battleField, _battleGroup, _battleForm))
+            { Finish(false, $"RequestBattle({_battleField},{_battleGroup},{_battleForm}) failed: {game.LastError}"); yield break; }
 
             double btlDeadline = Time.realtimeSinceStartupAsDouble + 25.0;
             while (true)
@@ -649,14 +741,22 @@ namespace FFXU.Runtime.SelfTests
                 () => host.View.Current is { Menus: { BattleTarget: { Open: true } } });
             if (!_done && host.View.Current is { Menus: { BattleTarget: { Open: true } } })
             {
+                // Detect which axis cycles targets for this battle camera (Down for kind 0/1, Right for kind 2/3).
+                Key targetKey = Key.DownArrow;
+                int cBefore = host.View.Current?.Menus.BattleTarget.Cursor ?? -1;
+                yield return _input.Tap(Key.DownArrow, 0.08, 0.08);
+                yield return _input.WaitSeconds(0.15);
+                if ((host.View.Current?.Menus.BattleTarget.Cursor ?? -1) == cBefore)
+                    targetKey = Key.RightArrow;
+
                 foreach (double speed in new[] { 1.0, 4.0 })
                 {
                     game.SetSpeed(speed);
                     yield return _input.WaitSeconds(0.2);
-                    yield return MeasureHold("battle-target", speed,
+                    yield return MeasureHoldKey("battle-target", speed,
                         () => host.View.Current?.Menus.BattleTarget.Cursor ?? -1,
                         () => 3,
-                        false, true, 2, expectWraps: true);
+                        targetKey, 2, expectWraps: true);
                 }
                 game.SetSpeed(1.0);
                 yield return TapUntil(host, ScanCancel, "close battle target",
