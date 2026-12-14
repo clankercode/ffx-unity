@@ -1,8 +1,10 @@
 #nullable enable
 using System;
 using System.Collections;
+using System.Globalization;
 using System.IO;
 using FFXU.Api;
+using FFXU.Interop;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -25,6 +27,9 @@ namespace FFXU.Runtime.UI.Battle
     /// </list>
     /// Pictures go to <c>--sensor-shots=DIR</c> (default <c>sensor-shots</c> under the data folder). Fails within
     /// about 5 s when stuck.
+    /// Lane B319: wherever the checks read the HP they also read the overkill line: it must equal what the state
+    /// formats, and its number must be the monster record's own <c>overkill</c> value, read from the game's files
+    /// (the enemy editor's reader) and logged as <c>kernel=</c> beside it.
     /// </summary>
     internal sealed class SensorSelfTest : MonoBehaviour
     {
@@ -44,6 +49,12 @@ namespace FFXU.Runtime.UI.Battle
         private string _lastStepKey = "", _menuSeen = "", _offSummary = "", _onSummary = "", _loggedMenu = "";
         private UnityEngine.Vector3 _lastWalkPos;
         private double _walkPosAt;
+        // lane B319: the aimed fiend's overkill threshold as its monster record holds it (a worker reads the game files)
+        private int _kernelMonster = -2;
+        private int? _kernelValue;
+        private string _kernelNote = "";
+        private System.Threading.Tasks.Task? _kernelTask;
+        private double _kernelAskedAt;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -312,21 +323,32 @@ namespace FFXU.Runtime.UI.Battle
             if (_aimSettledAt < 0) { _aimSettledAt = now; return; }
             if (now - _aimSettledAt < 0.45) return;
 
+            // lane B319: the fiend's overkill threshold as its monster record holds it, to hold the line against
+            // (read from the game's files on a worker: they are big, and the game keeps running meanwhile)
+            int monsterId = data.View.Find(targetChr) is { Id: >= 0x1000 } aimedBattler ? aimedBattler.Id - 0x1000 : -1;
+            if (expectShown && !sensor.NoOverkill && !KernelOverkillReady(monsterId, now, s)) { _stepAt = now; return; }
+
             // Find the aimed row in BattleMenuView.Targets.
             int activeRow = ui.Battle.Targets.Cursor;
             string rowName = activeRow >= 0 ? ui.Battle.Targets.RowText(activeRow) : "";
             string rowHp = activeRow >= 0 ? ui.Battle.Targets.RowCount(activeRow) : "";
             string shownHelp = ui.Battle.Sensor.ShownHelp;
             string shownMeta = ui.Battle.Sensor.ShownMeta;
+            string shownOverkill = ui.Battle.Sensor.ShownOverkill;
             bool helpBoxVisible = ui.Battle.HelpBox.style.visibility == Visibility.Visible;
+            var box = ui.Battle.HelpBox.layout;
+            string kernel = expectShown && !sensor.NoOverkill
+                ? (_kernelValue.HasValue ? _kernelValue.Value.ToString(CultureInfo.InvariantCulture) : "?") + " (" + _kernelNote + ")"
+                : "-";
 
-            Debug.Log($"ffx sensor: phase={_phase} look={_look} actor={m.BattleCharacter} target={targetChr} ({rowName}) partySensor={sensor.PartySensor} scanned={sensor.TargetScanned} hidden={sensor.TargetHidden} showInfo={sensor.ShowInfo} showHelp={sensor.ShowHelp} hp={sensor.TargetHp}/{sensor.TargetMaxHp} rowHp='{rowHp}' meta='{shownMeta}' help='{shownHelp}' boxVis={helpBoxVisible}");
+            Debug.Log($"ffx sensor: phase={_phase} look={_look} actor={m.BattleCharacter} target={targetChr} ({rowName}) partySensor={sensor.PartySensor} scanned={sensor.TargetScanned} hidden={sensor.TargetHidden} showInfo={sensor.ShowInfo} showHelp={sensor.ShowHelp} hp={sensor.TargetHp}/{sensor.TargetMaxHp} rowHp='{rowHp}' meta='{shownMeta}' help='{shownHelp}' boxVis={helpBoxVisible} box={box.width:F0}x{box.height:F0} overkill={sensor.TargetOverkill} line='{shownOverkill}' noOverkill={sensor.NoOverkill} monster={monsterId} kernel={kernel}");
 
             if (!expectShown)
             {
                 if (sensor.PartySensor) { Finish(false, $"expected no Sensor in {_phase}, but PartySensor is true (actor {m.BattleCharacter})"); return; }
                 if (sensor.ShowInfo) { Finish(false, $"expected ShowInfo false without Sensor, got true (hp={sensor.TargetHp}/{sensor.TargetMaxHp})"); return; }
                 if (rowHp.Length != 0) { Finish(false, $"HP showed without Sensor: '{rowHp}'"); return; }
+                if (shownOverkill.Length != 0) { Finish(false, $"the overkill line showed without Sensor: '{shownOverkill}'"); return; }
                 if (shownHelp.Length != 0 || helpBoxVisible) { Finish(false, $"Sensor help showed without Sensor: help='{shownHelp}' vis={helpBoxVisible}"); return; }
                 _offSummary = $"without Sensor: {rowName} HP hidden, help hidden";
                 string file = ShotName(_mode == Mode.None ? "none" : "off");
@@ -346,13 +368,74 @@ namespace FFXU.Runtime.UI.Battle
                     Finish(false, $"expected Sensor help text in help box, got '{shownHelp}' (vis={helpBoxVisible})");
                     return;
                 }
+                // lane B319: the overkill line is the state's number, and that number is the monster record's own
+                string expectedOverkill = SensorModel.FormatOverkill(sensor.TargetOverkill);
+                if (shownOverkill != expectedOverkill)
+                {
+                    Finish(false, $"overkill line on {rowName}: expected '{expectedOverkill}' ({sensor.TargetOverkill}), got '{shownOverkill}'");
+                    return;
+                }
+                if (!sensor.NoOverkill)
+                {
+                    if (_kernelValue is not int kernelValue)
+                    {
+                        Finish(false, $"the overkill threshold of monster {monsterId} could not be read from the game files ({_kernelNote})");
+                        return;
+                    }
+                    if (sensor.TargetOverkill != kernelValue)
+                    {
+                        Finish(false, $"overkill threshold of {rowName} reads {sensor.TargetOverkill}, its monster record {monsterId} holds {kernelValue}");
+                        return;
+                    }
+                }
                 _onSummary = $"with {(sensor.TargetScanned && !sensor.PartySensor ? "Scan" : "Sensor")}: {rowName} '{rowHp}'"
+                    + (shownOverkill.Length > 0 ? $" overkill '{shownOverkill}'" : " no overkill line")
+                    + (sensor.NoOverkill ? " (the battle has no overkills)" : shownOverkill.Length > 0 ? $" = monster {monsterId}'s value" : "")
                     + (shownMeta.Length > 0 ? $" [{shownMeta}]" : "")
                     + (shownHelp.Length > 0 ? $" help='{shownHelp}'" : "");
                 string file = ShotName(_phase == Phase.AimScanned ? "scanned-aim" : "on");
                 _phase = Phase.Capturing;
                 StartCoroutine(CaptureThen(file, Phase.Done));
             }
+        }
+
+        /// <summary>
+        /// Lane B319: whether the overkill threshold monster record <paramref name="monster"/> holds is in hand.
+        /// The enemy editor's reader reads it from the game's files on a worker (its own path: not the battle actor
+        /// the line was read from); false while it is still reading.
+        /// </summary>
+        private bool KernelOverkillReady(int monster, double now, Snapshot s)
+        {
+            if (monster == _kernelMonster && _kernelTask != null)
+            {
+                if (!_kernelTask.IsCompleted && now - _kernelAskedAt < 15) return false;
+                return true;
+            }
+            _kernelMonster = monster;
+            _kernelValue = null;
+            _kernelNote = "";
+            if (monster < 0) { _kernelNote = "the battler has no monster record"; return true; }
+            string gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
+            string mods = FileModDiscovery.ResolveModsFolder(GameSettings.Arg);
+            string language = MessageView.LanguageCode(s.World.Language);
+            _kernelAskedAt = now;
+            int id = monster;
+            _kernelTask = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var record = Newtonsoft.Json.Linq.JObject.Parse(FfxGame.EditorMonsterGet(gameDir, mods, language, id));
+                    var value = record["values"]?["overkill"];
+                    _kernelValue = value != null && value.Type == Newtonsoft.Json.Linq.JTokenType.Integer ? (int)value : null;
+                    _kernelNote = _kernelValue == null ? "the record has no overkill value" : "the monster record's overkill";
+                }
+                catch (Exception e)
+                {
+                    _kernelValue = null;
+                    _kernelNote = "unreadable: " + e.Message;
+                }
+            });
+            return false;
         }
 
         private void RunSummon(GameHost host, Snapshot s, BattleData data, double now)
@@ -590,8 +673,16 @@ namespace FFXU.Runtime.UI.Battle
             if (now - _aimSettledAt < 0.5) return;
             string name = data.Text != null && sensor.ScanName.Length > 0 ? data.Text.Raw(sensor.ScanName) : sensor.ScanActor.ToString();
             string help = data.Text != null && sensor.ScanHelp.Length > 0 ? data.Text.Raw(sensor.ScanHelp) : "";
-            Debug.Log($"ffx sensor: Scan popup open actor={sensor.ScanActor} ({name}) state={sensor.ScanState} hp={sensor.ScanHp}/{sensor.ScanMaxHp} str={sensor.ScanStr} mag={sensor.ScanMag} help='{help}' immunities={sensor.ScanImmunities.Count}");
-            _offSummary = $"Scan popup: {name} HP {sensor.ScanHp}/{sensor.ScanMaxHp} STR {sensor.ScanStr} MAG {sensor.ScanMag}";
+            string scanOverkill = ui.Battle.Sensor.ShownScanOverkill;
+            Debug.Log($"ffx sensor: Scan popup open actor={sensor.ScanActor} ({name}) state={sensor.ScanState} hp={sensor.ScanHp}/{sensor.ScanMaxHp} str={sensor.ScanStr} mag={sensor.ScanMag} overkill={sensor.ScanOverkill} line='{scanOverkill}' help='{help}' immunities={sensor.ScanImmunities.Count}");
+            // lane B319: the popup's stat is the state's number (the aim check that follows holds it against the record)
+            if (scanOverkill != SensorModel.FormatOverkill(sensor.ScanOverkill))
+            {
+                Finish(false, $"Scan popup overkill: expected '{SensorModel.FormatOverkill(sensor.ScanOverkill)}' ({sensor.ScanOverkill}), got '{scanOverkill}'");
+                return;
+            }
+            _offSummary = $"Scan popup: {name} HP {sensor.ScanHp}/{sensor.ScanMaxHp} STR {sensor.ScanStr} MAG {sensor.ScanMag}"
+                + (scanOverkill.Length > 0 ? $" overkill '{scanOverkill}'" : "");
             _phase = Phase.Capturing;
             StartCoroutine(CaptureThen(ShotName("scan-popup"), Phase.CloseScan));
         }
