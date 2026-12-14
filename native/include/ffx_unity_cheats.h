@@ -35,4 +35,22 @@ int64_t ffxu_grant_items(ffxu_game *g, const uint32_t *item_ids, const uint32_t 
  * when it fits cap with its NUL. */
 int32_t ffxu_grant_items_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
 
+/* Read-only query of the save's discoverable airship destination bitmask
+ * (SaveData + 0xc81 & 0x07f5: Search bits 0,2,7,8,9,10; Password bits 4,5,6).
+ * Returns 0..0x07f5, or -1 when no game is loaded. */
+int32_t ffxu_airship_destinations(ffxu_game *g);
+
+/* Unlock airship destinations: sets the game's destination-found bits in
+ * SaveData + 0xc81 (and matching password-deciphered bits in SaveData +
+ * 0x451..0x452) on the game thread at the next frame boundary. mask must be a
+ * non-empty subset of 0x07f5. Refused in battle, in non-password game menus,
+ * in the sphere grid, during a room change, while saving/loading, or with no
+ * game loaded. Returns a ticket (> 0), or 0 with ffxu_last_error set. */
+int64_t ffxu_unlock_airship_destinations(ffxu_game *g, uint32_t mask);
+
+/* -2 while pending, -1 for an unknown ticket, else the JSON's length
+ * ({"ok", "error"?, "mask_asked", "mask_before", "mask_after", "added",
+ * "already"}), written into buf when it fits cap with its NUL. */
+int32_t ffxu_unlock_airship_destinations_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
+
 #endif

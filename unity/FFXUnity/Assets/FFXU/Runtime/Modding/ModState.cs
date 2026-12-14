@@ -179,6 +179,10 @@ namespace FFXU.Modding
         /// <summary>Whether the battle forbids overkills (<see cref="FFXU.Runtime.UI.Battle.SensorState.NoOverkill"/>; false outside battle).</summary>
         public bool NoOverkill;
 
+        // ---- API 17 (lane B355) ----
+        /// <summary>True while FFXU's airship password screen (<c>NameEntryView</c> with <c>target &lt; 0</c>) is open.</summary>
+        public bool PasswordEntry;
+
         /// <summary>
         /// Lane B291: an area's Area Conquest progress, the game's own rule (<c>CheckCaptMonster(area, 1)</c>): the area's
         /// arena fiends captured at least once, and how many the area has.

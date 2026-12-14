@@ -1,0 +1,406 @@
+// FFXU (lane B355, airship-unlocks): mod API 17 tests — read-only airship destination state (ffxu.airship),
+// cheat-gated unlocks (ffxu.cheats.unlock_airship), password-screen window visibility (show = "password",
+// ffxu.state.password_entry), API 16 isolation, text extraction, and the bundled airship-helper mod.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Modding;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed partial class ModdingTests
+    {
+        private sealed class AirshipCheatServices : Services, IModCheats, IModAirship, IModAirshipCheats
+        {
+            public bool Allowed;
+            public string Refusal;
+            public int Mask = 0;
+            public readonly Dictionary<int, string> Names = new Dictionary<int, string>
+            {
+                { 0, "Place Alpha" },
+                { 2, "Place Beta" },
+                { 7, "Place Gamma" },
+                { 8, "Place Delta" },
+                { 9, "Place Epsilon" },
+                { 10, "Place Zeta" },
+                { 5, "Place Pw1" },
+                { 4, "Place Pw2 #1" },
+                { 6, "Place Pw3 #2" },
+            };
+            public readonly Dictionary<int, string> Passwords = new Dictionary<int, string>
+            {
+                { 1, "CODEONE" },
+                { 2, "CODETWO" },
+                { 3, "CODETHREE" },
+            };
+            public readonly List<uint> AirshipUnlocks = new List<uint>();
+            public readonly Dictionary<long, string> Answers = new Dictionary<long, string>();
+            private long _nextTicket = 1;
+
+            public bool CheatsAllowed => Allowed;
+
+            public long GrantAp(uint mask, uint amount, out string error)
+            {
+                error = "unused";
+                return 0;
+            }
+
+            public int GrantApResult(long ticket, out string json)
+            {
+                json = "";
+                return -1;
+            }
+
+            public IReadOnlyList<ModMember> Members() => Array.Empty<ModMember>();
+
+            public int AirshipDestinationsMask() => Mask;
+
+            public string AirshipDestinationName(int bit) => Names.TryGetValue(bit, out string name) ? name : "";
+
+            public string AirshipPassword(int passwordNum) => Passwords.TryGetValue(passwordNum, out string pw) ? pw : "";
+
+            public long UnlockAirshipDestinations(uint mask, out string error)
+            {
+                error = Refusal ?? "";
+                if (Refusal != null) return 0;
+                AirshipUnlocks.Add(mask);
+                return _nextTicket++;
+            }
+
+            public int UnlockAirshipDestinationsResult(long ticket, out string json)
+            {
+                if (Answers.TryGetValue(ticket, out json)) { Answers.Remove(ticket); return json == null ? -1 : 1; }
+                json = "";
+                return 0;
+            }
+        }
+
+        private static string Api17Toml(string id, bool cheats) => Toml(id, 17, cheats ? "cheats = true\n" : "");
+
+        // ---- API 16 isolation --------------------------------------------------------------------------------------
+
+        [Test]
+        public void Api16ModsDoNotSeeApi17AirshipOrPasswordShow()
+        {
+            Write("api16-iso",
+                "ffxu.log('air:' .. tostring(ffxu.airship) .. ':unlock:' .. tostring(ffxu.cheats.unlock_airship) .. ':pw:' .. tostring(ffxu.state.password_entry))\n" +
+                "local ok = pcall(function() ffxu.ui.window('w', { show = 'password', items = {} }) end)\n" +
+                "ffxu.log('pwshow:' .. tostring(ok))",
+                Toml("api16-iso", 16, "cheats = true\n"));
+            var host = Load();
+            Assert.That(host.Find("api16-iso").Running, Is.True, host.Find("api16-iso").Error);
+            var logs = _services.Logs("api16-iso");
+            Assert.That(logs, Does.Contain("air:nil:unlock:nil:pw:nil"));
+            Assert.That(logs, Does.Contain("pwshow:false"), "API 16 mods must not accept show = 'password'");
+        }
+
+        // ---- Read-only ffxu.airship.destinations (no cheat gate) ---------------------------------------------------
+
+        [Test]
+        public void Api17AirshipDestinationsReadsLiveStateWithoutCheatGate()
+        {
+            var svc = new AirshipCheatServices { Allowed = false, Mask = (1 << 2) | (1 << 5) };
+            _services = svc;
+            Write("reader", @"
+local list, err = ffxu.airship.destinations()
+ffxu.log('count:' .. tostring(#list) .. ':err:' .. tostring(err))
+local found_ids = {}
+local search_count, pw_count = 0, 0
+for i, d in ipairs(list) do
+  if d.found then found_ids[#found_ids + 1] = d.id .. ':' .. d.name end
+  if d.method == 'search' then
+    search_count = search_count + 1
+    assert(type(d.x) == 'number' and type(d.y) == 'number', 'search entry needs x/y')
+    assert(d.password_num == nil and d.password == nil, 'search entry has no password')
+  elseif d.method == 'password' then
+    pw_count = pw_count + 1
+    assert(type(d.password_num) == 'number' and type(d.password) == 'string', 'password entry needs num/pw')
+    assert(d.x == nil and d.y == nil, 'password entry has no x/y')
+  end
+end
+ffxu.log('kinds:' .. search_count .. ':' .. pw_count)
+ffxu.log('found:' .. table.concat(found_ids, ','))
+local ro = pcall(function() list[1].found = true end)
+ffxu.log('ro:' .. tostring(ro))
+", Api17Toml("reader", false));
+            var host = Load();
+            var m = host.Find("reader");
+            Assert.That(m.Running, Is.True, m.Error);
+            var logs = svc.Logs("reader");
+            Assert.That(logs, Does.Contain("count:9:err:nil"));
+            Assert.That(logs, Does.Contain("kinds:6:3"));
+            Assert.That(logs, Does.Contain("found:search_2:Place Beta,password_1:Place Pw1"));
+            Assert.That(logs, Does.Contain("ro:false"), "destination entries must be read-only");
+        }
+
+        [Test]
+        public void Api17AirshipDestinationsReturnsNilWhenNoGameLoaded()
+        {
+            var svc = new AirshipCheatServices { Mask = -1 };
+            _services = svc;
+            Write("nogame", @"
+local list, err = ffxu.airship.destinations()
+ffxu.log('res:' .. tostring(list) .. ':' .. tostring(err))
+", Api17Toml("nogame", false));
+            var host = Load();
+            Assert.That(host.Find("nogame").Running, Is.True, host.Find("nogame").Error);
+            Assert.That(svc.Logs("nogame"), Does.Contain("res:nil:no game is loaded"));
+        }
+
+        // ---- Cheat-gated ffxu.cheats.unlock_airship ----------------------------------------------------------------
+
+        [Test]
+        public void Api17UnlockAirshipEnforcesCheatGatesAndLogsOneToastPerGrant()
+        {
+            var svc = new AirshipCheatServices { Allowed = false };
+            _services = svc;
+            Write("no-manifest", @"
+local ok, why = ffxu.cheats.unlock_airship('all')
+ffxu.log('noman:' .. tostring(ok) .. ':' .. tostring(why))
+", Api17Toml("no-manifest", false));
+            Write("cheater", @"
+ffxu.menu.action('one', 'One', function()
+  local ok, why = ffxu.cheats.unlock_airship('search_2', function(r)
+    ffxu.log('cb1:' .. tostring(r.ok) .. ':' .. tostring(r.added_count) .. ':' .. tostring(r.already_count))
+  end)
+  ffxu.log('one:' .. tostring(ok) .. ':' .. tostring(why))
+end)
+ffxu.menu.action('all', 'All', function()
+  local ok, why = ffxu.cheats.unlock_airship('all', function(r)
+    ffxu.log('cball:' .. tostring(r.ok) .. ':' .. tostring(r.added_count) .. ':' .. tostring(r.mask_after))
+  end)
+  ffxu.log('all:' .. tostring(ok) .. ':' .. tostring(why))
+end)
+ffxu.menu.action('batch', 'Batch', function()
+  local ok, why = ffxu.cheats.unlock_airship({ 0, 'password_1' })
+  ffxu.log('batch:' .. tostring(ok) .. ':' .. tostring(why))
+end)
+ffxu.menu.action('bad', 'Bad', function()
+  local ok = pcall(function() ffxu.cheats.unlock_airship(1) end) -- Sin bit 1 is not discoverable
+  local ok2 = pcall(function() ffxu.cheats.unlock_airship('bogus') end)
+  ffxu.log('bad:' .. tostring(ok) .. ':' .. tostring(ok2))
+end)
+", Api17Toml("cheater", true));
+
+            var host = Load();
+            Assert.That(host.Find("no-manifest").Running, Is.True, host.Find("no-manifest").Error);
+            Assert.That(host.Find("cheater").Running, Is.True, host.Find("cheater").Error);
+            Assert.That(svc.Logs("no-manifest"), Has.Some.Contains("noman:false:"));
+            Assert.That(svc.AirshipUnlocks, Is.Empty);
+
+            // Allow cheat mods OFF -> refused with one toast, nothing sent
+            int toastsBefore = CountToasts(svc, "cheater");
+            Assert.That(host.RunAction("cheater", "one"), Is.Null);
+            Assert.That(svc.AirshipUnlocks, Is.Empty);
+            Assert.That(CountToasts(svc, "cheater") - toastsBefore, Is.EqualTo(1), "exactly one refusal toast");
+            Assert.That(svc.Logs("cheater"), Has.Some.Contains("one:false:"));
+
+            // Turn Allow cheat mods ON
+            svc.Allowed = true;
+            Assert.That(host.RunAction("cheater", "bad"), Is.Null);
+            Assert.That(svc.Logs("cheater"), Does.Contain("bad:false:false"));
+
+            // Single unlock -> ticket 1 -> 1 toast on answer
+            toastsBefore = CountToasts(svc, "cheater");
+            Assert.That(host.RunAction("cheater", "one"), Is.Null);
+            Assert.That(svc.AirshipUnlocks, Is.EqualTo(new uint[] { 1u << 2 }));
+            Assert.That(CountToasts(svc, "cheater") - toastsBefore, Is.EqualTo(0), "toast waits for game-thread answer");
+            svc.Answers[1] = "{\"ok\":true,\"mask_asked\":4,\"mask_before\":0,\"mask_after\":4,\"added\":4,\"already\":0}";
+            host.PollCheats();
+            Assert.That(CountToasts(svc, "cheater") - toastsBefore, Is.EqualTo(1), "exactly one toast per grant");
+            Assert.That(svc.Logs("cheater"), Does.Contain("cb1:true:1:0"));
+            Assert.That(svc.Logs("cheater"), Has.Some.Contains("Place Beta"));
+
+            // Unlock all -> ticket 2 (0x07f5)
+            toastsBefore = CountToasts(svc, "cheater");
+            Assert.That(host.RunAction("cheater", "all"), Is.Null);
+            Assert.That(svc.AirshipUnlocks[1], Is.EqualTo(0x07f5u));
+            svc.Answers[2] = "{\"ok\":true,\"mask_asked\":2037,\"mask_before\":4,\"mask_after\":2037,\"added\":2033,\"already\":4}";
+            host.PollCheats();
+            Assert.That(CountToasts(svc, "cheater") - toastsBefore, Is.EqualTo(1), "one toast for unlock all");
+            Assert.That(svc.Logs("cheater"), Does.Contain("cball:true:8:2037"));
+
+            // Batch unlock -> ticket 3 -> native refusal (e.g. battle) logs one toast
+            toastsBefore = CountToasts(svc, "cheater");
+            Assert.That(host.RunAction("cheater", "batch"), Is.Null);
+            Assert.That(svc.AirshipUnlocks[2], Is.EqualTo((1u << 0) | (1u << 5)));
+            svc.Answers[3] = "{\"ok\":false,\"error\":\"not in battle\"}";
+            host.PollCheats();
+            Assert.That(CountToasts(svc, "cheater") - toastsBefore, Is.EqualTo(1), "one toast on native refusal");
+            Assert.That(svc.Calls, Has.Some.Contains("refused: not in battle"));
+        }
+
+        // ---- Localized text extraction & window visibility ---------------------------------------------------------
+
+        [Test]
+        public void Api17ExtractLocatedNameHandlesHighlightedAndPlainText()
+        {
+            Assert.That(
+                AirshipDestinationText.ExtractLocatedName("{09:30}Located {0a:43}Sample Place{0a:41}!\nAdded to list!"),
+                Is.EqualTo("Sample Place"));
+            Assert.That(
+                AirshipDestinationText.ExtractLocatedName("{09:30}Plain Place!"),
+                Is.EqualTo("Plain Place"));
+            Assert.That(
+                AirshipDestinationText.ExtractLocatedName("{09:30}¡Alpha Beta!\nSecond line"),
+                Is.EqualTo("Alpha Beta"));
+            Assert.That(
+                AirshipDestinationText.ExtractLocatedName(null),
+                Is.EqualTo(""));
+        }
+
+        [Test]
+        public void Api17WindowVisibilityShowsPasswordWindowsOnlyOnAirshipPasswordScreen()
+        {
+            // Normal field window: visible in field, hidden during any NameEntry
+            Assert.That(ModWindowVisibility.ShouldShow(ModShow.Field, false, false, false, false, false), Is.True);
+            Assert.That(ModWindowVisibility.ShouldShow(ModShow.Field, false, true, false, false, false), Is.False);
+            Assert.That(ModWindowVisibility.ShouldShow(ModShow.Field, false, true, true, false, false), Is.False);
+
+            // Field + Password window: visible in field AND airship password screen, hidden on character rename and Esc
+            var show = ModShow.Field | ModShow.Password;
+            Assert.That(ModWindowVisibility.ShouldShow(show, false, false, false, false, false), Is.True);
+            Assert.That(ModWindowVisibility.ShouldShow(show, false, true, true, false, false), Is.True,
+                "airship password screen shows windows with ModShow.Password");
+            Assert.That(ModWindowVisibility.ShouldShow(show, false, true, false, false, false), Is.False,
+                "character/aeon rename NameEntry must NOT show ModShow.Password windows");
+            Assert.That(ModWindowVisibility.ShouldShow(show, true, true, true, false, false), Is.False,
+                "Esc menu / movie / save screen still hides password windows");
+            Assert.That(ModWindowVisibility.ShouldShow(show, false, false, false, true, false), Is.False,
+                "not shown in battle without ModShow.Battle");
+        }
+
+        // ---- Bundled airship-helper mod ----------------------------------------------------------------------------
+
+        [Test]
+        public void Api17BundledAirshipHelperWindowVisibilityGatingAndUnlocks()
+        {
+            var svc = new AirshipCheatServices { Allowed = false, Mask = 1 << 0 };
+            _services = svc;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            string tomlPath = Path.Combine(bundledDir, "airship-helper", "mod.toml");
+            Assert.That(File.Exists(tomlPath), Is.True, "bundled airship-helper/mod.toml must exist");
+            var manifest = ModManifest.Parse(File.ReadAllText(tomlPath), "airship-helper", out string parseErr);
+            Assert.That(manifest, Is.Not.Null, parseErr);
+            Assert.That(manifest.Api, Is.EqualTo(17));
+            Assert.That(manifest.Enabled, Is.False, "cheat-capable bundled mod starts disabled by default");
+            Assert.That(manifest.Cheats, Is.True);
+
+            _state.Map = 66;
+            _state.PasswordEntry = false;
+            var host = new ModHost(_services, _state, id => id == "airship-helper" ? true : (bool?)false);
+            host.LoadAll(_dir, bundledDir);
+            var mod = host.Find("airship-helper");
+            Assert.That(mod, Is.Not.Null);
+            Assert.That(mod.Running, Is.True, mod.Error);
+
+            // Normal field room: window is NOT open
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty, "window stays closed outside airship NavMap and password screen");
+
+            // Enter airship NavMap (map 382): window opens with Field | Password show flags and 9 list entries
+            _state.Map = 382;
+            host.Fire(ModEvent.MapLoaded, 382, "Airship - Bridge");
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            var win = mod.OpenWindows[0];
+            Assert.That(win.Show.HasFlag(ModShow.Field), Is.True);
+            Assert.That(win.Show.HasFlag(ModShow.Password), Is.True);
+
+            int listIdx = FindItemIndex(win, ModItemKind.List);
+            Assert.That(listIdx, Is.GreaterThanOrEqualTo(0));
+            Assert.That(win.Items[listIdx].Rows, Has.Count.EqualTo(9));
+            Assert.That(win.Items[listIdx].Rows[0], Does.Contain("Place Alpha").And.Contain("Found"));
+            Assert.That(win.Items[listIdx].Rows[1], Does.Contain("Place Beta").And.Contain("72").And.Contain("36"));
+            Assert.That(win.Items[listIdx].Rows[6], Does.Contain("Place Pw1").And.Contain("Password"));
+            Assert.That(win.Items[listIdx].Rows[6], Does.Not.Contain("CODEONE"), "passwords hidden by default");
+
+            // Select row 2 (Place Beta, bit 2) and click Unlock while AllowCheatMods is OFF -> refused, 1 toast, 0 native calls
+            host.Click(win, listIdx, 2);
+            int unlockOneIdx = FindButtonIndex(win, "Unlock:");
+            Assert.That(unlockOneIdx, Is.GreaterThanOrEqualTo(0));
+            int toasts = CountToasts(svc, "airship-helper");
+            host.Click(win, unlockOneIdx);
+            Assert.That(svc.AirshipUnlocks, Is.Empty);
+            Assert.That(CountToasts(svc, "airship-helper") - toasts, Is.EqualTo(1));
+
+            // Turn AllowCheatMods ON -> Unlock selected sends bit 2; Unlock all sends 0x07f5
+            svc.Allowed = true;
+            host.Click(win, unlockOneIdx);
+            Assert.That(svc.AirshipUnlocks, Is.EqualTo(new uint[] { 1u << 2 }));
+            svc.Mask |= 1 << 2;
+            svc.Answers[1] = "{\"ok\":true,\"mask_asked\":4,\"mask_before\":1,\"mask_after\":5,\"added\":4,\"already\":0}";
+            toasts = CountToasts(svc, "airship-helper");
+            host.PollCheats();
+            Assert.That(CountToasts(svc, "airship-helper") - toasts, Is.EqualTo(1));
+
+            int unlockAllIdx = FindButtonIndex(win, "Unlock all");
+            Assert.That(unlockAllIdx, Is.GreaterThanOrEqualTo(0));
+            host.Click(win, unlockAllIdx);
+            Assert.That(svc.AirshipUnlocks[1], Is.EqualTo(0x07f5u));
+            svc.Mask = 0x07f5;
+            svc.Answers[2] = "{\"ok\":true,\"mask_asked\":2037,\"mask_before\":5,\"mask_after\":2037,\"added\":2032,\"already\":5}";
+            toasts = CountToasts(svc, "airship-helper");
+            host.PollCheats();
+            Assert.That(CountToasts(svc, "airship-helper") - toasts, Is.EqualTo(1));
+
+            // Toggle "Show passwords" -> reveals runtime password without hardcoding
+            int pwBtnIdx = FindButtonIndex(win, "Show passwords");
+            Assert.That(pwBtnIdx, Is.GreaterThanOrEqualTo(0));
+            host.Click(win, pwBtnIdx);
+            Assert.That(win.Items[listIdx].Rows[6], Does.Contain("CODEONE"));
+
+            // Leave map 382 to bridge map 194 -> window closes
+            _state.Map = 194;
+            host.Fire(ModEvent.MapLoaded, 194, "Airship - Bridge");
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty, "window closes after leaving map 382");
+
+            // Password screen opens -> window opens again
+            _state.PasswordEntry = true;
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            _state.PasswordEntry = false;
+            host.Fire(ModEvent.Update);
+            Assert.That(mod.OpenWindows, Is.Empty);
+
+            // Esc › Mods toggle opens window in any field room, and closes it on second toggle
+            Assert.That(host.RunAction("airship-helper", "toggle-window"), Is.Null);
+            Assert.That(mod.OpenWindows, Has.Count.EqualTo(1));
+            Assert.That(host.RunAction("airship-helper", "toggle-window"), Is.Null);
+            Assert.That(mod.OpenWindows, Is.Empty);
+
+            // In battle: Esc › Mods unlock refuses synchronously without queuing native unlock
+            _state.Battle = true;
+            int beforeBattle = svc.AirshipUnlocks.Count;
+            toasts = CountToasts(svc, "airship-helper");
+            Assert.That(host.RunAction("airship-helper", "unlock-all"), Is.Null);
+            Assert.That(svc.AirshipUnlocks.Count, Is.EqualTo(beforeBattle));
+            Assert.That(CountToasts(svc, "airship-helper") - toasts, Is.EqualTo(1));
+        }
+
+        private static int CountToasts(Services svc, string modId)
+        {
+            string prefix = "toast " + modId + ":";
+            int n = 0;
+            foreach (var c in svc.Calls) if (c.StartsWith(prefix, StringComparison.Ordinal)) n++;
+            return n;
+        }
+
+        private static int FindItemIndex(ModWindow w, ModItemKind kind)
+        {
+            for (int i = 0; i < w.Count; i++) if (w.Items[i].Kind == kind) return i;
+            return -1;
+        }
+
+        private static int FindButtonIndex(ModWindow w, string prefix)
+        {
+            for (int i = 0; i < w.Count; i++)
+                if (w.Items[i].Kind == ModItemKind.Button && w.Items[i].Text.StartsWith(prefix, StringComparison.Ordinal))
+                    return i;
+            return -1;
+        }
+    }
+}
