@@ -22,6 +22,8 @@ namespace FFXU.Runtime.UI
         internal const int SphereGridBit = 19;
         /// <summary>Lane B196: the story tutorial controller's bit (slot 0x16, <c>TkMenuCtrlTuto</c>).</summary>
         internal const int TutorialBit = 0x16;
+        /// <summary>Shop (0x1000/0x2000) and Name Entry (0x4000) mask bits where the Triangle Back button must stay hidden/inactive.</summary>
+        private const uint NonFieldMenuMask = 0x3000u | CutsceneSkip.NameEntryMask;
         private const double BackHoldSeconds = 0.35;
         private readonly VisualElement _party, _menu;
         private readonly Button _backBtn;
@@ -155,6 +157,7 @@ namespace FFXU.Runtime.UI
             // screens (placed after _pages so it stays clickable above centered plain panels on narrow viewports).
             _backBtn = new Button(OnBackClick) { name = "field-back-btn", text = "‹ Back", focusable = false };
             _backBtn.AddToClassList("field-back-btn");
+            _backBtn.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             safe.Add(_backBtn);
             _grid = new SphereGridView(root);
             _formation = new FormationView(root);
@@ -207,10 +210,10 @@ namespace FFXU.Runtime.UI
                 if (_backShown && !blocked && !cards && host != null && !host.Captured && !RoomMap.MapView.Active
                     && !StateOverlay.FullOpen && s != null && s.Save.Valid && !s.World.Battle && !s.World.MapLoading
                     && !s.World.MapChange && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
-                    && !s.Menus.EscMenu && s.Menus.MainMask != 0 && now >= _backHoldUntil)
+                    && !s.Menus.EscMenu && s.Menus.MainMask != 0 && (s.Menus.MainMask & NonFieldMenuMask) == 0
+                    && now >= _backHoldUntil && host.TapUpdatesIfIdle(PcMenuRouting.CancelScan, 2))
                 {
                     _backHoldUntil = now + BackHoldSeconds;
-                    host.TapUpdates(PcMenuRouting.CancelScan, 2);
                 }
             }
         }
@@ -253,7 +256,8 @@ namespace FFXU.Runtime.UI
         {
             uint mask = s.Menus.MainMask;
             bool field = s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange && !s.World.SceneLoading
-                && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu;
+                && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState) && !s.Menus.EscMenu
+                && (mask & NonFieldMenuMask) == 0;
             bool main = field && (mask & 2) != 0;
             IFieldMenuPage open = null;
             int bit = field ? Section(mask, _pages, out open) : 0;

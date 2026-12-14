@@ -138,6 +138,7 @@ namespace FFXU.Runtime.UI
         private readonly Button _btnZoomReadout;
         private readonly Button _btnRegions;
         private readonly Button _btnBack;
+        private bool _backRequested;
         private double _backHoldUntil;
         private const double BackHoldSeconds = 0.35;
         internal Button BackButton => _btnBack;
@@ -595,6 +596,7 @@ namespace FFXU.Runtime.UI
 
             _btnBack = new Button(OnBackClicked) { name = "sphere-back-btn", text = "Back", focusable = false };
             _btnBack.AddToClassList("sg-tool-btn");
+            _btnBack.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             _toolbar.Add(_btnBack);
 
             _root.Add(_toolbar);
@@ -762,19 +764,19 @@ namespace FFXU.Runtime.UI
         private bool RequestBack(double now)
         {
             if (!_open || now < _backHoldUntil) return false;
-            _backHoldUntil = now + BackHoldSeconds;
-            if (HandleEscape()) return true;
+            if (HandleEscape())
+            {
+                _backHoldUntil = now + BackHoldSeconds;
+                return true;
+            }
             if (BackTapForTest != null)
             {
+                _backHoldUntil = now + BackHoldSeconds;
                 BackTapForTest(PcMenuRouting.CancelScan, 2);
                 return true;
             }
-            if (GameHost.Instance is { } host && !host.Captured && !RoomMap.MapView.Active && !StateOverlay.FullOpen)
-            {
-                host.TapUpdates(PcMenuRouting.CancelScan, 2);
-                return true;
-            }
-            return false;
+            _backRequested = true;
+            return true;
         }
 
         /// <summary>
@@ -838,10 +840,31 @@ namespace FFXU.Runtime.UI
         {
             if (!_open || !s.SphereGrid.Open || blocked)
             {
+                _backRequested = false;
                 if (_driver.Active) _driver.Cancel();
                 // Lane B332: the grid is closed, gone or blocked, or the goal was stopped: the hold goes with the run
                 SyncAutoInput(host);
                 return;
+            }
+
+            if (_backRequested)
+            {
+                _backRequested = false;
+                if (host != null && !host.Captured && !RoomMap.MapView.Active && !StateOverlay.FullOpen
+                    && s.Save.Valid && !s.World.Battle && !s.World.MapLoading && !s.World.MapChange
+                    && !s.World.SceneLoading && !SaveLoadView.MachineShowsScreen(s.Menus.SaveState)
+                    && !s.Menus.EscMenu && (s.Menus.MainMask & (0x3000u | CutsceneSkip.NameEntryMask)) == 0
+                    && now >= _backHoldUntil)
+                {
+                    if (HandleEscape())
+                    {
+                        _backHoldUntil = now + BackHoldSeconds;
+                    }
+                    else if (host.TapUpdatesIfIdle(PcMenuRouting.CancelScan, 2))
+                    {
+                        _backHoldUntil = now + BackHoldSeconds;
+                    }
+                }
             }
 
             // Smooth 60-160 FPS camera/zoom ease, world-space label tracking, hover tooltip & animations every frame!
@@ -1000,6 +1023,7 @@ namespace FFXU.Runtime.UI
             Ui.Show(_root, show);
             if (!show)
             {
+                _backRequested = false;
                 if (_viewValid)
                 {
                     _viewValid = false;
