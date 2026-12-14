@@ -2096,12 +2096,13 @@ namespace FFXU.Runtime.UI.Battle
             if (list.Mode == PortraitMode.Auto && !Decide(b, model, list, box, head, count)) return false;
             var mode = list.Mode;
             direction = Facing(b, root);
+            // Lane B353: filter thin far-reaching outliers once per portrait update so quadruped yaw and Fit share the core.
+            int coreCount = PortraitFraming.Core(Posed, count, Posed, out _);
+            if (coreCount == 0) return false;
             if (mode == PortraitMode.Quadruped)
             {
                 // from the side and a little in front: the way its head points along the body, turned to the camera's side
-                Vector3 mid = Vector3.zero;
-                for (int i = 0; i < count; i++) mid += Posed[i];
-                if (count > 0) mid /= count;
+                Vector3 mid = PortraitFraming.MeanPoint(Posed, coreCount);
                 var forward = head - mid;
                 forward.y = 0;
                 if (forward.sqrMagnitude > 1e-6f)
@@ -2113,7 +2114,7 @@ namespace FFXU.Runtime.UI.Battle
                     direction = flat * Mathf.Cos(8 * Mathf.Deg2Rad) + Vector3.up * Mathf.Sin(8 * Mathf.Deg2Rad);
                 }
             }
-            if (!PortraitFraming.Fit(mode, Posed, count, head, direction, out centre, out radius)) return false;
+            if (!PortraitFraming.FitCore(mode, Posed, coreCount, head, direction, out centre, out radius)) return false;
             // a head and shoulders keep the cut-off in front of the face (a raised arm is not drawn)
             if (mode == PortraitMode.Humanoid) close = radius;
             _path = list.ModeWhy == "forced" ? ForcedPaths[(int)mode] : list.ModeWhy == "by model" ? ModelPaths[(int)mode] : ShapePaths[(int)mode];
