@@ -3,6 +3,7 @@
 // Raises bright/neutral stone plateaus and sinks dark mortar joints & mossy seams so normal mapping and
 // plants-between-the-stones align 1:1 with the game's painted paving stones.
 using System;
+using FFXU.Runtime.Effects;
 using UnityEngine;
 
 namespace FFXU.Runtime.Looks.Flora
@@ -191,7 +192,7 @@ namespace FFXU.Runtime.Looks.Flora
                     if (jm > .35f) jointCount++;
                 }
             }
-            Array.Sort(mags);
+            FloatSort.Sort(mags, n); // lane B315: the order of Array.Sort, no comparer a call
             float meanMag = (float)(magSum / n);
             float peakMag = mags[Mathf.Clamp((int)(n * .95f), 0, n - 1)];
             float roughStone = Mathf.Clamp01((meanMag - .10f) / .18f);
