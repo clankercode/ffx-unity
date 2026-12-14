@@ -63,7 +63,7 @@ nothing leaks into the Title menu. `[` / `]`
 and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
 and show it for about 1.5 s. Ctrl+Shift+Right skips a playing movie (via
 `MovieView.Skip()`) or fast-forwards an in-engine cutscene at top game speed
-(×8) with a "Skipping…" notice until control returns, restoring the player's
+(×16, lane B344; ×8 before) with a "Skipping…" notice until control returns, restoring the player's
 previous speed without overwriting saved settings; it stops before choices,
 name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
 A speed chosen by hand while it runs (the operations menu's Speed row, a
@@ -105,6 +105,41 @@ tutorial line that never advances stops the skip (lane B215). The state is the
 map, the story, the running event's name, the menus, the grid, and every open
 window's state, mode, flags, choice, pick and text bytes; a closed window is no
 state. It is the same key the self-test's stall check uses (lane B213).
+
+**Faster skip and the Skip cutscene button (lane B344, owner reports 1010 + 1542).** The skip runs at ×16
+(`CutsceneSkip.SkipSpeed`, the speed list's top; the cloister skip and the test helpers that borrowed it keep ×8 as
+`CloisterSkipSpeed`), and the player's speed comes back exactly however it ends. Its Confirm for plain lines no longer
+comes from Unity's frame (one tap per 8 updates after two snapshots, which at ×16 left most lines waiting): the native
+pacer (`native/ffx-unity-core/src/cutscene_skip.rs`) holds Enter in the keyboard state the game polls on every other
+update, down one update and up the next, so every press is a new edge and never a held key. On every update, before
+it presses, it reads the game's windows again and refuses when any open window is a choice or a number entry
+(`g_AtelMsgWindows +0x1d` bits `0x62`, a choice count in `+0x16 >> 8`, a text box record with rows, or the pad
+handler `TOFuncPadMessageSelect` / `TOFuncPadMessageInputValue`), when a battle runs or is pending, a menu slot is
+open (name entry, save points, the tutorial's screens), the Triangle menu, Esc menu or pause runs, the message bank
+is not the field's, the map is the title/boot room or a Blitzball match (0x17, 0x15c, 62: the match HUD reads as
+open messages), C# holds it (`ffxu_set_cutscene_skip_ui_hold`: a movie plays or FFXU's own UI is up, pushed each
+frame so the updates before C#'s next frame never press), or the player has control. Each skip has its own press
+count (`started()` bumps a generation; a stop and restart inside one update starts from 0), and the native active
+flag is cleared when a game stops (`msg_skip::reset`), so a new game never starts with the skip on. One Confirm on
+a choice picks its row, which is why the check is on the update itself and not a Unity snapshot; it is also
+reported (`ffxu_cutscene_skip_choice_seen`) and the skip stops as `StopReason.Choice` and hands the choice back.
+While the skip runs the per-page lock of `msg_skip` is waived (no 1/10 lock, no 150 ms floor, in Classic too): a line
+ends as soon as the game takes the press, and a page with another
+after it still turns one page per press. C# keeps the tutorial path (the pacer leaves the menu slots alone), the stop
+rules and the speed, and taps a plain line itself only when one waits `NativeFallbackUpdates` (32) with no native
+press; with an older plug-in (`-1` presses) it taps as before. `CutsceneSkip.IsChoice` now counts mode `0x40` (number
+entry) as well. `Taps` is the pacer's presses plus C#'s own.
+
+"Skip cutscene" (`SkipCutsceneButton`, styled and placed like Skip FMV, lower left) shows over an in-engine cutscene
+that has run 4 s (`Controller.MinSceneSeconds`; a blink under 0.5 s, a choice closing or one frame of control, is
+the same scene) and only while the mouse moves, hiding after Skip FMV's idle delay (`CursorPolicy.HideAfter`). It
+never shows while a movie plays or the Skip FMV or Skip tutorial button is up, while a skip runs, or where the skip
+itself would refuse to start (`CanStartInEngine`, the tutorial, a load). A click starts the same skip as
+Ctrl+Shift+Right (`PauseView.StartCutsceneSkipFromButton`, which never cancels a running one). Subtitles keep clear
+of it as of Skip FMV (`MessageView.SkipFmvRect`). Settings › Graphics › Movies › "Skip cutscene button" (on by
+default) turns it off; `--skip-cutscene-button=on|off` overrides. Lua: nothing new is exposed. The pacer must run on
+the game's own update, under the native core's observer, which Lua cannot reach; the button is one more lower-left
+Skip button beside two C# ones, driving the C# skip controller.
 
 ### The PC menu (lane B7)
 
@@ -433,8 +468,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
 - `--selftest-cutscene-skip [--devsave=N] [--skip-walk=MAP] [--skip-shot=PATH] [--skip-trace[=S]]
-  [--skip-plant-stall] [--skip-unfocused] [--skip-plant-hold] [--skip-plant-cap]`, `--selftest-cutscene-skip=natural`, `=movie` and
-  `=choice`: cutscene skip
+  [--skip-plant-stall] [--skip-unfocused] [--skip-plant-hold] [--skip-plant-cap]`, `--selftest-cutscene-skip=natural`, `=movie`,
+  `=choice` and `=button` (lane B344: the Skip cutscene button hidden before 4 s, shown in the lower left after with the
+  mouse moving, clicked once, the skip at ×16 back to the 1.5× it started from): cutscene skip
   (`Ctrl+Shift+Right`) for movies and in-engine scenes, verifying the "Skipping…" notice, cancel/restore, and state
   equivalence against a natural run. With `--devsave=N` the scene is the save's own (`--devsave=6`, Besaid's arrival):
   the check waits for it past the title's map (and skips a movie that plays before it) and starts when the skip's own
@@ -952,6 +988,8 @@ Player check: `--selftest-status-page --devsave=N [--status-shots=DIR]
 
 - **Single-line headers (`ffxu-sphere-grid.uss`, `SphereGridView.cs`, `ffxu-equipment.uss`, `EquipmentPage.cs`, `ffxu-items.uss`, `ffxu-abilities.uss`, `ffxu-status-overdrive.uss`, `ffxu-formation.uss`, `ffxu-party-picker.uss`)**:
   Every Triangle menu header row, member tab strip, sphere-count strip, and stat bar sets `flex-wrap: nowrap` so fractional `scaledPixelsPerPoint` under `ScaleWithScreenSize + Expand + InterfaceScale.Panel` never spuriously wraps an auto-width flex row onto a second line on wide windows (21:9, 32:9, or arbitrary ultrawide aspect ratios). At narrow logical widths (4:3 or 16:9 at 162%–200% Interface scale, ~985 panel units), `SphereGridView` (`sg-topbar-compact` < 1140 px, `sg-topbar-tight` < 860 px) and `EquipmentPage` (`equip-header-compact` < 960 px) tighten font sizes, paddings, and margins before overflowing or wrapping. Verified in EditMode by `TriangleHeaderLayoutTests` (real Unity UI Toolkit Yoga layout across 4:3, 16:9, 21:9, 32:9 and owner window sizes at 30%–200% scale).
+- **Sphere Grid extra sphere stock row (`SphereGridStock.cs`, `SphereGridView.cs`, `ffxu-sphere-grid.uss`, lane B358)**:
+  The Sphere Grid top bar's second row (`#sphere-topbar-subrow`) pairs the selected character's stats row on the left with a right-aligned, wrapping chip bar (`#sphere-extra-stock-bar`) showing every held (`count > 0`) non-basic sphere item discovered from the game's `item.bin`/`sphere.bin` snapshot (`SphereGridBoard.Spheres`). Items are classified by `sphere.bin` behaviour/range/special fields (never a hard-coded item list), grouped Special / Key / Attribute (+ Clear) / Movement / Other in stable order, coloured to match their board node glyphs, named at run time from `UiText.Kernel` with shared sphere-affix stripping and full-name + count hover tooltips (`#sphere-stock-tooltip`), and cached for zero per-frame allocation. Verified in EditMode by `SphereGridLabelLayoutTests` and live by `--selftest-sphere-grid=stock`.
 - **Layout-driven arrow navigation (`MenuListWindow.cs`, `GameInput.cs`, `OverdrivePage.cs`, `OverdriveDriver.cs`, `PartyPickerView.cs`, `PartyPickerDriver.cs`)**:
   Every FFXU list that redraws a game grid or list in another shape routes directional controls through one shared helper (`MenuLayoutNav.FindTarget` + `MenuNavRepeat`) while `GameInput.SuppressDirectionalInput` withholds raw directional keys/D-pad/stick from the game (keeping Confirm/Cancel/L1/R1 and driver taps active, with a release barrier on exit):
   - **Overdrive › Set Mode**: FFXU draws all 17 modes (learned + unlearned progress cards) in 2 columns over FFX's packed learned-only `LIMIT_WINDOW2`; Up/Down/Left/Right move to the nearest learned mode in our drawn 2D grid and walk `LIMIT_WINDOW2` via `OverdriveDriver.FocusMode` without confirming.
@@ -1029,3 +1067,23 @@ Checks: `AutoInputRunTests` (EditMode); live, `--selftest-sphere-grid=upgrade --
 `--selftest-cloister=skip --cloister-unfocused` (`--grid-plant-hold`, `--cloister-plant-hold` plant the old
 behaviour). The host logs `ffx input: FFXU's own input held by ...` and `... let go by ...` on each change, and F12's
 input line names who holds.
+
+## Menu directional hold-repeat (lane B359)
+
+Every FFXU menu (`PauseView`, `OptionsPanel`, `Ui` Saves/Stopped, `MenuNavRepeat`, `StatusPage`, `NameEntryView`,
+`OperationsMenu`, `DebugLauncher`, `TestHelper`, `AtelView`, `RoomGraphView`) and every native FFX repeat path
+(`Pad_RepeatButton`, `TOMenuGetPadStatus`, `TOGetPadStatus`, `AbmapReadPad`, `InputManager_UpdateHoldTimers` /
+`Virtuos_InputManager_isRepButton`) shares one real-time repeat profile (`Runtime/MenuRepeat.cs` mirrored in
+`native/ffx-unity-core/src/input_timing.rs` via `ffxu_set_menu_repeat_speed`), keeping B333's single-tap invariance
+across ×1–×16 while accelerating on long holds:
+
+- **Normal** (`0`): 233 ms delay, 100 ms base (10.0 Hz), after 1.00 s -> 50 ms (20.0 Hz).
+- **Fast** (`1`, default): 200 ms delay, 75 ms base (13.3 Hz), after 0.90 s -> 37.5 ms (26.7 Hz).
+- **Fastest** (`2`): 170 ms delay, 50 ms base (20.0 Hz), after 0.75 s -> 33.3 ms (30.0 Hz).
+
+Settings › Controls › **Menu repeat speed** (`PcMenuChoiceRow`, live-applied, persisted in `UserSettings.MenuRepeatSpeed`,
+overridden by `--menu-repeat=normal|fast|fastest`). On the real clock, `TkMenuListWindowCtrl`, `TkMn2CtrlSelItemsWindow`,
+and `MenuItem_ListWindowCtrl` cut short their 1-row scroll timer when a vertical repeat arrives so held repeats are not
+dropped at ×1. Virtual-clock runs (sweep, replays) remain untouched.
+
+Checks: `MenuHoldRepeatTests` (EditMode); native `input_timing::tests` and `platform::tests::bridge_key_and_pad_latches_add_at_most_one_poll_to_first_repeat`; live `--selftest-hold-repeat`.

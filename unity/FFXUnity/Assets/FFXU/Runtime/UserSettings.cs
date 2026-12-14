@@ -106,11 +106,18 @@ namespace FFXU.Runtime
         // the bus plays in real time at every game speed; true ("Game speed"): it follows the game, through the same
         // time-stretch as the voices. Command line: --music-speed=normal|game, --ambience-speed=normal|game.
         public bool MusicAtGameSpeed, AmbienceAtGameSpeed;
+        // lane B356 (esc-music): "Music in the Esc menu" on the Audio page. False (the default, "Keeps playing"):
+        // music and ambience keep playing under the Esc menu while voice, effects and movie pause; true ("Pauses"):
+        // everything pauses. Command line: --esc-music=play|pause.
+        public bool PauseMusicInEscMenu;
         public double Speed = 1;
         public string TextLanguage = "", VoiceLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
         // lane B54 (controls-extra): FFXU's own keys rebound on Settings › Controls (FfxuKeys); only the changed ones
         public FfxuKeyBinding[] FfxuKeyBindings = Array.Empty<FfxuKeyBinding>();
+        // lane B359 (hold-repeat): Settings › Controls › "Menu repeat speed" (0 Normal, 1 Fast [default], 2 Fastest).
+        // Command line: --menu-repeat=normal|fast|fastest.
+        public int MenuRepeatSpeed = (int)Runtime.MenuRepeatSpeed.Fast;
 
         // Lane B67 (live-look): "Look: Remastered / Classic" on the Graphics page, also switched by F7 while playing
         // (Looks.LiveLook). False (the default): Remastered. --look=classic|remastered pins the look for a run.
@@ -233,6 +240,11 @@ namespace FFXU.Runtime
         // in the lower left while a movie plays (hidden until the mouse moves, then hidden again after sitting still).
         // Command line: --skip-fmv=on|off.
         public bool SkipFmvButton = true;
+
+        // lane B344 (cutscene-skip-fast): "Skip cutscene button" on the Graphics page beside "Skip FMV button". True (the
+        // default): a "Skip cutscene" button in the lower left over an in-engine cutscene that has run 4 s, shown while
+        // the mouse moves; it starts the same skip as Ctrl+Shift+Right. Command line: --skip-cutscene-button=on|off.
+        public bool SkipCutsceneButton = true;
 
         // lane B196 (aeon-tutorial): "Story tutorials: Show / Skip" on the Game page. True (the default, "Skip"): a story
         // tutorial (the game's tutorial controller, menu slot 0x16: the sphere grid, aeons, customize) is skipped as it
@@ -456,8 +468,10 @@ namespace FFXU.Runtime
             run.LightningDodgeAtOne = Switch(arg("lightning-dodge-1x"), LightningDodgeAtOne);
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
+            run.PauseMusicInEscMenu = ParsePauseMusicInEscMenu(arg("esc-music")) ?? PauseMusicInEscMenu;
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
+            run.SkipCutsceneButton = Switch(arg("skip-cutscene-button"), SkipCutsceneButton);
             run.AutoSkipTutorials = Switch(arg("tutorial-skip"), !automated && AutoSkipTutorials);
             run.BackgroundFullSpeed = BackgroundPolicy.ParseFullSpeed(arg("background")) ?? BackgroundFullSpeed;
             run.PauseWhileMinimized = BackgroundPolicy.ParsePauseMinimized(arg("minimized")) ?? PauseWhileMinimized;
@@ -468,6 +482,7 @@ namespace FFXU.Runtime
             run.BlitzAutoTechCopy = UI.Blitz.BlitzAutoTechCopy.ResolveOverride(arg(UI.Blitz.BlitzAutoTechCopy.ArgName),
                 flag(UI.Blitz.BlitzAutoTechCopy.ArgName)) ?? BlitzAutoTechCopy;
             run.ClickToMove = Switch(arg("click-to-move"), ClickToMove);
+            if (MenuRepeat.Parse(arg("menu-repeat")) is { } repeatSpeed) run.MenuRepeatSpeed = (int)repeatSpeed;
             run.Spoils3D = Switch(arg("spoils-3d"), Spoils3D);
             run.VanillaSphereGridBackground = Switch(arg("vanilla-sphere-grid-bg"), VanillaSphereGridBackground);
             if (Looks.FrameGen.MovieFrameGenSettings.ParseOverride(arg("movie-fg")) is { } movieFg)
@@ -490,6 +505,13 @@ namespace FFXU.Runtime
         /// <summary>A bus speed override: "game" follows the game's speed, "normal" plays in real time (1×).</summary>
         internal static bool BusSpeed(string value, bool fallback) =>
             value?.ToLowerInvariant() switch { "game" => true, "normal" or "1" or "1x" => false, _ => fallback };
+        /// <summary>Lane B356: <c>--esc-music=play|pause</c> (true pauses music in the Esc menu; false keeps playing; null unknown/absent).</summary>
+        internal static bool? ParsePauseMusicInEscMenu(string value) => value?.Trim().ToLowerInvariant() switch
+        {
+            "pause" or "pauses" or "paused" or "stop" or "off" or "false" => true,
+            "play" or "plays" or "keep" or "keeps" or "on" or "true" => false,
+            _ => null,
+        };
         internal static bool Switch(string value, bool fallback) =>
             value is "on" or "On" or "ON" ? true : value is "off" or "Off" or "OFF" ? false : bool.TryParse(value, out bool parsed) ? parsed : fallback;
         private static string LanguageOverride(string value, string fallback, string[] allowed)
@@ -529,6 +551,7 @@ namespace FFXU.Runtime
             if (Water < Looks.Water.WaterLook.Classic || Water > Looks.Water.WaterLook.ClearReflections)
                 Water = Looks.Water.WaterLook.ClearReflections;
             CutsceneWidth = Mathf.Clamp(CutsceneWidth, 0, 2);
+            MenuRepeatSpeed = (int)MenuRepeat.Clamp(MenuRepeatSpeed);
             UiLayout = Mathf.Clamp(UiLayout, 0, UI.SafeArea.LayoutNames.Length - 1);
             AutosaveIndicator = (int)UI.AutosaveChocobo.ClampMode(AutosaveIndicator);
             TextLanguage = LanguageOverride(TextLanguage, "", GameSettings.GameLanguages);

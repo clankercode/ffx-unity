@@ -40,6 +40,16 @@ pub const AMBIENCE: usize = 1;
 pub const VOICE: usize = 2;
 pub const EFFECTS: usize = 3;
 pub const MOVIE: usize = 4;
+/// Per-bus pause bitmasks (lane B356): bit `b` holds bus `b` in place.
+#[cfg(test)]
+pub const VOICE_MASK: u32 = 1 << VOICE;
+#[cfg(test)]
+pub const EFFECTS_MASK: u32 = 1 << EFFECTS;
+#[cfg(test)]
+pub const MOVIE_MASK: u32 = 1 << MOVIE;
+#[cfg(test)]
+pub const NON_MUSIC_MASK: u32 = VOICE_MASK | EFFECTS_MASK | MOVIE_MASK;
+pub const ALL_MASK: u32 = (1 << COUNT) - 1;
 /// The buses' names, for logs and the state.
 pub const NAMES: [&str; COUNT] = ["music", "ambience", "voice", "effects", "movie"];
 
@@ -329,6 +339,8 @@ pub struct BusMix {
     lanes: [Lane; COUNT],
     /// The last block's output (interleaved stereo), reused.
     pub out: Vec<f32>,
+    /// The last block's per-bus output (interleaved stereo), reused (lane B356).
+    pub bus_out: [Vec<f32>; COUNT],
     /// The fraction of a frame the nominal counts carried.
     carry: f64,
     /// The frames planned for each bus, the rate and the nominal output of the planned block.
@@ -336,6 +348,11 @@ pub struct BusMix {
     rate: f64,
     /// The output the planned block was expected to give ([`BusMix::expected`]).
     expect: usize,
+    /// The per-bus pause mask active for the planned block (lane B356).
+    paused_mask: u32,
+    /// Optional signed per-bus frame delta (`ref_q - ring_queued[b]`) applied to the actual emitted count `e`
+    /// when bringing a bus's ring buffer back in line after a partial pause (lane B356).
+    align_delta: [Option<isize>; COUNT],
     /// The last block ran at a speed other than 1×.
     engaged: bool,
     /// Silence for priming a lane.
@@ -364,13 +381,21 @@ impl BusMix {
     pub fn new() -> Self {
         let mut out = Vec::new();
         out.reserve_exact(2 * QUEUE);
+        let bus_out = std::array::from_fn(|_| {
+            let mut v = Vec::new();
+            v.reserve_exact(2 * QUEUE);
+            v
+        });
         Self {
             lanes: std::array::from_fn(|_| Lane::new()),
             out,
+            bus_out,
             carry: 0.0,
             planned: [BLOCK; COUNT],
             rate: 1.0,
             expect: BLOCK,
+            paused_mask: 0,
+            align_delta: [None; COUNT],
             engaged: false,
             zeros: vec![0.0; 2 * PRIME_MAX],
             sum_checked: 0,
@@ -384,7 +409,12 @@ impl BusMix {
             l.clear();
         }
         self.out.clear();
+        for b in &mut self.bus_out {
+            b.clear();
+        }
         self.carry = 0.0;
+        self.paused_mask = 0;
+        self.align_delta = [None; COUNT];
         self.engaged = false;
     }
 
@@ -405,12 +435,15 @@ impl BusMix {
     }
 
     /// The output the next block at `rate` (effective) will give, as best known before it is mixed: the fewest frames
-    /// any lane that follows the game will have (its queue and what its stretch puts out: at a start, the block less
-    /// the window it holds back; back at 1×, what it holds and the block), else the nominal count.
+    /// any unpaused lane that follows the game will have (its queue and what its stretch puts out: at a start, the block
+    /// less the window it holds back; back at 1×, what it holds and the block), else the nominal count.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)] // small, >= 0
-    fn expected(&self, rate: f64, nominal: usize) -> usize {
+    fn expected(&self, rate: f64, nominal: usize, paused_mask: u32) -> usize {
         let mut e: Option<usize> = None;
-        for l in self.lanes.iter().filter(|l| !l.realtime && !l.idle) {
+        for (b, l) in self.lanes.iter().enumerate() {
+            if (paused_mask & (1u32 << b)) != 0 || l.realtime || l.idle {
+                continue;
+            }
             let next = if rate == 1.0 {
                 l.frames() + if l.stretching { l.stretch.held_frames() } else { 0 } + BLOCK
             } else if l.stretching {
@@ -425,18 +458,60 @@ impl BusMix {
 
     /// The frames each bus mixes for the next block at `rate` (the game's speed as the sound follows it): a game block
     /// for the buses that follow the game, and for a real-time bus what the block will put out, with its reserve.
+    #[cfg(test)]
     pub fn plan(&mut self, rate: f64) -> [usize; COUNT] {
+        self.plan_paused(rate, 0, &[0; COUNT])
+    }
+
+    /// Plans the next block with `paused_mask` (bit `b` holds bus `b` at 0 frames) and current per-bus output ring
+    /// depths `ring_queued` (used to re-align unpaused buses cleanly after a partial pause ends without clicks or drift).
+    pub fn plan_paused(&mut self, rate: f64, paused_mask: u32, ring_queued: &[usize; COUNT]) -> [usize; COUNT] {
+        let mask = paused_mask & ALL_MASK;
+        let paused = |b: usize| (mask & (1u32 << b)) != 0;
         let rate = Self::effective(rate);
         self.rate = rate;
+        self.paused_mask = mask;
+        self.align_delta = [None; COUNT];
         for (b, l) in self.lanes.iter_mut().enumerate() {
+            if paused(b) {
+                continue;
+            }
             l.realtime = realtime(b) && rate != 1.0 || realtime(b) && l.realtime && l.frames() > 0;
         }
         let (nominal, _) = self.nominal_at(rate);
-        let e = self.expected(rate, nominal);
+        let e = self.expected(rate, nominal, mask);
         self.expect = e;
-        let reserve = if rate == 1.0 { 0 } else { RESERVE };
+        let ref_q = self
+            .lanes
+            .iter()
+            .enumerate()
+            .filter(|&(b, l)| !paused(b) && !l.realtime)
+            .map(|(b, _)| ring_queued[b])
+            .min()
+            .or_else(|| (0..COUNT).filter(|&b| !paused(b)).map(|b| ring_queued[b]).min())
+            .unwrap_or(0);
         for (b, l) in self.lanes.iter().enumerate() {
-            self.planned[b] = if l.realtime { (e + reserve).saturating_sub(l.frames()) } else { BLOCK };
+            if paused(b) {
+                self.planned[b] = 0;
+            } else if l.realtime || (rate == 1.0 && !l.stretching && ring_queued[b] != ref_q) {
+                let reserve = if l.realtime && rate != 1.0 { RESERVE } else { 0 };
+                if ring_queued[b] != ref_q {
+                    let mag = isize::try_from(ring_queued[b].abs_diff(ref_q).min(MAX_BLOCK)).unwrap_or(isize::MAX);
+                    let delta = if ref_q >= ring_queued[b] { mag } else { -mag };
+                    let want = usize::try_from((isize::try_from(e).unwrap_or(0) + delta).max(0))
+                        .unwrap_or(0)
+                        .min(MAX_BLOCK);
+                    self.align_delta[b] = Some(delta);
+                    self.planned[b] = (want + reserve).saturating_sub(l.frames()).min(MAX_BLOCK);
+                } else {
+                    self.planned[b] = (e + reserve).saturating_sub(l.frames());
+                }
+            } else if ring_queued[b] > ref_q + nominal.max(BLOCK / 2) {
+                // Stretched bus is ahead of another unpaused bus after a partial pause: hold one block so they line up.
+                self.planned[b] = 0;
+            } else {
+                self.planned[b] = BLOCK;
+            }
         }
         self.planned
     }
@@ -450,7 +525,7 @@ impl BusMix {
             return BLOCK;
         }
         let (nominal, _) = self.nominal_at(rate);
-        self.expected(rate, nominal)
+        self.expected(rate, nominal, self.paused_mask)
     }
 
     /// Whether the last block ran at a speed other than 1×.
@@ -513,17 +588,19 @@ impl BusMix {
 
     /// The trims of the lanes that follow the game (a fraction of the rate): a lane further behind the game than the
     /// others' mean (more lag) goes a little faster, one less far a little slower, so they line up.
-    fn trims(&self) -> [f64; COUNT] {
+    fn trims(&self, held: &[bool; COUNT]) -> [f64; COUNT] {
         let mut sum = 0.0;
         let mut n = 0.0;
-        for l in self.lanes.iter().filter(|l| !l.realtime && !l.idle && l.stretching) {
-            sum += l.lag_avg;
-            n += 1.0;
+        for (b, l) in self.lanes.iter().enumerate() {
+            if !held[b] && !l.realtime && !l.idle && l.stretching {
+                sum += l.lag_avg;
+                n += 1.0;
+            }
         }
         let mean = if n > 0.0 { sum / n } else { 0.0 };
         std::array::from_fn(|b| {
             let l = &self.lanes[b];
-            if n < 2.0 || l.realtime || l.idle || !l.stretching {
+            if n < 2.0 || held[b] || l.realtime || l.idle || !l.stretching {
                 0.0
             } else {
                 ((l.lag_avg - mean) / TRIM_FRAMES * TRIM_LIMIT).clamp(-TRIM_LIMIT, TRIM_LIMIT)
@@ -532,26 +609,38 @@ impl BusMix {
     }
 
     /// Takes one block mixed as [`BusMix::plan`] asked (one interleaved stereo buffer per bus, a bus's frames as
-    /// planned) and sums what the lanes have ready into [`BusMix::out`].
+    /// planned) and sums what the lanes have ready into [`BusMix::out`] (and per-bus into [`BusMix::bus_out`]).
     #[allow(clippy::cast_precision_loss)] // levels
     pub fn push(&mut self, buses: &[Vec<f32>; COUNT]) {
         let rate = self.rate;
+        let held: [bool; COUNT] = std::array::from_fn(|b| {
+            (self.paused_mask & (1u32 << b)) != 0
+                || (!self.lanes[b].realtime && self.planned[b] == 0 && self.lanes[b].frames() == 0)
+        });
         // a 1× block with nothing held anywhere comes out as the sum of its buses: checked below
-        let exact = rate == 1.0 && self.lanes.iter().all(|l| l.frames() == 0 && !l.stretching);
+        let exact = self.paused_mask == 0
+            && self.align_delta.iter().all(Option::is_none)
+            && held.iter().all(|&h| !h)
+            && rate == 1.0
+            && self.lanes.iter().all(|l| l.frames() == 0 && !l.stretching);
         let (_, carry) = self.nominal_at(rate);
         self.carry = carry;
-        let trims = self.trims();
+        let trims = self.trims(&held);
         // what a lane that starts again lines up with: another lane's lag (the game's frames it has not put out)
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // small, >= 0
         let prime = self
             .lanes
             .iter()
-            .filter(|l| !l.realtime && !l.idle && l.stretching)
-            .map(|l| l.lag(rate).round() as usize)
+            .enumerate()
+            .filter(|&(b, l)| !held[b] && !l.realtime && !l.idle && l.stretching)
+            .map(|(_, l)| l.lag(rate).round() as usize)
             .max()
             .unwrap_or(PRIME)
             .min(PRIME_MAX);
         for (b, l) in self.lanes.iter_mut().enumerate() {
+            if held[b] {
+                continue;
+            }
             let input = &buses[b];
             let frames = input.len() / 2;
             l.mixed += frames as u64;
@@ -597,7 +686,10 @@ impl BusMix {
             }
         }
         // a lane far ahead of the others (it can't be, short of a fault) loses its oldest frames rather than grow
-        for l in &mut self.lanes {
+        for (b, l) in self.lanes.iter_mut().enumerate() {
+            if held[b] {
+                continue;
+            }
             let over = l.frames().saturating_sub(QUEUE - MAX_BLOCK);
             if over > 0 {
                 l.queue.drain(..2 * over);
@@ -607,24 +699,40 @@ impl BusMix {
         // the block puts out what every lane that follows the game has ready (with none, the planned count: the game's
         // time, so a real-time lane's reserve stays a reserve), and never more than a real-time lane has
         let fewest = |realtime: bool| {
-            self.lanes.iter().filter(|l| !l.idle && l.realtime == realtime).map(Lane::frames).min()
+            self.lanes
+                .iter()
+                .enumerate()
+                .filter(|&(b, l)| !held[b] && self.align_delta[b].is_none() && !l.idle && l.realtime == realtime)
+                .map(|(_, l)| l.frames())
+                .min()
         };
         let e = fewest(false).unwrap_or(self.expect);
         let e = fewest(true).map_or(e, |r| e.min(r));
         self.out.clear();
         self.out.resize(2 * e, 0.0);
-        for l in &mut self.lanes {
-            if l.idle {
+        for (b, l) in self.lanes.iter_mut().enumerate() {
+            self.bus_out[b].clear();
+            if held[b] {
                 l.level_out = 0.0;
-                l.emitted += e as u64;
                 continue;
             }
-            for (o, x) in self.out.iter_mut().zip(&l.queue[..2 * e]) {
+            let eb = self.align_delta[b].map_or(e, |d| {
+                let want = usize::try_from((isize::try_from(e).unwrap_or(0) + d).max(0)).unwrap_or(0);
+                if l.idle { want.min(MAX_BLOCK) } else { want.min(l.frames()) }
+            });
+            if l.idle {
+                self.bus_out[b].resize(2 * eb, 0.0);
+                l.level_out = 0.0;
+                l.emitted += eb as u64;
+                continue;
+            }
+            self.bus_out[b].extend_from_slice(&l.queue[..2 * eb]);
+            for (o, x) in self.out.iter_mut().zip(&l.queue[..2 * eb.min(e)]) {
                 *o += x;
             }
-            l.level_out = rms(&l.queue[..2 * e]);
-            l.queue.drain(..2 * e);
-            l.emitted += e as u64;
+            l.level_out = rms(&l.queue[..2 * eb]);
+            l.queue.drain(..2 * eb);
+            l.emitted += eb as u64;
             if l.stretching {
                 let lag = l.lag(rate);
                 l.lag_avg += (lag - l.lag_avg) * TRIM_SMOOTH;
@@ -650,13 +758,16 @@ impl BusMix {
         }
         if rate == 1.0 {
             // back at 1×, a real-time lane's reserve goes with the next plan (it mixes that much less)
-            for l in &mut self.lanes {
-                if l.realtime && l.frames() == 0 {
+            for (b, l) in self.lanes.iter_mut().enumerate() {
+                if !held[b] && l.realtime && l.frames() == 0 {
                     l.realtime = false;
                 }
             }
         }
-        for l in &mut self.lanes {
+        for (b, l) in self.lanes.iter_mut().enumerate() {
+            if held[b] {
+                continue;
+            }
             if l.level_in > AUDIBLE && l.level_out <= AUDIBLE {
                 l.quiet_run += 1;
                 l.worst_quiet = l.worst_quiet.max(l.quiet_run.saturating_sub(SILENT_BLOCKS));
@@ -959,6 +1070,40 @@ mod tests {
                 }
                 assert!(music_frames >= out_frames && music_frames - out_frames <= RESERVE + 2 * MAX_PERIOD,
                     "×{rate}: music {music_frames}, out {out_frames}");
+            }
+        });
+    }
+
+    /// Lane B356 review: after a partial pause leaves real-time music/ambience ring buffers out of step with stretched
+    /// buses at >1× speed, realigning against the actual emitted WSOLA count converges to exact lockstep in 1 block.
+    #[test]
+    fn realtime_bus_realigns_in_one_block_at_2x_despite_wsola_variance() {
+        with_settings(true, true, || {
+            let mut m = BusMix::new();
+            let mut feed = Feed::new([220.0, 330.0, 150.0, 990.0, 440.0]);
+            for _ in 0..20 {
+                let plan = m.plan(2.0);
+                let bufs = feed.block(&plan).clone();
+                m.push(&bufs);
+            }
+            let mut ring_queued = [3800usize, 3800, 4560, 4560, 4560];
+            for step in 0..10 {
+                let plan = m.plan_paused(2.0, 0, &ring_queued);
+                let bufs = feed.block(&plan).clone();
+                m.push(&bufs);
+                for (q, out) in ring_queued.iter_mut().zip(&m.bus_out) {
+                    *q += out.len() / 2;
+                }
+                assert_eq!(
+                    ring_queued[MUSIC], ring_queued[MOVIE],
+                    "step {step}: music ring ({}) should lock to movie ring ({})",
+                    ring_queued[MUSIC], ring_queued[MOVIE]
+                );
+                assert_eq!(
+                    ring_queued[AMBIENCE], ring_queued[MOVIE],
+                    "step {step}: ambience ring ({}) should lock to movie ring ({})",
+                    ring_queued[AMBIENCE], ring_queued[MOVIE]
+                );
             }
         });
     }

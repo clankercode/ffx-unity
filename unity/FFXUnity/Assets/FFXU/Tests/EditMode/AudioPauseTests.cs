@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -9,6 +10,7 @@ using FFXU.Api;
 using FFXU.Interop;
 using FFXU.Runtime;
 using FFXU.Runtime.Looks.Foliage;
+using FFXU.Runtime.Media;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
@@ -88,17 +90,23 @@ namespace FFXU.Tests
         [Test]
         public void OnlyOwnerInitiatedPausesHoldProcessAudio()
         {
-            var audioPauseHold = typeof(AudioPause).GetMethod("Hold", BindingFlags.NonPublic | BindingFlags.Static);
-            var setAudioPaused = typeof(FfxGame).GetMethod(nameof(FfxGame.SetAudioPaused), BindingFlags.Public | BindingFlags.Static);
+            var audioPauseHolds = typeof(AudioPause)
+                .GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+                .Where(m => m.Name == "Hold")
+                .ToHashSet<MethodBase>();
+            var setAudioPaused = typeof(FfxGame)
+                .GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .Where(m => m.Name == nameof(FfxGame.SetAudioPaused))
+                .ToHashSet<MethodBase>();
             var setListenerPause = typeof(AudioListener).GetProperty(nameof(AudioListener.pause))?.GetSetMethod();
-            Assert.That(audioPauseHold, Is.Not.Null);
-            Assert.That(setAudioPaused, Is.Not.Null);
+            Assert.That(audioPauseHolds, Is.Not.Empty);
+            Assert.That(setAudioPaused, Is.Not.Empty);
             Assert.That(setListenerPause, Is.Not.Null);
 
             var hits = FindMethodCalls(typeof(AudioPause).Assembly, m =>
-                m == audioPauseHold || m == setAudioPaused || m == setListenerPause);
+                audioPauseHolds.Contains(m) || setAudioPaused.Contains(m) || m == setListenerPause);
 
-            var holdCallers = hits.Where(h => h.Target == audioPauseHold).Select(h => h.RootType).Distinct().ToList();
+            var holdCallers = hits.Where(h => audioPauseHolds.Contains(h.Target)).Select(h => h.RootType).Distinct().ToList();
             Assert.That(holdCallers, Does.Contain(typeof(PauseView)), "the scan sees PauseView (Esc menu)");
             Assert.That(holdCallers, Does.Contain(typeof(BackgroundPower)), "the scan sees BackgroundPower (Pause while minimized)");
 
@@ -107,13 +115,13 @@ namespace FFXU.Tests
             Assert.That(forbiddenHolders, Is.Empty,
                 "Only owner-initiated pauses (Esc menu, Pause while minimized) may hold AudioPause; loading/transition holds must not pause sound");
 
-            var audioPauseNativeCallers = hits.Where(h => h.Target == setAudioPaused).Select(h => h.RootType).Distinct().ToList();
+            var audioPauseNativeCallers = hits.Where(h => setAudioPaused.Contains(h.Target)).Select(h => h.RootType).Distinct().ToList();
             var audioPauseListenerCallers = hits.Where(h => h.Target == setListenerPause).Select(h => h.RootType).Distinct().ToList();
             Assert.That(audioPauseNativeCallers, Does.Contain(typeof(AudioPause)), "the scan sees AudioPause -> FfxGame.SetAudioPaused");
             Assert.That(audioPauseListenerCallers, Does.Contain(typeof(AudioPause)), "the scan sees AudioPause -> AudioListener.pause");
 
             var directAudioCallers = hits
-                .Where(h => (h.Target == setAudioPaused || h.Target == setListenerPause) && h.RootType != typeof(AudioPause))
+                .Where(h => (setAudioPaused.Contains(h.Target) || h.Target == setListenerPause) && h.RootType != typeof(AudioPause))
                 .Select(h => $"{h.RootType.FullName}.{h.Caller.Name} -> {h.Target.DeclaringType?.Name}.{h.Target.Name}")
                 .Distinct()
                 .OrderBy(s => s)
@@ -279,6 +287,255 @@ namespace FFXU.Tests
 
             holds.Hold(esc, false);
             Assert.That(listener || native || holds.Held, Is.False);
+        }
+
+        [Test]
+        public void EscMusicSettingDefaultsToKeepsPlayingRoundTripsAndHonoursCommandLine()
+        {
+            string dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                // Fresh settings and old settings.json without PauseMusicInEscMenu both default to Keeps playing (false).
+                var fresh = UserSettings.Load(dir);
+                Assert.That(fresh.PauseMusicInEscMenu, Is.False, "default: music keeps playing in the Esc menu");
+
+                File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"Master\":0.8,\"MusicAtGameSpeed\":false}");
+                var old = UserSettings.Load(dir);
+                Assert.That(old.PauseMusicInEscMenu, Is.False, "old settings files get the default (Keeps playing)");
+
+                // Round-trip both values.
+                old.PauseMusicInEscMenu = true;
+                old.Save(dir);
+                Assert.That(UserSettings.Load(dir).PauseMusicInEscMenu, Is.True);
+                old.PauseMusicInEscMenu = false;
+                old.Save(dir);
+                Assert.That(UserSettings.Load(dir).PauseMusicInEscMenu, Is.False);
+
+                // Command-line override (--esc-music=play|pause) wins for the run without mutating saved settings.
+                Func<string, bool> noFlags = _ => false;
+                var savedKeep = UserSettings.Load(dir);
+                Assert.That(savedKeep.WithOverrides(k => k == "esc-music" ? "pause" : null, noFlags).PauseMusicInEscMenu, Is.True);
+                Assert.That(savedKeep.WithOverrides(k => k == "esc-music" ? "play" : null, noFlags).PauseMusicInEscMenu, Is.False);
+                Assert.That(savedKeep.WithOverrides(k => k == "esc-music" ? "bogus" : null, noFlags).PauseMusicInEscMenu, Is.False);
+                Assert.That(savedKeep.PauseMusicInEscMenu, Is.False, "override must not mutate saved choice");
+
+                savedKeep.PauseMusicInEscMenu = true;
+                Assert.That(savedKeep.WithOverrides(k => k == "esc-music" ? "play" : null, noFlags).PauseMusicInEscMenu, Is.False);
+                Assert.That(savedKeep.WithOverrides(k => k == "esc-music" ? "pause" : null, noFlags).PauseMusicInEscMenu, Is.True);
+                Assert.That(savedKeep.WithOverrides(k => k == "esc-music" ? "bogus" : null, noFlags).PauseMusicInEscMenu, Is.True);
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void EscHoldWithKeepPlayingPausesNonMusicOnlyAndAllowsReplacementMusic()
+        {
+            _go = new GameObject("AudioPause Esc keep-playing test");
+            var host = _go.AddComponent<GameHost>();
+            var ui = _go.AddComponent<Ui>();
+            _view = new PauseView(new VisualElement(), ui);
+            host.View.SetStateForTest(null, new Snapshot { World = new World { Map = 70, PlayerControl = true } }, 1f, 0);
+            _view.OpenForTest();
+            _view.Resume();
+
+            // Default (Keeps playing): Esc holds voice, effects and movie only — music and ambience stay unpaused.
+            UserSettings.Current.PauseMusicInEscMenu = false;
+            _view.Open(host, null!, false);
+            Assert.That(AudioPause.Held, Is.True);
+            Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.NonMusic), "Esc with Keeps playing holds non-music buses only");
+            Assert.That(AudioListener.pause, Is.True, "Unity AudioListener pauses one-shot SFX, voice and movie clips");
+            Assert.That(AudioReplacementView.ShouldIgnoreListenerPause(AudioKind.Music, loop: true, AudioPause.Mask), Is.True,
+                "replacement music keeps playing under Esc");
+            Assert.That(AudioReplacementView.ShouldIgnoreListenerPause(AudioKind.Sfx, loop: true, AudioPause.Mask), Is.True,
+                "replacement looping ambience keeps playing under Esc");
+            Assert.That(AudioReplacementView.ShouldIgnoreListenerPause(AudioKind.Sfx, loop: false, AudioPause.Mask), Is.False,
+                "one-shot replacement SFX still pauses under Esc");
+            Assert.That(AudioReplacementView.ShouldIgnoreListenerPause(AudioKind.Voice, loop: false, AudioPause.Mask), Is.False,
+                "replacement voice still pauses under Esc");
+            _view.Resume();
+            Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.None));
+
+            // Pauses: Esc holds every bus including music and ambience.
+            UserSettings.Current.PauseMusicInEscMenu = true;
+            _view.Open(host, null!, false);
+            Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.All), "Esc with Pauses holds all buses");
+            Assert.That(AudioReplacementView.ShouldIgnoreListenerPause(AudioKind.Music, loop: true, AudioPause.Mask), Is.False,
+                "replacement music pauses when Esc music is set to Pauses");
+            _view.Resume();
+            Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.None));
+        }
+
+        [Test]
+        public void SharedBusMaskOverlapEscKeepPlayingAndMinimizeRestoresMusicOnly()
+        {
+            bool listener = false;
+            AudioBusMask nativeMask = AudioBusMask.None;
+            AudioBusMask notifiedMask = AudioBusMask.None;
+            int nativeCalls = 0;
+            var holds = new AudioPauseHolds(
+                on => listener = on,
+                mask => { nativeMask = mask; nativeCalls++; return true; },
+                mask => notifiedMask = mask);
+            var esc = new PauseHolds.Owner("the Esc menu");
+            var min = new PauseHolds.Owner("Pause while minimized");
+
+            // 1. Esc opens with Keeps playing -> holds NonMusic only.
+            holds.Hold(esc, AudioBusMask.NonMusic);
+            Assert.That(listener, Is.True);
+            Assert.That(nativeMask, Is.EqualTo(AudioBusMask.NonMusic));
+            Assert.That(notifiedMask, Is.EqualTo(AudioBusMask.NonMusic));
+            Assert.That(holds.Mask, Is.EqualTo(AudioBusMask.NonMusic));
+
+            // 2. Minimize joins -> holds All (OR of NonMusic and All = All).
+            holds.Hold(min, AudioBusMask.All);
+            Assert.That(listener, Is.True);
+            Assert.That(nativeMask, Is.EqualTo(AudioBusMask.All));
+            Assert.That(notifiedMask, Is.EqualTo(AudioBusMask.All));
+
+            // 3. Minimize releases while Esc stays open -> drops back to NonMusic (music returns, voice/effects/movie stay held).
+            holds.Hold(min, AudioBusMask.None);
+            Assert.That(listener, Is.True);
+            Assert.That(nativeMask, Is.EqualTo(AudioBusMask.NonMusic));
+            Assert.That(notifiedMask, Is.EqualTo(AudioBusMask.NonMusic));
+            Assert.That(holds.HeldBy(esc), Is.True);
+            Assert.That(holds.HeldBy(min), Is.False);
+
+            // 4. Live toggle in Esc from Keeps playing -> Pauses -> Keeps playing updates mask in place.
+            holds.Hold(esc, AudioBusMask.All);
+            Assert.That(nativeMask, Is.EqualTo(AudioBusMask.All));
+            holds.Hold(esc, AudioBusMask.NonMusic);
+            Assert.That(nativeMask, Is.EqualTo(AudioBusMask.NonMusic));
+
+            // 5. Esc closes -> None, listener resumes.
+            holds.Hold(esc, AudioBusMask.None);
+            Assert.That(listener, Is.False);
+            Assert.That(nativeMask, Is.EqualTo(AudioBusMask.None));
+            Assert.That(notifiedMask, Is.EqualTo(AudioBusMask.None));
+            Assert.That(holds.Held, Is.False);
+            Assert.That(nativeCalls, Is.EqualTo(6));
+        }
+
+        [Test]
+        public void OptionsPanelAudioPageHasEscMusicRowAndUpdatesOpenEscHoldLive()
+        {
+            _go = new GameObject("AudioPause OptionsPanel test");
+            var host = _go.AddComponent<GameHost>();
+            var ui = _go.AddComponent<Ui>();
+            _view = new PauseView(new VisualElement(), ui);
+            _view.Options.SuppressSaveForTest = true;
+            host.View.SetStateForTest(null, new Snapshot { World = new World { Map = 70, PlayerControl = true } }, 1f, 0);
+            _view.OpenForTest();
+            _view.Resume();
+
+            // Open directly on Settings; verify default hold is NonMusic and row reads "Keeps playing".
+            UserSettings.Current.PauseMusicInEscMenu = false;
+            _view.Open(host, null!, settings: true);
+            Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.NonMusic));
+
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out string rowText), Is.True,
+                "Settings > Audio has 'Music in the Esc menu' row");
+            Assert.That(rowText, Does.Contain("Keeps playing"));
+
+            // Toggling the row live while Esc is open immediately updates AudioPause.Mask to All and back.
+            _view.Options.StepRowForTest(OptionsPanel.AudioPage, "Music in the Esc menu", 1);
+            Assert.That(UserSettings.Current.PauseMusicInEscMenu, Is.True);
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out rowText), Is.True);
+            Assert.That(rowText, Does.Contain("Pauses"));
+            Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.All), "toggling to Pauses takes effect immediately while Esc is open");
+
+            _view.Options.StepRowForTest(OptionsPanel.AudioPage, "Music in the Esc menu", 1);
+            Assert.That(UserSettings.Current.PauseMusicInEscMenu, Is.False);
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out rowText), Is.True);
+            Assert.That(rowText, Does.Contain("Keeps playing"));
+            Assert.That(AudioPause.Mask, Is.EqualTo(AudioBusMask.NonMusic), "toggling back to Keeps playing resumes music immediately");
+
+            // Command-line override pins the row with "(this run)" and ignores steps.
+            OptionsPanel.EscMusicArgForTest = "pause";
+            _view.Options.RefreshForTest(OptionsPanel.AudioPage);
+            Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, "Music in the Esc menu", out rowText), Is.True);
+            Assert.That(rowText, Does.Contain("Pauses (this run)"));
+            _view.Options.StepRowForTest(OptionsPanel.AudioPage, "Music in the Esc menu", 1);
+            Assert.That(UserSettings.Current.PauseMusicInEscMenu, Is.False, "CLI override prevents mutating saved pref");
+
+            _view.Resume();
+        }
+
+        [Test]
+        public void MaskChangeRunsBeforeListenerPauseAndAfterListenerUnpause()
+        {
+            var events = new List<string>();
+            var holds = new AudioPauseHolds(
+                on => events.Add($"listener:{on}"),
+                (AudioBusMask _) => true,
+                mask => events.Add($"mask:{mask}"));
+            var esc = new PauseHolds.Owner("the Esc menu");
+            var min = new PauseHolds.Owner("Pause while minimized");
+
+            holds.Hold(esc, AudioBusMask.NonMusic);
+            Assert.That(events, Is.EqualTo(new[] { "mask:NonMusic", "listener:True" }),
+                "ignoreListenerPause must be set on replacement music/ambience BEFORE AudioListener.pause = true");
+
+            events.Clear();
+            holds.Hold(min, AudioBusMask.All);
+            Assert.That(events, Is.EqualTo(new[] { "mask:All" }));
+
+            events.Clear();
+            holds.Hold(min, AudioBusMask.None);
+            Assert.That(events, Is.EqualTo(new[] { "mask:NonMusic" }));
+
+            events.Clear();
+            holds.Hold(esc, AudioBusMask.None);
+            Assert.That(events, Is.EqualTo(new[] { "listener:False", "mask:None" }),
+                "AudioListener.pause = false must run BEFORE clearing ignoreListenerPause");
+        }
+
+        [Test]
+        public void EscMusicCommandLineOverrideMarksRowFixedAndIgnoresUnknownValue()
+        {
+            const string Row = "Music in the Esc menu";
+            try
+            {
+                OptionsPanel.EscMusicArgForTest = "pause";
+                _go = new GameObject("AudioPause CLI override test");
+                var ui = _go.AddComponent<Ui>();
+                _view = new PauseView(new VisualElement(), ui);
+                _view.OpenForTest();
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(OptionsPanel.AudioPage);
+
+                var rows = _view.Options.PageRowsForTest(OptionsPanel.AudioPage);
+                var entry = rows.First(r => r.Name == Row);
+                Assert.That(entry.CommandLine, Is.True, "valid --esc-music override must set row.CommandLine");
+                Assert.That(entry.Greyed, Is.True, "valid --esc-music override must carry pc-binding-fixed");
+                Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, Row, out string text), Is.True);
+                Assert.That(text, Does.Contain("(command line)"));
+                Assert.That(text, Does.Contain("Pauses (this run)"));
+
+                _view.Dispose(); _view = null;
+                UnityEngine.Object.DestroyImmediate(_go); _go = null;
+
+                OptionsPanel.EscMusicArgForTest = "bogus";
+                _go = new GameObject("AudioPause CLI bogus test");
+                ui = _go.AddComponent<Ui>();
+                _view = new PauseView(new VisualElement(), ui);
+                _view.OpenForTest();
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(OptionsPanel.AudioPage);
+
+                rows = _view.Options.PageRowsForTest(OptionsPanel.AudioPage);
+                entry = rows.First(r => r.Name == Row);
+                Assert.That(entry.CommandLine, Is.False, "unknown --esc-music value must not lock the row");
+                Assert.That(entry.Greyed, Is.False, "unknown --esc-music value must not grey the row");
+                Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, Row, out text), Is.True);
+                Assert.That(text, Does.Not.Contain("(command line)"));
+            }
+            finally
+            {
+                OptionsPanel.EscMusicArgForTest = null;
+            }
         }
     }
 }

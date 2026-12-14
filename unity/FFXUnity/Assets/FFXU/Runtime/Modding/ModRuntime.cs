@@ -25,7 +25,7 @@ namespace FFXU.Modding
     /// Mods page's switch; automated runs have it off unless they ask (<see cref="UserSettings.ModsForRun"/>).
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
-    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats
+    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -50,7 +50,7 @@ namespace FFXU.Modding
         private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
         private ModsPage.Row[] _footerRows;
         private bool _cardsPublished;
-        private bool _wasBattle, _readFirst;
+        private bool _wasBattle, _readFirst, _wasPasswordEntry;
         private double _battleStarted;
         private string _mapNameLanguage = "";
         private readonly ModMenuTracker _menus = new ModMenuTracker();
@@ -218,9 +218,14 @@ namespace FFXU.Modding
             bool pcMenu = Ui.Instance is { Pause: { Blocking: true } };
             bool escMenu = s.Menus.EscMenu;
             bool mainMenu = (s.Menus.MainMask != 0 || s.SphereGrid.Open) && !escMenu;
+            bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
+            bool passwordOpen = nameEntryOpen && Ui.Instance.NameEntry.Session is { target: < 0 };
+            bool passwordChanged = passwordOpen != _wasPasswordEntry;
+            _wasPasswordEntry = passwordOpen;
             _state.Paused = game.IsPaused || s.World.Paused;
             _state.Movie = Runtime.Media.MovieView.Instance is { IsActive: true };
             _state.Menu = pcMenu || escMenu || mainMenu;
+            _state.PasswordEntry = passwordOpen;
             Screen2(s);
             HidePanels(s);
             BoundKeys();
@@ -253,19 +258,28 @@ namespace FFXU.Modding
                 LightningEvent();
                 RonsoEvents(battleStarted);
                 CaptureEvents();
+                AirshipEvents(passwordChanged);
                 _host.Fire(ModEvent.Update);
+            }
+            else if (passwordChanged)
+            {
+                AirshipEvents(true);
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
             else _menus.Update(pcMenu, escMenu, mainMenu, _host);
             Look();
             Pickups();
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
-            bool hidden = WindowsHidden(s);
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
-            _windows?.TickAnchored(s, hidden, _state.Battle, mainMenu, now, _state.Paused);
+            bool baseHidden = BaseWindowsHidden(s);
+            if (_windows != null)
+            {
+                _windows.SetNameEntry(nameEntryOpen, passwordOpen);
+                _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
+            }
             _hudView ??= _host.HudGroups.Count > 0 ? new ModHudView(_host) : null;
-            _hudView?.Tick(s, hidden, _state.Battle, mainMenu, now, _state.Paused, _windows);
-            _windows?.TickFollow(s, hidden, _state.Battle, mainMenu, _hudView);
+            _hudView?.Tick(s, baseHidden || nameEntryOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
@@ -364,6 +378,10 @@ namespace FFXU.Modding
             _captureValid = false;
             _captures.Clear(_state);
             _captures.Reset();
+            _wasPasswordEntry = false;
+            _lastAirshipMask = int.MinValue;
+            _lastAirshipCheatsAllowed = false;
+            _state.PasswordEntry = false;
             _state.Sensor = false;
             _state.NoOverkill = false;
             Array.Clear(_scanned, 0, _scanned.Length);
@@ -875,11 +893,12 @@ namespace FFXU.Modding
             if (_on && _pickups.Count < 32) _pickups.Add((text ?? "", c.Count, c.Kind));
         }
 
-        /// <summary>The mods' windows hide under the Esc and PC menus, in movies, on the map, the developer panel, a save
-        /// screen and the name entry (the game's own menus are the "menus" place, not hidden).</summary>
-        private bool WindowsHidden(Snapshot s) =>
+        /// <summary>The mods' windows hide under the Esc and PC menus, in movies, on the map, the developer panel and a save
+        /// screen (the game's own menus are the "menus" place; API 17 "password" windows stay up beside the airship password
+        /// dialog while hiding on character/aeon rename).</summary>
+        private bool BaseWindowsHidden(Snapshot s) =>
             s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } } || _state.Movie || Runtime.RoomMap.MapView.Active
-            || StateOverlay.FullOpen || GameHost.Instance?.Game?.SaveScreen > 0 || Ui.Instance is { NameEntry: { Open: true } };
+            || StateOverlay.FullOpen || GameHost.Instance?.Game?.SaveScreen > 0;
 
         /// <summary>The keys mods bound: a press raises that mod's <c>key</c> event (not while a menu or text field has
         /// the keys).</summary>
@@ -1514,6 +1533,112 @@ namespace FFXU.Modding
             string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
             string raw = game.KernelName((int)itemId, lang);
             return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
+        }
+
+        // ---- API 17 (lane B355): read-only airship destination state & localized text, plus cheat unlock -----------
+
+        private int _lastAirshipMask = int.MinValue;
+        private bool _lastAirshipCheatsAllowed;
+        private string _airshipLangArg;
+        private bool _airshipLangArgRead;
+        private string _airshipTextLang = "";
+        private readonly Dictionary<int, string> _airshipNames = new Dictionary<int, string>();
+        private readonly Dictionary<int, string> _airshipPasswords = new Dictionary<int, string>();
+
+        private void AirshipEvents(bool passwordChanged)
+        {
+            if (!RunningApi(17)) return;
+            int mask = AirshipDestinationsMask();
+            bool cheatsAllowed = CheatsAllowed;
+            if (!passwordChanged && mask == _lastAirshipMask && cheatsAllowed == _lastAirshipCheatsAllowed) return;
+            _lastAirshipMask = mask;
+            _lastAirshipCheatsAllowed = cheatsAllowed;
+            _host.Fire(ModEvent.AirshipChanged);
+        }
+
+        public int AirshipDestinationsMask()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return -1;
+            return game.AirshipDestinations();
+        }
+
+        private string ResolveAirshipTextLanguage()
+        {
+            if (!_airshipLangArgRead)
+            {
+                _airshipLangArgRead = true;
+                string cli = GameSettings.Arg("language");
+                _airshipLangArg = string.IsNullOrWhiteSpace(cli) ? "" : cli.Trim().ToLowerInvariant();
+            }
+            string lang = _airshipLangArg.Length > 0 ? _airshipLangArg : UserSettings.Current.TextLanguage;
+            if (string.IsNullOrWhiteSpace(lang))
+                lang = GameHost.Instance?.View.Current is { } snap ? MessageView.LanguageCode(snap.World.Language) : "en";
+            return lang;
+        }
+
+        private void EnsureAirshipTextCache()
+        {
+            string gameDir = GameHost.Instance?.GameDirectory ?? Paths.Game;
+            if (string.IsNullOrEmpty(gameDir)) return;
+            string lang = ResolveAirshipTextLanguage();
+            if (string.Equals(_airshipTextLang, lang, StringComparison.Ordinal)) return;
+            _airshipNames.Clear();
+            _airshipPasswords.Clear();
+            int resolved = 0;
+            foreach (var d in ModAirshipDestinations.All)
+            {
+                if (d.IsPassword)
+                {
+                    string place = ReadMessage("macro:macrodic", d.MacroPlaceKey, out _);
+                    string cleanPlace = string.IsNullOrEmpty(place) ? "" : AirshipDestinationText.StripTags(place).Trim();
+                    string name = cleanPlace.Length > 0 ? cleanPlace + d.Suffix : "";
+                    _airshipNames[d.Bit] = name;
+                    if (name.Length > 0) resolved++;
+                    string pw = ReadMessage("scene:hiku2100", d.HikuMessageIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), out _);
+                    _airshipPasswords[d.PasswordNum] = string.IsNullOrEmpty(pw) ? "" : AirshipDestinationText.StripTags(pw).Trim();
+                }
+                else
+                {
+                    string raw = ReadMessage("scene:hiku2100", d.HikuMessageIndex.ToString(System.Globalization.CultureInfo.InvariantCulture), out _);
+                    string name = AirshipDestinationText.ExtractLocatedName(raw);
+                    _airshipNames[d.Bit] = name;
+                    if (name.Length > 0) resolved++;
+                }
+            }
+            if (resolved > 0) _airshipTextLang = lang;
+        }
+
+        public string AirshipDestinationName(int bit)
+        {
+            EnsureAirshipTextCache();
+            return _airshipNames.TryGetValue(bit, out string name) ? name : "";
+        }
+
+        public string AirshipPassword(int passwordNum)
+        {
+            EnsureAirshipTextCache();
+            return _airshipPasswords.TryGetValue(passwordNum, out string pw) ? pw : "";
+        }
+
+        public long UnlockAirshipDestinations(uint mask, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.UnlockAirshipDestinations(mask);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int UnlockAirshipDestinationsResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.UnlockAirshipDestinationsResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
         }
 
         public IReadOnlyList<ModMember> Members()

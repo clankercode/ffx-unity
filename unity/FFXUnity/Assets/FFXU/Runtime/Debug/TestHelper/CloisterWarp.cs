@@ -116,7 +116,7 @@ namespace FFXU.Runtime.DebugTools
                 Failed = true;
                 Error = why;
                 ReleaseArrows();
-                if (Game != null && Math.Abs(Game.Speed - CutsceneSkip.SkipSpeed) < 1e-6) Game.SetSpeed(1.0);
+                if (Game != null && Math.Abs(Game.Speed - CutsceneSkip.CloisterSkipSpeed) < 1e-6) Game.SetSpeed(1.0);
                 return false;
             }
 
@@ -316,7 +316,7 @@ namespace FFXU.Runtime.DebugTools
                         {
                             if (talk) talked = true;
                             Steer(Vector3.zero, side);
-                            if (Math.Abs(Game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.SkipSpeed);
+                            if (Math.Abs(Game.Speed - CutsceneSkip.CloisterSkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                             // Kilika's talk:5 and Djose's hall door open a choice whose first option continues to the cloister
                             if (CutsceneSkip.HasChoice(s))
                             {
@@ -371,7 +371,7 @@ namespace FFXU.Runtime.DebugTools
                     if (s.World.Map != fromMap && !s.World.MapChange)
                     {
                         if (s.World.PlayerControl) break;
-                        if (Math.Abs(Game.Speed - CutsceneSkip.SkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.SkipSpeed);
+                        if (Math.Abs(Game.Speed - CutsceneSkip.CloisterSkipSpeed) > 1e-4) Game.SetSpeed(CutsceneSkip.CloisterSkipSpeed);
                         double now = Time.realtimeSinceStartupAsDouble;
                         if (CutsceneSkip.HasChoice(s))
                         {

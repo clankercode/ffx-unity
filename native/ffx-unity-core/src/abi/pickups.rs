@@ -597,6 +597,12 @@ pub extern "C" fn ffxu_pickup_hidden(_: *mut Game, update: u32) -> u32 {
     lock().hidden(update)
 }
 
+/// Lane B344: the field windows the toasts replace in update `update` (bit i: window i), for the cutscene skip's
+/// pacer, which never presses a window FFXU shows as a toast.
+pub(crate) fn hidden_windows(update: u32) -> u32 {
+    lock().hidden(update)
+}
+
 /// Follows the hidden windows at every boundary (the game thread), from
 /// the window records, so a late snapshot still knows its windows.
 pub(crate) fn observe(shared: &ffx_host::exec::Shared) {
