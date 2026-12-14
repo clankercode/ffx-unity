@@ -74,10 +74,12 @@ While it runs `PauseView` takes the host's auto-input hold
 (`GameHost.HoldAutoInput`) and gives it back the moment the skip ends, however
 it ends (a stop, the chord again, Esc, the PC menu, the game stopping, the view's
 end), so its speed and its Confirm taps go on in an unfocused window exactly as
-in a focused one. Four things stood in the way: the skip's own focus check,
-`GameInput`'s (taps only while focused), the taps let go at a focus loss, and
-the native game, told its window is inactive, answering its DirectInput with
-"another application has priority" until the focus returns
+in a focused one. Two more ends are the host's own: when it fails it does not
+tick again, so `GameHost.Fail` drops every hold itself, and quitting drops it
+with the game (review of lane B322). Four things stood in the way: the skip's
+own focus check, `GameInput`'s (taps only while focused), the taps let go at a
+focus loss, and the native game, told its window is inactive, answering its
+DirectInput with "another application has priority" until the focus returns
 (`platform.rs`, `the_keyboard_reads_only_with_the_focus`). The hold tells the
 game its window is active while FFXU sends input; `GameInput.Gates` keeps the
 player's own keys, mouse and pads waiting for the real focus, and FFXU's hotkeys

@@ -715,7 +715,8 @@ namespace FFXU.Runtime.UI
         /// Lane B322: FFXU's own taps (the skip's Confirm) reach the game while the window is unfocused. The host's
         /// auto-input hold is taken when a skip runs and given back the moment it ends, however it ends (a stop, the
         /// chord again, Esc, the PC menu, the game stopping, this view's end), so the game is never left told its
-        /// window is active with nobody sending input.
+        /// window is active with nobody sending input. When the host itself fails nothing ticks any more, so the host
+        /// drops every hold itself (<see cref="GameHost.DropAutoInput"/>).
         /// </summary>
         private void SyncSkipInput()
         {
