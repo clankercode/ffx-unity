@@ -78,6 +78,15 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void TheFloorIsAFifthOfAMillisecond()
+        {
+            // The other tests take MinStallTicks as a symbol, so a changed floor would not fail them, nor the smoke
+            // test (the editor's collections last hundreds of milliseconds). The player's number, pinned.
+            double floorMs = GcPauseWatch.MinStallTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            Assert.That(floorMs, Is.EqualTo(0.2).Within(0.001), "the shortest stall that counts, in ms");
+        }
+
+        [Test]
         public void AStallWithoutANewCollectionIsAnotherStall()
         {
             var s = Fresh();
