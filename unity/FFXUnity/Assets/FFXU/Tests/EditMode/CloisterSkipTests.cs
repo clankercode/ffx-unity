@@ -366,5 +366,49 @@ namespace FFXU.Tests
             Assert.That(offer.Update(wayOut1550, true, blocked, 12.0), Is.False);
             Assert.That(offer.Update(wayOut1550, true, blocked, 12.5), Is.True, "offer appears at 1550 after battle + cutscene + F7");
         }
+
+        [Test]
+        public void PostSkipTargetRejectsChamberOfTheFaythAndAcceptsBossRoom()
+        {
+            // B321: Zanarkand skip must land in dome0200 (room 317, story 2775) before Spectral Keeper,
+            // never in dome0300 (room 318, story 2785/2790) past the boss.
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(317, 2775, 317, 2775, 2779, out string err), Is.True, err);
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(318, 2785, 317, 2775, 2779, out err), Is.False);
+            Assert.That(err, Does.Contain("317").And.Contain("318"));
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(317, 2785, 317, 2775, 2779, out err), Is.False);
+            Assert.That(err, Does.Contain("2779").And.Contain("2785"));
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(317, 2767, 317, 2775, 2779, out err), Is.False);
+            Assert.That(err, Does.Contain("2775").And.Contain("2767"));
+        }
+
+        [Test]
+        public void CheckFlagsRefuseValuesThatWouldOtherwisePassAsNoCheck()
+        {
+            // B321 review: a mistyped --cloister-expect-room=31x must fail the run, not be read as "no room check".
+            Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-room", null, 1, out int v, out string err), Is.True);
+            Assert.That(v, Is.Zero, "an absent flag is no check");
+            Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-room", "317", 1, out v, out err), Is.True);
+            Assert.That(v, Is.EqualTo(317));
+            Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-battle", "60", 1, out v, out err), Is.True);
+            Assert.That(v, Is.EqualTo(60));
+            foreach (string bad in new[] { "31x", "", "0", "-5", "317.0", "99999999999", "sixty", "+ 317" })
+            {
+                Assert.That(CloisterSelfTest.TryReadCheck("cloister-expect-room", bad, 1, out v, out err), Is.False, $"value '{bad}'");
+                Assert.That(v, Is.Zero, $"value '{bad}' leaves no check value behind");
+                Assert.That(err, Does.Contain("--cloister-expect-room=" + bad).And.Contain("at least 1"), $"value '{bad}'");
+            }
+        }
+
+        [Test]
+        public void MenuConfirmTapIsDueOnlyWhileAGameMenuOrTheGridIsOpen()
+        {
+            // B321 review: --cloister-menu-confirm presses Confirm only while a game menu slot or the Sphere Grid is open,
+            // and at most once a second.
+            Assert.That(CloisterSelfTest.MenuTapDue(0, false, 10, 0), Is.False, "nothing open: nothing to answer");
+            Assert.That(CloisterSelfTest.MenuTapDue(0x2, false, 9.99, 10), Is.False, "the last tap was under a second ago");
+            Assert.That(CloisterSelfTest.MenuTapDue(0x2, false, 10, 10), Is.True, "a slot is open and the second is over");
+            Assert.That(CloisterSelfTest.MenuTapDue(0, true, 10, 10), Is.True, "the grid alone (Zanarkand after the boss)");
+            Assert.That(CloisterSelfTest.MenuTapDue(0x400_0002, true, 11, 10), Is.True, "both");
+        }
     }
 }

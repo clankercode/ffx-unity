@@ -186,8 +186,24 @@ namespace FFXU.Runtime.Animation
                 if (track < 0) continue;
                 t[kv.Value] = r.Mask != null && !r.Mask.Contains(kv.Key) ? -2 - track : track;
             }
+            // Review B316: on split-pelvis rigs (Pelvis is a sibling of Hips, not a descendant), a clip without an
+            // explicit Pelvis track inherits Hips's track so the lower pelvis (shorts/skirts) turns with the clip and
+            // ClipLayerJob's leg locals are not double-rotated by the game's independent lower-pelvis rotation.
+            if (rig.ByName.TryGetValue(CanonicalRig.Pelvis, out int pelvisBone) && t[pelvisBone] == -1
+                && rig.ByName.TryGetValue(CanonicalRig.Hips, out int hipsBone) && t[hipsBone] != -1
+                && pelvisBone != hipsBone && !IsAncestor(rig.Bones, hipsBone, pelvisBone))
+            {
+                t[pelvisBone] = t[hipsBone];
+            }
             r.Tracks[rig] = t;
             return t;
+        }
+
+        private static bool IsAncestor(RetargetBone[] bones, int ancestor, int bone)
+        {
+            for (int p = bones[bone].Parent; p >= 0; p = bones[p].Parent)
+                if (p == ancestor) return true;
+            return false;
         }
 
         /// <summary>For the tests: everything goes and the native copy is freed.</summary>
