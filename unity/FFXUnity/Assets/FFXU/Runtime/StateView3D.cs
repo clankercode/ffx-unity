@@ -684,7 +684,7 @@ namespace FFXU.Runtime
             // lane B19: the map left gets its own textures back; the one shown plays its animations
             _mapAnimations?.Dispose();
             _mapAnimations = model != null ? TextureAnimations.Load(_library!, "map", assetLevel) : null;
-            _layers.Show(assetLevel);
+            _layers.Show(assetLevel, level);
             IndexObjects();
             string assetTag = assetLevel != level ? $" [assets {assetLevel}]" : "";
             Debug.Log($"ffx: map {level}{assetTag} shown{(model == null ? " (2D layers only)" : "")} (characters held {RevealHoldMs:F0} ms)");
