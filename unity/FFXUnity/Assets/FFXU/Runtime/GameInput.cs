@@ -667,14 +667,27 @@ namespace FFXU.Runtime
             {
                 // Gameplay views may send their own taps while capturing. The PC menu clears them. Lane B322: with FFXU
                 // sending input, the taps go on in an unfocused window (down[] is empty there: the player's keys wait).
-                bool paced = StepPacedTap(i, update, now, taps, paused);
-                bool next = down[i] || (taps && _taps[i] > now) || paced;
+                bool next = KeyThisFrame(i, down[i], taps, update, now, paused);
                 if (next == _sentKeys[i]) continue;
                 if (next) PressesSent[i]++;
                 game.ScanInput(i, _sentKeys[i] = next);
             }
             MousePoll(game, canSend ? Mouse.current : null);
             PadPoll(game, canSend);
+        }
+
+        /// <summary>
+        /// The state key <paramref name="scan"/> is sent this frame, and the only place it is worked out (lane B322
+        /// review: apart from the native game, so EditMode tests can check the two gates apart). <paramref name="playerDown"/>:
+        /// the player's own key is held and <see cref="Gates"/> let the player's keys go (<c>Poll</c> passes false
+        /// otherwise). <paramref name="taps"/> (<c>Gates.Taps</c>): FFXU's own presses go, a wall-timed <see cref="Tap"/>
+        /// or an update-paced <see cref="TapUpdates"/> press, which is stepped here whatever the answer. So in an unfocused
+        /// window while FFXU is sending input only FFXU's taps go, and without that nothing does.
+        /// </summary>
+        internal bool KeyThisFrame(int scan, bool playerDown, bool taps, long update, double now, bool paused)
+        {
+            bool paced = StepPacedTap(scan, update, now, taps, paused);
+            return playerDown || (taps && _taps[scan] > now) || paced;
         }
 
         /// <summary>Lets go of the player's keys, mouse buttons and pads for a capturing view; its taps run on (also

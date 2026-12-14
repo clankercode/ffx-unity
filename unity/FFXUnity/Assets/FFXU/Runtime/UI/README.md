@@ -83,13 +83,17 @@ DirectInput with "another application has priority" until the focus returns
 (`platform.rs`, `the_keyboard_reads_only_with_the_focus`). The hold tells the
 game its window is active while FFXU sends input; `GameInput.Gates` keeps the
 player's own keys, mouse and pads waiting for the real focus, and FFXU's hotkeys
-too (`GameHost.Focused` is not changed). The background frame limit (lane B61)
-is lifted for an unfocused window while FFXU sends input and is back after it
-(`BackgroundPolicy.Plan`'s `autoInput`): the game updates on its own thread and
-is not slowed by the cap, but the skip decides its taps once per Unity frame, so
-30 frames a second would pace them. A minimized window keeps the rules of lanes
-B69 and B81. Lua: nothing is exposed; the hold is a host service another C#
-view may ask for (`CloisterView`'s own gate still reads `host.Focused`).
+too (`GameHost.Focused` is not changed). The keys' decision for a frame is
+`GameInput.KeyThisFrame`, apart from the native game, so EditMode tests check
+that FFXU's tap goes and a player's key does not; that the mouse and the pads
+follow the player's gate is `Poll`'s own wiring, read and live-proven only.
+The background frame limit (lane B61) is lifted for an unfocused window while
+FFXU sends input and is back after it (`BackgroundPolicy.Plan`'s `autoInput`):
+the game updates on its own thread and is not slowed by the cap, but the skip
+decides its taps once per Unity frame, so 30 frames a second would pace them.
+A minimized window keeps the rules of lanes B69 and B81. Lua: nothing is
+exposed; the hold is a host service another C# view may ask for
+(`CloisterView`'s own gate still reads `host.Focused`).
 The tutorial stall stop (10 s without a change in the tutorial's state) counts
 the game's running time only (lane B322: while the game stands still, no new
 update for a quarter of a second, as minimized with "Pause while minimized", the
