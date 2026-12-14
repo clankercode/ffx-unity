@@ -7,6 +7,7 @@ using FFXU.Modding;
 using FFXU.Runtime.Allocation;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
 {
@@ -740,7 +741,8 @@ end)
             // Canonical style table matches HpHerald.Pure.cs / BarRenderer.HpBars.cs / BarRenderer.FiendBars.cs
             Assert.That(HudHeraldStyle.EpithetFont, Is.EqualTo("cinzel"));
             Assert.That(HudHeraldStyle.EpithetSize, Is.EqualTo(15.6f).Within(0.01f));
-            Assert.That(HudHeraldStyle.EpithetLetterSpacing, Is.EqualTo(5.0f).Within(0.01f));
+            Assert.That(HudHeraldStyle.EpithetReferenceLetterSpacing, Is.EqualTo(5.0f).Within(0.01f));
+            Assert.That(HudHeraldStyle.EpithetLetterSpacing, Is.EqualTo(7.5f).Within(0.01f));
             Assert.That(HudHeraldStyle.EpithetGold, Is.EqualTo(0xD8C28Cu));
             Assert.That(HudHeraldStyle.FinalEpithet, Is.EqualTo(0xFF9C86u));
 
@@ -810,6 +812,8 @@ end)
             Assert.That(name1.FlourishColor, Is.EqualTo(HudHeraldStyle.Gold));
             Assert.That(epi1.Font, Is.EqualTo("cinzel"));
             Assert.That(epi1.Size, Is.EqualTo(15.6f).Within(0.01f));
+            Assert.That(epi1.LetterSpacing, Is.EqualTo(HudHeraldStyle.EpithetLetterSpacing).Within(0.01f));
+            Assert.That(epi1.PlateMargin, Is.EqualTo(HudHeraldStyle.EpithetMargin).Within(0.01f));
             Assert.That(epi1.Color, Is.EqualTo(HudHeraldStyle.EpithetGold));
             Assert.That(epi1.Text, Is.EqualTo("FIRST HIGH SUMMONER"));
             Assert.That(nums1.Font, Is.EqualTo("barlow"));
@@ -1587,6 +1591,240 @@ end)
                 long alloc = AllocCounter.TotalBytes() - before;
                 Assert.That(alloc, Is.EqualTo(0), $"multi-group simultaneous floats must allocate 0 B/frame (allocated {alloc} B)");
             }
+        }
+
+        // ---- 12. Lane B340: Soft shadow-only watermark & widened subtitle letter spacing ----------------------------
+
+        private static void AdvanceDraw(ModHudView view, ref double t, double delta, float w, float h)
+        {
+            double target = t + delta;
+            while (t < target - 1e-6)
+            {
+                t = Math.Min(target, t + 0.20);
+                view.TickDrawForTest(t, w, h);
+            }
+        }
+
+        [Test]
+        public void FinalFormWatermarkHasNoCrispFillMatchesReferenceBlurAndKeepsOverkillHalo()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+            var view = new ModHudView(host);
+            var root = new VisualElement();
+            const float canvasW = 1280f, canvasH = 720f;
+            float s = canvasH / 1080f;
+            view.AttachForTest(root, canvasW, canvasH);
+
+            // Start Yunalesca in Form 1, advance to Form 2, then Form 3 (Final Form) to exercise phase fade-in.
+            double t = 1.0;
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 24000, MaxHp = 24000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, canvasW, canvasH);
+            AdvanceDraw(view, ref t, 0.5, canvasW, canvasH);
+
+            var b0 = _state.Battlers[0]; b0.Hp = 48000; b0.MaxHp = 48000; _state.Battlers[0] = b0;
+            _state.GameTime = 15.0;
+            host.Fire(ModEvent.Update);
+            AdvanceDraw(view, ref t, 2.0, canvasW, canvasH);
+
+            b0.Hp = 60000; b0.MaxHp = 60000; _state.Battlers[0] = b0;
+            _state.GameTime = 20.0;
+            host.Fire(ModEvent.Update);
+
+            // Triggered at current t: hidden before StrikeAt (0.82s), half-faded at StrikeAt + 0.30s, full after +1.0s more.
+            view.TickDrawForTest(t, canvasW, canvasH);
+            Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: true, out _, out _, out _), Is.False,
+                "watermark must wait until StrikeAt during final-form transition");
+
+            AdvanceDraw(view, ref t, HudPhaseAnim.StrikeAt + HudPhaseAnim.WatermarkFadeDur * 0.5, canvasW, canvasH);
+            Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: true, out _, out _, out var midContainer), Is.True,
+                "watermark must fade in on underLayer during final-form transition");
+            Assert.That(midContainer.style.opacity.value, Is.EqualTo(0.28f * 0.5f).Within(0.02f),
+                "watermark fade-in must follow smooth((pt - StrikeAt) / 0.60)");
+
+            AdvanceDraw(view, ref t, 1.0, canvasW, canvasH);
+            Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: true, out var wmStroke, out var wmFill, out var wmContainer), Is.True);
+            Assert.That(wmContainer.style.opacity.value, Is.EqualTo(0.28f).Within(0.01f));
+
+            // No crisp front fill layer; staggered 9-copy soft-SDF stack (center + 4 inner + 4 outer) has C0-continuous
+            // face/shadow alpha (face = 0.50 * shadow) so every edge is soft without hollowing the glyph interior.
+            Assert.That(wmFill.style.display.value, Is.EqualTo(DisplayStyle.None),
+                "watermark must not render a crisp front fill label");
+            Assert.That(wmStroke.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(wmStroke.style.unityTextOutlineWidth.value, Is.EqualTo(0f).Within(1e-4f));
+
+            float expectedSize = HudHeraldStyle.WatermarkSize * s;
+            float expectedBlur = HudHeraldStyle.WatermarkBlurRadius(expectedSize);
+            var shadow = wmStroke.style.textShadow.value;
+            Assert.That(shadow.offset, Is.EqualTo(Vector2.zero));
+            Assert.That(shadow.blurRadius, Is.EqualTo(expectedBlur).Within(0.05f));
+            Assert.That(shadow.color.a, Is.EqualTo(HudHeraldStyle.WatermarkCenterShadowAlpha).Within(0.02f));
+            Assert.That(wmStroke.style.color.value.a,
+                Is.EqualTo(HudHeraldStyle.WatermarkCenterShadowAlpha * HudHeraldStyle.WatermarkFaceAlphaRatio).Within(0.02f),
+                "watermark face alpha must equal 0.50 * shadow alpha for C0 continuity across the glyph edge");
+            Assert.That(HudHeraldStyle.DrawnLetterSpacingPx(wmStroke.style.letterSpacing.value.value, expectedSize),
+                Is.EqualTo(HudHeraldStyle.WatermarkLetterSpacing * s).Within(0.05f));
+
+            Assert.That(view.TryGetActiveWatermarkCopiesForTest("FINAL FORM", out var ringCopies), Is.True,
+                "watermark must populate its staggered soft-SDF ring copies");
+            Assert.That(ringCopies.Length, Is.EqualTo(HudHeraldStyle.WatermarkRingCopies));
+            Assert.That(1 + ringCopies.Length, Is.LessThan(17),
+                "UI Toolkit watermark stack must stay well below the reference 17 live copies");
+            float maxRingDist = 0f;
+            for (int ri = 0; ri < ringCopies.Length; ri++)
+            {
+                var rl = ringCopies[ri];
+                Assert.That(rl.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+                Assert.That(rl.style.textShadow.value.blurRadius, Is.EqualTo(expectedBlur).Within(0.05f));
+                HudHeraldStyle.WatermarkRingCopy(ri, expectedSize, out float ex, out float ey, out float eSh);
+                Assert.That(rl.style.left.value.value, Is.EqualTo(ex).Within(0.05f));
+                Assert.That(rl.style.top.value.value, Is.EqualTo(ey).Within(0.05f));
+                Assert.That(rl.style.textShadow.value.color.a, Is.EqualTo(eSh).Within(0.02f));
+                Assert.That(rl.style.color.value.a, Is.EqualTo(eSh * HudHeraldStyle.WatermarkFaceAlphaRatio).Within(0.02f));
+                maxRingDist = Mathf.Max(maxRingDist, Mathf.Sqrt(ex * ex + ey * ey));
+            }
+            Assert.That(maxRingDist + expectedBlur, Is.GreaterThan(4.4f * s),
+                "watermark outer ring + SDF blur reach must match/exceed the reference 4.4*s outer ring");
+
+            var wmAsset = FFXU.Runtime.UI.ModFontRegistry.ResolveWatermarkAsset("cinzel");
+            if (wmAsset != null)
+            {
+                Assert.That(wmAsset.atlasPadding, Is.GreaterThanOrEqualTo(FFXU.Runtime.UI.ModFontRegistry.WatermarkAtlasPadding),
+                    "watermark SDF font must have wide atlas padding so blur never clips at the SDF boundary");
+                Assert.That(wmAsset.getFontFeatures, Is.False,
+                    "watermark SDF font must disable dynamic GPOS features so TextCore never drops letterSpacing on pairs");
+            }
+            var cinzelAsset = FFXU.Runtime.UI.ModFontRegistry.ResolveAsset("cinzel");
+            if (cinzelAsset != null)
+            {
+                Assert.That(cinzelAsset.getFontFeatures, Is.False,
+                    "Cinzel SDF font must disable dynamic GPOS features so Unity 6.3 TextCore never drops letterSpacing on pairs");
+            }
+
+            // B338 OVERKILL halo path (haloRadius > 0.3f on underLayer) must remain completely unchanged.
+            _state.Battlers[0] = new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 0, MaxHp = 60000, Dead = true, Overkill = true, Revealed = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f };
+            _state.GameTime = 22.0;
+            host.Fire(ModEvent.Damage, 20, 9999, "hp");
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, canvasW, canvasH);
+            AdvanceDraw(view, ref t, 1.0, canvasW, canvasH); // kt = 1.0 s -> Look D OVERKILL letters active with haloRadius > 0.3f
+            Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var ovStroke, out var ovFill, out _), Is.True,
+                "Look D OVERKILL letters must still render on underLayer");
+            Assert.That(ovFill.style.display.value, Is.EqualTo(DisplayStyle.Flex),
+                "OVERKILL halo path must keep its crisp front fill layer");
+            Assert.That(ovStroke.style.unityTextOutlineWidth.value, Is.GreaterThan(0.5f),
+                "OVERKILL halo path must keep its dark outline width");
+            Assert.That(ovStroke.style.textShadow.value.blurRadius, Is.InRange(1.5f, 10f),
+                "OVERKILL halo path must keep its B338 halo blur radius");
+
+            view.Dispose();
+        }
+
+        [Test]
+        public void SubtitleLetterSpacingFixesTextCoreUnitLossFitsLongEpithetsAlignsPhaseAndAllocatesZero()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+            var view = new ModHudView(host);
+            var root = new VisualElement();
+
+            // 1. Wide 1080p scale (s = 1.0): subtitle drawn letter gap matches widened 7.5 px (1.5x reference 5.0 px).
+            double t = 1.0;
+            view.AttachForTest(root, 1920f, 1080f);
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 24000, MaxHp = 24000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, 1920f, 1080f);
+            AdvanceDraw(view, ref t, 0.5, 1920f, 1080f);
+
+            Assert.That(view.TryGetActiveLabelForTest("FIRST HIGH SUMMONER", underLayer: false, out var epiStroke, out var epiFill, out _), Is.True);
+            float drawnSize1080 = epiFill.style.fontSize.value.value;
+            float drawnGap1080 = HudHeraldStyle.DrawnLetterSpacingPx(epiFill.style.letterSpacing.value.value, drawnSize1080);
+            Assert.That(drawnSize1080, Is.EqualTo(HudHeraldStyle.EpithetSize).Within(0.05f));
+            Assert.That(drawnGap1080, Is.EqualTo(HudHeraldStyle.EpithetLetterSpacing).Within(0.05f),
+                "drawn subtitle letter gap at 1080p must equal 7.5 px (fixing TextCore 1/100 em unit loss + 1.5x widening)");
+            Assert.That(epiStroke.style.letterSpacing.value.value, Is.EqualTo(epiFill.style.letterSpacing.value.value).Within(0.01f),
+                "stroke and fill labels must share identical TextCore letterSpacing");
+
+            // 2. Standard 720p panel scale (s = 2/3): drawn gap scales cleanly with s (5.0 panel px = 7.5 design px).
+            const float s720 = 720f / 1080f;
+            AdvanceDraw(view, ref t, 0.1, 1280f, 720f);
+            Assert.That(view.TryGetActiveLabelForTest("FIRST HIGH SUMMONER", underLayer: false, out _, out var epi720, out _), Is.True);
+            float sz720 = epi720.style.fontSize.value.value;
+            Assert.That(HudHeraldStyle.DrawnLetterSpacingPx(epi720.style.letterSpacing.value.value, sz720),
+                Is.EqualTo(HudHeraldStyle.EpithetLetterSpacing * s720).Within(0.05f));
+
+            // 3. Long epithet ("WARDEN OF THE FINAL SUMMONING") on a narrow plate (min_width=480) must shrink to fit
+            //    with 40*s margin on each side, and burn/strike transition must keep identical metrics (zero shift).
+            var b0 = _state.Battlers[0]; b0.Hp = 48000; b0.MaxHp = 48000; _state.Battlers[0] = b0;
+            _state.GameTime = 15.0;
+            host.Fire(ModEvent.Update);
+            const float narrowW = 500f, narrowH = 720f; // AutoWidth clamps plate near min_width (480*s = 320 panel px, room ~280 panel px)
+            view.TickDrawForTest(t, narrowW, narrowH);
+            AdvanceDraw(view, ref t, 2.0, narrowW, narrowH); // past phase transition -> steady-state Form 2 on narrow plate
+            Assert.That(view.TryGetGroupShown("boss-bars", "boss", out Rect narrowPlate, out _), Is.True);
+            Assert.That(view.TryGetActiveLabelForTest("WARDEN OF THE FINAL SUMMONING", underLayer: false, out _, out var longFill, out var longContainer), Is.True);
+            float longSizeSteady = longFill.style.fontSize.value.value;
+            float longLsStyleSteady = longFill.style.letterSpacing.value.value;
+            float longDrawnGap = HudHeraldStyle.DrawnLetterSpacingPx(longLsStyleSteady, longSizeSteady);
+            float longEstW = HudGeom.EstimateTextWidth("WARDEN OF THE FINAL SUMMONING", longSizeSteady, longDrawnGap, true);
+            float room = narrowPlate.width - 2f * HudHeraldStyle.EpithetMargin * s720;
+            Assert.That(longSizeSteady, Is.LessThan(HudHeraldStyle.EpithetSize * s720),
+                "long epithet on a narrow plate must shrink to fit");
+            Assert.That(longEstW, Is.LessThanOrEqualTo(room + 0.5f),
+                $"shrunk long epithet width ({longEstW:F1}) must fit inside plate room ({room:F1})");
+            float longTxSteady = longContainer.style.translate.value.x.value;
+
+            // Transition Form 2 -> Form 3: OldText ("WARDEN OF THE FINAL SUMMONING") during burn must use identical size,
+            // spacing, and X centering as steady-state Form 2 (letter-for-letter alignment, no unshrunk jump).
+            b0.Hp = 60000; b0.MaxHp = 60000; _state.Battlers[0] = b0;
+            _state.GameTime = 20.0;
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, narrowW, narrowH); // pt = 0.0 -> burn start
+            Assert.That(view.TryGetActiveLabelForTest("WARDEN OF THE FINAL SUMMONING", underLayer: false, out _, out var burnFill, out var burnContainer), Is.True);
+            Assert.That(burnFill.style.fontSize.value.value, Is.EqualTo(longSizeSteady).Within(0.02f),
+                "burning OldText must keep identical shrunk fontSize");
+            Assert.That(burnFill.style.letterSpacing.value.value, Is.EqualTo(longLsStyleSteady).Within(0.02f),
+                "burning OldText must keep identical letterSpacing");
+            Assert.That(burnContainer.style.translate.value.x.value, Is.EqualTo(longTxSteady).Within(0.05f),
+                "burning OldText must align horizontally letter-for-letter with pre-transition epithet");
+
+            // End of strike-in vs post-transition steady state for "MOTHER OF THE CALM" must also align identically.
+            AdvanceDraw(view, ref t, HudPhaseAnim.StrikeAt + HudPhaseAnim.StrikeTotal - 0.005, narrowW, narrowH);
+            Assert.That(view.TryGetActiveLabelForTest("MOTHER OF THE CALM", underLayer: false, out _, out var strikeFill, out var strikeContainer), Is.True);
+            float strikeSize = strikeFill.style.fontSize.value.value;
+            float strikeLs = strikeFill.style.letterSpacing.value.value;
+            float strikeTx = strikeContainer.style.translate.value.x.value;
+
+            AdvanceDraw(view, ref t, 0.5, narrowW, narrowH);
+            Assert.That(view.TryGetActiveLabelForTest("MOTHER OF THE CALM", underLayer: false, out _, out var restFill, out var restContainer), Is.True);
+            Assert.That(restFill.style.fontSize.value.value, Is.EqualTo(strikeSize).Within(0.02f));
+            Assert.That(restFill.style.letterSpacing.value.value, Is.EqualTo(strikeLs).Within(0.02f));
+            Assert.That(restContainer.style.translate.value.x.value, Is.EqualTo(strikeTx).Within(0.05f));
+
+            // 4. Zero per-frame heap allocations across 120 steady-state frames (active watermark + widened subtitle,
+            //    after the 2.60s HP refill count-up & surge finish).
+            AdvanceDraw(view, ref t, 3.0, 1280f, 720f);
+            for (int w = 0; w < 6; w++) { t += 0.016; view.TickDrawForTest(t, 1280f, 720f); }
+            if (AllocCounter.Available)
+            {
+                long before = AllocCounter.TotalBytes();
+                for (int f = 0; f < 120; f++)
+                {
+                    t += 1.0 / 60.0;
+                    view.TickDrawForTest(t, 1280f, 720f);
+                }
+                long alloc = AllocCounter.TotalBytes() - before;
+                Assert.That(alloc, Is.EqualTo(0),
+                    $"120 steady-state frames with soft watermark + widened subtitle must allocate 0 bytes (allocated {alloc} B)");
+            }
+
+            view.Dispose();
         }
     }
 }

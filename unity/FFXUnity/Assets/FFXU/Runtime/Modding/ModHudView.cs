@@ -113,6 +113,7 @@ namespace FFXU.Modding
             internal Label Fill;
             internal VisualElement GradWrap;
             internal readonly List<GradSlice> Slices = new List<GradSlice>();
+            internal Label[] WatermarkCopies;
             internal string Text, Font;
             internal float Size = -1f, Ls = float.NaN, Opacity = -1f, ScaleX = 1f, ScaleY = 1f;
             internal float Tx = float.NaN, Ty = float.NaN, MaxW = -1f;
@@ -121,6 +122,7 @@ namespace FFXU.Modding
             internal bool HasGrad, Outline, Watermark, Used;
             internal int Align = -1;
             internal float OutlineWidth = -1f;
+            internal float StrokeSize = -1f;
             internal float HaloRadius = -1f;
             internal uint HaloColor = uint.MaxValue;
         }
@@ -1403,6 +1405,8 @@ namespace FFXU.Modding
 
             float fontSize = Mathf.Max(10f, t.Size * s);
             float ls = t.LetterSpacing * s;
+            bool isCinzel = IsCinzelFont(t.Font);
+            float baseRatio = isCinzel ? 0.97f : 0.94f;
             float x = t.Align == 1 ? gr.x + gr.width * 0.5f + t.X * s
                     : t.Align == 2 ? gr.xMax + t.X * s
                     : gr.x + t.X * s;
@@ -1421,37 +1425,47 @@ namespace FFXU.Modding
                 if (measuredSuf > 1f) ts.SuffixMeasuredWidth = measuredSuf;
             }
 
-            // Phase transition burn-out of old epithet & strike-in of new epithet
+            // Phase transition: watermark fades in smoothly from StrikeAt; epithets burn out OldText & strike in new text
             double pt = now - ts.PhaseStart;
             float textDy = 0f;
             uint drawColor = t.Color;
-            bool inPhase = pt >= 0.0 && pt < HudPhaseAnim.StrikeAt + HudPhaseAnim.StrikeTotal;
-            if (inPhase)
+            bool inPhase = false;
+            if (t.Watermark)
             {
-                if (!string.IsNullOrEmpty(t.OldText) && pt < HudPhaseAnim.BurnTotal)
+                if (pt >= 0.0 && pt < HudPhaseAnim.StrikeAt + HudPhaseAnim.WatermarkFadeDur)
                 {
-                    float bp = HudGeom.Clamp01(pt / HudPhaseAnim.BurnTotal);
-                    uint burnCol = bp < 0.45f
-                        ? HudGeom.MixRgb(t.Color, 0xFF8A2A, bp / 0.45f)
-                        : HudGeom.MixRgb(0xFF8A2A, 0x5A1A08, (bp - 0.45f) / 0.55f);
-                    PlaceLabel(t.OldText, t.Font, fontSize, ls, burnCol, effAlpha * (1f - HudGeom.Smooth(bp)),
-                        x, y - fontSize * 0.96f - 3f * bp * s, t.Align, t.Outline, false, 1f, 1f, 0f);
+                    if (pt < HudPhaseAnim.StrikeAt) return;
+                    effAlpha *= HudPhaseAnim.WatermarkFade(pt);
+                    if (effAlpha <= 0.002f) return;
                 }
-                if (pt < HudPhaseAnim.StrikeAt) return;
-                float sp = HudGeom.Smooth((pt - HudPhaseAnim.StrikeAt) / HudPhaseAnim.StrikeTotal);
-                effAlpha *= sp;
-                textDy = 2f * (1f - sp) * s;
-                drawColor = HudGeom.MixRgb(0xFFF6D8, t.Color, sp);
+            }
+            else
+            {
+                inPhase = pt >= 0.0 && pt < HudPhaseAnim.StrikeAt + HudPhaseAnim.StrikeTotal;
+                if (inPhase)
+                {
+                    if (!string.IsNullOrEmpty(t.OldText) && pt < HudPhaseAnim.BurnTotal)
+                    {
+                        float bp = HudGeom.Clamp01(pt / HudPhaseAnim.BurnTotal);
+                        uint oldBaseCol = t.PhaseToFinal ? HudHeraldStyle.EpithetGold : t.Color;
+                        uint burnCol = HudPhaseAnim.BurnRgb(oldBaseCol, bp);
+                        float oldScale = ComputeTextScale(t, gr, s, t.OldText, fontSize, ls, isCinzel, out _);
+                        float oldSize = fontSize * oldScale;
+                        PlaceLabel(t.OldText, t.Font, oldSize, ls * oldScale, burnCol, effAlpha * (1f - HudGeom.Smooth(bp)),
+                            x, y - oldSize * baseRatio - 3f * bp * s, t.Align, t.Outline, false, 1f, 1f, 0f);
+                    }
+                    if (pt < HudPhaseAnim.StrikeAt) return;
+                    float sp = HudGeom.Smooth((pt - HudPhaseAnim.StrikeAt) / HudPhaseAnim.StrikeTotal);
+                    effAlpha *= sp;
+                    textDy = 2f * (1f - sp) * s;
+                    drawColor = HudGeom.MixRgb(0xFFF6D8, t.Color, sp);
+                }
             }
 
-            // Shrink to fit MaxWidth if specified
-            float estW = EstimateTextWidth(text, fontSize, ls);
-            float textScale = 1f;
-            if (t.MaxWidth > 0f && estW > t.MaxWidth * s)
-                textScale = Mathf.Clamp((t.MaxWidth * s) / estW, t.MinScale, 1f);
+            // Shrink to fit PlateMargin / MaxWidth if specified
+            float textScale = ComputeTextScale(t, gr, s, text, fontSize, ls, isCinzel, out float estW);
 
             float drawSize = fontSize * textScale;
-            float baseRatio = string.Equals(t.Font, "cinzel", StringComparison.OrdinalIgnoreCase) ? 0.97f : 0.94f;
             float drawX = !string.IsNullOrEmpty(t.Suffix) ? x - suffixW - 2f * s : x;
             bool useGrad = !inPhase && !t.Watermark && t.ColorBottom != 0;
             uint gMid = t.ColorMid != 0 ? t.ColorMid : HudGeom.MixRgb(drawColor, t.ColorBottom, 0.55f);
@@ -1460,7 +1474,7 @@ namespace FFXU.Modding
             {
                 float mw = PlaceLabel(text, t.Font, drawSize, ls * textScale, drawColor, effAlpha * countAlpha,
                     drawX, y - drawSize * baseRatio + textDy, t.Align, t.Outline, t.Watermark, 1f, 1f, 0f,
-                    useGrad, gMid, gLow, t.ColorBottom);
+                    useGrad, gMid, gLow, t.ColorBottom, underLayer: t.Watermark);
                 if (mw > 1f) ts.MeasuredWidth = mw;
             }
 
@@ -1849,7 +1863,8 @@ namespace FFXU.Modding
             if (textChanged) l.text = text;
             if (fontChanged) st.unityFontDefinition = fontDef;
             if (sizeChanged) st.fontSize = size;
-            if (lsChanged) st.letterSpacing = new Length(ls, LengthUnit.Pixel);
+            if (lsChanged || (sizeChanged && Mathf.Abs(ls) > 0.001f))
+                st.letterSpacing = new Length(HudHeraldStyle.LetterSpacingToTextCoreUnits(ls, size), LengthUnit.Pixel);
             if (alignChanged) st.unityTextAlign = align;
             if (maxWChanged)
             {
@@ -1891,16 +1906,18 @@ namespace FFXU.Modding
 
             bool textChanged = !ReferenceEquals(pl.Text, text) && !string.Equals(pl.Text, text, StringComparison.Ordinal);
             bool fontChanged = !string.Equals(pl.Font, font, StringComparison.Ordinal);
+            bool watermarkChanged = pl.Watermark != watermark;
+            bool needFont = fontChanged || watermarkChanged;
             bool sizeChanged = Mathf.Abs(pl.Size - size) > 0.05f;
             bool lsChanged = float.IsNaN(pl.Ls) || Mathf.Abs(pl.Ls - ls) > 0.05f;
             bool alignChanged = pl.Align != align;
             bool maxWChanged = Mathf.Abs(pl.MaxW - maxW) > 0.25f;
 
             StyleFontDefinition fontDef = default;
-            if (fontChanged)
+            if (needFont)
             {
                 pl.Font = font;
-                fontDef = ModFontRegistry.Resolve(font);
+                fontDef = watermark ? ModFontRegistry.ResolveWatermark(font) : ModFontRegistry.Resolve(font);
             }
             if (textChanged) pl.Text = text;
             if (sizeChanged) pl.Size = size;
@@ -1913,29 +1930,36 @@ namespace FFXU.Modding
             // Back stroke label (dark outline + soft outer drop shadow behind full-weight glyphs; never eats inward into fill!)
             float ow = HudHeraldStyle.BackingOutlineWidth(size, outline, watermark);
             bool wantStroke = outline || watermark;
+            bool strokeStyleDirty = pl.Outline != outline || watermarkChanged || Mathf.Abs(pl.OutlineWidth - ow) > 0.05f
+                || Mathf.Abs(pl.StrokeSize - size) > 0.05f
+                || Mathf.Abs(pl.HaloRadius - haloRadius) > 0.08f || ((watermark || haloRadius > 0.3f) && pl.HaloColor != (watermark ? rgb : haloColor));
             if (wantStroke)
             {
                 if (pl.Stroke.style.display != DisplayStyle.Flex) pl.Stroke.style.display = DisplayStyle.Flex;
                 ApplyLabelMetrics(pl.Stroke, text, fontDef, size, ls, ta, maxW,
-                    textChanged, fontChanged, sizeChanged, lsChanged, alignChanged, maxWChanged);
-                if (pl.Outline != outline || pl.Watermark != watermark || Mathf.Abs(pl.OutlineWidth - ow) > 0.05f
-                    || Mathf.Abs(pl.HaloRadius - haloRadius) > 0.08f || ((watermark || haloRadius > 0.3f) && pl.HaloColor != (watermark ? rgb : haloColor)))
+                    textChanged, needFont, sizeChanged, lsChanged, alignChanged, maxWChanged);
+                if (strokeStyleDirty)
                 {
                     pl.Outline = outline;
                     pl.Watermark = watermark;
                     pl.OutlineWidth = ow;
+                    pl.StrokeSize = size;
                     pl.HaloRadius = haloRadius;
                     pl.HaloColor = watermark ? rgb : haloColor;
                     var sst = pl.Stroke.style;
                     if (watermark)
                     {
-                        sst.color = (Color)HudGeom.Rgb(rgb, 0.55f);
+                        // Center copy of staggered 9-copy soft-SDF watermark stack: faceAlpha = 0.50 * shadowAlpha makes
+                        // UIElements' face-over-underlay SDF composite C0 continuous (no crisp edge, no hollow center).
+                        float blur = HudHeraldStyle.WatermarkBlurRadius(size);
+                        float cSh = HudHeraldStyle.WatermarkCenterShadowAlpha;
+                        sst.color = (Color)HudGeom.Rgb(rgb, cSh * HudHeraldStyle.WatermarkFaceAlphaRatio);
                         sst.unityTextOutlineWidth = 0f;
                         sst.textShadow = new TextShadow
                         {
                             offset = Vector2.zero,
-                            blurRadius = Mathf.Max(8f, size * 0.22f),
-                            color = (Color)HudGeom.Rgb(rgb, 0.72f),
+                            blurRadius = blur,
+                            color = (Color)HudGeom.Rgb(rgb, cSh),
                         };
                     }
                     else if (haloRadius > 0.3f)
@@ -1971,59 +1995,136 @@ namespace FFXU.Modding
                 pl.Outline = false;
                 pl.Watermark = false;
                 pl.OutlineWidth = 0f;
+                pl.StrokeSize = -1f;
                 pl.HaloRadius = 0f;
             }
 
-            // Front full-weight fill label (unityTextOutlineWidth is ALWAYS 0 so thin strokes like "A" crossbar stay intact)
-            ApplyLabelMetrics(pl.Fill, text, fontDef, size, ls, ta, maxW,
-                textChanged, fontChanged, sizeChanged, lsChanged, alignChanged, maxWChanged);
-
-            bool wasGrad = pl.HasGrad;
-            bool colChanged = pl.Color != rgb || pl.ColorMid != colorMid || pl.ColorLow != colorLow || pl.ColorBot != colorBot || pl.HasGrad != gradient;
-            if (colChanged)
+            // Front full-weight fill label (disabled completely on soft watermarks; unityTextOutlineWidth is ALWAYS 0)
+            bool isCinzel = IsCinzelFont(font);
+            float measuredW;
+            float estW;
+            float lineH;
+            if (watermark)
             {
-                pl.Color = rgb;
-                pl.ColorMid = colorMid;
-                pl.ColorLow = colorLow;
-                pl.ColorBot = colorBot;
-                pl.HasGrad = gradient;
-                pl.Fill.style.color = (Color)HudGeom.Rgb(rgb, 1f);
-            }
+                if (pl.Fill.style.display != DisplayStyle.None) pl.Fill.style.display = DisplayStyle.None;
+                if (pl.GradWrap != null && pl.GradWrap.style.display != DisplayStyle.None)
+                    pl.GradWrap.style.display = DisplayStyle.None;
+                pl.HasGrad = false;
 
-            float measuredW = (!textChanged && pl.Fill.layout.width > 1f) ? pl.Fill.layout.width : 0f;
-            float estW = measuredW > 1f ? measuredW : EstimateTextWidth(text, size, ls);
-            float lineH = (!textChanged && pl.Fill.layout.height > 1f) ? pl.Fill.layout.height : size * 1.28f;
-
-            if (gradient)
-            {
-                // Keep Fill laid out (for exact width/height measurement) but hidden behind crisp clipped gradient slices
-                if (pl.Fill.style.visibility != Visibility.Hidden) pl.Fill.style.visibility = Visibility.Hidden;
-                if (pl.GradWrap == null)
+                // Staggered 8-copy inner/outer soft-SDF ring (total 9 copies with pl.Stroke center)
+                bool wmCreated = false;
+                if (pl.WatermarkCopies == null)
                 {
-                    pl.GradWrap = new VisualElement { pickingMode = PickingMode.Ignore };
-                    pl.GradWrap.style.position = Position.Absolute;
-                    pl.GradWrap.style.left = 0; pl.GradWrap.style.top = 0;
-                    pl.GradWrap.style.overflow = Overflow.Visible;
-                    pl.Container.Add(pl.GradWrap);
+                    pl.WatermarkCopies = new Label[HudHeraldStyle.WatermarkRingCopies];
+                    for (int ri = 0; ri < pl.WatermarkCopies.Length; ri++)
+                    {
+                        var rl = MakeRawLabel();
+                        pl.Container.Add(rl);
+                        pl.WatermarkCopies[ri] = rl;
+                    }
+                    wmCreated = true;
                 }
-                if (pl.GradWrap.style.display != DisplayStyle.Flex) pl.GradWrap.style.display = DisplayStyle.Flex;
-
-                bool sliceMetricsChanged = textChanged || fontChanged || sizeChanged || lsChanged || alignChanged || maxWChanged || !wasGrad;
-                bool needSlices = colChanged || sliceMetricsChanged
-                    || Mathf.Abs(pl.GradLineH - lineH) > 0.75f || Mathf.Abs(pl.GradWidth - estW) > 1f;
-                if (needSlices)
+                bool wmMetrics = wmCreated || textChanged || needFont || sizeChanged || lsChanged || alignChanged || maxWChanged;
+                bool wmStyle = wmCreated || strokeStyleDirty;
+                if (wmMetrics || wmStyle || watermarkChanged)
                 {
-                    pl.GradLineH = lineH;
-                    pl.GradWidth = estW;
-                    UpdateGradientSlices(pl, text, font, size, ls, ta, maxW,
-                        rgb, colorMid, colorLow, colorBot, estW, lineH, sliceMetricsChanged);
+                    if (wmCreated && !needFont) fontDef = ModFontRegistry.ResolveWatermark(font);
+                    float blur = HudHeraldStyle.WatermarkBlurRadius(size);
+                    for (int ri = 0; ri < pl.WatermarkCopies.Length; ri++)
+                    {
+                        var rl = pl.WatermarkCopies[ri];
+                        var rst = rl.style;
+                        if (rst.display != DisplayStyle.Flex) rst.display = DisplayStyle.Flex;
+                        if (wmMetrics)
+                        {
+                            ApplyLabelMetrics(rl, text, fontDef, size, ls, ta, maxW,
+                                wmCreated || textChanged, wmCreated || needFont, wmCreated || sizeChanged,
+                                wmCreated || lsChanged, wmCreated || alignChanged, wmCreated || maxWChanged);
+                        }
+                        if (wmStyle)
+                        {
+                            HudHeraldStyle.WatermarkRingCopy(ri, size, out float ox, out float oy, out float rSh);
+                            rst.left = ox;
+                            rst.top = oy;
+                            rst.color = (Color)HudGeom.Rgb(rgb, rSh * HudHeraldStyle.WatermarkFaceAlphaRatio);
+                            rst.unityTextOutlineWidth = 0f;
+                            rst.textShadow = new TextShadow
+                            {
+                                offset = Vector2.zero,
+                                blurRadius = blur,
+                                color = (Color)HudGeom.Rgb(rgb, rSh),
+                            };
+                        }
+                    }
                 }
+
+                measuredW = (!textChanged && !sizeChanged && !lsChanged && !watermarkChanged && pl.Stroke.layout.width > 1f)
+                    ? pl.Stroke.layout.width : 0f;
+                estW = measuredW > 1f ? measuredW : HudGeom.EstimateTextWidth(text, size, ls, isCinzel);
+                lineH = (!textChanged && !sizeChanged && !watermarkChanged && pl.Stroke.layout.height > 1f)
+                    ? pl.Stroke.layout.height : size * 1.28f;
             }
             else
             {
-                if (pl.Fill.style.visibility != Visibility.Visible) pl.Fill.style.visibility = Visibility.Visible;
-                if (pl.GradWrap != null && pl.GradWrap.style.display != DisplayStyle.None)
-                    pl.GradWrap.style.display = DisplayStyle.None;
+                if (watermarkChanged && pl.WatermarkCopies != null)
+                {
+                    for (int ri = 0; ri < pl.WatermarkCopies.Length; ri++)
+                        if (pl.WatermarkCopies[ri].style.display != DisplayStyle.None)
+                            pl.WatermarkCopies[ri].style.display = DisplayStyle.None;
+                }
+                if (pl.Fill.style.display != DisplayStyle.Flex) pl.Fill.style.display = DisplayStyle.Flex;
+                ApplyLabelMetrics(pl.Fill, text, fontDef, size, ls, ta, maxW,
+                    textChanged, needFont, sizeChanged, lsChanged, alignChanged, maxWChanged);
+
+                bool wasGrad = pl.HasGrad;
+                bool colChanged = pl.Color != rgb || pl.ColorMid != colorMid || pl.ColorLow != colorLow || pl.ColorBot != colorBot || pl.HasGrad != gradient;
+                if (colChanged)
+                {
+                    pl.Color = rgb;
+                    pl.ColorMid = colorMid;
+                    pl.ColorLow = colorLow;
+                    pl.ColorBot = colorBot;
+                    pl.HasGrad = gradient;
+                    pl.Fill.style.color = (Color)HudGeom.Rgb(rgb, 1f);
+                }
+
+                measuredW = (!textChanged && !sizeChanged && !lsChanged && !watermarkChanged && pl.Fill.layout.width > 1f)
+                    ? pl.Fill.layout.width : 0f;
+                estW = measuredW > 1f ? measuredW : HudGeom.EstimateTextWidth(text, size, ls, isCinzel);
+                lineH = (!textChanged && !sizeChanged && !watermarkChanged && pl.Fill.layout.height > 1f)
+                    ? pl.Fill.layout.height : size * 1.28f;
+
+                if (gradient)
+                {
+                    // Keep Fill laid out (for exact width/height measurement) but hidden behind crisp clipped gradient slices
+                    if (pl.Fill.style.visibility != Visibility.Hidden) pl.Fill.style.visibility = Visibility.Hidden;
+                    if (pl.GradWrap == null)
+                    {
+                        pl.GradWrap = new VisualElement { pickingMode = PickingMode.Ignore };
+                        pl.GradWrap.style.position = Position.Absolute;
+                        pl.GradWrap.style.left = 0; pl.GradWrap.style.top = 0;
+                        pl.GradWrap.style.overflow = Overflow.Visible;
+                        pl.Container.Add(pl.GradWrap);
+                    }
+                    if (pl.GradWrap.style.display != DisplayStyle.Flex) pl.GradWrap.style.display = DisplayStyle.Flex;
+
+                    bool sliceMetricsChanged = textChanged || needFont || sizeChanged || lsChanged || alignChanged || maxWChanged || !wasGrad;
+                    bool needSlices = colChanged || sliceMetricsChanged
+                        || Mathf.Abs(pl.GradLineH - lineH) > 0.75f || Mathf.Abs(pl.GradWidth - estW) > 1f;
+                    if (needSlices)
+                    {
+                        pl.GradLineH = lineH;
+                        pl.GradWidth = estW;
+                        UpdateGradientSlices(pl, text, font, size, ls, ta, maxW,
+                            rgb, colorMid, colorLow, colorBot, estW, lineH, sliceMetricsChanged);
+                    }
+                }
+                else
+                {
+                    if (pl.Fill.style.visibility != Visibility.Visible) pl.Fill.style.visibility = Visibility.Visible;
+                    if (pl.GradWrap != null && pl.GradWrap.style.display != DisplayStyle.None)
+                        pl.GradWrap.style.display = DisplayStyle.None;
+                }
             }
 
             if (Mathf.Abs(pl.Opacity - alpha) > 0.003f) { pl.Opacity = alpha; cst.opacity = alpha; }
@@ -2107,6 +2208,21 @@ namespace FFXU.Modding
                         true, true, true, true, true, true);
                 }
             }
+        }
+
+        private static bool IsCinzelFont(string font) =>
+            string.Equals(font, "cinzel", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(font, "cinzel-bold", StringComparison.OrdinalIgnoreCase);
+
+        private static float ComputeTextScale(ModHudText t, Rect gr, float s, string str, float fontSize, float ls, bool isCinzel, out float estW)
+        {
+            estW = HudGeom.EstimateTextWidth(str, fontSize, ls, isCinzel);
+            float scale = 1f;
+            if (t.PlateMargin > 0f && gr.width > 1f)
+                scale = Mathf.Min(scale, HudHeraldStyle.FitPlateScale(gr.width, estW, s, t.PlateMargin, t.MinScale));
+            if (t.MaxWidth > 0f && estW > t.MaxWidth * s)
+                scale = Mathf.Min(scale, Mathf.Clamp((t.MaxWidth * s) / estW, t.MinScale, 1f));
+            return scale;
         }
 
         private static float EstimateTextWidth(string text, float size, float ls) =>
@@ -2794,7 +2910,7 @@ namespace FFXU.Modding
             return false;
         }
 
-        internal bool TryGetGroupShown(string modId, string groupId, out Rect drawn, out float alpha)
+        public bool TryGetGroupShown(string modId, string groupId, out Rect drawn, out float alpha)
         {
             drawn = default;
             alpha = 0f;
@@ -2803,6 +2919,109 @@ namespace FFXU.Modding
                 drawn = gs.DrawnRect;
                 alpha = gs.Alpha;
                 return true;
+            }
+            return false;
+        }
+
+        /// <summary>EditMode-safe attachment to a synthetic root VisualElement without needing a UIDocument.</summary>
+        public void AttachForTest(VisualElement root, float canvasW, float canvasH)
+        {
+            Dispose();
+            _rootLayer = new VisualElement { name = "mod-hud-root-test", pickingMode = PickingMode.Ignore };
+            _canvas = new HudMeshCanvas();
+            _rootLayer.Add(_canvas);
+            _underLabelLayer = new VisualElement { name = "mod-hud-under-labels-test", pickingMode = PickingMode.Ignore };
+            _rootLayer.Add(_underLabelLayer);
+            _labelLayer = new VisualElement { name = "mod-hud-labels-test", pickingMode = PickingMode.Ignore };
+            _rootLayer.Add(_labelLayer);
+            _frontCanvas = new HudOverlayCanvas();
+            _rootLayer.Add(_frontCanvas);
+            root?.Add(_rootLayer);
+            _canvasW = canvasW;
+            _canvasH = canvasH;
+            _hudVersion = -1;
+        }
+
+        /// <summary>EditMode-safe draw pass over attached synthetic root (exercises DrawText and PlaceLabel directly).</summary>
+        public void TickDrawForTest(double now, float canvasW, float canvasH, bool battle = true, int map = -1)
+        {
+            if (_rootLayer == null) AttachForTest(null, canvasW, canvasH);
+            _canvasW = canvasW;
+            _canvasH = canvasH;
+            HandleTransitions(battle, map);
+            double animNow = AdvanceClock(now, false, out double dt);
+            bool modelsDirty = _hudVersion != _host.HudVersion;
+            if (modelsDirty) SyncAddModels();
+            ConsumeFloats(animNow, battle);
+            if (modelsDirty) DetachAndRemoveGoneModels(animNow, battle);
+            PruneDetached(animNow);
+
+            _canvas.Clear();
+            _frontCanvas.Clear();
+            for (int i = 0; i < _labels.Count; i++) _labels[i].Used = false;
+            for (int i = 0; i < _underLabels.Count; i++) _underLabels[i].Used = false;
+
+            float scale = Mathf.Max(0.35f, _canvasH / 1080f);
+            bool anyGlass = false;
+            int shownBars = 0, shownPlates = 0;
+            var groups = _host.HudGroups;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                var g = groups[i];
+                if (!_groups.TryGetValue(g, out var gs)) continue;
+                gs.Scale = scale;
+                bool showPlace = Wanted(g.Show, battle, false);
+                double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, animNow) : 0.0;
+                bool wantShow = HudFadeAnim.ShouldHold(showPlace, g.Visible, false, g.KeepForFloats, keep, gs.EverShown);
+                gs.Alpha = gs.Fade.Update(wantShow, g.Ending || !showPlace || !g.Visible, animNow, g.FadeDuration, g.HoldDuration, keep);
+                if (gs.Alpha > 0.002f) gs.EverShown = true;
+                if (gs.Alpha <= 0.002f || g.Follow >= 0) { gs.Shown = false; continue; }
+                Rect target = PlaceAnchoredGroup(gs, scale, dt);
+                gs.EasedRect = target;
+                gs.HasEased = true;
+                gs.DrawnRect = target;
+                gs.Shown = true;
+                DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
+            }
+            for (int i = 0; i < _labels.Count; i++)
+                if (!_labels[i].Used && _labels[i].Container.style.display != DisplayStyle.None)
+                    _labels[i].Container.style.display = DisplayStyle.None;
+            for (int i = 0; i < _underLabels.Count; i++)
+                if (!_underLabels[i].Used && _underLabels[i].Container.style.display != DisplayStyle.None)
+                    _underLabels[i].Container.style.display = DisplayStyle.None;
+        }
+
+        /// <summary>EditMode inspection of a pooled label placed on the normal or under layer.</summary>
+        public bool TryGetActiveLabelForTest(string text, bool underLayer, out Label stroke, out Label fill, out VisualElement container)
+        {
+            stroke = null; fill = null; container = null;
+            var pool = underLayer ? _underLabels : _labels;
+            for (int i = 0; i < pool.Count; i++)
+            {
+                var pl = pool[i];
+                if (pl.Used && string.Equals(pl.Text, text, StringComparison.Ordinal))
+                {
+                    stroke = pl.Stroke;
+                    fill = pl.Fill;
+                    container = pl.Container;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>EditMode inspection of the staggered soft-SDF ring copies on an active watermark label.</summary>
+        public bool TryGetActiveWatermarkCopiesForTest(string text, out Label[] ringCopies)
+        {
+            ringCopies = null;
+            for (int i = 0; i < _underLabels.Count; i++)
+            {
+                var pl = _underLabels[i];
+                if (pl.Used && pl.Watermark && string.Equals(pl.Text, text, StringComparison.Ordinal))
+                {
+                    ringCopies = pl.WatermarkCopies;
+                    return ringCopies != null;
+                }
             }
             return false;
         }
@@ -2872,7 +3091,7 @@ namespace FFXU.Modding
             return false;
         }
 
-        internal void Dispose()
+        public void Dispose()
         {
             _groups.Clear(); _bars.Clear(); _plates.Clear(); _texts.Clear(); _groupsByKey.Clear();
             _detached.Clear();
