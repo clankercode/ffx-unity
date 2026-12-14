@@ -551,6 +551,8 @@ public sealed class GameStateView
             if (Vector3.Distance(prevRoot.Origin, curRoot.Origin) <= maxDist && Quaternion.Angle(prevRot, curRot) <= maxDeg)
             {
                 var prevScale = StateView3D.RootScale(p.World);
+                if (PoseBlend.OtherHand(prevScale, curScale))
+                    continue;
                 _previousOf[i] = p;
                 _prevRoots[i] = prevRoot;
                 _prevRots[i] = prevRot;
@@ -755,7 +757,13 @@ public sealed class GameStateView
         float sx = float.IsFinite(rootScale.x) && Mathf.Abs(rootScale.x) > 1e-3f ? Mathf.Abs(rootScale.x) : 1f;
         float sy = float.IsFinite(rootScale.y) && Mathf.Abs(rootScale.y) > 1e-3f ? Mathf.Abs(rootScale.y) : 1f;
         float sz = float.IsFinite(rootScale.z) && Mathf.Abs(rootScale.z) > 1e-3f ? Mathf.Abs(rootScale.z) : 1f;
-        Vector3 sc = new Vector3(localBounds.center.x * sx, localBounds.center.y * sy, localBounds.center.z * sz);
+        // Lane B339: when rootBasis is a proper rotation (det >= 0, e.g. from Quaternion) and rootScale carries a
+        // negative determinant, preserve scale signs on the centre offset so it lands on the reflected side of origin.
+        // When rootBasis itself already holds the reflection (det < 0, direct FieldTransform), use positive magnitudes.
+        float csx = rootBasis.Determinant() < 0f || rootScale.x >= 0f ? sx : -sx;
+        float csy = rootBasis.Determinant() < 0f || rootScale.y >= 0f ? sy : -sy;
+        float csz = rootBasis.Determinant() < 0f || rootScale.z >= 0f ? sz : -sz;
+        Vector3 sc = new Vector3(localBounds.center.x * csx, localBounds.center.y * csy, localBounds.center.z * csz);
         Vector3 se = new Vector3(localBounds.extents.x * sx, localBounds.extents.y * sy, localBounds.extents.z * sz);
         float maxAxis = Mathf.Max(se.x, Mathf.Max(se.y, se.z));
         float minBend = maxAxis * FrustumBendRatio;
@@ -897,7 +905,9 @@ public sealed class GameStateView
                 if (_hasLocalBounds[i])
                 {
                     Vector3 scale = p != null && !_rootStatic[i]
-                        ? Vector3.Lerp(_prevScales[i], _curScales[i], alpha)
+                        ? (PoseBlend.OtherHand(_prevScales[i], _curScales[i])
+                            ? (PoseBlend.PickFirst(alpha) ? _prevScales[i] : _curScales[i])
+                            : Vector3.Lerp(_prevScales[i], _curScales[i], alpha))
                         : _curScales[i];
                     inFrustum = InPaddedFrustum(_frustumPlanes, root.Origin, in root.Basis, scale, _localBounds[i]);
                 }

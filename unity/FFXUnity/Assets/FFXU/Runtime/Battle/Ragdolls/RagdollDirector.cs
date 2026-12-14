@@ -779,7 +779,7 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 {
                     aeon.State = 2;
                     var p = GameStateView.FieldPoint(a.Position);
-                    float size = StateView3D.RootScale(a.World).y * 30f;
+                    float size = Mathf.Abs(StateView3D.RootScale(a.World).y) * 30f;
                     Blast(new Vector3(p.x, FloorHeight, p.z), size * 2.2f, 1.2f * UnitsPerMetre + size * .15f, $"the aeon {a.Model} lands (its body {low:F1} above the floor)");
                 }
                 _aeons[a.Slot] = aeon;
