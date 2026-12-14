@@ -380,5 +380,25 @@ namespace FFXU.Tests
             Assert.That(_told[_told.Count - 1], Is.False, "the game is told the focus the window really has");
             Assert.That(host.HoldAutoInput(new object(), true), Is.False, "no hold is taken again this session");
         }
+
+        // ---- cost: a hold that stays asks nothing of the frame ----
+
+        [Test]
+        public void AHoldThatStaysAllocatesNothingFrameAfterFrame()
+        {
+            // the brief's "no per-frame allocations": a run asks for its hold once a frame, and while nothing changes the
+            // answer is one lookup in the host's set (the counter is the shared one the frame's numbers use)
+            if (FFXU.Runtime.Allocation.AllocCounter.TotalBytes() < 0) Assert.Ignore(FFXU.Runtime.Allocation.AllocCounter.NotMeasurable);
+            var host = Host(false);
+            var run = new AutoInputHold("the test run");
+            run.Sync(host, true);
+            run.Sync(host, false);
+            long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            for (int i = 0; i < 20000; i++) run.Sync(host, true); // held, and asked to stay so
+            for (int i = 0; i < 20000; i++) run.Sync(host, false); // not held, and asked to stay so
+            long bytes = FFXU.Runtime.Allocation.AllocCounter.Since(before);
+            Assert.That(run.Held, Is.True, "still held by the run");
+            Assert.That(bytes, Is.LessThan(1024), $"40,000 asks of an unchanged hold allocated {bytes} B");
+        }
     }
 }
