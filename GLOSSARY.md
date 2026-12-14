@@ -9,7 +9,7 @@ Words with a fixed meaning in FFXU's briefs, backlog and owner notes.
   list is kept in the code and in `docs/lanes/BACKLOG.md`, and grows as more are found.
 - **Classic / Remastered**: the two looks. Classic draws the room as the game does; Remastered is FFXU's own lighting
   and effects on top.
-- **Own camera modes**: Third person, First person and Free, chosen in the operations menu (`\` twice). "Game" is
+- **Own camera modes**: Third person, First person and Free, chosen in the operations menu (`\`). "Game" is
   the game's own camera.
 - **Owner check**: something for the owner to try in a progress build, listed in `docs/lanes/OWNER-CHECKS.md`.
 - **Progress build**: the hourly Linux build in `<progress>/NNN-slug/`, made when new work has landed.
