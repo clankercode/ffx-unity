@@ -80,6 +80,19 @@ namespace FFXU.Runtime.UI.Cloister
         private double _nameEntrySubmittedAt = double.NegativeInfinity;
         private int _wantRoom, _wantStory, _maxStory, _battleWait;
         private string? _flagError;
+        /// <summary>
+        /// Lane B321 review: <c>--cloister-menu-confirm</c> with <c>--cloister-linger</c>. After a boss the game shows its battle results (menu slot
+        /// <c>0x11</c>) and waits for Confirm. The scene after Spectral Keeper opens them from its script (menu
+        /// <c>0x40010100</c>) after a fade to black, so a run that presses nothing sits at story 2780. With the flag the
+        /// linger logs the open menu slots and the grid, and presses Confirm once a second while either is open, as a
+        /// player does at the battle results.
+        /// </summary>
+        private bool _menuConfirm;
+        private uint _menuMaskSeen;
+        private bool _gridSeen;
+        private int _menuTaps;
+        private double _nextMenuTap;
+        private const int ConfirmScan = CutsceneSkip.ConfirmScan;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -98,6 +111,8 @@ namespace FFXU.Runtime.UI.Cloister
             _wantStory = GameSettings.Int("cloister-expect-story", 0);
             _flagError = ReadFlag("cloister-expect-room", 1, out _wantRoom) ?? ReadFlag("cloister-max-story", 1, out _maxStory)
                 ?? ReadFlag("cloister-expect-battle", 1, out _battleWait);
+            _menuConfirm = GameSettings.Flag("cloister-menu-confirm");
+            if (_menuConfirm) Debug.Log("ffx selftest-cloister: --cloister-menu-confirm on");
             if (GameSettings.Arg("cloister-walk") is { Length: > 0 } walkArg)
             {
                 foreach (var raw in walkArg.Split(','))
@@ -1157,11 +1172,42 @@ namespace FFXU.Runtime.UI.Cloister
                 _lingerRoom = st.Room;
                 _lingerStory = st.Story;
             }
+            if (_menuConfirm) TickGameMenu(s, now);
             if (now < _lingerUntil) return;
             if (_shotsDir != null) ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "linger-end.png"));
             _lingerUntil = double.MaxValue;
             StartCoroutine(FinishNextFrame($"{_lingerPass}; after linger: room {st.Room} story {st.Story}"));
         }
+
+        /// <summary>
+        /// Logs the game's open menu slots and whether the Sphere Grid is open each time either changes, and presses
+        /// Confirm about once a second while one of them is open (<see cref="MenuTapDue"/>), until both are gone.
+        /// </summary>
+        private void TickGameMenu(Snapshot s, double now)
+        {
+            uint mask = s.Menus.MainMask;
+            bool grid = s.SphereGrid.Open;
+            if (mask != _menuMaskSeen || grid != _gridSeen)
+            {
+                Debug.Log($"ffx selftest-cloister linger: game menu slots 0x{_menuMaskSeen:x}->0x{mask:x} grid {_gridSeen}->{grid} after {_menuTaps} confirm tap(s)");
+                _menuMaskSeen = mask;
+                _gridSeen = grid;
+            }
+            if (!MenuTapDue(mask, grid, now, _nextMenuTap)) return;
+            if (GameHost.Instance is { } host && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+            {
+                _menuTaps++;
+                _nextMenuTap = now + 1.0;
+            }
+        }
+
+        /// <summary>
+        /// A Confirm tap is due while at least one game menu slot is open (<paramref name="mask"/>:
+        /// <c>Menus.MainMask</c>) or the Sphere Grid is (<paramref name="gridOpen"/>), and the last tap was sent
+        /// before <paramref name="nextTap"/>.
+        /// </summary>
+        internal static bool MenuTapDue(uint mask, bool gridOpen, double now, double nextTap) =>
+            (mask != 0 || gridOpen) && now >= nextTap;
 
         private IEnumerator FinishNextFrame(string detail)
         {
