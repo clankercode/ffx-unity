@@ -99,9 +99,11 @@ impl Boundary {
     fn wait_at_frame(&self, shared: &Shared) {
         let mut state = self.state();
         let mut held_at = None;
+        let mut held_wall_at = None;
         while state.requested && !state.stopping && state.steps == 0 && state.pending.is_empty() {
             state.parked = true;
             held_at.get_or_insert_with(|| shared.clock.now());
+            held_wall_at.get_or_insert_with(Instant::now);
             // Host-level cancellation can happen without going through Game::stop.
             state = self
                 .wake
@@ -121,6 +123,9 @@ impl Boundary {
             state.ready.append(&mut pending);
             if let Some(since) = held_at.filter(|_| shared.clock.is_real()) {
                 discount_hold(shared, shared.clock.now() - since);
+            }
+            if let Some(since_wall) = held_wall_at.filter(|_| shared.clock.is_real()) {
+                crate::input_timing::discount_wall_hold(since_wall.elapsed());
             }
         }
     }
@@ -1128,6 +1133,9 @@ fn run_game(
     census.track("dream", &mut table, crate::dream::register); // lane B23: the flashback filter's quads
     census.track("shatter", &mut table, crate::shatter::register); // lane B23: the battle-entry transition's pieces
     census.track("abi/pickups", &mut table, crate::abi::pickups::register);
+    crate::input_timing::reset(); // lane B333: fresh real-time input clock and TOGetPadStatus tracker
+    census.track("input_timing", &mut table, crate::input_timing::register); // lane B333: real-time input repeat clock & edge continuity
+    census.track("input_trace", &mut table, crate::input_trace::register); // lane B333: opt-in per-pad-tick trace (FFXU_INPUT_TRACE=1 only)
     census.track("msg_skip", &mut table, crate::msg_skip::register); // lane B98: message lock diagnostics and fast dismiss
     census.track("ap_share", &mut table, crate::ap_share::register); // optional full-party AP share at battle end
     census.track("host_cost", &mut table, crate::host_cost::register); // lane N3: only with FFXU_HOST_COST=1
