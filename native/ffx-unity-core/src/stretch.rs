@@ -1201,8 +1201,37 @@ mod tests {
         let mut s = Stretcher::new(BLOCK);
         let cap = s.out.capacity();
         for (i, b) in input.chunks(2 * BLOCK).enumerate() {
-            s.process(b, [0.25, 0.5, 1.0, 2.0, 8.0][i % 5]);
+            s.process(b, [0.25, 0.5, 1.0, 2.0, 8.0, 12.0, 16.0, 20.0][i % 8]);
+            assert!(s.out.iter().all(|x| x.is_finite()), "block {i}");
         }
         assert_eq!(s.out.capacity(), cap);
+    }
+
+    /// Lane B318 review: stretching voices/effects at ×12, ×16 and above-range (clamped to ×16) produces finite,
+    /// bounded samples, scales length accurately, flushes cleanly back to 1×, and never reallocates.
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn stretching_at_12x_and_16x_is_finite_bounded_and_flushes_cleanly() {
+        let input = sine(220.0, 4.0);
+        let in_frames = input.len() / 2;
+        for (rate, effective) in [(12.0, 12.0), (16.0, 16.0), (20.0, 16.0)] {
+            let mut s = Stretcher::new(BLOCK);
+            let cap = s.out.capacity();
+            let mut out_frames = 0usize;
+            for b in input.chunks(2 * BLOCK) {
+                s.process(b, rate);
+                assert!(s.out.iter().all(|x| x.is_finite() && x.abs() <= 1.2), "×{rate}: bad sample");
+                out_frames += s.out.len() / 2;
+            }
+            // flush back to 1× with a trailing block
+            let tail = &input[..2 * BLOCK];
+            s.process(tail, 1.0);
+            assert!(s.out.iter().all(|x| x.is_finite() && x.abs() <= 1.2), "×{rate}: bad flush sample");
+            assert!(!s.active());
+            assert_eq!(s.out.capacity(), cap, "×{rate}: output buffer grew");
+            let want = in_frames as f64 / effective;
+            let tol = (2 * MAX_PERIOD) as f64;
+            assert!((out_frames as f64 - want).abs() <= tol, "×{rate}: {out_frames} vs {want:.0} ± {tol:.0}");
+        }
     }
 }
