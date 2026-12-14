@@ -22,7 +22,7 @@
  *   +24 LE32 IEEE-754 float g  (shade tint G, default 1.0)
  *   +28 LE32 IEEE-754 float b  (shade tint B, default 1.0)
  *
- * The last eight updates are kept; one no longer or not yet kept is answered
+ * The last 32 updates are kept; one no longer or not yet kept is answered
  * with the nearest. Returns 1, or 0 with an empty buffer when none is recorded
  * or out is NULL. The result has its own storage: it stays valid until the
  * next call of this function. */
