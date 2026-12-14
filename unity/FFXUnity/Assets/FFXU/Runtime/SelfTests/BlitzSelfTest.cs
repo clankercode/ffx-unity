@@ -75,6 +75,7 @@ namespace FFXU.Runtime.SelfTests
         private bool _drillPicked;
         private bool _kickoffLogged;
         private bool _sleep, _sleepDone, _realSleepShot; // lane B362: --blitz-sleep and whether its drill ran
+        private bool _diagonals, _diagonalsDone; // lane B366: --blitz-diagonals 8-direction probe
         private int _exhibition = -1; // lane B362: --blitz-exhibition=TEAM (0..4 in bltz0200 msg 8)
         private string _asleepKey = "";
         private long _matchKey = -1;
@@ -170,6 +171,7 @@ namespace FFXU.Runtime.SelfTests
             _menus = GameSettings.Flag("blitz-menus");
             _markAll = GameSettings.Flag("blitz-mark-all"); // lane B283
             _sleep = GameSettings.Flag("blitz-sleep"); // lane B362: the sleep marker's drill, which ends the run
+            _diagonals = GameSettings.Flag("blitz-diagonals"); // lane B366: 8-direction keyboard/pad probe
             _exhibition = GameSettings.Int("blitz-exhibition", -1);
             if (GameSettings.Arg("blitz-test-line") is { Length: > 0 } testLine) _testLine = testLine;
             if (GameSettings.Arg("blitz-battle") is { Length: > 0 } battleArg)
@@ -337,6 +339,14 @@ namespace FFXU.Runtime.SelfTests
                 {
                     _sleepDone = true;
                     yield return SleepDrill(ui.Blitz);
+                }
+                // lane B366: 8-direction keyboard and gamepad probe once a match is running (--blitz-diagonals)
+                if (_diagonals && !_diagonalsDone && ui != null && s.World.Map == MatchRoom && !s.World.Battle
+                    && SleepDrillReady(ui.Blitz.State, ui.Blitz.Shown, s.World.Fading))
+                {
+                    _diagonalsDone = true;
+                    yield return DiagonalsDrill(host, ui);
+                    yield break;
                 }
                 if (openFor >= ChoiceHoldUpdates / 2 && !_choiceShot && sawMatch)
                 {
