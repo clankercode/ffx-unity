@@ -532,7 +532,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public string Hint = "";
         public string BackLabel = "Back";
 
-        public void Build(OverdriveMenuState s, Snapshot? snap, IStatusOverdriveText text, int inspectedModeId = -1)
+        public void Build(OverdriveMenuState s, Snapshot? snap, IStatusOverdriveText text, int inspectedModeId = -1, int hoveredTechIndex = -1)
         {
             ChrId = s.ChrId;
             IsAeon = s.IsAeon;
@@ -622,6 +622,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             Techs.Clear();
             string focusedTechHelp = "";
+            string hoveredTechHelp = "";
             int totalTechs = Math.Min(s.TechCount, OverdriveMenuState.MaxTechs);
             for (int i = 0; i < totalTechs; i++)
             {
@@ -644,6 +645,7 @@ namespace FFXU.Runtime.UI.FieldMenu
                     hp = text.KernelHelp(t.Id);
                 }
                 if (focused && !string.IsNullOrEmpty(hp)) focusedTechHelp = hp;
+                if (i == hoveredTechIndex && t.IsLearned && !string.IsNullOrEmpty(hp)) hoveredTechHelp = hp;
                 Techs.Add(new OverdriveTechItem
                 {
                     FlatIndex = i,
@@ -658,9 +660,10 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             string gameHelp = text.Raw(s.Help);
             HelpLine = !string.IsNullOrEmpty(inspectedModeHelp) ? inspectedModeHelp
+                : (!string.IsNullOrEmpty(hoveredTechHelp) ? hoveredTechHelp
                 : (!string.IsNullOrEmpty(focusedModeHelp) ? focusedModeHelp
                 : (!string.IsNullOrEmpty(focusedTechHelp) ? focusedTechHelp
-                : gameHelp));
+                : gameHelp)));
 
             BackLabel = Focus is OverdriveFocus.ModesList or OverdriveFocus.OverdrivesList ? "Back to Tabs" : "Back";
             Hint = Focus switch
@@ -671,7 +674,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             };
         }
 
-        public static ulong ChangeKey(OverdriveMenuState s, Snapshot? snap, bool classic, bool compact, int inspectedModeId)
+        public static ulong ChangeKey(OverdriveMenuState s, Snapshot? snap, bool classic, bool compact, int inspectedModeId, int hoveredTechIndex = -1)
         {
             ulong h = 14695981039346656037UL;
             Mix(ref h, s.Flags);
@@ -711,6 +714,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             Mix(ref h, compact ? 1u : 0u);
             Mix(ref h, snap != null ? (uint)snap.World.Language : 0u);
             Mix(ref h, (uint)(inspectedModeId + 2));
+            Mix(ref h, (uint)(hoveredTechIndex + 2));
             StatusPageModel.MixMemberName(ref h, snap, s.ChrId);
             return h;
         }
