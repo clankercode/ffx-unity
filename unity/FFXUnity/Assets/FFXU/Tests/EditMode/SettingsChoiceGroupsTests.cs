@@ -340,10 +340,44 @@ namespace FFXU.Tests
             }
         }
 
-        [TestCase(1280, 720)]
-        [TestCase(1920, 1080)]
-        public void EveryChoiceRowFitsItsLabelsWithoutTruncationOnEveryPage(int width, int height)
+        [Test]
+        public void AntiAliasingShowsMsaaUnavailableNoteWhenDeviceLacksMsaa()
         {
+            if (AntiAliasingSettings.MsaaSupported) Assert.Ignore("requires non-MSAA device (batchmode/Null or OpenGL without depth resolve)");
+            UserSettings.Current.AntiAliasing = (int)AntiAliasingMode.Msaa4x;
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.GraphicsPage);
+            Assert.That(options.TryRowTextForTest(OptionsPanel.GraphicsPage, "Anti-aliasing", out string text), Is.True);
+            Assert.That(text, Does.Contain("MSAA unavailable"));
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: true, effective: false, commandLinePinned: false), Is.EqualTo("Off (this run)"));
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: false, effective: true, commandLinePinned: false), Is.EqualTo("On (this run)"));
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: true, effective: true, commandLinePinned: false), Is.Null);
+            Assert.That(OptionsPanel.LuaModsStatusNote(saved: true, effective: false, commandLinePinned: true), Is.Null);
+        }
+
+        [TestCase(1024, 768, 1.0f, false)]
+        [TestCase(1024, 768, 1.62f, false)]
+        [TestCase(1024, 768, 1.62f, true)]
+        [TestCase(1280, 720, 1.0f, false)]
+        [TestCase(1280, 720, 1.62f, false)]
+        [TestCase(1280, 720, 1.62f, true)]
+        [TestCase(1920, 1080, 1.0f, false)]
+        [TestCase(1920, 1080, 1.62f, false)]
+        [TestCase(1920, 1080, 1.62f, true)]
+        [TestCase(2560, 1080, 1.0f, false)]
+        [TestCase(2560, 1080, 1.62f, false)]
+        [TestCase(2560, 1080, 1.62f, true)]
+        public void EveryChoiceRowFitsItsLabelsWithoutTruncationOnEveryPage(int width, int height, float uiScale, bool classic)
+        {
+            LiveLook.ResetForTest(classic: classic, pinned: classic);
+            InterfaceScale.WindowForTest = new Vector2Int(width, height);
+            UserSettings.Current.UiScale = uiScale;
+            float panelScale = InterfaceScale.Panel(uiScale, width, height);
+            float ppu = InterfaceScale.PixelsPerUnit(width, height);
+            int logicalW = Mathf.RoundToInt(width / (ppu * panelScale));
+            int logicalH = Mathf.RoundToInt(height / (ppu * panelScale));
+
             // Seed Mods page with boss-bars' real settings (including long labels like "Only with Sensor/Scan" and "Crimson Radiance")
             ModsPage.SetCards(new[]
             {
@@ -368,7 +402,7 @@ namespace FFXU.Tests
                 },
             }, Array.Empty<ModsPage.Row>(), "1 of 1 mods running.");
 
-            using var panel = new MenuPanel(width, height);
+            using var panel = new MenuPanel(logicalW, logicalH);
             var go = new GameObject("layout test");
             PauseView view = null;
             try
@@ -381,6 +415,7 @@ namespace FFXU.Tests
                 // Show Anime4K quality row too so even conditional visible: rows are checked
                 UserSettings.Current.Upscale.Kind = UpscalerKind.Anime4k;
                 options.Show(null, null);
+                view.FitShell();
 
                 // Expand boss-bars so its choice rows are laid out too
                 options.SetCategory(OptionsPanel.ModsPageIndex);
@@ -392,13 +427,14 @@ namespace FFXU.Tests
                 for (int page = 0; page < options.PageCount; page++)
                 {
                     options.SetCategory(page);
+                    view.FitShell();
                     panel.Layout();
                     foreach (var row in options.ChoiceRowsOnPageForTest(page))
                     {
                         if (row.Root.resolvedStyle.display == DisplayStyle.None) continue;
                         checkedRows++;
                         string report = row.LayoutReport(out bool fits);
-                        if (!fits) failures.Add($"[{width}x{height} {OptionsPanel.Categories[page]} / {row.Name}] {report}");
+                        if (!fits) failures.Add($"[{width}x{height}@{uiScale:0.##} {(classic ? "Classic" : "Remastered")} ({logicalW}x{logicalH}) {OptionsPanel.Categories[page]} / {row.Name}] {report}");
                     }
                 }
                 Assert.That(checkedRows, Is.GreaterThanOrEqualTo(50), "expected all migrated Settings + mod choice rows to be laid out and verified");
@@ -406,6 +442,7 @@ namespace FFXU.Tests
             }
             finally
             {
+                InterfaceScale.WindowForTest = default;
                 view?.Dispose();
                 UnityEngine.Object.DestroyImmediate(go);
             }

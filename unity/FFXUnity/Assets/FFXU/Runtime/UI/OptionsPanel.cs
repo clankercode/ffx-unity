@@ -345,7 +345,7 @@ namespace FFXU.Runtime.UI
                     _prefs.AntiAliasing = i;
                     ApplyGraphics(Run());
                 }, commandLine: aaCommandLine, enabled: !Looks.LiveLook.ClassicOnly, enabledWhen: () => !Looks.LiveLook.Classic,
-                statusText: () => Looks.LiveLook.Classic ? "Off (Classic look)" : null);
+                statusText: () => AntiAliasingStatusNote((_run ?? Run()).AntiAliasing, Looks.LiveLook.Classic, aaMsaa));
             // lane B45 (upscalers): Settings > Graphics > Upscalers section
             SectionHeader(GraphicsPage, "Upscalers");
             ChoiceRow(GraphicsPage, "Upscaler", Looks.Upscale.UpscaleSettings.UpscalerNames,
@@ -660,6 +660,17 @@ namespace FFXU.Runtime.UI
             });
             _rows[page].Add(row); _pages[page].Add(button);
         }
+
+        internal static string AntiAliasingStatusNote(int setting, bool classic, bool msaaSupported)
+        {
+            if (classic) return "Off (Classic look)";
+            var requested = (Looks.AntiAliasing.AntiAliasingMode)Looks.AntiAliasing.AntiAliasingSettings.Clamp(setting);
+            return Looks.AntiAliasing.AntiAliasingSettings.ResolveForDevice(requested, msaaSupported) != requested
+                ? "MSAA unavailable" : null;
+        }
+
+        internal static string LuaModsStatusNote(bool saved, bool effective, bool commandLinePinned) =>
+            !commandLinePinned && effective != saved ? (effective ? "On (this run)" : "Off (this run)") : null;
 
         private static int UnfocusedCapIndex(int cap)
         {
@@ -1891,10 +1902,14 @@ namespace FFXU.Runtime.UI
                 _pages[page].Clear();
                 _rows[page].Clear();
                 _modsTopRows.Clear();
+                bool modsCliPinned = GameSettings.Flag("no-mods") || GameSettings.Flag("mods");
                 ChoiceRow(page, "Lua mods", OffOnLabels,
                     () => UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated) ? 1 : 0,
-                    i => { if (GameSettings.Flag("no-mods") || GameSettings.Flag("mods")) return; _prefs.Mods = i != 0; },
-                    commandLine: GameSettings.Flag("no-mods") || GameSettings.Flag("mods"));
+                    i => { if (modsCliPinned) return; _prefs.Mods = i != 0; },
+                    commandLine: modsCliPinned,
+                    statusText: () => LuaModsStatusNote(_prefs.Mods,
+                        UserSettings.ModsForRun(_prefs.Mods, GameSettings.Arg, GameSettings.Flag, UserSettings.Automated),
+                        modsCliPinned));
                 _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
                 _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
                 // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
