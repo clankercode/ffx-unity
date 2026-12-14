@@ -1682,7 +1682,8 @@ sins02, mtgz00, guad00, kino02, bika04, bsil01, guad06; and the three shatter-ef
 
 Each change of the game's refusal is logged once: `ffxu speed-up: the game refuses catch-up (REASON, level hash H);
 xS folds the ticks as the booster does`, or `... kept at x1.00`, and `ffxu speed-up: the game allows catch-up again`.
-`FFXU_SPEED_UP_REFUSALS=1` keeps the game's answer at every speed (the before of an A/B). Measure a room with
+`--speed-up-refusals` (sets `FFXU_SPEED_UP_REFUSALS=1`, which a player run through `tools/test-box.sh (not published)` can't be given)
+keeps the game's answer at every speed (the before of an A/B). Measure a room with
 `--selftest-host-cost=SAVE@1,SAVE@2,SAVE@4` (`speed_up_yes` / `speed_up_no` count the answers the game's sync got).
 
 ## Mini-games at x1 (lanes B163, B170, B177; blitzball out since B190)
