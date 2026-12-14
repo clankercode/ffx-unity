@@ -172,7 +172,7 @@ namespace FFXU.Runtime.Rooms3D
         /// Advances the build (a few planes a frame, never on the frame the room loads) and decides whether the rebuild
         /// draws: Remastered, built, a camera for the scene shown, and the game's live camera on it.
         /// </summary>
-        public void Tick(Api.Snapshot s, GameStateView.CameraFrame c, Camera? camera, bool classic, float far)
+        public void Tick(Api.Snapshot s, GameStateView.CameraFrame c, Camera? camera, bool classic, float far, bool layersDrawn = true)
         {
             if (_failed) { SetDrawing(false, Why); return; }
             if (_loading != null)
@@ -205,6 +205,7 @@ namespace FFXU.Runtime.Rooms3D
             }
             if (classic) { SetDrawing(false, "Classic look"); return; }
             if (ForceFlat) { SetDrawing(false, "flat forced (a check)"); return; }
+            if (!layersDrawn) { SetDrawing(false, "2D layers unlinked"); return; }
             int scene = s.Layers.Valid ? s.Layers.Scene : 0;
             if (_data == null || !_data.Cameras.TryGetValue(scene, out var sc)) { SetDrawing(false, $"no camera for scene {scene}"); return; }
             if (s.Camera.Squeezed != _squeezed || Mathf.Abs(s.Camera.MapPan - _mapPan) > 1e-4f)
