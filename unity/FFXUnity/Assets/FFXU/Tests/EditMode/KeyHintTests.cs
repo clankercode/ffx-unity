@@ -39,9 +39,9 @@ namespace FFXU.Tests
             Assert.That(rows, Is.Not.Null);
             Assert.That(rows.Count, Is.EqualTo(2));
             Assert.That(rows[0].Code, Is.EqualTo((byte)'3'), "Square");
-            Assert.That(rows[0].Words, Is.EqualTo(": Surface"));
+            Assert.That(rows[0].Words, Is.EqualTo("Surface"));
             Assert.That(rows[1].Code, Is.EqualTo((byte)'2'), "Cross");
-            Assert.That(rows[1].Words, Is.EqualTo(": Dive"));
+            Assert.That(rows[1].Words, Is.EqualTo("Dive"));
 
             // a sentence with a key in it, two keys on a line, another code, a long line, nothing: text, not a hint
             Assert.That(KeyHintRows.Parse("Press {0b:32} to dive."), Is.Null, "words before the key");
@@ -59,8 +59,49 @@ namespace FFXU.Tests
             KeyHintRows arrows = KeyHintRows.Parse("{0b:44}: Go down.  \n\n{0b:48}: Go up.");
             Assert.That(arrows, Is.Not.Null);
             Assert.That(arrows.Count, Is.EqualTo(2));
-            Assert.That(arrows[0].Words, Is.EqualTo(": Go down."));
-            Assert.That(arrows[1].Words, Is.EqualTo(": Go up."));
+            Assert.That(arrows[0].Words, Is.EqualTo("Go down."));
+            Assert.That(arrows[1].Words, Is.EqualTo("Go up."));
+        }
+
+        [Test]
+        public void RuleRejectsForeignSentencesAndEmptyPromptsAndStripsSeparator()
+        {
+            // Japanese tutorial/blitzball sentences start with {0b:xx} followed directly by a particle, no separator
+            Assert.That(KeyHintRows.Parse("{09:30}{0b:30}\u3092\u62bc\u3057\u3066\u304f\u3060\u3055\u3044"), Is.Null,
+                "Japanese blitzball tutorial sentence");
+            Assert.That(KeyHintRows.Parse("{09:30}{0b:31}\u3092\u62bc\u3059\u3068\u2026\u2026"), Is.Null,
+                "Japanese menu tutorial sentence");
+            // Jecht Shot button-only prompts and colon-only lines have no words after the key
+            Assert.That(KeyHintRows.Parse("{09:30}{0b:31}"), Is.Null, "button-only QTE prompt");
+            Assert.That(KeyHintRows.Parse("{0b:31}:   "), Is.Null, "colon with no words");
+
+            // Genuine hints across languages: colon, full-width colon, ASCII space, full-width space, no space after colon
+            var jp = KeyHintRows.Parse("{09:30}\n{0a:41}{0b:33}\uff1a\u5730\u4e0a\u306b\u623b\u308b\n{0b:32}\uff1a\u3082\u3050\u308b{0a:41}");
+            Assert.That(jp, Is.Not.Null);
+            Assert.That(jp.Count, Is.EqualTo(2));
+            Assert.That(jp[0].Words, Is.EqualTo("\u5730\u4e0a\u306b\u623b\u308b"));
+            Assert.That(jp[1].Words, Is.EqualTo("\u3082\u3050\u308b"));
+
+            var jpSpace = KeyHintRows.Parse("{09:30}\n{0b:41}\u3000\u7fbd\u6570\uff0b\n{0b:44}\u3000\u7fbd\u6570\uff0d\n{0b:31}\u3000\u6c7a\u5b9a");
+            Assert.That(jpSpace, Is.Not.Null);
+            Assert.That(jpSpace.Count, Is.EqualTo(3));
+            Assert.That(jpSpace[0].Words, Is.EqualTo("\u7fbd\u6570\uff0b"));
+
+            var de = KeyHintRows.Parse("{09:30}\n{0a:41}{0b:33} Zur\u00fcck zum Schiff\n{0b:32} Tauchen{0a:41}");
+            Assert.That(de, Is.Not.Null);
+            Assert.That(de[0].Words, Is.EqualTo("Zur\u00fcck zum Schiff"));
+            Assert.That(de[1].Words, Is.EqualTo("Tauchen"));
+
+            var tight = KeyHintRows.Parse("{09:30}\n{0b:31}:Check");
+            Assert.That(tight, Is.Not.Null);
+            Assert.That(tight[0].Words, Is.EqualTo("Check"));
+
+            // Non-hint dialogue allocates nothing in Parse (fast path before List/StringBuilder)
+            KeyHintRows.Parse("Just dialogue.");
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 64; i++) KeyHintRows.Parse("Just dialogue.");
+            long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(delta, Is.EqualTo(0), "ordinary dialogue allocates nothing in KeyHintRows.Parse");
         }
 
         [Test]
@@ -106,7 +147,7 @@ namespace FFXU.Tests
                 Assert.That(view.KeyHintForTest(15, out var badges, out var words), Is.True,
                     "the swim hint is drawn as a block of key badges");
                 Assert.That(Texts(badges), Is.EqualTo(new[] { "Z", "X" }), "the keyboard's keys for Square and Cross");
-                Assert.That(Texts(words), Is.EqualTo(new[] { ": Surface", ": Dive" }));
+                Assert.That(Texts(words), Is.EqualTo(new[] { "Surface", "Dive" }));
                 Assert.That(badges[0].ClassListContains("message-key"), Is.True, "a badge, the intro skip hint's look");
 
                 ButtonGlyphs.UseForTest(PromptDevice.Xbox);

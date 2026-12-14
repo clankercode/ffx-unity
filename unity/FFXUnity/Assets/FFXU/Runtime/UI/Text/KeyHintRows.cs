@@ -1,14 +1,16 @@
 // FFXU (lane B361, swim-hint): a game text that names keys, as rows of a key badge and the words after it.
+using System;
 using System.Collections.Generic;
 using System.Text;
 
 namespace FFXU.Runtime.UI.Text
 {
     /// <summary>
-    /// A key hint: a short game text whose every line is one button icon (<c>{0b:c}</c>, <see cref="ButtonCodes"/>)
-    /// and the words after it, as Baaj's swim hint (Square: Surface, Cross: Dive). Lane B361: the owner found its
-    /// keys drawn as marked-up letters and its lines not aligned, so such a window is drawn as one left-aligned
-    /// block, each line a key badge (<see cref="ButtonGlyphs"/>: the player's bindings and pad) and its words.
+    /// A key hint: a short game text whose every line is one button icon (<c>{0b:c}</c>, <see cref="ButtonCodes"/>),
+    /// a separator (<c>:</c>, <c>：</c> or space) and the words after it, as Baaj's swim hint (Square: Surface, Cross:
+    /// Dive). Lane B361: the owner found its keys drawn as marked-up letters and its lines not aligned, so such a
+    /// window is drawn as one left-aligned block, each line a key badge (<see cref="ButtonGlyphs"/>: the player's
+    /// bindings and pad) and its words.
     /// </summary>
     internal sealed class KeyHintRows
     {
@@ -16,7 +18,7 @@ namespace FFXU.Runtime.UI.Text
         internal const int MaxLines = 6;
         internal const int MaxLineChars = 48;
 
-        /// <summary>A line: the code of its button icon, and the words after it (trimmed).</summary>
+        /// <summary>A line: the code of its button icon, and the words after it (separator stripped, trimmed).</summary>
         internal readonly struct Line
         {
             internal readonly byte Code;
@@ -31,21 +33,24 @@ namespace FFXU.Runtime.UI.Text
         private KeyHintRows(List<Line> lines) => Lines = lines.ToArray();
 
         /// <summary>
-        /// The key hint in <paramref name="raw"/>, or null: every non-empty line must begin with a button icon
-        /// FFXU knows and hold nothing but words after it (blank lines are skipped), and there must be no other
-        /// code (another colour, a pen, a pause): a sentence with a key in it stays the text it is.
+        /// The key hint in <paramref name="raw"/>, or null: every non-empty line must begin with a button icon FFXU
+        /// knows, followed by a separator (<c>:</c>, <c>：</c> or space) and non-empty words (blank lines are skipped),
+        /// with no other code (another colour, a pen, a pause): a sentence with a key in it (including Japanese
+        /// sentences where a particle directly follows the button icon) and button-only prompts stay as text.
+        /// Allocates nothing when <paramref name="raw"/> holds no button icon token.
         /// </summary>
         internal static KeyHintRows Parse(string raw)
         {
-            if (string.IsNullOrEmpty(raw)) return null;
+            if (string.IsNullOrEmpty(raw) || raw.IndexOf("{0b:", StringComparison.Ordinal) < 0) return null;
             var lines = new List<Line>();
             var words = new StringBuilder();
             byte code = 0;
-            bool keyed = false, bad = false, touched = false;
+            bool keyed = false, sep = false, bad = false, touched = false;
             int n = raw.Length;
             for (int i = 0; i <= n; i++)
             {
                 char c = i < n ? raw[i] : '\n';
+                if (c == '\r') continue;
                 if (c == '{')
                 {
                     int close = raw.IndexOf('}', i + 1);
@@ -61,21 +66,33 @@ namespace FFXU.Runtime.UI.Text
                 {
                     if (touched)
                     {
-                        if (!keyed || words.Length > MaxLineChars || lines.Count == MaxLines) bad = true;
-                        else lines.Add(new Line(code, words.ToString().TrimEnd()));
+                        string trimmed = words.ToString().TrimEnd();
+                        if (!keyed || !sep || trimmed.Length == 0 || trimmed.Length > MaxLineChars || lines.Count == MaxLines)
+                            bad = true;
+                        else
+                            lines.Add(new Line(code, trimmed));
                     }
                     words.Clear();
                     keyed = false;
+                    sep = false;
                     touched = false;
                     continue;
                 }
-                if (c == ' ' || c == '\t')
+                bool space = c == ' ' || c == '\t' || c == '\u3000';
+                if (!touched && space) continue;
+                if (keyed && !sep)
                 {
-                    if (words.Length > 0) words.Append(c);
+                    if (c == ':' || c == '\uff1a' || space) { sep = true; continue; }
+                    bad = true;
                     continue;
                 }
-                touched = true;
-                if (!keyed) bad = true;
+                if (!keyed)
+                {
+                    touched = true;
+                    bad = true;
+                    continue;
+                }
+                if (space && words.Length == 0) continue;
                 words.Append(c);
             }
             return bad || lines.Count == 0 ? null : new KeyHintRows(lines);
@@ -113,6 +130,6 @@ namespace FFXU.Runtime.UI.Text
 
         /// <summary>The line as plain text: the badge in brackets, then its words ("<c>[Z]: Surface</c>").</summary>
         internal string Plain(int line, UserSettings prefs, PromptDevice device) =>
-            "[" + Label(line, prefs, device) + "]" + Lines[line].Words;
+            "[" + Label(line, prefs, device) + "]: " + Lines[line].Words;
     }
 }
