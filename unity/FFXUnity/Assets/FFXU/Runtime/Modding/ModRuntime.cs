@@ -269,9 +269,14 @@ namespace FFXU.Modding
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
             bool baseHidden = BaseWindowsHidden(s);
-            _windows?.Tick(s, baseHidden, nameEntryOpen, passwordOpen, _state.Battle, mainMenu);
+            if (_windows != null)
+            {
+                _windows.SetNameEntry(nameEntryOpen, passwordOpen);
+                _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
+            }
             _hudView ??= _host.HudGroups.Count > 0 ? new ModHudView(_host) : null;
-            _hudView?.Tick(s, baseHidden || nameEntryOpen, _state.Battle, mainMenu, now, _state.Paused);
+            _hudView?.Tick(s, baseHidden || nameEntryOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
