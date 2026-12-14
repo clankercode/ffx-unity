@@ -443,5 +443,173 @@ namespace FFXU.Tests.EditMode
             }
             Assert.That(best, Is.EqualTo(0), "FlickerLightClassifier.Observe must allocate 0 bytes per capture");
         }
+
+        [Test]
+        public void FrameBufferRefractionEffectIsNotPicked()
+        {
+            // Mimics znkd03-fp52/fp69: a field program mixing FrameBuffer distortion/heat-haze with an oscillating
+            // additive glow. AtOneDraw skips FrameBuffer draws, so classifying it would delete the refraction at >1x.
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(52), FieldOwner(52) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u,
+                        new SyntheticDraw
+                        {
+                            Key = 0x6001ul,
+                            Flags = 0x8,
+                            Texture = EffectDrawView.FrameBufferName,
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 14f,
+                            Height = 14f,
+                            Colour = new Color(0.5f, 0.5f, 0.5f, 0.5f),
+                        },
+                        new SyntheticDraw
+                        {
+                            Key = 0x6002ul,
+                            Flags = 0xA,
+                            Texture = "heat_glow",
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 10f,
+                            Height = 10f,
+                            Colour = new Color(0.6f * pulse, 0.4f * pulse, 0.2f * pulse, 0.5f),
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/znkd/znkd03/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("znkd03-fp52"), Is.False, "field program with FrameBuffer draw must never be put at 1x");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void FlatHorizontalWaterRippleExcludedWhileStaticTableLightPoolIsPicked()
+        {
+            // fp1 mimics ptkl10 dock water rings (flat y=0, xz=14, scrolling UVs + pulsing alpha): must stay at game speed.
+            // fp7 mimics bsvr03 lantern light pool on a table (flat y=0, xz=12, static UVs, zero drift): must be picked.
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(1), FieldOwner(7) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u,
+                        new SyntheticDraw
+                        {
+                            Key = 0x6101ul,
+                            Flags = 0xA,
+                            Texture = "dock_ripple",
+                            Center = new Vector3(20f, 0f, 20f),
+                            Width = 14f,
+                            Height = 0f, // flat horizontal
+                            Colour = new Color(0.5f * pulse, 0.5f * pulse, 0.6f * pulse, 0.5f),
+                            UvOffset = (u - 100) * 0.04f, // scrolling water UVs
+                        },
+                        new SyntheticDraw
+                        {
+                            Key = 0x6102ul,
+                            Flags = 0xA,
+                            Texture = "table_pool",
+                            Center = new Vector3(50f, 0f, 20f),
+                            Width = 12f,
+                            Height = 0f, // flat horizontal
+                            Colour = new Color(0.8f * pulse, 0.6f * pulse, 0.3f * pulse, 0.5f),
+                            UvOffset = 0f, // completely static UVs and position
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/ptkl/ptkl10/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("ptkl10-fp1"), Is.False, "flat horizontal UV-scrolling water ripple must stay at game speed");
+                Assert.That(view.IsAtOneForCensus("ptkl10-fp7"), Is.True, "stationary static-UV horizontal lantern light pool must still be picked");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
+        public void SubtleBreathingMonotonicSettleZeroSizeAndFarCoordAreNotPicked()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            uint[] owners = { FieldOwner(10), FieldOwner(11), FieldOwner(12), FieldOwner(13) };
+            try
+            {
+                for (uint u = 100; u < 150; u++)
+                {
+                    int k = (int)(u - 100);
+                    float subtle = 0.5f + 0.025f * Mathf.Sin(k * 0.5f); // CV ~ 0.035 (< 0.06)
+                    float fadeWithWiggle = k < 20 ? 0.1f + 0.7f * (k / 20f) : 0.8f + ((k & 1) == 0 ? 0.015f : -0.015f);
+                    float pulse = 0.5f + 0.35f * Mathf.Sin(k * 0.5f);
+                    var wire = MakeWire(u,
+                        new SyntheticDraw // fp10: subtle 3.5% breathing glow
+                        {
+                            Key = 0x6201ul,
+                            Flags = 0xA,
+                            Texture = "subtle_glow",
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 10f,
+                            Height = 10f,
+                            Colour = new Color(subtle, subtle, subtle, 0.5f),
+                        },
+                        new SyntheticDraw // fp11: monotonic fade-in with 2% settle jitter
+                        {
+                            Key = 0x6202ul,
+                            Flags = 0xA,
+                            Texture = "fade_wiggle",
+                            Center = new Vector3(30f, 5f, 10f),
+                            Width = 10f,
+                            Height = 10f,
+                            Colour = new Color(fadeWithWiggle, fadeWithWiggle, fadeWithWiggle, 0.5f),
+                        },
+                        new SyntheticDraw // fp12: zero-size degenerate/culled quad
+                        {
+                            Key = 0x6203ul,
+                            Flags = 0xA,
+                            Texture = "zero_quad",
+                            Center = new Vector3(50f, 5f, 10f),
+                            Width = 0f,
+                            Height = 0f,
+                            Colour = new Color(pulse, pulse, pulse, 0.5f),
+                        },
+                        new SyntheticDraw // fp13: far-coordinate garbage draw
+                        {
+                            Key = 0x6204ul,
+                            Flags = 0xA,
+                            Texture = "far_coord",
+                            Center = new Vector3(520000f, 5f, 10f),
+                            Width = 10f,
+                            Height = 10f,
+                            Colour = new Color(pulse, pulse, pulse, 0.5f),
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/guad/guad06/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("guad06-fp10"), Is.False, "subtle ~3.5% breathing glow must not be picked");
+                Assert.That(view.IsAtOneForCensus("guad06-fp11"), Is.False, "monotonic fade with tiny settle jitter must not be picked");
+                Assert.That(view.IsAtOneForCensus("guad06-fp12"), Is.False, "zero-size degenerate quad must not be picked");
+                Assert.That(view.IsAtOneForCensus("guad06-fp13"), Is.False, "far-coordinate garbage draw must not be picked");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
     }
 }

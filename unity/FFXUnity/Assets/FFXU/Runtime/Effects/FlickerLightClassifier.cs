@@ -35,8 +35,12 @@ namespace FFXU.Runtime.Effects
 
         /// <summary>Minimum captures observed before classifying a draw or effect (rejects transient one-shots).</summary>
         internal const int MinSamples = 10;
-        /// <summary>Minimum luminance coefficient of variation (std / mean) to count as flickering (rejects static glows and constant-brightness water).</summary>
-        internal const double MinCv = 0.035;
+        /// <summary>Minimum per-draw luminance coefficient of variation (std / mean) to count as visibly flickering (rejects static glows, subtle 3-5% breathing, and constant-brightness water).</summary>
+        internal const double MinCv = 0.06;
+        /// <summary>Minimum combined effect luminance CV (rejects steady multi-draw effects such as Save Spheres where one faint sub-draw oscillates).</summary>
+        internal const double MinEffCv = 0.035;
+        /// <summary>Minimum peak-to-trough swing relative to mean luminance (rejects tiny quantization jitter).</summary>
+        internal const double MinPeakSwingRatio = 0.15;
         /// <summary>Minimum confirmed luminance direction reversals (proves oscillation/looping, rejects monotonic story fades).</summary>
         internal const int MinReversals = 2;
         /// <summary>Maximum per-update centroid step (world units) for a persistent stationary light draw.</summary>
@@ -48,19 +52,30 @@ namespace FFXU.Runtime.Effects
         /// <summary>Fractional size drift allowance relative to initial draw size, capped at <see cref="MaxDrawSizeDriftCap"/>.</summary>
         internal const float MaxDrawSizeDriftRatio = 0.10f;
         internal const float MaxDrawSizeDriftCap = 8.0f;
+        /// <summary>Minimum bounding size (world units) for a single draw (rejects zero-size degenerate or culled quads).</summary>
+        internal const float MinDrawSize = 0.5f;
         /// <summary>Maximum bounding size (world units) for a single draw (rejects sky-scale or uninitialized far-coordinate draws).</summary>
         internal const float MaxDrawSize = 2000.0f;
-        /// <summary>Coordinate ceiling per axis (world units) beyond which a vertex is treated as uninitialized far-plane noise.</summary>
+        /// <summary>Coordinate ceiling per axis (world units) beyond which a draw is treated as uninitialized far-plane noise.</summary>
         internal const float MaxCoord = 50000.0f;
         /// <summary>Compact emitter size ceiling (world units) for Path 2 (multi-particle stationary candles/lamps/braziers).</summary>
-        internal const float MaxCompactEmitterSize = 48.0f;
-        /// <summary>Vertical span ceiling and horizontal span floor identifying a room-wide flat horizontal water/sea sheet.</summary>
+        internal const float MaxCompactEmitterSize = 32.0f;
+        /// <summary>Maximum per-update centroid step (world units) for Path 2 compact emitters (rejects fast particle streams).</summary>
+        internal const float MaxCompactEmitterStep = 1.0f;
+        /// <summary>Maximum total centroid drift (world units) for Path 2 compact emitters.</summary>
+        internal const float MaxCompactEmitterDriftCap = 1.5f;
+        /// <summary>Vertical span ceiling identifying a flat horizontal plane (water sheets, dock ripples, or floor light pools).</summary>
         internal const float FlatWaterMaxY = 1.0f;
-        internal const float FlatWaterMinXZ = 250.0f;
+        /// <summary>Horizontal span floor above which any flat horizontal draw is treated as a water/reflection sheet (no lamp pool is this wide).</summary>
+        internal const float FlatWaterMinXZ = 80.0f;
+        /// <summary>Minimum horizontal span for an animated/drifting flat horizontal draw (UV-scrolling or moving vertices) to count as a water ripple ring.</summary>
+        internal const float FlatRippleMinXZ = 4.0f;
         /// <summary>Minimum mean emitted luminance to avoid classifying zero/invisible draws.</summary>
         internal const double MinMeanLum = 1e-4;
         /// <summary>Age (in observed captures) after which an absent unqualified transient draw slot may be recycled.</summary>
         private const int StaleDrawAge = 30;
+        /// <summary>Samples after which a purely non-additive or purely flat-water effect is permanently disqualified to avoid per-frame vertex scans.</summary>
+        private const int DisqualifySamples = 15;
 
         private struct DrawSlot
         {
@@ -70,10 +85,12 @@ namespace FFXU.Runtime.Effects
             public int LastEpoch;
             public int Samples;
             public int FirstVerts, MaxVertDelta;
-            public int AddCount, NonAddCount, FlatWaterCount;
+            public int AddCount, NonAddCount, FlatWaterCount, FlatHorizCount;
             public Vector3 FirstCentroid, PrevCentroid;
-            public float FirstSize, MaxSize, MaxDrift, MaxStep, MaxSizeDrift;
+            public float FirstSize, MinSize, MaxSize, MaxDrift, MaxStep, MaxSizeDrift, MaxSpanXZ;
             public double LumSum, LumSqSum, LumMin, LumMax, AnchorLum;
+            public double FirstUvSum;
+            public bool HasFirstUv, UvChanged, HasFarCoord;
             public int TrendDir, Reversals;
             public bool Qualified;
         }
@@ -87,14 +104,18 @@ namespace FFXU.Runtime.Effects
             public float FirstSize, MaxSize, MaxDrift, MaxStep;
             public double LumSum, LumSqSum, LumMin, LumMax, AnchorLum;
             public int TrendDir, Reversals;
+            public bool HasFrameBuffer;
+            public bool HasFarCoord;
+            public bool HasFlatRipple;
             public bool HasQualifiedDraw;
             public bool Flickering;
+            public bool Disqualified;
         }
 
         private struct FrameAccum
         {
             public int Epoch;
-            public int Draws, AddDraws, NonAddDraws, FlatWaterDraws;
+            public int Draws, AddDraws, NonAddDraws, FlatWaterDraws, FlatHorizDraws;
             public int Verts;
             public Vector3 SumP, MinP, MaxP;
             public double Lum;
@@ -164,7 +185,6 @@ namespace FFXU.Runtime.Effects
                 var d = capture.Draws[i];
                 int visible = d.VisibleVertices;
                 if (d.Pass > EffectDrawView.PassDtt || d.LineList || visible < 3 || d.First < 0) continue;
-                if (d.Texture == EffectDrawView.FrameBufferName || d.Texture == EffectDrawView.VideoTextureName) continue;
 
                 string? id = idOf(i);
                 if (!AlwaysAtOne.IsFieldProgram(id)) continue;
@@ -173,7 +193,23 @@ namespace FFXU.Runtime.Effects
                 if (placedByMatrix != null && placedByMatrix(i)) continue;
 
                 int ei = GetOrAddEffect(id!);
-                if (ei < 0 || _effects[ei].Flickering) continue;
+                if (ei < 0) continue;
+
+                // FrameBuffer (refraction / heat haze / distortion) and video draws cannot be rendered by AtOneDraw;
+                // disqualify any field program that uses them so its refraction draws are never dropped at >1x.
+                if (d.Texture == EffectDrawView.FrameBufferName || d.Texture == EffectDrawView.VideoTextureName)
+                {
+                    _effects[ei].HasFrameBuffer = true;
+                    _effects[ei].Disqualified = true;
+                    if (_effects[ei].Flickering)
+                    {
+                        _effects[ei].Flickering = false;
+                        if (_flickering.Remove(_effects[ei].Id)) Changed = true;
+                    }
+                    continue;
+                }
+
+                if (_effects[ei].Flickering || _effects[ei].Disqualified) continue;
 
                 var look = EffectDrawView.LookOf(d, capture.Blends);
                 if (look.Mask == 0) continue;
@@ -185,19 +221,30 @@ namespace FFXU.Runtime.Effects
                 Vector3 maxP = new Vector3(float.MinValue, float.MinValue, float.MinValue);
                 double drawLum = 0;
                 int valid = 0;
+                bool farCoord = false;
                 int end = Math.Min(d.First + visible, vertLimit);
                 for (int v = d.First; v < end; v++)
                 {
                     var p = capture.Positions[v];
                     var c = capture.Colours[v];
                     if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(c)) continue;
-                    if (Mathf.Abs(p.x) > MaxCoord || Mathf.Abs(p.y) > MaxCoord || Mathf.Abs(p.z) > MaxCoord) continue;
+                    if (Mathf.Abs(p.x) > MaxCoord || Mathf.Abs(p.y) > MaxCoord || Mathf.Abs(p.z) > MaxCoord)
+                    {
+                        farCoord = true;
+                        break;
+                    }
                     valid++;
                     sumP += p;
                     if (p.x < minP.x) minP.x = p.x; if (p.x > maxP.x) maxP.x = p.x;
                     if (p.y < minP.y) minP.y = p.y; if (p.y > maxP.y) maxP.y = p.y;
                     if (p.z < minP.z) minP.z = p.z; if (p.z > maxP.z) maxP.z = p.z;
                     if (!sub) drawLum += EmittedLum(in c, in look);
+                }
+                if (farCoord)
+                {
+                    _effects[ei].HasFarCoord = true;
+                    _effects[ei].Disqualified = true;
+                    continue;
                 }
                 if (valid < 3) continue;
 
@@ -206,7 +253,17 @@ namespace FFXU.Runtime.Effects
                 float spanZ = maxP.z - minP.z;
                 float spanXZ = Mathf.Sqrt(spanX * spanX + spanZ * spanZ);
                 float size = Mathf.Sqrt(spanXZ * spanXZ + spanY * spanY);
-                bool flatWater = spanY < FlatWaterMaxY && spanXZ > FlatWaterMinXZ;
+                bool flatHoriz = spanY < FlatWaterMaxY;
+                bool flatWater = flatHoriz && spanXZ > FlatWaterMinXZ;
+                double uvSum = 0;
+                if (flatHoriz && spanXZ >= FlatRippleMinXZ && end <= capture.Uvs.Length)
+                {
+                    for (int v = d.First; v < end; v++)
+                    {
+                        var uv = capture.Uvs[v];
+                        uvSum += uv.x + uv.y * 7.0;
+                    }
+                }
                 Vector3 centroid = sumP / valid;
 
                 // Accumulate per-effect frame stats.
@@ -214,7 +271,7 @@ namespace FFXU.Runtime.Effects
                 if (acc.Epoch != _epoch)
                 {
                     acc.Epoch = _epoch;
-                    acc.Draws = 0; acc.AddDraws = 0; acc.NonAddDraws = 0; acc.FlatWaterDraws = 0;
+                    acc.Draws = 0; acc.AddDraws = 0; acc.NonAddDraws = 0; acc.FlatWaterDraws = 0; acc.FlatHorizDraws = 0;
                     acc.Verts = 0; acc.SumP = Vector3.zero;
                     acc.MinP = minP; acc.MaxP = maxP;
                     acc.Lum = 0;
@@ -228,6 +285,7 @@ namespace FFXU.Runtime.Effects
                 acc.Draws++;
                 if (add) acc.AddDraws++; else acc.NonAddDraws++;
                 if (flatWater) acc.FlatWaterDraws++;
+                if (flatHoriz) acc.FlatHorizDraws++;
                 acc.Verts += valid;
                 acc.SumP += sumP;
                 acc.Lum += drawLum;
@@ -239,7 +297,7 @@ namespace FFXU.Runtime.Effects
                     _nth.TryGetValue(d.Key, out int nth);
                     _nth[d.Key] = nth + 1;
                     int di = GetOrAddDraw(d.Key, nth, ei);
-                    if (di >= 0) UpdateDraw(ref _draws[di], ref _effects[ei], add, flatWater, valid, centroid, size, drawLum / valid);
+                    if (di >= 0) UpdateDraw(ref _draws[di], ref _effects[ei], add, flatWater, flatHoriz, valid, centroid, size, spanXZ, uvSum, drawLum / valid);
                 }
             }
 
@@ -249,7 +307,7 @@ namespace FFXU.Runtime.Effects
                 ref var acc = ref _accum[ei];
                 if (acc.Epoch != _epoch || acc.Verts == 0) continue;
                 ref var ef = ref _effects[ei];
-                if (ef.Flickering) continue;
+                if (ef.Flickering || ef.Disqualified) continue;
 
                 ef.Samples++;
                 ef.AddDraws += acc.AddDraws;
@@ -281,6 +339,13 @@ namespace FFXU.Runtime.Effects
                 ef.LumSum += acc.Lum;
                 ef.LumSqSum += acc.Lum * acc.Lum;
 
+                int totalDraws = ef.AddDraws + ef.NonAddDraws;
+                if (ef.Samples >= DisqualifySamples && totalDraws > 0 && (ef.AddDraws == 0 || ef.FlatWaterDraws == totalDraws))
+                {
+                    ef.Disqualified = true;
+                    continue;
+                }
+
                 if (QualifiesEffect(in ef))
                 {
                     ef.Flickering = true;
@@ -289,23 +354,34 @@ namespace FFXU.Runtime.Effects
             }
         }
 
-        private void UpdateDraw(ref DrawSlot ds, ref EffectSlot ef, bool add, bool flatWater, int verts, Vector3 centroid, float size, double meanVertLum)
+        private void UpdateDraw(ref DrawSlot ds, ref EffectSlot ef, bool add, bool flatWater, bool flatHoriz, int verts,
+            Vector3 centroid, float size, float spanXZ, double uvSum, double meanVertLum)
         {
             ds.LastEpoch = _epoch;
             ds.Samples++;
             if (add) ds.AddCount++; else ds.NonAddCount++;
             if (flatWater) ds.FlatWaterCount++;
+            if (flatHoriz) ds.FlatHorizCount++;
 
             if (ds.Samples == 1)
             {
                 ds.FirstVerts = verts;
                 ds.FirstCentroid = ds.PrevCentroid = centroid;
-                ds.FirstSize = ds.MaxSize = size;
+                ds.FirstSize = ds.MinSize = ds.MaxSize = size;
+                ds.MaxSpanXZ = spanXZ;
                 ds.LumMin = ds.LumMax = ds.AnchorLum = meanVertLum;
+                if (flatHoriz && spanXZ >= FlatRippleMinXZ) { ds.FirstUvSum = uvSum; ds.HasFirstUv = true; }
             }
             else
             {
+                if (size < ds.MinSize) ds.MinSize = size;
                 if (size > ds.MaxSize) ds.MaxSize = size;
+                if (spanXZ > ds.MaxSpanXZ) ds.MaxSpanXZ = spanXZ;
+                if (flatHoriz && spanXZ >= FlatRippleMinXZ)
+                {
+                    if (!ds.HasFirstUv) { ds.FirstUvSum = uvSum; ds.HasFirstUv = true; }
+                    else if (Math.Abs(uvSum - ds.FirstUvSum) > 1e-3) ds.UvChanged = true;
+                }
                 int vDelta = Math.Abs(verts - ds.FirstVerts);
                 if (vDelta > ds.MaxVertDelta) ds.MaxVertDelta = vDelta;
                 float drift = Vector3.Distance(centroid, ds.FirstCentroid);
@@ -322,14 +398,21 @@ namespace FFXU.Runtime.Effects
             ds.LumSum += meanVertLum;
             ds.LumSqSum += meanVertLum * meanVertLum;
 
-            if (!ds.Qualified && ds.Samples >= MinSamples && ds.AddCount > ds.NonAddCount && ds.FlatWaterCount == 0 && ds.MaxSize <= MaxDrawSize)
+            if (!ds.Qualified && ds.Samples >= MinSamples && ds.AddCount > ds.NonAddCount
+                && ds.FlatWaterCount == 0 && ds.MinSize >= MinDrawSize && ds.MaxSize <= MaxDrawSize)
             {
+                // Flat horizontal planes with scrolling UVs or moving/expanding vertices are water ripples (e.g. ptkl10 dock rings),
+                // whereas completely stationary static-UV horizontal light pools (e.g. bsvr03 table lantern pools) still qualify.
+                bool flatRipple = ds.FlatHorizCount > ds.Samples / 2 && ds.MaxSpanXZ >= FlatRippleMinXZ
+                    && (ds.UvChanged || ds.MaxDrift > 0.1f || ds.MaxSizeDrift > 0.2f);
+                if (flatRipple) { ef.HasFlatRipple = true; return; }
+
                 int vertLimit = Math.Max(2, ds.FirstVerts / 20);
                 float sizeLimit = Mathf.Min(MaxDrawSizeDriftCap, Mathf.Max(MaxDrawSizeDriftBase, ds.FirstSize * MaxDrawSizeDriftRatio));
                 if (ds.MaxVertDelta <= vertLimit && ds.MaxStep <= MaxDrawStep && ds.MaxDrift <= MaxDrawDrift && ds.MaxSizeDrift <= sizeLimit)
                 {
                     double mean = ds.LumSum / ds.Samples;
-                    if (mean >= MinMeanLum && ds.Reversals >= MinReversals)
+                    if (mean >= MinMeanLum && ds.Reversals >= MinReversals && (ds.LumMax - ds.LumMin) >= mean * MinPeakSwingRatio)
                     {
                         double variance = Math.Max(0.0, ds.LumSqSum / ds.Samples - mean * mean);
                         double cv = Math.Sqrt(variance) / mean;
@@ -345,7 +428,7 @@ namespace FFXU.Runtime.Effects
 
         private static bool QualifiesEffect(in EffectSlot ef)
         {
-            if (ef.Samples < MinSamples) return false;
+            if (ef.HasFrameBuffer || ef.HasFarCoord || ef.Disqualified || ef.Samples < MinSamples) return false;
             int totalDraws = ef.AddDraws + ef.NonAddDraws;
             if (totalDraws == 0) return false;
             double addShare = (double)ef.AddDraws / totalDraws;
@@ -355,33 +438,57 @@ namespace FFXU.Runtime.Effects
             double mean = ef.LumSum / ef.Samples;
             double effCv = mean >= MinMeanLum ? Math.Sqrt(Math.Max(0.0, ef.LumSqSum / ef.Samples - mean * mean)) / mean : 0.0;
 
-            // Mixed 50/50 additive+opaque effects (like table-placed Save Spheres whose opaque shell dominates total
-            // brightness so effCv < 0.02) are excluded unless the combined brightness visibly flickers (candles: effCv >= 0.07).
-            if (addShare < 0.65 && effCv < MinCv) return false;
+            // Require visible combined brightness variation across the whole effect: rejects steady multi-draw
+            // objects (Save Spheres, steady lanterns/orbs with one faint sub-draw, far-plane clutter) whose
+            // overall brightness barely moves (effCv < 0.035).
+            if (effCv < MinEffCv) return false;
 
             // Path 1: effect owns at least one persistent stationary additive light draw whose brightness loops.
             if (ef.HasQualifiedDraw) return true;
 
             // Path 2: compact stationary additive emitter (e.g., multi-particle temple candle/brazier) whose combined brightness loops.
-            if (addShare >= 0.75 && ef.FlatWaterDraws == 0 && ef.MaxSize <= MaxCompactEmitterSize)
+            if (!ef.HasFlatRipple && addShare >= 0.75 && ef.FlatWaterDraws == 0 && ef.MaxSize >= MinDrawSize && ef.MaxSize <= MaxCompactEmitterSize)
             {
-                float driftLimit = Mathf.Max(2.0f, ef.MaxSize * 0.20f);
-                if (ef.MaxDrift <= driftLimit && ef.Reversals >= MinReversals && effCv >= MinCv) return true;
+                float driftLimit = Mathf.Min(MaxCompactEmitterDriftCap, Mathf.Max(0.5f, ef.MaxSize * 0.10f));
+                if (ef.MaxStep <= MaxCompactEmitterStep && ef.MaxDrift <= driftLimit
+                    && ef.Reversals >= MinReversals && effCv >= MinCv
+                    && (ef.LumMax - ef.LumMin) >= mean * MinPeakSwingRatio)
+                    return true;
             }
             return false;
         }
 
+        /// <summary>
+        /// Hysteresis trend tracker: <paramref name="anchor"/> tracks the running extremum in the current direction,
+        /// and a reversal only counts when <paramref name="lum"/> pulls back from that extremum by at least
+        /// <c>max(15% of span, 5% of mean)</c>. Prevents 1-LSB quantization jitter or monotonic fade-in settling from
+        /// fabricating reversals.
+        /// </summary>
         private static void UpdateTrend(double lum, double min, double max, double mean, ref double anchor, ref int dir, ref int reversals)
         {
             double span = max - min;
-            double deadband = Math.Max(span * 0.06, mean * 0.015);
-            if (deadband < 1e-5) deadband = 1e-5;
-            double diff = lum - anchor;
-            if (Math.Abs(diff) < deadband) return;
-            int nextDir = diff > 0 ? 1 : -1;
-            if (dir != 0 && nextDir != dir) reversals++;
-            dir = nextDir;
-            anchor = lum;
+            double deadband = Math.Max(span * 0.15, mean * 0.05);
+            if (deadband < 1e-4) deadband = 1e-4;
+            if (dir == 0)
+            {
+                double diff = lum - anchor;
+                if (Math.Abs(diff) >= deadband)
+                {
+                    dir = diff > 0 ? 1 : -1;
+                    anchor = lum;
+                }
+                return;
+            }
+            if (dir > 0)
+            {
+                if (lum > anchor) { anchor = lum; return; }
+                if (anchor - lum >= deadband) { dir = -1; reversals++; anchor = lum; }
+            }
+            else
+            {
+                if (lum < anchor) { anchor = lum; return; }
+                if (lum - anchor >= deadband) { dir = 1; reversals++; anchor = lum; }
+            }
         }
 
         private int GetOrAddEffect(string id)
@@ -413,7 +520,7 @@ namespace FFXU.Runtime.Effects
             while (i < _drawCount)
             {
                 ref var ds = ref _draws[i];
-                bool dead = !ds.Qualified && (_epoch - ds.LastEpoch > StaleDrawAge || _effects[ds.EffectIndex].Flickering);
+                bool dead = !ds.Qualified && (_epoch - ds.LastEpoch > StaleDrawAge || _effects[ds.EffectIndex].Flickering || _effects[ds.EffectIndex].Disqualified);
                 if (!dead) { i++; continue; }
                 _drawMap.Remove((ds.Key, ds.Nth));
                 int last = --_drawCount;
