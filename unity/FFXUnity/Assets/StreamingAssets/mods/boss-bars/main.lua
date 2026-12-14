@@ -24,9 +24,11 @@ local OVERKILL_STYLE_MAP = { crimson = 0, gold = 1, ember = 2, split = 3 }
 -- Runtime cached state to avoid redundant draw calls & track created elements
 local active_claims = {}
 local active_fiend_groups = {}
+local active_fiend_gen = {}
 local active_peer_slots = {}
 local active_co_slots = {}
 local active_helper_slots = {}
+local last_kill_route = {}
 local last_lead_slot = nil
 local last_main_stage = nil
 local last_battle_id = 0
@@ -138,11 +140,21 @@ local function clear_fiend_ui()
     ffxu.draw.remove("fiend_" .. slot)
   end
   active_fiend_groups = {}
+  active_fiend_gen = {}
 end
 
 local function clear_all_ui()
-  clear_boss_ui()
-  clear_fiend_ui()
+  ffxu.draw.clear()
+  active_peer_slots = {}
+  active_co_slots = {}
+  active_helper_slots = {}
+  active_fiend_groups = {}
+  active_fiend_gen = {}
+  last_kill_route = {}
+  boss_group_created = false
+  last_lead_slot = nil
+  last_main_stage = nil
+  last_layout_mode = nil
   clear_all_claims()
 end
 
@@ -300,7 +312,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
   if hp_changed_events then
     for i = 1, #hp_changed_events do
       local e = hp_changed_events[i]
-      if (e.type == "kill" or e.type == "overkill") and e.slot == lead.slot then
+      if (e.type == "kill" or e.type == "overkill") and not e.promote and e.slot == lead.slot then
         shatter_blade = true
       end
     end
@@ -464,7 +476,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
 end
 
 -- Sync Multi-boss Layout D (Peers: group header + equal side-by-side blades)
-local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_numbers, trk)
+local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_numbers, trk, hp_changed_events)
   if last_layout_mode ~= "peers" then
     clear_single_bar_children()
     clear_co_row()
@@ -612,6 +624,17 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
       visible = show_nums,
     })
 
+    local shatter_peer = false
+    if hp_changed_events then
+      for ei = 1, #hp_changed_events do
+        local e = hp_changed_events[ei]
+        if (e.type == "kill" or e.type == "overkill") and not e.promote and e.slot == b.slot then
+          shatter_peer = true
+          break
+        end
+      end
+    end
+
     ffxu.draw.bar(pfx .. "_blade", {
       group = "boss_peers_row",
       shape = "tapered",
@@ -641,6 +664,7 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
       left_shade = true,
       critical_pulse = (tier == "critical"),
       notches = false,
+      shatter = shatter_peer and hp_vis,
       snap = (last_battle_id ~= st.battle),
     })
 
@@ -817,6 +841,7 @@ local function sync_fiends(hp_vis_mode)
         owns = f.live and { battler = slot, kind = "all", priority = 10 } or false,
       })
 
+      local snap_fiend = (not active_fiend_groups[slot]) or (active_fiend_gen[slot] ~= (f.wave_gen or 0))
       ffxu.draw.plate("fiend_p_" .. slot, {
         group = gid,
         style = theme,
@@ -843,9 +868,10 @@ local function sync_fiends(hp_vis_mode)
         fill = fill_pal,
         rim_color = STEEL_RIM,
         chip = true,
-        snap = not active_fiend_groups[slot],
+        snap = snap_fiend,
       })
       active_fiend_groups[slot] = true
+      active_fiend_gen[slot] = f.wave_gen or 0
     end
   end
 
@@ -853,56 +879,73 @@ local function sync_fiends(hp_vis_mode)
     if not kept[slot] then
       ffxu.draw.remove("fiend_" .. slot)
       active_fiend_groups[slot] = nil
+      active_fiend_gen[slot] = nil
     end
   end
 end
 
 -- Dispatch floating damage/heal/kill/overkill cues (only when HP is visible for that target)
-local function dispatch_floats(events, hp_vis_mode)
+local function dispatch_floats(events, hp_vis_mode, prev_lead_slot)
   if not events or #events == 0 then return end
   local ov_style = overkill_style_idx()
   local bosses = model.bosses(st)
   local layout_mode = (#bosses > 1 and cfg("multiboss_layout", "lead_row") == "peers") and "peers" or "lead_row"
   local lead = model.lead(st)
 
+  local function emit_float(group_id, channel_id, e, flt_scale)
+    ffxu.draw.float(group_id, {
+      channel = channel_id,
+      value = e.value,
+      kind = e.type,
+      overkill_style = ov_style,
+      scale = flt_scale,
+      promote = e.promote == true,
+    })
+    if (e.type == "kill" or e.type == "overkill") and not e.promote then
+      last_kill_route[e.slot] = { group = group_id, channel = channel_id, scale = flt_scale }
+    end
+  end
+
   for i = 1, #events do
     local e = events[i]
-    if (e.type == "hit" or e.type == "heal" or e.type == "kill" or e.type == "overkill")
+    local is_kill = (e.type == "kill" or e.type == "overkill")
+    if (e.type == "hit" or e.type == "heal" or is_kill)
         and model.is_hp_visible(hp_vis_mode, e.revealed) then
-      if e.role == "main" or e.role == "co" then
+      if e.promote == true and last_kill_route[e.slot] then
+        local r = last_kill_route[e.slot]
+        emit_float(r.group, r.channel, e, r.scale)
+      elseif e.role == "main" or e.role == "co" then
         if cfg("boss_bar", true) then
           if layout_mode == "peers" then
             for k = 1, #bosses do
               if bosses[k].slot == e.slot then
-                ffxu.draw.float("boss_peers_row", {
-                  channel = "peer_" .. k,
-                  value = e.value,
-                  kind = e.type,
-                  overkill_style = ov_style,
-                  scale = 0.85,
-                })
+                emit_float("boss_peers_row", "peer_" .. k, e, 19 / 21)
                 break
               end
             end
-          elseif lead and lead.slot == e.slot then
-            ffxu.draw.float("boss", {
-              channel = "boss",
-              value = e.value,
-              kind = e.type,
-              overkill_style = ov_style,
-              scale = 1.0,
-            })
+          elseif (lead and lead.slot == e.slot) or (is_kill and prev_lead_slot == e.slot) then
+            emit_float("boss", "boss", e, 1.0)
+          elseif is_kill then
+            for k = 1, #active_co_slots do
+              if active_co_slots[k] == e.slot then
+                emit_float("boss_co_row", "co_" .. k, e, 19 / 21)
+                break
+              end
+            end
+          end
+        end
+      elseif e.role == "helper" then
+        if cfg("boss_bar", true) and is_kill then
+          for k = 1, #active_helper_slots do
+            if active_helper_slots[k] == e.slot then
+              emit_float("boss_helpers", "helper_" .. k, e, 17 / 21)
+              break
+            end
           end
         end
       elseif e.role == "fiend" then
         if cfg("fiends", true) and active_fiend_groups[e.slot] then
-          ffxu.draw.float("fiend_" .. e.slot, {
-            channel = "fiend",
-            value = e.value,
-            kind = e.type,
-            overkill_style = ov_style,
-            scale = 0.78,
-          })
+          emit_float("fiend_" .. e.slot, "fiend_p_" .. e.slot, e, 14.5 / 21)
         end
       end
     end
@@ -934,7 +977,7 @@ local function sync_claims()
   end
 end
 
-local function sync_all(events)
+local function sync_all(events, prev_lead_slot)
   local hp_vis_mode = cfg("hp_visibility", "all")
   local want_numbers = cfg("hp_numbers", true)
   local trk = track_style()
@@ -945,7 +988,7 @@ local function sync_all(events)
     local ending = model.ending(st)
     local layout_mode = (#bosses > 1 and cfg("multiboss_layout", "lead_row") == "peers") and "peers" or "lead_row"
     if layout_mode == "peers" then
-      sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_numbers, trk)
+      sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_numbers, trk, events)
     else
       sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_numbers, trk, events)
     end
@@ -956,7 +999,7 @@ local function sync_all(events)
 
   sync_fiends(hp_vis_mode)
   sync_claims()
-  dispatch_floats(events, hp_vis_mode)
+  dispatch_floats(events, hp_vis_mode, prev_lead_slot)
   last_battle_id = st.battle
 end
 
@@ -981,6 +1024,7 @@ local function collect_enemies()
         e.name = b.name or ""
         e.hp = b.raw_hp or b.hp or 0
         e.max_hp = b.raw_max_hp or b.max_hp or 0
+        e.dead = b.dead == true
         e.revealed = b.revealed == true
         e.targetable = b.targetable == true
         e.targeted = b.targeted == true
@@ -1051,7 +1095,7 @@ ffxu.ui.settings({
     description = "Visual style of the OVERKILL floating cue.",
     kind = "choice",
     choices = { "crimson", "gold", "ember", "split" },
-    labels = { "Crimson Slash", "Gold Stamp", "Ember", "Split" },
+    labels = { "Crimson Radiance", "Gilded Break", "Crimson Shatter", "Radiant" },
     default = "crimson",
     on_change = on_setting_change,
   },
@@ -1168,10 +1212,14 @@ ffxu.on("battle_end", function()
 end)
 
 ffxu.on("damage", function(who, amount, kind)
-  if not st.open or not who or not amount or amount <= 0 then return end
-  if kind ~= "hp" and kind ~= "overkill" then return end
+  if not st.open or not who then return end
   local now_ms = (ffxu.state.game_time or 0) * 1000
-  local target_enemy = false
+  if kind == "overkill" then
+    model.note_overkill(st, who, now_ms)
+  end
+  if not amount or amount <= 0 then return end
+  if kind ~= "hp" and kind ~= "overkill" then return end
+  local target_enemy = nil
   local battlers = ffxu.state.battlers
   if battlers then
     for i = 1, #battlers do
@@ -1180,6 +1228,10 @@ ffxu.on("damage", function(who, amount, kind)
         break
       end
     end
+  end
+  -- A killed foe can clear STAT_INBATTLE (+0xdc8) before this callback reads battlers; slots >= 20 are always enemies.
+  if target_enemy == nil then
+    target_enemy = who >= 20
   end
   model.note_damage(st, who, amount, ffxu.state.acting_actor, target_enemy, now_ms)
 end)
@@ -1212,10 +1264,12 @@ ffxu.on("update", function()
   last_action_actor = act
   last_action_cmd = cmd
 
+  local prev_lead = model.lead(st)
+  local prev_lead_slot = prev_lead and prev_lead.slot or nil
   local enemies = collect_enemies()
   local changed = model.update(st, enemies, now_ms)
   if changed or #st.events > 0 then
-    sync_all(st.events)
+    sync_all(st.events, prev_lead_slot)
   end
 end)
 

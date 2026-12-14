@@ -383,6 +383,15 @@ namespace FFXU.Runtime.DebugTools
                 {
                     if (_materials[i] is not { } mat) continue;
                     int pass = mat.FindPass("UniversalForward");
+                    if (ClassicMaterials.TryGetCardCorePass(mat, out int corePass))
+                        _draws.Add(new DrawCall
+                        {
+                            Renderer = part.Renderer,
+                            Material = mat,
+                            Submesh = i,
+                            Pass = corePass,
+                            Queue = ClassicMaterials.CardCoreQueue,
+                        });
                     _draws.Add(new DrawCall
                     {
                         Renderer = part.Renderer,

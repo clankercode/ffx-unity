@@ -126,6 +126,33 @@ namespace FFXU.Runtime
         internal const int CardSlots = 80;
 
         /// <summary>
+        /// Lane B336: two-pass ordered character card rendering. Solid core pixels (<c>c.a * MaterialColour.a >= CardCoreCut</c>)
+        /// draw opaque with depth write in <see cref="CardCorePassName"/> (<see cref="CardCoreQueue"/>, before transparents /
+        /// after AfterOpaque SSAO) so overlapping hair/cloth layers sort by real depth across submeshes and characters
+        /// without catching background wall SSAO creases. Soft fringe pixels
+        /// (<c>_AlphaThreshold &lt;= alpha &lt; CardCoreCut</c>) blend in <c>UniversalForward</c> with depth write off
+        /// (<see cref="CardQueue"/>), preventing semi-transparent edges from punching depth holes through layers behind them.
+        /// </summary>
+        internal const string CardCorePassName = "FFXU_CardCore";
+        internal const int CardCoreQueue = 2450;
+        internal const float CardCoreCut = 0.9f;
+        internal const float CardCoreDisabled = 2f;
+        internal static readonly int CardCoreCutId = Shader.PropertyToID("_CardCoreCut");
+
+        internal static bool UsesTwoPassCard(MaterialExtras x, bool character, State s) =>
+            character && IsOrderedCard(x) && !s.Post && s.Write
+            && s.Src == BlendMode.SrcAlpha && s.Dst == BlendMode.OneMinusSrcAlpha && s.Op == BlendOp.Add;
+
+        internal static bool TryGetCardCorePass(Material? m, out int pass)
+        {
+            pass = -1;
+            if (m == null || !m.GetShaderPassEnabled(CardCorePassName)) return false;
+            if (m.HasProperty(CardCoreCutId) && m.GetFloat(CardCoreCutId) >= 1.5f) return false;
+            pass = m.FindPass(CardCorePassName);
+            return pass >= 0;
+        }
+
+        /// <summary>
         /// Lane B225: the render queue of a character's card number <paramref name="rank"/> (in model order) of
         /// <paramref name="count"/>: one queue each, the first card at the top, all under the game's blended band (3100,
         /// where the other blended scene parts start). Unity sorts blended draws by queue first and by distance only at
@@ -239,10 +266,14 @@ namespace FFXU.Runtime
             var s = StateOf(x, water && pass == null);
             // lane B225: a character card (a material the game draws with a soft edge) is blended with its own alpha. A
             // blended pass keeps its state; a coverage pass is unblended, so its blending emulates the coverage.
+            // lane B336: ordered character cards split solid core (FFXU_CardCore, opaque, ZWrite On) from soft fringe
+            // (UniversalForward, blended, ZWrite Off) so front cards never punch depth holes through back hair or characters.
             bool blended = character && IsCharacterBlended(x), coverage = character && IsCharacterCoverage(x);
             if (blended) s = StateOf(x, false);
             else if (layer || character) s = StateOf(new MaterialExtras(), layer);
             if (coverage) { s.Blend = true; s.Src = BlendMode.SrcAlpha; s.Dst = BlendMode.OneMinusSrcAlpha; }
+            bool twoPassCard = UsesTwoPassCard(x, character, s);
+            if (twoPassCard) s.Write = false;
             // lane B174: every other character material keeps FFXU's opaque, alpha-cut state but takes the game's own face
             // culling from its mapped pass (the game's DOUBLE_SIDED variant is "cull NONE": the flans' innards, robes, hair).
             if (character && !blended) s.Cull = CharacterCull(x);
@@ -255,6 +286,11 @@ namespace FFXU.Runtime
                 // The reference shader's R24G8 channel read is not the camera depth test here.
             }
             ApplyState(m, s);
+            if (character)
+            {
+                m.SetFloat(CardCoreCutId, twoPassCard ? CardCoreCut : CardCoreDisabled);
+                m.SetShaderPassEnabled(CardCorePassName, twoPassCard);
+            }
             bool ordered = cardRank >= 0 && cardCount > 0 && (blended || coverage) && !IsCharacterGlass(x);
             m.renderQueue = ordered && !s.Post ? CardQueue(cardRank, cardCount) : RenderQueue(order, layer, s.Post, s.Blend);
             if (texture != null) m.SetTexture("_Tex", texture);

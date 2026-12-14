@@ -23,6 +23,7 @@ namespace FFXU.Modding
             internal readonly List<ModHudText> HudTexts = new List<ModHudText>();
             internal readonly List<ModSettingDef> SettingDefs = new List<ModSettingDef>();
             internal Table SettingsData;
+            internal int HudClearSeq;
             public IReadOnlyList<ModSettingDef> DeclaredSettings => SettingDefs;
         }
 
@@ -33,6 +34,7 @@ namespace FFXU.Modding
         private readonly List<ModHudFloatTrigger> _hudFloats = new List<ModHudFloatTrigger>();
         private readonly ModBattlerClaims _claims = new ModBattlerClaims();
         private long _hudOrder, _hudFloatSeq;
+        private int _hudClearGen;
 
         public IReadOnlyList<ModHudGroup> HudGroups => _hudGroups;
         public IReadOnlyList<ModHudBar> HudBars => _hudBars;
@@ -53,6 +55,7 @@ namespace FFXU.Modding
 
         private void Api14(Mod m, Table ffxu, Table ui)
         {
+            m.HudClearSeq = ++_hudClearGen;
             var script = m.Script;
             var draw = new Table(script);
             draw.Set("group", DynValue.NewCallback((c, a) => HudGroupCall(m, a), "group"));
@@ -85,7 +88,7 @@ namespace FFXU.Modding
 
         private void HudClearMod(Mod m)
         {
-            bool any = false;
+            m.HudClearSeq = ++_hudClearGen;
             if (m.HudGroups.Count > 0)
             {
                 foreach (var g in m.HudGroups)
@@ -94,14 +97,13 @@ namespace FFXU.Modding
                     _claims.Remove(m.Id, "group:" + g.Id);
                 }
                 m.HudGroups.Clear();
-                any = true;
             }
-            if (m.HudBars.Count > 0) { foreach (var b in m.HudBars) _hudBars.Remove(b); m.HudBars.Clear(); any = true; }
-            if (m.HudPlates.Count > 0) { foreach (var p in m.HudPlates) _hudPlates.Remove(p); m.HudPlates.Clear(); any = true; }
-            if (m.HudTexts.Count > 0) { foreach (var t in m.HudTexts) _hudTexts.Remove(t); m.HudTexts.Clear(); any = true; }
+            if (m.HudBars.Count > 0) { foreach (var b in m.HudBars) _hudBars.Remove(b); m.HudBars.Clear(); }
+            if (m.HudPlates.Count > 0) { foreach (var p in m.HudPlates) _hudPlates.Remove(p); m.HudPlates.Clear(); }
+            if (m.HudTexts.Count > 0) { foreach (var t in m.HudTexts) _hudTexts.Remove(t); m.HudTexts.Clear(); }
             for (int i = _hudFloats.Count - 1; i >= 0; i--)
                 if (_hudFloats[i].ModId == m.Id) _hudFloats.RemoveAt(i);
-            if (any) HudVersion++;
+            HudVersion++;
         }
 
         private bool HudRemove(Mod m, string id)
@@ -146,7 +148,7 @@ namespace FFXU.Modding
             if (added)
             {
                 if (m.HudGroups.Count >= MaxHudGroups) throw new ScriptRuntimeException($"ffxu.draw.group: at most {MaxHudGroups} groups per mod");
-                g = new ModHudGroup { ModId = m.Id, Id = id, Order = ++_hudOrder };
+                g = new ModHudGroup { ModId = m.Id, Id = id, Order = ++_hudOrder, ClearSeq = m.HudClearSeq };
             }
             ApplyGroupSpec(m, g, spec, added);
             if (added) { m.HudGroups.Add(g); _hudGroups.Add(g); HudVersion++; }
@@ -218,6 +220,7 @@ namespace FFXU.Modding
             float x = (float)Clamp(Number(spec, "x", 0), -4000, 4000);
             float y = (float)Clamp(Number(spec, "y", 0), -4000, 4000);
             string ch = Clip(Text(spec, "channel", "default"), 32);
+            bool promote = !spec.Get("promote").IsNil() && spec.Get("promote").CastToBool();
             int modFloats = 0, firstModIdx = -1;
             for (int i = 0; i < _hudFloats.Count; i++)
             {
@@ -230,7 +233,7 @@ namespace FFXU.Modding
             _hudFloats.Add(new ModHudFloatTrigger
             {
                 ModId = m.Id, GroupId = groupId, Channel = ch, X = x, Y = y, Value = val,
-                Kind = kind, OverkillStyle = ovStyle, Scale = scale, Seq = ++_hudFloatSeq,
+                Kind = kind, OverkillStyle = ovStyle, Scale = scale, Promote = promote, Seq = ++_hudFloatSeq,
             });
             return DynValue.True;
         }

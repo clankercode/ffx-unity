@@ -833,6 +833,7 @@ namespace FFXU.Runtime.Looks.Water
                 new ShaderTagId("UniversalForwardOnly"),
                 new ShaderTagId("SRPDefaultUnlit"),
             };
+            private static readonly ShaderTagId CardCoreTag = new ShaderTagId(ClassicMaterials.CardCorePassName);
 
             private Camera _mirrorCam = null!;
             private CullingResults _cullResults;
@@ -879,6 +880,7 @@ namespace FFXU.Runtime.Looks.Water
             {
                 public TextureHandle Color;
                 public RendererListHandle OpaqueList;
+                public RendererListHandle CardCoreList;
                 public RendererListHandle TransparentList;
                 public OffscreenCameraGlobals.Params Globals;
                 public Plane[] FrustumPlanes = null!;
@@ -931,13 +933,21 @@ namespace FFXU.Runtime.Looks.Water
 
                 var opaqueFilter = new FilteringSettings(RenderQueueRange.opaque, _cullingMask);
                 var transpFilter = new FilteringSettings(RenderQueueRange.transparent, _cullingMask);
+                var coreDraw = new DrawingSettings(CardCoreTag, new SortingSettings(_mirrorCam) { criteria = cameraData.defaultOpaqueSortFlags })
+                {
+                    enableDynamicBatching = false,
+                    enableInstancing = true,
+                    perObjectData = PerObjectData.None,
+                };
 
                 var opaqueParams = new RendererListParams(_cullResults, opaqueDraw, opaqueFilter);
+                var coreParams = new RendererListParams(_cullResults, coreDraw, transpFilter);
                 var transpParams = new RendererListParams(_cullResults, transpDraw, transpFilter);
 
                 using var builder = graph.AddRasterRenderPass<Data>("FFXU water mirror", out var pass, profilingSampler);
                 pass.Color = color;
                 pass.OpaqueList = graph.CreateRendererList(opaqueParams);
+                pass.CardCoreList = graph.CreateRendererList(coreParams);
                 pass.TransparentList = graph.CreateRendererList(transpParams);
                 pass.Globals = OffscreenCameraGlobals.Perspective(
                     _mirrorView, _mirrorProj, _mirrorEye,
@@ -949,6 +959,7 @@ namespace FFXU.Runtime.Looks.Water
                 pass.SavedSeeFrom = Shader.GetGlobalVector(SeeFromId);
 
                 builder.UseRendererList(pass.OpaqueList);
+                builder.UseRendererList(pass.CardCoreList);
                 builder.UseRendererList(pass.TransparentList);
                 builder.SetRenderAttachment(color, 0, AccessFlags.WriteAll);
                 builder.SetRenderAttachmentDepth(depth, AccessFlags.WriteAll);
@@ -981,6 +992,7 @@ namespace FFXU.Runtime.Looks.Water
                     cmd.SetInvertCulling(true);
 
                     cmd.DrawRendererList(p.OpaqueList);
+                    cmd.DrawRendererList(p.CardCoreList);
                     cmd.DrawRendererList(p.TransparentList);
 
                     cmd.SetInvertCulling(false);

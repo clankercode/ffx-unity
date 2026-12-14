@@ -56,7 +56,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         /// <summary>The mark each cell gets: none, the game's cursor, or the pointer's hover.</summary>
         internal enum Mark : byte { None, Cursor, Hover }
 
-        private struct DrawCall
+        internal struct DrawCall
         {
             public Renderer Renderer;
             public Material Material;
@@ -231,6 +231,7 @@ namespace FFXU.Runtime.UI.PartyPicker
         private readonly string[] _prefetchArmours = new string[MaxCells];
         private int _prefetchCount;
         private readonly List<Material> _materials = new();
+        private readonly List<DrawCall> _cellDraws = new();
         private readonly List<Vector4> _roomDirs = new(), _roomColours = new();
         private readonly Vector4[] _studioDirs = new Vector4[3];
         private readonly Vector4[] _studioColours = new Vector4[3];
@@ -1343,6 +1344,8 @@ namespace FFXU.Runtime.UI.PartyPicker
                     var material = _materials[i];
                     if (material == null) continue;
                     int pass = material.FindPass("UniversalForward");
+                    if (ClassicMaterials.TryGetCardCorePass(material, out int corePass))
+                        draws.Add(new DrawCall { Renderer = part.Renderer, Material = material, Submesh = i, Pass = corePass, Queue = ClassicMaterials.CardCoreQueue });
                     draws.Add(new DrawCall { Renderer = part.Renderer, Material = material, Submesh = i, Pass = pass < 0 ? 0 : pass, Queue = material.renderQueue });
                 }
             }
@@ -2539,11 +2542,30 @@ namespace FFXU.Runtime.UI.PartyPicker
                 _canvas!.width, _canvas.height, _canvas.antiAliasing);
             OffscreenCameraGlobals.Apply(cmd, in globals, SystemInfo.graphicsUVStartsAtTop);
 
-            DrawList(cmd, m.Draws);
-            if (m.Weapon != null && m.Weapon.Instance != null && m.Weapon.Draws.Count > 0)
-                DrawList(cmd, m.Weapon.Draws);
-            if (m.Armour != null && m.Armour.Instance != null && m.Armour.Draws.Count > 0)
-                DrawList(cmd, m.Armour.Draws);
+            var weaponDraws = m.Weapon != null && m.Weapon.Instance != null && m.Weapon.Draws.Count > 0 ? m.Weapon.Draws : null;
+            var armourDraws = m.Armour != null && m.Armour.Instance != null && m.Armour.Draws.Count > 0 ? m.Armour.Draws : null;
+            DrawList(cmd, CellDrawsOf(m.Draws, weaponDraws, armourDraws, _cellDraws));
+        }
+
+        internal static List<DrawCall> CellDrawsOf(List<DrawCall> body, List<DrawCall>? weapon, List<DrawCall>? armour, List<DrawCall> scratch)
+        {
+            bool hasWeapon = weapon != null && weapon.Count > 0;
+            bool hasArmour = armour != null && armour.Count > 0;
+            if (!hasWeapon && !hasArmour) return body;
+            scratch.Clear();
+            for (int i = 0; i < body.Count; i++) scratch.Add(body[i]);
+            if (hasWeapon) for (int i = 0; i < weapon!.Count; i++) scratch.Add(weapon[i]);
+            if (hasArmour) for (int i = 0; i < armour!.Count; i++) scratch.Add(armour[i]);
+            // Review (B336): sort merged body + gear draws by renderQueue (stable insertion sort, zero allocation) so
+            // held weapon/armour opaque and card-core draws run before any non-depth-writing character card fringes.
+            for (int i = 1; i < scratch.Count; i++)
+            {
+                var key = scratch[i];
+                int j = i - 1;
+                while (j >= 0 && scratch[j].Queue > key.Queue) { scratch[j + 1] = scratch[j]; j--; }
+                scratch[j + 1] = key;
+            }
+            return scratch;
         }
 
         private static void DrawList(CommandBuffer cmd, List<DrawCall> draws)

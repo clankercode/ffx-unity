@@ -34,9 +34,9 @@ namespace FFXU.Modding
         private const int ConfirmKey = 0x1c;
 
         private string _mode = "";
-        private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
+        private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "", _ovStyle = "";
         private int _costSeconds, _clipSeconds;
-        private bool _doAttack, _doSensor, _doPeers, _doPhases, _forceClassic;
+        private bool _doAttack, _doSensor, _doPeers, _doPhases, _doKill, _doOverkill, _forceClassic;
         private bool _started, _finish;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -61,6 +61,9 @@ namespace FFXU.Modding
             test._doSensor = GameSettings.HasFlag(cmdArgs, "boss-bars-sensor");
             test._doPeers = GameSettings.HasFlag(cmdArgs, "boss-bars-peers");
             test._doPhases = GameSettings.HasFlag(cmdArgs, "boss-bars-phases");
+            test._doKill = GameSettings.HasFlag(cmdArgs, "boss-bars-kill");
+            test._doOverkill = GameSettings.HasFlag(cmdArgs, "boss-bars-overkill");
+            test._ovStyle = GameSettings.Arg("boss-bars-ov-style") ?? "";
             test._forceClassic = test._mode == "classic" || GameSettings.HasFlag(cmdArgs, "boss-bars-classic");
             try { test.PrepareFolders(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -157,6 +160,7 @@ namespace FFXU.Modding
             Debug.Log($"ffx selftest boss-bars: loaded (classic={LiveLook.Classic}, settings={mod.DeclaredSettings.Count})");
 
             if (_doPeers) mods.Host.SetModSettingValue(ModId, "multiboss_layout", "peers");
+            if (!string.IsNullOrEmpty(_ovStyle)) mods.Host.SetModSettingValue(ModId, "overkill_style", _ovStyle);
 
             if (GameSettings.Arg("battle") is not { Length: > 0 } battleArg)
             {
@@ -274,8 +278,10 @@ namespace FFXU.Modding
                 Debug.Log($"ffx selftest boss-bars: fiend plates live shown={mods.HudView.ShownPlates}");
             }
 
-            // Capture main still
-            yield return Shot(_shotTag);
+            bool pureKillCost = _costSeconds > 0 && (_doKill || _doOverkill);
+
+            // Capture main still (skip during pure kill/overkill cost benchmarks)
+            if (!pureKillCost) yield return Shot(_shotTag);
 
             // Optional Sensor/Scan visibility check
             if (_doSensor)
@@ -297,7 +303,7 @@ namespace FFXU.Modding
             }
 
             // Optional attack + 60 fps clip recording (verifies HP drop, chip trail, damage float in motion)
-            if (_doAttack || _clipSeconds > 0)
+            if ((_doAttack || _clipSeconds > 0) && !_doKill && !_doOverkill)
             {
                 int beforeHp = 0;
                 string atkBladeId = _doPeers ? "peer_1_blade" : "boss_blade";
@@ -352,15 +358,22 @@ namespace FFXU.Modding
                 }
             }
 
+            // Optional kill / overkill live verification + 60 fps clip (or live animation cost when --boss-bars-cost is set)
+            var costLines = new List<string>();
+            if (_doKill || _doOverkill)
+            {
+                yield return CaptureKillOrOverkill(host, mods, expectBoss, _doOverkill, deadline, costLines);
+                if (_finish) yield break;
+            }
+
             // Optional multi-form phase progression (e.g. Yunalesca forms 1 -> 2 -> 3 Final Form via Supercharge + AutoBattle)
             if (_doPhases && expectBoss)
             {
                 yield return CaptureBossPhases(host, mods, deadline);
             }
 
-            // Optional A/B/A/B cost measurement
-            var costLines = new List<string>();
-            if (_costSeconds > 0)
+            // Optional A/B/A/B cost measurement (steady state; skipped if kill/overkill already ran its own benchmark)
+            if (_costSeconds > 0 && !pureKillCost)
             {
                 yield return MeasureCost(mods, Math.Max(3, _costSeconds), expectBoss, costLines);
                 if (_finish) yield break;
@@ -441,6 +454,273 @@ namespace FFXU.Modding
             }
             host.Game.SetSpeed(1.0);
             if (host.View.Current is { } endSnap && endSnap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
+        }
+
+        private sealed class CostBucket
+        {
+            internal readonly List<double> Gap = new List<double>(4096);
+            internal readonly List<double> Work = new List<double>(4096);
+            internal readonly List<double> Render = new List<double>(4096);
+            internal readonly List<double> Gpu = new List<double>(4096);
+            internal readonly List<double> ModMs = new List<double>(4096);
+            internal readonly List<double> ModBytes = new List<double>(4096);
+            internal readonly List<double> GcBytes = new List<double>(4096);
+
+            internal void Add(double gapMs, double workMs, double renderMs, double gpuMs, double modMs, long modB, long gcB)
+            {
+                Gap.Add(gapMs);
+                if (workMs >= 0) Work.Add(workMs);
+                if (renderMs > 0) Render.Add(renderMs);
+                if (gpuMs > 0) Gpu.Add(gpuMs);
+                ModMs.Add(modMs);
+                if (modB >= 0) ModBytes.Add(modB);
+                if (gcB >= 0) GcBytes.Add(gcB);
+            }
+
+            internal string Format(string name, ModRuntime mods, bool gcKnown) =>
+                $"{name} (frames {Gap.Count}, groups {mods.HudView.ShownGroups}, plates {mods.HudView.ShownPlates}): "
+                + $"mods {Stat(ModMs, "ms")}, mods alloc {Stat(ModBytes, "B")}, "
+                + (gcKnown ? $"frame GC alloc {Stat(GcBytes, "B")}" : AllocCounter.NotMeasurable)
+                + $", mainWork {Stat(Work, "ms")}, render {Stat(Render, "ms")}, gpu {Stat(Gpu, "ms")}; gap {Stat(Gap, "ms")} "
+                + $"({Screen.width}x{Screen.height} {SystemInfo.graphicsDeviceType})";
+        }
+
+        private IEnumerator CaptureKillOrOverkill(GameHost host, ModRuntime mods, bool expectBoss, bool wantOverkill, double deadline, List<string> costLines)
+        {
+            const int F2Supercharge = 0x3c;
+            const int F4AutoBattle = 0x3e;
+            string bladeId = _doPeers ? "peer_1_blade" : "boss_blade";
+            bool benchCost = _costSeconds > 0;
+
+            ProfilerRecorder main = default, wait = default, gfxWait = default, render = default, gpu = default;
+            CostBucket preBucket = null, animBucket = null, peakBucket = null, burnBucket = null;
+            bool gcKnown = AllocCounter.Available;
+            long gcLast = AllocCounter.TotalBytes();
+
+            if (benchCost)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+                main = Recorder("CPU Main Thread Frame Time");
+                wait = Recorder("CPU Main Thread Present Wait Time");
+                gfxWait = Recorder("Gfx.WaitForPresentOnGfxThread");
+                render = Recorder("CPU Render Thread Frame Time");
+                gpu = Recorder("GPU Frame Time");
+                preBucket = new CostBucket();
+                animBucket = new CostBucket();
+                peakBucket = new CostBucket();
+                burnBucket = new CostBucket();
+            }
+
+            try
+            {
+                if (benchCost)
+                {
+                    double warmEnd = Time.realtimeSinceStartupAsDouble + 1.5;
+                    while (Time.realtimeSinceStartupAsDouble < warmEnd) yield return null;
+                    gcLast = AllocCounter.TotalBytes();
+                    double baseEnd = Time.realtimeSinceStartupAsDouble + Math.Max(3, _costSeconds);
+                    while (Time.realtimeSinceStartupAsDouble < baseEnd)
+                    {
+                        yield return null;
+                        SampleCostFrame(mods, main, wait, gfxWait, render, gpu, ref gcKnown, ref gcLast, preBucket);
+                    }
+                    string preLine = preBucket.Format("pre-overkill", mods, gcKnown);
+                    costLines.Add(preLine);
+                    Debug.Log("ffx selftest boss-bars: cost " + preLine);
+                }
+
+                if (wantOverkill)
+                {
+                    // Turn on Supercharge (F2) so the attack hits for 9,999 -> guaranteed overkill on bosses and fiends
+                    if (host.View.Current is { } s0 && !s0.Boosters.Powerup)
+                    {
+                        host.Tap(F2Supercharge);
+                        yield return new WaitForSecondsRealtime(0.25f);
+                    }
+                }
+                else if (expectBoss)
+                {
+                    // Chip the boss down under AutoBattle at x8 until HP <= 220 so the finishing blow is a plain kill (non-overkill)
+                    mods.HudView.TryGetBarState(ModId, bladeId, out _, out _, out int hpStart, out _, out _);
+                    if (hpStart > 220)
+                    {
+                        host.Game.SetSpeed(8.0);
+                        double nextTap = 0.0;
+                        double chipDeadline = Math.Min(deadline - 20.0, Time.realtimeSinceStartupAsDouble + 75.0);
+                        while (Time.realtimeSinceStartupAsDouble < chipDeadline)
+                        {
+                            var snap = host.View.Current;
+                            if (snap == null || !snap.World.Battle) break;
+                            if (mods.HudView.TryGetBarState(ModId, bladeId, out _, out _, out int hpCur, out _, out _) && hpCur <= 220)
+                                break;
+                            double now = Time.realtimeSinceStartupAsDouble;
+                            if (now >= nextTap)
+                            {
+                                nextTap = now + 0.45;
+                                if (!snap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
+                                else SelfTestInput.TapIfIdle(host, ConfirmKey, 2);
+                            }
+                            yield return null;
+                        }
+                        // Turn off AutoBattle and return to 1x speed at the next command window
+                        double offEnd = Time.realtimeSinceStartupAsDouble + 15.0;
+                        double offTap = 0.0;
+                        while (Time.realtimeSinceStartupAsDouble < offEnd)
+                        {
+                            var snap = host.View.Current;
+                            if (snap == null || !snap.World.Battle) break;
+                            if (snap.Boosters.AutoBattle)
+                            {
+                                double now = Time.realtimeSinceStartupAsDouble;
+                                if (now >= offTap) { offTap = now + 0.45; host.Tap(F4AutoBattle); }
+                            }
+                            else if (snap.Menus.BattleWindow != 0) break;
+                            yield return null;
+                        }
+                        host.Game.SetSpeed(1.0);
+                        yield return new WaitForSecondsRealtime(0.4f);
+                    }
+                }
+
+                // Record clip only when not benchmarking GPU/main cost (AsyncGPUReadback distorts frame times)
+                int clipDur = benchCost ? 0 : (_clipSeconds > 0 ? _clipSeconds : (wantOverkill ? 8 : 5));
+                string clipDir = clipDur > 0 ? Path.Combine(_shots, _shotTag + (wantOverkill ? "-overkill-clip" : "-kill-clip")) : null;
+                var clip = clipDur > 0 ? new FrameClip() : null;
+                Coroutine clipCo = clip != null ? StartCoroutine(clip.Record(clipDir, clipDur)) : null;
+
+                bool sawFloat = false;
+                ModHudFloatKind expectedKind = wantOverkill ? ModHudFloatKind.Overkill : ModHudFloatKind.Kill;
+                HudFloatSample seenSample = default;
+                double killSeenAt = -1.0;
+                bool shotPeak = false, shotBurn = false;
+                double actDeadline = Math.Min(deadline - 5.0, Time.realtimeSinceStartupAsDouble + Math.Max(14.0, clipDur + 6.0));
+                double nextAttackAt = Time.realtimeSinceStartupAsDouble + 0.25;
+                bool confirmedAttack = false;
+
+                while (Time.realtimeSinceStartupAsDouble < actDeadline)
+                {
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    double animNow = mods.HudView.AnimNow;
+                    if (!sawFloat && mods.HudView.TryFindLiveFloat(ModId, animNow, out var sample, expectedKind))
+                    {
+                        sawFloat = true;
+                        seenSample = sample;
+                        killSeenAt = now;
+                        gcLast = AllocCounter.TotalBytes();
+                        Debug.Log($"ffx selftest boss-bars: observed {sample.Kind} float value={sample.Value} style={sample.OverkillStyle} scale={sample.BaseScale:F2} kt={sample.Kt:F3}s liveFloats={mods.HudView.LiveFloatCount(animNow)}");
+                    }
+                    if (sawFloat)
+                    {
+                        double elapsed = now - killSeenAt;
+                        if (benchCost)
+                        {
+                            if (elapsed <= 3.42)
+                            {
+                                SampleCostFrame(mods, main, wait, gfxWait, render, gpu, ref gcKnown, ref gcLast, animBucket);
+                                if (elapsed <= 1.0)
+                                    CopyLastSample(animBucket, peakBucket);
+                                if (elapsed >= 2.58)
+                                    CopyLastSample(animBucket, burnBucket);
+                            }
+                            if (elapsed >= 3.45) break;
+                        }
+                        else
+                        {
+                            if (!shotPeak && elapsed >= (wantOverkill ? 0.30 : 0.22))
+                            {
+                                shotPeak = true;
+                                if (mods.HudView.TryFindLiveFloat(ModId, animNow, out var peakSample, expectedKind))
+                                {
+                                    seenSample = peakSample;
+                                    Debug.Log($"ffx selftest boss-bars: peak {peakSample.Kind} float value={peakSample.Value} style={peakSample.OverkillStyle} scale={peakSample.BaseScale:F2} kt={peakSample.Kt:F3}s liveFloats={mods.HudView.LiveFloatCount(animNow)}");
+                                }
+                                yield return Shot(_shotTag + (wantOverkill ? "-ov-peak" : "-kill-peak"));
+                            }
+                            if (wantOverkill && !shotBurn && elapsed >= 2.85)
+                            {
+                                shotBurn = true;
+                                yield return Shot(_shotTag + "-ov-burn");
+                            }
+                            if (elapsed >= (wantOverkill ? 3.8 : 1.6)) break;
+                        }
+                    }
+                    else if (host.View.Current is { } s && s.World.Battle && s.Menus.BattleWindow != 0 && now >= nextAttackAt)
+                    {
+                        host.TapUpdates(ConfirmKey, 1);
+                        if (!confirmedAttack) { confirmedAttack = true; nextAttackAt = now + 0.35; }
+                        else { confirmedAttack = false; nextAttackAt = now + 1.8; }
+                    }
+                    yield return null;
+                }
+
+                if (clipCo != null)
+                {
+                    yield return clipCo;
+                    Debug.Log($"ffx selftest boss-bars: clip {clipDir} frames={clip.Kept} median={clip.Median:F1}ms p95={clip.P95:F1}ms");
+                }
+
+                if (benchCost && sawFloat)
+                {
+                    foreach (var (lbl, b) in new[] { ("overkill-anim", animBucket), ("overkill-peak", peakBucket), ("overkill-burn", burnBucket) })
+                    {
+                        string line = b.Format(lbl, mods, gcKnown);
+                        costLines.Add(line);
+                        Debug.Log("ffx selftest boss-bars: cost " + line);
+                    }
+                }
+
+                if (!sawFloat)
+                {
+                    double animNow = mods.HudView.AnimNow;
+                    Finish(false, $"expected {expectedKind} float never appeared (liveFloats={mods.HudView.LiveFloatCount(animNow)}, detached={mods.HudView.DetachedFloatCount(animNow)})");
+                    yield break;
+                }
+                Debug.Log($"ffx selftest boss-bars: {(wantOverkill ? "overkill" : "kill")} verified ({seenSample.Kind} -{seenSample.Value})");
+            }
+            finally
+            {
+                if (benchCost)
+                {
+                    if (main.Valid) main.Dispose();
+                    if (wait.Valid) wait.Dispose();
+                    if (gfxWait.Valid) gfxWait.Dispose();
+                    if (render.Valid) render.Dispose();
+                    if (gpu.Valid) gpu.Dispose();
+                    Application.targetFrameRate = 60;
+                }
+            }
+        }
+
+        private static void SampleCostFrame(ModRuntime mods, ProfilerRecorder main, ProfilerRecorder wait, ProfilerRecorder gfxWait,
+            ProfilerRecorder render, ProfilerRecorder gpu, ref bool gcKnown, ref long gcLast, CostBucket dst)
+        {
+            double gapMs = Time.unscaledDeltaTime * 1000.0;
+            double m = Ms(main);
+            double workMs = m > 0 ? Math.Max(0, m - Math.Max(Math.Max(Ms(wait), 0), Math.Max(Ms(gfxWait), 0))) : -1;
+            double r = Ms(render);
+            double gg = Ms(gpu);
+            double modMs = mods.LastFrameTicks * 1000.0 / Stopwatch.Frequency;
+            long modB = mods.LastFrameBytes;
+            long gcB = -1;
+            if (gcKnown)
+            {
+                long gcNow = AllocCounter.TotalBytes();
+                if (gcNow >= gcLast) { gcB = gcNow - gcLast; gcLast = gcNow; }
+                else gcKnown = false;
+            }
+            dst.Add(gapMs, workMs, r, gg, modMs, modB, gcB);
+        }
+
+        private static void CopyLastSample(CostBucket src, CostBucket dst)
+        {
+            if (src.Gap.Count > 0) dst.Gap.Add(src.Gap[src.Gap.Count - 1]);
+            if (src.Work.Count > 0) dst.Work.Add(src.Work[src.Work.Count - 1]);
+            if (src.Render.Count > 0) dst.Render.Add(src.Render[src.Render.Count - 1]);
+            if (src.Gpu.Count > 0) dst.Gpu.Add(src.Gpu[src.Gpu.Count - 1]);
+            if (src.ModMs.Count > 0) dst.ModMs.Add(src.ModMs[src.ModMs.Count - 1]);
+            if (src.ModBytes.Count > 0) dst.ModBytes.Add(src.ModBytes[src.ModBytes.Count - 1]);
+            if (src.GcBytes.Count > 0) dst.GcBytes.Add(src.GcBytes[src.GcBytes.Count - 1]);
         }
 
         private static ProfilerRecorder Recorder(string name)
