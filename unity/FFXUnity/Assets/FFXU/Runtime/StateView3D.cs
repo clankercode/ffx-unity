@@ -3005,9 +3005,19 @@ namespace FFXU.Runtime
             /// element id. Mirrors <c>ChrMeshInstances_buildSuffixes_006a2390</c>, which reads the number past the
             /// prefix's <c>_</c> rather than hardcoding <c>"SkeletonNode_"</c>.
             /// </summary>
-            internal static bool TryParseSkeletonElement(string? name, out int element)
+            internal static bool TryParseSkeletonElement(string? name, out int element) =>
+                TryParseSkeletonElement(name, out element, out _);
+
+            /// <summary>
+            /// Parses a skeleton node name and reports whether it belongs to the primary skeleton
+            /// (<c>SkeletonNode_N</c>, <paramref name="isPrimary"/> = true) or a numbered copy
+            /// (<c>SkeletonNode2_N</c>, <paramref name="isPrimary"/> = false). Zero-alloc; leaves
+            /// <paramref name="element"/> = -1 on any failure including integer overflow.
+            /// </summary>
+            internal static bool TryParseSkeletonElement(string? name, out int element, out bool isPrimary)
             {
                 element = -1;
+                isPrimary = false;
                 const string stem = "SkeletonNode";
                 if (string.IsNullOrEmpty(name) || !name.StartsWith(stem, StringComparison.Ordinal))
                     return false;
@@ -3015,11 +3025,18 @@ namespace FFXU.Runtime
                 while (i < name.Length && name[i] >= '0' && name[i] <= '9') i++;
                 if (i >= name.Length - 1 || name[i] != '_')
                     return false;
-                int start = i + 1;
-                for (int j = start; j < name.Length; j++)
-                    if (name[j] < '0' || name[j] > '9') return false;
-                return int.TryParse(name.AsSpan(start), System.Globalization.NumberStyles.None,
-                    System.Globalization.CultureInfo.InvariantCulture, out element) && element >= 0;
+                bool primary = i == stem.Length;
+                int val = 0;
+                for (int j = i + 1; j < name.Length; j++)
+                {
+                    int d = name[j] - '0';
+                    if ((uint)d > 9u) return false;
+                    if (val > (int.MaxValue - d) / 10) return false;
+                    val = val * 10 + d;
+                }
+                element = val;
+                isPrimary = primary;
+                return true;
             }
             public BoneDriver(ClassicLibrary.Instance instance, Looks.ModelDetail.SkeletonRetargetMap? retarget = null)
             {
