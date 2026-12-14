@@ -17,7 +17,7 @@ namespace FFXU.Runtime
     /// (Zombie green, Berserk red, Curse dark, and neutral cure) in both Classic and Remastered looks,
     /// across ×1/×2/×4 speed, plus natural monster-inflicted Zombie verification.
     /// <list type="bullet">
-    /// <item><c>--selftest-status-tint=all --devsave=7 --battle=3,0,0 [--status-tint-shots=DIR] [--status-tint-clip]</c></item>
+    /// <item><c>--selftest-status-tint=all --devsave=7 --battle=6,0,0 [--status-tint-shots=DIR] [--status-tint-clip]</c></item>
     /// <item><c>--selftest-status-tint=natural --devsave=105 --battle=70,0,1 [--status-tint-shots=DIR]</c></item>
     /// </list>
     /// </summary>
@@ -61,12 +61,13 @@ namespace FFXU.Runtime
         };
 
         private string _mode = "all";
-        private string _battle = "3,0,0";
+        private string _battle = "6,0,0";
         private string? _shotDir;
         private bool _wantClip;
         private bool _expectDisabled;
         private float _clipSpeed = 1f;
         private int _clipFrames = 75;
+        private bool _cameraWasCloseUp;
 
         private Step _step;
         private double _started, _stepSince, _nextTap;
@@ -114,7 +115,7 @@ namespace FFXU.Runtime
         {
             _mode = (GameSettings.Arg("selftest-status-tint") ?? "all").Trim().ToLowerInvariant();
             if (_mode.Length == 0 || _mode == "true") _mode = "all";
-            _battle = GameSettings.Arg("battle") ?? (_mode == "natural" ? "70,0,1" : "3,0,0");
+            _battle = GameSettings.Arg("battle") ?? (_mode == "natural" ? "70,0,1" : "6,0,0");
             _wantClip = GameSettings.Flag("status-tint-clip");
             _expectDisabled = ActorStoneLook.TintDisabled;
             if (float.TryParse(GameSettings.Arg("status-tint-speed") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out float spd) && spd > 0f)
@@ -218,7 +219,7 @@ namespace FFXU.Runtime
             if (world.ModelsPending != 0 || world.Posed.Models == 0) return;
 
             var view = BattleData.Shared.View;
-            if (!view.InBattle || (s.Menus.BattleWindow == 0 && view.ActingActor == BattleView.NoActor)) return;
+            if (!view.InBattle || s.Menus.BattleWindow == 0 || view.ActingActor != BattleView.NoActor) return;
             _partyBattler = -1;
             _monsterBattler = -1;
             for (int i = 0; i < view.BattlerCount; i++)
@@ -273,6 +274,9 @@ namespace FFXU.Runtime
                 return;
             }
 
+            // Wait 0.25s for the boundary job to switch statuses so min/max never catch a stale frame of the previous case.
+            if (now - _stepSince < 0.25) return;
+
             Vector3 raw = world.StoneLook.RawTintOf(_partySlot);
             _minTint = Vector3.Min(_minTint, raw);
             _maxTint = Vector3.Max(_maxTint, raw);
@@ -280,8 +284,8 @@ namespace FFXU.Runtime
                 _monsterMinTint = Vector3.Min(_monsterMinTint, world.StoneLook.RawTintOf(_monsterSlot));
             _tintSamples++;
 
-            // Collect at least 1.6s (>1 full 32-update pulse cycle) so both trough and peak are observed.
-            if (now - _stepSince < 1.6) return;
+            // Collect at least 1.85s (0.25s settle + 1.6s > 1 full 32-update pulse cycle) so both trough and peak are observed.
+            if (now - _stepSince < 1.85) return;
 
             bool ok = ValidateCase(c, _minTint, _maxTint, out string detail);
             string monsterInfo = c.IncludeMonster && _monsterBattler >= 0
@@ -341,6 +345,7 @@ namespace FFXU.Runtime
             if (_shotStage >= 6)
             {
                 world.CloseUp = null;
+                _cameraWasCloseUp = false;
                 LiveLook.Set(false, "status-tint-selftest");
                 if (_wantClip && c.Name == "zombie" && !_expectDisabled)
                 {
@@ -364,10 +369,17 @@ namespace FFXU.Runtime
                 _shotWait = 3;
                 return;
             }
-            if (wide)
-                world.CloseUp = null;
-            else
+            bool wantCloseUp = !wide;
+            if (wantCloseUp)
                 SetCloseUp(world, _partySlot);
+            else
+                world.CloseUp = null;
+            if (wantCloseUp != _cameraWasCloseUp)
+            {
+                _cameraWasCloseUp = wantCloseUp;
+                _shotWait = 2;
+                return;
+            }
 
             Vector3 raw = world.StoneLook.RawTintOf(_partySlot);
             bool atPhase = wantPeak ? IsNearPeak(raw) : IsNearTrough(c.Name, raw);
@@ -427,7 +439,7 @@ namespace FFXU.Runtime
                 {
                     var t = _clipBuffer[i];
                     var path = Path.Combine(subdir, $"frame-{i:D3}.png");
-                    File.WriteAllBytes(path, t.EncodeToPNG());
+                    WriteOpaquePng(t, path);
                     UnityEngine.Object.Destroy(t);
                 }
                 Debug.Log($"ffx selftest status-tint: saved {_clipBuffer.Count} clip frames to {subdir}");
@@ -610,10 +622,14 @@ namespace FFXU.Runtime
             if (_shotStage >= 3)
             {
                 world.CloseUp = null;
+                _cameraWasCloseUp = false;
                 LiveLook.Set(false, "status-tint-selftest");
                 Finish(true, $"natural Zombie verified & captured on slot={_partySlot} min=({_minTint.x:F3},{_minTint.y:F3},{_minTint.z:F3}) max=({_maxTint.x:F3},{_maxTint.y:F3},{_maxTint.z:F3})");
                 return;
             }
+
+            // Wait for any active enemy attack animation to finish before snapping natural Zombie shots.
+            if (BattleData.Shared.View.ActingActor != BattleView.NoActor && (now - _stepSince) < 4.0) return;
 
             // 0 = remastered close-up trough, 1 = remastered wide trough, 2 = classic close-up trough
             bool classic = _shotStage == 2;
@@ -624,8 +640,15 @@ namespace FFXU.Runtime
                 _shotWait = 3;
                 return;
             }
-            if (wide) world.CloseUp = null;
-            else SetCloseUp(world, _partySlot);
+            bool wantCloseUp = !wide;
+            if (wantCloseUp) SetCloseUp(world, _partySlot);
+            else world.CloseUp = null;
+            if (wantCloseUp != _cameraWasCloseUp)
+            {
+                _cameraWasCloseUp = wantCloseUp;
+                _shotWait = 2;
+                return;
+            }
 
             if (!IsNearTrough("zombie", raw) && (now - _stepSince) < 2.2) return;
             string file = _shotStage == 0 ? "natural-zombie-remastered-trough.png"
@@ -717,8 +740,8 @@ namespace FFXU.Runtime
                 }
                 if (any)
                 {
-                    center = bounds.center;
-                    dist = Mathf.Clamp(bounds.extents.magnitude * 2.1f, 16f, 52f);
+                    center = bounds.center + Vector3.up * 1.2f;
+                    dist = Mathf.Clamp(bounds.extents.magnitude * 2.45f, 18f, 56f);
                 }
             }
             Vector3 front = -root.forward;
@@ -741,13 +764,24 @@ namespace FFXU.Runtime
                 if (tex != null)
                 {
                     var path = Path.Combine(_shotDir, filename);
-                    File.WriteAllBytes(path, tex.EncodeToPNG());
+                    WriteOpaquePng(tex, path);
                     UnityEngine.Object.Destroy(tex);
                     Debug.Log($"ffx selftest status-tint: saved {path}");
                 }
             }
             _busy = false;
             after();
+        }
+
+        private static void WriteOpaquePng(Texture2D src, string path)
+        {
+            // Subtractive-blend status VFX (e.g. Zombie/Berserk dark smoke) can reduce swapchain alpha
+            // below 1; force opaque alpha so the saved PNG matches the display output.
+            var pixels = src.GetPixels32();
+            for (int i = 0; i < pixels.Length; i++)
+                pixels[i].a = 255;
+            src.SetPixels32(pixels);
+            File.WriteAllBytes(path, src.EncodeToPNG());
         }
 
         private static void HideOverlays()
