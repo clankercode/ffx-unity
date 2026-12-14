@@ -78,6 +78,8 @@ namespace FFXU.Runtime.UI.Cloister
         private CutsceneSkip.PlainMessageConfirmer _introConfirmer;
         private Action<int, int>? _tapConfirm;
         private double _nameEntrySubmittedAt = double.NegativeInfinity;
+        private int _wantRoom, _wantStory, _maxStory, _battleWait;
+        private string? _flagError;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
@@ -92,6 +94,10 @@ namespace FFXU.Runtime.UI.Cloister
             _mode = (GameSettings.Arg("selftest-cloister") ?? "probe").ToLowerInvariant();
             _tapConfirm = (scan, updates) => GameHost.Instance?.TapUpdates(scan, updates);
             _started = _phaseAt = _lastUpdateAt = Time.realtimeSinceStartupAsDouble;
+            // Read once; a refused flag fails the run from its first update, before any walk.
+            _wantStory = GameSettings.Int("cloister-expect-story", 0);
+            _flagError = ReadFlag("cloister-expect-room", 1, out _wantRoom) ?? ReadFlag("cloister-max-story", 1, out _maxStory)
+                ?? ReadFlag("cloister-expect-battle", 1, out _battleWait);
             if (GameSettings.Arg("cloister-walk") is { Length: > 0 } walkArg)
             {
                 foreach (var raw in walkArg.Split(','))
@@ -164,11 +170,12 @@ namespace FFXU.Runtime.UI.Cloister
         private int TimeoutSeconds() =>
             GameSettings.Int("selftest-timeout", _mode == "reach" || _walkTargets.Count > 0 ? 150 : 90)
             + Math.Max(0, GameSettings.Int("cloister-linger", 0))
-            + Math.Max(0, GameSettings.Int("cloister-expect-battle", 0));
+            + _battleWait;
 
         private void LateUpdate()
         {
             if (_finished || GameHost.Instance is not { } host || Ui.Instance is not { } ui) return;
+            if (_flagError != null) { Finish(false, _flagError); return; }
             if (host.Error.Length != 0) { Finish(false, host.Error); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (now - _started > TimeoutSeconds())
@@ -391,6 +398,33 @@ namespace FFXU.Runtime.UI.Cloister
             }
         }
 
+        /// <summary>
+        /// Reads one of this self-test's check flags (<c>--name=N</c>). Absent is 0, which turns the check off. A value
+        /// that is not a whole number of at least <paramref name="min"/> is refused and <paramref name="error"/> names
+        /// the flag: reading a mistyped flag as "no check" would pass the run without checking anything.
+        /// </summary>
+        internal static bool TryReadCheck(string name, string? raw, int min, out int value, out string error)
+        {
+            if (raw == null)
+            {
+                value = 0;
+                error = "";
+                return true;
+            }
+            if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) && parsed >= min)
+            {
+                value = parsed;
+                error = "";
+                return true;
+            }
+            value = 0;
+            error = $"--{name}={raw}: expected a whole number of at least {min}";
+            return false;
+        }
+
+        private string? ReadFlag(string name, int min, out int value) =>
+            TryReadCheck(name, GameSettings.Arg(name), min, out value, out string error) ? null : error;
+
         internal static bool ValidatePostSkipTarget(
             ushort room,
             ushort story,
@@ -430,9 +464,7 @@ namespace FFXU.Runtime.UI.Cloister
                 Finish(false, $"speed not restored: {game.Speed:F2}");
                 return;
             }
-            int wantRoom = GameSettings.Int("cloister-expect-room", 0);
-            int wantStory = GameSettings.Int("cloister-expect-story", 0);
-            int maxStory = GameSettings.Int("cloister-max-story", 0);
+            int wantRoom = _wantRoom, wantStory = _wantStory, maxStory = _maxStory;
             if (!ValidatePostSkipTarget(st.Room, st.Story, wantRoom, wantStory, maxStory, out string targetErr))
             {
                 Finish(false, targetErr);
@@ -473,7 +505,7 @@ namespace FFXU.Runtime.UI.Cloister
                 return;
             }
 
-            if (GameSettings.Int("cloister-expect-battle", 0) > 0)
+            if (_battleWait > 0)
             {
                 _pendingPass = passDetail;
                 _battleSeen = false;
@@ -488,9 +520,7 @@ namespace FFXU.Runtime.UI.Cloister
 
         private void TickWaitBattle(FfxGame game, CloisterState st, Snapshot s, double now)
         {
-            int waitSecs = GameSettings.Int("cloister-expect-battle", 0);
-            int wantRoom = GameSettings.Int("cloister-expect-room", 0);
-            int maxStory = GameSettings.Int("cloister-max-story", 0);
+            int waitSecs = _battleWait, wantRoom = _wantRoom, maxStory = _maxStory;
             if (!_battleSeen)
             {
                 if (!ValidatePostSkipTarget(st.Room, st.Story, wantRoom, 0, maxStory, out string targetErr))
