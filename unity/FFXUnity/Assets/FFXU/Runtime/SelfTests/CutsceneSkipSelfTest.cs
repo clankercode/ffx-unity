@@ -22,7 +22,7 @@ namespace FFXU.Runtime
     /// restoration when control returns.</item>
     /// <item><c>--selftest-cutscene-skip=natural [--skip-walk=MAP]</c>: plays the same scene naturally at 1×
     /// confirming plain dialogue, logging the same final state line (map, story, party) for comparison;
-    /// <c>--skip-natural-speed=S</c> (0.25-8) plays it at S× instead.</item>
+    /// <c>--skip-natural-speed=S</c> (0.25-16) plays it at S× instead.</item>
     /// <item><c>--selftest-cutscene-skip=movie</c>: triggers the skip chord during a playing movie and verifies
     /// <see cref="MovieView.Skip"/> ends it without starting fast-forward.</item>
     /// <item><c>--selftest-cutscene-skip=choice</c>: talks to an NPC / save sphere that displays a plain waiting line
@@ -89,7 +89,7 @@ namespace FFXU.Runtime
             _walkTarget = GameSettings.Int("skip-walk", 0);
             // Review B294: natural mode at another speed, to compare a scene's time before/after a speed change.
             float naturalSpeed = GameSettings.Float("skip-natural-speed", 1f);
-            _naturalSpeed = naturalSpeed >= 0.25f && naturalSpeed <= 8f ? naturalSpeed : 1.0;
+            _naturalSpeed = naturalSpeed >= UserSettings.MinSpeed && naturalSpeed <= UserSettings.MaxSpeed ? naturalSpeed : 1.0;
             _choiceWorker = GameSettings.Int("choice-worker", -1);
             _shotPath = GameSettings.Arg("skip-shot");
             if (_shotPath != null) _shotPath = Path.GetFullPath(_shotPath);

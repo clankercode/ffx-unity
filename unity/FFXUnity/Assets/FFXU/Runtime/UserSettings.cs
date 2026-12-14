@@ -44,11 +44,31 @@ namespace FFXU.Runtime
         private static readonly int[] LegacyCaps = { 30, 60, 90, 120, 144, 160, 240, -1 };
         private static readonly double[] LegacySpeeds = { 0.5, 1, 2, 4 };
 
-        /// <summary>The game speeds the Game page and the speed hotkeys step through (the owner added ×1.5, 2026-12-04).</summary>
-        internal static readonly double[] Speeds = { 0.25, 0.5, 1, 1.5, 2, 4, 8 };
+        /// <summary>The game speeds the Game page's buttons and the speed hotkeys step through: the one list (the owner added
+        /// ×1.5, 2026-12-04; ×3, ×12 and ×16, 2026-12-14, lane B318). The range a speed is kept in, the notices, the buttons'
+        /// labels and a mod's request are made from it; the native clock takes the same range (a carried patch).</summary>
+        internal static readonly double[] Speeds = { 0.25, 0.5, 1, 1.5, 2, 3, 4, 8, 12, 16 };
+        /// <summary>The slowest and the fastest of <see cref="Speeds"/>: the range a saved or a requested speed is kept in.</summary>
+        internal static double MinSpeed => Speeds[0];
+        internal static double MaxSpeed => Speeds[Speeds.Length - 1];
+        /// <summary>A speed as a number, without unneeded zeros ("0.25", "1.5", "16").</summary>
+        internal static string SpeedNumber(double speed) => speed.ToString("0.##", CultureInfo.InvariantCulture);
+        /// <summary>The Game page's label of a speed: "¼×" and "½×" for the two slowest, else the number and "×".</summary>
+        internal static string SpeedLabel(double speed) => speed == 0.25 ? "¼×" : speed == 0.5 ? "½×" : SpeedNumber(speed) + "×";
+        /// <summary>The Game page's button for each of <see cref="Speeds"/>, made once.</summary>
+        internal static readonly string[] SpeedLabels = MakeSpeedTexts(SpeedLabel);
         /// <summary>The hotkeys' notice for each speed, made once (no formatting on a key press).</summary>
-        internal static readonly string[] SpeedNotices = { "Game speed ×0.25", "Game speed ×0.5", "Game speed ×1", "Game speed ×1.5", "Game speed ×2", "Game speed ×4", "Game speed ×8" };
-        /// <summary>The index of the speed nearest <paramref name="speed"/> (a stored 3 snaps to ×2 or ×4, never -1).</summary>
+        internal static readonly string[] SpeedNotices = MakeSpeedTexts(speed => "Game speed ×" + SpeedNumber(speed));
+        /// <summary>Why a speed a mod asks for is refused (<see cref="Modding.ModRuntime.RequestSpeed"/>): the range.</summary>
+        internal static readonly string SpeedRangeNotice = "the speed must be from " + SpeedNumber(MinSpeed) + " to " + SpeedNumber(MaxSpeed);
+        private static string[] MakeSpeedTexts(Func<double, string> text)
+        {
+            var texts = new string[Speeds.Length];
+            for (int i = 0; i < Speeds.Length; i++) texts[i] = text(Speeds[i]);
+            return texts;
+        }
+        /// <summary>The index of the speed nearest <paramref name="speed"/>, never -1: a value that is not one of them (a
+        /// hand-edited file, <c>--speed=6</c>) loads to the nearest entry, and as far from two, the slower.</summary>
         internal static int SpeedIndex(double speed)
         {
             int best = 0;
@@ -477,7 +497,7 @@ namespace FFXU.Runtime
             Monitor = Mathf.Clamp(Monitor, -1, 63);
             Upscaler = Mathf.Clamp(Upscaler, 0, 2);
             AntiAliasing = Looks.AntiAliasing.AntiAliasingSettings.Clamp(AntiAliasing);
-            Speed = double.IsNaN(Speed) || double.IsInfinity(Speed) ? 1 : Math.Max(0.25, Math.Min(8, Speed));
+            Speed = double.IsNaN(Speed) || double.IsInfinity(Speed) ? 1 : Math.Max(MinSpeed, Math.Min(MaxSpeed, Speed));
             RenderScale = Bounded(RenderScale, 0.5f, 1);
             Brightness = Bounded(Brightness, 0.5f, 1.5f);
             Master = Bounded(Master, 0, 1);

@@ -1,0 +1,207 @@
+// FFXU (lane B318 speed-16x): a Settings row with a button per choice (first the Game speed row), for other rows too.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Text;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Runtime.UI
+{
+    /// <summary>
+    /// One Settings row with a button per choice: the name, then the buttons, the chosen one marked. Left/Right, the pad and
+    /// the wheel pick the neighbour and apply it at once, as every Settings row changes on Left/Right (round the ends, as
+    /// they do); confirm takes the next; a click picks at once and tells the page (<paramref name="onPick"/>), which moves
+    /// its cursor there and saves. Nothing here allocates once the row is built.
+    /// <para>The layout is the style sheet's (<c>pc-choice-*</c> in <c>pc-menu.uss</c>): the buttons share the line after the
+    /// name; where they don't fit beside it they go under it; where the buttons from <paramref name="split"/> on don't fit on
+    /// that line, they make a second one. A button is never made narrower than its label: the self-check reads it back
+    /// (<see cref="LayoutReport"/>).</para>
+    /// </summary>
+    internal sealed class PcMenuChoiceRow
+    {
+        internal readonly VisualElement Root;
+        private readonly Label _name;
+        private readonly Button[] _buttons;
+        private readonly Func<int> _read;
+        private readonly Action<int> _write;
+        private readonly Action<int>? _onPick;
+        private readonly bool _wrap;
+        private int _marked = -1;
+
+        internal string Name { get; }
+        /// <summary>The number of buttons (the choices).</summary>
+        internal int Count => _buttons.Length;
+        /// <summary>The index chosen now (<see paramref name="read"/>), kept to the buttons there are.</summary>
+        internal int Chosen => Keep(_read(), _buttons.Length);
+        /// <summary>The chosen button's label: the row's value, as tests read it.</summary>
+        internal string ValueText => _buttons[Chosen].text;
+        /// <summary>The buttons, in order.</summary>
+        internal IReadOnlyList<Button> Buttons => _buttons;
+
+        /// <param name="read">The index chosen now.</param>
+        /// <param name="write">Applies the index picked.</param>
+        /// <param name="split">Where the row is narrow, the buttons from this index go on a line of their own (none: -1).</param>
+        /// <param name="suffix">Added to the name (the Settings pages' "(command line)").</param>
+        /// <param name="onPick">A button was clicked: the page's own way of applying it (none: the click applies it here).</param>
+        /// <param name="wrap">Left at the first choice is the last, and Right at the last the first (as the other Settings rows).</param>
+        internal PcMenuChoiceRow(VisualElement parent, string name, string[] labels, Func<int> read, Action<int> write,
+            int split = -1, string? suffix = null, Action<int>? onPick = null, bool wrap = true)
+        {
+            Name = name; _read = read; _write = write; _onPick = onPick; _wrap = wrap;
+            Root = new VisualElement { name = "choice-" + name.ToLowerInvariant().Replace(' ', '-') };
+            Root.AddToClassList("pc-setting");
+            Root.AddToClassList("pc-choice-row");
+            _name = new Label(string.IsNullOrEmpty(suffix) ? name : name + suffix) { enableRichText = false, pickingMode = PickingMode.Ignore };
+            _name.AddToClassList("pc-choice-name");
+            Root.Add(_name);
+            var line = new VisualElement { pickingMode = PickingMode.Ignore };
+            line.AddToClassList("pc-choice-line");
+            Root.Add(line);
+            int count = labels.Length, first = split > 0 && split < count ? split : count;
+            _buttons = new Button[count];
+            VisualElement? group = null;
+            for (int i = 0; i < count; i++)
+            {
+                if (group == null || i == first)
+                {
+                    group = new VisualElement { pickingMode = PickingMode.Ignore };
+                    group.AddToClassList("pc-choice-group");
+                    line.Add(group);
+                }
+                int index = i;
+                var button = new Button { text = labels[i], tooltip = name + ": " + labels[i], focusable = false, usageHints = UsageHints.DynamicColor };
+                button.AddToClassList("pc-choice");
+                // A click is the ClickEvent the panel sends after a press and a release on the same button (mouse, pen or
+                // touch), handled as the page's other rows handle theirs.
+                button.RegisterCallback<ClickEvent>(e => { Click(index); e.StopPropagation(); });
+                group.Add(button);
+                _buttons[i] = button;
+            }
+            Root.RegisterCallback<WheelEvent>(e =>
+            {
+                if (Wheel(e.delta.y)) e.StopPropagation();
+            });
+            FfxuKeys.DisableFocusRecursive(Root);
+            parent.Add(Root);
+            Refresh();
+        }
+
+        /// <summary>An index kept to the choices there are (0 when there are none).</summary>
+        internal static int Keep(int index, int count) => count <= 0 ? 0 : Math.Max(0, Math.Min(count - 1, index));
+
+        /// <summary>
+        /// The choice one step from <paramref name="index"/>: its neighbour; past an end, round to the other end when
+        /// <paramref name="wrap"/>, else kept at that end. No step (0) is no change.
+        /// </summary>
+        internal static int Step(int index, int direction, int count, bool wrap)
+        {
+            index = Keep(index, count);
+            if (count <= 1 || direction == 0) return index;
+            int next = index + Math.Sign(direction);
+            return wrap ? (next + count) % count : Math.Max(0, Math.Min(count - 1, next));
+        }
+
+        /// <summary>Left/Right or the pad: picks the neighbour and applies it.</summary>
+        internal void Step(int direction)
+        {
+            if (direction == 0 || _buttons.Length == 0) return;
+            int chosen = Chosen, next = Step(chosen, direction, _buttons.Length, _wrap);
+            if (next != chosen) Pick(next); // kept at an end it does not wrap from: nothing changes, nothing is applied
+        }
+
+        /// <summary>One wheel notch of <paramref name="deltaY"/>: steps through the page's handler when it has one (so
+        /// row availability, cursor focus and saving match a click), else applies the step here.</summary>
+        internal bool Wheel(float deltaY)
+        {
+            int direction = PcMenuAudioRow.WheelStep(deltaY);
+            if (direction == 0 || _buttons.Length == 0) return false;
+            int chosen = Chosen, next = Step(chosen, direction, _buttons.Length, _wrap);
+            if (next != chosen) Click(next);
+            return true;
+        }
+
+        /// <summary>Picks the choice <paramref name="index"/> (kept to the buttons there are) and marks it.</summary>
+        internal void Pick(int index)
+        {
+            index = Keep(index, _buttons.Length);
+            _write(index);
+            _marked = -1;
+            Refresh();
+        }
+
+        /// <summary>A button was clicked: the page's way (its cursor and save), or else the pick itself.</summary>
+        private void Click(int index)
+        {
+            if (_onPick != null) _onPick(Keep(index, _buttons.Length));
+            else Pick(index);
+        }
+
+        /// <summary>Tests and the self-check: as a click on button <paramref name="index"/> (through the page, as the mouse's is).</summary>
+        internal void ClickForTest(int index) => Click(index);
+
+        /// <summary>Marks the chosen button (nothing to do while it is the one marked).</summary>
+        internal void Refresh()
+        {
+            int chosen = Chosen;
+            if (chosen == _marked) return;
+            for (int i = 0; i < _buttons.Length; i++) _buttons[i].EnableInClassList("pc-choice-on", i == chosen);
+            _marked = chosen;
+        }
+
+        /// <summary>The row's selection (the keyboard's and the pad's cursor is on it).</summary>
+        internal void Select(bool selected) => Root.EnableInClassList("ui-row-selected", selected);
+
+        /// <summary>
+        /// The self-check's reading of the row as laid out now (in the player, after a layout pass). <paramref name="fits"/>
+        /// is false, and the text says what is wrong, when a label is not whole inside its button or a button is not inside
+        /// its row, or the row not inside its page's width; the text also says how the row wrapped (the buttons beside the
+        /// name or under it, on how many lines).
+        /// </summary>
+        internal string LayoutReport(out bool fits)
+        {
+            fits = true;
+            var page = Root.parent;
+            if (Root.panel == null || page == null || _buttons.Length == 0) return "not laid out here (no panel)";
+            var row = Root.worldBound;
+            var wide = page.worldBound;
+            var text = new StringBuilder(240);
+            if (row.xMin < wide.xMin - 0.5f || row.xMax > wide.xMax + 0.5f)
+            {
+                fits = false;
+                text.Append($" the row {row.xMin:0.0}..{row.xMax:0.0} is outside its page {wide.xMin:0.0}..{wide.xMax:0.0};");
+            }
+            int lines = 1;
+            float top = _buttons[0].worldBound.yMin, narrowest = float.MaxValue, widest = 0f, widestLabel = 0f, widestRoom = 0f;
+            for (int i = 0; i < _buttons.Length; i++)
+            {
+                var b = _buttons[i];
+                var style = b.resolvedStyle;
+                var bound = b.worldBound;
+                if (bound.yMin - top > 1f) { lines++; top = bound.yMin; }
+                // the label as the style draws it (its font, size and weight), and the room the button's box leaves it
+                Vector2 need = b.MeasureTextSize(b.text, 0f, VisualElement.MeasureMode.Undefined, 0f, VisualElement.MeasureMode.Undefined);
+                float room = b.layout.width - style.paddingLeft - style.paddingRight - style.borderLeftWidth - style.borderRightWidth;
+                // the layout rounds a box to whole pixels and the measure does not: a pixel and a half of difference is rounding
+                bool whole = need.x <= room + 1.5f && bound.xMin >= row.xMin - 0.5f && bound.xMax <= row.xMax + 0.5f
+                    && bound.yMin >= row.yMin - 0.5f && bound.yMax <= row.yMax + 0.5f;
+                narrowest = Math.Min(narrowest, b.layout.width);
+                widest = Math.Max(widest, b.layout.width);
+                widestLabel = Math.Max(widestLabel, need.x);
+                widestRoom = Math.Max(widestRoom, room);
+                if (!whole)
+                {
+                    fits = false;
+                    text.Append($" button {i} '{b.text}': its label {need.x:0.0} px in {room:0.0} px, {bound.width:0.0} px wide at {bound.xMin:0.0}..{bound.xMax:0.0} of the row {row.xMin:0.0}..{row.xMax:0.0};");
+                }
+            }
+            if (lines > 2) { fits = false; text.Append($" the buttons take {lines} lines (at most 2 do)"); }
+            var name = _name.worldBound;
+            var first = _buttons[0].worldBound;
+            bool beside = name.xMax <= first.xMin + 0.5f && name.yMax >= first.yMin - 0.5f && name.yMin <= first.yMax + 0.5f;
+            return text.Insert(0, $"{_buttons.Length} buttons {(beside ? "beside the name" : "under the name")} on {lines} line(s), "
+                + $"{narrowest:0}..{widest:0} px wide, the widest label {widestLabel:0.0} px of the {widestRoom:0.0} px it has; "
+                + $"row {Root.layout.width:0.0} x {Root.layout.height:0.0} in a page {page.layout.width:0.0} wide;").ToString();
+        }
+    }
+}

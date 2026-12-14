@@ -1291,7 +1291,8 @@ namespace FFXU.Modding
         public string RequestSpeed(double speed)
         {
             if (GameHost.Instance?.Game is not { } game) return "the game is not running";
-            if (double.IsNaN(speed) || speed < 0.25 || speed > 8) return "the speed must be from 0.25 to 8";
+            if (double.IsNaN(speed) || double.IsInfinity(speed) || speed < UserSettings.MinSpeed || speed > UserSettings.MaxSpeed)
+                return UserSettings.SpeedRangeNotice;
             int index = UserSettings.SpeedIndex(speed);
             double chosen = UserSettings.Speeds[index];
             game.SetSpeed(chosen);
