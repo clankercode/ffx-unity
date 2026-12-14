@@ -174,6 +174,24 @@ namespace FFXU.Runtime.UI.SphereGrid
         }
 
         /// <summary>
+        /// Safely reads a kernel item name from <paramref name="text"/>, tolerating test-only
+        /// <see cref="UiText"/> instances whose <see cref="UiText.Game"/> is null.
+        /// </summary>
+        internal static string SafeKernelName(UiText? text, int itemId)
+        {
+            if (text == null || itemId <= 0) return "";
+            if (text.Game != null) return text.Kernel(itemId, hex: false);
+            try
+            {
+                return text.Kernel(itemId, hex: false);
+            }
+            catch (NullReferenceException)
+            {
+                return "";
+            }
+        }
+
+        /// <summary>
         /// Discovers the shared sphere word prefix or suffix across the game's runtime sphere item names
         /// (e.g. English <c>" Sphere"</c>, Japanese <c>"スフィア"</c>, French <c>"Sphère "</c>, German
         /// <c>"-Sphäroid"</c>) without hardcoding any game strings.
@@ -195,7 +213,7 @@ namespace FFXU.Runtime.UI.SphereGrid
                 {
                     BoardSphere sp = board.Spheres[i];
                     if (pass == 0 && !sp.IsOrdinaryActivator) continue;
-                    string name = text.Kernel(sp.ItemId);
+                    string name = SafeKernelName(text, sp.ItemId);
                     if (string.IsNullOrEmpty(name)) continue;
                     if (first == null) first = name;
                     else if (!string.Equals(first, name, StringComparison.Ordinal))
