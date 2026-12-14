@@ -221,14 +221,16 @@ namespace FFXU.Runtime.UI
             var drawn = _tracked;
             for (int i = 0; i < drawn.Count; i++) drawn[i].Seen = false;
             bool legacy = BattlerPoints.Legacy;
-            // from ×1 to a faster speed: the numbers on screen take their age as it stands to the real clock (no jump).
-            // The clock's ticks so far timed nothing, so they are not theirs.
+            // from ×1 to a faster speed: the game's numbers on screen take their age as it stands to the real clock (no
+            // jump). The clock's ticks since the last read timed none of those, so they are not theirs; a number that
+            // stayed on the clock through the slower speed gets them, as at every read.
             if (fast && !_popFast)
             {
                 for (int i = 0; i < drawn.Count; i++)
                 {
                     var p = drawn[i];
-                    if (p.Live && !p.OnClock) p.ToClock(BlendedPopAge(p.PrevAge, p.GameAge, alpha, cut, legacy));
+                    if (p.OnClock) p.Real += clock;
+                    else if (p.Live) p.ToClock(BlendedPopAge(p.PrevAge, p.GameAge, alpha, cut, legacy));
                 }
                 clock = 0f;
             }
