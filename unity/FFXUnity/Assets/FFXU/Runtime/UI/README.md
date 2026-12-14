@@ -241,7 +241,8 @@ state. It is the same key the self-test's stall check uses (lane B213).
   Any other saved value was the player's pick and stays, and 100% chosen after
   the move stays too.
   `--subtitle-scale=N` (percent or factor) overrides it for one run and greys
-  and locks the row (`--subtitle-scale=100` draws exactly as before B322).
+  and locks the row (`--subtitle-scale=100` draws exactly as before B322). Its self-test takes
+  `--subtitle-window=WxH` for pictures in a window of that shape (4:3: `960x720`).
 - **One effective-size helper (`SubtitleScale`)**: multiplies the active
   `InterfaceScale` panel scale by `SubtitleScale` and clamps to what fits the
   window's safe area (`MaxCombinedScale = 2.0`, width-fit `MinCharsAcross = 24`,
