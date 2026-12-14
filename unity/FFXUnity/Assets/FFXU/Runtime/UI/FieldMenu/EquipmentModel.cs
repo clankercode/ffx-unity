@@ -346,7 +346,8 @@ namespace FFXU.Runtime.UI.FieldMenu
                 : ListOpen
                     ? "↑/↓ Browse  ·  Hover Compare  ·  Click/Enter Equip  ·  Wheel Scroll  ·  Esc Back"
                     : state.PlayerCount > 1
-                        ? "↑/↓ Slot  ·  Click/Enter Open  ·  L1/R1 Member  ·  Esc Back"
+                        ? "↑/↓ Slot  ·  Click/Enter Open  ·  " + Text.ButtonGlyphs.Label(Text.GameButton.L1) + "/"
+                            + Text.ButtonGlyphs.Label(Text.GameButton.R1) + " Member  ·  Esc Back"
                         : "↑/↓ Slot  ·  Click/Enter Open  ·  Esc Back";
 
             // HP/MP drop confirmation modal.
