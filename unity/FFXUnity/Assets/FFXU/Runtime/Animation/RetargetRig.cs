@@ -333,7 +333,7 @@ namespace FFXU.Runtime.Animation
                 // Class-wide guard: if any primary body branch (legs or spine) on a split-pelvis shown rig still has
                 // no PositionFromGame ancestor (e.g. a split-pelvis shown rig paired with a game map lacking Pelvis),
                 // bind its COG-co-located sibling root to follow Hips so torso and legs can never detach.
-                BindDetachedBodyBranches(bones, descs, byName, gPos, gRot, hipsBone, gh, rA, hipsRatio, eps, ref mapped);
+                BindDetachedBodyBranches(bones, descs, byName, gPos, gRot, hipsBone, gh, rA, alignScale, hipsRatio, eps, ref mapped);
             }
             int followers = BindUnmappedHelpers(bones, gPos, gRot, null, null);
             return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, false, byName, followers);
@@ -524,6 +524,7 @@ namespace FFXU.Runtime.Animation
             int hipsBone,
             RigMap.Bone gameHips,
             quaternion rA,
+            float alignScale,
             float hipsRatio,
             float eps,
             ref int mapped)
@@ -531,24 +532,24 @@ namespace FFXU.Runtime.Animation
             int hipsSlot = bones[hipsBone].Slot;
             if (hipsSlot < 0) return;
             quaternion restHipsC = math.normalize((quaternion)RigMap.UnityRotation(gameHips.RestRotation));
-            float colocTol = math.max(eps * 10f, 0.05f);
+            // Convert game-unit tolerance to shown-skeleton space (e.g. alignScale=10 for metre-scale glTF rigs).
+            float invScale = 1f / math.max(alignScale, 1e-6f);
+            float colocTol = math.max(eps * 10f * invScale, 0.05f * invScale);
             for (int k = 0; k < PrimaryBodyBranches.Length; k++)
             {
                 if (!byName.TryGetValue(PrimaryBodyBranches[k], out int limb)) continue;
                 if (HasPositionRoot(descs, bones, limb)) continue;
                 int cog = LowestCommonAncestor(descs, hipsBone, limb);
                 if (cog < 0) continue;
-                // Find the direct child of cog on the path cog -> limb.
-                int siblingRoot = limb;
-                while (descs[siblingRoot].Parent >= 0 && descs[siblingRoot].Parent != cog)
-                    siblingRoot = descs[siblingRoot].Parent;
+                // Walk strict ancestors on the path cog -> limb (highest first) so only a bone on this body branch
+                // can be chosen — never an unrelated decoy sibling (weapon/cloth root) hanging off cog.
                 int target = -1;
-                if (siblingRoot != limb && bones[siblingRoot].Slot < 0
-                    && math.length(gPos[siblingRoot] - gPos[hipsBone]) <= colocTol)
+                for (int cur = descs[limb].Parent; cur >= 0 && cur != cog; cur = descs[cur].Parent)
                 {
-                    target = siblingRoot;
+                    if (bones[cur].Slot < 0 && math.length(gPos[cur] - gPos[hipsBone]) <= colocTol)
+                        target = cur;
                 }
-                else if (bones[cog].Slot < 0 && math.length(gPos[cog] - gPos[hipsBone]) <= colocTol)
+                if (target < 0 && bones[cog].Slot < 0 && math.length(gPos[cog] - gPos[hipsBone]) <= colocTol)
                 {
                     target = cog;
                 }
