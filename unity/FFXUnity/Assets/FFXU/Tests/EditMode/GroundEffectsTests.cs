@@ -335,5 +335,75 @@ namespace FFXU.Tests.EditMode
             Assert.That(rwtt.ActiveInCapture, Is.False);
             Assert.That(rwtt.NeedsRender, Is.False);
         }
+
+        [Test]
+        public void GeometryPassIsolatesDepthClearFromActiveSceneDepth()
+        {
+            string path = Path.Combine(Application.dataPath, "FFXU/Runtime/Effects/EffectRenderPasses.cs");
+            string src = File.ReadAllText(path);
+            int start = src.IndexOf("private sealed class GeometryPass", StringComparison.Ordinal);
+            int end = src.IndexOf("private sealed class ScreenPass", start, StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThan(0));
+            Assert.That(end, Is.GreaterThan(start));
+            string block = src.Substring(start, end - start);
+
+            Assert.That(block, Does.Contain("HasDepthClear"),
+                "GeometryPass must isolate Z-clear draws on a scratch depth copy so later passes (outlines, fire, falling water, smoke) keep untouched scene depth");
+            Assert.That(block, Does.Contain("CopyDepth("),
+                "GeometryPass must copy activeDepthTexture into a scratch depth attachment when a pass contains Z-clear draws");
+
+            var view = new EffectDrawView();
+            var tex = new Texture2D(2, 2);
+            try
+            {
+                var f = view.Capture;
+                for (int i = 0; i < 3; i++)
+                {
+                    f.Positions[i] = new Vector3(i, 1f, 0f);
+                    f.Colours[i] = Color.white;
+                    f.Uvs[i] = new Vector2(0.5f, 0.5f);
+                    f.Indices[i] = i;
+                }
+                f.VertexCount = 3;
+                f.IndexCount = 3;
+                f.Draws.Add(new EffectDrawView.Draw
+                {
+                    Flags = 0x8u,
+                    Texture = "ordinary.dds",
+                    Pass = EffectDrawView.PassMain,
+                    First = 0, Vertices = 3, IndexFirst = 0, IndexCount = 3, BlendAt = -1,
+                });
+                view.BuildForTest("/btlmap/sins02_03/", new uint[] { 0 }, tex);
+                Assert.That(view.HasDepthClear[EffectDrawView.PassMain], Is.False,
+                    "ordinary draws must not pay for a scratch depth copy");
+
+                f.Draws[0] = new EffectDrawView.Draw
+                {
+                    Flags = 0x10000000u,
+                    Texture = "NoTexture",
+                    Pass = EffectDrawView.PassMain,
+                    First = 0, Vertices = 3, IndexFirst = 0, IndexCount = 3, BlendAt = -1,
+                };
+                view.BuildForTest("/btlmap/sins02_03/", new uint[] { 0 }, tex);
+                Assert.That(view.HasDepthClear[EffectDrawView.PassMain], Is.True,
+                    "VfxPersZClearShader must flag HasDepthClear so activeDepthTexture is preserved");
+
+                f.Draws[0] = new EffectDrawView.Draw
+                {
+                    Flags = 0x40000000u,
+                    Texture = "NoTexture",
+                    Pass = EffectDrawView.PassMain,
+                    First = 0, Vertices = 3, IndexFirst = 0, IndexCount = 3, BlendAt = -1,
+                };
+                view.BuildForTest("/btlmap/sins02_03/", new uint[] { 0 }, tex);
+                Assert.That(view.HasDepthClear[EffectDrawView.PassMain], Is.True,
+                    "VfxZClearShader must flag HasDepthClear so activeDepthTexture is preserved");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
     }
 }

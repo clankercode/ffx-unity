@@ -186,6 +186,7 @@ namespace FFXU.Runtime.Effects
                 var draw = EffectsRuntime.Instance.Draw;
                 var resources = data.Get<UniversalResourceData>();
                 var target = resources.activeColorTexture;
+                var depth = resources.activeDepthTexture;
                 TextureHandle copy = default;
                 int copyW = 0, copyH = 0;
                 if (draw.NeedsCopy[_kind])
@@ -195,10 +196,18 @@ namespace FFXU.Runtime.Effects
                     copyW = info.width;
                     copyH = info.height;
                 }
+                // Lane B354 review: isolate depth-only Z-clear draws (VfxPersZClearShader / VfxZClearShader) on a
+                // scratch copy of activeDepthTexture so Z-clears take effect for subsequent draws within this effect
+                // pass without wiping scene depth/stencil for later passes (outlines, fire, falling water, smoke).
+                if (draw.HasDepthClear[_kind] && depth.IsValid() && !resources.isActiveTargetBackBuffer
+                    && SystemInfo.copyTextureSupport.HasFlag(CopyTextureSupport.Basic))
+                {
+                    depth = CopyDepth(graph, depth, "FFX effect depth scratch");
+                }
                 using var builder = graph.AddRasterRenderPass<Data>("FFX effect geometry", out var pass);
                 pass.Draw = draw; pass.Pass = _kind; pass.Copy = copy; pass.CopyW = copyW; pass.CopyH = copyH;
                 builder.SetRenderAttachment(target, 0, AccessFlags.ReadWrite);
-                builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.ReadWrite);
+                builder.SetRenderAttachmentDepth(depth, AccessFlags.ReadWrite);
                 if (copy.IsValid()) { builder.UseTexture(copy); builder.AllowGlobalStateModification(true); }
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
@@ -210,6 +219,26 @@ namespace FFXU.Runtime.Effects
                     p.Draw.DrawPass(ctx.cmd, p.Pass);
                 });
             }
+        }
+
+        private sealed class CopyDepthData { public TextureHandle Src, Dst; }
+
+        private static TextureHandle CopyDepth(RenderGraph graph, TextureHandle source, string name)
+        {
+            var desc = graph.GetTextureDesc(source);
+            desc.name = name;
+            desc.clearBuffer = false;
+            var dst = graph.CreateTexture(desc);
+            using var builder = graph.AddUnsafePass<CopyDepthData>(name, out var pass);
+            pass.Src = source;
+            pass.Dst = dst;
+            builder.UseTexture(source, AccessFlags.Read);
+            builder.UseTexture(dst, AccessFlags.Write);
+            builder.SetRenderFunc(static (CopyDepthData p, UnsafeGraphContext ctx) =>
+            {
+                ctx.cmd.CopyTexture(p.Src, p.Dst);
+            });
+            return dst;
         }
 
         private static TextureHandle Copy(RenderGraph graph, TextureHandle target, string name)
