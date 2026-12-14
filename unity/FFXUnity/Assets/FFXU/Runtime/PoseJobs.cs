@@ -241,7 +241,9 @@ namespace FFXU.Runtime
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Buf0;
         [NativeDisableParallelForRestriction] public NativeArray<NativePose> Buf1;
         [WriteOnly] public NativeArray<int> SolidCounts;
-        [WriteOnly] public NativeArray<byte> MirroredFlags;
+
+        internal const int MirroredBit = 1 << 30;
+        internal const int SolidCountMask = MirroredBit - 1;
 
         // Matches UnityEngine.Matrix4x4.operator== (Vector4.operator== uses sqrMagnitude < 9.99999944e-11f per column).
         private const float IdentityEpsSq = 9.99999944e-11f;
@@ -349,8 +351,7 @@ namespace FFXU.Runtime
                 }
             }
 
-            SolidCounts[taskIndex] = solidCount;
-            MirroredFlags[taskIndex] = mirrored;
+            SolidCounts[taskIndex] = (solidCount & SolidCountMask) | (mirrored != 0 ? MirroredBit : 0);
         }
     }
 
@@ -470,7 +471,6 @@ namespace FFXU.Runtime
         private NativeArray<byte> _hasElement;
         private NativeArray<float4x4> _globalsScratch;
         private NativeArray<int> _solidCounts;
-        private NativeArray<byte> _mirroredFlags;
         private NativeArray<NativePose> _overridePoses;
 
         // Lane B168/B169: the retarget pass, created only once a retargeted character is in the roster (never in Classic).
@@ -663,7 +663,6 @@ namespace FFXU.Runtime
                 EnsureCapacity(ref _hasElement, rawBonesNeeded);
                 EnsureCapacity(ref _globalsScratch, rawBonesNeeded);
                 EnsureCapacity(ref _solidCounts, taskCount);
-                EnsureCapacity(ref _mirroredFlags, taskCount);
 
                 int rawCursor = 0;
                 for (int t = 0; t < taskCount; t++)
@@ -710,22 +709,24 @@ namespace FFXU.Runtime
                     Buf0 = _buf0,
                     Buf1 = _buf1,
                     SolidCounts = _solidCounts,
-                    MirroredFlags = _mirroredFlags,
                 };
                 localsJob.Schedule(taskCount, 1).Complete();
 
                 for (int t = 0; t < taskCount; t++)
                 {
                     var pd = _pendingDecodes[t];
+                    int packed = _solidCounts[t];
+                    int count = packed & ComputeLocalsJob.SolidCountMask;
+                    bool mirrored = (packed & ComputeLocalsJob.MirroredBit) != 0;
                     if (pd.IsPresent)
                     {
-                        pd.Driver.PresentSolidCount = _solidCounts[t];
-                        pd.Driver.PresentHasMirroredBone = _mirroredFlags[t] != 0;
+                        pd.Driver.PresentSolidCount = count;
+                        pd.Driver.PresentHasMirroredBone = mirrored;
                     }
                     else
                     {
-                        pd.Driver.PastSolidCount = _solidCounts[t];
-                        pd.Driver.PastHasMirroredBone = _mirroredFlags[t] != 0;
+                        pd.Driver.PastSolidCount = count;
+                        pd.Driver.PastHasMirroredBone = mirrored;
                     }
                 }
 
@@ -1295,7 +1296,6 @@ namespace FFXU.Runtime
             if (_hasElement.IsCreated) _hasElement.Dispose();
             if (_globalsScratch.IsCreated) _globalsScratch.Dispose();
             if (_solidCounts.IsCreated) _solidCounts.Dispose();
-            if (_mirroredFlags.IsCreated) _mirroredFlags.Dispose();
             if (_overridePoses.IsCreated) _overridePoses.Dispose();
             if (_retargetBones.IsCreated) _retargetBones.Dispose();
             if (_retargetTasks.IsCreated) _retargetTasks.Dispose();
