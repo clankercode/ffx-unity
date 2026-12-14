@@ -352,6 +352,9 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < count; i++)
             {
                 var n = numbers[i];
+                // as before lane B330: a number's first update (age 0) and one at or past its life are not drawn. The
+                // game unlinks a record past its life, so it lists a number once more, at its life
+                if (n.Age < 1 || n.Age >= n.Life) { _popOf[i] = null; continue; }
                 Pop best = null;
                 for (int t = 0; t < drawn.Count; t++)
                 {
@@ -360,8 +363,6 @@ namespace FFXU.Runtime.UI
                 }
                 if (best == null)
                 {
-                    // as before lane B330: a number's first update (age 0) and one past its life are not drawn
-                    if (n.Age < 1 || n.Age >= n.Life) { _popOf[i] = null; continue; }
                     best = TakePop();
                     best.Born(n, fast);
                 }

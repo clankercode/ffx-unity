@@ -226,6 +226,24 @@ namespace FFXU.Tests
             else Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "at ×1 it went with the game's");
         }
 
+        [TestCase(1f, TestName = "AtX1ANumberTheGameStillListsAtItsLifeIsNotDrawn")]
+        [TestCase(0.5f, TestName = "BelowX1ANumberTheGameStillListsAtItsLifeIsNotDrawn")]
+        public void ANumberTheGameStillListsAtItsLifeIsNotDrawn(float speed)
+        {
+            // The game unlinks a record past its life (age over life, not at it): it lists a number once more, at
+            // its life. Before lane B330 that update was not drawn; at ×1 and below it still is not
+            var rig = new Rig(speed);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321, firstAge: Life - 2));
+            rig.Update();
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "drawn at 29, its last drawn age");
+            rig.Hits.Clear();
+            rig.Snap.Effects.Numbers.Clear();
+            rig.Snap.Effects.Numbers.Add(new BattleNumber { Battler = Foe, Value = 321, Digits = 3, Life = Life, Age = Life });
+            rig.Read();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "not drawn at its life, as before lane B330");
+        }
+
         [Test]
         public void ANewNumberOfTheSameTextIsAnotherNumberAndStacksOverTheCopy()
         {
