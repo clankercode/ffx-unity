@@ -3403,3 +3403,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   unchanged, older mods see nothing new. Native 740, EditMode 196/0/1, live 4/4 (no Sensor, Valefor Sensor, Scan,
   boss-bars on Geneaux), sweep 3/3. Owner check 296. Follow-ups: `scanned` flickers true → false → true for 1-2
   updates as Scan closes (latch it); live per-battler elemental affinities (`+0x5da..+0x5dd`) with raw twins.
+- **B324 cid-tears landed 216ca7e58** (7bf8312d0; owner bug; agy Neon lane, agy Neon review: land with follow-ups,
+  2 fix commits: live `ShaderParamBuffer` read for all 6 character texture-animation layers incl. the
+  `SetMaterialUV` scroll mode that never fills `target`, fragment-only `FFX_CHAR_CTA` variant, CTA-only property
+  blocks so other submeshes keep SRP batching bddcf6268; bench + close-up shot modes a042287e0). Native
+  `char_texanim.rs` reads each material's live parameters with bounds checks. Cid (`n257`) cries in `hiku08` (save
+  470) in both looks; Rikku and Tidus blink cleanly. Cost within noise (≤ +0.02 ms main/GPU), 0 B/frame, sweep 3/3.
+  Owner check 297. Follow-ups: HD field models (`c10x`) and FFX-2 outfits (`x2_*`) get no CTA (UVs differ; B116
+  procedural blink stays); OpenGL cost not timed separately.
