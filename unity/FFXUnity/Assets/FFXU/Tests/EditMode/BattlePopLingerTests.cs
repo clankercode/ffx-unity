@@ -1,0 +1,424 @@
+using System;
+using System.Collections.Generic;
+using FFXU.Api;
+using FFXU.Runtime.Looks;
+using FFXU.Runtime.UI;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace FFXU.Tests
+{
+    /// <summary>
+    /// Lane B330: a damage number stays on screen for at least the real time it has at ×1, at every game speed. The
+    /// checks drive <see cref="BattleHudView.Render"/> with the snapshots a game at a speed hands over (30 × speed
+    /// updates a second; a number ages one an update until the game drops it at its life of 30) and tick the clock of
+    /// its frames (<see cref="BattleHudView.TickPops"/>), 60 a second. Above ×1 the view keeps its own copy of a number
+    /// the game dropped until the clock reaches the number's life: the 29 ticks (0.97 s) it is drawn at ×1.
+    /// </summary>
+    public sealed class BattlePopLingerTests
+    {
+        private const int Foe = 0x14, Life = 30;
+        private const float FrameTime = 1f / 60f;
+        /// <summary>A number's time at ×1: its 29 drawn updates, ages 1 to 29.</summary>
+        private const float X1Time = (Life - 1) / 30f;
+
+        /// <summary>One number the game puts: on its list from the update it is born in, aging one an update.</summary>
+        private sealed class Hit
+        {
+            private readonly BattleNumber _number = new BattleNumber { Style = 0, Life = Life };
+            private readonly uint _born;
+            private readonly int _firstAge;
+
+            internal Hit(uint born, int battler, int value, int firstAge = 1, int word = 0, byte colour = 0)
+            {
+                _born = born;
+                _firstAge = firstAge;
+                _number.Battler = (byte)battler;
+                _number.Word = (byte)word;
+                _number.Colour = colour;
+                bool digits = word == 0 || word == 0x3a;   // a value alone, or a value and "MP"
+                _number.Value = digits ? value : -1;
+                _number.Digits = digits ? (byte)Math.Max(1, value.ToString().Length) : (byte)0;
+            }
+
+            /// <summary>The number as the game lists it after <paramref name="update"/>: null once the game dropped it.</summary>
+            internal BattleNumber At(uint update)
+            {
+                int age = _firstAge + (int)(update - _born);
+                if (age < 1 || age >= Life) return null;
+                _number.Age = (byte)age;
+                return _number;
+            }
+        }
+
+        /// <summary>A view fed the snapshots of a game at a speed.</summary>
+        private sealed class Rig
+        {
+            internal readonly BattleHudView Hud = new BattleHudView(new VisualElement());
+            internal readonly UiText Text = new UiText();
+            internal readonly Snapshot Snap = new Snapshot { Update = 1000 };
+            internal readonly List<Hit> Hits = new List<Hit>();
+            /// <summary>The real time run so far, in seconds.</summary>
+            internal float Time { get; private set; }
+            private float _speed;
+            private double _due;
+
+            internal Rig(float speed)
+            {
+                Snap.World.Battle = true;
+                Speed = speed;
+            }
+
+            /// <summary>The game's speed: 30 × it updates a second.</summary>
+            internal float Speed
+            {
+                get => _speed;
+                set { _speed = value; Hud.SpeedForTest = value; }
+            }
+
+            internal uint Next => Snap.Update + 1;
+
+            /// <summary>The game's next update with its numbers, read by the view.</summary>
+            internal void Update()
+            {
+                Snap.Update++;
+                Snap.Effects.Numbers.Clear();
+                foreach (var hit in Hits) if (hit.At(Snap.Update) is { } n) Snap.Effects.Numbers.Add(n);
+                Hud.Render(Snap, Text);
+            }
+
+            /// <summary>One 60 fps frame: the updates that fall in it, then the frame's clock.</summary>
+            internal void Frame()
+            {
+                _due += FrameTime * 30f * _speed;
+                while (_due >= 1d) { _due -= 1d; Update(); }
+                Hud.TickPops(Snap.Update, FrameTime);
+                Time += FrameTime;
+            }
+
+            /// <summary>One frame of a game that gives no update (paused, loading): only the frame's clock.</summary>
+            internal void StillFrame()
+            {
+                Hud.TickPops(Snap.Update, FrameTime);
+                Time += FrameTime;
+            }
+
+            /// <summary>Frames to <paramref name="time"/> seconds of real time.</summary>
+            internal void RunTo(float time)
+            {
+                while (Time < time - 1e-4f) Frame();
+            }
+
+            /// <summary>Frames until <paramref name="condition"/> holds (at once when it does), false after <paramref name="limit"/> seconds.</summary>
+            internal bool RunUntil(Func<bool> condition, float limit = 5f)
+            {
+                while (!condition() && Time < limit) Frame();
+                return condition();
+            }
+
+            /// <summary>The text of number <paramref name="index"/> in draw order (the oldest first); null where none is drawn.</summary>
+            internal string TextAt(int index) =>
+                Hud.PopInfo(index, out _, out string text, out _, out _, out _, out _) ? text : null;
+        }
+
+        [TestCase(2f, TestName = "ANumberTheGameDroppedAtX2StaysForItsX1Time")]
+        [TestCase(4f, TestName = "ANumberTheGameDroppedAtX4StaysForItsX1Time")]
+        [TestCase(8f, TestName = "ANumberTheGameDroppedAtX8StaysForItsX1Time")]
+        public void ANumberTheGameDroppedAtSpeedStaysForItsX1Time(float speed)
+        {
+            var rig = new Rig(speed);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "drawn from its first drawn update, as at ×1");
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+
+            // the game's number is on screen 29 updates: 29 / (30 × speed) seconds
+            float gameDrop = X1Time / speed;
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "the game drops the number at its life");
+            Assert.That(rig.Time, Is.LessThan(gameDrop + 3 * FrameTime), "the game's number lasted its game ticks");
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "the game dropped it: FFXU's copy stays");
+            Assert.That(rig.Hud.PopLive(0), Is.False, "it is FFXU's copy now");
+            if (speed >= 4f)
+                Assert.That(rig.Time + 0.05f, Is.LessThan(X1Time), "well before the number's time at ×1");
+
+            rig.RunTo(X1Time - 0.05f);
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "still on screen just short of its time at ×1");
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(X1Time * 30f - 2.5f, X1Time * 30f), "aged by the real clock, 30 ticks a second");
+            rig.RunTo(X1Time + 4 * FrameTime);
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "gone at its time at ×1, as then");
+            Assert.That(rig.Hud.PopAge(0), Is.EqualTo(-1f));
+        }
+
+        [TestCase(0x3a, 24, "24 MP", TestName = "AMpNumberDroppedAtX4StaysForItsX1Time")]
+        [TestCase(0x3b, -1, "Miss", TestName = "AMissDroppedAtX4StaysForItsX1Time")]
+        [TestCase(0x3c, -1, "Immune", TestName = "AnImmuneDroppedAtX4StaysForItsX1Time")]
+        [TestCase(0x3d, -1, "Overkill", TestName = "AnOverkillDroppedAtX4StaysForItsX1Time")]
+        public void TheWordsStayToo(int word, int value, string text)
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, value, word: word, colour: (byte)(word == 0x3d ? 2 : word == 0x3a ? 1 : 0)));
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo(text));
+            rig.RunTo(X1Time / 4f + 4 * FrameTime);
+            Assert.That(rig.Snap.Effects.Numbers.Count, Is.Zero, "the game dropped it");
+            Assert.That(rig.TextAt(0), Is.EqualTo(text), "FFXU's copy stays");
+            rig.RunTo(X1Time - 0.05f);
+            Assert.That(rig.TextAt(0), Is.EqualTo(text), "until its time at ×1");
+            rig.RunTo(X1Time + 4 * FrameTime);
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero);
+        }
+
+        [TestCase(1f, TestName = "AtX1ANumberIsTheGamesOwn")]
+        [TestCase(0.5f, TestName = "BelowX1ANumberIsTheGamesOwn")]
+        public void AtX1AndBelowANumberIsTheGamesOwn(float speed)
+        {
+            var rig = new Rig(speed);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321, firstAge: 0));
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "the game's first update of a number (age 0) is not drawn, as before");
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"));
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+
+            rig.RunTo(0.4f);
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"));
+            Assert.That(rig.Hud.PopLive(0), Is.True, "still the game's own");
+            Assert.That(rig.Hud.PopAge(0), Is.EqualTo(rig.Snap.Effects.Numbers[0].Age),
+                "aged by the game alone: the real clock (12 ticks by now) does not touch a number at ×1");
+
+            // the game's number goes at its life: gone the update the game drops it
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True);
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "gone the update the game drops it: no copy at ×1");
+            rig.RunTo(rig.Time + 0.5f);
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero);
+        }
+
+        [TestCase(1f, TestName = "AtX1TheGamesEdgesAreNotDrawn")]
+        [TestCase(4f, TestName = "AtX4TheGamesEdgesAreNotDrawn")]
+        public void ANumberPastItsLifeOrNeverDrawnIsNotDrawn(float speed)
+        {
+            var rig = new Rig(speed);
+            // a number first met at its life (the game drops it in the same update) is never drawn
+            rig.Hits.Add(new Hit(rig.Next, Foe, 11, firstAge: Life));
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "a number at its life is not drawn");
+            // one first met one short of it is drawn for that update, then goes
+            rig.Hits.Clear();
+            rig.Hits.Add(new Hit(rig.Next, Foe, 12, firstAge: Life - 1));
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("12"));
+            rig.Update();
+            if (speed > 1f) Assert.That(rig.TextAt(0), Is.EqualTo("12"), "above ×1 a number the game dropped stays as FFXU's copy");
+            else Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "at ×1 it went with the game's");
+        }
+
+        [Test]
+        public void ANewNumberOfTheSameTextIsAnotherNumberAndStacksOverTheCopy()
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 123));
+            rig.Update();
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True);
+            Assert.That(rig.TextAt(0), Is.EqualTo("123"), "the first is FFXU's copy");
+            Assert.That(rig.Hud.PopLive(0), Is.False);
+
+            // the same text, the same battler, a moment later: another hit, not the copy come back
+            rig.Hits.Add(new Hit(rig.Next, Foe, 123));
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(2), "two numbers: the copy and the new one");
+            Assert.That(rig.TextAt(0), Is.EqualTo("123"));
+            Assert.That(rig.Hud.PopLive(0), Is.False, "the oldest first: the copy");
+            Assert.That(rig.Hud.PopAbove(0), Is.Zero, "the copy keeps its place");
+            Assert.That(rig.TextAt(1), Is.EqualTo("123"));
+            Assert.That(rig.Hud.PopLive(1), Is.True, "the new one is the game's");
+            Assert.That(rig.Hud.PopAbove(1), Is.EqualTo(1), "the new one stacks over the copy");
+
+            // the copy goes at its own time; the new one (by then a copy too) takes its place
+            float born = rig.Time;
+            Assert.That(rig.RunUntil(() => rig.Hud.VisibleNumbers == 1), Is.True, "the first goes at its time at ×1");
+            Assert.That(rig.Hud.PopAbove(0), Is.Zero, "the second sits where the first was");
+            Assert.That(rig.TextAt(0), Is.EqualTo("123"));
+            Assert.That(rig.Hud.PopLive(0), Is.False, "the game dropped the second meanwhile: its copy stays");
+            rig.RunTo(born + X1Time + 4 * FrameTime);
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "the second went at its own time at ×1");
+        }
+
+        [Test]
+        public void CopiesAreCappedWithTheOldestGoingFirst()
+        {
+            var rig = new Rig(4f);
+            // a hit every update for 97 updates: 29 of the game's numbers and 68 dropped ones
+            uint first = rig.Next;
+            for (int i = 0; i <= 96; i++) rig.Hits.Add(new Hit(first + (uint)i, Foe, 1000 + i));
+            Assert.That(rig.RunUntil(() => rig.Snap.Update >= first + 96), Is.True);
+            Assert.That(rig.Snap.Effects.Numbers.Count, Is.EqualTo(29), "the game's numbers: 29");
+
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(BattleHudView.MaxLingering + 29), "the game's numbers and at most the cap of copies");
+            Assert.That(rig.TextAt(0), Is.EqualTo("1036"), "the oldest copy kept is the 32nd youngest: the older ones went first");
+            Assert.That(rig.Hud.PopLive(0), Is.False);
+            Assert.That(rig.TextAt(BattleHudView.MaxLingering - 1), Is.EqualTo("1067"), "the youngest copy: the one the game just dropped");
+            Assert.That(rig.TextAt(BattleHudView.MaxLingering), Is.EqualTo("1068"), "then the game's oldest number");
+            Assert.That(rig.Hud.PopLive(BattleHudView.MaxLingering), Is.True);
+            Assert.That(rig.TextAt(BattleHudView.MaxLingering + 28), Is.EqualTo("1096"), "the game's newest, last");
+            Assert.That(rig.Hud.PopAbove(BattleHudView.MaxLingering + 28), Is.EqualTo(BattleHudView.MaxLingering + 28),
+                "it stacks over every older number of its battler");
+        }
+
+        [TestCase(false, TestName = "TheFieldAgainClearsEveryNumber")]
+        [TestCase(true, TestName = "TheBattleResultsClearEveryNumber")]
+        public void TheBattlesEndClearsEveryNumber(bool results)
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 123));
+            rig.Update();
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen");
+            rig.Hits.Add(new Hit(rig.Next, Foe, 555));
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(2), "a copy and the game's number");
+
+            if (results) rig.Snap.Menus.BattleEnd.Open = true;
+            else rig.Snap.World.Battle = false;
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "the battle's end clears the copy and the game's number alike");
+
+            // a battle in the same room after it starts clean: nothing comes back
+            rig.Snap.Menus.BattleEnd.Open = false;
+            rig.Snap.World.Battle = true;
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "no number of the last battle returns");
+        }
+
+        [TestCase("map", TestName = "AnotherMapClearsEveryNumber")]
+        [TestCase("level", TestName = "AnotherLevelClearsEveryNumber")]
+        public void ARoomChangeClearsEveryNumber(string what)
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 123));
+            rig.Update();
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen");
+            rig.Hits.Add(new Hit(rig.Next, Foe, 555));
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(2));
+
+            if (what == "map") rig.Snap.World.Map++;
+            else rig.Snap.World.Level = "/btlmap/other/";
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("555"), "the copy went; the game's own number, still listed, is drawn");
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(1));
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+        }
+
+        [Test]
+        public void ALookChangeEndsTheCopiesAndKeepsTheGamesNumbers()
+        {
+            var rig = new Rig(4f);
+            try
+            {
+                LiveLook.ResetForTest(false, false);
+                rig.Hits.Add(new Hit(rig.Next, Foe, 123));
+                rig.Update();
+                Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen");
+                rig.Hits.Add(new Hit(rig.Next, Foe, 555));
+                rig.Update();
+                Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(2));
+
+                Assert.That(LiveLook.Toggle("test"), Is.True, "the Classic/Remastered switch");
+                rig.Update();
+                Assert.That(rig.TextAt(0), Is.EqualTo("555"), "the copy went; the game's own number stays");
+                Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(1));
+            }
+            finally { LiveLook.ForgetForTest(); }
+        }
+
+        [Test]
+        public void AGameThatStopsUpdatingHoldsItsNumbers()
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen");
+            float age = rig.Hud.PopAge(0);
+            // two seconds of frames and no update (the game paused, a load): the clock holds after a short grace
+            for (int i = 0; i < 120; i++) rig.StillFrame();
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "still on screen");
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(age - 0.01f, age + 2.1f), "held: at most the clock's grace of 0.05 s, not 2 s");
+            // the game back: the copy goes at its time, counted without the hold
+            Assert.That(rig.RunUntil(() => rig.Hud.VisibleNumbers == 0), Is.True);
+        }
+
+        [Test]
+        public void ANumberKeepsItsAgeWhenTheSpeedRises()
+        {
+            var rig = new Rig(1f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            rig.RunTo(0.4f);
+            float age = rig.Hud.PopAge(0);
+            Assert.That(age, Is.InRange(10f, 13f), "aged 0.4 s at ×1");
+
+            rig.Speed = 4f;
+            rig.Frame();
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(age - 0.01f, age + 0.51f),
+                "the switch to ×4 keeps the number's age (no jump to the game's next one); the real clock goes on from it");
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+            // from age 12 it has 18 ticks (0.6 s) left, whatever the game's pace
+            float then = rig.Time;
+            rig.RunTo(then + (Life - age) / 30f - 0.05f);
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"));
+            rig.RunTo(then + (Life - age) / 30f + 4 * FrameTime);
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "gone 18 real ticks after the switch");
+        }
+
+        [Test]
+        public void ANumberKeepsItsAgeWhenTheSpeedFallsBack()
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            rig.RunTo(0.2f);
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+            rig.Frame();
+            float age = rig.Hud.PopAge(0);
+
+            rig.Speed = 1f;
+            rig.RunTo(rig.Time + 1f / 30f);
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(age + 0.49f, age + 1.1f), "its age goes on by the real time, not the game's next step");
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"));
+        }
+
+        [Test]
+        public void UnderTheGamesOwnMenuNothingIsDrawnAndTheNumbersWait()
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"));
+            rig.Snap.Menus.EscMenu = true;
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "the game's menu: no number drawn, as before");
+            rig.Snap.Menus.EscMenu = false;
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "the menu closed: the number is back");
+            Assert.That(rig.Hud.PopLive(0), Is.True);
+        }
+
+        [Test]
+        public void SteadyFramesAllocateNothing()
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen");
+            rig.Hits.Add(new Hit(rig.Next, Foe, 555));
+            rig.Update();
+            rig.RunTo(rig.Time + 0.1f);
+            Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(2), "a copy and the game's number, both built");
+            Allocations.None("a frame with the game's numbers (one aging, one a copy)", () =>
+            {
+                rig.Update();
+                rig.Hud.TickPops(rig.Snap.Update, FrameTime);
+            });
+        }
+    }
+}
