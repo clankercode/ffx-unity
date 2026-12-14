@@ -62,4 +62,10 @@ uint64_t ffxu_fx_cull_bypassed(void);
  * 4 placed_by_matrix, 8 hidden, 16 ended (g_FpRun + 0x1d != 0, Fp_End). */
 int32_t ffxu_fx_fp_entries(ffxu_game *g, int64_t update, ffxu_buf *out);
 
+/* Lane B354: Render World To Texture ("RWTT") orthographic camera state from
+ * g_PhyreScene + 0xfc00: 96 bytes ("RWTT", LE32 generation, LE32 enabled,
+ * LE32 map_code, 16 f32 matrix elements, 4 f32 ortho bounds [left, right,
+ * bottom, top]). Returns 1 when populated, 0 without a game or null out. */
+int32_t ffxu_fx_rwtt(ffxu_game *g, ffxu_buf *out);
+
 #endif

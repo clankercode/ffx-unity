@@ -533,6 +533,7 @@ namespace FFXU.Interop
             int length = checked((int)held.Length);
             if (length == 0) return 0;
             if (held.Ptr == IntPtr.Zero) throw new FormatException("native buffer has length but no address");
+            buffer ??= Array.Empty<byte>();
             if (buffer.Length < length) buffer = new byte[Math.Max(length, buffer.Length * 2)];
             Marshal.Copy(held.Ptr, buffer, 0, length);
             return length;

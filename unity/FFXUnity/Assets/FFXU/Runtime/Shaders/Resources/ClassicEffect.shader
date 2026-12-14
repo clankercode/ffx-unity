@@ -20,6 +20,8 @@ Shader "FFXU/Classic/Effect"
         [Enum(UnityEngine.Rendering.BlendOp)] _AlphaOp("Alpha operation", Float) = 0
         _ColorMask("Write mask", Float) = 15
         _TexSrgb("Texture is sRGB (a movie picture)", Float) = 0
+        _TexRenderTarget("Texture is a render target (RWTT)", Float) = 0
+        _AlphaClip("Alpha clip threshold", Float) = 0
     }
     SubShader {
         Tags { "RenderPipeline"="UniversalPipeline" }
@@ -46,7 +48,7 @@ Shader "FFXU/Classic/Effect"
             float4 _ffx_fb_params; // x: LayerScaleX, y: LayerScaleY, z: mode (0 direct, 1 game camera, 2 own camera)
             float4 _ffx_fb_texel;  // xy: half-texel min UV, zw: 1 - half-texel max UV
             CBUFFER_START(UnityPerMaterial)
-            float _Form,_AddressU,_AddressV,_TexSrgb;
+            float _Form,_AddressU,_AddressV,_TexSrgb,_TexRenderTarget,_AlphaClip;
             CBUFFER_END
             // Lane B27: above 1x the effects move between the game's updates on the GPU. Each vertex carries where its
             // blend starts (TEXCOORD1, TEXCOORD2: the capture before's position and colour, or its own when it has no
@@ -55,15 +57,41 @@ Shader "FFXU/Classic/Effect"
             float _ffx_fx_t;
             struct Attributes { float3 p:POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; float3 p0:TEXCOORD1; float4 c0:TEXCOORD2; };
             struct Varyings {
-                float4 p:SV_POSITION; float4 c:COLOR; float2 uv:TEXCOORD0;
+                float4 p:SV_POSITION; float4 c:COLOR; float2 uv:TEXCOORD0; float worldY:TEXCOORD2;
                 #if FFX_FRAME_BUFFER
                     float4 gameClip:TEXCOORD1;
                 #endif
             };
             Varyings Vert(Attributes i) {
                 float3 p=i.p; float4 c=i.c;
-                if (_ffx_fx_t<1) { p=lerp(i.p0,i.p,_ffx_fx_t); c=lerp(i.c0,i.c,_ffx_fx_t); }
-                Varyings o; o.p=TransformObjectToHClip(p); o.c=c; o.uv=i.uv;
+                if (_ffx_fx_t<1 && _Form!=5 && _Form!=6 && _Form!=7 && _Form!=9 && _Form!=10) { p=lerp(i.p0,i.p,_ffx_fx_t); c=lerp(i.c0,i.c,_ffx_fx_t); }
+                Varyings o;
+                if (_Form==6) {
+                    // Lane B354: VfxPersZClearShader (0x10000000): project world mesh, force far-plane depth (z = w in D3D11).
+                    o.p=TransformObjectToHClip(p);
+                    #if UNITY_REVERSED_Z
+                        o.p.z=0;
+                    #else
+                        o.p.z=o.p.w;
+                    #endif
+                } else if (_Form==7 || _Form==9 || _Form==10) {
+                    // Lane B354: clip-space VFX shaders (VfxZClearShader 0x40000000, VfxNoiseBlur* 0x20000000/0x08000000,
+                    // VfxScreenFilterShader 0x10000): undo Gd.Space.Point's X mirror and map D3D11 NDC [0..1] depth.
+                    float clipY=p.y;
+                    #if UNITY_UV_STARTS_AT_TOP
+                        clipY=-clipY;
+                    #endif
+                    float d=saturate(p.z);
+                    #if UNITY_REVERSED_Z
+                        float clipZ=1-d;
+                    #else
+                        float clipZ=d*2-1;
+                    #endif
+                    o.p=float4(-p.x,clipY,clipZ,1);
+                } else {
+                    o.p=TransformObjectToHClip(p);
+                }
+                o.c=c; o.uv=i.uv; o.worldY=p.y;
                 #if FFX_FRAME_BUFFER
                     // Project the un-blended capture vertex i.p (which matches i.uv) with the game's 16:9 camera.
                     o.gameClip=mul(_ffx_game_vp,float4(i.p,1.0));
@@ -77,6 +105,8 @@ Shader "FFXU/Classic/Effect"
             }
             float4 Frag(Varyings i):SV_Target {
                 RoomSceneryClip(i.p);
+                // Lane B354: depth-only Z-clear passes (ColorMask 0; VfxPersZClearShader / VfxZClearShader).
+                if (_Form==6 || _Form==7) return 0;
                 float4 t=1;
                 #if FFX_FRAME_BUFFER
                     // Lane B186: FXDR's FrameBuffer (DTT) UVs from KeDttSpr/KeDttMdl are y-up (v = 0 is the
@@ -87,7 +117,7 @@ Shader "FFXU/Classic/Effect"
                     // aspect ratio (16:9, 21:9, 4:3, portrait), render scale, upscaler, MSAA mode, EffectBlend
                     // frame, and camera mode samples the true point behind the effect.
                     float2 scale=_ffx_fb_params.x>1e-4 && _ffx_fb_params.y>1e-4 ? _ffx_fb_params.xy : float2(1,1);
-                    float mode=_ffx_fb_params.z;
+                    float mode=(_Form==9 || _Form==10) ? 0 : _ffx_fb_params.z;
                     float2 screenUv=GetNormalizedScreenSpaceUV(i.p);
                     float2 uv;
                     if (mode>0.5) {
@@ -113,7 +143,9 @@ Shader "FFXU/Classic/Effect"
                     } else {
                         uv=0.5+(i.uv-0.5)*scale;
                         #if UNITY_UV_STARTS_AT_TOP
-                            uv.y=1-uv.y;
+                            if (_Form!=10) uv.y=1-uv.y;
+                        #else
+                            if (_Form==10) uv.y=1-uv.y;
                         #endif
                     }
                     if (_ffx_fb_texel.z>_ffx_fb_texel.x && _ffx_fb_texel.w>_ffx_fb_texel.y)
@@ -122,20 +154,48 @@ Shader "FFXU/Classic/Effect"
                         uv=saturate(uv);
                     t=float4(SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,uv).rgb,1);
                 #elif FFX_TEXTURE
-                    // The game uploads a file texture's stored rows (bottom first) and samples them at
-                    // (u, v); the import gives upright rows (top first), which Unity places from v = 0
-                    // up, so the same texel is at (u, 1 - v), as gd-ffx's flip_v (effects-draw.md,
-                    // "Texture coordinates"). The address mode applies after the flip, as there.
-                    float2 uv=float2(i.uv.x,1-i.uv.y);
-                    if (_AddressU<1.5 && _AddressV<1.5) t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearRepeat,uv);
-                    else t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearClamp,float2(Address(uv.x,_AddressU),Address(uv.y,_AddressV)));
-                    // lane B163: a movie picture (the texture videos) is an sRGB texture, read back as linear values;
-                    // the file textures are raw bytes, which this pass blends as they are
-                    if (_TexSrgb>.5) t.rgb=LinearToSRGB(t.rgb);
+                    // File textures are imported upright (top first), which Unity places from v = 0 up, so the
+                    // same texel is at (u, 1 - v). Render-target textures (RWTT) already match D3D11 top-origin
+                    // on UNITY_UV_STARTS_AT_TOP APIs and need V-flip only on OpenGL.
+                    if (_Form!=5 || abs(i.worldY)>0.1) {
+                        float2 uv;
+                        if (_TexRenderTarget>0.5) {
+                            uv=i.uv;
+                            #if !UNITY_UV_STARTS_AT_TOP
+                                uv.y=1-uv.y;
+                            #endif
+                        } else {
+                            uv=float2(i.uv.x,1-i.uv.y);
+                        }
+                        if (_TexRenderTarget>0.5) t=SAMPLE_TEXTURE2D(_Tex,sampler_LinearClamp,saturate(uv));
+                        else if (_AddressU<1.5 && _AddressV<1.5) t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearRepeat,uv);
+                        else t=SAMPLE_TEXTURE2D(_Tex,sampler_TrilinearClamp,float2(Address(uv.x,_AddressU),Address(uv.y,_AddressV)));
+                        // lane B163: a movie picture (the texture videos) is an sRGB texture, read back as linear values;
+                        // the file textures are raw bytes, which this pass blends as they are
+                        if (_TexSrgb>.5) t.rgb=LinearToSRGB(t.rgb);
+                    }
                 #endif
+                // Lane B354: VfxGroundSpecialShader (0x80000000): RWTT where |worldY| > 0.1, scene colour copy otherwise.
+                if (_Form==5) {
+                    float3 rgb=abs(i.worldY)>0.1 ? t.rgb
+                        : SAMPLE_TEXTURE2D_X(_ffx_effect_copy,sampler_LinearClamp,GetNormalizedScreenSpaceUV(i.p)).rgb;
+                    float4 gc=float4(saturate(rgb),1);
+                    #if FFX_AFTER_POST
+                        gc.rgb=SRGBToLinear(gc.rgb);
+                    #endif
+                    return gc;
+                }
                 float4 c=t*i.c*2;
+                if (_AlphaClip>0 && c.a<_AlphaClip) discard;
                 // lane B163: a texture video (vfxtexturevideo.fx): the movie's colour, tinted by the vertex colour, opaque
                 if (_Form==4) c=float4(t.rgb*saturate(i.c.rgb),1);
+                else if (_Form==8) {
+                    // Lane B354: VfxGrayScaleShader (0x4000): (r + g + b) / 3, keeping alpha.
+                    float g=(c.r+c.g+c.b)*(1.0/3.0);
+                    c=float4(g,g,g,c.a);
+                }
+                else if (_Form==10) c=t*i.c;
+                else if (_Form==11) c=float4(t.rgb*i.c.rgb,i.c.a);
                 else if (_Form==1) c.rgb=c.a*min(c.rgb,1);
                 else if (_Form==2) c=float4(2*i.c.a*i.c.rgb,i.c.a);
                 else if (_Form==3) c=float4(2*i.c.a*i.c.rgb,2*i.c.a);
