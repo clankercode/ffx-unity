@@ -149,6 +149,26 @@ namespace FFXU.Tests
                 Is.EqualTo(("Ari", "Spoken line.")));
         }
 
+        [Test]
+        public void BlitzballCentredSubtitlesSkipGamePitchWhileEncounterLogAndMenusStayPitched()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var corner = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 0, State = 2 };
+            var boxed = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 0, Anchor = 4, State = 2 };
+            // Window 0 centred farewell/announcer subtitle (e.g. bltz0201 / bltz0000) skips game pitch.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, centred, -1, 0, 0, marked: true), Is.True);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, centred, -1, 0, 0, marked: false), Is.True);
+            // Window 6 core-marked goal commentary (bltz0000/0005/0006 JP/KR/CH) skips game pitch.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(6, true, centred, -1, 0, 0, marked: true), Is.True);
+            // Window 6 encounter log (unmarked, empty line 0) and Window 4 PRIZES stay pitched.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(6, true, centred, -1, 0, 0, marked: false), Is.False);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(4, true, centred, -1, 0, 0, marked: false), Is.False);
+            // Corner-anchored menus/tags, boxed windows, and choice menus stay pitched.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, corner, -1, 0, 0, marked: true), Is.False);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, boxed, -1, 0, 0, marked: true), Is.False);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, centred, 0, 2, 2, marked: true), Is.False);
+        }
+
         [TestCase(null, -1)]
         [TestCase("", -1)]
         [TestCase("badge", 1)]
