@@ -3418,3 +3418,10 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   lights kept and stable visit to visit (7/8 rooms identical). Live `mtgz07` both looks PASS, sweep 3/3. Owner check
   298. Follow-ups: `RoomAnimTest --room-anim-warp` should wait for unpaused (`bsil00` rig import); 2D layer lamp
   animations (`kami01/02`, `hiku05`) stay at game speed; `hiku08-fp24` sits on the 3 s dwell boundary.
+- **B335 cloister-doc landed 84ed39018** (fff123cd4; owner request 2026-12-14; glm54 writer, agy Neon review: land, 8
+  fix commits: Besaid map 103 `bsyt0500` + `Native_MoveWait` stall, Kilika map 44 + room 108 entrance, Djose `0xbad6`
+  guard + `+0x47a` settled, Macalania `w35 e4` does write story 1550, Bevelle `bvyt1200 w22 e1` jumps to map 227, B139
+  manual path + port checklist in the overview, upstream note synced). Docs only: `docs/cloisters/README.md` plus one
+  page per cloister; 162/162 citations, 55/55 links. Sent to ff33-chief and exe-wasm-conversion-ffx-test to check
+  their skips against it. Follow-up: `docs/upstream/ffx-wasm-cloister-skip.md` table rows (lines 24-28) are over 120
+  characters (older than this lane).
