@@ -303,5 +303,37 @@ namespace FFXU.Tests.EditMode
             Assert.That(block, Does.Contain("OffscreenRoomClip.Begin("));
             Assert.That(block, Does.Contain("OffscreenRoomClip.End("));
         }
+
+        [Test]
+        public void RwttTargetReleasesRenderTextureOnReset()
+        {
+            using var rwtt = new RwttTarget();
+            Assert.That(rwtt.Texture, Is.Null, "RWTT must stay unallocated until an RWTT draw needs it");
+            Assert.That(rwtt.NeedsRender, Is.False);
+
+            rwtt.SetStateForTest(new RwttState { Enabled = true, Generation = 3 });
+            Assert.That(rwtt.NeedsRender, Is.False, "no active RWTT draw in capture must never trigger RwttPass");
+
+            var handle = rwtt.EnsureColorHandle();
+            Assert.That(handle, Is.Not.Null);
+            Assert.That(rwtt.Texture, Is.Not.Null);
+            rwtt.SetActiveInCapture(true);
+
+            // Release(clearState: false) (look / resolution change) frees the RenderTexture while preserving state for rebuild.
+            rwtt.Release(clearState: false);
+            Assert.That(rwtt.Texture, Is.Null, "Release on look/resolution change must free the RWTT RenderTexture");
+            Assert.That(rwtt.State.Enabled, Is.True);
+
+            // Re-allocate, then Reset (battle end / room change / restore) frees the RT and clears state.
+            rwtt.EnsureColorHandle();
+            Assert.That(rwtt.Texture, Is.Not.Null);
+            rwtt.Reset();
+            Assert.That(rwtt.Texture, Is.Null, "Reset (battle end / room change / restore) must release the RWTT RenderTexture");
+            Assert.That(rwtt.ColorHandle, Is.Null);
+            Assert.That(rwtt.State.Enabled, Is.False);
+            Assert.That(rwtt.State.Generation, Is.EqualTo(0u));
+            Assert.That(rwtt.ActiveInCapture, Is.False);
+            Assert.That(rwtt.NeedsRender, Is.False);
+        }
     }
 }
