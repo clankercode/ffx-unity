@@ -872,10 +872,12 @@ namespace FFXU.Runtime.Battle.Ragdolls
             if (directHit && attackerPos.HasValue)
             {
                 var fromAttacker = bodyPos - attackerPos.Value; fromAttacker.y = 0;
-                if (fromAttacker.sqrMagnitude > 1e-6f) return fromAttacker.normalized;
+                float sq = fromAttacker.sqrMagnitude;
+                if (RagdollGuard.Finite(sq) && sq > 1e-6f) return fromAttacker / Mathf.Sqrt(sq);
             }
             var d = bodyPos - targetPos; d.y = 0;
-            return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward;
+            float dsq = d.sqrMagnitude;
+            return RagdollGuard.Finite(dsq) && dsq > 1e-6f ? d / Mathf.Sqrt(dsq) : Vector3.forward;
         }
 
         /// <summary>Pushes the bodies within <paramref name="reach"/> of <paramref name="at"/> outward and a little up.</summary>

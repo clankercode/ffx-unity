@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using FFXU.Runtime;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Battle.Ragdolls;
 using NUnit.Framework;
 using UnityEngine;
@@ -1236,6 +1237,76 @@ namespace FFXU.Tests
             var tidusHips = new Vector3(64f, 9f, -36f);
             var splashDir = RagdollDirector.HitPushDirection(tidusHips, yuna, keeper, directHit: false);
             Assert.That(Vector3.Dot(splashDir, Vector3.back), Is.GreaterThan(0.999f), "splash pushes outward from impact");
+        }
+
+        [Test]
+        public void HitPushSpeedAndDirectionHandleEdgeCasesWithoutNaNOrAllocation()
+        {
+            // Zero and negative damage (including misses/int.MinValue) never push
+            foreach (int d in new[] { 0, -1, int.MinValue })
+            {
+                Assert.That(RagdollDirector.HitPushSpeed(d, 0, true, true), Is.EqualTo(0f));
+                Assert.That(RagdollDirector.HitPushSpeed(d, 1, false, true), Is.EqualTo(0f));
+                Assert.That(RagdollDirector.HitPushSpeed(d, 9999, true, false), Is.EqualTo(0f));
+            }
+
+            // Tiny damage (1) and huge damage (int.MaxValue) with maxHp = 0, 1, negative, normal: finite and bounded
+            foreach (int dmg in new[] { 1, 9, 10, 500, 9999, 99999, int.MaxValue })
+            foreach (int maxHp in new[] { -10, 0, 1, 500, 9999, int.MaxValue })
+            foreach (bool phys in new[] { true, false })
+            {
+                float direct = RagdollDirector.HitPushSpeed(dmg, maxHp, phys, directHit: true);
+                float splash = RagdollDirector.HitPushSpeed(dmg, maxHp, phys, directHit: false);
+                Assert.That(RagdollGuard.Finite(direct) && direct >= 8f && direct <= 44f, Is.True,
+                    $"direct speed out of range for dmg={dmg} maxHp={maxHp} phys={phys}: {direct}");
+                Assert.That(RagdollGuard.Finite(splash) && splash >= 6f && splash <= 22f, Is.True,
+                    $"splash speed out of range for dmg={dmg} maxHp={maxHp} phys={phys}: {splash}");
+            }
+
+            // Attacker at victim's exact spot (zero horizontal vector) and null attacker fall back to a finite unit vector
+            var spot = new Vector3(64f, 0f, 36f);
+            var hips = new Vector3(64f, 9f, 36f);
+            var zeroVecDir = RagdollDirector.HitPushDirection(hips, spot, spot, directHit: true);
+            Assert.That(zeroVecDir, Is.EqualTo(Vector3.forward));
+            var nullAttackerDir = RagdollDirector.HitPushDirection(hips, spot, null, directHit: true);
+            Assert.That(nullAttackerDir, Is.EqualTo(Vector3.forward));
+
+            // Non-finite (NaN, Infinity) and huge (overflowing sqrMagnitude) coordinates never produce NaN or zero vector
+            var badInputs = new[]
+            {
+                new Vector3(float.NaN, 0f, 0f),
+                new Vector3(float.PositiveInfinity, 0f, 0f),
+                new Vector3(float.NegativeInfinity, 0f, 10f),
+                new Vector3(1e20f, 0f, 1e20f),
+            };
+            foreach (var bad in badInputs)
+            {
+                var d1 = RagdollDirector.HitPushDirection(bad, spot, Vector3.zero, directHit: true);
+                var d2 = RagdollDirector.HitPushDirection(hips, spot, bad, directHit: true);
+                var d3 = RagdollDirector.HitPushDirection(hips, bad, Vector3.zero, directHit: false);
+                foreach (var dir in new[] { d1, d2, d3 })
+                {
+                    Assert.That(RagdollGuard.Finite(dir), Is.True, $"non-finite direction {dir} for input {bad}");
+                    Assert.That(dir.magnitude, Is.EqualTo(1f).Within(1e-3f), $"non-unit direction {dir} for input {bad}");
+                    Assert.That(dir.y, Is.EqualTo(0f), "push direction is horizontal");
+                }
+            }
+
+            // Zero allocations per call
+            if (AllocCounter.Available)
+            {
+                // Warm up JIT
+                float acc = RagdollDirector.HitPushSpeed(1415, 3475, true, true);
+                Vector3 v = RagdollDirector.HitPushDirection(hips, spot, Vector3.zero, true);
+                long b0 = AllocCounter.TotalBytes();
+                for (int i = 0; i < 1000; i++)
+                {
+                    acc += RagdollDirector.HitPushSpeed(1415 + i, 3475, (i & 1) == 0, (i & 2) == 0);
+                    v += RagdollDirector.HitPushDirection(hips, spot, Vector3.zero, (i & 1) == 0);
+                }
+                long used = AllocCounter.Since(b0);
+                Assert.That(used, Is.EqualTo(0), $"HitPushSpeed/HitPushDirection must allocate 0 B (got {used} B, {acc}, {v})");
+            }
         }
     }
 }
