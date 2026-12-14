@@ -127,6 +127,28 @@ namespace FFXU.Tests
             Assert.That(MessageView.IsSpeakerEligible(true, centred, blitz: true, -1, 0, pitched: true), Is.False);
         }
 
+        [Test]
+        public void UnmarkedLiveWindowNeverSplitsEvenWhenFirstLineMatchesPartyName()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var snap = new FFXU.Api.Snapshot();
+            snap.Save.Valid = true;
+            snap.Save.Members.Add(new FFXU.Api.PartyMember { Name = new byte[] { 1 } });
+            var text = new UiText { DecodeOverrideForTest = (_, _) => "Ari" };
+            // Live kind 0/1 window omits SPEAKER_MARK: C# must not fall back to B250 party-name text lookup.
+            bool unmarkedLive = MessageView.IsSpeakerEligible(
+                true, centred, blitz: false, -1, 0, pitched: false, marked: false, liveNative: true);
+            Assert.That(unmarkedLive, Is.False);
+            Assert.That(MessageView.SubtitleParts("Ari\nA plain kind-0 box.", unmarkedLive, 0, snap, text, false),
+                Is.EqualTo(("", "Ari\nA plain kind-0 box.")));
+            // Marked live kind 2/3 window still splits.
+            bool markedLive = MessageView.IsSpeakerEligible(
+                true, centred, blitz: false, -1, 0, pitched: false, marked: true, liveNative: true);
+            Assert.That(markedLive, Is.True);
+            Assert.That(MessageView.SubtitleParts("Ari\nSpoken line.", markedLive, 0, snap, text, true),
+                Is.EqualTo(("Ari", "Spoken line.")));
+        }
+
         [TestCase(null, -1)]
         [TestCase("", -1)]
         [TestCase("badge", 1)]
