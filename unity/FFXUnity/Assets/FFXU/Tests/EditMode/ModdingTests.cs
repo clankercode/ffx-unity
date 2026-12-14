@@ -2470,6 +2470,7 @@ ffxu.on('update', function() show('upd') end)");
             st.SlotMask = (1 << 1) | (1 << 3) | (1 << 9);
             st.X[3] = 10; st.Y[3] = -2; st.Z[3] = 5;
             st.YawMask = 1 << 3; st.Yaw[3] = 1.5f;
+            st.Status[3] = FFXU.Runtime.UI.Blitz.BlitzState.StatusAsleep; st.Sleep[3] = 800; // lane B362
             st.HolderHp = 119; st.TechCount = 2;
             st.TechId[0] = 40; st.TechCost[0] = 30; st.TechFlags[0] = FFXU.Runtime.UI.Blitz.BlitzState.TechShoot;
             st.TechId[1] = 41; st.TechCost[1] = 4;
@@ -2479,6 +2480,8 @@ ffxu.on('update', function() show('upd') end)");
                 "local s = ffxu.blitz.state()\n" +
                 "ffxu.log('m:' .. tostring(s.match) .. ':' .. s.score_ours .. '-' .. s.score_theirs .. ':' .. s.seconds_left .. ':' .. s.menu .. ':' .. s.pass_target .. ':b=' .. s.ball.x .. ',' .. s.ball.z)\n" +
                 "ffxu.log('w:' .. #s.swimmers .. ':' .. s.swimmers[2].slot .. ':' .. s.swimmers[2].x .. ':' .. s.swimmers[2].facing .. ':' .. tostring(s.swimmers[3].ours) .. ':' .. tostring(s.swimmers[1].facing))\n" +
+                "ffxu.log('z:' .. tostring(s.swimmers[2].asleep) .. ':' .. s.swimmers[2].sleep" +
+                " .. ':' .. tostring(s.swimmers[3].asleep) .. ':' .. s.swimmers[3].sleep)\n" +
                 "ffxu.log('t:' .. s.holder_hp .. ':' .. #s.techs .. ':' .. s.techs[1].cost .. ':' .. tostring(s.techs[1].offered) .. ':' .. tostring(s.techs[2].offered) .. ':' .. s.techs[2].kind)\n" +
                 "ffxu.log('ro:' .. tostring(pcall(function() s.score_ours = 9 end)) .. ':' .. tostring(pcall(function() s.techs[1].cost = 0 end)))\n" +
                 "ffxu.log('p:' .. tostring(s.players))",
@@ -2489,6 +2492,7 @@ ffxu.on('update', function() show('upd') end)");
             var logs = _services.Logs("blitz-read");
             Assert.That(logs, Does.Contain("m:true:1-2:180:pass:3:b=4,8"));
             Assert.That(logs, Does.Contain("w:3:3:10:1.5:false:nil"), "slot order, ours, a facing only where the game gave one");
+            Assert.That(logs, Does.Contain("z:true:800:false:0"), "lane B362: each swimmer's sleep state and ticks");
             Assert.That(logs, Does.Contain("t:119:2:30:false:true:shoot"), "the technique the game leaves off is not offered");
             Assert.That(logs, Does.Contain("ro:false:false"));
             Assert.That(logs, Does.Contain("p:nil"));
