@@ -128,6 +128,99 @@ namespace FFXU.Tests
             Assert.That(ModRuntime.IsRevealed(enemy: true, partySensor: false, sensorHidden: true, scanned: true), Is.True);
         }
 
+        [Test]
+        public void ResolveScannedResetsPerSlotOnReinforcementAndSupportsFallback()
+        {
+            var cache = new bool[BattleView.MaxBattlers + 1];
+
+            // Slot 20 and slot 21 both scanned via live StatusMask BitScan
+            Assert.That(ModRuntime.ResolveScanned(true, true, false, SensorState.NoActor, 20, cache), Is.True);
+            Assert.That(ModRuntime.ResolveScanned(true, true, false, SensorState.NoActor, 21, cache), Is.True);
+            Assert.That(cache[20], Is.True);
+            Assert.That(cache[21], Is.True);
+
+            // Reinforcement spawns in slot 20 with BitScan clear -> resets slot 20 only; slot 21 stays scanned
+            Assert.That(ModRuntime.ResolveScanned(true, false, false, SensorState.NoActor, 20, cache), Is.False);
+            Assert.That(cache[20], Is.False);
+            Assert.That(cache[21], Is.True);
+            Assert.That(ModRuntime.IsRevealed(enemy: true, partySensor: false, sensorHidden: false, scanned: cache[20]), Is.False);
+
+            // Active Scan window marks only its target actor while open
+            Assert.That(ModRuntime.ResolveScanned(true, false, true, 20, 20, cache), Is.True);
+            Assert.That(cache[20], Is.True);
+            Assert.That(ModRuntime.ResolveScanned(true, false, true, 20, 22, cache), Is.False);
+            Assert.That(cache[22], Is.False);
+
+            // Older library without StatusMask falls back to cache
+            Assert.That(ModRuntime.ResolveScanned(false, false, false, SensorState.NoActor, 21, cache), Is.True);
+            Assert.That(ModRuntime.ResolveScanned(false, false, false, SensorState.NoActor, 22, cache), Is.False);
+        }
+
+        [Test]
+        public void OutsideBattleFlagsAreFalseAndHideTransitionClearsGatedOverkill()
+        {
+            WriteMod("lifecycle-probe", 15, @"
+local function fmt(v) return v == nil and 'nil' or tostring(v) end
+ffxu.on('update', function()
+  local s = ffxu.state
+  local e = s.enemies[1]
+  local tail = e and (fmt(e.revealed) .. ',' .. fmt(e.overkill_threshold) .. '/' .. fmt(e.raw_overkill_threshold)
+    .. ',' .. fmt(e.overkill_left) .. '/' .. fmt(e.raw_overkill_left)) or 'none'
+  ffxu.log(fmt(s.battle) .. ':' .. fmt(s.sensor) .. ',' .. fmt(s.no_overkill) .. '|' .. tail)
+end)
+");
+            // Initial state outside battle: sensor and no_overkill are false
+            _state.Battle = false;
+            _state.Sensor = false;
+            _state.NoOverkill = false;
+            var host = new ModHost(_services, _state, _ => true, () => 0);
+            host.LoadAll(_dir, null);
+            Assert.That(host.Find("lifecycle-probe").Running, Is.True, host.Find("lifecycle-probe").Error);
+            _state.Update = 1;
+            host.Fire(ModEvent.Update);
+            var logs = _services.Logs("lifecycle-probe");
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("false:false,false|none"));
+
+            // Enter battle with Sensor and NO_OVERKILL, revealed enemy
+            _state.Battle = true;
+            _state.Sensor = true;
+            _state.NoOverkill = false;
+            _state.Battlers.Add(new ModBattler
+            {
+                Index = 20, Name = "Flan", Enemy = true, Revealed = true, Scanned = false,
+                Hp = 400, MaxHp = 400, OverkillThreshold = 473, OverkillLeft = 473,
+            });
+            _state.Update = 2;
+            host.Fire(ModEvent.Update);
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("true:true,false|true,473/473,473/473"));
+
+            // Sensor turns off (revealed: true -> false): gated overkill returns to nil, raw stays set
+            _state.Sensor = false;
+            var e = _state.Battlers[0];
+            e.Revealed = false;
+            _state.Battlers[0] = e;
+            _state.Update = 3;
+            host.Fire(ModEvent.Update);
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("true:false,false|false,nil/473,nil/473"));
+
+            // Enemy takes partial hit while hidden: raw_overkill_left updates, gated overkill_left stays nil
+            e.Hp = 300;
+            e.OverkillLeft = 373;
+            _state.Battlers[0] = e;
+            _state.Update = 4;
+            host.Fire(ModEvent.Update);
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("true:false,false|false,nil/473,nil/373"));
+
+            // Leave battle: sensor and no_overkill reset to false
+            _state.Battle = false;
+            _state.Sensor = false;
+            _state.NoOverkill = false;
+            _state.Battlers.Clear();
+            _state.Update = 5;
+            host.Fire(ModEvent.Update);
+            Assert.That(logs[logs.Count - 1], Is.EqualTo("false:false,false|none"));
+        }
+
         // ---- Mod API 15: raw vs gated fields, Sensor / NO_OVERKILL / scanned, Lua mod ------------------------------
 
         [Test]
