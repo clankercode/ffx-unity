@@ -1158,7 +1158,7 @@ namespace FFXU.Runtime
                     _nextTap = now + 0.45;
                     if (!s.Boosters.Powerup) host.Tap(0x3c); // F2 Supercharge
                     else if (!s.Boosters.AutoBattle) host.Tap(0x3e); // F4 AutoBattle
-                    else host.TapUpdates(Confirm, 2);
+                    else SelfTestInput.TapIfIdle(host, Confirm, 2);
                 }
                 return;
             }
