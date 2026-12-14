@@ -127,12 +127,12 @@ namespace FFXU.Runtime.Effects
                 uint prog = (uint)key;
                 if (IsAtOneEffect(id) && !AtOneReplaced(i, id, Capture.Draws[i]))
                 {
-                    if (_atKeys.Count < 4096) _atKeys.Add(key);
-                    if (_atProgs.Count < 512) _atProgs.Add(prog);
+                    if (_atKeys.Count < 512) _atKeys.Add(key);
+                    if (_atProgs.Count < 64) _atProgs.Add(prog);
                 }
                 else if (!IsAtOneEffect(id))
                 {
-                    if (_nonAtProgs.Count < 512) _nonAtProgs.Add(prog);
+                    if (_nonAtProgs.Count < 64) _nonAtProgs.Add(prog);
                 }
             }
         }

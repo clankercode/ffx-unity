@@ -40,15 +40,18 @@ namespace FFXU.Runtime.Effects
         /// <summary>Minimum confirmed luminance direction reversals (proves oscillation/looping, rejects monotonic story fades).</summary>
         internal const int MinReversals = 2;
         /// <summary>Maximum per-update centroid step (world units) for a persistent stationary light draw.</summary>
-        internal const float MaxDrawStep = 1.0f;
-        /// <summary>Base maximum total centroid drift (world units) for a persistent stationary light draw.</summary>
-        internal const float MaxDrawDriftBase = 2.5f;
-        /// <summary>Fractional centroid drift allowance relative to initial draw size.</summary>
-        internal const float MaxDrawDriftRatio = 0.08f;
+        internal const float MaxDrawStep = 0.5f;
+        /// <summary>Maximum total centroid drift (world units) for a persistent stationary light draw.</summary>
+        internal const float MaxDrawDrift = 1.5f;
         /// <summary>Base maximum bounding-size drift (world units) for a persistent stationary light draw (rejects expanding ripples).</summary>
-        internal const float MaxDrawSizeDriftBase = 2.5f;
-        /// <summary>Fractional size drift allowance relative to initial draw size.</summary>
-        internal const float MaxDrawSizeDriftRatio = 0.15f;
+        internal const float MaxDrawSizeDriftBase = 2.0f;
+        /// <summary>Fractional size drift allowance relative to initial draw size, capped at <see cref="MaxDrawSizeDriftCap"/>.</summary>
+        internal const float MaxDrawSizeDriftRatio = 0.10f;
+        internal const float MaxDrawSizeDriftCap = 8.0f;
+        /// <summary>Maximum bounding size (world units) for a single draw (rejects sky-scale or uninitialized far-coordinate draws).</summary>
+        internal const float MaxDrawSize = 2000.0f;
+        /// <summary>Coordinate ceiling per axis (world units) beyond which a vertex is treated as uninitialized far-plane noise.</summary>
+        internal const float MaxCoord = 50000.0f;
         /// <summary>Compact emitter size ceiling (world units) for Path 2 (multi-particle stationary candles/lamps/braziers).</summary>
         internal const float MaxCompactEmitterSize = 48.0f;
         /// <summary>Vertical span ceiling and horizontal span floor identifying a room-wide flat horizontal water/sea sheet.</summary>
@@ -69,7 +72,7 @@ namespace FFXU.Runtime.Effects
             public int FirstVerts, MaxVertDelta;
             public int AddCount, NonAddCount, FlatWaterCount;
             public Vector3 FirstCentroid, PrevCentroid;
-            public float FirstSize, MaxDrift, MaxStep, MaxSizeDrift;
+            public float FirstSize, MaxSize, MaxDrift, MaxStep, MaxSizeDrift;
             public double LumSum, LumSqSum, LumMin, LumMax, AnchorLum;
             public int TrendDir, Reversals;
             public bool Qualified;
@@ -81,7 +84,7 @@ namespace FFXU.Runtime.Effects
             public int Samples;
             public int AddDraws, NonAddDraws, FlatWaterDraws;
             public Vector3 FirstCentroid, PrevCentroid;
-            public float FirstSize, MaxDrift, MaxStep;
+            public float FirstSize, MaxSize, MaxDrift, MaxStep;
             public double LumSum, LumSqSum, LumMin, LumMax, AnchorLum;
             public int TrendDir, Reversals;
             public bool HasQualifiedDraw;
@@ -188,6 +191,7 @@ namespace FFXU.Runtime.Effects
                     var p = capture.Positions[v];
                     var c = capture.Colours[v];
                     if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(c)) continue;
+                    if (Mathf.Abs(p.x) > MaxCoord || Mathf.Abs(p.y) > MaxCoord || Mathf.Abs(p.z) > MaxCoord) continue;
                     valid++;
                     sumP += p;
                     if (p.x < minP.x) minP.x = p.x; if (p.x > maxP.x) maxP.x = p.x;
@@ -259,11 +263,12 @@ namespace FFXU.Runtime.Effects
                 if (ef.Samples == 1)
                 {
                     ef.FirstCentroid = ef.PrevCentroid = c;
-                    ef.FirstSize = size;
+                    ef.FirstSize = ef.MaxSize = size;
                     ef.LumMin = ef.LumMax = ef.AnchorLum = acc.Lum;
                 }
                 else
                 {
+                    if (size > ef.MaxSize) ef.MaxSize = size;
                     float drift = Vector3.Distance(c, ef.FirstCentroid);
                     float step = Vector3.Distance(c, ef.PrevCentroid);
                     if (drift > ef.MaxDrift) ef.MaxDrift = drift;
@@ -295,11 +300,12 @@ namespace FFXU.Runtime.Effects
             {
                 ds.FirstVerts = verts;
                 ds.FirstCentroid = ds.PrevCentroid = centroid;
-                ds.FirstSize = size;
+                ds.FirstSize = ds.MaxSize = size;
                 ds.LumMin = ds.LumMax = ds.AnchorLum = meanVertLum;
             }
             else
             {
+                if (size > ds.MaxSize) ds.MaxSize = size;
                 int vDelta = Math.Abs(verts - ds.FirstVerts);
                 if (vDelta > ds.MaxVertDelta) ds.MaxVertDelta = vDelta;
                 float drift = Vector3.Distance(centroid, ds.FirstCentroid);
@@ -316,12 +322,11 @@ namespace FFXU.Runtime.Effects
             ds.LumSum += meanVertLum;
             ds.LumSqSum += meanVertLum * meanVertLum;
 
-            if (!ds.Qualified && ds.Samples >= MinSamples && ds.AddCount > ds.NonAddCount && ds.FlatWaterCount == 0)
+            if (!ds.Qualified && ds.Samples >= MinSamples && ds.AddCount > ds.NonAddCount && ds.FlatWaterCount == 0 && ds.MaxSize <= MaxDrawSize)
             {
                 int vertLimit = Math.Max(2, ds.FirstVerts / 20);
-                float driftLimit = Mathf.Max(MaxDrawDriftBase, ds.FirstSize * MaxDrawDriftRatio);
-                float sizeLimit = Mathf.Max(MaxDrawSizeDriftBase, ds.FirstSize * MaxDrawSizeDriftRatio);
-                if (ds.MaxVertDelta <= vertLimit && ds.MaxStep <= MaxDrawStep && ds.MaxDrift <= driftLimit && ds.MaxSizeDrift <= sizeLimit)
+                float sizeLimit = Mathf.Min(MaxDrawSizeDriftCap, Mathf.Max(MaxDrawSizeDriftBase, ds.FirstSize * MaxDrawSizeDriftRatio));
+                if (ds.MaxVertDelta <= vertLimit && ds.MaxStep <= MaxDrawStep && ds.MaxDrift <= MaxDrawDrift && ds.MaxSizeDrift <= sizeLimit)
                 {
                     double mean = ds.LumSum / ds.Samples;
                     if (mean >= MinMeanLum && ds.Reversals >= MinReversals)
@@ -347,23 +352,21 @@ namespace FFXU.Runtime.Effects
             double flatWaterShare = (double)ef.FlatWaterDraws / totalDraws;
             if (addShare < 0.50 || flatWaterShare > 0.50) return false;
 
+            double mean = ef.LumSum / ef.Samples;
+            double effCv = mean >= MinMeanLum ? Math.Sqrt(Math.Max(0.0, ef.LumSqSum / ef.Samples - mean * mean)) / mean : 0.0;
+
+            // Mixed 50/50 additive+opaque effects (like table-placed Save Spheres whose opaque shell dominates total
+            // brightness so effCv < 0.02) are excluded unless the combined brightness visibly flickers (candles: effCv >= 0.07).
+            if (addShare < 0.65 && effCv < MinCv) return false;
+
             // Path 1: effect owns at least one persistent stationary additive light draw whose brightness loops.
             if (ef.HasQualifiedDraw) return true;
 
             // Path 2: compact stationary additive emitter (e.g., multi-particle temple candle/brazier) whose combined brightness loops.
-            if (addShare >= 0.75 && ef.FlatWaterDraws == 0 && ef.FirstSize <= MaxCompactEmitterSize)
+            if (addShare >= 0.75 && ef.FlatWaterDraws == 0 && ef.MaxSize <= MaxCompactEmitterSize)
             {
-                float driftLimit = Mathf.Max(2.0f, ef.FirstSize * 0.20f);
-                if (ef.MaxDrift <= driftLimit && ef.Reversals >= MinReversals)
-                {
-                    double mean = ef.LumSum / ef.Samples;
-                    if (mean >= MinMeanLum)
-                    {
-                        double variance = Math.Max(0.0, ef.LumSqSum / ef.Samples - mean * mean);
-                        double cv = Math.Sqrt(variance) / mean;
-                        if (cv >= MinCv) return true;
-                    }
-                }
+                float driftLimit = Mathf.Max(2.0f, ef.MaxSize * 0.20f);
+                if (ef.MaxDrift <= driftLimit && ef.Reversals >= MinReversals && effCv >= MinCv) return true;
             }
             return false;
         }
