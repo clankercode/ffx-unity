@@ -420,7 +420,7 @@ namespace FFXU.Runtime.UI.Cloister
             if (!showOffer)
             {
                 HidePanel();
-                return;
+                return false;
             }
 
             bool grey1 = CloisterRules.Choice1Greyed(_state, out string reason);
