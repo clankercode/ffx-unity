@@ -614,11 +614,12 @@ namespace FFXU.Runtime.Media
                         _read = ReadProgress(); // the read's last count (a file in the cache counts whole at its end)
                         _stockTook = Math.Max(0, Time.realtimeSinceStartupAsDouble - _stockAt);
                     }
-                    bool again = false;
+                    bool gotFile = false, again = false;
                     if (_replacement == null)
                     {
                         if (!stopped && path != null && File.Exists(path))
                         {
+                            gotFile = true;
                             _stockPath = path;
                             if (_stockTook >= LatePictureSeconds)
                                 Debug.LogWarning(FormattableString.Invariant($"ffx: movies: {MovieName}: its stock file came after {_stockTook:F1} s ({ReadText(_read)}; {ThreadPoolWorkers()})"));
@@ -638,7 +639,8 @@ namespace FFXU.Runtime.Media
                     _stock = null;
                     _stockStopped = false;
                     _ask = null;
-                    _asks.Ended(again);
+                    if (gotFile) _asks.Satisfied();
+                    else _asks.Ended(again);
                 }
             }
             AskStock();
@@ -1484,6 +1486,9 @@ namespace FFXU.Runtime.Media
                 Live = false;
                 _wanted |= again;
             }
+            /// <summary>The ask's thread brought the stock file: the gate is free and any queued want for the same movie is
+            /// satisfied (e.g. a refused skip or replacement fallback that called <see cref="Want"/> while this read ran).</summary>
+            internal void Satisfied() => (Live, _wanted) = (false, false);
             /// <summary>Another movie: the count starts over. An ask still live stays live until its thread ends.</summary>
             internal void NewMovie() => (_wanted, Count) = (false, 0);
             /// <summary>The gate as it stands, for the log.</summary>
@@ -1703,6 +1708,13 @@ namespace FFXU.Runtime.Media
         /// <summary>Asks for the open movie's stock file (again: see <see cref="AskStock"/>).</summary>
         private void ImportStock()
         {
+            // This movie already has an unstopped read running (e.g. skip refused or replacement failed mid-read): keep
+            // waiting on it and re-arm the stalled-read watch after ClearPicture() rather than queueing a second read.
+            if (_stock != null && !_stockStopped)
+            {
+                _watch.Asked();
+                return;
+            }
             _asks.Want();
             AskStock();
         }

@@ -811,6 +811,23 @@ namespace FFXU.Tests.EditMode
             Assert.That(MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: false, reloaded: false, asks: 0, stops: 0), Is.Empty);
         }
 
+        [Test]
+        public void ASuccessfulReadSatisfiesAnyQueuedWantInsteadOfStartingARedundantRead()
+        {
+            var asks = new MovieView.OneAsk();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True);
+            asks.Want(); // e.g. skip refused or replacement fallback while this movie's read still runs
+            Assert.That(asks.TakeTurn(), Is.False);
+            asks.Satisfied(); // the running read delivered the stock file
+            Assert.That(asks.Live, Is.False);
+            Assert.That(asks.TakeTurn(), Is.False, "no redundant second read once the file arrived");
+            Assert.That(asks.Count, Is.EqualTo(1));
+            asks.NewMovie();
+            asks.Want();
+            Assert.That(asks.TakeTurn(), Is.True, "next movie asks freely");
+        }
+
         // lane B226: what the native side tells of a read
 
         [Test]
