@@ -57,6 +57,9 @@ namespace FFXU.Modding
         public const string CheatsNotAsked = "this mod's mod.toml does not ask for cheats (cheats = true)";
         public const string CheatsOff = "cheat mods are off (Settings › Mods › Allow cheat mods)";
         public const string CheatsMissing = "cheats are not available in this FFXU";
+        private static readonly DynValue CheatsNotAskedAnswer = Answer(CheatsNotAsked);
+        private static readonly DynValue CheatsOffAnswer = Answer(CheatsOff);
+        private static readonly DynValue CheatsMissingAnswer = Answer(CheatsMissing);
 
         public sealed partial class Mod
         {
@@ -74,6 +77,7 @@ namespace FFXU.Modding
             internal long Ticket;
             internal DynValue Done;
             internal bool IsItems;
+            internal bool IsAirship;
         }
 
         private readonly List<PendingGrant> _grants = new List<PendingGrant>();
@@ -92,10 +96,11 @@ namespace FFXU.Modding
             ffxu.Set("menu", ReadOnly(m, menu, "ffxu.menu"));
 
             var cheats = new Table(script);
-            cheats.Set("allowed", DynValue.NewCallback((c, a) => Answer(CheatGate(m)), "allowed"));
+            cheats.Set("allowed", DynValue.NewCallback((c, a) => CheatAllowedAnswer(m), "allowed"));
             cheats.Set("grant_ap", DynValue.NewCallback((c, a) => GrantAp(m, a), "grant_ap"));
             cheats.Set("members", DynValue.NewCallback((c, a) => Members(m), "members"));
             if (m.Manifest.Api >= 16) Api16Cheats(m, cheats);
+            if (m.Manifest.Api >= 17) Api17Cheats(m, cheats);
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
@@ -187,6 +192,13 @@ namespace FFXU.Modding
             if (!m.Manifest.Cheats) return CheatsNotAsked;
             if (_services is not IModCheats cheats) return CheatsMissing;
             return cheats.CheatsAllowed ? null : CheatsOff;
+        }
+
+        private DynValue CheatAllowedAnswer(Mod m)
+        {
+            if (!m.Manifest.Cheats) return CheatsNotAskedAnswer;
+            if (_services is not IModCheats cheats) return CheatsMissingAnswer;
+            return cheats.CheatsAllowed ? DynValue.True : CheatsOffAnswer;
         }
 
         private DynValue GrantAp(Mod m, CallbackArguments a)
@@ -292,10 +304,19 @@ namespace FFXU.Modding
         {
             if (_grants.Count == 0 || _services is not IModCheats cheats) return;
             var itemCheats = _services as IModItemCheats;
+            var airshipCheats = _services as IModAirshipCheats;
             for (int i = 0; i < _grants.Count; i++)
             {
                 var g = _grants[i];
-                if (g.IsItems)
+                if (g.IsAirship)
+                {
+                    if (airshipCheats == null) { _grants.RemoveAt(i--); AnsweredAirship(g, null); continue; }
+                    int state = airshipCheats.UnlockAirshipDestinationsResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    AnsweredAirship(g, state > 0 ? json : null);
+                }
+                else if (g.IsItems)
                 {
                     if (itemCheats == null) { _grants.RemoveAt(i--); AnsweredItems(g, null); continue; }
                     int state = itemCheats.GrantItemsResult(g.Ticket, out string json);

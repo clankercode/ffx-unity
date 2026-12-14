@@ -738,6 +738,14 @@ namespace FFXU.Runtime.UI
                 _gridScroll.ScrollTo(_keyButtons[_keyIndex]);
         }
 
+        /// <summary>Keeps keyboard focus in the text field after a click on an adjacent mod overlay (API 17).</summary>
+        internal void RestoreFocusAfterOverlayClick()
+        {
+            if (!_open || _padMode) return;
+            if (_host != null && !_host.Focused) return;
+            FocusInputEnd();
+        }
+
         private void FocusInputEnd()
         {
             _input.Focus();

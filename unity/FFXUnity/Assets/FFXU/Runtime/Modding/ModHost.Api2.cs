@@ -180,7 +180,7 @@ namespace FFXU.Modding
             if (area != "safe" && area != "full") throw new ScriptRuntimeException("ffxu.ui.window: area must be \"safe\" or \"full\"");
             float x = (float)Clamp(Number(spec, "x", 0), -4000, 4000), y = (float)Clamp(Number(spec, "y", 0), -4000, 4000);
             float width = (float)Clamp(Number(spec, "width", 0), 0, 1600), height = (float)Clamp(Number(spec, "height", 0), 0, 1200);
-            var show = Show(spec);
+            var show = Show(spec, m.Manifest.Api >= 17);
             int follow = spec.Get("follow").IsNil() ? -1 : (int)Clamp(Number(spec, "follow", -1), -1, 31);
             var avoidVal = spec.Get("avoid_hud");
             bool avoidHud = avoidVal.IsNil() ? follow >= 0 : avoidVal.CastToBool();
@@ -959,28 +959,31 @@ namespace FFXU.Modding
             return v;
         }
 
-        private static ModShow Show(Table spec)
+        private static ModShow Show(Table spec, bool allowPassword = false)
         {
             var v = spec.Get("show");
             if (v.IsNil()) return ModShow.Field | ModShow.Battle;
             var show = ModShow.None;
-            if (v.Type == DataType.String) show = ShowName(v.String);
+            if (v.Type == DataType.String) show = ShowName(v.String, allowPassword);
             else if (v.Type == DataType.Table)
             {
                 int n = v.Table.Length;
-                if (n > 16) throw Bad();
+                if (n > 16) throw Bad(allowPassword);
                 for (int i = 1; i <= n; i++)
-                    show |= v.Table.Get(i).Type == DataType.String ? ShowName(v.Table.Get(i).String) : throw Bad();
+                    show |= v.Table.Get(i).Type == DataType.String ? ShowName(v.Table.Get(i).String, allowPassword) : throw Bad(allowPassword);
             }
-            else throw Bad();
+            else throw Bad(allowPassword);
             return show;
 
-            static ScriptRuntimeException Bad() =>
-                new ScriptRuntimeException("ffxu.ui.window: show must be \"field\", \"battle\", \"menus\", \"always\" or a table of them");
-            static ModShow ShowName(string s) => s switch
+            static ScriptRuntimeException Bad(bool pw) =>
+                new ScriptRuntimeException(pw
+                    ? "ffxu.ui.window: show must be \"field\", \"battle\", \"menus\", \"password\", \"always\" or a table of them"
+                    : "ffxu.ui.window: show must be \"field\", \"battle\", \"menus\", \"always\" or a table of them");
+            static ModShow ShowName(string s, bool pw) => s switch
             {
                 "field" => ModShow.Field, "battle" => ModShow.Battle, "menus" => ModShow.Menus, "always" => ModShow.Always,
-                _ => throw Bad(),
+                "password" when pw => ModShow.Password,
+                _ => throw Bad(pw),
             };
         }
     }
