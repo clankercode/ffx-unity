@@ -589,6 +589,58 @@ namespace FFXU.Tests
             Assert.That(_view.Screen, Is.EqualTo("Home"), "third Back closes Settings back to Home");
         }
 
+        [Test]
+        public void CardWithNoSettingsNeverStartsExpandedOrShowsOffWarning()
+        {
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[] { new ModsPage.ModSetting { Key = "k1", Label = "Opt", ReadText = () => "On" } },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            var options = _view.Options;
+            options.Show(null, null);
+            options.SetCategory(OptionsPanel.ModsPageIndex);
+            options.Tick(true, 1.0);
+
+            // Expand boss-bars so its id is remembered in _expandedModIds.
+            options.Navigate(false, false, false, true, false); // Lua mods
+            options.Navigate(false, true, false, false, false);  // Allow cheat mods
+            options.Navigate(false, true, false, false, false);  // Boss bars
+            options.Navigate(false, false, false, true, false);  // expand
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+
+            // Simulate reload removing then re-adding the mod disabled with 0 settings (e.g. off after restart / error).
+            ModsPage.SetCards(Array.Empty<ModsPage.ModCard>(), Array.Empty<ModsPage.Row>(), "0 running");
+            options.Tick(true, 2.0);
+            options.Tick(true, 3.0); // detach leaving card
+
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    IsEnabled = () => false,
+                    IsRunning = () => false,
+                    Settings = Array.Empty<ModsPage.ModSetting>(),
+                },
+            }, Array.Empty<ModsPage.Row>(), "0 running");
+            options.Tick(true, 4.0);
+
+            var recreated = options.ModCardsForTest[0];
+            Assert.That(recreated.HasSettings, Is.False);
+            Assert.That(recreated.Expanded, Is.False, "card with no settings must never start in expanded state");
+            Assert.That(recreated.CardBox.ClassListContains("pc-mod-card-open"), Is.False);
+            Assert.That(recreated.WarnClip.style.display.value, Is.EqualTo(DisplayStyle.None), "off-mod warning must stay hidden when there is no drawer");
+        }
+
         private sealed class StubServices : IModServices
         {
             public void Log(string modId, string text, bool error) { }
