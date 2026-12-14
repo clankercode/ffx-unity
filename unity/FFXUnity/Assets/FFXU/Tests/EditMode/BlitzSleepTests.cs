@@ -1,5 +1,6 @@
 // FFXU (lane B362, blitz-sleep-marker): the record's sleep block and the radar's darkened marker.
 using System;
+using FFXU.Runtime.SelfTests;
 using FFXU.Runtime.UI.Blitz;
 using NUnit.Framework;
 using UnityEngine;
@@ -121,6 +122,71 @@ namespace FFXU.Tests
             // a match that ends leaves nothing asleep either
             s.Clear();
             Assert.That((s.Asleep(4), (int)s.Sleep[12], (int)s.Status[4]), Is.EqualTo((false, 0, 0)));
+        }
+
+        [Test]
+        public void SleepDrillWaitsForVisibleMatchWithSpreadOutSwimmers()
+        {
+            var s = new BlitzState();
+            Assert.That(s.Decode(Record(), BlitzState.WireBytes), Is.True);
+            s.HalfLength = 300;
+            // Pre-kickoff: every field swimmer stacked at (0,0) while fading — not ready for screenshots
+            for (int i = 0; i < BlitzState.Slots; i++) { s.X[i] = 0f; s.Z[i] = 0f; }
+            s.Z[5] = -580f; s.Z[13] = 580f;
+            Assert.That(BlitzSelfTest.SleepDrillReady(s, radarShown: true, fading: true), Is.False,
+                "must not fire during fade-in");
+            Assert.That(BlitzSelfTest.SleepDrillReady(s, radarShown: true, fading: false), Is.False,
+                "must not fire while field swimmers are stacked at origin");
+
+            // Spread field swimmers out across the pool
+            float[] xs = { -250f, 250f, 0f, -200f, 200f, 0f };
+            float[] zs = { 120f, 120f, -40f, -280f, -280f, -580f };
+            for (int i = 0; i < 6; i++)
+            {
+                s.X[i] = xs[i]; s.Z[i] = zs[i];
+                s.X[8 + i] = -xs[i]; s.Z[8 + i] = -zs[i];
+            }
+            s.HalfLength = 0;
+            Assert.That(BlitzSelfTest.SleepDrillReady(s, radarShown: true, fading: false), Is.False,
+                "must wait until the match script has initialized half length");
+            s.HalfLength = 300;
+            Assert.That(BlitzSelfTest.SleepDrillReady(s, radarShown: false, fading: false), Is.False,
+                "must wait until the radar itself is shown");
+            Assert.That(BlitzSelfTest.SleepDrillReady(s, radarShown: true, fading: false), Is.True,
+                "visible match with spread-out swimmers is ready");
+        }
+
+        [Test]
+        public void SleepDrillVerifiesMarkersRestoreAfterWaking()
+        {
+            var s = new BlitzState();
+            Assert.That(s.Decode(Record((1, 800), (9, 800)), BlitzState.WireBytes), Is.True);
+            Assert.That(BlitzSelfTest.SleepAfterWrong(s, false, Array.Empty<int>()), Is.Not.Empty,
+                "a swimmer still asleep after clearing AsleepForTest must fail the drill");
+            Assert.That(s.Decode(Record(), BlitzState.WireBytes), Is.True);
+            Assert.That(BlitzSelfTest.SleepAfterWrong(s, false, Array.Empty<int>()), Is.Empty,
+                "all awake after clearing AsleepForTest passes");
+        }
+
+        [Test]
+        public void SleepDrillPicksNonHolderSwimmersFromBothTeamsAndAKeeper()
+        {
+            var s = new BlitzState();
+            Assert.That(s.Decode(Record(), BlitzState.WireBytes), Is.True);
+            s.Holder = 0; // slot 0 holds the ball (yellow ring)
+            float[] xs = { -250f, 250f, 0f, -200f, 200f, 0f };
+            float[] zs = { 120f, 120f, -40f, -280f, -280f, -580f };
+            for (int i = 0; i < 6; i++)
+            {
+                s.X[i] = xs[i]; s.Z[i] = zs[i];
+                s.X[8 + i] = -xs[i]; s.Z[8 + i] = -zs[i];
+            }
+            int[] picked = BlitzSelfTest.PickSleepDrillSlots(s);
+            Assert.That(picked.Length, Is.EqualTo(3));
+            Assert.That(picked, Has.No.Member(0), "avoid the ball holder so the yellow ring does not obscure the dot");
+            Assert.That(picked, Has.Some.InRange(0, 4), "one field swimmer of ours");
+            Assert.That(picked, Has.Some.InRange(8, 12), "one field swimmer of theirs");
+            Assert.That(picked, Has.Member(5), "a keeper square");
         }
     }
 }
