@@ -70,10 +70,14 @@ namespace FFXU.Runtime.UI.FieldMenu
         private double _lastWheelAt;
         private int _listScrollOverride = -1;
         private int _targetScrollOverride = -1;
+        private int _hoveredFlatIndex = -1;
         private int _lastListCursor = -1;
         private ItemsListView _lastListView;
         private int _lastTargetCursor = -1;
         private bool _lastTargetOpen;
+        private Snapshot? _lastSnap;
+        private IItemsTextResolver? _lastText;
+        private bool _lastClassic;
         private GameHost? _lastHost;
         private byte _ownedTapMask;
 
@@ -87,6 +91,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public MenuList? Rows => null;
         /// <summary>Lane B150: Items embeds no member strip ("on whom" uses the party picker's cards instead).</summary>
         public VisualElement? StripHost => null;
+        public bool HasOwnBackButton => true;
 
         internal ItemsState State => _state;
         internal ItemsModel Model => _model;
@@ -94,18 +99,47 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal Rect PanelBounds => _panel.worldBound;
         internal bool ClassicClassActive => _layer.ClassListContains("items-classic");
         internal Button BackButton => _backButton;
+        internal Label HelpLabelForTest => _helpLabel;
+        internal int HoveredFlatIndexForTest => _hoveredFlatIndex;
+        internal void SetHoverItemForTest(int flatIndex) => SetHoverItem(flatIndex);
+        internal void ClearHoverItemForTest() => ClearHoverItem();
         internal Button BarButton(int index) => _barButtons[index];
         internal Button SortButton(int index) => _sortButtons[index];
         internal VisualElement GridCellElement(int index) => _gridSlots[index].Root;
         internal VisualElement GearRowElement(int index) => _gearSlots[index].Root;
         internal VisualElement TargetRowElement(int index) => _targetSlots[index].Root;
 
-        internal bool ClickBarTabForTest(int tab) => _visible && _driver.ClickBarTab(tab, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickSortChoiceForTest(int choice) => _visible && _driver.ClickSortChoice(choice, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickGridCellForTest(int flatIndex) => _visible && _driver.ClickGridCell(flatIndex, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickGearRowForTest(int row) => _visible && _driver.ClickGearRow(row, _state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickBarTabForTest(int tab)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickBarTab(tab, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickSortChoiceForTest(int choice)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickSortChoice(choice, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickGridCellForTest(int flatIndex)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickGridCell(flatIndex, _state, Time.realtimeSinceStartupAsDouble);
+        }
+        internal bool ClickGearRowForTest(int row)
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.ClickGearRow(row, _state, Time.realtimeSinceStartupAsDouble);
+        }
         internal bool ClickTargetRowForTest(int row) => _visible && _driver.ClickTargetRow(row, _state, Time.realtimeSinceStartupAsDouble);
-        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        internal bool ClickBackForTest()
+        {
+            if (!_visible) return false;
+            ClearHoverItem();
+            return _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
+        }
         internal bool WheelForTest(int scan) => _visible && _driver.TapOnFocus(scan, _state, Time.realtimeSinceStartupAsDouble);
 
         internal ItemsPage(VisualElement safe, Ui? ui)
@@ -205,6 +239,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             // 2-column grid for Items & Key Items (10 row pairs x 2 = 20 cells)
             _gridHost = new VisualElement { name = "items-grid" };
             _gridHost.AddToClassList("items-grid");
+            _gridHost.RegisterCallback<PointerLeaveEvent>(_ => ClearHoverItem());
             _listContentRow.Add(_gridHost);
             for (int i = 0; i < _gridSlots.Length; i++)
             {
@@ -340,7 +375,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
             if (clamped == _listScrollOverride) return;
             _listScrollOverride = clamped;
-            _hasChangeKey = false;
+            _hoveredFlatIndex = -1;
+            RefreshHover();
         }
 
         private void SeekTargetLine(int line)
@@ -399,12 +435,14 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             if (_state.ListCursor != _lastListCursor || _state.ListView != _lastListView)
             {
+                _hoveredFlatIndex = -1;
                 _lastListCursor = _state.ListCursor;
                 _lastListView = _state.ListView;
                 _listScrollOverride = -1;
             }
             if (_state.TargetCursor != _lastTargetCursor || _state.TargetOpen != _lastTargetOpen)
             {
+                if (_state.TargetOpen) _hoveredFlatIndex = -1;
                 _lastTargetCursor = _state.TargetCursor;
                 _lastTargetOpen = _state.TargetOpen;
                 _targetScrollOverride = -1;
@@ -412,14 +450,17 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("items-classic", classic);
-            ulong key = ItemsModel.ChangeKey(_state, s, classic, _listScrollOverride, _targetScrollOverride);
+            ulong key = ItemsModel.ChangeKey(_state, s, classic, _listScrollOverride, _targetScrollOverride, _hoveredFlatIndex);
             if (_visible && _hasChangeKey && key == _lastChangeKey)
                 return;
 
             _hasChangeKey = true;
             _lastChangeKey = key;
             _textAdapter.Bind(text, s);
-            _model.Build(_state, s, _textAdapter, _listScrollOverride, _targetScrollOverride);
+            _lastSnap = s;
+            _lastText = _textAdapter;
+            _lastClassic = classic;
+            _model.Build(_state, s, _textAdapter, _listScrollOverride, _targetScrollOverride, _hoveredFlatIndex);
             if (!_model.Visible)
             {
                 Hide();
@@ -433,7 +474,11 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _layer.EnableInClassList("items-classic", classic);
             _state.CopyFrom(state);
-            _model.Build(_state, snapshot, text);
+            _hoveredFlatIndex = -1;
+            _lastSnap = snapshot;
+            _lastText = text;
+            _lastClassic = classic;
+            _model.Build(_state, snapshot, text, _listScrollOverride, _targetScrollOverride, _hoveredFlatIndex);
             if (!_model.Visible)
             {
                 _visible = false;
@@ -442,6 +487,31 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return;
             }
             ApplyModel(log: false);
+        }
+
+        private void SetHoverItem(int flatIndex)
+        {
+            if (!_visible || _state.TargetOpen || _state.ListView == ItemsListView.Gear) return;
+            if (flatIndex < 0 || flatIndex >= Math.Min(_state.ListTotal, ItemsState.MaxItems)) flatIndex = -1;
+            if (flatIndex == _hoveredFlatIndex) return;
+            _hoveredFlatIndex = flatIndex;
+            RefreshHover();
+        }
+
+        private void ClearHoverItem()
+        {
+            if (_hoveredFlatIndex < 0) return;
+            _hoveredFlatIndex = -1;
+            RefreshHover();
+        }
+
+        private void RefreshHover()
+        {
+            if (!_visible || _lastText == null) { _hasChangeKey = false; return; }
+            _lastChangeKey = ItemsModel.ChangeKey(_state, _lastSnap, _lastClassic, _listScrollOverride, _targetScrollOverride, _hoveredFlatIndex);
+            _hasChangeKey = true;
+            _model.Build(_state, _lastSnap, _lastText, _listScrollOverride, _targetScrollOverride, _hoveredFlatIndex);
+            if (_model.Visible) ApplyModel(log: false);
         }
 
         public void Pump(GameHost host, Snapshot s, bool blocked, double now)
@@ -679,6 +749,9 @@ namespace FFXU.Runtime.UI.FieldMenu
             _hasChangeKey = false;
             _listScrollOverride = -1;
             _targetScrollOverride = -1;
+            _hoveredFlatIndex = -1;
+            _lastSnap = null;
+            _lastText = null;
             _lastListCursor = -1;
             _lastTargetCursor = -1;
             _lastTargetOpen = false;
@@ -695,24 +768,28 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnBarClick(int tab)
         {
             if (!_visible) return;
+            ClearHoverItem();
             _driver.ClickBarTab(tab, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnSortClick(int choice)
         {
             if (!_visible) return;
+            ClearHoverItem();
             _driver.ClickSortChoice(choice, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnGridCellClick(int flatIndex)
         {
             if (!_visible || flatIndex < 0) return;
+            ClearHoverItem();
             _driver.ClickGridCell(flatIndex, _state, Time.realtimeSinceStartupAsDouble);
         }
 
         private void OnGearRowClick(int row)
         {
             if (!_visible || row < 0) return;
+            ClearHoverItem();
             _driver.ClickGearRow(row, _state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -725,6 +802,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void OnBackClick()
         {
             if (!_visible) return;
+            ClearHoverItem();
             _driver.RequestCancel(_state, Time.realtimeSinceStartupAsDouble);
         }
 
@@ -735,6 +813,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (now - _lastWheelAt < 0.06) { e.StopPropagation(); return; }
             _lastWheelAt = now;
             _listScrollOverride = -1;
+            ClearHoverItem();
             if (e.delta.y > 0.01f) { _driver.TapOnFocus(ItemsDriver.ScanDown, _state, now); e.StopPropagation(); }
             else if (e.delta.y < -0.01f) { _driver.TapOnFocus(ItemsDriver.ScanUp, _state, now); e.StopPropagation(); }
         }
@@ -762,6 +841,7 @@ namespace FFXU.Runtime.UI.FieldMenu
 
         private void RegisterGridPointer(GridSlot slot)
         {
+            slot.Root.RegisterCallback<PointerEnterEvent>(_ => { if (slot.FlatIndex >= 0) SetHoverItem(slot.FlatIndex); });
             slot.Root.RegisterCallback<ClickEvent>(e =>
             {
                 if (e.pointerType == UnityEngine.UIElements.PointerType.mouse && e.button == 0)
@@ -775,7 +855,11 @@ namespace FFXU.Runtime.UI.FieldMenu
                 if (e.pointerType == UnityEngine.UIElements.PointerType.touch && slot.TouchId < 0) slot.TouchId = e.pointerId;
             });
             slot.Root.RegisterCallback<PointerCancelEvent>(_ => slot.TouchId = -1);
-            slot.Root.RegisterCallback<PointerLeaveEvent>(e => { if (slot.TouchId == e.pointerId) slot.TouchId = -1; });
+            slot.Root.RegisterCallback<PointerLeaveEvent>(e =>
+            {
+                if (slot.TouchId == e.pointerId) slot.TouchId = -1;
+                if (slot.FlatIndex >= 0 && _hoveredFlatIndex == slot.FlatIndex) ClearHoverItem();
+            });
             slot.Root.RegisterCallback<PointerUpEvent>(e =>
             {
                 if (slot.TouchId < 0 || e.pointerId != slot.TouchId) return;

@@ -455,5 +455,287 @@ namespace FFXU.Tests
             Assert.That(PortraitFraming.Classify(byElem!.RestShape(wolf.HeadPoint, scratch)), Is.EqualTo(PortraitMode.Quadruped));
             Assert.That(PortraitFraming.Classify(byName!.RestShape(wolf.HeadPoint, scratch)), Is.EqualTo(PortraitMode.Quadruped));
         }
+
+        // Lane B353: a thin line of points (a chain, ribbon, weapon or long tail) from a to b
+        private static Vector3[] Chain(Vector3 a, Vector3 b, int count)
+        {
+            var pts = new Vector3[count];
+            for (int i = 0; i < count; i++)
+                pts[i] = Vector3.Lerp(a, b, count > 1 ? i / (float)(count - 1) : 0f);
+            return pts;
+        }
+
+        [Test]
+        public void TallBodyWithFarChainsClassifiesAndFramesLikeTheBodyAlone()
+        {
+            // Anima's class: a tall humanoid torso (~22 x 34 x 13) with four long thin chains/anchors reaching ~+-48, +-50
+            // (~23% of total points), seen from the front-quarter direction.
+            var body = Box(new Vector3(22, 34, 13), Vector3.zero, per: 6); // 216 points
+            var head = new Vector3(0, 33, 0);
+            var direction = new Vector3(.40f, .14f, .90f);
+
+            var chains = Join(
+                Chain(new Vector3(-32, 4, -20), new Vector3(-48, 2, -50), 16),
+                Chain(new Vector3(32, 4, -20), new Vector3(48, 2, -50), 16),
+                Chain(new Vector3(-32, 4, 10), new Vector3(-48, 6, 30), 16),
+                Chain(new Vector3(32, 4, 10), new Vector3(48, 6, 30), 16));
+            var withChains = Join(body, chains);
+
+            var cleanShape = PortraitFraming.Measure(body, body.Length, head);
+            var chainShape = PortraitFraming.Measure(withChains, withChains.Length, head);
+
+            Assert.That(PortraitFraming.Classify(cleanShape), Is.EqualTo(PortraitMode.Humanoid));
+            Assert.That(PortraitFraming.Classify(chainShape), Is.EqualTo(PortraitMode.Humanoid),
+                $"far chains must not turn a tall body into {PortraitFraming.Classify(chainShape)} ({chainShape})");
+            Assert.That(chainShape.Length, Is.EqualTo(cleanShape.Length).Within(cleanShape.Length * .15f));
+            Assert.That(chainShape.Width, Is.EqualTo(cleanShape.Width).Within(cleanShape.Width * .15f));
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, body, body.Length, head, direction, out var c0, out float r0), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, withChains, withChains.Length, head, direction, out var c1, out float r1), Is.True);
+            Assert.That(r1, Is.EqualTo(r0).Within(r0 * .15f), "chains must not zoom out Humanoid framing");
+            Assert.That(Vector3.Distance(c1, c0), Is.LessThan(r0 * .15f), "chains must not pull Humanoid centre");
+        }
+
+        [Test]
+        public void MidpointBodyWithSymmetricOrOneSidedOutliersFramesLikeTheBodyAlone()
+        {
+            var body = Box(new Vector3(18, 20, 16), Vector3.zero, per: 6); // 216 points
+            var head = new Vector3(0, 18, 0);
+            var direction = new Vector3(.35f, .14f, .92f);
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, body, body.Length, head, direction, out var c0, out float r0), Is.True);
+
+            // Symmetric thin chains/cloth reaching +-70 on both sides (20% of points)
+            var symmetric = Join(body,
+                Chain(new Vector3(-35, 6, 0), new Vector3(-70, 4, -20), 27),
+                Chain(new Vector3(35, 6, 0), new Vector3(70, 4, 20), 27));
+            Assert.That(Classify(symmetric, head), Is.EqualTo(PortraitMode.Midpoint));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, symmetric, symmetric.Length, head, direction, out var cs, out float rs), Is.True);
+            Assert.That(rs, Is.EqualTo(r0).Within(r0 * .15f), "symmetric chains must not zoom out Midpoint framing");
+            Assert.That(Vector3.Distance(cs, c0), Is.LessThan(r0 * .15f));
+
+            // One-sided long weapon/ribbon/effect reaching +80 on one side (15% of points)
+            var oneSided = Join(body, Chain(new Vector3(36, 10, 0), new Vector3(80, 12, 10), 38));
+            Assert.That(Classify(oneSided, head), Is.EqualTo(PortraitMode.Midpoint));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, oneSided, oneSided.Length, head, direction, out var co, out float ro), Is.True);
+            Assert.That(ro, Is.EqualTo(r0).Within(r0 * .15f), "one-sided long prop must not zoom out Midpoint framing");
+            Assert.That(Vector3.Distance(co, c0), Is.LessThan(r0 * .15f));
+        }
+
+        [Test]
+        public void QuadrupedWithLongTrailingOutlierStillFramesHeadAndFront()
+        {
+            var wolf = Box(new Vector3(8, 12, 30), Vector3.zero, per: 6); // 216 points
+            var head = new Vector3(0, 10, 14);
+            var direction = new Vector3(.82f, .14f, .57f);
+            var withTail = Join(wolf, Chain(new Vector3(0, 4, -40), new Vector3(0, 3, -95), 40));
+
+            Assert.That(Classify(withTail, head), Is.EqualTo(PortraitMode.Quadruped));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Quadruped, wolf, wolf.Length, head, direction, out var c0, out float r0), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Quadruped, withTail, withTail.Length, head, direction, out var c1, out float r1), Is.True);
+            Assert.That(r1, Is.EqualTo(r0).Within(r0 * .20f), "a far trailing tail/chain must not inflate Quadruped extent");
+            Assert.That(Vector3.Distance(c1, c0), Is.LessThan(r0 * .20f));
+        }
+
+        [Test]
+        public void FrameAllIgnoresFarThinOutliersWhileKeepingFloatingParts()
+        {
+            // A compact body with a far thin attached effect/chain must not zoom out even in FrameAll.
+            var body = Box(new Vector3(16, 18, 14), Vector3.zero, per: 6);
+            var head = new Vector3(0, 17, 0);
+            var direction = new Vector3(.2f, .14f, .97f);
+            var withOutlier = Join(body,
+                Chain(new Vector3(-40, 8, 0), new Vector3(-85, 8, 0), 24),
+                Chain(new Vector3(40, 8, 0), new Vector3(85, 8, 0), 24));
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.FrameAll, body, body.Length, head, direction, out var c0, out float r0), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.FrameAll, withOutlier, withOutlier.Length, head, direction, out var c1, out float r1), Is.True);
+            Assert.That(r1, Is.EqualTo(r0).Within(r0 * .15f), "far thin outliers must not set FrameAll bounds");
+            Assert.That(Vector3.Distance(c1, c0), Is.LessThan(r0 * .15f));
+        }
+
+        [Test]
+        public void CoreCentreAndEdgeCasesStaySafeAndUnbiased()
+        {
+            // CoreCentre resists an asymmetric far outlier (used by quadruped camera yaw in BattlePortraits.Modes)
+            var body = Box(new Vector3(8, 10, 12), new Vector3(10, 0, -5), per: 5);
+            var cleanCentre = PortraitFraming.CoreCentre(body, body.Length);
+            var withSpike = Join(body, Chain(new Vector3(50, 5, -5), new Vector3(140, 5, -5), 25));
+            var spikeCentre = PortraitFraming.CoreCentre(withSpike, withSpike.Length);
+            Assert.That(Vector3.Distance(spikeCentre, cleanCentre), Is.LessThan(0.5f));
+
+            // Edge cases: empty, <8 points, coincident points, in-place aliasing when kept<8, and NaN/Infinity points
+            var scratch = new Vector3[16];
+            Assert.That(PortraitFraming.Core(scratch, 0, scratch, out _), Is.EqualTo(0));
+            var few = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward };
+            Assert.That(PortraitFraming.Core(few, few.Length, scratch, out _), Is.EqualTo(4));
+
+            var coincident = new Vector3[12];
+            for (int i = 0; i < coincident.Length; i++) coincident[i] = new Vector3(3, 4, 5);
+            Assert.That(PortraitFraming.Core(coincident, coincident.Length, scratch, out var cMed), Is.EqualTo(12));
+            Assert.That(cMed, Is.EqualTo(new Vector3(3, 4, 5)));
+
+            // Small set (10 points) with 6 core + 4 far outliers where kept < 8: in-place must preserve all 10 points uncorrupted
+            var inPlace = new Vector3[10];
+            for (int i = 0; i < 6; i++) inPlace[i] = new Vector3(i * 0.1f, 0, 0);
+            for (int i = 6; i < 10; i++) inPlace[i] = new Vector3(100f + i * 20f, 0, 0);
+            var snapshot = (Vector3[])inPlace.Clone();
+            int n = PortraitFraming.Core(inPlace, inPlace.Length, inPlace, out _);
+            Assert.That(n, Is.EqualTo(10));
+            Assert.That(inPlace, Is.EqualTo(snapshot));
+
+            // Non-finite points are excluded cleanly without poisoning median, Measure or Fit
+            var withBad = Join(body, new[] { new Vector3(float.NaN, 0, 0), new Vector3(float.PositiveInfinity, 1, 2) });
+            int cleanN = PortraitFraming.Core(withBad, withBad.Length, new Vector3[withBad.Length], out var med);
+            Assert.That(cleanN, Is.EqualTo(body.Length));
+            Assert.That(float.IsFinite(med.x + med.y + med.z), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, withBad, withBad.Length, new Vector3(10, 9, -5), Vector3.forward, out var fc, out float fr), Is.True);
+            Assert.That(float.IsFinite(fc.x + fc.y + fc.z + fr), Is.True);
+        }
+
+        [Test]
+        public void WingedBodyKeepsFullWingspanAndMidpointFraming()
+        {
+            // Valefor / Bahamut class: dense torso + head with wide connected wings reaching ~3.4x median radius.
+            // Core must not amputate the wings and turn a winged silhouette into a tight torso close-up.
+            var torso = Box(new Vector3(12, 18, 12), new Vector3(0, 3, 0), per: 5); // 125 points
+            var leftWing = new List<Vector3>();
+            var rightWing = new List<Vector3>();
+            for (int ix = 0; ix < 6; ix++)
+                for (int iy = 0; iy < 4; iy++)
+                {
+                    float x = 7f + ix * 4.8f; // reaches +-31 (~3.4x median radius)
+                    float y = 7f + iy * 4.5f;
+                    leftWing.Add(new Vector3(-x, y, -2f));
+                    rightWing.Add(new Vector3(x, y, -2f));
+                }
+            var winged = Join(torso, leftWing.ToArray(), rightWing.ToArray());
+            var head = new Vector3(0, 20, 4);
+
+            var coreOut = new Vector3[winged.Length];
+            int kept = PortraitFraming.Core(winged, winged.Length, coreOut, out _);
+            Assert.That(kept, Is.EqualTo(winged.Length), "connected wings within normal reach must stay in the core");
+
+            var shape = PortraitFraming.Measure(winged, winged.Length, head);
+            Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Midpoint));
+            Assert.That(shape.Length, Is.GreaterThan(55f), "full wingspan (~62 units) must not be clipped");
+        }
+
+        [Test]
+        public void QuadrupedWithNaturalTailKeepsQuadrupedMode()
+        {
+            // Ixion class: dense horse body + head/legs with a connected tail reaching ~3.0x median radius.
+            // Clipping the tail shrinks Length below 1.15 * Height and regresses Quadruped -> Midpoint.
+            var body = Box(new Vector3(10, 18, 20), new Vector3(0, 0, 2), per: 5); // 125 points (Length 20, Height 18 -> Midpoint without tail)
+            var tail = new List<Vector3>();
+            for (int iz = 0; iz < 4; iz++)
+                for (int iy = 0; iy < 2; iy++)
+                    for (int ix = 0; ix < 2; ix++)
+                        tail.Add(new Vector3(-1.5f + ix * 3f, 8f + iy * 4f, -10f - iz * 4.5f)); // reaches z = -23.5 (Length ~35.5 >= 1.15*18)
+            var horse = Join(body, tail.ToArray());
+            var head = new Vector3(0, 17, 11);
+
+            var coreOut = new Vector3[horse.Length];
+            int kept = PortraitFraming.Core(horse, horse.Length, coreOut, out _);
+            Assert.That(kept, Is.EqualTo(horse.Length), "a quadruped's natural tail must stay in the core");
+
+            var shape = PortraitFraming.Measure(horse, horse.Length, head);
+            Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Quadruped),
+                $"natural tail must not regress Quadruped into {PortraitFraming.Classify(shape)} ({shape})");
+        }
+
+        [Test]
+        public void CompactWingedBodyDoesNotFlipFromMidpointToHumanoid()
+        {
+            // Mindy class: compact upright torso/head (height 11, width 3.5) with wings reaching ~2.8x median radius
+            // (total span ~15 > height 11, so B37 classifies her Midpoint). Clipping the wings leaves height 11 > 1.25 * 5
+            // and flips her to Humanoid (producing an extreme close-up helmet crop).
+            var torso = Box(new Vector3(3.5f, 11f, 3.5f), Vector3.zero, per: 5); // 125 points
+            var wings = new List<Vector3>();
+            for (int ix = 0; ix < 4; ix++)
+                for (int iy = 0; iy < 3; iy++)
+                {
+                    float x = 3.2f + ix * 1.8f; // reaches +-8.6 (~2.8x median radius)
+                    float y = 4.5f + iy * 2.0f;
+                    wings.Add(new Vector3(-x, y, -1.5f));
+                    wings.Add(new Vector3(x, y, -1.5f));
+                }
+            var bee = Join(torso, wings.ToArray());
+            var head = new Vector3(0, 10.2f, 0.5f);
+
+            var coreOut = new Vector3[bee.Length];
+            int kept = PortraitFraming.Core(bee, bee.Length, coreOut, out _);
+            Assert.That(kept, Is.EqualTo(bee.Length), "compact insect wings must stay in the core");
+
+            var shape = PortraitFraming.Measure(bee, bee.Length, head);
+            Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Midpoint),
+                $"clipping wings must not flip Midpoint into {PortraitFraming.Classify(shape)} ({shape})");
+        }
+
+        [Test]
+        public void FitFallbackRunsCoreOnceAndSteadyStateAllocatesZeroBytes()
+        {
+            // Anima-like 192-point cloud (148 body + 44 far chains) and compact 192-point cloud.
+            var body = Box(new Vector3(22, 34, 13), Vector3.zero, per: 6); // 216
+            var compact192 = new Vector3[PortraitBody.Most];
+            System.Array.Copy(body, compact192, PortraitBody.Most);
+
+            var chains = Join(
+                Chain(new Vector3(-32, 4, -20), new Vector3(-88, 2, -90), 11),
+                Chain(new Vector3(32, 4, -20), new Vector3(88, 2, -90), 11),
+                Chain(new Vector3(-32, 4, 10), new Vector3(-88, 6, 70), 11),
+                Chain(new Vector3(32, 4, 10), new Vector3(88, 6, 70), 11));
+            var anima192 = new Vector3[PortraitBody.Most];
+            System.Array.Copy(body, anima192, 148);
+            System.Array.Copy(chains, 0, anima192, 148, 44);
+
+            var head = new Vector3(0, 33, 0);
+            var farHead = new Vector3(0, 120, 0); // triggers Humanoid n < 6 fallback to FrameAll
+            var dir = new Vector3(.40f, .14f, .90f);
+
+            // Warm-up JIT
+            PortraitFraming.Fit(PortraitMode.Humanoid, anima192, anima192.Length, head, dir, out _, out _);
+            PortraitFraming.Fit(PortraitMode.Midpoint, compact192, compact192.Length, head, dir, out _, out _);
+
+            // 1. Fit fallback (n < 6 -> FrameAll) must not re-run Core a second time.
+            int beforeCalls = PortraitFraming.CoreCalls;
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, anima192, anima192.Length, farHead, dir, out _, out _), Is.True);
+            Assert.That(PortraitFraming.CoreCalls - beforeCalls, Is.EqualTo(1), "Fit fallback must reuse already-computed Core points");
+
+            // 1b. Quadruped single-pass path (Core -> MeanPoint -> FitCore) matches CoreCentre + Fit while calling Core once.
+            var quadScratch = (Vector3[])anima192.Clone();
+            beforeCalls = PortraitFraming.CoreCalls;
+            int coreN = PortraitFraming.Core(quadScratch, quadScratch.Length, quadScratch, out _);
+            var singleMid = PortraitFraming.MeanPoint(quadScratch, coreN);
+            Assert.That(PortraitFraming.FitCore(PortraitMode.Quadruped, quadScratch, coreN, head, dir, out var singleC, out float singleR), Is.True);
+            Assert.That(PortraitFraming.CoreCalls - beforeCalls, Is.EqualTo(1), "single-pass Quadruped framing must call Core once");
+            Assert.That(singleMid, Is.EqualTo(PortraitFraming.CoreCentre(anima192, anima192.Length)));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Quadruped, anima192, anima192.Length, head, dir, out var refC, out float refR), Is.True);
+            Assert.That(singleC, Is.EqualTo(refC));
+            Assert.That(singleR, Is.EqualTo(refR));
+
+            // 2. Measure per-portrait-update cost and verify strictly 0 B allocated (including 320-point rigid boxes).
+            var rigid320 = new Vector3[320];
+            for (int i = 0; i < rigid320.Length; i++) rigid320[i] = compact192[i % compact192.Length];
+
+            const int rounds = 200;
+            long b0 = System.GC.GetAllocatedBytesForCurrentThread();
+            var swFast = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < rounds; i++)
+                PortraitFraming.Fit(PortraitMode.Midpoint, compact192, compact192.Length, head, dir, out _, out _);
+            swFast.Stop();
+            var swSlow = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < rounds; i++)
+                PortraitFraming.Fit(PortraitMode.Humanoid, anima192, anima192.Length, head, dir, out _, out _);
+            swSlow.Stop();
+            PortraitFraming.Fit(PortraitMode.Midpoint, rigid320, rigid320.Length, head, dir, out _, out _);
+            long alloc = System.GC.GetAllocatedBytesForCurrentThread() - b0;
+
+            double fastUs = swFast.Elapsed.TotalMilliseconds * 1000.0 / rounds;
+            double slowUs = swSlow.Elapsed.TotalMilliseconds * 1000.0 / rounds;
+            Debug.Log($"ffx portraits perf: Fit 192pt fast={fastUs:F1}us/call slow(outliers)={slowUs:F1}us/call alloc={alloc}B");
+
+            Assert.That(alloc, Is.EqualTo(0L), "steady-state portrait Core+Fit must allocate 0 bytes (up to 320 points)");
+        }
     }
 }
