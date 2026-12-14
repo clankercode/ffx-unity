@@ -16,6 +16,8 @@ namespace FFXU.Modding
     {
         private const int MaxVerts = 24000;
         private const int MaxIndices = 48000;
+        private const int MaxBackVerts = 4096;
+        private const int MaxBackIndices = 8192;
         private const int MaxGlassVerts = 256;
         private const int MaxGlassIndices = 512;
         private const int MaxFollowInputs = 16;
@@ -117,14 +119,20 @@ namespace FFXU.Modding
 
         private sealed class HudMeshCanvas : VisualElement
         {
-            internal readonly Vertex[] Verts = new Vertex[MaxVerts];
-            internal readonly ushort[] Indices = new ushort[MaxIndices];
-            internal int VertCount, IndexCount;
+            internal readonly Vertex[] BackVerts = new Vertex[MaxBackVerts];
+            internal readonly ushort[] BackIndices = new ushort[MaxBackIndices];
+            internal int BackVertCount, BackIndexCount;
 
             internal readonly Vertex[] GlassVerts = new Vertex[MaxGlassVerts];
             internal readonly ushort[] GlassIndices = new ushort[MaxGlassIndices];
             internal int GlassVertCount, GlassIndexCount;
             internal Texture GlassTex;
+
+            internal readonly Vertex[] Verts = new Vertex[MaxVerts];
+            internal readonly ushort[] Indices = new ushort[MaxIndices];
+            internal int VertCount, IndexCount;
+
+            internal bool EmitBack;
 
             internal HudMeshCanvas()
             {
@@ -137,21 +145,33 @@ namespace FFXU.Modding
 
             internal new void Clear()
             {
-                VertCount = 0;
-                IndexCount = 0;
+                BackVertCount = 0;
+                BackIndexCount = 0;
                 GlassVertCount = 0;
                 GlassIndexCount = 0;
                 GlassTex = null;
+                VertCount = 0;
+                IndexCount = 0;
+                EmitBack = false;
             }
 
             private void OnGenerate(MeshGenerationContext ctx)
             {
+                // Layer 1: backdrops behind frosted glass (feathered scrim, outer halos, black outer blade frames)
+                if (BackVertCount > 0 && BackIndexCount > 0)
+                {
+                    var m = ctx.Allocate(BackVertCount, BackIndexCount);
+                    for (int i = 0; i < BackVertCount; i++) m.SetNextVertex(BackVerts[i]);
+                    for (int i = 0; i < BackIndexCount; i++) m.SetNextIndex(BackIndices[i]);
+                }
+                // Layer 2: live blurred scene clipped strictly to inner glass blade polygons
                 if (GlassVertCount > 0 && GlassIndexCount > 0 && GlassTex != null)
                 {
                     var m = ctx.Allocate(GlassVertCount, GlassIndexCount, GlassTex);
                     for (int i = 0; i < GlassVertCount; i++) m.SetNextVertex(GlassVerts[i]);
                     for (int i = 0; i < GlassIndexCount; i++) m.SetNextIndex(GlassIndices[i]);
                 }
+                // Layer 3: translucent frost wash, frost sheen, clipped chip/sparks/fills, ticks, rim strokes, gems, plates, flourishes
                 if (VertCount > 0 && IndexCount > 0)
                 {
                     var m = ctx.Allocate(VertCount, IndexCount);
@@ -185,6 +205,7 @@ namespace FFXU.Modding
         private readonly Vector2[] _polyB = new Vector2[16];
         private readonly Vector2[] _polyC = new Vector2[16];
         private readonly Vector2[] _polyD = new Vector2[16];
+        private readonly Vector2[] _polyE = new Vector2[16];
         private readonly Vector2[] _curvePts = new Vector2[32];
         private readonly Vector2[] _ringPts = new Vector2[50];
 
@@ -380,7 +401,7 @@ namespace FFXU.Modding
             ShownGroups = shownGroups;
             ShownBars = shownBars;
             ShownPlates = shownPlates;
-            bool hasContent = _canvas.VertCount > 0 || _canvas.GlassVertCount > 0;
+            bool hasContent = _canvas.BackVertCount > 0 || _canvas.VertCount > 0 || _canvas.GlassVertCount > 0;
             if (hasContent || _canvasHadContent)
             {
                 _canvas.MarkDirtyRepaint();
@@ -394,14 +415,16 @@ namespace FFXU.Modding
             float s = gs.Scale;
             Rect r = gs.DrawnRect;
 
-            // 1. Optional feathered radial dark scrim behind boss bar
+            // 1. Optional feathered radial dark scrim behind boss bar (emitted behind frosted glass)
             if (g.Scrim && g.ScrimAlpha > 0.001f)
             {
                 float cx = r.x + r.width * 0.5f;
                 float cy = r.y + g.ScrimCenterY * s;
                 float rx = r.width * 0.5f + g.ScrimPadX * s;
                 float ry = g.ScrimRadiusY * s;
+                _canvas.EmitBack = true;
                 DrawScrim(cx, cy, rx, ry, g.ScrimColor, g.ScrimAlpha * alpha);
+                _canvas.EmitBack = false;
             }
 
             // 2. Bars
@@ -481,9 +504,10 @@ namespace FFXU.Modding
             float tip = b.Shape == ModHudBarShape.Tapered ? b.Tip * s : 0f;
             float rim = b.Rim * s;
 
-            // Optional outer glow halo (full Overdrive or lit peer blade)
+            // Optional outer glow halo + outer rim polygon go behind frosted glass so the live blur stays unobstructed
             float fullMix = b.FullGlow ? bs.Anim.FullMix(b.IsFull, now) : 0f;
             float odGlow = fullMix > 0f ? HudBarAnim.FullGlowPulse(now) * fullMix : 0f;
+            _canvas.EmitBack = true;
             if (odGlow > 0.004f)
             {
                 float halo = b.HaloReach * s;
@@ -505,7 +529,7 @@ namespace FFXU.Modding
                 }
             }
 
-            // Outer rim polygon
+            // Outer rim polygon (drawn behind glass layer)
             if (rim > 0.1f)
             {
                 if (b.Shape == ModHudBarShape.Tapered)
@@ -518,6 +542,7 @@ namespace FFXU.Modding
                     AddRect(x0 - rim, y0 - rim, x1 + rim, y1 + rim, HudGeom.Rgb(ColRimFill, 0.90f * alpha));
                 }
             }
+            _canvas.EmitBack = false;
 
             // Inner blade polygon
             int polyN;
@@ -533,31 +558,31 @@ namespace FFXU.Modding
                 polyN = 4;
             }
 
-            // Track: Frosted Glass (real blurred scene backdrop) or Polished Black
+            // Track: Frosted Glass (real blurred scene backdrop in both Remastered & Classic looks) or Polished Black
             if (b.Track == ModHudTrackStyle.Glass || b.Track == ModHudTrackStyle.TintedGlass)
             {
                 anyGlass = true;
                 var glassTex = HudGlassBackdrop.Texture;
-                bool hasBlur = glassTex != null && !LiveLook.Classic;
+                bool hasBlur = glassTex != null;
                 if (hasBlur)
                 {
                     AddGlassPoly(_polyA, polyN, glassTex, alpha);
                 }
                 bool tinted = b.Track == ModHudTrackStyle.TintedGlass;
-                uint washRgb = tinted ? HudGeom.MixRgb(ColTrack, b.TintColor, 0.42f) : ColTrack;
-                float washA = tinted ? 0.52f : 0.48f;
+                uint washRgb = tinted ? HudGeom.MixRgb(ColTrack, b.TintColor, HudHeraldStyle.GlassTintMix) : ColTrack;
+                float washA = tinted ? HudHeraldStyle.GlassTintWashAlpha : HudHeraldStyle.GlassWashAlpha;
                 if (!hasBlur) washA = Mathf.Max(washA, 0.64f);
                 AddConvexPoly(_polyA, polyN, HudGeom.Rgb(washRgb, washA * alpha));
-                // Top frost sheen + bottom shade
+                // Top frost sheen + bottom shade (HpGlass.Pure.cs)
                 float midY = (y0 + y1) * 0.5f;
                 int topN = HudGeom.ClipBandY(_polyA, polyN, y0, midY, _polyB, _polyC);
-                if (topN >= 3) AddVertGradientPoly(_polyC, topN, y0, midY, HudGeom.Rgb(ColFrost, 0.16f * alpha), HudGeom.Rgb(ColFrost, 0f));
+                if (topN >= 3) AddVertGradientPoly(_polyC, topN, y0, midY, HudGeom.Rgb(ColFrost, HudHeraldStyle.GlassFrostTopAlpha * alpha), HudGeom.Rgb(ColFrost, 0f));
                 int botN = HudGeom.ClipBandY(_polyA, polyN, midY, y1, _polyB, _polyC);
-                if (botN >= 3) AddVertGradientPoly(_polyC, botN, midY, y1, HudGeom.Rgb(0x000000, 0f), HudGeom.Rgb(0x000000, 0.30f * alpha));
+                if (botN >= 3) AddVertGradientPoly(_polyC, botN, midY, y1, HudGeom.Rgb(0x000000, 0f), HudGeom.Rgb(0x000000, HudHeraldStyle.GlassShadeBottomAlpha * alpha));
             }
             else
             {
-                AddConvexPoly(_polyA, polyN, HudGeom.Rgb(b.TrackColor, (b.HorizontalFill ? 0.55f : 0.86f) * alpha));
+                AddConvexPoly(_polyA, polyN, HudGeom.Rgb(b.TrackColor, (b.HorizontalFill ? 0.50f : 0.86f) * alpha));
             }
 
             // 0-HP Death flash on empty track
@@ -573,7 +598,7 @@ namespace FFXU.Modding
 
             if (!b.HideFill)
             {
-                // Lagging ember chip + rising sparks
+                // Lagging ember chip + inner ember glow + clipped sparks (all strictly inside blade polygon, points included)
                 if (b.ChipEnabled && bs.Frame.Chip > bs.Frame.Fill + 0.001f)
                 {
                     if (b.ChipSparks)
@@ -581,32 +606,33 @@ namespace FFXU.Modding
                         for (int k = 3; k >= 1; k--)
                         {
                             float g = 2.2f * k * s;
-                            AddRect(fx, y0 - g, cx, y1 + g, HudGeom.Rgb(0xFF8A2A, 0.10f * alpha));
+                            int gn = HudGeom.ClipBandX(_polyA, polyN, Mathf.Max(x0, fx - g), Mathf.Min(x1, cx + g), _polyB, _polyC);
+                            if (gn >= 3) AddConvexPoly(_polyC, gn, HudGeom.Rgb(0xFF8A2A, 0.10f * alpha));
                         }
                     }
                     int cn = HudGeom.ClipBandX(_polyA, polyN, fx, cx, _polyB, _polyC);
-                    if (cn >= 3) AddThreeStopPoly(_polyC, cn, y0, y1, 0.18f, ColChipTop, ColChipMid, ColChipBot, alpha);
+                    if (cn >= 3) AddEmberChipPoly(_polyC, cn, y0, y1, alpha);
                     if (b.ChipSparks && cx - fx > 2f * s)
                     {
                         for (int k = 0; k < HudSparks.ChipSparkCount; k++)
                         {
-                            var sp = HudSparks.ChipSpark(k, now, fx, cx, y0, s);
-                            if (sp.A <= 0.01f) continue;
-                            AddCircle(sp.X, sp.Y, sp.R * 2.5f, HudGeom.Rgb(0xFF9A3A, 0.18f * sp.A * alpha), 10);
-                            AddCircle(sp.X, sp.Y, sp.R * 1.5f, HudGeom.Rgb(0xFF9A3A, 0.25f * sp.A * alpha), 10);
-                            AddCircle(sp.X, sp.Y, Mathf.Max(0.8f, sp.R), HudGeom.Rgb(sp.Hot ? 0xFFE7A0u : 0xFFB25Au, sp.A * alpha), 8);
+                            if (!HudGeom.TryClipChipSparkToBlade(k, now, fx, cx, x0, x1, y0, y1, tip, s,
+                                out float spX, out float spY, out float spR, out float spHaloR, out float spA, out bool spHot))
+                                continue;
+                            AddCircle(spX, spY, spHaloR, HudGeom.Rgb(0xFF9A3A, 0.22f * spA * alpha), 10);
+                            AddCircle(spX, spY, Mathf.Max(0.75f, spR), HudGeom.Rgb(spHot ? 0xFFE7A0u : 0xFFB25Au, spA * alpha), 8);
                         }
                     }
                 }
 
-                // Heal lead preview
+                // Heal lead preview (clipped to blade)
                 if (bs.Frame.Lead > bs.Frame.Fill + 0.001f)
                 {
                     int ln = HudGeom.ClipBandX(_polyA, polyN, fx, lx, _polyB, _polyC);
                     if (ln >= 3) AddConvexPoly(_polyC, ln, HudGeom.Rgb(b.HealLeadColor, 0.75f * alpha));
                 }
 
-                // Main Fill
+                // Main Fill (clipped to blade)
                 if (bs.Frame.Fill > 0.0005f)
                 {
                     int fn = HudGeom.ClipBandX(_polyA, polyN, x0 - 1f, Mathf.Max(fx, x0 + 1f), _polyB, _polyC);
@@ -633,21 +659,18 @@ namespace FFXU.Modding
                         }
                     }
 
-                    // Crisp lead edge marker
+                    // Crisp lead edge marker (strictly clipped to blade slopes, including tapered tips)
                     if (b.LeadEdge && bs.Frame.Fill > 0.005f && bs.Frame.Fill < 0.995f)
                     {
-                        float hh = HudGeom.HalfHeightAt(x0, x1, fx, tip, h * 0.5f);
-                        if (hh > 0.5f)
-                        {
-                            float ym = (y0 + y1) * 0.5f;
-                            AddRect(fx - 2.5f * s, ym - hh, fx + 2.5f * s, ym + hh, HudGeom.Rgb(b.Fill.Top, 0.35f * alpha));
-                            float lw = Mathf.Max(1f, 1.6f * s);
-                            AddRect(fx - lw * 0.5f, ym - hh, fx + lw * 0.5f, ym + hh, HudGeom.Rgb(0xFFFFFF, 0.92f * alpha));
-                        }
+                        int lgN = HudGeom.ClipBandX(_polyA, polyN, fx - 2.5f * s, fx + 2.5f * s, _polyB, _polyC);
+                        if (lgN >= 3) AddConvexPoly(_polyC, lgN, HudGeom.Rgb(b.Fill.Top, 0.35f * alpha));
+                        float lw = Mathf.Max(1f, 1.6f * s);
+                        int leN = HudGeom.ClipBandX(_polyA, polyN, fx - lw * 0.5f, fx + lw * 0.5f, _polyB, _polyC);
+                        if (leN >= 3) AddConvexPoly(_polyC, leN, HudGeom.Rgb(0xFFFFFF, 0.92f * alpha));
                     }
                 }
 
-                // Refill sweep glow head
+                // Refill sweep glow head (clipped to blade)
                 if (phaseActive && !bs.Anim.FormCut)
                 {
                     float sw = HudPhaseAnim.SweepGlow(pt);
@@ -656,11 +679,16 @@ namespace FFXU.Modding
                         int sn = HudGeom.ClipBandX(_polyA, polyN, Mathf.Max(x0, fx - 200f * s), fx, _polyB, _polyC);
                         if (sn >= 3)
                             AddHorizGradientPoly(_polyC, sn, fx - 200f * s, fx, HudGeom.Rgb(0xFFF6D8, 0f), HudGeom.Rgb(0xFFF6D8, 0.55f * sw * alpha));
-                        float ym = (y0 + y1) * 0.5f;
                         uint bloomRgb = bs.Phase.ToFinal ? 0xFF9C86u : 0xFFF1C2u;
-                        for (int k = 1; k <= 4; k++) AddCircle(fx, ym, (4f + 5f * k) * s, HudGeom.Rgb(bloomRgb, 0.12f * sw * alpha), 12);
+                        for (int k = 1; k <= 4; k++)
+                        {
+                            float r = (4f + 5f * k) * s;
+                            int bn = HudGeom.ClipBandX(_polyA, polyN, fx - r, fx + r, _polyB, _polyC);
+                            if (bn >= 3) AddConvexPoly(_polyC, bn, HudGeom.Rgb(bloomRgb, 0.10f * sw * alpha));
+                        }
                         float lw = Mathf.Max(1f, 2f * s);
-                        AddRect(fx - lw * 0.5f, y0, fx + lw * 0.5f, y1, HudGeom.Rgb(0xFFFFFF, 0.95f * sw * alpha));
+                        int slN = HudGeom.ClipBandX(_polyA, polyN, fx - lw * 0.5f, fx + lw * 0.5f, _polyB, _polyC);
+                        if (slN >= 3) AddConvexPoly(_polyC, slN, HudGeom.Rgb(0xFFFFFF, 0.95f * sw * alpha));
                     }
                     if (!float.IsNaN(shine))
                     {
@@ -676,7 +704,7 @@ namespace FFXU.Modding
             if (b.TopSheen)
                 AddLine(x0 + tip, y0 + 0.5f, x1 - tip, y0 + 0.5f, Mathf.Max(1f, s * 0.9f), HudGeom.Rgb(0xFFFFFF, 0.35f * alpha));
 
-            // Quarter ticks & downward triangle notches
+            // Quarter ticks & downward triangle notches (ticks clipped to blade)
             if (b.Ticks != null && b.Ticks.Length > 0)
             {
                 float cutW = Mathf.Max(1f, 2f * s);
@@ -685,7 +713,8 @@ namespace FFXU.Modding
                     float q = b.Ticks[i];
                     if (q <= 0.02f || q >= 0.98f) continue;
                     float nx = Mathf.Round(x0 + w * q) + 0.5f;
-                    AddRect(nx - cutW * 0.5f, y0, nx + cutW * 0.5f, y1, HudGeom.Rgb(b.TickColor, 0.85f * alpha));
+                    int tn = HudGeom.ClipBandX(_polyA, polyN, nx - cutW * 0.5f, nx + cutW * 0.5f, _polyB, _polyC);
+                    if (tn >= 3) AddConvexPoly(_polyC, tn, HudGeom.Rgb(b.TickColor, 0.85f * alpha));
                     if (b.Notches)
                     {
                         AddTri(new Vector2(nx, y1 + 3f * s), new Vector2(nx + 3f * s, y1 + 8f * s),
@@ -723,8 +752,8 @@ namespace FFXU.Modding
                 }
             }
 
-            // Phase Gems seat on top edge
-            if (b.Stages > 1) DrawPhaseGems(b, bs, now, x0 + w * 0.5f, y0 + 1f * s, s, alpha);
+            // Phase Gems seat on top edge (BarRenderer.HpBars.cs: by0 - 1*s)
+            if (b.Stages > 1) DrawPhaseGems(b, bs, now, x0 + w * 0.5f, y0 - 1f * s, s, alpha);
 
             // 0-HP Shatter shards
             if (bs.Phase.Shattering(now))
@@ -756,8 +785,8 @@ namespace FFXU.Modding
             _polyC[3] = new Vector2(cx + sw, cy);
             _polyC[4] = new Vector2(cx + sw - 10f * s, cy + 9f * s);
             _polyC[5] = new Vector2(cx - sw + 10f * s, cy + 9f * s);
-            AddConvexPoly(_polyC, 6, HudGeom.Rgb(ColTrack, 0.94f * alpha));
-            AddPolyOutline(_polyC, 6, Mathf.Max(1.2f, 1.2f * s), HudGeom.Rgb(ColRim, 0.85f * alpha));
+            AddConvexPoly(_polyC, 6, HudGeom.Rgb(ColTrack, 0.92f * alpha));
+            AddPolyOutline(_polyC, 6, Mathf.Max(1f, s), HudGeom.Rgb(ColRim, 0.65f * alpha));
 
             double pt = bs.Phase.Since(now);
             bool active = bs.Phase.Active(now);
@@ -910,12 +939,24 @@ namespace FFXU.Modding
                 if (ps.Frame.Fill > 0.001f)
                 {
                     int fn = HudGeom.ClipBandX(_polyC, lipTrackN, ix0, fx, _polyB, _polyD);
-                    if (fn >= 3) AddThreeStopPoly(_polyD, fn, ly, by1, 0.5f, p.Fill.Top, p.Fill.Mid, p.Fill.Bottom, alpha);
-                    // Top 1px specular strip on filled lip
-                    AddLine(ix0 + tip * 0.4f, ly + 0.5f, Mathf.Min(fx, ix1 - tip * 0.4f), ly + 0.5f, Mathf.Max(1f, s * 0.8f), HudGeom.Rgb(0xFFFFFF, 0.45f * alpha));
+                    if (fn >= 3)
+                    {
+                        AddThreeStopPoly(_polyD, fn, ly, by1, 0.5f, p.Fill.Top, p.Fill.Mid, p.Fill.Bottom, alpha);
+                        // Top 1px specular sheen clipped to filled lip (BarRenderer.HpBars.cs line 1419)
+                        int shN = HudGeom.ClipBandY(_polyD, fn, ly, ly + s, _polyB, _polyE);
+                        if (shN >= 3) AddConvexPoly(_polyE, shN, HudGeom.Rgb(0xFFFFFF, 0.45f * alpha));
+                    }
                 }
+                // 1.4px lead edge clipped to whole Ink blade & [ly - s, by1] (BarRenderer.HpBars.cs line 1424)
                 if (ps.Frame.Fill > 0.005f && ps.Frame.Fill < 0.995f)
-                    AddRect(fx - 0.7f * s, ly - s, fx + 0.7f * s, by1, HudGeom.Rgb(0xFFFFFF, 0.95f * alpha));
+                {
+                    int exN = HudGeom.ClipBandX(_polyA, 6, fx - 0.7f * s, fx + 0.7f * s, _polyB, _polyD);
+                    if (exN >= 3)
+                    {
+                        int eyN = HudGeom.ClipBandY(_polyD, exN, ly - s, by1, _polyB, _polyE);
+                        if (eyN >= 3) AddConvexPoly(_polyE, eyN, HudGeom.Rgb(0xFFFFFF, 0.95f * alpha));
+                    }
+                }
             }
 
             // Upper bevel polyline
@@ -923,19 +964,19 @@ namespace FFXU.Modding
             AddLine(_polyA[1].x, _polyA[1].y, _polyA[2].x, _polyA[2].y, Mathf.Max(1f, s * 0.8f), HudGeom.Rgb(0xFFFFFF, 0.25f * alpha));
             AddLine(_polyA[2].x, _polyA[2].y, _polyA[3].x, _polyA[3].y, Mathf.Max(1f, s * 0.8f), HudGeom.Rgb(0xFFFFFF, 0.25f * alpha));
 
-            // Text inside plate: Name left, HP right (or centered HP in compact mode)
+            // Text inside plate: Name left (Cinzel Bold silver gradient), HP right (Barlow Bold)
             float padL = ix0 + tip + 2f * s;
             float padR = ix1 - tip - 2f * s;
             float fullA = ps.FullFactor;
             float compA = 1f - fullA;
-            float textY = by0 + (ly - by0) * 0.5f;
+            float baseline = by0 + (ly - by0) * 0.80f;
             float hpSize = Mathf.Max(10f, p.HpSize * s);
             float nameSize = Mathf.Max(10f, p.NameSize * s);
             uint hpColor = p.Dead ? ColDeadText : (p.Fill.Mid == 0x3CC489 ? 0xFFFFFFu : p.Fill.Top);
 
             string hpText = (!p.HideFill && p.ShowHp && p.MaxHp > 0)
                 ? HudTextFormat.CachedNumber(p.Hp, ref ps.CachedHpVal, ref ps.CachedHpStr) : null;
-            float hpEstW = hpText != null ? hpText.Length * hpSize * 0.56f : 0f;
+            float hpEstW = hpText != null ? EstimateTextWidth(hpText, hpSize, 0.3f * s) : 0f;
 
             if (p.ShowName && !string.IsNullOrEmpty(p.Name) && fullA > 0.02f)
             {
@@ -943,20 +984,26 @@ namespace FFXU.Modding
                 float avail = (hpText != null ? padR - hpEstW - 6f * s : padR) - padL;
                 if (avail > 14f * s)
                 {
-                    float estNameW = upper.Length * nameSize * 0.68f;
+                    float ls = HudHeraldStyle.FiendNameLetterSpacing * s;
+                    float estNameW = EstimateTextWidth(upper, nameSize, ls);
                     float sx = estNameW > avail ? Mathf.Clamp(avail / estNameW, 0.72f, 1f) : 1f;
-                    PlaceLabel(upper, p.FontName, nameSize, 0.8f * s, p.Dead ? ColDeadText : ColInk,
-                        alpha * fullA, padL, textY - nameSize * 0.58f + (1f - fullA) * 3f * s, 0, true, false, sx, 1f, avail / sx);
+                    uint nTop = p.Dead ? ColDeadText : 0xFFFFFFu;
+                    uint nMid = p.Dead ? 0x848A9Du : 0xE6E9F6u;
+                    uint nLow = p.Dead ? 0x777C8Fu : 0xC8CDE6u;
+                    uint nBot = p.Dead ? ColRimDead : 0xAEB5D6u;
+                    PlaceLabel(upper, p.FontName, nameSize, ls, nTop,
+                        alpha * fullA, padL, baseline - nameSize * 0.94f + (1f - fullA) * 3f * s, 0, true, false, sx, 1f, avail / sx,
+                        true, nMid, nLow, nBot);
                 }
             }
             if (hpText != null)
             {
                 if (fullA > 0.02f)
                     PlaceLabel(hpText, p.FontNum, hpSize, 0.3f * s, hpColor, alpha * fullA,
-                        padR, textY - hpSize * 0.60f + (1f - fullA) * 3f * s, 2, true, false, 1f, 1f, 0f);
+                        padR, baseline - hpSize * 0.90f + (1f - fullA) * 3f * s, 2, true, false, 1f, 1f, 0f);
                 if (compA > 0.02f)
                     PlaceLabel(hpText, p.FontNum, hpSize, 0.3f * s, hpColor, alpha * compA,
-                        (ix0 + ix1) * 0.5f, textY - hpSize * 0.60f, 1, true, false, 1f, 1f, 0f);
+                        (ix0 + ix1) * 0.5f, baseline - hpSize * 0.90f, 1, true, false, 1f, 1f, 0f);
             }
         }
 
@@ -1028,13 +1075,21 @@ namespace FFXU.Modding
 
         private void DrawCoBossPlate(ModHudPlate p, PlateState ps, double now, float x0, float y0, float x1, float y1, float s, float alpha, ref bool anyGlass)
         {
-            // Slanted parallelogram backdrop (Layout C co-boss row)
+            // Slanted parallelogram backdrop + inner blade outer rim go behind frosted glass
             float slant = 9f * s;
+            _canvas.EmitBack = true;
             HudGeom.Slanted(_polyA, x0, x1, y0, y1, slant);
             AddHorizGradientPoly(_polyA, 4, x0, x1, HudGeom.Rgb(0x05060D, 0.76f * alpha), HudGeom.Rgb(0x05060D, 0.52f * alpha));
             // Top steel hairline & bottom gold hairline
             AddGradientLine(x0 + slant, y0 + 0.5f, x1, y0 + 0.5f, Mathf.Max(1f, s), HudGeom.Rgb(ColRim, 0.75f * alpha), HudGeom.Rgb(ColRim, 0.20f * alpha));
             AddGradientLine(x0, y1 - 0.5f, x1 - slant, y1 - 0.5f, Mathf.Max(1f, s), HudGeom.Rgb(ColGold, 0.85f * alpha), HudGeom.Rgb(ColGold, 0.05f * alpha));
+
+            // Inner blade (y0+26..y0+36) outer dark frame behind glass
+            float bx0 = x0 + 16f * s, bx1 = x1 - 16f * s, by0 = y0 + 26f * s, by1 = y0 + 36f * s;
+            float bw = Mathf.Max(8f, bx1 - bx0), tip = 8f * s, rim = 2.2f * s;
+            HudGeom.Blade(_polyA, bx0, bx1, by0, by1, tip, rim);
+            AddConvexPoly(_polyA, 6, HudGeom.Rgb(ColRimFill, 0.90f * alpha));
+            _canvas.EmitBack = false;
 
             // Theme gem
             if (p.HasGem)
@@ -1055,35 +1110,31 @@ namespace FFXU.Modding
                 if (p.ShowMaxHp)
                 {
                     string maxStr = HudTextFormat.CachedSlashMax(p.MaxHp, ref ps.CachedMaxVal, ref ps.CachedMaxStr);
-                    maxW = maxStr.Length * maxSize * 0.50f;
-                    PlaceLabel(maxStr, p.FontMax, maxSize, 0f, 0xBCC0D8, alpha, rightEdge, y0 + 20f * s - maxSize * 0.95f, 2, true, false, 1f, 1f, 0f);
+                    maxW = EstimateTextWidth(maxStr, maxSize, 0f);
+                    PlaceLabel(maxStr, p.FontMax, maxSize, 0f, 0xBCC0D8, alpha, rightEdge, y0 + 20f * s - maxSize * 0.94f, 2, true, false, 1f, 1f, 0f);
                 }
                 string hpStr = HudTextFormat.CachedNumber(p.Hp, ref ps.CachedHpVal, ref ps.CachedHpStr);
                 PlaceLabel(hpStr, p.FontNum, hpSize, 0.3f * s, p.Dead ? ColDeadText : ColInk, alpha,
-                    rightEdge - maxW - (maxW > 0f ? 2f * s : 0f), y0 + 20f * s - hpSize * 0.95f, 2, true, false, 1f, 1f, 0f);
+                    rightEdge - maxW - (maxW > 0f ? 2f * s : 0f), y0 + 20f * s - hpSize * 0.94f, 2, true, false, 1f, 1f, 0f);
             }
             if (p.ShowName && !string.IsNullOrEmpty(p.Name))
             {
                 string upper = CachedUpper(p.Name, ref ps.CachedUpperSrc, ref ps.CachedUpper);
                 PlaceLabel(upper, p.FontName, nameSize, 1.6f * s, p.Dead ? ColDeadText : 0xFFFFFF, alpha,
-                    x0 + 31f * s, y0 + 20f * s - nameSize * 0.95f, 0, true, false, 1f, 1f, (x1 - x0) * 0.48f);
+                    x0 + 31f * s, y0 + 20f * s - nameSize * 0.96f, 0, true, false, 1f, 1f, (x1 - x0) * 0.48f);
             }
 
-            // Inner blade (y0+26..y0+36)
-            float bx0 = x0 + 16f * s, bx1 = x1 - 16f * s, by0 = y0 + 26f * s, by1 = y0 + 36f * s;
-            float bw = Mathf.Max(8f, bx1 - bx0), tip = 8f * s, rim = 2.2f * s;
-            HudGeom.Blade(_polyA, bx0, bx1, by0, by1, tip, rim);
-            AddConvexPoly(_polyA, 6, HudGeom.Rgb(ColRimFill, 0.90f * alpha));
-            AddPolyOutline(_polyA, 6, Mathf.Max(1f, s), HudGeom.Rgb(p.Dead ? ColRimDead : ColRim, 0.72f * alpha));
+            // Inner blade glass + fills + rim outline
             HudGeom.Blade(_polyA, bx0, bx1, by0, by1, tip, 0f);
             if (p.Track == ModHudTrackStyle.Glass || p.Track == ModHudTrackStyle.TintedGlass)
             {
                 anyGlass = true;
                 var gt = HudGlassBackdrop.Texture;
-                bool hasBlur = gt != null && !LiveLook.Classic;
+                bool hasBlur = gt != null;
                 if (hasBlur) AddGlassPoly(_polyA, 6, gt, alpha);
-                uint wash = p.Track == ModHudTrackStyle.TintedGlass ? HudGeom.MixRgb(ColTrack, p.TintColor, 0.42f) : ColTrack;
-                AddConvexPoly(_polyA, 6, HudGeom.Rgb(wash, (hasBlur ? 0.50f : 0.64f) * alpha));
+                uint wash = p.Track == ModHudTrackStyle.TintedGlass ? HudGeom.MixRgb(ColTrack, p.TintColor, HudHeraldStyle.GlassTintMix) : ColTrack;
+                float washA = p.Track == ModHudTrackStyle.TintedGlass ? HudHeraldStyle.GlassTintWashAlpha : HudHeraldStyle.GlassWashAlpha;
+                AddConvexPoly(_polyA, 6, HudGeom.Rgb(wash, (hasBlur ? washA : Mathf.Max(washA, 0.64f)) * alpha));
             }
             else
             {
@@ -1096,7 +1147,7 @@ namespace FFXU.Modding
                 if (p.ChipEnabled && ps.Frame.Chip > ps.Frame.Fill + 0.001f)
                 {
                     int cn = HudGeom.ClipBandX(_polyA, 6, fx, bx0 + bw * ps.Frame.Chip, _polyB, _polyC);
-                    if (cn >= 3) AddThreeStopPoly(_polyC, cn, by0, by1, 0.2f, ColChipTop, ColChipMid, ColChipBot, alpha);
+                    if (cn >= 3) AddEmberChipPoly(_polyC, cn, by0, by1, alpha);
                 }
                 if (ps.Frame.Fill > 0.001f)
                 {
@@ -1104,12 +1155,15 @@ namespace FFXU.Modding
                     if (fn >= 3) AddThreeStopPoly(_polyC, fn, by0, by1, 0.45f, p.Fill.Top, p.Fill.Mid, p.Fill.Bottom, alpha);
                 }
             }
-            // Quarter cuts
+            // Quarter cuts & outer rim outline
             for (int q = 1; q <= 3; q++)
             {
                 float nx = bx0 + bw * (q * 0.25f);
-                AddRect(nx - 0.7f * s, by0, nx + 0.7f * s, by1, HudGeom.Rgb(ColTrack, 0.85f * alpha));
+                int qn = HudGeom.ClipBandX(_polyA, 6, nx - 0.7f * s, nx + 0.7f * s, _polyB, _polyC);
+                if (qn >= 3) AddConvexPoly(_polyC, qn, HudGeom.Rgb(ColTrack, 0.85f * alpha));
             }
+            HudGeom.Blade(_polyB, bx0, bx1, by0, by1, tip, rim);
+            AddPolyOutline(_polyB, 6, Mathf.Max(1f, s), HudGeom.Rgb(p.Dead ? ColRimDead : ColRim, 0.72f * alpha));
 
             // Mini OD sub-blade (y0+41..y0+45)
             if (p.HasOd && !p.Dead)
@@ -1270,7 +1324,7 @@ namespace FFXU.Modding
             float xa = cx + sg * innerOff;
             float xb = cx + sg * outerOff;
             // Tapered horizontal line (inner 0.95 -> outer 0)
-            float hh = 0.85f * s;
+            float hh = 0.80f * s;
             _polyA[0] = new Vector2(xa, ry - hh);
             _polyA[1] = new Vector2(xb, ry - hh * 0.35f);
             _polyA[2] = new Vector2(xb, ry + hh * 0.35f);
@@ -1287,11 +1341,11 @@ namespace FFXU.Modding
             _polyA[3] = new Vector2(xa + sg * 7f * s, ry + 4f * s);
             AddConvexPoly(_polyA, 4, HudGeom.Rgb(rgb, alpha));
 
-            // Inner quadratic Bezier curl
+            // Inner quadratic Bezier curl (BarRenderer.HpBars.cs: width 1.2*s, alpha 0.70*a)
             if (curls)
             {
-                float cw = Mathf.Max(1.2f, 1.4f * s);
-                Color32 cc = HudGeom.Rgb(rgb, 0.86f * alpha);
+                float cw = Mathf.Max(1f, 1.2f * s);
+                Color32 cc = HudGeom.Rgb(rgb, 0.72f * alpha);
                 Vector2 q0 = new Vector2(xa + sg * 22f * s, ry);
                 Vector2 c0 = new Vector2(xa + sg * 32f * s, ry - 9f * s);
                 Vector2 q1 = new Vector2(xa + sg * 42f * s, ry - 4f * s);
@@ -1907,13 +1961,13 @@ namespace FFXU.Modding
             if (n < 3 || _canvas.GlassVertCount + n > MaxGlassVerts || _canvas.GlassIndexCount + (n - 2) * 3 > MaxGlassIndices) return;
             _canvas.GlassTex = tex;
             int v0 = _canvas.GlassVertCount;
-            bool flipY = !SystemInfo.graphicsUVStartsAtTop;
+            bool flip = IsCcw(pts, n);
             var tint = new Color32(255, 255, 255, (byte)Mathf.Clamp(Mathf.RoundToInt(alpha * 255f), 0, 255));
             for (int i = 0; i < n; i++)
             {
                 float u = Mathf.Clamp01(pts[i].x / _canvasW);
-                float v = Mathf.Clamp01(pts[i].y / _canvasH);
-                if (flipY) v = 1f - v;
+                // UI Toolkit Vertex.uv uses bottom-up (0,0)=bottom-left .. (1,1)=top-right on all backends (matches Background.FromRenderTexture).
+                float v = 1f - Mathf.Clamp01(pts[i].y / _canvasH);
                 _canvas.GlassVerts[_canvas.GlassVertCount++] = new Vertex
                 {
                     position = new Vector3(pts[i].x, pts[i].y, Vertex.nearZ),
@@ -1924,8 +1978,8 @@ namespace FFXU.Modding
             for (int i = 1; i < n - 1; i++)
             {
                 _canvas.GlassIndices[_canvas.GlassIndexCount++] = (ushort)v0;
-                _canvas.GlassIndices[_canvas.GlassIndexCount++] = (ushort)(v0 + i);
-                _canvas.GlassIndices[_canvas.GlassIndexCount++] = (ushort)(v0 + i + 1);
+                _canvas.GlassIndices[_canvas.GlassIndexCount++] = (ushort)(v0 + (flip ? i + 1 : i));
+                _canvas.GlassIndices[_canvas.GlassIndexCount++] = (ushort)(v0 + (flip ? i : i + 1));
             }
         }
 
@@ -1934,16 +1988,21 @@ namespace FFXU.Modding
 
         private void AddConvexPoly(Vector2[] pts, int n, Color32 col)
         {
-            if (n < 3 || col.a == 0 || _canvas.VertCount + n > MaxVerts || _canvas.IndexCount + (n - 2) * 3 > MaxIndices) return;
-            int v0 = _canvas.VertCount;
+            if (n < 3 || col.a == 0) return;
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + n > verts.Length || ic + (n - 2) * 3 > indices.Length) return;
+            int v0 = vc;
             bool flip = IsCcw(pts, n);
             for (int i = 0; i < n; i++)
-                _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(pts[i].x, pts[i].y, Vertex.nearZ), tint = col };
+                verts[vc++] = new Vertex { position = new Vector3(pts[i].x, pts[i].y, Vertex.nearZ), tint = col };
             for (int i = 1; i < n - 1; i++)
             {
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)v0;
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i + 1 : i));
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i : i + 1));
+                indices[ic++] = (ushort)v0;
+                indices[ic++] = (ushort)(v0 + (flip ? i + 1 : i));
+                indices[ic++] = (ushort)(v0 + (flip ? i : i + 1));
             }
         }
 
@@ -1972,14 +2031,19 @@ namespace FFXU.Modding
 
         private void AddHorizGradientPoly(Vector2[] pts, int n, float x0, float x1, Color32 left, Color32 right)
         {
-            if (n < 3 || _canvas.VertCount + n > MaxVerts || _canvas.IndexCount + (n - 2) * 3 > MaxIndices) return;
+            if (n < 3) return;
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + n > verts.Length || ic + (n - 2) * 3 > indices.Length) return;
             float inv = Math.Abs(x1 - x0) > 1e-4f ? 1f / (x1 - x0) : 0f;
-            int v0 = _canvas.VertCount;
+            int v0 = vc;
             bool flip = IsCcw(pts, n);
             for (int i = 0; i < n; i++)
             {
                 float t = Mathf.Clamp01((pts[i].x - x0) * inv);
-                _canvas.Verts[_canvas.VertCount++] = new Vertex
+                verts[vc++] = new Vertex
                 {
                     position = new Vector3(pts[i].x, pts[i].y, Vertex.nearZ),
                     tint = Color32.Lerp(left, right, t),
@@ -1987,9 +2051,9 @@ namespace FFXU.Modding
             }
             for (int i = 1; i < n - 1; i++)
             {
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)v0;
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i + 1 : i));
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i : i + 1));
+                indices[ic++] = (ushort)v0;
+                indices[ic++] = (ushort)(v0 + (flip ? i + 1 : i));
+                indices[ic++] = (ushort)(v0 + (flip ? i : i + 1));
             }
         }
 
@@ -2002,16 +2066,35 @@ namespace FFXU.Modding
             if (bn >= 3) AddVertGradientPoly(_polyD, bn, ym, y1, HudGeom.Rgb(midRgb, alpha), HudGeom.Rgb(botRgb, alpha));
         }
 
+        /// <summary>Exact 4-stop ember chip fill (BarRenderer.HpBars.cs line 802), strictly clipped to <paramref name="pts"/>.</summary>
+        private void AddEmberChipPoly(Vector2[] pts, int n, float y0, float y1, float alpha)
+        {
+            float h = y1 - y0;
+            float ya = y0 + h * 0.15f;
+            float yb = y0 + h * 0.70f;
+            int n0 = HudGeom.ClipBandY(pts, n, y0, ya, _polyB, _polyD);
+            if (n0 >= 3) AddVertGradientPoly(_polyD, n0, y0, ya, HudGeom.Rgb(ColChipTop, alpha), HudGeom.Rgb(ColChipMid, alpha));
+            int n1 = HudGeom.ClipBandY(pts, n, ya, yb, _polyB, _polyD);
+            if (n1 >= 3) AddConvexPoly(_polyD, n1, HudGeom.Rgb(ColChipMid, alpha));
+            int n2 = HudGeom.ClipBandY(pts, n, yb, y1, _polyB, _polyD);
+            if (n2 >= 3) AddVertGradientPoly(_polyD, n2, yb, y1, HudGeom.Rgb(ColChipMid, alpha), HudGeom.Rgb(ColChipBot, alpha));
+        }
+
         private void AddRect(float x0, float y0, float x1, float y1, Color32 col)
         {
-            if (col.a == 0 || x1 <= x0 || y1 <= y0 || _canvas.VertCount + 4 > MaxVerts || _canvas.IndexCount + 6 > MaxIndices) return;
-            int v0 = _canvas.VertCount;
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x0, y0, Vertex.nearZ), tint = col };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1, y0, Vertex.nearZ), tint = col };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1, y1, Vertex.nearZ), tint = col };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x0, y1, Vertex.nearZ), tint = col };
-            _canvas.Indices[_canvas.IndexCount++] = (ushort)v0; _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 1); _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 2);
-            _canvas.Indices[_canvas.IndexCount++] = (ushort)v0; _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 2); _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 3);
+            if (col.a == 0 || x1 <= x0 || y1 <= y0) return;
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + 4 > verts.Length || ic + 6 > indices.Length) return;
+            int v0 = vc;
+            verts[vc++] = new Vertex { position = new Vector3(x0, y0, Vertex.nearZ), tint = col };
+            verts[vc++] = new Vertex { position = new Vector3(x1, y0, Vertex.nearZ), tint = col };
+            verts[vc++] = new Vertex { position = new Vector3(x1, y1, Vertex.nearZ), tint = col };
+            verts[vc++] = new Vertex { position = new Vector3(x0, y1, Vertex.nearZ), tint = col };
+            indices[ic++] = (ushort)v0; indices[ic++] = (ushort)(v0 + 1); indices[ic++] = (ushort)(v0 + 2);
+            indices[ic++] = (ushort)v0; indices[ic++] = (ushort)(v0 + 2); indices[ic++] = (ushort)(v0 + 3);
         }
 
         private void AddTri(Vector2 a, Vector2 b, Vector2 c, Color32 col)
@@ -2032,19 +2115,24 @@ namespace FFXU.Modding
 
         private void AddGradientLine(float x0, float y0, float x1, float y1, float width, Color32 c0, Color32 c1)
         {
-            if ((c0.a == 0 && c1.a == 0) || width <= 0f || _canvas.VertCount + 4 > MaxVerts || _canvas.IndexCount + 6 > MaxIndices) return;
+            if ((c0.a == 0 && c1.a == 0) || width <= 0f) return;
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + 4 > verts.Length || ic + 6 > indices.Length) return;
             float dx = x1 - x0, dy = y1 - y0;
             float len = Mathf.Sqrt(dx * dx + dy * dy);
             if (len < 1e-4f) return;
             float nx = -dy / len * width * 0.5f, ny = dx / len * width * 0.5f;
-            int v0 = _canvas.VertCount;
+            int v0 = vc;
             // Clockwise in Y-down UI space: (p0 - n) -> (p1 - n) -> (p1 + n) -> (p0 + n)
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x0 - nx, y0 - ny, Vertex.nearZ), tint = c0 };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1 - nx, y1 - ny, Vertex.nearZ), tint = c1 };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1 + nx, y1 + ny, Vertex.nearZ), tint = c1 };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x0 + nx, y0 + ny, Vertex.nearZ), tint = c0 };
-            _canvas.Indices[_canvas.IndexCount++] = (ushort)v0; _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 1); _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 2);
-            _canvas.Indices[_canvas.IndexCount++] = (ushort)v0; _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 2); _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 3);
+            verts[vc++] = new Vertex { position = new Vector3(x0 - nx, y0 - ny, Vertex.nearZ), tint = c0 };
+            verts[vc++] = new Vertex { position = new Vector3(x1 - nx, y1 - ny, Vertex.nearZ), tint = c1 };
+            verts[vc++] = new Vertex { position = new Vector3(x1 + nx, y1 + ny, Vertex.nearZ), tint = c1 };
+            verts[vc++] = new Vertex { position = new Vector3(x0 + nx, y0 + ny, Vertex.nearZ), tint = c0 };
+            indices[ic++] = (ushort)v0; indices[ic++] = (ushort)(v0 + 1); indices[ic++] = (ushort)(v0 + 2);
+            indices[ic++] = (ushort)v0; indices[ic++] = (ushort)(v0 + 2); indices[ic++] = (ushort)(v0 + 3);
         }
 
         private void AddPolyOutline(Vector2[] pts, int n, float width, Color32 col)
@@ -2130,30 +2218,35 @@ namespace FFXU.Modding
         private void DrawScrim(float cx, float cy, float rx, float ry, uint rgb, float centerAlpha)
         {
             const int segs = 36;
-            if (centerAlpha <= 0.002f || _canvas.VertCount + 1 + segs * 2 > MaxVerts || _canvas.IndexCount + segs * 9 > MaxIndices) return;
+            if (centerAlpha <= 0.002f) return;
+            Vertex[] verts = _canvas.EmitBack ? _canvas.BackVerts : _canvas.Verts;
+            ushort[] indices = _canvas.EmitBack ? _canvas.BackIndices : _canvas.Indices;
+            ref int vc = ref (_canvas.EmitBack ? ref _canvas.BackVertCount : ref _canvas.VertCount);
+            ref int ic = ref (_canvas.EmitBack ? ref _canvas.BackIndexCount : ref _canvas.IndexCount);
+            if (vc + 1 + segs * 2 > verts.Length || ic + segs * 9 > indices.Length) return;
             Color32 c0 = HudGeom.Rgb(rgb, centerAlpha);
             Color32 c1 = HudGeom.Rgb(rgb, centerAlpha * 0.65f);
             Color32 c2 = HudGeom.Rgb(rgb, 0f);
-            int vc = _canvas.VertCount;
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(cx, cy, Vertex.nearZ), tint = c0 };
-            int r1 = _canvas.VertCount;
+            int cIdx = vc;
+            verts[vc++] = new Vertex { position = new Vector3(cx, cy, Vertex.nearZ), tint = c0 };
+            int r1 = vc;
             for (int i = 0; i < segs; i++)
             {
                 float a = i * (Mathf.PI * 2f / segs);
-                _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(cx + Mathf.Cos(a) * rx * 0.62f, cy + Mathf.Sin(a) * ry * 0.62f, Vertex.nearZ), tint = c1 };
+                verts[vc++] = new Vertex { position = new Vector3(cx + Mathf.Cos(a) * rx * 0.62f, cy + Mathf.Sin(a) * ry * 0.62f, Vertex.nearZ), tint = c1 };
             }
-            int r2 = _canvas.VertCount;
+            int r2 = vc;
             for (int i = 0; i < segs; i++)
             {
                 float a = i * (Mathf.PI * 2f / segs);
-                _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(cx + Mathf.Cos(a) * rx, cy + Mathf.Sin(a) * ry, Vertex.nearZ), tint = c2 };
+                verts[vc++] = new Vertex { position = new Vector3(cx + Mathf.Cos(a) * rx, cy + Mathf.Sin(a) * ry, Vertex.nearZ), tint = c2 };
             }
             for (int i = 0; i < segs; i++)
             {
                 int n = (i + 1) % segs;
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)vc; _canvas.Indices[_canvas.IndexCount++] = (ushort)(r1 + i); _canvas.Indices[_canvas.IndexCount++] = (ushort)(r1 + n);
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(r1 + i); _canvas.Indices[_canvas.IndexCount++] = (ushort)(r2 + i); _canvas.Indices[_canvas.IndexCount++] = (ushort)(r2 + n);
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(r1 + i); _canvas.Indices[_canvas.IndexCount++] = (ushort)(r2 + n); _canvas.Indices[_canvas.IndexCount++] = (ushort)(r1 + n);
+                indices[ic++] = (ushort)cIdx; indices[ic++] = (ushort)(r1 + i); indices[ic++] = (ushort)(r1 + n);
+                indices[ic++] = (ushort)(r1 + i); indices[ic++] = (ushort)(r2 + i); indices[ic++] = (ushort)(r2 + n);
+                indices[ic++] = (ushort)(r1 + i); indices[ic++] = (ushort)(r2 + n); indices[ic++] = (ushort)(r1 + n);
             }
         }
 
