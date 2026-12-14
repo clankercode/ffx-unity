@@ -51,6 +51,11 @@ namespace FFXU.Modding
         public void Set(string modId, string ownerKey, int battler, ModClaimKind kind, int priority, bool active = true)
         {
             if (string.IsNullOrEmpty(modId) || string.IsNullOrEmpty(ownerKey)) return;
+            if (battler < 0 || kind == ModClaimKind.None)
+            {
+                Remove(modId, ownerKey);
+                return;
+            }
             for (int i = 0; i < _claims.Count; i++)
             {
                 var c = _claims[i];
@@ -65,7 +70,7 @@ namespace FFXU.Modding
                     return;
                 }
             }
-            if (!active || battler < 0 || kind == ModClaimKind.None) return;
+            if (!active) return;
             _claims.Add(new ModBattlerClaim
             {
                 ModId = modId,

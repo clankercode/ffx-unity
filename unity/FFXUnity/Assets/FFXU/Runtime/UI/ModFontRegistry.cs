@@ -50,18 +50,21 @@ namespace FFXU.Runtime.UI
         /// <summary>Resolves <paramref name="name"/> to an SDF <see cref="StyleFontDefinition"/>; falls back to Lato.</summary>
         public static StyleFontDefinition Resolve(string name)
         {
-            string key = string.IsNullOrEmpty(name) ? "default" : name;
-            if (Definitions.TryGetValue(key, out var cached)) return cached;
+            // Cache by canonical resource name so untrusted mod font strings cannot grow the dictionary unboundedly.
+            string resource = ResourceName(name) ?? "Lato-Regular";
+            if (Definitions.TryGetValue(resource, out var cached)) return cached;
 
-            string resource = ResourceName(key) ?? "Lato-Regular";
             var asset = LoadAsset(resource);
             if (asset == null && resource != "Lato-Regular") asset = LoadAsset("Lato-Regular");
             var def = asset != null
                 ? new StyleFontDefinition(FontDefinition.FromSDFFont(asset))
                 : new StyleFontDefinition(StyleKeyword.Null);
-            Definitions[key] = def;
+            Definitions[resource] = def;
             return def;
         }
+
+        /// <summary>Number of cached style font definitions (bounded to the known bundled fonts; for tests).</summary>
+        internal static int CachedDefinitionCount => Definitions.Count;
 
         /// <summary>Returns the underlying SDF <see cref="FontAsset"/> for <paramref name="name"/> (or Lato fallback), or null.</summary>
         public static FontAsset ResolveAsset(string name)

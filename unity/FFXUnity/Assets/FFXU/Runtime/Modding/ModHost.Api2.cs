@@ -917,7 +917,7 @@ namespace FFXU.Modding
             throw new ScriptRuntimeException($"ffxu.ui: '{what}' must be a number");
         }
 
-        private static double Clamp(double v, double lo, double hi) => v < lo ? lo : v > hi ? hi : v;
+        private static double Clamp(double v, double lo, double hi) => double.IsNaN(v) || v < lo ? lo : v > hi ? hi : v;
 
         private static int Choice(Table t, string key, string[] names, int fallback, Where where)
         {
