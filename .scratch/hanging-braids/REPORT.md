@@ -18,9 +18,9 @@ The shader blends segment matrices by u, normals and tangents too. Classic: gate
 **Rest-shape error.** Standing HD Rikku: hang 0.00, offset 0.01–0.02. Battle: hang 0.00, Yuna 0.3 (1.0 before the
 pause fix).
 
-**Pictures** (`sheets/`): `c107-lie-before-after-r3` (lying: braids fall to the ground side, no loops),
-`c107-stand-before-after`, `yuna-battle-*`, `kimahri-battle-*`, `classic-lie90-t180` (0 strands). Running has no
-live close-up; covered by `WalkingAtASteadySpeedKeepsTheAuthoredShape`.
+**Pictures** (`sheets/`): `c107-lie-before-after-r3` (lying: braids fall groundward, no loops),
+`c107-stand-before-after`, `yuna-battle-*`, `kimahri-battle-*`, `classic-lie90-t180` (0 strands). Running: no live
+close-up; see `WalkingAtASteadySpeedKeepsTheAuthoredShape`.
 
 **Tests.** `check` ok (and on 8fd5d8383); `Hair|Cloth|ModelDetail|PartyHair` 236/236 (census dir);
 HairStrandTests 20/20; 11 mutations each fail their test (`mutations.txt`).
@@ -32,15 +32,16 @@ HairStrandTests 20/20; 11 mutations each fail their test (`mutations.txt`).
 | Battle, 3 chars | +0.21 | +0.22 / +0.18 | +0.05 / 0.00 | 0 B |
 | Field HD | +0.19 | +0.28 / +0.77 (noisy) | +0.12 / +0.03 | 0 B |
 
-Main is slightly over the +0.2 aim.
+Main is just over the +0.2 aim.
 
 **Sweep.** 7/15/27: 3/3 exact (b5f79baa3).
 
 **Correction.** 735d41c27's message says Yuna's tie vanished: a misread half-size sheet (tie pixels 181 off / 176
-on). The fix stands on its test and the live offset.
+on). The fix stands (test, live offset).
 
 **Follow-ups.** WriteRows roll near 180°; culling bounds when lying; `--pose-lie` + `--pose-head`; no runtime glue
-test. c007's ribbon braid is game cloth; B302 needs bones.
+test. B302's rest target needs bone chains, so it can't drive bone-less HairSurface sheets; c007's ribbon braid
+is game cloth.
 
 **Owner check.** Remastered, azit04 (HD Rikku): standing, braids keep their shape; lying or upside down, they fall
 to the ground, no loops over the head. Yuna's ties and Kimahri's mane look as before in battle. Classic unchanged.
