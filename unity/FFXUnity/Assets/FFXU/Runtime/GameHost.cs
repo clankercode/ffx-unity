@@ -220,6 +220,9 @@ namespace FFXU.Runtime
                     // --no-fast-load, --fast-load-verify (review of B206): the load-stall hooks' off switch and their
                     // bit-exact check, which the core reads once at start (GameSettings.FastLoadEnv)
                     foreach (var (name, value) in GameSettings.FastLoadEnv()) Environment.SetEnvironmentVariable(name, value);
+                    // --speed-up-refusals (review of B351): the game's own Sg_CanSpeedUp answer above x1, the A/B's
+                    // before (GameSettings.SpeedUpEnv)
+                    foreach (var (name, value) in GameSettings.SpeedUpEnv()) Environment.SetEnvironmentVariable(name, value);
                     // --log-tex-sizes (diagnostics, lane B112): logs game cluster PTexture2D and Unity texture sizes
                     if (GameSettings.Flag("log-tex-sizes")) Environment.SetEnvironmentVariable("FFXU_LOG_TEX_SIZES", "1");
                     // --selftest-input-speed / --input-trace (diagnostics, lane B333): per-update pad trace
