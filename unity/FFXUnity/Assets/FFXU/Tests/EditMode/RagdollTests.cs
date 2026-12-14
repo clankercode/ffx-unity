@@ -1189,5 +1189,53 @@ namespace FFXU.Tests
             }
             foreach (var r in rigs) r.Destroy();
         }
+
+        // ---- lane B334: physical KO hit force & direction -----------------------------------------------------------
+
+        [Test]
+        public void PhysicalDirectHitGetsStrongerPushThanMagicAndScalesWithHitSize()
+        {
+            // Yuna (3475 MaxHP) hit by Spectral Keeper's physical attack (1415 dmg) vs magic vs heavy blow (2757 dmg)
+            float phys1415 = RagdollDirector.HitPushSpeed(1415, 3475, physical: true, directHit: true);
+            float magic1415 = RagdollDirector.HitPushSpeed(1415, 3475, physical: false, directHit: true);
+            float splash1415 = RagdollDirector.HitPushSpeed(1415, 3475, physical: true, directHit: false);
+            Assert.That(phys1415, Is.GreaterThan(magic1415 * 1.3f), "physical direct hit packs more kinetic energy than magic");
+            Assert.That(phys1415, Is.GreaterThan(24f), "1415 physical KO push is noticeably stronger than the old ~14 u/s");
+            Assert.That(splash1415, Is.EqualTo(Mathf.Log10(1415) * 0.45f * RagdollDirector.UnitsPerMetre).Within(1e-3f), "nearby splash keeps original curve");
+
+            // Scales monotonically with damage and share of MaxHP, and stays safely bounded below MostSpeed
+            float phys300 = RagdollDirector.HitPushSpeed(300, 600, physical: true, directHit: true);
+            float phys2757 = RagdollDirector.HitPushSpeed(2757, 3475, physical: true, directHit: true);
+            float phys9999 = RagdollDirector.HitPushSpeed(9999, 3475, physical: true, directHit: true);
+            float phys99999 = RagdollDirector.HitPushSpeed(99999, 9999, physical: true, directHit: true);
+            Assert.That(phys300, Is.GreaterThan(18f), "sub-1000 direct lethal physical hit still gets a real push");
+            Assert.That(phys2757, Is.GreaterThan(phys1415));
+            Assert.That(phys9999, Is.GreaterThan(phys2757));
+            Assert.That(phys99999, Is.LessThanOrEqualTo(44f), "clamped within arena-safe speed");
+            Assert.That(RagdollDirector.HitPushSpeed(0, 3475, physical: true, directHit: true), Is.EqualTo(0f));
+
+            // Relative MaxHP share: same damage hits a fragile target harder than a high-HP tank
+            float fragile = RagdollDirector.HitPushSpeed(1500, 1500, physical: true, directHit: true);
+            float tank = RagdollDirector.HitPushSpeed(1500, 9999, physical: true, directHit: true);
+            Assert.That(fragile, Is.GreaterThan(tank), "a full-HP lethal blow transfers more knockback than a small chip");
+        }
+
+        [Test]
+        public void DirectHitPushesAwayFromAttackerWhileSplashPushesOutwardFromImpact()
+        {
+            var keeper = new Vector3(0f, 0f, 0f);
+            var yuna = new Vector3(64f, 0f, 36f);
+            var yunaHips = new Vector3(64f, 9f, 36f); // directly above her feet (targetPos)
+            var expectedAway = new Vector3(64f, 0f, 36f).normalized;
+
+            // Direct hit: pushes cleanly away from Spectral Keeper instead of degenerate (hips - feet) -> Vector3.forward
+            var directDir = RagdollDirector.HitPushDirection(yunaHips, yuna, keeper, directHit: true);
+            Assert.That(Vector3.Dot(directDir, expectedAway), Is.GreaterThan(0.999f), "direct hit pushes away from attacker");
+
+            // Splash on a different nearby body: pushes radially outward from the impact point
+            var tidusHips = new Vector3(64f, 9f, -36f);
+            var splashDir = RagdollDirector.HitPushDirection(tidusHips, yuna, keeper, directHit: false);
+            Assert.That(Vector3.Dot(splashDir, Vector3.back), Is.GreaterThan(0.999f), "splash pushes outward from impact");
+        }
     }
 }
