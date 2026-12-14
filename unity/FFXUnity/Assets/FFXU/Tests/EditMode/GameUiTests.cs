@@ -102,6 +102,73 @@ namespace FFXU.Tests
         public void AMarkedSpeakerSplitsInEveryScript(string name, string said) =>
             Assert.That(Split(name + "{08:53}\n" + said), Is.EqualTo((name, said)));
 
+        [Test]
+        public void CutsceneSubtitlesOnNonZeroWindowsAreSpeakerEligibleAndNotBorderlessLabels()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var corner = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 0, State = 2 };
+            var boxed = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 0, Anchor = 4, State = 2 };
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, false, -1, 0, false), Is.True);
+            Assert.That(MessageView.IsBorderlessLabel(false, 1, centred, 0), Is.False);
+            Assert.That(MessageView.IsBorderlessLabel(false, 2, centred, 0), Is.False);
+            Assert.That(MessageView.IsBorderlessLabel(false, 1, corner, 0), Is.True);
+            Assert.That(MessageView.IsSpeakerEligible(true, boxed, false, -1, 0, false), Is.False);
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, false, 0, 0, false), Is.False);
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, false, -1, 2, false), Is.False);
+        }
+
+        [Test]
+        public void BlitzballCentredSubtitlesAreSpeakerEligibleWhileCornerTagsAndPitchedLogsAreNot()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var corner = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 3, State = 2 };
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, blitz: true, -1, 0, pitched: false), Is.True);
+            Assert.That(MessageView.IsSpeakerEligible(true, corner, blitz: true, -1, 0, pitched: false), Is.False);
+            Assert.That(MessageView.IsSpeakerEligible(true, centred, blitz: true, -1, 0, pitched: true), Is.False);
+        }
+
+        [Test]
+        public void UnmarkedLiveWindowNeverSplitsEvenWhenFirstLineMatchesPartyName()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var snap = new FFXU.Api.Snapshot();
+            snap.Save.Valid = true;
+            snap.Save.Members.Add(new FFXU.Api.PartyMember { Name = new byte[] { 1 } });
+            var text = new UiText { DecodeOverrideForTest = (_, _) => "Ari" };
+            // Live kind 0/1 window omits SPEAKER_MARK: C# must not fall back to B250 party-name text lookup.
+            bool unmarkedLive = MessageView.IsSpeakerEligible(
+                true, centred, blitz: false, -1, 0, pitched: false, marked: false, liveNative: true);
+            Assert.That(unmarkedLive, Is.False);
+            Assert.That(MessageView.SubtitleParts("Ari\nA plain kind-0 box.", unmarkedLive, 0, snap, text, false),
+                Is.EqualTo(("", "Ari\nA plain kind-0 box.")));
+            // Marked live kind 2/3 window still splits.
+            bool markedLive = MessageView.IsSpeakerEligible(
+                true, centred, blitz: false, -1, 0, pitched: false, marked: true, liveNative: true);
+            Assert.That(markedLive, Is.True);
+            Assert.That(MessageView.SubtitleParts("Ari\nSpoken line.", markedLive, 0, snap, text, true),
+                Is.EqualTo(("Ari", "Spoken line.")));
+        }
+
+        [Test]
+        public void BlitzballCentredSubtitlesSkipGamePitchWhileEncounterLogAndMenusStayPitched()
+        {
+            var centred = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 4, State = 2 };
+            var corner = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 1, Anchor = 0, State = 2 };
+            var boxed = new FFXU.Interop.MessageWindowFrame { Known = true, Kind = 0, Anchor = 4, State = 2 };
+            // Window 0 centred farewell/announcer subtitle (e.g. bltz0201 / bltz0000) skips game pitch.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, centred, -1, 0, 0, marked: true), Is.True);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, centred, -1, 0, 0, marked: false), Is.True);
+            // Window 6 core-marked goal commentary (bltz0000/0005/0006 JP/KR/CH) skips game pitch.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(6, true, centred, -1, 0, 0, marked: true), Is.True);
+            // Window 6 encounter log (unmarked, empty line 0) and Window 4 PRIZES stay pitched.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(6, true, centred, -1, 0, 0, marked: false), Is.False);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(4, true, centred, -1, 0, 0, marked: false), Is.False);
+            // Corner-anchored menus/tags, boxed windows, and choice menus stay pitched.
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, corner, -1, 0, 0, marked: true), Is.False);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, boxed, -1, 0, 0, marked: true), Is.False);
+            Assert.That(MessageView.IsBlitzCentredSubtitle(0, true, centred, 0, 2, 2, marked: true), Is.False);
+        }
+
         [TestCase(null, -1)]
         [TestCase("", -1)]
         [TestCase("badge", 1)]
