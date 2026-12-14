@@ -2537,11 +2537,11 @@ ffxu.on('update', function() show('upd') end)");
 
             Write("blitz-mode",
                 "local s = ffxu.blitz.state()\n" +
-                "ffxu.log('mb:' .. tostring(s.movement) .. ':' .. tostring(s.camera_yaw) .. ':' .. tostring(pcall(function() s.movement = 'auto' end)))",
+                "ffxu.log('mb:' .. tostring(s.movement) .. ':' .. tostring(s.camera_yaw) .. ':' .. tostring(pcall(function() s.movement = 'auto' end)) .. ':' .. tostring(pcall(function() s.camera_yaw = 0 end)))",
                 Toml("blitz-mode", api: 7));
             var host = Load();
             Assert.That(host.Find("blitz-mode").Running, Is.True, host.Find("blitz-mode").Error);
-            Assert.That(_services.Logs("blitz-mode"), Does.Contain("mb:manual_b:1.25:false"));
+            Assert.That(_services.Logs("blitz-mode"), Does.Contain("mb:manual_b:1.25:false:false"));
 
             // Auto and Manual A, plus absent camera_yaw (NaN -> nil)
             st.Movement = FFXU.Runtime.UI.Blitz.BlitzState.MovementAuto;
@@ -2562,6 +2562,20 @@ ffxu.on('update', function() show('upd') end)");
             st.Movement = FFXU.Runtime.UI.Blitz.BlitzState.MovementManualB;
             host.Reload("blitz-mode");
             Assert.That(_services.Logs("blitz-mode"), Does.Contain("ma:nil:-0.5"));
+
+            // Team menus (not in a match) omit both movement and camera_yaw
+            st.Flags = FFXU.Runtime.UI.Blitz.BlitzState.FlagSetUp;
+            st.Movement = FFXU.Runtime.UI.Blitz.BlitzState.MovementManualB;
+            st.CameraYaw = 1.25f;
+            host.Reload("blitz-mode");
+            Assert.That(_services.Logs("blitz-mode"), Does.Contain("ma:nil:nil"));
+
+            // Outside a match and team menus: ffxu.blitz.state() returns nil
+            st.Clear();
+            File.WriteAllText(Path.Combine(_dir, "blitz-mode", "main.lua"),
+                "ffxu.log('out:' .. tostring(ffxu.blitz.state()))");
+            host.Reload("blitz-mode");
+            Assert.That(_services.Logs("blitz-mode"), Does.Contain("out:nil"));
         }
 
         // ---- API version 8: ffxu.menus (lane B211) --------------------------------------------------------------

@@ -236,6 +236,8 @@ namespace FFXU.Runtime.UI.Blitz
                 Status[s] = b[800 + s];
                 Sleep[s] = BinaryPrimitives.ReadUInt16LittleEndian(b.Slice(816 + 2 * s));
             }
+            // Runtime-only field (not in wire record): never keep a stale yaw across transitions (e.g. match -> team menus).
+            CameraYaw = float.NaN;
             return true;
         }
 
