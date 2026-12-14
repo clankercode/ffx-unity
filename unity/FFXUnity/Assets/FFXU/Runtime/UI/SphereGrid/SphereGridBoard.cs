@@ -416,6 +416,28 @@ namespace FFXU.Runtime.UI.SphereGrid
 
         internal bool IsJoined(int chr) => chr >= 0 && chr < MaxCharacters && (JoinedMask & (1 << chr)) != 0;
 
+        /// <summary>
+        /// Writes the character indices (0..<see cref="MaxCharacters"/>-1) that have activated
+        /// <paramref name="nodeIdx"/> into <paramref name="dst"/> in ascending character order and returns the count.
+        /// Returns 0 for out-of-range, invalid, empty, or lock nodes. Zero allocations.
+        /// </summary>
+        internal int UnlockedCharactersOf(int nodeIdx, int[] dst)
+        {
+            if (dst == null || dst.Length == 0 || (uint)nodeIdx >= (uint)NodeCount) return 0;
+            var node = Nodes[nodeIdx];
+            if (!node.Valid) return 0;
+            if (TryGetKind(node.Kind, out var kind) && (kind.IsLock || kind.IsEmpty)) return 0;
+            byte mask = node.ActMask;
+            if ((mask & 0x7f) == 0) return 0;
+            int count = 0;
+            for (int c = 0; c < MaxCharacters && count < dst.Length; c++)
+            {
+                if ((mask & (1 << c)) != 0)
+                    dst[count++] = c;
+            }
+            return count;
+        }
+
         /// <summary>Vibrant per-character signature color for characters 0..6.</summary>
         internal static Color CharacterColor(int chr) =>
             chr >= 0 && chr < s_characterColors.Length ? s_characterColors[chr] : s_fallbackColor;
