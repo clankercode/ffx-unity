@@ -625,7 +625,10 @@ Lane B76 added:
 - **`--fx-verify`.** Runs the effects capture's steps as they were before lane B76 beside the fast ones on every
   capture (the decode, each draw's primitives, Sanitise, the blend's starts) and compares them bit for bit. It logs
   `ffx fx-verify: N captures, M blended starts, K mismatches` every 120 captures and `ffx fx-verify: MISMATCH ...`
-  for the first 20 that differ. A check, not a bench: it costs what the old paths did.
+  for the first 20 that differ. The same total is logged once more when the player ends (a self-test's finish, a
+  window's close, the PC menu's quit), followed by ` at the end of the run`, and with 0 for every count when no
+  capture was compared: the last `ffx fx-verify:` line of a log always sums up the run (lane B315). A check, not a
+  bench: it costs what the old paths did.
 
 ## Developer-save sweep
 

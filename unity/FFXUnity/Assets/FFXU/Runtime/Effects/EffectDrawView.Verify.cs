@@ -11,7 +11,8 @@ namespace FFXU.Runtime.Effects
         /// <summary>
         /// Lane B76: <c>--fx-verify</c> runs the capture's steps as they were before the lane beside the fast ones on every
         /// capture read (the decode, each draw's primitives, Sanitise, the blend's starts) and compares them bit for bit.
-        /// It logs <c>ffx fx-verify:</c> lines: a total every 120 captures and each step that differs (the first 20).
+        /// It logs <c>ffx fx-verify:</c> lines: a total every 120 captures, the same total once more when the player
+        /// ends (lane B315), and each step that differs (the first 20).
         /// For the checks only: it costs about as much as the old paths did.
         /// </summary>
         internal static readonly bool Verify = GameSettings.Flag("fx-verify");
@@ -20,6 +21,52 @@ namespace FFXU.Runtime.Effects
         internal static long VerifiedCaptures { get; private set; }
         internal static long VerifyMismatches { get; private set; }
         internal static long VerifiedStarts { get; private set; }
+        // lane B315: the size of the last capture compared, for the total when the player ends (no capture at hand)
+        private static int _lastVerifyDraws, _lastVerifyVertices;
+        private static bool _verifyEndHooked;
+
+        // Lane B315: with --fx-verify on, the total is logged once more when the player ends, however few captures
+        // there were (a short self-test used to end before the first of the every-120 lines).
+        static EffectDrawView()
+        {
+            if (Verify) HookVerifyTotalAtEnd();
+        }
+
+        /// <summary>
+        /// Lane B315: makes <see cref="LogVerifyTotalAtEnd"/> run when the player ends. <see cref="Application.quitting"/>
+        /// is the one hook every orderly end passes through: a self-test's <c>SelfTestExit.Quit</c>, a window's close
+        /// and the PC menu's quit are all <see cref="Application.Quit"/>, and it is raised before the teardown
+        /// (<c>OnApplicationQuit</c>, <c>OnDestroy</c>), so the line lands right after a self-test's PASS line and
+        /// whether or not a view ever compared a capture (then with 0). A killed or crashed player cannot log it.
+        /// Asked again, it adds no second handler. Without the flag nothing is hooked.
+        /// </summary>
+        internal static void HookVerifyTotalAtEnd()
+        {
+            if (_verifyEndHooked) return;
+            _verifyEndHooked = true;
+            Application.quitting += LogVerifyTotalAtEnd;
+        }
+
+        private static void LogVerifyTotalAtEnd() => Debug.Log(VerifyTotal() + " at the end of the run");
+
+        /// <summary>The total: what was compared, and the size of the last capture that was.</summary>
+        private static string VerifyTotal() =>
+            $"ffx fx-verify: {VerifiedCaptures} captures, {VerifiedStarts} blended starts, {VerifyMismatches} mismatches " +
+            $"(last: {_lastVerifyDraws} draws, {_lastVerifyVertices} vertices)";
+
+        /// <summary>For the checks: the counters as a run left them.</summary>
+        internal static void SetVerifyCountsForTest(long captures, long starts, long mismatches, int lastDraws = 0, int lastVertices = 0)
+        {
+            VerifiedCaptures = captures; VerifiedStarts = starts; VerifyMismatches = mismatches;
+            _lastVerifyDraws = lastDraws; _lastVerifyVertices = lastVertices;
+        }
+
+        /// <summary>For the checks: counters and hook as at the start of a player (the hook it added is the check's to remove).</summary>
+        internal static void ResetVerifyForTest()
+        {
+            SetVerifyCountsForTest(0, 0, 0);
+            _verifyEndHooked = false;
+        }
 
         private Frame _verifyFrame;
         private int[] _verifyIndices = Array.Empty<int>();
@@ -46,6 +93,7 @@ namespace FFXU.Runtime.Effects
             if (reference != decoded) { VerifyFail($"decode result {decoded} vs {reference}"); return; }
             if (!decoded) return;
             var c = Capture;
+            _lastVerifyDraws = c.Draws.Count; _lastVerifyVertices = c.VertexCount;
             if (c.Update != r.Update || c.GlowAfterMain != r.GlowAfterMain || c.VertexCount != r.VertexCount
                 || c.IndexCount != r.IndexCount || c.BlendCount != r.BlendCount || c.Draws.Count != r.Draws.Count
                 || c.Events.Count != r.Events.Count || c.DistortionFlags != r.DistortionFlags || c.DistortionVertices != r.DistortionVertices
@@ -86,8 +134,7 @@ namespace FFXU.Runtime.Effects
                 if (flags[i] != want) { VerifyFail($"capture {c.Update}: vertex {i} flags {flags[i]} vs {want}"); break; }
             }
             if (VerifiedCaptures % 120 == 0)
-                Debug.Log($"ffx fx-verify: {VerifiedCaptures} captures, {VerifiedStarts} blended starts, {VerifyMismatches} mismatches " +
-                    $"(last: {c.Draws.Count} draws, {c.VertexCount} vertices)");
+                Debug.Log(VerifyTotal());
         }
 
         /// <summary>A draw's primitives: the old per-corner checks on the same draw, compared with what the flags gave.</summary>
