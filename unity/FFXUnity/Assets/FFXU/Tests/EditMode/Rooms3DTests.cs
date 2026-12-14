@@ -607,6 +607,77 @@ namespace FFXU.Tests.EditMode
             }
         }
 
+        [Test]
+        public void RebuiltRoomHideTurnsOffDrawingFloorAndSsaoWithoutCameraAndRestoresAcrossLookSwitch()
+        {
+            Assert.That(MapLayers.ShouldHideRebuilt(uiOverlay: false, hasCamera: false, rebuiltDrawing: true, layersDrawn: false), Is.True);
+            Assert.That(MapLayers.ShouldHideRebuilt(uiOverlay: true, hasCamera: true, rebuiltDrawing: true, layersDrawn: true), Is.True);
+            Assert.That(MapLayers.ShouldHideRebuilt(uiOverlay: false, hasCamera: true, rebuiltDrawing: true, layersDrawn: false), Is.False);
+            Assert.That(MapLayers.ShouldHideRebuilt(uiOverlay: false, hasCamera: false, rebuiltDrawing: false, layersDrawn: false), Is.False);
+            Assert.That(MapLayers.ShouldHideRebuilt(uiOverlay: false, hasCamera: false, rebuiltDrawing: true, layersDrawn: true), Is.False);
+
+            var objects = new List<Object>();
+            var flat0 = Flat("scene0layer0", 0, objects);
+            int originalLayer = flat0.Renderer.gameObject.layer;
+            AmbientOcclusionRuntime.ResetForTest();
+            var room = new RebuiltRoom("/map/test/test01/", 263, new[] { flat0 }, () => Json);
+            try
+            {
+                var s = new Snapshot();
+                s.World.Map = 263; s.Camera.Valid = true; s.Camera.Squeezed = true; s.Layers.Valid = true; s.Layers.Scene = 0;
+                var frame = FrameOf(RoomGameData.Parse(Json, 263)!.Cameras[0]);
+                RebuiltRoom.BuildBudgetMs = 1000;
+                double end = Time.realtimeSinceStartupAsDouble + 10;
+                while (!room.Built && Time.realtimeSinceStartupAsDouble < end) { room.Tick(s, frame, null, false, 65536f); if (room.Loading) Thread.Sleep(5); }
+                room.Tick(s, frame, null, classic: false, 65536f, layersDrawn: true);
+                room.Follow(flat0.Renderer, true);
+                Assert.That(room.Drawing, Is.True, room.Why);
+                Assert.That(room.HasActiveFloor, Is.True);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.True);
+                Assert.That(flat0.Renderer.gameObject.layer, Is.EqualTo(RebuiltRoom.FlatLayer));
+
+                // Camera-less frame while 2D layers hide: Hide turns off planes, walk floor, flat-layer move and SSAO suppression
+                room.Hide("2D layers hidden");
+                Assert.That(room.Drawing, Is.False);
+                Assert.That(room.HasActiveFloor, Is.False);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.False);
+                Assert.That(flat0.Renderer.gameObject.layer, Is.EqualTo(originalLayer));
+                Assert.That(room.PlaneOf(flat0.Renderer)!.enabled, Is.False);
+
+                // F7 look switch while layers remain hidden keeps rebuild off in both looks
+                room.Tick(s, frame, null, classic: true, 65536f, layersDrawn: false);
+                Assert.That(room.Drawing, Is.False);
+                room.Tick(s, frame, null, classic: false, 65536f, layersDrawn: false);
+                Assert.That(room.Drawing, Is.False);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.False);
+
+                // Layers restored: Remastered rebuild resumes, F7 to Classic turns off cleanly, F7 back to Remastered restores
+                room.Tick(s, frame, null, classic: false, 65536f, layersDrawn: true);
+                room.Follow(flat0.Renderer, true);
+                Assert.That(room.Drawing, Is.True);
+                Assert.That(room.HasActiveFloor, Is.True);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.True);
+                Assert.That(room.PlaneOf(flat0.Renderer)!.enabled, Is.True);
+
+                room.Tick(s, frame, null, classic: true, 65536f, layersDrawn: true);
+                Assert.That(room.Drawing, Is.False);
+                Assert.That(flat0.Renderer.gameObject.layer, Is.EqualTo(originalLayer));
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.False);
+
+                room.Tick(s, frame, null, classic: false, 65536f, layersDrawn: true);
+                Assert.That(room.Drawing, Is.True);
+                Assert.That(room.HasActiveFloor, Is.True);
+                Assert.That(AmbientOcclusionRuntime.RoomSuppressed, Is.True);
+            }
+            finally
+            {
+                RebuiltRoom.BuildBudgetMs = 1.0;
+                room.Dispose();
+                AmbientOcclusionRuntime.ResetForTest();
+                foreach (var o in objects) if (o != null) Object.DestroyImmediate(o);
+            }
+        }
+
         private static GameStateView.CameraFrame FrameOf(SceneCameraData sc) =>
             new GameStateView.CameraFrame(new Transform3D(new Basis(RoomProjector.LookAt(sc.Eye, sc.Target, sc.Up)), sc.Eye),
                 sc.VerticalFov, 65536f, 4f / 3f, true, Vector2.zero, 0, .33333337f);

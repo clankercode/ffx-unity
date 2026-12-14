@@ -165,6 +165,13 @@ namespace FFXU.Runtime
         /// </summary>
         internal static bool ShouldDrawLayers(bool loaded, bool uiOverlay, bool drawn, bool uiPrerenderDrawn, bool layersUnlinked) =>
             !layersUnlinked && ShouldDrawLayers(loaded, uiOverlay, drawn, uiPrerenderDrawn);
+        /// <summary>
+        /// Review (lane B341): true when an already-drawing <see cref="RebuiltRoom"/> must be turned off even though
+        /// <see cref="TickRebuilt"/> is skipped (camera-less or UI-overlay frame), so its walk-mesh floor, flat-layer
+        /// reassignment, and SSAO suppression never stay active while 2D layers are hidden.
+        /// </summary>
+        internal static bool ShouldHideRebuilt(bool uiOverlay, bool hasCamera, bool rebuiltDrawing, bool layersDrawn) =>
+            (uiOverlay || !hasCamera) && rebuiltDrawing && (uiOverlay || !layersDrawn);
         /// <summary>The painting's horizontal clip-space edges (-scaleX + shiftX, +scaleX + shiftX).</summary>
         internal static (float LeftX, float RightX) PaintingBoundsNdcFromScale(float scaleX, float shiftX) =>
             (-scaleX + shiftX, scaleX + shiftX);
@@ -467,6 +474,8 @@ namespace FFXU.Runtime
                 ? !layersUnlinked
                 : ShouldDrawLayers(live.Loaded, uiOverlay, live.Drawn, uiPrerenderDrawn, layersUnlinked);
             if (!uiOverlay && camera != null) TickRebuilt(s, c, far, layersDrawn);
+            else if (_rebuilt != null && ShouldHideRebuilt(uiOverlay, camera != null, _rebuilt.Drawing, layersDrawn))
+                _rebuilt.Hide(uiOverlay ? "UI overlay" : "2D layers hidden");
             _visible.Clear();
             bool blockProbe = BenchProbe.On;
             foreach (var l in _layers)
