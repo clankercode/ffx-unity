@@ -13,9 +13,9 @@ namespace FFXU.Runtime.Effects
     {
         private readonly Material _screen;
         private readonly RwttPass _rwtt = new();
-        private readonly GeometryPass _main = new(EffectDrawView.PassMain, RenderPassEvent.AfterRenderingTransparents);
-        private readonly GeometryPass _dtt = new(EffectDrawView.PassDtt, (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 2));
-        private readonly GeometryPass _after = new(EffectDrawView.PassAfterPost, (RenderPassEvent)((int)RenderPassEvent.BeforeRenderingPostProcessing + 1));
+        private readonly GeometryPass _main;
+        private readonly GeometryPass _dtt;
+        private readonly GeometryPass _after;
         private readonly ScreenPass _overlay;
         internal EffectRenderPasses()
         {
@@ -25,6 +25,9 @@ namespace FFXU.Runtime.Effects
                 _screen = CoreUtils.CreateEngineMaterial(shader);
                 _overlay = new ScreenPass(_screen);
             }
+            _main = new(EffectDrawView.PassMain, RenderPassEvent.AfterRenderingTransparents, _screen);
+            _dtt = new(EffectDrawView.PassDtt, (RenderPassEvent)((int)RenderPassEvent.AfterRenderingTransparents + 2), _screen);
+            _after = new(EffectDrawView.PassAfterPost, (RenderPassEvent)((int)RenderPassEvent.BeforeRenderingPostProcessing + 1), _screen);
         }
         internal void Enqueue(ScriptableRenderer renderer)
         {
@@ -175,11 +178,22 @@ namespace FFXU.Runtime.Effects
             }
         }
 
+        private static readonly int DepthSrcId = Shader.PropertyToID("_ffx_depth_src");
+        private const int CopyDepthPassIndex = 4;
+
         private sealed class GeometryPass : ScriptableRenderPass
         {
             private static readonly int CopyId = Shader.PropertyToID("_ffx_effect_copy");
             private readonly int _kind;
-            internal GeometryPass(int kind, RenderPassEvent ev) { _kind = kind; renderPassEvent = ev; requiresIntermediateTexture = true; }
+            private readonly Material _copyDepthMat;
+            private readonly MaterialPropertyBlock _copyDepthBlock = new();
+            internal GeometryPass(int kind, RenderPassEvent ev, Material copyDepthMat)
+            {
+                _kind = kind;
+                _copyDepthMat = copyDepthMat;
+                renderPassEvent = ev;
+                requiresIntermediateTexture = true;
+            }
             private sealed class Data { public EffectDrawView Draw; public int Pass; public TextureHandle Copy; public int CopyW, CopyH; }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
             {
@@ -197,12 +211,13 @@ namespace FFXU.Runtime.Effects
                     copyH = info.height;
                 }
                 // Lane B354 review: isolate depth-only Z-clear draws (VfxPersZClearShader / VfxZClearShader) on a
-                // scratch copy of activeDepthTexture so Z-clears take effect for subsequent draws within this effect
-                // pass without wiping scene depth/stencil for later passes (outlines, fire, falling water, smoke).
-                if (draw.HasDepthClear[_kind] && depth.IsValid() && !resources.isActiveTargetBackBuffer
-                    && SystemInfo.copyTextureSupport.HasFlag(CopyTextureSupport.Basic))
+                // scratch copy of activeDepthTexture via a RasterRenderPass (never AddUnsafePass + CopyTexture, which
+                // fails on Vulkan MSAA 4x depth attachments and disrupts RADV Native Render Pass layout tracking).
+                if (draw.HasDepthClear[_kind] && _copyDepthMat != null && depth.IsValid() && !resources.isActiveTargetBackBuffer)
                 {
-                    depth = CopyDepth(graph, depth, "FFX effect depth scratch");
+                    var depthDesc = graph.GetTextureDesc(depth);
+                    if (!depthDesc.bindTextureMS)
+                        depth = CopyDepth(graph, depth, depthDesc, _copyDepthMat, _copyDepthBlock, "FFX effect depth scratch");
                 }
                 using var builder = graph.AddRasterRenderPass<Data>("FFX effect geometry", out var pass);
                 pass.Draw = draw; pass.Pass = _kind; pass.Copy = copy; pass.CopyW = copyW; pass.CopyH = copyH;
@@ -221,22 +236,32 @@ namespace FFXU.Runtime.Effects
             }
         }
 
-        private sealed class CopyDepthData { public TextureHandle Src, Dst; }
-
-        private static TextureHandle CopyDepth(RenderGraph graph, TextureHandle source, string name)
+        private sealed class CopyDepthData
         {
-            var desc = graph.GetTextureDesc(source);
+            public TextureHandle Src;
+            public Material Mat;
+            public MaterialPropertyBlock Block;
+        }
+
+        private static TextureHandle CopyDepth(
+            RenderGraph graph, TextureHandle source, TextureDesc sourceDesc,
+            Material mat, MaterialPropertyBlock block, string name)
+        {
+            var desc = sourceDesc;
             desc.name = name;
             desc.clearBuffer = false;
             var dst = graph.CreateTexture(desc);
-            using var builder = graph.AddUnsafePass<CopyDepthData>(name, out var pass);
+            using var builder = graph.AddRasterRenderPass<CopyDepthData>(name, out var pass);
             pass.Src = source;
-            pass.Dst = dst;
+            pass.Mat = mat;
+            pass.Block = block;
             builder.UseTexture(source, AccessFlags.Read);
-            builder.UseTexture(dst, AccessFlags.Write);
-            builder.SetRenderFunc(static (CopyDepthData p, UnsafeGraphContext ctx) =>
+            builder.SetRenderAttachmentDepth(dst, AccessFlags.WriteAll);
+            builder.SetRenderFunc(static (CopyDepthData p, RasterGraphContext ctx) =>
             {
-                ctx.cmd.CopyTexture(p.Src, p.Dst);
+                p.Block.Clear();
+                p.Block.SetTexture(DepthSrcId, p.Src);
+                ctx.cmd.DrawProcedural(Matrix4x4.identity, p.Mat, CopyDepthPassIndex, MeshTopology.Triangles, 3, 1, p.Block);
             });
             return dst;
         }

@@ -458,5 +458,35 @@ namespace FFXU.Tests.EditMode
             Assert.That(src, Does.Contain("(_Form==9 || _Form==10) ? i.uv"), "clip-space screen effects keep 1:1 UVs on 21:9");
             Assert.That(src, Does.Contain("if (1.0-a<0.0) discard;"), "VfxDttSpecialShader Form 11 clip(1 - 2*vc.a)");
         }
+
+        [Test]
+        public void CopyDepthUsesRasterPassInsteadOfUnsafeCopyTexture()
+        {
+            // Lane B354 review: AddUnsafePass + CopyTexture on activeDepthTexture fails silently on Vulkan MSAA 4x
+            // (leaving scratch depth empty so sunken ground slabs/shockwaves draw through the floor) and causes
+            // Vulkan RADV DCC corruption when RenderGraph recycles attachments after the pass ends.
+            // CopyDepth must use a RasterRenderPass sampling activeDepthTexture into SV_Depth (matching URP CopyDepthPass).
+            string passPath = Path.Combine(Application.dataPath, "FFXU/Runtime/Effects/EffectRenderPasses.cs");
+            string src = File.ReadAllText(passPath);
+            int start = src.IndexOf("private static TextureHandle CopyDepth(", StringComparison.Ordinal);
+            Assert.That(start, Is.GreaterThan(0), "CopyDepth helper must exist");
+            int end = src.IndexOf("private static TextureHandle Copy(", start, StringComparison.Ordinal);
+            Assert.That(end, Is.GreaterThan(start));
+            string block = src.Substring(start, end - start);
+
+            Assert.That(block, Does.Not.Contain("AddUnsafePass"),
+                "CopyDepth must not use AddUnsafePass on activeDepthTexture (breaks Vulkan MSAA 4x depth and RADV layout transitions)");
+            Assert.That(block, Does.Not.Contain("CopyTexture("),
+                "CopyDepth must not call CommandBuffer.CopyTexture on RenderGraph depth attachments");
+            Assert.That(block, Does.Contain("AddRasterRenderPass"),
+                "CopyDepth must use AddRasterRenderPass so URP auto-resolves MSAA depth and preserves Native Render Pass layout tracking");
+            Assert.That(block, Does.Contain("SetRenderAttachmentDepth"),
+                "CopyDepth must write scratch depth via SetRenderAttachmentDepth");
+
+            string shaderPath = Path.Combine(Application.dataPath, "FFXU/Runtime/Shaders/Resources/ClassicScreenEffects.shader");
+            string shaderSrc = File.ReadAllText(shaderPath);
+            Assert.That(shaderSrc, Does.Contain("SV_Depth"),
+                "ClassicScreenEffects.shader must provide an SV_Depth CopyDepth pass for raster depth isolation");
+        }
     }
 }
