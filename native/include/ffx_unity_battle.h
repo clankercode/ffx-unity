@@ -41,7 +41,8 @@
  *        bit 1 battle active (STATUS == 1; 0 while ending or outside battle)
  *   B battlers (88 bytes; a reader takes byte 40's size, so the fields after 54 are optional)
  *      0 u8 index (0..0x13 party and aeons, 0x14.. monsters)
- *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone, 0x40 enemy limit bar shown
+ *      1 u8 flags: 1 in the order, 2 KO, 4 haste, 8 slow, 0x10 shown, 0x20 stone, 0x40 enemy limit bar shown,
+ *        0x80 not a combat target (lane B292/B334: STAT_CURSOR +0xdd9 == 0, empty monster slot 0xffff, or monster STAT_EVENT_CHR +0xddd != 0)
  *      2 u8 CTB icon kind        3 u8 CTB icon number (the game's A, B, C)
  *      4 u16 id                  6 i16 field character slot (snapshot Actor.slot)
  *      8 u8 CTB                  9 u8 name bytes        10 u8 ticks per action rank

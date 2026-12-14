@@ -80,3 +80,4 @@ docs/research/
 # Python bytecode
 __pycache__/
 *.pyc
+*.pid

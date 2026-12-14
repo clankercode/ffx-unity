@@ -5,7 +5,9 @@ FFXU's Cloister of Trials skip (`native/ffx-unity-core/src/cloister.rs`) started
 (`cloister-all`), we disassembled all six Cloister of Trials event scripts (`bsyt0100`,
 `klyt1000`, `djyt0600`, `mcyt0500`, `bvyt1100`, `dome0700`) plus Baaj Temple (`bjyt1000`,
 map `196`) and tested every cloister skip live. This note records each difference and fix so
-`ffx-wasm` can be checked against the same findings.
+`ffx-wasm` can be checked against the same findings. For the full per-cloister reference (every
+script entry, write order, entrance, precondition, and VA), see
+[docs/cloisters/README.md](../cloisters/README.md).
 
 ## 1. The three missing Destruction Sphere chests (Kilika, Djose, Macalania)
 
@@ -61,10 +63,13 @@ Two concrete pitfalls affect any port (including `ffx-wasm`) that adds these thr
   - **Djose (`214`)**: `w24 e2` → `w6 e6` → `w66 e4`; `room 214 → 90`, `story 995 → 998`,
     `save+0xc5c 0x03 → 0x07`, `save+0x47f == 1` (`roomFlag=True`), inventory items `27 → 28`,
     prize `Magic Sphere`, speed `1.00`.
-  - **Macalania (`239`)**: `w19 e2` (`0xd13b → 0xd159` override active and restored) →
-    `w35 e4` → `w45 e4`; `room 239 → 80`, `story 1545 → 1550`, `save+0xc5c 0x07 → 0x0f`,
-    `save+0x480 == 1` (`roomFlag=True`), inventory items `39 → 40`, prize `Luck Sphere`,
-    speed `1.00`.
+  - **Macalania (`239`) — historical B38 run (superseded by B268/B301 below):** `w19 e2`
+    (`0xd13b → 0xd159` override active and restored) → old `w35 e4` → `w45 e4`; `room 239 → 80`,
+    `story 1545 → 1550`, `save+0xc5c 0x07 → 0x0f`, `save+0x480 == 1` (`roomFlag=True`), inventory
+    items `39 → 40`, prize `Luck Sphere`, speed `1.00`.
+  - **Macalania (`239`) — current B301 run:** `w19 e2` (`0xd13b → 0xd159` override active and
+    restored) → `w44 e4`; `room 239 → 106` (Great Hall, entrance 1), `story 1545 → 1545` and
+    `1550 → 1550`, `save+0xc5c 0x07 → 0x0f`, `save+0x480 == 1`, items `39 → 40`, prize `Luck Sphere`.
   - **Correction (FFXU lane B268):** `w45 e4` is the antechamber door the party came in by (`room 80`,
     entrance 0); the way on after Seymour is `w44 e4` → Great Hall (`room 106`, entrance 1), where the
     escape continues (`mcyt0200 w35 e11` writes 1557). FFXU now sends `w44 e4`. The cloister is also
@@ -107,6 +112,8 @@ own chest entry writes the exact `save+0xc5c` bit, the room's own opened flag, a
   cloister scripts.
 - **Live runs** across all six cloisters confirming each bit (`0x01`, `0x02`, `0x04`, `0x08`,
   `0x10`, `0x20`) flips cleanly and `Zanarkand` reaches `save+0xc5c == 0x3f`.
+- **Owner confirmation (2026-12-14, `docs/lanes/OWNER-CHECKS.md` item 35):** skipping every cloister
+  with its Destruction Sphere unlocks Anima at Baaj Temple.
 
 ## 3. Bevelle chest missability note
 
@@ -175,3 +182,5 @@ entrance = 0` (`dome0200`), keeping the Destruction Sphere chest (`w32 e2`, Magi
 - **Unit tests** (`native/ffx-unity-core/src/cloister.rs`) for Zanarkand's step table (`w42 e4`)
   and stall fallback (`story = 2775, map = 317, entrance = 0`), plus live `--selftest-cloister`
   verification in `dome0700` → `dome0200` confirming Spectral Keeper starts.
+- **Owner confirmation (2026-12-14, `docs/lanes/OWNER-CHECKS.md` item 291):** the Zanarkand skip
+  lands you in the Spectral Keeper fight.
