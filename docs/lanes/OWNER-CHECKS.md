@@ -2257,6 +2257,25 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      that ends after 10 s. The fix covers every movie in the session, not only the next one.
      Result:
 
+313. **Sphere grid labels and inspector** (B348 sphere-grid-labels, 479e18ed3). Open the Sphere Grid at 1920x1080
+     and at an ultrawide size (panel scale 0.80) on a save with nodes unlocked by several characters, both looks: no
+     loose box floats beside the character; the lower-left "Unlocked by" chips stay on one line; a hovered node shows
+     one hover card; an adjacent node shows Move Here, Move & Sweep and Activate on one row, none clipped.
+     Result:
+
+314. **Battle HUD pieces keep clear of each other** (B349 hud-overlaps, 3f51b9320). In Sin (Exoray A over the command
+     menu) and in Calm Lands with boss-bars, capture-helper and encounters on, both looks, 16:9 and 21:9, minimap on
+     and off: Exoray A's bar is steady (no jitter); Capture sits top left clear of fiend bars and party HP with names;
+     Encounters stays off the minimap.
+     Result:
+
+315. **Menu Back buttons, scroll bars and hover descriptions** (B350 menu-chrome, ada948170). In the Triangle menu and
+     Config, both looks, 1280x720 or ultrawide: the lower-right "‹ Back" (and Back in the Sphere Grid toolbar) works;
+     Esc › Settings, Rename and Operations have thin scroll bars with no clipped columns; hovering rows in Overdrive,
+     Items, Abilities and Shop previews their description and puts it back after a click, scroll or moving off,
+     without moving the game cursor.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

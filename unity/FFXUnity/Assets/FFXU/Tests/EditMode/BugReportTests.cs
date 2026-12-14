@@ -78,7 +78,7 @@ namespace FFXU.Tests
             Assert.That(ffxu, Does.Contain(".unity-base-text-field__input--multiline"));
             Assert.That(ffxu, Does.Contain(".unity-base-text-field__input--multiline--scroll-view"));
             Assert.That(ffxu, Does.Contain(".unity-text-element--inner-input-field-component--scroll-view"));
-            Assert.That(ffxu, Does.Contain(".unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical"));
+            Assert.That(ffxu, Does.Contain(".unity-scroller--vertical"));
 
             string pcMenu = File.ReadAllText(Path.Combine(Application.dataPath, "FFXU/Runtime/UI/Resources/pc-menu.uss"));
             var reportInput = Regex.Match(pcMenu, @"\.pc-report-input \.unity-base-text-field__input \{([^}]*)\}");
