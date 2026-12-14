@@ -288,21 +288,26 @@ fn scaled_price(base: i32, ratio: i32) -> i32 {
     if p == 0 { 1 } else { p }
 }
 
-fn scaled_level_value<S: Source>(mem: &Overlay<'_, S>, sum: i32, slots: u32, empty: u32) -> u32 {
+/// The three level scales `AbmapScaledLevelValue` reads (`0x00b3eb58`, `0x00b3eb94`, `0x00b3eb98`: 1.5, 3 and 5
+/// in the game's data), as the bits they were read as.
+type LevelScaleBits = [u32; 3];
+
+fn level_scales_of(bits: LevelScaleBits) -> [f32; 3] {
+    let mut scales = [1.5_f32, 3.0, 5.0];
+    for (scale, bits) in scales.iter_mut().zip(bits.iter()) {
+        if *bits != 0 {
+            *scale = f32::from_bits(*bits);
+        }
+    }
+    scales
+}
+
+fn scaled_level_value_of(sum: i32, slots: u32, empty: u32, scales: [f32; 3]) -> u32 {
     if empty == 4 {
         return 100_000;
     }
-    let [a, b, c] = LEVEL_SCALES.map(|at| {
-        let bits = mem.read::<u32>(at);
-        if bits == 0 { None } else { Some(f32::from_bits(bits)) }
-    });
-    let scales = [
-        1.0_f32,
-        1.0_f32,
-        a.unwrap_or(1.5),
-        b.unwrap_or(3.0),
-        c.unwrap_or(5.0),
-    ];
+    let [a, b, c] = scales;
+    let scales = [1.0_f32, 1.0_f32, a, b, c];
     let (Some(&ti), Some(&tj)) = (scales.get(slots as usize), scales.get(empty as usize)) else {
         return 0;
     };
@@ -317,6 +322,17 @@ fn weapon_value<S: Source>(
     slots: u8,
     abilities: &[u16; 4],
 ) -> u32 {
+    gear_value_of(
+        slots,
+        abilities,
+        level_scales_of(LEVEL_SCALES.map(|at| mem.read::<u32>(at))),
+        |id| excel_record(mem, i32::from(id & 0xfff), price_table).map(|rec| mem.read::<u32>(rec)),
+    )
+}
+
+/// `MenuShop_WeaponPrice`'s base value (`AbmapScaledLevelValue`): the prices of the piece's abilities within its
+/// slot count, added, plus 50, times the scale of its slot count and of its empty slots.
+fn gear_value_of(slots: u8, abilities: &[u16; 4], scales: [f32; 3], price: impl Fn(u16) -> Option<u32>) -> u32 {
     let n = u32::from(slots.min(4));
     let mut empty = n;
     let mut sum = 0u32;
@@ -324,12 +340,81 @@ fn weapon_value<S: Source>(
         if id == 0 || id == 0xff {
             continue;
         }
-        if let Some(rec) = excel_record(mem, i32::from(id & 0xfff), price_table) {
-            sum = sum.wrapping_add(mem.read::<u32>(rec));
+        if let Some(p) = price(id) {
+            sum = sum.wrapping_add(p);
         }
         empty = empty.saturating_sub(1);
     }
-    scaled_level_value(mem, sum.cast_signed(), n, empty)
+    scaled_level_value_of(sum.cast_signed(), n, empty, scales)
+}
+
+/// No record in the ability price table: an id the table does not know adds nothing.
+const NO_PRICE: u32 = u32::MAX;
+
+/// Lane B360: what the weapon shop's gear prices are made of (the ability price table and the level scales), read
+/// once while the shop has them loaded. The game reads that table (menu file 0x2f's part 0,
+/// `g_TkMenuWShopParts`) into its ability-map work area when the shop opens, and other menus reuse the area: so
+/// the battle results screen, which comes later, prices the gear it won from this copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GearPrices {
+    /// The first word of each ability's record by `id & 0xfff`; [`NO_PRICE`] where the table has none.
+    prices: [u32; 0x1000],
+    scales: LevelScaleBits,
+}
+
+impl GearPrices {
+    pub(crate) fn read_shared<S: Source>(mem: &Overlay<'_, S>, price_table: u32) -> Self {
+        let mut prices = [NO_PRICE; 0x1000];
+        for (id, slot) in prices.iter_mut().enumerate() {
+            let id = i32::try_from(id).unwrap_or(i32::MAX);
+            if let Some(rec) = excel_record(mem, id, price_table) {
+                *slot = mem.read::<u32>(rec);
+            }
+        }
+        Self {
+            prices,
+            scales: LEVEL_SCALES.map(|at| mem.read::<u32>(at)),
+        }
+    }
+
+    /// `MenuShop_WeaponSellPrice` of a piece whose save record has the flag byte `flags` (`+3`; `0xd` set: it
+    /// cannot be sold, 0), the slot count `slots` (`+0xb`) and these abilities: a quarter of [`gear_value_of`], at
+    /// least 1. The number the shop's Sell list shows.
+    pub(crate) fn sell_price(&self, flags: u8, slots: u8, abilities: &[u16; 4]) -> u32 {
+        if flags & 0xd != 0 {
+            return 0;
+        }
+        let value = gear_value_of(slots, abilities, level_scales_of(self.scales), |id| {
+            match self.prices[usize::from(id & 0xfff)] {
+                NO_PRICE => None,
+                p => Some(p),
+            }
+        });
+        u32::try_from(quarter_or_one(value.cast_signed())).unwrap_or(1)
+    }
+}
+
+fn gear_prices_cell() -> &'static Mutex<Option<GearPrices>> {
+    static V: OnceLock<Mutex<Option<GearPrices>>> = OnceLock::new();
+    V.get_or_init(|| Mutex::new(None))
+}
+
+/// Keeps the shop's price inputs the first time they are read (`MenuWShop_Ctrl` state 7 up, when its tables are
+/// loaded): nothing while the price table is not in memory.
+fn keep_gear_prices<S: Source>(mem: &Overlay<'_, S>, price_table: u32) {
+    let mut kept = gear_prices_cell().lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.is_some() || price_table == 0 {
+        return;
+    }
+    let segments = mem.read::<i16>(price_table);
+    if (1..=256).contains(&segments) {
+        *kept = Some(GearPrices::read_shared(mem, price_table));
+    }
+}
+
+/// Runs `f` on the kept gear prices (`None` until the weapon shop has opened this game).
+pub(crate) fn with_gear_prices<R>(f: impl FnOnce(Option<&GearPrices>) -> R) -> R {
+    f(gear_prices_cell().lock().unwrap_or_else(PoisonError::into_inner).as_ref())
 }
 
 fn pack_gear_name(name: u16, character: u8, kana: u8) -> u32 {
@@ -738,6 +823,11 @@ fn read_weapon_shop<S: Source>(
     let price_table = mem.read::<u32>(WSHOP_PRICE_TABLE);
     let stock_table = mem.read::<u32>(WSHOP_STOCK_TABLE);
     let gear_table = mem.read::<u32>(WSHOP_GEAR_TABLE);
+    // Lane B360: the battle results screen prices the gear it won with these tables. The game keeps them in its
+    // ability-map work area only while the shop runs, so keep a copy the first time they are loaded (state 7 up).
+    if s.ctrl_state >= 7 {
+        keep_gear_prices(mem, price_table);
+    }
     let buy_win = mem.read::<u32>(WSHOP_BUY_WIN);
     let sell_win = mem.read::<u32>(WSHOP_SELL_WIN);
     let buy_conf_win = mem.read::<u32>(WSHOP_BUY_CONF_WIN);
@@ -1117,6 +1207,8 @@ fn newest() -> &'static Mutex<ShopState> {
 pub fn reset() {
     SHOP_OPEN.store(false, Ordering::Release);
     *newest().lock().unwrap_or_else(PoisonError::into_inner) = ShopState::default();
+    // (the kept gear prices belong to the game that stopped)
+    *gear_prices_cell().lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Whether a shop was open on the newest game update.
@@ -1321,6 +1413,63 @@ mod tests {
         assert_eq!(s.qty_unit_price, 35);
         assert_eq!(s.qty_total, 140);
         assert_eq!(s.help, vec![0x57, 0x78]);
+    }
+
+    /// Lane B360: the prices kept while the shop runs are the ones its Sell list shows, so the results screen
+    /// can price the gear it won with them later; nothing is kept before the shop has read its tables.
+    #[test]
+    fn kept_gear_prices_match_the_sell_list_once_the_shop_has_its_tables() {
+        use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+        reset();
+        let f = Fake::default();
+        f.u32(MENU_MAIN_MASK, WEAPON_SHOP_MASK);
+        f.u32(MENU_SLOTS + SLOT_WEAPON_SHOP * 4, 0x30_0000);
+        f.u32(0x30_0000 + 0x1c, 0x17); // SellList: the tables were read at state 6
+        f.u32(0x0113_07d8, 2000);
+        f.i32(ATEL_SHOP_RATIO, 100);
+
+        // Ability price table at 0x31_0000: ability 0x1e costs 200.
+        let mut ab_prices: Vec<[u8; 4]> = vec![0u32.to_le_bytes(); 0x1f];
+        ab_prices[0x1e] = 200u32.to_le_bytes();
+        let ab_refs: Vec<&[u8]> = ab_prices.iter().map(|p| p.as_slice()).collect();
+        f.excel(0x31_0000, 0, &ab_refs, 4);
+        f.u32(WSHOP_PRICE_TABLE, 0x31_0000);
+
+        // The sell window lists three pieces won in the last battle (`MsGetSaveWeapon(0x7000 + i)`): one with
+        // Firestrike in 2 slots, one the flags refuse to sell, one with four empty slots.
+        f.u32(WSHOP_SELL_WIN, 0x35_0000);
+        f.u16(0x35_0000 + 0x30, 3);
+        let mut record = [0u8; 22];
+        record[2] = 1; // in use
+        record[0xb] = 2; // 2 slots
+        record[0xe..0x10].copy_from_slice(&0x801eu16.to_le_bytes());
+        record[0x10..0x12].copy_from_slice(&0x00ffu16.to_le_bytes());
+        for k in 0..3u32 {
+            f.u16(MENU_ITEM_LIST + k * 4, u16::try_from(0x7000 + k).unwrap_or(0));
+            f.u8(MENU_ITEM_LIST + k * 4 + 3, 1);
+            f.put(SPOILS + GEAR_RECORDS + k * GEAR_RECORD, &record);
+        }
+        f.u8(SPOILS + GEAR_RECORDS + GEAR_RECORD + 3, 0x8); // cannot be sold
+        f.put(SPOILS + GEAR_RECORDS + 2 * GEAR_RECORD + 0xe, &[0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0]);
+        f.u8(SPOILS + GEAR_RECORDS + 2 * GEAR_RECORD + 0xb, 4);
+
+        assert!(with_gear_prices(|p| p.is_none()), "nothing is kept before the shop has read its tables");
+        let s = read(&f, 300, 1);
+        assert_eq!(s.page, PAGE_SELL_LIST);
+        assert_eq!(s.sell.len(), 3);
+        let kept = with_gear_prices(|p| p.copied()).expect("kept once the shop has its tables");
+        // (200 + 50) * 1.5 (2 slots) * 1.0 (1 filled) = 375, a quarter of it 93
+        assert_eq!(s.sell[0].price, 93);
+        assert_eq!(i32::try_from(kept.sell_price(0, 2, &[0x801e, 0xff, 0xff, 0xff])).unwrap(), s.sell[0].price);
+        assert_eq!(s.sell[1].price, 0);
+        assert_eq!(i32::try_from(kept.sell_price(0x8, 2, &[0x801e, 0xff, 0xff, 0xff])).unwrap(), s.sell[1].price);
+        // four empty slots are worth 100,000 however many they hold
+        assert_eq!(s.sell[2].price, 25_000);
+        assert_eq!(i32::try_from(kept.sell_price(0, 4, &[0xff; 4])).unwrap(), s.sell[2].price);
+        // an ability the price table does not know adds nothing: 50 * 1.5 * 1.0 = 75, a quarter of it 18
+        assert_eq!(kept.sell_price(0, 2, &[0x80ff, 0xff, 0xff, 0xff]), 18);
+        reset();
+        assert!(with_gear_prices(|p| p.is_none()), "a game stop forgets them");
     }
 
     #[test]

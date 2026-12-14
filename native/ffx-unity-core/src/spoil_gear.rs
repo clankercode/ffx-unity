@@ -20,6 +20,7 @@ use ffx_host::arena::Arena;
 use ffx_host::exec::Shared;
 
 use crate::battle::{Overlay, Source};
+use crate::shop::{GearPrices, with_gear_prices};
 
 /// `g_TkMenuMainActiveMask`: bit `0x20000` is the battle results screen.
 const MENU_MAIN_MASK: u32 = 0x0184_08ec;
@@ -30,7 +31,10 @@ const GEAR_IDS: u32 = 0x0231_0f8e;
 /// The most pieces the results screen lists.
 pub const MAX_GEAR: usize = 6;
 /// One record's bytes in [`encode_into`]: see [`SpoilGear`].
-pub const RECORD: usize = 20;
+pub const RECORD: usize = 24;
+/// [`SpoilGear::sell`] before the weapon shop has opened this game: the game's ability price table is not in
+/// memory until the shop reads it, so no price can be given.
+pub const SELL_UNKNOWN: u32 = u32::MAX;
 
 /// One piece of gear won, as its save record (`MsGetSaveWeapon`'s 22 bytes) says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -52,6 +56,14 @@ pub struct SpoilGear {
     pub slots: u8,
     /// `+0xe`..: four auto-abilities (`0x8000 +` an `a_ability` id; `0xff` or 0 empty).
     pub abilities: [u16; 4],
+    /// What the weapon shop would pay for it (`MenuShop_WeaponSellPrice`; 0 when it cannot be sold), from the
+    /// prices the shop kept ([`crate::shop::with_gear_prices`]); [`SELL_UNKNOWN`] before the shop opened.
+    pub sell: u32,
+}
+
+/// `MenuShop_WeaponSellPrice` of a piece with this save record, from the kept shop prices or [`SELL_UNKNOWN`].
+fn sell_value(prices: Option<&GearPrices>, r: &[u8; 22], abilities: &[u16; 4]) -> u32 {
+    prices.map_or(SELL_UNKNOWN, |p| p.sell_price(r[3], r[0xb], abilities))
 }
 
 /// Fixed-capacity stack list of won gear (at most [`MAX_GEAR`]), so neither the
@@ -115,6 +127,7 @@ pub fn read<S: Source>(source: &S) -> SpoilGearList {
             crit: r[0xa],
             slots: ability_slots(abilities, r[0xb]).min(4),
             abilities,
+            sell: with_gear_prices(|prices| sell_value(prices, &r, &abilities)),
         });
     }
     out
@@ -122,7 +135,7 @@ pub fn read<S: Source>(source: &S) -> SpoilGearList {
 
 /// Writes `gear` as [`RECORD`]-byte records into `out` (as many as fit): `u16` id, `u16` name, `u8` character,
 /// `u8` kind (1 armour), `u8` formula, `u8` power, `u8` crit, `u8` slots, four `u16` abilities, `u16` 0 (spare),
-/// little-endian. Returns how many records were written.
+/// `u32` sell price (lane B360; `0xffff_ffff` not known), little-endian. Returns how many records were written.
 pub fn encode_into(gear: &[SpoilGear], out: &mut [u8]) -> usize {
     let mut n = 0;
     for (g, chunk) in gear.iter().zip(out.as_chunks_mut::<RECORD>().0.iter_mut()) {
@@ -138,6 +151,7 @@ pub fn encode_into(gear: &[SpoilGear], out: &mut [u8]) -> usize {
             chunk[10 + 2 * k..12 + 2 * k].copy_from_slice(&a.to_le_bytes());
         }
         chunk[18..20].fill(0);
+        chunk[20..24].copy_from_slice(&g.sell.to_le_bytes());
         n += 1;
     }
     n
@@ -282,10 +296,39 @@ mod tests {
             crit: 0,
             slots: 4,
             abilities: [0x8001, 0x8002, 0x00ff, 0x0000],
+            sell: 0x0123_4567,
         };
         let mut out = [0xaau8; RECORD * 2 - 1];
         assert_eq!(encode_into(&[g, g], &mut out), 1, "only whole records");
         assert_eq!(&out[..12], &[0x02, 0x70, 0x56, 0x04, 2, 1, 0, 0, 0, 4, 0x01, 0x80]);
         assert_eq!(&out[12..20], &[0x02, 0x80, 0xff, 0x00, 0x00, 0x00, 0, 0]);
+        assert_eq!(&out[20..24], &[0x67, 0x45, 0x23, 0x01], "the sell price is the last word");
+    }
+
+    /// Lane B360: a piece won carries what the weapon shop's Sell list would pay for it (a quarter of its
+    /// value, 0 when its flags refuse), or "not known" when no shop has opened this game.
+    #[test]
+    fn a_won_piece_carries_the_sell_price_of_its_save_record() {
+        let m = Fake::default();
+        // ability price table at 0x21_0000: one segment, id 0x1e only, 4-byte records from +0x20
+        let header = [
+            1, 0, 0, 0, 0, 0, 0, 0, 0x1e, 0, 0x1e, 0, 4, 0, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        m.put(0x21_0000, &header);
+        m.put(0x21_0020, &200u32.to_le_bytes());
+        let prices = GearPrices::read_shared(&Overlay::new(&m), 0x21_0000);
+
+        // Firestrike in the first of 2 slots: (200 + 50) * 1.5 * 1.0 = 375, a quarter of it 93
+        let r = [0x23, 0x01, 1, 0, 4, 0, 0xff, 0, 1, 16, 3, 2, 0, 0, 0x1e, 0x80, 0xff, 0, 0xff, 0, 0xff, 0];
+        let abilities = [0x801e, 0xff, 0xff, 0xff];
+        assert_eq!(sell_value(Some(&prices), &r, &abilities), 93);
+        assert_eq!(sell_value(None, &r, &abilities), SELL_UNKNOWN, "no shop, no price");
+        let mut unsellable = r;
+        unsellable[3] = 0x4;
+        assert_eq!(sell_value(Some(&prices), &unsellable, &abilities), 0, "the flags say it cannot be sold");
+
+        // four empty slots are worth 100,000 however many they hold: 25,000
+        let empty = [0x23, 0x01, 1, 0, 4, 1, 0xff, 0, 0, 0, 0, 4, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0];
+        assert_eq!(sell_value(Some(&prices), &empty, &[0xff; 4]), 25_000);
     }
 }
