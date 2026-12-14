@@ -32,8 +32,8 @@ namespace FFXU.Runtime
         private readonly SphereGridPanel _panel = new();
         private string? _shots;
         private string _mode = "explore";
-        private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _clipMode, _costMode, _panelOnly;
-        private bool _gridLinesStarted;
+        private bool _tutorialTrace, _normalRun, _upgradeRun, _gridLinesRun, _labelsRun, _clipMode, _costMode, _panelOnly;
+        private bool _gridLinesStarted, _labelsStarted;
         private int _upgradeStep;
         private int _upgradeTarget = -1;
         private int _upgradeChr = -1;
@@ -87,7 +87,8 @@ namespace FFXU.Runtime
             _tutorialTrace = _mode is "explore" or "tutorial-trace" or "skip" or "skip-grid";
             _upgradeRun = _mode == "upgrade";
             _gridLinesRun = _mode == "grid-lines";
-            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines";
+            _labelsRun = _mode == "labels";
+            _normalRun = _mode is "normal" or "panel-navigation" or "clip" or "cost" or "upgrade" or "grid-lines" or "labels";
             _panelOnly = _mode == "panel-navigation";
             _clipMode = _mode == "clip";
             _costMode = _mode == "cost";
@@ -480,6 +481,7 @@ namespace FFXU.Runtime
             if (_phase == 23)
             {
                 if (now < _nextAction) return;
+                if (_labelsRun) { LabelsLateUpdate(host, ui, now); return; }
                 if (_gridLinesRun) { GridLinesLateUpdate(ui, now); return; }
                 if (_upgradeRun) { UpgradeLateUpdate(host, ui, game, s, now); return; }
                 if (_clipMode) { StartClip(now); return; }
@@ -769,6 +771,174 @@ namespace FFXU.Runtime
                 ui.Field.SyncLook();
                 Finish(true, $"upgrade pass: nodes={board.NodeCount} links={board.LinkCount} sweepStarted={_upgradeSweepStarted} litDelta={(CountActivated(board, _upgradeChr) - _upgradeLitBefore)}");
             }
+        }
+
+        private void LabelsLateUpdate(GameHost host, Ui ui, double now)
+        {
+            if (_labelsStarted) return;
+            var grid = ui.Field.Grid;
+            var board = grid.Board;
+            if (!board.Open || board.NodeCount == 0)
+            {
+                if (now - _phaseAt > 15) Finish(false, "labels check: FXSB board never populated");
+                return;
+            }
+            if (board.Fading || board.Busy) return;
+            _labelsStarted = true;
+            StartCoroutine(RunLabelsCheck(host, ui, grid, board));
+        }
+
+        private static int CountNodeUnlocks(SphereGridBoard board, int nodeIdx)
+        {
+            if ((uint)nodeIdx >= (uint)board.NodeCount) return 0;
+            var n = board.Nodes[nodeIdx];
+            if (!n.Valid) return 0;
+            if (board.TryGetKind(n.Kind, out var k) && (k.IsLock || k.IsEmpty)) return 0;
+            int cnt = 0;
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+                if ((n.ActMask & (1 << c)) != 0) cnt++;
+            return cnt;
+        }
+
+        private IEnumerator RunLabelsCheck(GameHost host, Ui ui, SphereGridView grid, SphereGridBoard board)
+        {
+            // Log every joined character's standing node unlock count and find the best multi-unlocked node on the board.
+            int bestChr = board.CurrentChr < SphereGridBoard.MaxCharacters ? board.CurrentChr : 0;
+            int bestChrUnlocks = CountNodeUnlocks(board, board.CursorNode);
+            for (int c = 0; c < SphereGridBoard.MaxCharacters; c++)
+            {
+                if (!board.IsJoined(c)) continue;
+                int u = CountNodeUnlocks(board, board.Characters[c].Node);
+                Debug.Log($"ffx selftest sphere-grid: labels chr={c} node=#{board.Characters[c].Node} unlocks={u} actMask=0x{(board.Characters[c].Node < board.NodeCount ? board.Nodes[board.Characters[c].Node].ActMask : 0):x2}");
+                if (u > bestChrUnlocks)
+                {
+                    bestChrUnlocks = u;
+                    bestChr = c;
+                }
+            }
+
+            // Switch via real R1 taps to the joined character standing on the most-unlocked node if better than current.
+            if (bestChr != board.CurrentChr)
+            {
+                for (int tries = 0; tries < 8 && board.CurrentChr != bestChr; tries++)
+                {
+                    int before = board.CurrentChr;
+                    host.TapUpdates(R1, 2);
+                    double t0 = Time.realtimeSinceStartupAsDouble;
+                    while (board.CurrentChr == before && Time.realtimeSinceStartupAsDouble - t0 < 2.5)
+                        yield return null;
+                    yield return WaitFrames(8);
+                }
+            }
+
+            // Find the node on the board unlocked by the most characters (preferring >= 2) and nearest to current cursor.
+            int bestNode = board.CursorNode < board.NodeCount ? board.CursorNode : 0;
+            int bestNodeUnlocks = CountNodeUnlocks(board, bestNode);
+            Vector2 startPos = bestNode < board.NodeCount ? new Vector2(board.Nodes[bestNode].X, board.Nodes[bestNode].Y) : Vector2.zero;
+            float bestDist = float.MaxValue;
+            for (int i = 0; i < board.NodeCount; i++)
+            {
+                int u = CountNodeUnlocks(board, i);
+                if (u < 2) continue;
+                float d = Vector2.Distance(new Vector2(board.Nodes[i].X, board.Nodes[i].Y), startPos);
+                if (u > bestNodeUnlocks || (u == bestNodeUnlocks && d < bestDist))
+                {
+                    bestNodeUnlocks = u;
+                    bestNode = i;
+                    bestDist = d;
+                }
+            }
+
+            // If cursor node has fewer than 2 unlocked characters and a multi-unlocked node exists, steer the real Browse
+            // cursor toward it with directional taps (capped at 5s stall / 30 steps).
+            if (CountNodeUnlocks(board, board.CursorNode) < 2 && bestNodeUnlocks >= 2 && bestNode != board.CursorNode)
+            {
+                Vector2 targetPos = new Vector2(board.Nodes[bestNode].X, board.Nodes[bestNode].Y);
+                double lastMoveAt = Time.realtimeSinceStartupAsDouble;
+                for (int step = 0; step < 30 && CountNodeUnlocks(board, board.CursorNode) < 2; step++)
+                {
+                    int cur = board.CursorNode;
+                    if (cur < 0 || cur >= board.NodeCount) break;
+                    Vector2 curPos = new Vector2(board.Nodes[cur].X, board.Nodes[cur].Y);
+                    Vector2 delta = targetPos - curPos;
+                    if (delta.sqrMagnitude < 1f) break;
+                    int scan = Mathf.Abs(delta.x) >= Mathf.Abs(delta.y)
+                        ? (delta.x >= 0f ? Right : Left)
+                        : (delta.y >= 0f ? Down : Up);
+                    host.TapUpdates(scan, 2);
+                    double waitStart = Time.realtimeSinceStartupAsDouble;
+                    while (board.CursorNode == cur && Time.realtimeSinceStartupAsDouble - waitStart < 0.6)
+                        yield return null;
+                    if (board.CursorNode != cur)
+                        lastMoveAt = Time.realtimeSinceStartupAsDouble;
+                    else if (Time.realtimeSinceStartupAsDouble - lastMoveAt > 5.0)
+                        break;
+                }
+                yield return WaitFrames(8);
+            }
+
+            int finalCursor = board.CursorNode < board.NodeCount ? board.CursorNode : 0;
+            int finalCursorUnlocks = CountNodeUnlocks(board, finalCursor);
+            int hoverTarget = finalCursorUnlocks >= bestNodeUnlocks ? finalCursor : bestNode;
+            Vector2 cursorPos = new Vector2(board.Nodes[finalCursor].X, board.Nodes[finalCursor].Y);
+            Vector2 hoverPos = new Vector2(board.Nodes[hoverTarget].X, board.Nodes[hoverTarget].Y);
+
+            Debug.Log($"ffx selftest sphere-grid: labels final chr={board.CurrentChr} cursor=#{finalCursor} cursorUnlocks={finalCursorUnlocks} actMask=0x{board.Nodes[finalCursor].ActMask:x2} hover=#{hoverTarget} hoverUnlocks={CountNodeUnlocks(board, hoverTarget)}");
+
+            // 1. Remastered: no pointer hover -> no passive floating box; footer shows multi-unlocked node.
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            grid.SetCameraForTest(cursorPos, 1.45f);
+            yield return WaitFrames(10);
+            if (grid.HoverVisible)
+            {
+                Finish(false, "labels check: passive floating box was visible in Remastered with no pointer hover");
+                yield break;
+            }
+            yield return CaptureShot("01-footer-nofloat-remastered");
+
+            // 2. Remastered: explicit pointer hover over multi-unlocked node shows hover box cleanly.
+            grid.SetCameraForTest(hoverPos, 1.45f);
+            yield return WaitFrames(6);
+            grid.HoverNodeForTest(hoverTarget);
+            yield return WaitFrames(10);
+            if (!grid.HoverVisible)
+            {
+                Finish(false, "labels check: pointer hover box did not show in Remastered");
+                yield break;
+            }
+            yield return CaptureShot("02-hover-unlocked-remastered");
+
+            // 3. Classic: no pointer hover -> no passive floating box; footer shows multi-unlocked node.
+            FFXU.Runtime.Looks.LiveLook.Set(true, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            grid.SetCameraForTest(cursorPos, 1.45f);
+            yield return WaitFrames(10);
+            if (grid.HoverVisible)
+            {
+                Finish(false, "labels check: passive floating box was visible in Classic with no pointer hover");
+                yield break;
+            }
+            yield return CaptureShot("03-footer-nofloat-classic");
+
+            // 4. Classic: explicit pointer hover over multi-unlocked node shows hover box cleanly.
+            grid.SetCameraForTest(hoverPos, 1.45f);
+            yield return WaitFrames(6);
+            grid.HoverNodeForTest(hoverTarget);
+            yield return WaitFrames(10);
+            if (!grid.HoverVisible)
+            {
+                Finish(false, "labels check: pointer hover box did not show in Classic");
+                yield break;
+            }
+            yield return CaptureShot("04-hover-unlocked-classic");
+
+            FFXU.Runtime.Looks.LiveLook.Set(false, "selftest");
+            ui.Field.SyncLook();
+            grid.ClearHoverForTest();
+            Finish(true, $"labels pass: cursor=#{finalCursor} unlocks={finalCursorUnlocks} hover=#{hoverTarget} hoverUnlocks={CountNodeUnlocks(board, hoverTarget)} shots={_shotsTaken}");
         }
 
         private void GridLinesLateUpdate(Ui ui, double now)

@@ -1,5 +1,7 @@
 // FFXU (lane B248, thunder-plains): where a window that follows a battler is drawn.
 using System;
+using FFXU.Runtime.UI;
+using UnityEngine;
 
 namespace FFXU.Modding
 {
@@ -62,6 +64,31 @@ namespace FFXU.Modding
             if (!crosses) return p;
             float y = Clamp(keepOut.yMax + Margin * 0.5f, Margin, Math.Max(Margin, layerH - Margin - h));
             return new FollowPlacement(true, p.X, y, p.Below || y > headY - h, p.Marker);
+        }
+
+        /// <summary>
+        /// Lane B349: places a battler-following mod window using the shared smooth <see cref="HudAvoidance"/> rule
+        /// against all live HUD keep-outs (command menu, party HP, CTB bar, camera bar, boss/fiend bars, and earlier
+        /// mod windows), temporally eased from <paramref name="prevOffset"/> to prevent jitter. Zero allocations.
+        /// </summary>
+        public static FollowPlacement Place(bool inFront, float headX, float headY, float fx, float fy, float w, float h,
+            float layerW, float layerH, ReadOnlySpan<HudKeepOut> keepOuts, Vector2 prevOffset, bool wasPlaced, float motion,
+            out Vector2 newOffset)
+        {
+            newOffset = default;
+            var p = PlaceFree(inFront, headX, headY, fx, fy, w, h, layerW, layerH);
+            if (!p.Shown) return p;
+            w = Math.Max(w, 0f); h = Math.Max(h, 0f);
+            if (keepOuts.Length == 0 || w <= 0f || h <= 0f) return p;
+            const float gap = Margin * 0.75f;
+            float margin = HudAvoidance.DefaultMargin(gap);
+            var viewport = new Rect(Margin, Margin, Math.Max(0f, layerW - 2f * Margin), Math.Max(0f, layerH - 2f * Margin));
+            var baseRect = new Rect(p.X, p.Y, w, h);
+            Vector2 targetOff = HudAvoidance.Resolve(baseRect, keepOuts, viewport, gap, margin, prevOffset.y, wasPlaced);
+            Vector2 curOff = HudAvoidance.StepOffset(prevOffset, targetOff, wasPlaced, motion);
+            var finalRect = HudAvoidance.ClampToViewport(new Rect(baseRect.x + curOff.x, baseRect.y + curOff.y, w, h), viewport);
+            newOffset = new Vector2(finalRect.x - baseRect.x, finalRect.y - baseRect.y);
+            return new FollowPlacement(true, finalRect.x, finalRect.y, p.Below || finalRect.y > headY - h, p.Marker);
         }
 
         private static FollowPlacement PlaceFree(bool inFront, float headX, float headY, float fx, float fy, float w, float h,

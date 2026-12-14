@@ -47,12 +47,6 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 /* The operations menu's rows scroll (each keeps its height) and the line under them, what the last row did, keeps a
    fixed area of its own: three lines at most, the rest cut with an ellipsis, the same height whatever it says. */
 .ops-scroll { flex-shrink: 1; min-height: 0; }
-.ops-scroll .unity-scroller--vertical { width: 10px; border-width: 0; background-color: rgba(0,0,0,0); }
-.ops-scroll .unity-scroller--vertical > .unity-repeat-button { display: none; }
-.ops-scroll .unity-scroller--vertical > .unity-slider { margin-top: 0; margin-bottom: 0; width: 10px; }
-.ops-scroll .unity-scroller--vertical .unity-base-slider__tracker { background-color: #0d2730; border-width: 0; }
-.ops-scroll .unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; background-color: #4c777a; border-width: 0; border-radius: 3px; }
-.ops-scroll .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
 /* In a narrow box a long name and a long value share the row rather than one running under the other: both wrap at
    spaces, the name keeps at least 40% of the row and the value 110 px (its longest word; short values never break). */
 #operations-rows .ui-row > .ui-copy { flex-shrink: 1; min-width: 40%; }

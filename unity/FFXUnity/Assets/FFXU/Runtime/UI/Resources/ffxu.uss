@@ -33,6 +33,44 @@
 .field-party-ko { color: #ffae9a; }
 .field-party-footer { justify-content: space-between; padding-top: 8px; }
 .field-party-total { font-size: 17px; color: #b1dccc; }
+/* Lane B350: noninvasive lower-right Back button on the Triangle menu and plain FieldMenuPage screens. */
+Button.field-back-btn {
+    position: absolute; right: 5%; bottom: 6%; margin: 0; padding: 6px 16px;
+    font-size: 16px; -unity-font-style: bold; white-space: nowrap;
+    color: #eef5f0; background-color: rgba(13, 36, 45, 0.92);
+    border-width: 1px; border-color: #426a70; border-top-width: 2px; border-top-color: #84c8ba;
+    border-radius: 4px 4px 10px 4px;
+}
+Button.field-back-btn:hover { color: #ffe1aa; background-color: #27535b; border-color: #f3c787; border-top-color: #f3c787; }
+Button.field-back-btn:active { background-color: #37636a; }
+Button.field-back-btn.field-back-classic {
+    color: #e2e6ff; background-color: rgba(10, 14, 40, 0.94);
+    border-color: #8a8fb8; border-top-color: #c9cde8; border-radius: 0;
+}
+Button.field-back-btn.field-back-classic:hover { color: #ffffff; background-color: rgba(42, 52, 120, 0.94); border-color: #fff27a; border-top-color: #fff27a; }
+Button.field-back-btn.field-back-classic:active { background-color: rgba(56, 68, 148, 0.96); }
+/* Lane B350: one shared scrollbar style for every UI Toolkit ScrollView / ListView / multiline field:
+   thin, rounded thumb in the menu's sea-glass colours, subtle track, no default Unity arrow buttons. */
+.unity-scroller--vertical { width: 10px; min-width: 10px; border-width: 0; background-color: rgba(0, 0, 0, 0); }
+.unity-scroller--horizontal { height: 10px; min-height: 10px; border-width: 0; background-color: rgba(0, 0, 0, 0); }
+.unity-scroller__low-button,
+.unity-scroller__high-button,
+.unity-scroller--vertical > .unity-repeat-button,
+.unity-scroller--horizontal > .unity-repeat-button { display: none; }
+.unity-scroller--vertical > .unity-scroller__slider,
+.unity-scroller--vertical > .unity-slider { margin: 0; width: 10px; min-width: 10px; }
+.unity-scroller--horizontal > .unity-scroller__slider,
+.unity-scroller--horizontal > .unity-slider { margin: 0; height: 10px; min-height: 10px; }
+.unity-scroller--vertical .unity-base-slider__tracker { left: 2px; width: 6px; margin: 0; background-color: rgba(12, 32, 40, 0.85); border-width: 0; border-radius: 3px; }
+.unity-scroller--horizontal .unity-base-slider__tracker { top: 2px; height: 6px; margin: 0; background-color: rgba(12, 32, 40, 0.85); border-width: 0; border-radius: 3px; }
+.unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; margin: 0; background-color: #4f8588; border-width: 0; border-radius: 3px; }
+.unity-scroller--horizontal .unity-base-slider__dragger { top: 2px; height: 6px; margin: 0; background-color: #4f8588; border-width: 0; border-radius: 3px; }
+.unity-scroller--vertical .unity-base-slider__dragger:hover,
+.unity-scroller--horizontal .unity-base-slider__dragger:hover { background-color: #84c8ba; }
+.unity-scroller--vertical .unity-base-slider__dragger:active,
+.unity-scroller--horizontal .unity-base-slider__dragger:active { background-color: #ace0d4; }
+.unity-scroller--vertical .unity-base-slider__dragger-border,
+.unity-scroller--horizontal .unity-base-slider__dragger-border { display: none; }
 .ui-page-head { flex-direction: row; align-items: center; justify-content: space-between; }
 .ui-scroll-label { font-size: 13px; color: #8fb8b5; margin-bottom: 8px; }
 .ui-list-row { flex-direction: row; flex-shrink: 1; min-height: 0; overflow: hidden; }
@@ -117,14 +155,6 @@
 /* Only the list and the details give way when the page is short of room; nothing else is squeezed onto its neighbour. */
 #save-screen > * { flex-shrink: 0; }
 #save-screen > .save-body { flex-shrink: 1; }
-/* The save screens' scroll bars: a thin thumb in the panel's colours, no arrow buttons. */
-#save-screen .unity-scroller--vertical { width: 10px; border-width: 0; background-color: rgba(0,0,0,0); }
-#save-screen .unity-scroller--vertical > .unity-repeat-button { display: none; }
-#save-screen .unity-scroller--vertical > .unity-slider { margin-top: 0; margin-bottom: 0; width: 10px; }
-#save-screen .unity-scroller--vertical .unity-base-slider__tracker { background-color: #0d2730; border-width: 0; }
-#save-screen .unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; background-color: #426a70; border-width: 0; border-radius: 3px; }
-#save-screen .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: #84c8ba; }
-#save-screen .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
 .save-tab { border-bottom-width: 3px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
 .save-tab-selected, .save-tab-selected:disabled { color: #ffe1aa; background-color: #21464d; border-bottom-color: #f3c787; opacity: 1; }
 /* a number at a row's right: an item's count, a spell's MP (lane B21) */
@@ -211,13 +241,6 @@
     white-space: normal;
     min-width: 0;
 }
-.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical { width: 10px; border-width: 0; background-color: rgba(0,0,0,0); }
-.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical > .unity-repeat-button { display: none; }
-.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical > .unity-slider { margin-top: 0; margin-bottom: 0; width: 10px; }
-.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__tracker { background-color: #0d2730; border-width: 0; }
-.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger { left: 2px; width: 6px; background-color: #4c777a; border-width: 0; border-radius: 3px; }
-.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: #84c8ba; }
-.unity-base-text-field__input--multiline--scroll-view .unity-scroller--vertical .unity-base-slider__dragger-border { display: none; }
 
 /* lane B154 (blitz-ui), B175 (blitz-radar-2): the whole-pool radar, right middle, turned so the opponents' goal is
    on the left and ours on the right, sized ~1.5x and clamped in code clear of the stat rows and TIME/score box */
