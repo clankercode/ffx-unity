@@ -135,7 +135,7 @@ namespace FFXU.Runtime.UI
         private int _openedAt;
         private long _pending;
         private string _note = "";
-        private MenuRepeatState _navRepeat;
+        private MenuRepeatDirections _navRepeat;
         internal bool Blocking => _open;
         internal bool UsingPad => _pad;
         internal bool UsingPlayStation => _playStation;
@@ -539,7 +539,7 @@ namespace FFXU.Runtime.UI
             // The Escape route and the open branch's reads (keys, pads, the parameters query): no side effects.
             var route = PcMenuRouting.Route(host.View.Current, host.Captured);
             _ = PcMenuRouting.PadOpens(route) && PcMenuRouting.Claimed;
-            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), 0, 0, false, false, false);
+            _ = OpenKeys(Keyboard.current, GameInput.PressedPad(Gamepad.current), 0, false, false, false);
             if (host.Game is { } game) _ = game.IsPaused && PcMenuCore.ParametersEnabled(game);
             PcMenuJit.Prepare();
             Open(host, host.Game, false, false, null, true);
@@ -651,47 +651,73 @@ namespace FFXU.Runtime.UI
                 return;
             }
             int pad = GameInput.PressedPad(p);
-            int padHeld = GameInput.HeldPadDir(p);
-            int heldDir = ReadHeldDir(k, padHeld);
-            int steppedDir = _navRepeat.Step(heldDir, Time.realtimeSinceStartupAsDouble) ? heldDir : 0;
+            int padHeld = GameInput.HeldPadDirMask(p);
+            int heldMask = ReadHeldDirMask(k, padHeld);
+            int freshMask = ReadFreshDirMask(k, p, pad);
+            int steppedMask = _navRepeat.StepMask(heldMask, freshMask, Time.realtimeSinceStartupAsDouble);
             if (view || pad != 0 || padHeld != 0) _playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
-            HandleOpenInput(OpenKeys(k, pad, heldDir, steppedDir, escape, view, settings));
+            HandleOpenInput(OpenKeys(k, pad, steppedMask, escape, view, settings));
         }
 
-        private static int ReadHeldDir(Keyboard k, int padHeld)
+        private static int ReadHeldDirMask(Keyboard k, int padHeldMask)
         {
+            int mask = padHeldMask;
             if (k != null)
             {
-                if (k.upArrowKey.isPressed) return 1;
-                if (k.downArrowKey.isPressed) return 2;
-                if (k.leftArrowKey.isPressed) return 4;
-                if (k.rightArrowKey.isPressed) return 8;
+                if (k.upArrowKey.isPressed) mask |= 1;
+                if (k.downArrowKey.isPressed) mask |= 2;
+                if (k.leftArrowKey.isPressed) mask |= 4;
+                if (k.rightArrowKey.isPressed) mask |= 8;
             }
-            return padHeld;
+            return mask;
+        }
+
+        private static int ReadFreshDirMask(Keyboard k, Gamepad p, int pad)
+        {
+            int mask = GameInput.FreshPadDirMask(p) | (pad & 0x0f);
+            if (k != null)
+            {
+                if (k.upArrowKey.wasPressedThisFrame) mask |= 1;
+                if (k.downArrowKey.wasPressedThisFrame) mask |= 2;
+                if (k.leftArrowKey.wasPressedThisFrame) mask |= 4;
+                if (k.rightArrowKey.wasPressedThisFrame) mask |= 8;
+            }
+            return mask;
         }
 
         /// <summary>Lane B359: drives PauseView directional hold-repeat in EditMode tests without hardware input.</summary>
         internal void StepHeldDirectionForTest(int heldDir, double now)
         {
-            int stepped = _navRepeat.Step(heldDir, now) ? heldDir : 0;
+            int steppedMask = _navRepeat.StepMask(heldDir, 0, now);
             HandleOpenInput(new MenuKeys
             {
-                Up = stepped == 1,
-                Down = stepped == 2,
-                Left = stepped == 4,
-                Right = stepped == 8,
+                Up = (steppedMask & 1) != 0,
+                Down = (steppedMask & 2) != 0,
+                Left = (steppedMask & 4) != 0,
+                Right = (steppedMask & 8) != 0,
             });
         }
 
-        private static MenuKeys OpenKeys(Keyboard k, int pad, int heldDir, int steppedDir, bool escape, bool view, bool settings) => new MenuKeys
+        /// <summary>Lane B359 review: polls PauseView's live Keyboard/Gamepad open-keys path in EditMode tests.</summary>
+        internal void PollOpenKeysForTest(Keyboard k, Gamepad p, double now)
+        {
+            int pad = GameInput.PressedPad(p);
+            int padHeld = GameInput.HeldPadDirMask(p);
+            int heldMask = ReadHeldDirMask(k, padHeld);
+            int freshMask = ReadFreshDirMask(k, p, pad);
+            int steppedMask = _navRepeat.StepMask(heldMask, freshMask, now);
+            HandleOpenInput(OpenKeys(k, pad, steppedMask, false, false, false));
+        }
+
+        private static MenuKeys OpenKeys(Keyboard k, int pad, int steppedMask, bool escape, bool view, bool settings) => new MenuKeys
         {
             Escape = escape, View = view, Settings = settings, Pad = pad,
             Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true
                 || PcMenuRouting.MouseBack,
-            Up = steppedDir == 1 || (heldDir == 0 && (pad == 1 || k?.upArrowKey.wasPressedThisFrame == true)),
-            Down = steppedDir == 2 || (heldDir == 0 && (pad == 2 || k?.downArrowKey.wasPressedThisFrame == true)),
-            Left = steppedDir == 4 || (heldDir == 0 && (pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true)),
-            Right = steppedDir == 8 || (heldDir == 0 && (pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true)),
+            Up = (steppedMask & 1) != 0,
+            Down = (steppedMask & 2) != 0,
+            Left = (steppedMask & 4) != 0,
+            Right = (steppedMask & 8) != 0,
             Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
             Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
             AnyKey = k?.anyKey.wasPressedThisFrame == true,

@@ -607,17 +607,37 @@ namespace FFXU.Runtime
         /// <summary>Held directional input from D-pad or left stick (1 Up, 2 Down, 4 Left, 8 Right, 0 None; lane B359).</summary>
         internal static int HeldPadDir(Gamepad pad)
         {
-            if (pad == null) return 0;
-            if (pad.dpad.up.isPressed) return 1;
-            if (pad.dpad.down.isPressed) return 2;
-            if (pad.dpad.left.isPressed) return 4;
-            if (pad.dpad.right.isPressed) return 8;
-            var stick = pad.leftStick.ReadValue();
-            if (stick.y > 0.55f) return 1;
-            if (stick.y < -0.55f) return 2;
-            if (stick.x < -0.55f) return 4;
-            if (stick.x > 0.55f) return 8;
+            int mask = HeldPadDirMask(pad);
+            if ((mask & 1) != 0) return 1;
+            if ((mask & 2) != 0) return 2;
+            if ((mask & 4) != 0) return 4;
+            if ((mask & 8) != 0) return 8;
             return 0;
+        }
+
+        /// <summary>Bitmask of held directional inputs from D-pad or left stick (1 Up, 2 Down, 4 Left, 8 Right; lane B359).</summary>
+        internal static int HeldPadDirMask(Gamepad pad)
+        {
+            if (pad == null) return 0;
+            int mask = 0;
+            var stick = pad.leftStick.ReadValue();
+            if (pad.dpad.up.isPressed || stick.y > 0.55f) mask |= 1;
+            else if (pad.dpad.down.isPressed || stick.y < -0.55f) mask |= 2;
+            if (pad.dpad.left.isPressed || stick.x < -0.55f) mask |= 4;
+            else if (pad.dpad.right.isPressed || stick.x > 0.55f) mask |= 8;
+            return mask;
+        }
+
+        /// <summary>Bitmask of freshly pressed directional inputs from D-pad or left stick (1 Up, 2 Down, 4 Left, 8 Right; lane B359).</summary>
+        internal static int FreshPadDirMask(Gamepad pad)
+        {
+            if (pad == null) return 0;
+            int mask = 0;
+            if (pad.dpad.up.wasPressedThisFrame || pad.leftStick.up.wasPressedThisFrame) mask |= 1;
+            if (pad.dpad.down.wasPressedThisFrame || pad.leftStick.down.wasPressedThisFrame) mask |= 2;
+            if (pad.dpad.left.wasPressedThisFrame || pad.leftStick.left.wasPressedThisFrame) mask |= 4;
+            if (pad.dpad.right.wasPressedThisFrame || pad.leftStick.right.wasPressedThisFrame) mask |= 8;
+            return mask;
         }
 
         /// <summary>The game's actions on the Controls page's Gameplay column, by their default key (harness.md, "Input

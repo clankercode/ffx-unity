@@ -60,16 +60,20 @@ namespace FFXU.Runtime
             _nextAt = 0.0;
         }
 
-        public bool Step(int direction, double now) => Step(direction, now, MenuRepeat.CurrentProfile);
+        public bool Step(int direction, double now) => Step(direction, now, false, MenuRepeat.CurrentProfile);
 
-        public bool Step(int direction, double now, in MenuRepeatProfile profile)
+        public bool Step(int direction, double now, in MenuRepeatProfile profile) => Step(direction, now, false, in profile);
+
+        public bool Step(int direction, double now, bool freshPress) => Step(direction, now, freshPress, MenuRepeat.CurrentProfile);
+
+        public bool Step(int direction, double now, bool freshPress, in MenuRepeatProfile profile)
         {
             if (direction == 0)
             {
                 Reset();
                 return false;
             }
-            if (direction != _held)
+            if (freshPress || direction != _held)
             {
                 _held = direction;
                 _startedAt = now;
@@ -84,6 +88,45 @@ namespace FFXU.Runtime
                 return true;
             }
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Zero-allocation 4-way directional hold-repeat state (bit 0=Up/1, bit 1=Down/2, bit 2=Left/4, bit 3=Right/8).
+    /// Each axis repeats independently so tapping another axis while holding a key fires immediately without being
+    /// swallowed, releasing the tapped axis never re-triggers the held axis, and same-frame release+repress restarts
+    /// cleanly (matching native <c>RepeatPacer16</c>).
+    /// </summary>
+    public struct MenuRepeatDirections
+    {
+        private MenuRepeatState _up, _down, _left, _right;
+
+        public void Reset()
+        {
+            _up.Reset();
+            _down.Reset();
+            _left.Reset();
+            _right.Reset();
+        }
+
+        public int StepMask(int heldMask, int freshMask, double now) =>
+            StepMask(heldMask, freshMask, now, MenuRepeat.CurrentProfile);
+
+        public int StepMask(int heldMask, int freshMask, double now, in MenuRepeatProfile profile)
+        {
+            int stepped = 0;
+            if (StepAxis(ref _up, (heldMask & 1) != 0, (freshMask & 1) != 0, now, in profile)) stepped |= 1;
+            if (StepAxis(ref _down, (heldMask & 2) != 0, (freshMask & 2) != 0, now, in profile)) stepped |= 2;
+            if (StepAxis(ref _left, (heldMask & 4) != 0, (freshMask & 4) != 0, now, in profile)) stepped |= 4;
+            if (StepAxis(ref _right, (heldMask & 8) != 0, (freshMask & 8) != 0, now, in profile)) stepped |= 8;
+            return stepped;
+        }
+
+        private static bool StepAxis(ref MenuRepeatState ch, bool held, bool fresh, double now, in MenuRepeatProfile profile)
+        {
+            if (held) return ch.Step(1, now, fresh, in profile);
+            ch.Reset();
+            return fresh;
         }
     }
 
