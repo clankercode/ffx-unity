@@ -333,7 +333,8 @@ namespace FFXU.Runtime.SelfTests
             QualitySettings.vSyncCount = 0;
             try
             {
-                foreach (float sub in new[] { 1f, 2f, 0.5f })
+                // lane B322: the default 140% next to 100%, so one run shows the default costs what 100% did
+                foreach (float sub in new[] { 1f, SubtitleScale.Default, 2f, 0.5f })
                 {
                     UserSettings.Current.SubtitleScale = sub;
                     ui.Messages.SyncSubtitleScale();
