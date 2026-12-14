@@ -60,6 +60,8 @@ namespace FFXU.Runtime.UI
         private Action _closeMenu;
         /// <summary>Lane B290: opens the Mods page (Settings › Mods › Mod actions); the Esc menu sets it.</summary>
         internal Action OpenModActions;
+        /// <summary>Lane B356: raised when "Music in the Esc menu" changes so an open Esc menu updates its audio hold live.</summary>
+        internal Action EscMusicChanged;
         private Row _modActionsRow;
         private static float _brightness = 1;
         private static bool _pipelineCopied;
@@ -337,8 +339,17 @@ namespace FFXU.Runtime.UI
                 _ => { _prefs.MusicAtGameSpeed = !_prefs.MusicAtGameSpeed; ApplyBusSpeeds(Run()); }, "music-speed");
             Choice(AudioPage, "Ambience speed", () => BusSpeedText(Run().AmbienceAtGameSpeed, "ambience-speed"),
                 _ => { _prefs.AmbienceAtGameSpeed = !_prefs.AmbienceAtGameSpeed; ApplyBusSpeeds(Run()); }, "ambience-speed");
+            // lane B356 (esc-music): music and ambience keep playing in the Esc menu by default; live
+            Choice(AudioPage, "Music in the Esc menu", () => EscMusicText(EscMusicPausedEffective(), EscMusicOverridden),
+                _ =>
+                {
+                    if (EscMusicOverridden) return;
+                    _prefs.PauseMusicInEscMenu = !_prefs.PauseMusicInEscMenu;
+                    EscMusicChanged?.Invoke();
+                }, commandLine: EscMusicOverridden);
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
-                + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed.");
+                + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed. "
+                + "Keeps playing leaves background music and ambience playing in the Esc menu while voices, sound effects and movies pause.");
             // lane B318 (speed-16x): a button per speed instead of the left/right cycle (the owner, 2026-12-14: "we should
             // have buttons for 1/4x, 1/2x, 1x, 1.5x, 2x, 3x, 4x, 8x, 12x, 16x. Easier with buttons"). The buttons are
             // UserSettings.Speeds, the speed keys' list; the marked one is the entry nearest the saved speed.
@@ -509,6 +520,17 @@ namespace FFXU.Runtime.UI
         private UserSettings Run() => _run = UserSettings.Effective();
 
         internal static string SkipFmvArgForTest;
+        internal static string EscMusicArgForTest;
+        private static bool EscMusicOverridden =>
+            UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest ?? GameSettings.Arg("esc-music")).HasValue;
+        private bool EscMusicPausedEffective() => EscMusicArgForTest != null
+            ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? _prefs.PauseMusicInEscMenu)
+            : Run().PauseMusicInEscMenu;
+        internal static bool EscMusicPausedForRun() => EscMusicArgForTest != null
+            ? (UserSettings.ParsePauseMusicInEscMenu(EscMusicArgForTest) ?? UserSettings.Current.PauseMusicInEscMenu)
+            : UserSettings.Effective().PauseMusicInEscMenu;
+        internal static string EscMusicText(bool pauseInEsc, bool overridden) =>
+            (pauseInEsc ? "Pauses" : "Keeps playing") + (overridden ? " (this run)" : "");
         private static bool SkipFmvOverridden => (SkipFmvArgForTest ?? GameSettings.Arg("skip-fmv")) != null;
         private bool SkipFmvEffective() => SkipFmvArgForTest != null
             ? SkipFmvButton.SettingEnabled(_prefs.SkipFmvButton, SkipFmvArgForTest)
@@ -1782,6 +1804,21 @@ namespace FFXU.Runtime.UI
                 return true;
             return UnityEngine.InputSystem.Pen.current is { } pen && pen.tip.isPressed;
         }
+
+        /// <summary>EditMode test helper: steps a named row on <paramref name="page"/> by <paramref name="delta"/>.</summary>
+        internal void StepRowForTest(int page, string name, int delta)
+        {
+            if (page < 0 || page >= _rows.Length) return;
+            foreach (var r in _rows[page])
+            {
+                if (string.Equals(r.Name, name, StringComparison.Ordinal))
+                {
+                    if (!r.CommandLine && r.Enabled) { r.Change?.Invoke(delta); Refresh(page, false); }
+                    return;
+                }
+            }
+        }
+        internal void RefreshForTest(int page) => Refresh(page, false);
 
         /// <summary>Applies the levels at game start, once (later changes apply from the menu).</summary>
         internal static void ApplyStartedGame(FfxGame game)

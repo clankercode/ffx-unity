@@ -34,7 +34,7 @@
 //!   frontend passes to the boot, never the player's own.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -359,11 +359,62 @@ const STRETCHED_BLOCK: usize = 4 * MIX_BLOCK + 4 * crate::stretch::MAX_PERIOD;
 /// a block mixed before the flush is not queued after it.
 pub const FLUSH_HOLD: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// One audio stream's FIFO buffer and pause fade counters (either the whole mix or one bus).
+#[derive(Debug, Default)]
+struct BusRing {
+    /// Interleaved stereo, oldest first.
+    samples: VecDeque<f32>,
+    /// Frames of the pause fade-out still to hand out (then silence), and of the fade-in on resume.
+    fade_out: usize,
+    fade_in: usize,
+}
+
+impl BusRing {
+    fn frames(&self) -> usize {
+        self.samples.len() / 2
+    }
+
+    fn clear(&mut self) {
+        self.samples.clear();
+        // room for the most the queue holds and one more block, so a push
+        // under the lock never grows it (the audio thread waits on it)
+        self.samples
+            .reserve((2 * AUDIO_MAX_QUEUE + 2 * STRETCHED_BLOCK).saturating_sub(self.samples.capacity()));
+    }
+
+    fn set_paused(&mut self, on: bool) {
+        // the gain carries over a toggle mid-fade: no step either way
+        if on {
+            self.fade_out = PAUSE_FADE - self.fade_in;
+            self.fade_in = 0;
+        } else {
+            self.fade_in = PAUSE_FADE - self.fade_out;
+            self.fade_out = 0;
+        }
+    }
+
+    fn push_clamped(&mut self, block: &[f32]) -> u64 {
+        self.samples.extend(block.iter().copied());
+        // whole frames only, so left and right stay in place
+        let over = self.samples.len().saturating_sub(2 * AUDIO_MAX_QUEUE) & !1;
+        if over > 0 {
+            self.samples.drain(..over);
+            over as u64 / 2
+        } else {
+            0
+        }
+    }
+}
+
 /// The samples between the game's mixer and Unity's player.
 #[derive(Debug, Default)]
 struct AudioRing {
-    /// Interleaved stereo, oldest first.
-    samples: VecDeque<f32>,
+    /// Whole-mix queue (used when per-bus mode is off).
+    whole: BusRing,
+    /// Per-bus queues (lane B356: music, ambience, voice, effects, movie).
+    buses: [BusRing; crate::buses::COUNT],
+    /// Whether the queues currently hold per-bus samples (`push_buses`) rather than a summed mix (`push`).
+    bus_mode: bool,
     /// Unity's side has a player pulling (kept under the lock, so a push
     /// never lands after the player left).
     last_pull: Option<Instant>,
@@ -383,9 +434,6 @@ struct AudioRing {
     /// Silent until then: pushes are dropped and fills hand out silence
     /// (a skipped movie's sound, until the game has zeroed its channel).
     hold_until: Option<Instant>,
-    /// The player's pause: frames of the fade out still to hand out (then silence), and of the fade in on resume.
-    fade_out: usize,
-    fade_in: usize,
 }
 
 impl AudioRing {
@@ -400,23 +448,55 @@ impl AudioRing {
     }
 
     fn clear(&mut self) {
-        self.samples.clear();
-        // room for the most the queue holds and one more block, so a push
-        // under the lock never grows it (the audio thread waits on it)
-        self.samples
-            .reserve((2 * AUDIO_MAX_QUEUE + 2 * STRETCHED_BLOCK).saturating_sub(self.samples.capacity()));
+        self.whole.clear();
+        for b in &mut self.buses {
+            b.clear();
+        }
         self.playing = false;
+    }
+
+    fn clear_samples_no_alloc(&mut self) {
+        self.whole.samples.clear();
+        for b in &mut self.buses {
+            b.samples.clear();
+        }
+        self.playing = false;
+    }
+
+    /// Frames queued for the unpaused buses (or the reference bus when all are paused; whole queue in whole mode).
+    fn queued_for(&self, mask: u32) -> usize {
+        if !self.bus_mode {
+            return self.whole.frames();
+        }
+        let mask = mask & crate::buses::ALL_MASK;
+        if mask == crate::buses::ALL_MASK {
+            return self.ref_queued();
+        }
+        (0..crate::buses::COUNT)
+            .filter(|&b| (mask & (1u32 << b)) == 0)
+            .map(|b| self.buses[b].frames())
+            .min()
+            .unwrap_or(0)
+    }
+
+    /// Frames queued on the game/movie reference timeline (movie/voice/effects in bus mode; whole queue otherwise).
+    fn ref_queued(&self) -> usize {
+        if self.bus_mode {
+            self.buses[crate::buses::MOVIE].frames()
+        } else {
+            self.whole.frames()
+        }
     }
 
     /// The queue is about to change at `now`: what it held since the last
     /// change goes into the time average (while playing).
-    fn tick(&mut self, now: Instant) {
+    fn tick(&mut self, now: Instant, queued: usize) {
         if let Some(t) = self.since
             && self.playing
         {
             let dt = now.saturating_duration_since(t).as_secs_f64();
             #[allow(clippy::cast_precision_loss)] // frame counts are small
-            let q = (self.samples.len() / 2) as f64;
+            let q = queued as f64;
             self.area += q * dt;
             self.span += dt;
         }
@@ -450,9 +530,11 @@ pub struct AudioQueue {
     /// The game asked for the output (`audio_start`) and has not ended.
     started: AtomicBool,
     muted: AtomicBool,
-    /// The player's pause (the Esc menu): the output is silent and nothing is taken or mixed, so every voice holds
-    /// where it is.
-    paused: AtomicBool,
+    /// Per-bus pause bitmask (lane B356): bit `b` holds bus `b` in place while unpaused buses continue.
+    paused_mask: AtomicU32,
+    /// Set whenever any pause mask was active (including `ALL_MASK`, where the feeder stops calling `plan()`) so the
+    /// next unpaused `plan()` re-bases `GameRate` without falsely tripping its stall detector (lane B356 review).
+    needs_rate_resume: AtomicBool,
     underruns: AtomicU64,
     /// The first [`UNDERRUN_SLOTS`] underruns: the milliseconds since the process's first queue and the game's update
     /// count, set on the audio thread without a lock or an allocation.
@@ -467,8 +549,9 @@ pub struct AudioQueue {
     dropped: AtomicU64,
     /// Frames handed to the player.
     pulled: AtomicU64,
-    /// The RMS (f32 bits) of the last fill: what the device got.
-    output_level: std::sync::atomic::AtomicU32,
+    /// The RMS (f32 bits) of the last fill: what the device got, whole mix and per bus.
+    output_level: AtomicU32,
+    bus_output_level: [AtomicU32; crate::buses::COUNT],
     /// The time-stretch at the game's speed (B18), on the feeder's thread only: pushes go through it.
     stretch: Mutex<StretchState>,
 }
@@ -630,6 +713,7 @@ impl AudioQueue {
         let _ = audio_target(); // Resolve the override off the callback thread.
         let _ = epoch();
         self.reset_stretch();
+        self.needs_rate_resume.store(false, Ordering::Release);
         lock(&self.ring).clear();
         self.started.store(true, Ordering::Release);
     }
@@ -638,6 +722,7 @@ impl AudioQueue {
     /// tail for a later player, no underrun for the silence after).
     pub fn stop(&self) {
         self.started.store(false, Ordering::Release);
+        self.needs_rate_resume.store(false, Ordering::Release);
         self.reset_stretch();
         lock(&self.ring).clear();
     }
@@ -656,7 +741,7 @@ impl AudioQueue {
     pub fn heard_frames(&self) -> f64 {
         let st = lock(&self.stretch);
         #[allow(clippy::cast_precision_loss)] // frames
-        let played = st.frames_out.saturating_sub(self.queued() as u64) as f64;
+        let played = st.frames_out.saturating_sub(self.ref_queued() as u64) as f64;
         let mut after: Option<(u64, u64)> = None;
         // newest first: the first mark at or before the played frames, and the one after it
         for k in 1..=MARKS {
@@ -740,6 +825,13 @@ impl AudioQueue {
     #[must_use]
     pub fn stretch_stats(&self) -> StretchStats {
         let s = lock(&self.stretch);
+        let mut buses = s.buses.stats();
+        let mask = self.paused_buses();
+        for (b, lane) in buses.iter_mut().enumerate() {
+            if (mask & (1u32 << b)) != 0 {
+                lane.level_out = f32::from_bits(self.bus_output_level[b].load(Ordering::Relaxed));
+            }
+        }
         StretchStats {
             rate: s.last,
             latency: if s.bus_mode { s.buses.latency_frames() } else { s.stretcher.latency_frames() },
@@ -759,7 +851,7 @@ impl AudioQueue {
             join_step: s.join_step,
             starts: s.starts[..s.started].to_vec(),
             bus_mode: s.bus_mode,
-            buses: s.buses.stats(),
+            buses,
             bus_sum: s.buses.sum_check(),
         }
     }
@@ -773,7 +865,11 @@ impl AudioQueue {
         self.reset_stretch();
         let now = Instant::now();
         let mut r = lock(&self.ring);
-        let n = r.samples.len() / 2;
+        let n = if r.bus_mode {
+            r.buses.iter().map(BusRing::frames).max().unwrap_or(0)
+        } else {
+            r.whole.frames()
+        };
         r.clear();
         r.hold_until = Some(now + hold);
         n
@@ -789,7 +885,11 @@ impl AudioQueue {
         self.reset_stretch();
         let now = Instant::now();
         let mut r = lock(&self.ring);
-        let n = r.samples.len() / 2;
+        let n = if r.bus_mode {
+            r.buses.iter().map(BusRing::frames).max().unwrap_or(0)
+        } else {
+            r.whole.frames()
+        };
         r.clear();
         r.hold_until = Some(now + FLUSH_HOLD);
         n
@@ -801,27 +901,43 @@ impl AudioQueue {
         f32::from_bits(self.output_level.load(Ordering::Relaxed))
     }
 
-    /// The player's pause (the Esc menu) on or off: the sound fades out over [`PAUSE_FADE`] frames and holds where it
+    /// The player's pause (all buses) on or off: fades out over [`PAUSE_FADE`] frames and holds where it
     /// is (nothing taken, nothing mixed), and on resume fades back in from there.
     pub fn set_paused(&self, on: bool) {
+        self.set_paused_buses(if on { crate::buses::ALL_MASK } else { 0 });
+    }
+
+    /// Per-bus pause mask (lane B356): bit `b` holds bus `b` in place (faded over [`PAUSE_FADE`] frames) while
+    /// unpaused buses continue without dipping.
+    pub fn set_paused_buses(&self, mask: u32) {
+        let mask = mask & crate::buses::ALL_MASK;
         let mut r = lock(&self.ring);
-        if self.paused.swap(on, Ordering::AcqRel) == on {
+        if mask != 0 {
+            self.needs_rate_resume.store(true, Ordering::Release);
+        }
+        let prev = self.paused_mask.swap(mask, Ordering::AcqRel);
+        if prev == mask {
             return;
         }
-        // the gain carries over a toggle mid-fade: no step either way
-        if on {
-            r.fade_out = PAUSE_FADE - r.fade_in;
-            r.fade_in = 0;
-        } else {
-            r.fade_in = PAUSE_FADE - r.fade_out;
-            r.fade_out = 0;
+        for (b, ring) in r.buses.iter_mut().enumerate() {
+            let bit = 1u32 << b;
+            let was = (prev & bit) != 0;
+            let now = (mask & bit) != 0;
+            if was != now {
+                ring.set_paused(now);
+            }
+        }
+        let was_whole = prev != 0;
+        let now_whole = mask != 0;
+        if was_whole != now_whole {
+            r.whole.set_paused(now_whole);
         }
     }
 
-    /// Whether the player's pause holds the sound.
+    /// Per-bus pause mask currently held.
     #[must_use]
-    pub fn paused(&self) -> bool {
-        self.paused.load(Ordering::Acquire)
+    pub fn paused_buses(&self) -> u32 {
+        self.paused_mask.load(Ordering::Acquire) & crate::buses::ALL_MASK
     }
 
     /// Silence fast-run output and discard its audio rather than playing it on resume.
@@ -858,21 +974,41 @@ impl AudioQueue {
         }
     }
 
-    /// Frames queued and not pulled yet.
+    /// Frames queued and not pulled yet (the unpaused buses' minimum in bus mode, or the whole queue).
     #[must_use]
     pub fn queued(&self) -> usize {
-        lock(&self.ring).samples.len() / 2
+        lock(&self.ring).queued_for(self.paused_buses())
+    }
+
+    /// Frames queued per bus (all equal to `whole` when not in bus mode).
+    fn bus_queued(&self) -> [usize; crate::buses::COUNT] {
+        let r = lock(&self.ring);
+        if r.bus_mode {
+            std::array::from_fn(|b| r.buses[b].frames())
+        } else {
+            [r.whole.frames(); crate::buses::COUNT]
+        }
+    }
+
+    /// Frames queued on the game/movie reference timeline (for [`AudioQueue::heard_frames`]).
+    fn ref_queued(&self) -> usize {
+        lock(&self.ring).ref_queued()
     }
 
     /// Frames queued, as the feeder should count them while the stretch runs ([`feed_queued`]).
     #[must_use]
     pub fn feed_queued(&self) -> usize {
-        if self.paused() {
-            // nothing mixed while the player's pause holds the sound
-            return self.queued().max(audio_target());
+        let mask = self.paused_buses();
+        let (bus_mode, queued) = {
+            let r = lock(&self.ring);
+            (r.bus_mode, r.queued_for(mask))
+        };
+        if mask == crate::buses::ALL_MASK || (!bus_mode && mask != 0) {
+            // nothing mixed while all buses (or the whole mix) are held
+            return queued.max(audio_target());
         }
         let rate = lock(&self.stretch).last;
-        feed_queued(self.queued(), rate, audio_target())
+        feed_queued(queued, rate, audio_target())
     }
 
     /// Underruns so far.
@@ -974,24 +1110,36 @@ impl AudioQueue {
         rate
     }
 
-    /// The frames each bus mixes for the next block (B24, [`crate::buses::BusMix::plan`]), or `None` to have the mix
-    /// summed ([`AudioQueue::push`]: the buses switched off).
+    /// The frames each bus mixes for the next block (B24, [`crate::buses::BusMix::plan_paused`]), or `None` to have
+    /// the mix summed ([`AudioQueue::push`]: the buses switched off).
     #[must_use]
     pub fn plan(&self) -> Option<[usize; crate::buses::COUNT]> {
         if !crate::buses::enabled() {
             return None;
         }
         let now = Instant::now();
+        let mask = self.paused_buses();
+        let ring_queued = self.bus_queued();
         let mut st = lock(&self.stretch);
         let st = &mut *st;
-        let running = st.buses.engaged();
-        let rate = self.decide_rate(st, now, running, |st, rate| st.buses.first_push_frames(rate));
-        Some(st.buses.plan(rate))
+        let rate = if mask != 0 {
+            // While any bus is paused (e.g. Esc menu holds voice/effects/movie while music plays), freeze the stretch
+            // rate at the pre-pause value so "Music speed: Game speed" keeps its tempo instead of stalling back to 1×.
+            self.needs_rate_resume.store(true, Ordering::Release);
+            st.last
+        } else {
+            if self.needs_rate_resume.swap(false, Ordering::AcqRel) {
+                st.rate.resume(crate::media::updates(), now.duration_since(st.start).as_secs_f64());
+            }
+            let running = st.buses.engaged();
+            self.decide_rate(st, now, running, |st, rate| st.buses.first_push_frames(rate))
+        };
+        Some(st.buses.plan_paused(rate, mask, &ring_queued))
     }
 
     /// Appends one block mixed one bus at a time, as [`AudioQueue::plan`] asked: the music and ambience in real time,
-    /// the other buses each through its own stretch at the game's speed, summed ([`crate::buses`]). On the feeder's
-    /// thread; nothing in it allocates.
+    /// the other buses each through its own stretch at the game's speed, kept per-bus in the output ring for clickless
+    /// per-bus pausing ([`crate::buses`]). On the feeder's thread; nothing in it allocates.
     pub fn push_buses(&self, buses: &[Vec<f32>; crate::buses::COUNT]) {
         let now = Instant::now();
         let mut st = lock(&self.stretch);
@@ -1018,9 +1166,16 @@ impl AudioQueue {
             st.delay = 0.0;
         }
         mix_level::note(&st.buses.out);
-        // the game's time: the frames the buses that follow the game mixed (a whole block)
-        st.frames_in += buses[crate::buses::VOICE].len() as u64 / 2;
-        st.frames_out += st.buses.out.len() as u64 / 2;
+        // The game/movie timeline tracks the MOVIE bus (matching `AudioRing::ref_queued`), so pausing MOVIE alone or
+        // pausing all non-music buses freezes `heard_frames()` without drifting on other unpaused buses.
+        let ref_in = buses[crate::buses::MOVIE].len() as u64 / 2;
+        let ref_out = st.buses.bus_out[crate::buses::MOVIE].len() as u64 / 2;
+        if ref_in > 0 || ref_out > 0 {
+            st.frames_in += ref_in;
+            st.frames_out += ref_out;
+            st.marks[st.marks_at] = (st.frames_out, st.frames_in.saturating_sub(st.buses.lag_frames() as u64));
+            st.marks_at = (st.marks_at + 1) % MARKS;
+        }
         let out = &st.buses.out;
         if out.len() >= 6 {
             let step = st.join_step(out);
@@ -1033,9 +1188,7 @@ impl AudioQueue {
             let n = out.len();
             st.tail = [out[n - 4] + out[n - 3], out[n - 2] + out[n - 1]];
         }
-        st.marks[st.marks_at] = (st.frames_out, st.frames_in.saturating_sub(st.buses.lag_frames() as u64));
-        st.marks_at = (st.marks_at + 1) % MARKS;
-        self.push_at(&st.buses.out, now);
+        self.push_buses_at(&st.buses.bus_out, now);
         if !was && st.buses.engaged() && st.started < UNDERRUN_SLOTS {
             #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
             let at = now.duration_since(epoch()).as_millis() as u64;
@@ -1053,14 +1206,45 @@ impl AudioQueue {
         {
             return;
         }
-        r.tick(now);
+        if r.bus_mode {
+            for b in &mut r.buses {
+                b.samples.clear();
+            }
+            r.bus_mode = false;
+        }
+        let q = r.whole.frames();
+        r.tick(now, q);
         r.pushed = Some(now);
-        r.samples.extend(block.iter().copied());
-        // whole frames only, so left and right stay in place
-        let over = r.samples.len().saturating_sub(2 * AUDIO_MAX_QUEUE) & !1;
-        if over > 0 {
-            r.samples.drain(..over);
-            self.dropped.fetch_add(over as u64 / 2, Ordering::Relaxed);
+        let dropped = r.whole.push_clamped(block);
+        if dropped > 0 {
+            self.dropped.fetch_add(dropped, Ordering::Relaxed);
+        }
+    }
+
+    fn push_buses_at(&self, bus_out: &[Vec<f32>; crate::buses::COUNT], now: Instant) {
+        let mut r = lock(&self.ring);
+        if !r.active(now)
+            || r.held(now)
+            || !self.started.load(Ordering::Acquire)
+            || self.muted.load(Ordering::Acquire)
+        {
+            return;
+        }
+        if !r.bus_mode {
+            r.whole.samples.clear();
+            r.bus_mode = true;
+        }
+        let q = r.queued_for(self.paused_buses());
+        r.tick(now, q);
+        r.pushed = Some(now);
+        let mut dropped = 0u64;
+        for (ring, block) in r.buses.iter_mut().zip(bus_out.iter()) {
+            if !block.is_empty() {
+                dropped = dropped.max(ring.push_clamped(block));
+            }
+        }
+        if dropped > 0 {
+            self.dropped.fetch_add(dropped, Ordering::Relaxed);
         }
     }
 
@@ -1072,6 +1256,24 @@ impl AudioQueue {
     /// until the prefill).
     pub fn fill(&self, out: &mut [f32]) -> usize {
         self.fill_at(out, Instant::now())
+    }
+
+    fn record_underrun(&self, r: &mut AudioRing, now: Instant, queued: usize, frames: usize) {
+        // the slot first, then the count that shows it (released, read acquired): a reader never sees a slot unset
+        let n = self.underruns.load(Ordering::Relaxed);
+        if let Some(slot) = usize::try_from(n).ok().filter(|&n| n < UNDERRUN_SLOTS) {
+            #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
+            self.underrun_at[slot].store(now.duration_since(epoch()).as_millis() as u64, Ordering::Relaxed);
+            self.underrun_update[slot].store(u64::from(crate::media::updates()), Ordering::Relaxed);
+            self.underrun_had[slot].store(queued as u64, Ordering::Relaxed);
+            self.underrun_asked[slot].store(frames as u64, Ordering::Relaxed);
+            #[allow(clippy::cast_possible_truncation)] // microseconds since a push: small
+            let since = r.pushed.map_or(NO_PUSH, |t| now.saturating_duration_since(t).as_micros() as u64);
+            self.underrun_since_push_us[slot].store(since, Ordering::Relaxed);
+        }
+        // one writer (the audio thread, under the ring's lock): no other increment between the load and this
+        self.underruns.store(n + 1, Ordering::Release);
+        r.playing = false;
     }
 
     fn fill_at(&self, out: &mut [f32], now: Instant) -> usize {
@@ -1086,75 +1288,138 @@ impl AudioQueue {
         };
         if !r.active(now) {
             // Drop stale samples without reserving or reallocating in the callback.
-            r.samples.clear();
-            r.playing = false;
+            r.clear_samples_no_alloc();
             r.since = None;
         }
         r.last_pull = Some(now);
-        if !self.started.load(Ordering::Acquire) || self.muted.load(Ordering::Acquire) || r.held(now)
-        {
+        if !self.started.load(Ordering::Acquire) || self.muted.load(Ordering::Acquire) || r.held(now) {
             out.fill(0.0);
             self.output_level.store(0, Ordering::Relaxed);
+            for lvl in &self.bus_output_level {
+                lvl.store(0, Ordering::Relaxed);
+            }
             return 0;
         }
-        if self.paused.load(Ordering::Acquire) {
-            // the player's pause: the fade out, then silence; nothing else taken
-            let fade = r.fade_out;
-            let n = fade.min(frames).min(r.samples.len() / 2);
-            #[allow(clippy::cast_precision_loss)] // small
-            for (i, (d, s)) in out.iter_mut().zip(r.samples.drain(..2 * n)).enumerate() {
-                *d = s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+        let mask = self.paused_buses();
+        if !r.bus_mode {
+            if mask != 0 {
+                // the player's pause (whole-mix mode): the fade out, then silence; nothing else taken
+                let fade = r.whole.fade_out;
+                let n = fade.min(frames).min(r.whole.frames());
+                #[allow(clippy::cast_precision_loss)] // small
+                for (i, (d, s)) in out.iter_mut().zip(r.whole.samples.drain(..2 * n)).enumerate() {
+                    *d = s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+                }
+                r.whole.fade_out = fade - n;
+                // the queue's time average skips the hold (the queue stands still, nothing played)
+                r.since = Some(now);
+                drop(r);
+                out[2 * n..].fill(0.0);
+                self.pulled.fetch_add(n as u64, Ordering::Relaxed);
+                self.output_level.store(0, Ordering::Relaxed);
+                return n;
             }
-            r.fade_out = fade - n;
-            // the queue's time average skips the hold (the queue stands still, nothing played)
-            r.since = Some(now);
+            let queued = r.whole.frames();
+            r.tick(now, queued);
+            if !r.playing && queued >= audio_target() {
+                r.playing = true;
+            }
+            let n = if r.playing { queued.min(frames) } else { 0 };
+            if r.playing && n < frames {
+                self.record_underrun(&mut r, now, queued, frames);
+            }
+            let fade = r.whole.fade_in;
+            #[allow(clippy::cast_precision_loss)] // small
+            for (i, (d, s)) in out.iter_mut().zip(r.whole.samples.drain(..2 * n)).enumerate() {
+                let k = i / 2;
+                *d = if k < fade { s * (PAUSE_FADE - fade + k + 1) as f32 / PAUSE_FADE as f32 } else { s };
+            }
+            r.whole.fade_in = fade.saturating_sub(n);
             drop(r);
             out[2 * n..].fill(0.0);
             self.pulled.fetch_add(n as u64, Ordering::Relaxed);
-            self.output_level.store(0, Ordering::Relaxed);
+            let sum: f32 = out[..2 * n].iter().map(|x| x * x).sum();
+            #[allow(clippy::cast_precision_loss)] // a level
+            let rms = if out.is_empty() { 0.0 } else { (sum / out.len() as f32).sqrt() };
+            self.output_level.store(rms.to_bits(), Ordering::Relaxed);
             return n;
         }
-        r.tick(now);
-        let queued = r.samples.len() / 2;
+        // Per-bus mode (lane B356): each bus fades and holds independently.
+        if mask == crate::buses::ALL_MASK {
+            out.fill(0.0);
+            let mut max_n = 0usize;
+            for ring in &mut r.buses {
+                let fade = ring.fade_out;
+                let m = fade.min(frames).min(ring.frames());
+                #[allow(clippy::cast_precision_loss)] // small
+                for (i, (d, s)) in out.iter_mut().zip(ring.samples.drain(..2 * m)).enumerate() {
+                    *d += s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+                }
+                ring.fade_out = fade - m;
+                max_n = max_n.max(m);
+            }
+            r.since = Some(now);
+            drop(r);
+            self.pulled.fetch_add(max_n as u64, Ordering::Relaxed);
+            self.output_level.store(0, Ordering::Relaxed);
+            for lvl in &self.bus_output_level {
+                lvl.store(0, Ordering::Relaxed);
+            }
+            return max_n;
+        }
+        let queued = r.queued_for(mask);
+        r.tick(now, queued);
         if !r.playing && queued >= audio_target() {
             r.playing = true;
         }
         let n = if r.playing { queued.min(frames) } else { 0 };
         if r.playing && n < frames {
-            // the slot first, then the count that shows it (released, read acquired): a reader never sees a slot unset
-            let n = self.underruns.load(Ordering::Relaxed);
-            if let Some(slot) = usize::try_from(n).ok().filter(|&n| n < UNDERRUN_SLOTS) {
-                #[allow(clippy::cast_possible_truncation)] // milliseconds since the start
-                self.underrun_at[slot].store(now.duration_since(epoch()).as_millis() as u64, Ordering::Relaxed);
-                self.underrun_update[slot].store(u64::from(crate::media::updates()), Ordering::Relaxed);
-                self.underrun_had[slot].store(queued as u64, Ordering::Relaxed);
-                self.underrun_asked[slot].store(frames as u64, Ordering::Relaxed);
-                #[allow(clippy::cast_possible_truncation)] // microseconds since a push: small
-                let since = r.pushed.map_or(NO_PUSH, |t| now.saturating_duration_since(t).as_micros() as u64);
-                self.underrun_since_push_us[slot].store(since, Ordering::Relaxed);
+            self.record_underrun(&mut r, now, queued, frames);
+        }
+        out.fill(0.0);
+        let mut bus_rms = [0.0f32; crate::buses::COUNT];
+        for (b, (ring, rms_slot)) in r.buses.iter_mut().zip(&mut bus_rms).enumerate() {
+            if (mask & (1u32 << b)) != 0 {
+                let fade = ring.fade_out;
+                let m = fade.min(frames).min(ring.frames());
+                let mut sum_sq = 0.0f32;
+                #[allow(clippy::cast_precision_loss)] // small
+                for (i, (d, s)) in out.iter_mut().zip(ring.samples.drain(..2 * m)).enumerate() {
+                    let v = s * (fade - i / 2) as f32 / PAUSE_FADE as f32;
+                    *d += v;
+                    sum_sq += v * v;
+                }
+                ring.fade_out = fade - m;
+                #[allow(clippy::cast_precision_loss)]
+                if m > 0 && !out.is_empty() {
+                    *rms_slot = (sum_sq / out.len() as f32).sqrt();
+                }
+            } else {
+                let fade = ring.fade_in;
+                let mut sum_sq = 0.0f32;
+                #[allow(clippy::cast_precision_loss)] // small
+                for (i, (d, s)) in out.iter_mut().zip(ring.samples.drain(..2 * n)).enumerate() {
+                    let k = i / 2;
+                    let v = if k < fade { s * (PAUSE_FADE - fade + k + 1) as f32 / PAUSE_FADE as f32 } else { s };
+                    *d += v;
+                    sum_sq += v * v;
+                }
+                ring.fade_in = fade.saturating_sub(n);
+                #[allow(clippy::cast_precision_loss)]
+                if n > 0 && !out.is_empty() {
+                    *rms_slot = (sum_sq / out.len() as f32).sqrt();
+                }
             }
-            // one writer (the audio thread, under the ring's lock): no other increment between the load and this
-            self.underruns.store(n + 1, Ordering::Release);
-            r.playing = false;
         }
-        let fade = r.fade_in;
-        #[allow(clippy::cast_precision_loss)] // small
-        for (i, (d, s)) in out.iter_mut().zip(r.samples.drain(..2 * n)).enumerate() {
-            let k = i / 2;
-            *d = if k < fade { s * (PAUSE_FADE - fade + k + 1) as f32 / PAUSE_FADE as f32 } else { s };
-        }
-        r.fade_in = fade.saturating_sub(n);
         drop(r);
-        out[2 * n..].fill(0.0);
         self.pulled.fetch_add(n as u64, Ordering::Relaxed);
-        let sum: f32 = out[..2 * n].iter().map(|x| x * x).sum();
+        let sum: f32 = out.iter().map(|x| x * x).sum();
         #[allow(clippy::cast_precision_loss)] // a level
-        let rms = if out.is_empty() {
-            0.0
-        } else {
-            (sum / out.len() as f32).sqrt()
-        };
+        let rms = if out.is_empty() { 0.0 } else { (sum / out.len() as f32).sqrt() };
         self.output_level.store(rms.to_bits(), Ordering::Relaxed);
+        for (lvl, r_val) in self.bus_output_level.iter().zip(bus_rms) {
+            lvl.store(r_val.to_bits(), Ordering::Relaxed);
+        }
         n
     }
 
@@ -2286,6 +2551,375 @@ mod tests {
         let mut again = [0.0f32; 4];
         q.fill(&mut again);
         assert!((again[0] - back[2]).abs() <= 0.5 * 2.0 / PAUSE_FADE as f32, "in {}, out again {}", back[2], again[0]);
+    }
+
+    /// Helper: builds 5 per-bus stereo blocks of constant levels according to `plan`.
+    fn bus_blocks(plan: &[usize; crate::buses::COUNT], levels: [f32; crate::buses::COUNT]) -> [Vec<f32>; crate::buses::COUNT] {
+        std::array::from_fn(|b| (0..plan[b]).flat_map(|_| [levels[b], -levels[b]]).collect())
+    }
+
+    /// Lane B356: a partial bus pause mask holds only the chosen buses while unpaused music and ambience play on
+    /// without a dip, and the paused buses resume from where they stopped.
+    #[test]
+    fn a_bus_pause_mask_holds_only_the_chosen_buses() {
+        use crate::buses::{AMBIENCE, EFFECTS, MOVIE, MUSIC, NON_MUSIC_MASK, VOICE};
+        let q = running_queue();
+        let levels = [0.3, 0.1, 0.2, 0.15, 0.05];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut out = [0.0f32; 64];
+        assert_eq!(q.fill(&mut out), 32);
+        assert!((out[0] - 0.8).abs() < 1e-5, "all five buses sum to 0.8 before pause, got {}", out[0]);
+
+        // Esc menu with "Keeps playing": holds voice, effects and movie; music + ambience keep playing at 0.4.
+        q.set_paused_buses(NON_MUSIC_MASK);
+        assert_eq!(q.paused_buses(), NON_MUSIC_MASK);
+
+        // Over the fade-out, music + ambience stay at full 0.4 while the held buses ramp down from 0.4 to 0.
+        let mut fade = [0.0f32; 2 * PAUSE_FADE];
+        assert_eq!(q.fill(&mut fade), PAUSE_FADE);
+        assert!((fade[0] - 0.8).abs() < 1e-4, "first fade frame starts smoothly at 0.8, got {}", fade[0]);
+        assert!((fade[2 * PAUSE_FADE - 2] - (0.4 + 0.4 / PAUSE_FADE as f32)).abs() < 1e-4,
+            "last fade frame reaches music+ambience plus 1/PAUSE_FADE, got {}", fade[2 * PAUSE_FADE - 2]);
+
+        // After the fade-out, held buses are silent (0) and unpaused music+ambience stay steady at 0.4.
+        let mut held = [0.0f32; 512];
+        assert_eq!(q.fill(&mut held), 256);
+        for f in held.as_chunks::<2>().0 {
+            assert!((f[0] - 0.4).abs() < 1e-5, "music+ambience stay at 0.4 with no dip, got {}", f[0]);
+        }
+
+        // The feeder plans frames only for unpaused buses (music & ambience) and 0 for paused buses.
+        let plan = q.plan().expect("buses enabled");
+        assert!(plan[MUSIC] > 0 && plan[AMBIENCE] > 0, "unpaused buses still plan frames: {plan:?}");
+        assert_eq!([plan[VOICE], plan[EFFECTS], plan[MOVIE]], [0, 0, 0], "paused buses plan 0 frames: {plan:?}");
+        q.push_buses(&bus_blocks(&plan, levels));
+
+        // Resume: voice, effects and movie fade back in from 0 to 0.4 while music+ambience never dip.
+        q.set_paused_buses(0);
+        let mut back = [0.0f32; 2 * PAUSE_FADE + 64];
+        assert_eq!(q.fill(&mut back), PAUSE_FADE + 32);
+        assert!((back[0] - (0.4 + 0.4 / PAUSE_FADE as f32)).abs() < 1e-4, "fade-in starts smoothly from 0.4, got {}", back[0]);
+        assert!((back[2 * PAUSE_FADE] - 0.8).abs() < 1e-5, "all five buses return to 0.8, got {}", back[2 * PAUSE_FADE]);
+    }
+
+    /// Lane B356: toggling a partial bus pause mid-fade carries the held buses' gain without a step, and music never dips.
+    #[test]
+    fn a_per_bus_pause_toggled_mid_fade_has_no_step_and_music_never_dips() {
+        use crate::buses::VOICE_MASK;
+        let q = running_queue();
+        let levels = [0.3, 0.0, 0.4, 0.0, 0.0];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut warm = [0.0f32; 64];
+        q.fill(&mut warm);
+
+        q.set_paused_buses(VOICE_MASK);
+        let mut half = [0.0f32; PAUSE_FADE];
+        q.fill(&mut half);
+        let last_out = half[PAUSE_FADE - 2];
+        #[allow(clippy::cast_precision_loss)]
+        let expected_mid = 0.3 + 0.4 * (PAUSE_FADE / 2 + 1) as f32 / PAUSE_FADE as f32;
+        assert!((last_out - expected_mid).abs() <= 0.4 * 2.0 / PAUSE_FADE as f32,
+            "voice halfway faded over steady 0.3 music: expected ~{expected_mid}, got {last_out}");
+
+        q.set_paused_buses(0);
+        let mut back = [0.0f32; 4];
+        q.fill(&mut back);
+        assert!((back[0] - last_out).abs() <= 0.4 * 2.0 / PAUSE_FADE as f32,
+            "mid-fade resume step: out {last_out}, back {}", back[0]);
+
+        q.set_paused_buses(VOICE_MASK);
+        let mut again = [0.0f32; 4];
+        q.fill(&mut again);
+        assert!((again[0] - back[2]).abs() <= 0.4 * 2.0 / PAUSE_FADE as f32,
+            "mid-fade re-pause step: in {}, out again {}", back[2], again[0]);
+    }
+
+    /// Lane B356: Esc (non-music) + Minimize (all) goes completely silent; releasing Minimize while Esc stays open
+    /// restores music only, leaving voice/effects/movie held.
+    #[test]
+    fn overlapping_esc_and_minimize_masks_restore_music_only() {
+        use crate::buses::{ALL_MASK, NON_MUSIC_MASK, VOICE};
+        let q = running_queue();
+        let levels = [0.3, 0.0, 0.4, 0.0, 0.0];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut warm = [0.0f32; 64];
+        q.fill(&mut warm);
+
+        // 1. Esc opens (non-music paused): music stays at 0.3, voice fades to 0.
+        q.set_paused_buses(NON_MUSIC_MASK);
+        let mut buf = [0.0f32; 2 * PAUSE_FADE + 64];
+        q.fill(&mut buf);
+        assert!((buf[2 * PAUSE_FADE] - 0.3).abs() < 1e-5, "Esc keeps music playing: {}", buf[2 * PAUSE_FADE]);
+
+        // 2. Minimize joins (all paused): music fades out to 0 too, feeder stops mixing.
+        q.set_paused_buses(ALL_MASK);
+        assert!(q.feed_queued() >= audio_target(), "all-bus pause stops the feeder");
+        q.fill(&mut buf);
+        let mut silent = [1.0f32; 256];
+        assert_eq!(q.fill(&mut silent), 0);
+        assert_eq!(silent, [0.0; 256], "completely silent when minimized + Esc");
+
+        // 3. Minimize releases while Esc stays open (back to NON_MUSIC_MASK): music fades back in to 0.3, voice stays 0.
+        q.set_paused_buses(NON_MUSIC_MASK);
+        q.fill(&mut buf);
+        assert!(buf[0] > 0.0 && buf[0] < 0.3, "music fades back in smoothly: {}", buf[0]);
+        assert!((buf[2 * PAUSE_FADE] - 0.3).abs() < 1e-5, "only music returns while Esc is open: {}", buf[2 * PAUSE_FADE]);
+        let plan = q.plan().expect("buses enabled");
+        assert_eq!(plan[VOICE], 0, "voice stays held while Esc is open");
+
+        // 4. Esc releases (0): voice fades back in, total returns to 0.7.
+        q.set_paused_buses(0);
+        q.fill(&mut buf);
+        assert!((buf[2 * PAUSE_FADE] - 0.7).abs() < 1e-5, "voice returns after Esc closes: {}", buf[2 * PAUSE_FADE]);
+    }
+
+    /// Lane B356: while the Esc menu holds the movie bus (and music plays on), heard_frames stays frozen so movie
+    /// picture and sound stay in lockstep.
+    #[test]
+    fn movie_bus_holds_and_heard_frames_stays_frozen_while_music_plays() {
+        use crate::buses::{MOVIE, MUSIC, NON_MUSIC_MASK};
+        let q = running_queue();
+        let levels = [0.2, 0.0, 0.0, 0.0, 0.4];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut out = [0.0f32; 2 * 512];
+        q.fill(&mut out);
+
+        q.set_paused_buses(NON_MUSIC_MASK);
+        let mut fade = [0.0f32; 2 * PAUSE_FADE];
+        q.fill(&mut fade);
+        let heard_paused = q.heard_frames();
+
+        // Play 10 blocks of music while the movie bus is held.
+        for _ in 0..10 {
+            let plan = q.plan().expect("buses enabled");
+            assert_eq!(plan[MOVIE], 0);
+            assert!(plan[MUSIC] > 0);
+            q.push_buses(&bus_blocks(&plan, levels));
+            let mut pull = [0.0f32; 2 * 1600];
+            assert_eq!(q.fill(&mut pull), 1600);
+            assert!((pull[0] - 0.2).abs() < 1e-5, "music plays while movie holds");
+        }
+        assert!((q.heard_frames() - heard_paused).abs() < 1e-6,
+            "movie heard_frames stayed frozen ({heard_paused} vs {}) while music played", q.heard_frames());
+
+        // Resume: movie heard_frames advances again.
+        q.set_paused_buses(0);
+        let mut resume = [0.0f32; 2 * 1024];
+        q.fill(&mut resume);
+        assert!(q.heard_frames() > heard_paused + 500.0, "movie heard_frames resumes after Esc closes");
+    }
+
+    /// Lane B356: at game speed > 1x with Music speed = Game speed, music keeps playing at the pre-pause rate while
+    /// stretched voice/effects stay completely frozen under the Esc menu.
+    #[test]
+    fn music_at_game_speed_keeps_pre_pause_rate_while_stretched_buses_freeze() {
+        use crate::buses::{EFFECTS, MUSIC, NON_MUSIC_MASK, VOICE};
+        struct ResetRealtime;
+        impl Drop for ResetRealtime {
+            fn drop(&mut self) {
+                crate::buses::set_realtime(MUSIC, true);
+            }
+        }
+        let _reset = ResetRealtime;
+        let q = running_queue();
+        crate::buses::set_realtime(MUSIC, false);
+        // Prime BusMix at rate 2.0 by driving StretchState directly through plan/push_buses.
+        let mut at = [0u64; crate::buses::COUNT];
+        let mut make_tones = |plan: &[usize; crate::buses::COUNT]| -> [Vec<f32>; crate::buses::COUNT] {
+            let hz = [220.0, 0.0, 150.0, 440.0, 0.0];
+            std::array::from_fn(|b| {
+                let n = plan[b];
+                let mut v = Vec::with_capacity(2 * n);
+                for i in 0..n {
+                    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+                    let x = if hz[b] > 0.0 {
+                        0.2 * (2.0 * std::f64::consts::PI * hz[b] * (at[b] + i as u64) as f64 / 48_000.0).sin() as f32
+                    } else {
+                        0.0
+                    };
+                    v.push(x);
+                    v.push(x);
+                }
+                at[b] += n as u64;
+                v
+            })
+        };
+        // Lock the pre-pause rate to 2.0 (simulating running at 2x game speed).
+        {
+            let mut st = lock(&q.stretch);
+            st.last = 2.0;
+        }
+        // Run several blocks at 2x before opening Esc (with rate held at 2.0 via BusMix directly or paused).
+        // Simulate opening Esc immediately while st.last == 2.0 and filling via plan/push_buses.
+        // First push 8 blocks at 2.0 with nothing paused by setting up pre-pause state.
+        for _ in 0..8 {
+            let plan = {
+                let mut st = lock(&q.stretch);
+                st.last = 2.0;
+                st.buses.plan(2.0)
+            };
+            let bufs = make_tones(&plan);
+            q.push_buses(&bufs);
+        }
+        let mut pull = [0.0f32; 2 * 512];
+        q.fill(&mut pull);
+
+        // Open Esc (non-music paused): game updates stop, so plan() must keep st.last == 2.0!
+        q.set_paused_buses(NON_MUSIC_MASK);
+        let before = q.stretch_stats();
+        let voice_before = before.buses[VOICE];
+        let effects_before = before.buses[EFFECTS];
+
+        let mut music_mixed = 0usize;
+        let mut music_out = 0usize;
+        for _ in 0..20 {
+            let plan = q.plan().expect("buses enabled");
+            assert_eq!(plan[MUSIC], crate::buses::BLOCK, "music still mixes full blocks at 2x");
+            assert_eq!(plan[VOICE], 0, "voice stays frozen");
+            assert_eq!(plan[EFFECTS], 0, "effects stay frozen");
+            music_mixed += plan[MUSIC];
+            let bufs = make_tones(&plan);
+            q.push_buses(&bufs);
+            let mut drain = [0.0f32; 2 * 800];
+            music_out += q.fill(&mut drain);
+        }
+        let after = q.stretch_stats();
+        crate::buses::set_realtime(MUSIC, true);
+
+        assert!((after.rate - 2.0).abs() < 1e-6, "rate stayed at 2.0 under Esc, got {}", after.rate);
+        assert_eq!(after.buses[VOICE].mixed, voice_before.mixed, "voice mixed did not move");
+        assert_eq!(after.buses[VOICE].emitted, voice_before.emitted, "voice emitted did not move");
+        assert_eq!(after.buses[VOICE].held, voice_before.held, "voice stretcher did not move");
+        assert_eq!(after.buses[EFFECTS].mixed, effects_before.mixed, "effects mixed did not move");
+        assert_eq!(after.buses[EFFECTS].emitted, effects_before.emitted, "effects emitted did not move");
+        // At 2x, music_mixed (20 * 1600 = 32000) is ~2x music_out (~16000).
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = music_mixed as f64 / music_out.max(1) as f64;
+        assert!(ratio > 1.7 && ratio < 2.3, "music played at ~2x rate: mixed {music_mixed}, out {music_out} (ratio {ratio:.2})");
+    }
+
+    /// Lane B356: opening and closing Esc repeatedly keeps per-bus ring lengths aligned without underruns or drops.
+    #[test]
+    fn repeated_esc_open_close_keeps_bus_rings_aligned() {
+        use crate::buses::NON_MUSIC_MASK;
+        let q = running_queue();
+        let levels = [0.25, 0.1, 0.2, 0.15, 0.0];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut pull = [0.0f32; 2 * 1024];
+        q.fill(&mut pull);
+
+        for _ in 0..10 {
+            q.set_paused_buses(NON_MUSIC_MASK);
+            for k in 0..3 {
+                while q.feed_queued() < audio_target() {
+                    let plan = q.plan().expect("buses enabled");
+                    q.push_buses(&bus_blocks(&plan, levels));
+                }
+                q.fill(&mut pull);
+                if k == 2 {
+                    assert!((pull[0] - 0.35).abs() < 1e-4, "music+ambience stay at 0.35 while paused, got {}", pull[0]);
+                }
+            }
+            q.set_paused_buses(0);
+            for _ in 0..3 {
+                while q.feed_queued() < audio_target() {
+                    let plan = q.plan().expect("buses enabled");
+                    q.push_buses(&bus_blocks(&plan, levels));
+                }
+                q.fill(&mut pull);
+            }
+        }
+        assert_eq!(q.underruns(), 0, "no underruns across 10 Esc cycles");
+        assert_eq!(q.stats().dropped, 0, "no dropped frames across 10 Esc cycles");
+    }
+
+    /// Lane B356 review: pausing MOVIE alone while VOICE plays must keep `heard_frames` frozen to `MOVIE`'s ring.
+    #[test]
+    fn movie_only_pause_freezes_heard_frames_while_voice_plays() {
+        use crate::buses::{MOVIE_MASK, VOICE};
+        let q = running_queue();
+        let levels = [0.1, 0.0, 0.25, 0.0, 0.4];
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, levels));
+        }
+        let mut pull = [0.0f32; 2 * 512];
+        q.fill(&mut pull);
+
+        q.set_paused_buses(MOVIE_MASK);
+        let mut fade = [0.0f32; 2 * PAUSE_FADE];
+        q.fill(&mut fade);
+        let heard_paused = q.heard_frames();
+
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            assert!(plan[VOICE] > 0, "voice stays unpaused");
+            q.push_buses(&bus_blocks(&plan, levels));
+            let mut drain = [0.0f32; 2 * 1024];
+            q.fill(&mut drain);
+        }
+        assert!(
+            (q.heard_frames() - heard_paused).abs() < 1e-6,
+            "heard_frames drifted while MOVIE was paused: {heard_paused} -> {}",
+            q.heard_frames()
+        );
+    }
+
+    /// Lane B356 review: a full all-bus pause (e.g. --esc-music=pause or Pause while minimized) stops the feeder from
+    /// calling `plan()` while paused; resuming must still re-base `GameRate` without falsely stalling back to 1×.
+    #[test]
+    fn full_bus_pause_resumes_game_rate_without_stall_dip() {
+        use crate::buses::ALL_MASK;
+        struct ResetStretch;
+        impl Drop for ResetStretch {
+            fn drop(&mut self) {
+                crate::stretch::set_requested(1.0);
+            }
+        }
+        let _reset = ResetStretch;
+        let q = running_queue();
+        crate::stretch::set_requested(2.0);
+        // Prime the ring so stretch_may_start allows 2× and prime GameRate with a 2× measurement at t=0..0.3s.
+        for _ in 0..4 {
+            let plan = q.plan().expect("buses enabled");
+            q.push_buses(&bus_blocks(&plan, [0.1; crate::buses::COUNT]));
+        }
+        let updates = crate::media::updates();
+        {
+            let mut st = lock(&q.stretch);
+            st.start = Instant::now() - std::time::Duration::from_millis(350);
+            st.rate = crate::stretch::GameRate::default();
+            let _ = st.rate.observe(2.0, updates, 0.0, 0.0);
+            let measured_rate = st.rate.observe(2.0, updates.wrapping_add(18), 0.6, 0.3);
+            assert!(measured_rate > 1.8, "primed at ~2×, got {measured_rate}");
+            st.last = measured_rate;
+        }
+        // Full all-bus pause: feeder does not call plan() during the pause.
+        q.set_paused_buses(ALL_MASK);
+        // Wait past GameRate::STALL (0.25 s) without calling plan().
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        q.set_paused_buses(0);
+        let _ = q.plan().expect("buses enabled");
+        let after_rate = q.stretch_rate();
+        assert!(
+            after_rate > 1.7,
+            "full pause resume should preserve ~2× rate instead of stalling to 1× (got {after_rate})"
+        );
     }
 
     #[test]
