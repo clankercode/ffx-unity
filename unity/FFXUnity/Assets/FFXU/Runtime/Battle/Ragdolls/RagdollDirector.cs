@@ -44,6 +44,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         internal static bool? Forced;
 
         private readonly bool? _argument;
+        /// <summary>Lane B345: <c>--ragdoll-medium=air|water</c> (null: the battle's own underwater flag).</summary>
+        private readonly string? _forcedMedium;
         private readonly List<RagdollBody> _bodies = new(4);
         private readonly Dictionary<ushort, Pusher> _pushers = new();
         /// <summary>
@@ -248,6 +250,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
         {
             string? arg = GameSettings.Arg("ragdolls");
             _argument = arg is "on" or "On" or "true" ? true : arg is "off" or "Off" or "false" ? false : null;
+            // lane B345 dev switches: the medium (air, water; else the battle's own flag) and the joints' rest (fall: before B345)
+            _forcedMedium = GameSettings.Arg("ragdoll-medium") is "air" or "water" ? GameSettings.Arg("ragdoll-medium") : null;
+            RagdollRig.LegacyFallRest = GameSettings.Arg("ragdoll-rest") == "fall";
             ConfigurePhysics();
         }
 
@@ -397,6 +402,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             {
                 long t0 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 foreach (var pusher in _pushers.Values) if (pusher.Rig.Awake) pusher.Rig.Follow(k == 1, (float)k / steps);
+                // lane B345: each limp body's time since its fall, and its joints' limits easing from the fall pose's
+                foreach (var body in _bodies)
+                    if (body.Rig is { } limp && !body.Returning && limp.Broken == null) { body.Age += RagdollClock.Step; limp.Ease(RagdollClock.Step); }
                 Bounds();
                 if (RagdollGuard.Verify) VerifyStep(s.Update, k);
                 long t1 = Measure ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
@@ -554,9 +562,14 @@ namespace FFXU.Runtime.Battle.Ragdolls
             // the limp rig is made where it is: the two never share a step or a broad phase. Pushers() brings it back
             // once the fighter stands again.
             if (_pushers.TryGetValue(a.Slot, out var own)) own.Rig.Park();
-            var rig = new RagdollRig(plan, body.Bones, _world!.transform, false, BodyMass, _material);
+            // lane B345: the joints about the model's rest pose (its bones' local rest, read with the skeleton): a fighter
+            // that falls curled (a low-HP kneel, a hit) unfolds instead of lying curled for good
+            var rig = new RagdollRig(plan, body.Bones, _world!.transform, false, BodyMass, _material, _rests);
             if (rig.Broken != null) { Refuse(a.Slot, a.Id, a.Model, rig.Broken); rig.Destroy(); return false; }
             body.Rig = rig;
+            // lane B345: what it falls through, from the battle's own underwater flag (one rule for every battle)
+            rig.SetMedium(RagdollMedium.For(BattleData.Shared.View.Water, _forcedMedium));
+            body.Age = 0;
             // what the body was doing (the game's own motion of its root), and a stagger away from the attacker (or fiends)
             var velocity = Vector3.zero;
             if (view.Previous is { } prev && FindActor(prev, a.Slot, a.Id) is { } before && view.Interpolates(before, a))
@@ -580,7 +593,9 @@ namespace FFXU.Runtime.Battle.Ragdolls
             _justFell = true;
             Falls++;
             Debug.Log($"ffx ragdolls: {a.Model}#{a.Slot} (battler {battler}) falls at update {s.Update}: {plan.Bodies.Length} bodies, size {rig.Size:F1}, "
-                + $"floor {body.Floor:F2}, from {root.position:F1}{(body.WeaponCount > 0 ? $", holding {WeaponNames(body)}" : "")}"
+                + $"floor {body.Floor:F2}, from {root.position:F1}{(body.WeaponCount > 0 ? $", holding {WeaponNames(body)}" : "")}; "
+                + $"{(rig.FromRest ? "joints about the rest pose" : "joints about the fall pose")}{(rig.Easing ? $", limits eased from the fall's over {RagdollRig.EaseTime:F1} s" : "")}, "
+                + $"through {rig.Medium}"
                 + $"{((SimulatedKo & 1u << battler) != 0 ? " (a drawing-only KO of the self-check; the game's fighter is not KO'd)" : "")}");
             return true;
         }
@@ -751,13 +766,42 @@ namespace FFXU.Runtime.Battle.Ragdolls
                 }
                 var pull = Vector3.zero;
                 if (d > _arenaRadius) pull += -out_ / d * ((d - _arenaRadius) * 40f);
-                if (hips.y > floor + 1.6f * rig.Size) pull += Vector3.down * Gravity;
+                var medium = rig.Medium;
+                if (hips.y > floor + medium.Ceiling * rig.Size) pull += Vector3.down * Gravity;
+                if (medium.Water) Float(body, rig, medium, hips.y - floor);
                 if (pull == Vector3.zero || RagdollGuard.On && !RagdollGuard.Speed(pull, RagdollGuard.MostSpeed)) continue;
                 foreach (var part in rig.Parts)
                 {
                     float outward = d > _arenaRadius ? Vector3.Dot(part.Body.linearVelocity, out_ / d) : 0;
                     part.Body.AddForce(pull - (outward > 0 ? out_ / d * (outward * 6f) : Vector3.zero), ForceMode.Acceleration);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Lane B345, each step under water: the body has no weight of its own; a soft spring holds its hips at its hover
+        /// height (what is left of its weight under it), and a slow drift and tumble, fading over the medium's settle
+        /// time, move it about. Once the drift has faded and the body hangs still at its height, nothing is added: it
+        /// sleeps where it floats (a sleeping body costs no solver time). No allocation.
+        /// </summary>
+        internal static void Float(RagdollBody body, RagdollRig rig, in RagdollMedium medium, float above)
+        {
+            float fade = medium.Fade(body.Age);
+            var hips = rig.Parts[0].Body;
+            float rising = hips.linearVelocity.y;
+            float target = medium.HoverHeight(rig.Size, body.Battler);
+            // settled: no force at all (no weight under water either), so the bodies can sleep where they float
+            if (fade <= 0 && Mathf.Abs(above - target) < .15f * rig.Size && Mathf.Abs(rising) < .05f * rig.Size) return;
+            float lift = medium.Lift(above, rising, rig.Size, body.Battler, Gravity);
+            var drift = fade > 0 ? medium.DriftAt(body.Age, body.Battler) * (fade * rig.Size) : Vector3.zero;
+            var tumble = fade > 0 ? medium.TumbleAt(body.Age, body.Battler) * fade : Vector3.zero;
+            var push = new Vector3(drift.x, lift + drift.y, drift.z);
+            if (RagdollGuard.On && (!RagdollGuard.Speed(push, RagdollGuard.MostSpeed) || !RagdollGuard.Speed(tumble, RagdollGuard.MostSpin))) return;
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var rb = rig.Parts[b].Body;
+                rb.AddForce(push, ForceMode.Acceleration);
+                if (b == 0 && fade > 0) rb.AddTorque(tumble, ForceMode.Acceleration);
             }
         }
 

@@ -20,6 +20,8 @@ namespace FFXU.Runtime.Battle.Ragdolls
         public uint KoUpdate;
         public Quaternion KoTurn = Quaternion.identity;
         public float Floor;
+        /// <summary>Lane B345: game seconds of physics since it fell (the water's drift fades over it).</summary>
+        public float Age;
 
         // ---- the way back ----
         public bool Returning;

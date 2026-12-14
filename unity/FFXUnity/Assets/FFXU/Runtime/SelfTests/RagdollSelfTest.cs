@@ -38,7 +38,7 @@ namespace FFXU.Runtime
     internal sealed class RagdollSelfTest : MonoBehaviour
     {
         private const int Confirm = 0x1c, Cancel = 0x2d, Up = 0xc8, Down = 0xd0, Right = 0xcd, F2 = 0x3c, F4 = 0x3e;
-        private enum Step { Field, Battle, Fall, Switch, Refall, Summon, Arrive, Dismiss, Back, Revive, Return, Finish, Cost, Done }
+        private enum Step { Field, Battle, Fall, Switch, Refall, Summon, Arrive, Dismiss, Back, Revive, Return, Finish, Cost, Census, Done }
         private Step _step;
         private readonly SelfTestProgress _stall = new("Ragdoll");
         private double _started, _since, _nextLog, _nextTap, _deadline;
@@ -81,6 +81,9 @@ namespace FFXU.Runtime
             _party = GameSettings.Arg("party") ?? "01000405ff020306";
             _ko = GameSettings.Int("ragdoll-ko", 0);
             _costSeconds = GameSettings.Int("ragdoll-cost", 0);
+            // lane B345: --ragdoll-census (each front-line fighter KO'd in turn, in the drawing only) or =low (first brought
+            // under half its HP by the party's own attacks, so it falls from its low-HP pose)
+            _census = GameSettings.Arg("ragdoll-census") is { } census ? census : GameSettings.Flag("ragdoll-census") ? "ko" : null;
             _started = Time.realtimeSinceStartupAsDouble;
             RagdollDirector.Forced = true;
             if (_clipDir != null || _costSeconds > 0) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = FrameRate; }
@@ -169,6 +172,13 @@ namespace FFXU.Runtime
                     Progress("waiting for the battle's first command window");
                     if (!s.World.Battle || world.MapLevel != s.World.Level || world.ModelsPending != 0 || s.Menus.BattleWindow == 0) break;
                     if (now - _since < 2) break;
+                    if (_census != null)
+                    {
+                        Debug.Log($"ffx selftest ragdolls: census ({_census}) from update {s.Update}: joints about the "
+                            + $"{(RagdollRig.LegacyFallRest ? "fall pose (--ragdoll-rest=fall, before B345)" : "rest pose")}, battle water bits {BattleData.Shared.View.Water}");
+                        Next(Step.Census, now);
+                        break;
+                    }
                     if (_costSeconds > 0)
                     {
                         RagdollDirector.SimulatedKo = 1u << 0 | 1u << 1 | 1u << 4;
@@ -439,6 +449,9 @@ namespace FFXU.Runtime
                 case Step.Cost:
                     Cost(director, s, now);
                     break;
+                case Step.Census:
+                    Census(host, world, director, s, now);
+                    break;
                 case Step.Done:
                 {
                     var (ms, most, frames, bytes, bytesMost) = director.TakeCost();
@@ -448,6 +461,183 @@ namespace FFXU.Runtime
                     break;
                 }
             }
+        }
+
+        // ---- lane B345: the census -------------------------------------------------------------------------------------
+
+        private string? _census;
+        private readonly List<int> _censusOrder = new();
+        private int _censusAt = -1, _censusPhase, _censusShots, _censusVictim = -1, _censusHits;
+        private double _censusLowAt = -1, _censusFellAt, _censusTargetAt = -1, _censusAimedAt = -10, _censusTapAt;
+        private string _censusSig = "";
+
+        /// <summary>
+        /// Lane B345 (<c>--ragdoll-census</c>, <c>=low</c>): each front-line party member KO'd in turn in the drawing only.
+        /// With <c>=low</c> each is first brought under half its HP by the party's own Attacks (the game's low-HP pose: Yuna
+        /// and Rikku kneel). For each body: its joints' bend from the rest pose (trunk and mean), how long it lies against
+        /// its rest length, its hips and lowest point above the floor, whether its hips are in the camera's view, and
+        /// pictures over its first 2.5 s and at rest. Then it is revived (drawing only) and the next falls.
+        /// </summary>
+        private void Census(GameHost host, StateView3D world, RagdollDirector director, Snapshot s, double now)
+        {
+            if (!s.World.Battle || s.Menus.BattleEnd.Open) { Finish(false, $"the battle ended during the census ({_censusAt + 1} of {_censusOrder.Count})"); return; }
+            if (_censusOrder.Count == 0)
+            {
+                foreach (var b in s.Battlers)
+                    if (b.Index < 3 && b.Exists && !b.Dead && BattleHudView.ActorOf(s, b.Index) is { } a && GameStateView.Drawn(a)) _censusOrder.Add(b.Index);
+                if (_censusOrder.Count == 0) { Finish(false, "no front-line fighter to census"); return; }
+                _censusPhase = _census == "low" ? 0 : 1;
+                Debug.Log($"ffx selftest ragdolls: census of battlers {string.Join(", ", _censusOrder)}");
+            }
+            if (_censusPhase == 0) { CensusLower(host, s, now); return; }
+            if (_censusAt < 0) _censusAt = 0;
+            int battler = _censusOrder[_censusAt];
+            var body = Body(director, battler);
+            switch (_censusPhase)
+            {
+                case 1:
+                    // KO it in the drawing; the shots follow its fall
+                    WaitOnGame(12);
+                    Progress($"census: battler {battler} falls");
+                    if (RagdollDirector.SimulatedKo != 1u << battler)
+                    {
+                        RagdollDirector.SimulatedKo = 1u << battler;
+                        Debug.Log($"ffx selftest ragdolls: census: battler {battler} KO'd in the drawing at update {s.Update} (HP {Hp(s, battler)} of {MaxHp(s, battler)})");
+                        _censusFellAt = 0; _censusShots = 0;
+                        break;
+                    }
+                    if (body?.Rig is not { } rig) { if (now - _since > 5) Finish(false, $"census: no ragdoll for battler {battler}"); break; }
+                    if (_censusFellAt == 0) _censusFellAt = now;
+                    double age = now - _censusFellAt;
+                    // pictures over the first 2.5 s (the fall, the float), then at rest
+                    if (_censusShots < 5 && age >= .1 + .5 * _censusShots) { Shot($"census-b{battler}-{_censusShots * 500:0000}ms", s); _censusShots++; }
+                    bool water = rig.Medium.Water;
+                    // at rest: barely moving, 3 s in (under water: once its drift has faded, the medium's settle time)
+                    double settle = water ? rig.Medium.Settle + 1 : 3;
+                    if (age < settle || body.LastMotion > 3f) { if (age > settle + 10) Finish(false, $"census: battler {battler} never came to rest ({body.LastMotion:F1} units/s)"); break; }
+                    CensusLine(world, director, s, body, rig, battler);
+                    Shot($"census-b{battler}-rest", s);
+                    RagdollDirector.SimulatedKo = 0;
+                    _censusPhase = 2; _since = now; _deadline = 0;
+                    break;
+                case 2:
+                    WaitOnGame(10);
+                    Progress($"census: battler {battler} handed back");
+                    if (body != null) break;
+                    _censusAt++;
+                    _censusPhase = 1; _since = now; _deadline = 0;
+                    if (_censusAt >= _censusOrder.Count)
+                    {
+                        Debug.Log($"ffx selftest ragdolls: census done: {_censusOrder.Count} fighter(s)");
+                        Next(Step.Done, now);
+                    }
+                    break;
+            }
+        }
+
+        private void CensusLine(StateView3D world, RagdollDirector director, Snapshot s, RagdollBody body, RagdollRig rig, int battler)
+        {
+            rig.Bend(out float mean, out float trunk, out float most);
+            float spread = rig.Spread();
+            float over = rig.Over(out int worst);
+            var hips = rig.Hips(1);
+            float above = hips.y - body.Floor, lowest = rig.Lowest() - body.Floor;
+            var d = hips - director.Arena.Centre; d.y = 0;
+            float inside = director.Arena.Radius - d.magnitude;
+            bool inView = false;
+            if (StateView3D.ClassicCamera is { } cam)
+            {
+                var v = cam.WorldToViewportPoint(hips);
+                inView = v.z > 0 && v.x > 0 && v.x < 1 && v.y > 0 && v.y < 1;
+            }
+            int hp = Hp(s, battler), max = MaxHp(s, battler);
+            bool low = hp > 0 && max > 0 && 2 * hp < max;
+            Debug.Log($"ffx selftest ragdolls: census {body.Model.Name} battler {battler}: HP {hp}/{max}{(low ? " (low)" : "")}, joints about the "
+                + $"{(rig.FromRest ? "rest" : "fall")} pose, through {(rig.Medium.Water ? "water" : "air")}: most past its limits {over:F1}° ({rig.PartName(worst)}), trunk bend {trunk:F1}°, "
+                + $"mean {mean:F1}°, most {most:F1}°, "
+                + $"lying {spread:F2} of its length, hips {above:F1} above the floor, lowest {lowest:F1}, {inside:F1} inside the arena, "
+                + $"{(inView ? "in" : "OUT OF")} the camera's view, size {rig.Size:F1}");
+            if (RagdollRig.LegacyFallRest) return;
+            // the rules (B345): every joint unfolded to within its own limits about the rest pose (a few degrees of the
+            // solver's give); under water it hangs off the floor and in the camera's view; in air it lies on the floor
+            Verdict(over < 10f, $"census {body.Model.Name}{(low ? " at low HP" : "")}: not curled (most past its limits about the rest pose "
+                + $"{over:F1}° at {rig.PartName(worst)}, under 10)");
+            if (rig.Medium.Water)
+                Verdict(lowest > .05f * rig.Size && above < 1.6f * rig.Size && inView && inside > 0,
+                    $"census {body.Model.Name} under water: floats off the floor (lowest {lowest:F1}, hips {above:F1}), in view and in the arena");
+            else
+                Verdict(Mathf.Abs(lowest) < 2.5f && inside > 0, $"census {body.Model.Name} in air: on the floor (lowest {lowest:F1}) inside the arena");
+        }
+
+        /// <summary>Census =low: the party's own Attacks bring each front-line fighter under half its HP (none KO'd).</summary>
+        private void CensusLower(GameHost host, Snapshot s, double now)
+        {
+            var ui = UI.Ui.Instance;
+            var data = BattleData.Shared;
+            if (ui?.Battle == null) { Finish(false, "census: no battle UI"); return; }
+            int need = -1;
+            foreach (int i in _censusOrder)
+            {
+                foreach (var b in s.Battlers)
+                    if (b.Index == i && b.Exists && !b.Dead && 2 * b.Hp >= b.MaxHp && need < 0) need = i;
+            }
+            foreach (int i in _censusOrder)
+                foreach (var b in s.Battlers)
+                    if (b.Index == i && b.Dead) { Finish(false, $"census: battler {i} KO'd by the game while its HP was brought down"); return; }
+            string sig = $"{need}:{s.Menus.BattleWindow}:{s.Menus.BattleDepth}:{s.Menus.BattleTarget.Open}:{data.View.ActingActor}:{s.Messages.Count}:{_censusHits}";
+            if (sig != _censusSig) { _censusSig = sig; _motion++; }
+            WaitOnGame(180);
+            Progress($"census: bringing HP down ({_censusHits} hit(s); battler {need} next)");
+            if (s.Messages.Count > 0) { if (now >= _censusTapAt) { host.Tap(Confirm); _censusTapAt = now + .25; } return; }
+            if (s.Menus.BattleTarget.Open && ui.Battle.TargetOpen)
+            {
+                if (_censusTargetAt < 0) { _censusTargetAt = now; return; }
+                if (_censusVictim >= 0 && now - _censusTargetAt > .25 && now - _censusAimedAt > 1.5)
+                {
+                    _censusAimedAt = now; _censusHits++;
+                    Debug.Log($"ffx selftest ragdolls: census: hit {_censusHits} on battler {_censusVictim} (HP {Hp(s, _censusVictim)}/{MaxHp(s, _censusVictim)})");
+                    data.PickTarget?.Invoke(_censusVictim, true);
+                }
+                return;
+            }
+            _censusTargetAt = -1; _censusAimedAt = -10;
+            if (s.Menus.BattleWindow == 0 || s.Menus.BattleDepth != 0 || data.View.ActingActor != BattleView.NoActor || !ui.Battle.PanelOpen) return;
+            if (need < 0)
+            {
+                // a moment for the game to blend each into its low-HP pose
+                if (_censusLowAt < 0)
+                {
+                    _censusLowAt = now;
+                    Debug.Log($"ffx selftest ragdolls: census: every front-line fighter under half its HP after {_censusHits} hit(s); settling into the low-HP pose");
+                }
+                if (now - _censusLowAt < 1.5) return;
+                Shot("census-low-hp", s);
+                _censusPhase = 1; _since = now; _deadline = 0;
+                return;
+            }
+            if (_censusHits > 60) { Finish(false, $"census: 60 hits and battler {need} still over half its HP"); return; }
+            int actor = data.View.List.Actor;
+            // the party's own Attack on the fighter still over half (never on itself: then a fiend, to pass the turn)
+            _censusVictim = need != actor ? need : -1;
+            if (_censusVictim < 0) foreach (var b in s.Battlers) if (b.Exists && !b.Dead && b.Index >= BattlerInfo.FirstMonster) { _censusVictim = b.Index; break; }
+            if (now >= _censusTapAt)
+            {
+                if (ui.Battle.Commands.Cursor > 0) host.Tap(CommandList.Up);
+                else host.Tap(Confirm);
+                _censusTapAt = now + .25;
+            }
+        }
+
+        private RagdollBody? Body(RagdollDirector director, int battler)
+        {
+            foreach (var b in director.Bodies) if (b.Battler == battler) return b;
+            return null;
+        }
+
+        private static int MaxHp(Snapshot s, int battler)
+        {
+            foreach (var b in s.Battlers) if (b.Index == battler) return b.MaxHp;
+            return -1;
         }
 
         private bool _pushedShot;
