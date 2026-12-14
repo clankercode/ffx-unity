@@ -74,11 +74,18 @@ namespace FFXU.Modding
             ui.Set("settings", DynValue.NewCallback((c, a) => SettingsDefCall(m, a), "settings"));
         }
 
-        private void StopApi14(Mod m)
+        private void StopApi14(Mod m, bool keepSettings = false)
         {
             HudClearMod(m);
             _claims.ClearMod(m.Id);
-            if (m.SettingDefs.Count > 0)
+            if (keepSettings)
+            {
+                // Lane B357: keep declared setting definitions and current values when the player turns a mod off
+                // so an open settings panel remains inspectable and editable (with the off-mod warning) while dropping
+                // every MoonSharp closure so no script state leaks.
+                for (int i = 0; i < m.SettingDefs.Count; i++) m.SettingDefs[i].OnChange = null;
+            }
+            else if (m.SettingDefs.Count > 0)
             {
                 m.SettingDefs.Clear();
                 SettingsVersion++;
@@ -666,12 +673,58 @@ namespace FFXU.Modding
             }
         }
 
+        /// <summary>Returns the current option index for a Bool (0=Off, 1=On) or Choice setting, or 0 if not found.</summary>
+        public int GetModSettingIndex(string modId, string key)
+        {
+            var m = Find(modId);
+            if (m == null) return 0;
+            ModSettingDef def = null;
+            for (int i = 0; i < m.SettingDefs.Count; i++) if (m.SettingDefs[i].Key == key) { def = m.SettingDefs[i]; break; }
+            if (def == null) return 0;
+            object val = m.Settings != null && m.Settings.TryGetValue(key, out var cur) ? cur : def.DefaultValue;
+            switch (def.Kind)
+            {
+                case ModSettingKind.Bool: return val is bool b && b ? 1 : 0;
+                case ModSettingKind.Choice:
+                {
+                    int idx = def.Choices.IndexOf(val?.ToString() ?? "");
+                    return idx >= 0 ? idx : 0;
+                }
+                default: return 0;
+            }
+        }
+
+        /// <summary>Sets a Bool (0=Off, 1=On) or Choice setting by index, persists it, and invokes on_change when running.</summary>
+        public bool SetModSettingIndex(string modId, string key, int index)
+        {
+            var m = Find(modId);
+            if (m == null || (!m.Running && (m.Enabled || m.SettingDefs.Count == 0))) return false;
+            ModSettingDef def = null;
+            for (int i = 0; i < m.SettingDefs.Count; i++) if (m.SettingDefs[i].Key == key) { def = m.SettingDefs[i]; break; }
+            if (def == null) return false;
+            m.Settings ??= new Dictionary<string, object>(StringComparer.Ordinal);
+            object next;
+            switch (def.Kind)
+            {
+                case ModSettingKind.Bool:
+                    next = index != 0;
+                    break;
+                case ModSettingKind.Choice:
+                    if (def.Choices.Count == 0) return false;
+                    next = def.Choices[Math.Max(0, Math.Min(def.Choices.Count - 1, index))];
+                    break;
+                default: return false;
+            }
+            SetModSetting(m, def, next);
+            return true;
+        }
+
         /// <summary>Steps one declared mod setting (-1 or +1), saves to <c>mod-settings/&lt;id&gt;.toml</c>, updates
-        /// <c>ffxu.settings</c>, and calls the mod's <c>on_change</c> callback.</summary>
+        /// <c>ffxu.settings</c>, and calls the mod's <c>on_change</c> callback (when running).</summary>
         public bool StepModSetting(string modId, string key, int dir)
         {
             var m = Find(modId);
-            if (m == null || !m.Running) return false;
+            if (m == null || (!m.Running && (m.Enabled || m.SettingDefs.Count == 0))) return false;
             ModSettingDef def = null;
             for (int i = 0; i < m.SettingDefs.Count; i++) if (m.SettingDefs[i].Key == key) { def = m.SettingDefs[i]; break; }
             if (def == null) return false;
@@ -712,7 +765,7 @@ namespace FFXU.Modding
         public bool SetModSettingValue(string modId, string key, object value)
         {
             var m = Find(modId);
-            if (m == null || !m.Running) return false;
+            if (m == null || (!m.Running && (m.Enabled || m.SettingDefs.Count == 0))) return false;
             ModSettingDef def = null;
             for (int i = 0; i < m.SettingDefs.Count; i++) if (m.SettingDefs[i].Key == key) { def = m.SettingDefs[i]; break; }
             if (def == null) return false;

@@ -47,7 +47,9 @@ namespace FFXU.Modding
         private bool _rescan, _loaded, _on;
         private long _lastUpdate = -1;
         private int _lastMap = -1, _pageVersion = -1, _actionsVersion = -1, _actionsHostVersion = -1, _settingsVersion = -1;
-        private readonly HashSet<string> _expandedSettings = new HashSet<string>(StringComparer.Ordinal);
+        private readonly List<ModCardSlot> _cardSlots = new List<ModCardSlot>();
+        private ModsPage.Row[] _footerRows;
+        private bool _cardsPublished;
         private bool _wasBattle, _readFirst;
         private double _battleStarted;
         private string _mapNameLanguage = "";
@@ -1531,91 +1533,187 @@ namespace FFXU.Modding
 
         // ---- the Mods page -----------------------------------------------------------------------------------------
 
+        private sealed class ModCardSlot
+        {
+            public string Id = "";
+            public ModHost.Mod Mod;
+            public ModsPage.ModCard Card;
+            public string SettingsSig = "";
+            public string OnFiles = "";
+            public string OffFiles = "";
+        }
+
+        private static readonly string[] BoolLabels = { "Off", "On" };
         private readonly Dictionary<string, string> _notes = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        private void EnsureFooterRows()
+        {
+            if (_footerRows != null) return;
+            _footerRows = new[]
+            {
+                new ModsPage.Row { Name = "Reload all mods", Read = () => _on ? "Reload" : "Mods are off", Change = _ => ReloadAll() },
+                new ModsPage.Row
+                {
+                    Name = "Mods folder",
+                    Read = () => "Open",
+                    Change = _ =>
+                    {
+                        try { Directory.CreateDirectory(Folder); }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                        Application.OpenURL("file://" + Folder);
+                    },
+                },
+            };
+        }
+
+        private bool ModSetMatches()
+        {
+            if (!_cardsPublished || _cardSlots.Count != _host.Mods.Count || ModsPage.Cards.Count != _cardSlots.Count) return false;
+            for (int i = 0; i < _cardSlots.Count; i++)
+                if (!string.Equals(_cardSlots[i].Id, _host.Mods[i].Id, StringComparison.Ordinal)
+                    || !ReferenceEquals(ModsPage.Cards[i], _cardSlots[i].Card)) return false;
+            return true;
+        }
+
+        private static string SettingsSignature(ModHost.Mod m)
+        {
+            var defs = m.DeclaredSettings;
+            if (defs.Count == 0) return "";
+            var sb = new System.Text.StringBuilder(defs.Count * 24);
+            for (int i = 0; i < defs.Count; i++)
+            {
+                var d = defs[i];
+                sb.Append(d.Key).Append('\x1f').Append(d.Label).Append('\x1f').Append((int)d.Kind).Append('\x1f');
+                for (int k = 0; k < d.ChoiceLabels.Count; k++) sb.Append(d.ChoiceLabels[k]).Append('\x1e');
+                sb.Append('\n');
+            }
+            return sb.ToString();
+        }
+
+        private ModsPage.ModSetting[] BuildModSettings(ModHost.Mod m)
+        {
+            var defs = m.DeclaredSettings;
+            if (defs.Count == 0) return Array.Empty<ModsPage.ModSetting>();
+            string modId = m.Id;
+            var list = new ModsPage.ModSetting[defs.Count];
+            for (int k = 0; k < defs.Count; k++)
+            {
+                var def = defs[k];
+                string key = def.Key;
+                ModsPage.SettingKind kind = def.Kind switch
+                {
+                    ModSettingKind.Bool => ModsPage.SettingKind.Bool,
+                    ModSettingKind.Choice => ModsPage.SettingKind.Choice,
+                    _ => ModsPage.SettingKind.Int,
+                };
+                string[] labels = def.Kind == ModSettingKind.Bool
+                    ? BoolLabels
+                    : def.Kind == ModSettingKind.Choice ? def.ChoiceLabels.ToArray() : Array.Empty<string>();
+                list[k] = new ModsPage.ModSetting
+                {
+                    Key = key,
+                    Label = def.Label,
+                    Description = def.Description ?? "",
+                    Kind = kind,
+                    Labels = labels,
+                    ReadIndex = () => _host.GetModSettingIndex(modId, key),
+                    WriteIndex = idx => _host.SetModSettingIndex(modId, key, idx),
+                    ReadText = () => _host.FormatModSetting(modId, key),
+                    Step = dir => _host.StepModSetting(modId, key, dir),
+                };
+            }
+            return list;
+        }
+
+        private void UpdateSlot(ModCardSlot slot, ModHost.Mod m)
+        {
+            slot.Mod = m;
+            bool mounted = Runtime.FileModDiscovery.MountedAtBoot(m.Id);
+            slot.OnFiles = mounted ? $"{m.FileCount} files" : $"{m.FileCount} files next start";
+            slot.OffFiles = mounted ? $"{m.FileCount} files until restart" : $"{m.FileCount} files";
+            bool metaChanged = slot.Card.Name != m.Name || slot.Card.Version != m.Version || slot.Card.Description != m.Description;
+            slot.Card.Name = m.Name;
+            slot.Card.Version = m.Version;
+            slot.Card.Description = m.Description;
+            string sig = SettingsSignature(m);
+            if (sig != slot.SettingsSig)
+            {
+                slot.SettingsSig = sig;
+                slot.Card.Settings = BuildModSettings(m);
+                slot.Card.SettingsRevision++;
+            }
+            else if (metaChanged)
+            {
+                slot.Card.SettingsRevision++;
+            }
+        }
+
+        private string PageStatusText()
+        {
+            int running = Running();
+            return !_on ? $"Mods are off for this run{(GameSettings.Flag("no-mods") ? " (--no-mods)" : UserSettings.Automated && UserSettings.Current.Mods ? " (an automated run)" : "")}."
+                : _host.Mods.Count == 0 ? $"No mods in {Folder}. A mod is a folder with mod.toml and Lua scripts (docs/modding.md)."
+                : $"{running} of {_host.Mods.Count} mods running, from {Folder}. A changed file reloads its mod.";
+        }
 
         private void PublishPage()
         {
             _pageVersion = _host.Version;
             _settingsVersion = _host.SettingsVersion;
-            var rows = new List<ModsPage.Row>();
+            EnsureFooterRows();
+            string status = PageStatusText();
+
+            // Lane B357: when the set of mods hasn't changed (e.g. toggling a mod on/off, a mod starting and declaring
+            // settings, or a runtime error), update the existing cards in place without bumping ModsPage.Version.
+            if (ModSetMatches())
+            {
+                for (int i = 0; i < _cardSlots.Count; i++)
+                    UpdateSlot(_cardSlots[i], _host.Mods[i]);
+                ModsPage.SetStatus(status);
+                ModsPage.NotifyCardStateChanged();
+                return;
+            }
+
+            _cardSlots.Clear();
+            var cards = new List<ModsPage.ModCard>(_host.Mods.Count);
             foreach (var m in _host.Mods)
             {
-                var mod = m;
                 string id = m.Id;
-                // review B134: a mod's game files are mounted once at boot (FileModDiscovery), so the switch says when its
-                // files differ from what the game reads now; the texts are made once per page, not per frame
-                bool mounted = Runtime.FileModDiscovery.MountedAtBoot(id);
-                string onFiles = mounted ? $"On · {m.FileCount} files" : $"On · {m.FileCount} files next start";
-                string offFiles = mounted ? $"Off · {m.FileCount} files until restart" : $"Off ({m.FileCount} files)";
-                rows.Add(new ModsPage.Row
+                var slot = new ModCardSlot { Id = id, Mod = m };
+                var card = new ModsPage.ModCard
                 {
-                    Name = string.IsNullOrEmpty(m.Version) ? m.Name : $"{m.Name}  {m.Version}",
-                    Read = () =>
+                    Id = id,
+                    Name = m.Name,
+                    Version = m.Version,
+                    Description = m.Description,
+                    IsEnabled = () => slot.Mod != null && slot.Mod.Enabled,
+                    IsRunning = () => slot.Mod != null && slot.Mod.Running,
+                    StatusBadge = () =>
                     {
+                        var mod = slot.Mod;
+                        if (mod == null) return "";
                         if (mod.Error.Length != 0) return "Error";
-                        if (!mod.Enabled) return mod.HasFiles ? offFiles : "Off";
-                        if (mod.HasFiles && (!mod.HasScript || mod.Running)) return onFiles;
-                        return mod.Running ? "On" : "On · next start";
+                        if (!mod.Enabled) return mod.HasFiles ? slot.OffFiles : "";
+                        if (mod.HasFiles && (!mod.HasScript || mod.Running)) return slot.OnFiles;
+                        return mod.Running ? "" : "Next start";
                     },
-                    Change = _ => Toggle(id),
-                    Note = () =>
+                    Error = () =>
                     {
-                        if (mod.Error.Length == 0) return null;
+                        var mod = slot.Mod;
+                        if (mod == null || mod.Error.Length == 0) return null;
                         if (!_notes.TryGetValue(id, out var note) || note.Length != 12 + mod.Error.Length || !note.EndsWith(mod.Error, StringComparison.Ordinal))
                             _notes[id] = note = "Last error: " + mod.Error;
                         return note;
                     },
-                });
-                // API 14 (lane B320): expandable per-mod settings declared via ffxu.ui.settings(...)
-                if (m.Running && m.DeclaredSettings.Count > 0)
-                {
-                    bool open = _expandedSettings.Contains(id);
-                    string modId = id;
-                    string countText = open ? "Hide" : $"{m.DeclaredSettings.Count} options";
-                    rows.Add(new ModsPage.Row
-                    {
-                        Name = $"  {m.Name} settings",
-                        Read = () => countText,
-                        Change = _ =>
-                        {
-                            if (_expandedSettings.Contains(modId)) _expandedSettings.Remove(modId);
-                            else _expandedSettings.Add(modId);
-                            PublishPage();
-                        },
-                    });
-                    if (open)
-                    {
-                        for (int k = 0; k < m.DeclaredSettings.Count; k++)
-                        {
-                            var def = m.DeclaredSettings[k];
-                            string key = def.Key;
-                            rows.Add(new ModsPage.Row
-                            {
-                                Name = "    " + def.Label,
-                                Read = () => _host.FormatModSetting(modId, key),
-                                Change = dir => _host.StepModSetting(modId, key, dir),
-                            });
-                        }
-                    }
-                }
+                    Toggle = () => Toggle(id),
+                };
+                slot.Card = card;
+                UpdateSlot(slot, m);
+                _cardSlots.Add(slot);
+                cards.Add(card);
             }
-            rows.Add(new ModsPage.Row { Name = "Reload all mods", Read = () => _on ? "Reload" : "Mods are off", Change = _ => ReloadAll() });
-            rows.Add(new ModsPage.Row
-            {
-                Name = "Mods folder",
-                Read = () => "Open",
-                Change = _ =>
-                {
-                    try { Directory.CreateDirectory(Folder); }
-                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
-                    Application.OpenURL("file://" + Folder);
-                },
-            });
-            int running = Running();
-            string status = !_on ? $"Mods are off for this run{(GameSettings.Flag("no-mods") ? " (--no-mods)" : UserSettings.Automated && UserSettings.Current.Mods ? " (an automated run)" : "")}."
-                : _host.Mods.Count == 0 ? $"No mods in {Folder}. A mod is a folder with mod.toml and Lua scripts (docs/modding.md)."
-                : $"{running} of {_host.Mods.Count} mods running, from {Folder}. A changed file reloads its mod.";
-            ModsPage.Set(rows, status);
+            _cardsPublished = true;
+            ModsPage.SetCards(cards, _footerRows, status);
         }
 
         private void Toggle(string id)

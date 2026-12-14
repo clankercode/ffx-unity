@@ -83,6 +83,8 @@ namespace FFXU.Runtime.UI
             internal PcMenuScaleRow Scale; // lane B273: the Interface scale slider
             internal PcMenuSubtitleScaleRow SubtitleScale; // lane B282: the Subtitle size slider
             internal PcMenuChoiceRow Choice; // lane B318: the button row (a button per choice)
+            internal PcMenuModCard ModCard; // lane B357: a Settings › Mods card (header or inner setting)
+            internal PcMenuModCard.SettingEntry ModSetting; // lane B357: non-null for an inner setting row
             internal string Name, Value, Text, Override;
             internal int Source;
             internal bool Pad, Enabled = true, BaseEnabled = true, IsVisible = true, CommandLine;
@@ -886,7 +888,11 @@ namespace FFXU.Runtime.UI
             if (!RowAvailable(row)) return;
             row.Change(step);
             if (_binding == null) Persist(row.Audio == null && row.Scale == null && row.SubtitleScale == null);
-            if (_page == ModsPageIndex && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); return; } // lane B62
+            if (_page == ModsPageIndex)
+            {
+                if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: _open, Now()); Refresh(ModsPageIndex, true); return; }
+                if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: _open, Now()); Refresh(ModsPageIndex, false); return; }
+            }
             // Only the changed page is re-read; bindings swap, so a binding change re-reads its whole page.
             Refresh(_page, false);
         }
@@ -896,7 +902,8 @@ namespace FFXU.Runtime.UI
             _game = game; _closeMenu = closeMenu;
             _run = UserSettings.Effective();
             if (DeveloperPageIndex >= 0 && _developerVersion != DeveloperPage.Version) { BuildDeveloperPage(); Refresh(DeveloperPageIndex, true); }
-            if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
+            if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: false, Now()); Refresh(ModsPageIndex, true); }
+            else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: false, Now()); Refresh(ModsPageIndex, false); }
             RefreshModKeys(); // lane B91
             // Values that change outside the menu (Show FPS on '-', the window mode, bindings) are read once per open.
             for (int i = 0; i < _pages.Length; i++) Refresh(i, false);
@@ -925,7 +932,7 @@ namespace FFXU.Runtime.UI
         }
         internal int PageCount => _pages.Length;
 
-        internal void Navigate(bool up, bool down, bool left, bool right, bool confirm)
+        internal void Navigate(bool up, bool down, bool left, bool right, bool confirm, bool toggle = false)
         {
             if (!_inRows)
             {
@@ -934,6 +941,7 @@ namespace FFXU.Runtime.UI
                 return;
             }
             var rows = _rows[_page];
+            if (rows.Count == 0) return;
             if (up || down)
             {
                 int n = rows.Count;
@@ -947,6 +955,26 @@ namespace FFXU.Runtime.UI
                 Highlight();
             }
             var row = rows[_row];
+            if (row.ModCard != null)
+            {
+                if (row.ModSetting == null)
+                {
+                    if (confirm) OnModCardToggle(row.ModCard);
+                    else if (right) SetModCardExpanded(row.ModCard, true);
+                    else if (left) SetModCardExpanded(row.ModCard, false);
+                    else if (toggle) OnModCardExpandToggle(row.ModCard);
+                }
+                else
+                {
+                    if (toggle)
+                    {
+                        SetModCardExpanded(row.ModCard, false);
+                    }
+                    else if (left || right) OnModSettingStep(row.ModCard, row.ModSetting, left ? -1 : 1);
+                    else if (confirm) OnModSettingStep(row.ModCard, row.ModSetting, 1);
+                }
+                return;
+            }
             if ((left || right) && row.Column >= 0) SwitchColumn(left ? -1 : 1);
             else if (left || right) Change(row, left ? -1 : 1);
             else if (confirm) Confirm(row);
@@ -1096,6 +1124,7 @@ namespace FFXU.Runtime.UI
                 else if (rows[i].Scale != null) rows[i].Scale.Select(selected);
                 else if (rows[i].SubtitleScale != null) rows[i].SubtitleScale.Select(selected);
                 else if (rows[i].Choice != null) rows[i].Choice.Select(selected); // lane B318
+                else if (rows[i].ModCard != null && rows[i].ModSetting == null) rows[i].ModCard.SelectHeader(selected);
                 else rows[i].Element.EnableInClassList("ui-row-selected", selected);
             }
         }
@@ -1672,43 +1701,424 @@ namespace FFXU.Runtime.UI
             if (_prefs.Glow && GameHost.Instance?.View.Current is { } s) ClassicMaterials.SetLook(s.Look);
         }
 
-        // ---- lane B62 (lua-mods): Settings › Mods ----
+        // ---- lane B62 / B357 (lua-mods / mods-ui): Settings › Mods ----
 
-        // The page's rows are the "Lua mods" switch and what the mod loader (FFXU.Modding) put in ModsPage: one row per
-        // mod (on, off or error, with its last error on a line under it), Reload all and the folder. Rebuilt when the
-        // loader's rows change (ModsPage.Version), read like the other pages' rows otherwise.
-        private int _modsVersion = -1;
+        // Fixed top controls ("Lua mods", status, "Mod actions", "Allow cheat mods"), an animated card container
+        // (one PcMenuModCard per mod, reconciled in place by Id), and footer rows ("Reload all mods", "Mods folder").
+        // Toggle and expand never bump ModsPage.Version and never destroy existing card VisualElements.
+        private int _modsVersion = -1, _modsCardStateVersion = -1;
+        private bool _modsShellBuilt, _modsAnimating;
         private Label _modsStatus;
-        private readonly List<(Func<string> Read, Label Label, string Shown)> _modNotes = new();
+        private VisualElement _modCardsHost, _modFooterHost;
+        private readonly List<Row> _modsTopRows = new();
+        private readonly List<PcMenuModCard> _modCards = new();
+        private readonly List<Row> _modsFooterRows = new();
+        private readonly HashSet<string> _expandedModIds = new(StringComparer.Ordinal);
+        private PcMenuModCard _scrollOpeningCard;
+        private double _lastTickNow;
+
+        private double Now() => _lastTickNow > 0 ? _lastTickNow : Time.realtimeSinceStartupAsDouble;
+
+        internal IReadOnlyList<PcMenuModCard> ModCardsForTest => _modCards;
+        internal int FocusedRowIndexForTest => _inRows ? _row : -1;
+        internal string FocusedRowNameForTest => _inRows && _row >= 0 && _row < _rows[_page].Count ? _rows[_page][_row].Name : "";
+        internal PcMenuModCard FocusedModCardForTest => _inRows && _row >= 0 && _row < _rows[_page].Count ? _rows[_page][_row].ModCard : null;
+        internal string FocusedModSettingKeyForTest => _inRows && _row >= 0 && _row < _rows[_page].Count ? _rows[_page][_row].ModSetting?.Key : null;
 
         private void BuildModsPage()
         {
-            int page = ModsPageIndex;
-            _modsVersion = ModsPage.Version;
-            bool keepRow = _page == page && _inRows;
-            int row = _row;
-            _pages[page].Clear(); _rows[page].Clear(); _modNotes.Clear();
-            Choice(page, "Lua mods", ModsSwitchText, _ => _prefs.Mods = !_prefs.Mods,
-                commandLine: GameSettings.Flag("no-mods") || GameSettings.Flag("mods"));
-            _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
-            // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
-            Choice(page, "Mod actions", ModActionsText, _ => OpenModActions?.Invoke(), enabledWhen: () => ModActions.Count > 0);
-            _modActionsRow = _rows[page][_rows[page].Count - 1];
-            Choice(page, "Allow cheat mods", () => _prefs.AllowCheatMods ? "On" : GameSettings.Flag("allow-cheat-mods") ? "On (this run)" : "Off",
-                _ => _prefs.AllowCheatMods = !_prefs.AllowCheatMods, commandLine: GameSettings.Flag("allow-cheat-mods"));
-            foreach (var mod in ModsPage.Rows)
+            if (!_modsShellBuilt)
             {
-                Choice(page, mod.Name, mod.Read, mod.Change);
-                if (mod.Note == null) continue;
-                var note = Ui.Label(_pages[page], "ui-copy", "");
-                note.style.color = new Color(1f, 0.62f, 0.55f);
-                note.style.marginLeft = 18;
-                note.style.display = DisplayStyle.None;
-                _modNotes.Add((mod.Note, note, null));
+                int page = ModsPageIndex;
+                _pages[page].Clear();
+                _rows[page].Clear();
+                _modsTopRows.Clear();
+                Choice(page, "Lua mods", ModsSwitchText, _ => _prefs.Mods = !_prefs.Mods,
+                    commandLine: GameSettings.Flag("no-mods") || GameSettings.Flag("mods"));
+                _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
+                _modsStatus = Ui.Label(_pages[page], "ui-copy", ModsPage.Status);
+                // lane B290: the mods' actions (the same page as Esc › Mods) and the cheat gate
+                Choice(page, "Mod actions", ModActionsText, _ => OpenModActions?.Invoke(), enabledWhen: () => ModActions.Count > 0);
+                _modActionsRow = _rows[page][_rows[page].Count - 1];
+                _modsTopRows.Add(_modActionsRow);
+                Choice(page, "Allow cheat mods", () => _prefs.AllowCheatMods ? "On" : GameSettings.Flag("allow-cheat-mods") ? "On (this run)" : "Off",
+                    _ => _prefs.AllowCheatMods = !_prefs.AllowCheatMods, commandLine: GameSettings.Flag("allow-cheat-mods"));
+                _modsTopRows.Add(_rows[page][_rows[page].Count - 1]);
+
+                _modCardsHost = new VisualElement { name = "mods-cards-host" };
+                _modCardsHost.AddToClassList("pc-mod-cards-host");
+                _pages[page].Add(_modCardsHost);
+
+                _modFooterHost = new VisualElement { name = "mods-footer-host" };
+                _modFooterHost.AddToClassList("pc-mod-footer-host");
+                _pages[page].Add(_modFooterHost);
+
+                Ui.Label(_pages[page], "ui-copy", "Mods are Lua scripts in the mods folder of FFXU's data folder. They read the game's state, "
+                    + "show a panel or a toast, and can change the game speed, pause or quick save. A broken mod stops alone; its error shows here.");
+                _modsShellBuilt = true;
             }
-            Ui.Label(_pages[page], "ui-copy", "Mods are Lua scripts in the mods folder of FFXU's data folder. They read the game's state, "
-                + "show a panel or a toast, and can change the game speed, pause or quick save. A broken mod stops alone; its error shows here.");
-            if (keepRow) { _row = Math.Min(row, Math.Max(0, _rows[page].Count - 1)); Highlight(); }
+            ReconcileModsPage(animate: false, Now());
+        }
+
+        private void CaptureModsFocus(out string cardId, out string settingKey, out string rowName)
+        {
+            cardId = null; settingKey = null; rowName = null;
+            if (_page != ModsPageIndex || !_inRows || _row < 0 || _row >= _rows[ModsPageIndex].Count) return;
+            var cur = _rows[ModsPageIndex][_row];
+            if (cur.ModCard != null)
+            {
+                cardId = cur.ModCard.Id;
+                settingKey = cur.ModSetting?.Key;
+            }
+            else
+            {
+                rowName = cur.Name;
+            }
+        }
+
+        private void ReconcileModsPage(bool animate, double now)
+        {
+            if (!_modsShellBuilt) { BuildModsPage(); return; }
+            CaptureModsFocus(out string focusCardId, out string focusSettingKey, out string focusRowName);
+            _modsVersion = ModsPage.Version;
+            _modsCardStateVersion = ModsPage.CardStateVersion;
+
+            // Support both structured ModsPage.Cards and legacy ModsPage.Set(rows, status).
+            IReadOnlyList<ModsPage.ModCard> incomingCards;
+            IReadOnlyList<ModsPage.Row> incomingFooter;
+            if (ModsPage.Cards.Count > 0 || ModsPage.FooterRows.Count > 0 || ModsPage.Rows.Count == 0)
+            {
+                incomingCards = ModsPage.Cards;
+                incomingFooter = ModsPage.FooterRows;
+            }
+            else
+            {
+                var wrapped = new List<ModsPage.ModCard>(ModsPage.Rows.Count);
+                for (int i = 0; i < ModsPage.Rows.Count; i++)
+                {
+                    var r = ModsPage.Rows[i];
+                    wrapped.Add(new ModsPage.ModCard
+                    {
+                        Id = "row-" + i,
+                        Name = r.Name ?? "",
+                        IsEnabled = () => !string.Equals(r.Read?.Invoke(), "Off", StringComparison.OrdinalIgnoreCase),
+                        IsRunning = () => string.Equals(r.Read?.Invoke(), "On", StringComparison.OrdinalIgnoreCase),
+                        Error = r.Note,
+                        Toggle = () => r.Change?.Invoke(1),
+                    });
+                }
+                incomingCards = wrapped;
+                incomingFooter = Array.Empty<ModsPage.Row>();
+            }
+
+            // 1. Mark removed cards as leaving (animated out when open, detached immediately when closed/initial).
+            for (int i = _modCards.Count - 1; i >= 0; i--)
+            {
+                var existing = _modCards[i];
+                if (existing.Leaving) continue;
+                bool keep = false;
+                for (int j = 0; j < incomingCards.Count; j++)
+                    if (incomingCards[j].Id == existing.Id) { keep = true; break; }
+                if (!keep)
+                {
+                    if (animate)
+                    {
+                        existing.StartDisappear(now);
+                    }
+                    else
+                    {
+                        existing.Root.RemoveFromHierarchy();
+                        _modCards.RemoveAt(i);
+                    }
+                }
+            }
+
+            // 2. Reconcile existing & added cards in incoming order, preserving existing VisualElements in place.
+            int hostCursor = 0, listCursor = 0;
+            for (int j = 0; j < incomingCards.Count; j++)
+            {
+                var model = incomingCards[j];
+                PcMenuModCard found = null;
+                int foundIdx = -1;
+                for (int i = 0; i < _modCards.Count; i++)
+                {
+                    if (!_modCards[i].Leaving && _modCards[i].Id == model.Id) { found = _modCards[i]; foundIdx = i; break; }
+                }
+                if (found != null)
+                {
+                    found.SyncFromModel(model, now, animate);
+                    if (foundIdx >= 0) listCursor = Math.Max(listCursor, foundIdx + 1);
+                    int idx = _modCardsHost.IndexOf(found.Root);
+                    if (idx >= 0) hostCursor = Math.Max(hostCursor, idx + 1);
+                }
+                else
+                {
+                    bool wantOpen = _expandedModIds.Contains(model.Id ?? "");
+                    var created = new PcMenuModCard(model, OnModCardToggle, OnModCardExpandToggle, OnModSettingStep,
+                        wantOpen, animateAppear: animate, now);
+                    int listAt = Math.Min(listCursor, _modCards.Count);
+                    _modCards.Insert(listAt, created);
+                    listCursor = listAt + 1;
+                    int insertAt = Math.Min(hostCursor, _modCardsHost.childCount);
+                    _modCardsHost.Insert(insertAt, created.Root);
+                    hostCursor = insertAt + 1;
+                }
+            }
+
+            // Keep _modCards in visual order (non-leaving cards sorted to match incoming order, leaving cards kept until detached).
+            RebuildFooterRows(incomingFooter);
+            RebuildModNavRows(focusCardId, focusSettingKey, focusRowName);
+            _modsAnimating = AnyModCardAnimating();
+        }
+
+        private void RebuildFooterRows(IReadOnlyList<ModsPage.Row> footer)
+        {
+            bool same = _modsFooterRows.Count == footer.Count;
+            if (same)
+            {
+                for (int i = 0; i < footer.Count; i++)
+                    if (_modsFooterRows[i].Name != footer[i].Name) { same = false; break; }
+            }
+            if (same)
+            {
+                for (int i = 0; i < footer.Count; i++)
+                {
+                    _modsFooterRows[i].Read = footer[i].Read;
+                    _modsFooterRows[i].Change = footer[i].Change;
+                }
+                return;
+            }
+            _modFooterHost.Clear();
+            _modsFooterRows.Clear();
+            for (int i = 0; i < footer.Count; i++)
+            {
+                var f = footer[i];
+                var row = new Row { Name = f.Name, Read = f.Read, Change = f.Change, BaseEnabled = true, Enabled = true };
+                var button = new Button { focusable = false, usageHints = UsageHints.DynamicColor };
+                row.Element = row.Button = button;
+                button.AddToClassList("pc-setting");
+                button.RegisterCallback<ClickEvent>(e =>
+                {
+                    if (!RowAvailable(row)) return;
+                    FocusRow(ModsPageIndex, row);
+                    Change(row, e.localPosition.x < button.layout.width / 3 ? -1 : 1);
+                    e.StopPropagation();
+                });
+                _modFooterHost.Add(button);
+                _modsFooterRows.Add(row);
+            }
+        }
+
+        private void SyncModsCardsInPlace(bool animate, double now)
+        {
+            _modsCardStateVersion = ModsPage.CardStateVersion;
+            CaptureModsFocus(out string focusCardId, out string focusSettingKey, out string focusRowName);
+            bool navChanged = false;
+            for (int i = 0; i < _modCards.Count; i++)
+            {
+                var card = _modCards[i];
+                if (card.Leaving) continue;
+                if (card.SyncFromModel(card.Model, now, animate)) navChanged = true;
+            }
+            if (navChanged) RebuildModNavRows(focusCardId, focusSettingKey, focusRowName);
+            if (_modsStatus != null) Ui.Text(_modsStatus, ModsPage.Status);
+            _modsAnimating = AnyModCardAnimating();
+        }
+
+        private void RebuildModNavRows(string focusCardId, string focusSettingKey, string focusRowName)
+        {
+            var rows = _rows[ModsPageIndex];
+            rows.Clear();
+            for (int i = 0; i < _modsTopRows.Count; i++) rows.Add(_modsTopRows[i]);
+            for (int i = 0; i < _modCards.Count; i++)
+            {
+                var card = _modCards[i];
+                if (card.Leaving) continue;
+                rows.Add(new Row
+                {
+                    Name = card.Model.Name ?? card.Id,
+                    Element = card.Header,
+                    ModCard = card,
+                    Enabled = true,
+                    BaseEnabled = true,
+                    IsVisible = true,
+                    Change = _ => OnModCardToggle(card),
+                });
+                if (card.Expanded)
+                {
+                    var settings = card.ActiveSettings;
+                    for (int k = 0; k < settings.Count; k++)
+                    {
+                        var s = settings[k];
+                        rows.Add(new Row
+                        {
+                            Name = s.Model.Label,
+                            Element = s.FocusElement,
+                            ModCard = card,
+                            ModSetting = s,
+                            Enabled = true,
+                            BaseEnabled = true,
+                            IsVisible = true,
+                            Change = dir => OnModSettingStep(card, s, dir),
+                        });
+                    }
+                }
+            }
+            for (int i = 0; i < _modsFooterRows.Count; i++) rows.Add(_modsFooterRows[i]);
+
+            if (_page == ModsPageIndex && _inRows)
+            {
+                int restored = -1;
+                if (focusCardId != null)
+                {
+                    if (focusSettingKey != null)
+                    {
+                        for (int i = 0; i < rows.Count; i++)
+                            if (rows[i].ModCard != null && rows[i].ModCard.Id == focusCardId && rows[i].ModSetting?.Key == focusSettingKey)
+                            { restored = i; break; }
+                    }
+                    if (restored < 0)
+                    {
+                        for (int i = 0; i < rows.Count; i++)
+                            if (rows[i].ModCard != null && rows[i].ModCard.Id == focusCardId && rows[i].ModSetting == null)
+                            { restored = i; break; }
+                    }
+                }
+                else if (focusRowName != null)
+                {
+                    for (int i = 0; i < rows.Count; i++)
+                        if (rows[i].ModCard == null && rows[i].Name == focusRowName)
+                        { restored = i; break; }
+                }
+                if (restored >= 0) _row = restored;
+                else _row = Math.Min(_row, Math.Max(0, rows.Count - 1));
+                if (rows.Count > 0 && !RowAvailable(rows[_row])) _row = FirstEnabled(ModsPageIndex);
+                Highlight();
+            }
+        }
+
+        private void FocusModCardHeader(PcMenuModCard card)
+        {
+            var rows = _rows[ModsPageIndex];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].ModCard == card && rows[i].ModSetting == null)
+                {
+                    _page = ModsPageIndex;
+                    _row = i;
+                    _inRows = true;
+                    Highlight();
+                    return;
+                }
+            }
+        }
+
+        private void FocusModSetting(PcMenuModCard card, PcMenuModCard.SettingEntry entry)
+        {
+            var rows = _rows[ModsPageIndex];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].ModCard == card && rows[i].ModSetting == entry)
+                {
+                    _page = ModsPageIndex;
+                    _row = i;
+                    _inRows = true;
+                    Highlight();
+                    return;
+                }
+            }
+        }
+
+        private void OnModCardToggle(PcMenuModCard card)
+        {
+            if (card.Leaving) return;
+            FocusModCardHeader(card);
+            card.Model.Toggle?.Invoke();
+            double now = Now();
+            if (_modsVersion != ModsPage.Version)
+            {
+                ReconcileModsPage(animate: _open, now);
+                Refresh(ModsPageIndex, true);
+                return;
+            }
+            // Refresh card in place (checkbox tick, warning banner, badge, error, any newly appeared settings).
+            if (_modsCardStateVersion != ModsPage.CardStateVersion)
+            {
+                SyncModsCardsInPlace(animate: _open, now);
+            }
+            else
+            {
+                card.SyncFromModel(card.Model, now, animate: _open);
+                _modsAnimating = AnyModCardAnimating();
+            }
+            Refresh(ModsPageIndex, false);
+        }
+
+        private void OnModCardExpandToggle(PcMenuModCard card) => SetModCardExpanded(card, !card.Expanded);
+
+        private void SetModCardExpanded(PcMenuModCard card, bool expand)
+        {
+            if (card.Leaving || !card.HasSettings) return;
+            if (card.Expanded == expand) { FocusModCardHeader(card); return; }
+            if (expand) _expandedModIds.Add(card.Id);
+            else _expandedModIds.Remove(card.Id);
+            double now = Now();
+            card.SetExpanded(expand, now, animate: _open);
+            RebuildModNavRows(card.Id, null, null);
+            FocusModCardHeader(card);
+            if (expand) _scrollOpeningCard = card;
+            _modsAnimating = AnyModCardAnimating();
+            if (_pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
+                _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+        }
+
+        private void OnModSettingStep(PcMenuModCard card, PcMenuModCard.SettingEntry entry, int dir)
+        {
+            if (card.Leaving || entry.Leaving) return;
+            FocusModSetting(card, entry);
+            entry.Model.Step?.Invoke(dir);
+            card.RefreshSettingValues(force: false);
+            Refresh(ModsPageIndex, false);
+        }
+
+        private bool AnyModCardAnimating()
+        {
+            for (int i = 0; i < _modCards.Count; i++)
+                if (_modCards[i].IsAnimating || _modCards[i].Leaving) return true;
+            return false;
+        }
+
+        private void TickModCards(double now)
+        {
+            if (!_modsAnimating) return;
+            bool anyLeft = false;
+            for (int i = _modCards.Count - 1; i >= 0; i--)
+            {
+                var card = _modCards[i];
+                card.Tick(now);
+                if (card.ReadyToDetach)
+                {
+                    card.Root.RemoveFromHierarchy();
+                    _modCards.RemoveAt(i);
+                }
+                else if (card.IsAnimating || card.Leaving)
+                {
+                    anyLeft = true;
+                }
+            }
+            if (_scrollOpeningCard != null)
+            {
+                if (_scrollOpeningCard.DrawerAnimatingOpen)
+                {
+                    if (_page == ModsPageIndex && _pages[ModsPageIndex].panel != null && _inRows && _row >= 0 && _row < _rows[ModsPageIndex].Count)
+                        _pages[ModsPageIndex].ScrollTo(_rows[ModsPageIndex][_row].Element);
+                }
+                else
+                {
+                    _scrollOpeningCard = null;
+                }
+            }
+            _modsAnimating = anyLeft;
         }
 
         private static readonly string[] ActionCounts = new string[33];
@@ -1724,7 +2134,8 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B290: back from the Mods page, the cursor on "Mod actions".</summary>
         internal void FocusModActionsRow()
         {
-            if (_modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); }
+            if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: false, Now()); Refresh(ModsPageIndex, true); }
+            else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: false, Now()); Refresh(ModsPageIndex, false); }
             if (_page != ModsPageIndex) SetCategory(ModsPageIndex);
             if (_modActionsRow != null) FocusRow(ModsPageIndex, _modActionsRow);
         }
@@ -1736,19 +2147,17 @@ namespace FFXU.Runtime.UI
             return on ? "On (this run)" : "Off (this run)";
         }
 
-        /// <summary>The status line and each mod's error line, rebuilt only when their text changed.</summary>
+        /// <summary>The status line and each mod card's live state, updated in place without allocating when unchanged.</summary>
         private void RefreshModNotes()
         {
             if (_modsStatus != null) Ui.Text(_modsStatus, ModsPage.Status);
-            for (int i = 0; i < _modNotes.Count; i++)
+            double now = Now();
+            for (int i = 0; i < _modCards.Count; i++)
             {
-                var (read, label, shown) = _modNotes[i];
-                string text = read();
-                if (ReferenceEquals(text, shown)) continue;
-                _modNotes[i] = (read, label, text);
-                Ui.Show(label, text != null);
-                if (text != null) Ui.Text(label, text);
+                if (_modCards[i].Leaving) continue;
+                _modCards[i].RefreshLiveState(now, animate: _open);
             }
+            if (AnyModCardAnimating()) _modsAnimating = true;
         }
 
         /// <summary>Per frame: a settled save, the Resolution and Window mode rows when the window changes, and glow off when it is off (the cursor is <see cref="Ui"/>'s).</summary>
@@ -1756,6 +2165,7 @@ namespace FFXU.Runtime.UI
         private FullScreenMode _shownMode = (FullScreenMode)(-1);
         internal void Tick(bool open, double now)
         {
+            _lastTickNow = now;
             // Only when the window size, mode or the command-line hold changed: an idle open frame must not allocate.
             bool holdEnded = _rows[DisplayPage].Count > 0 && !CommandLineOwnsSize && _rows[DisplayPage][0].Override != null;
             bool moved = Sizes.Live && (Sizes.LiveWidth != _shownW || Sizes.LiveHeight != _shownH);
@@ -1764,7 +2174,12 @@ namespace FFXU.Runtime.UI
             if (moved) { _shownW = Sizes.LiveWidth; _shownH = Sizes.LiveHeight; }
             if (modeChanged) _shownMode = Screen.fullScreenMode;
             if (open && (holdEnded || moved || modeChanged)) Refresh(DisplayPage, false);
-            if (open && _modsVersion != ModsPage.Version) { BuildModsPage(); Refresh(ModsPageIndex, true); } // lane B62
+            if (open)
+            {
+                if (_modsVersion != ModsPage.Version) { ReconcileModsPage(animate: true, now); Refresh(ModsPageIndex, true); }
+                else if (_modsCardStateVersion != ModsPage.CardStateVersion) { SyncModsCardsInPlace(animate: true, now); Refresh(ModsPageIndex, false); }
+                if (_modsAnimating) TickModCards(now);
+            }
             if (open) RefreshModKeys(); // lane B91
             if (open) _scale?.Tick(PointerHeld(), now); // lane B273, B280
             else _scale?.Release(); // lane B280: a menu closed mid-drag keeps the stop it was on
