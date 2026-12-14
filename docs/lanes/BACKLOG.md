@@ -3288,3 +3288,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   too few captures for an fx-verify total line: print the verify count at the end or use a busier battle; (c)
   `FireDetector.MedianInPlace` and `ClothFallback` still use Mono's allocating float sorts (build time, not per
   frame): move to `FloatSort` if they show up in a probe.
+- **B317 grid-lines landed 450aef31d** (00961e855; agy lane, agy Neon review: land, 5 fixes: miter cap 5f4558ca4,
+  cached tessellation + bulk mesh upload 7b2b1b8c6, Fit cursor card/idle churn/language 460364719, zoom while
+  dragging + footer clamp f549b328a, reopen edge test 00961e855). Fit canvas draw 4.98 → 2.92 ms (below pre-B317
+  4.58); unlocked-by from the game's ActMask; 65/65, post-land compile + SphereGrid|UssStyleSheet 65/65. Owner
+  check 284. Follow-up: re-measure open_idle/panning main work on a quiet x-left (the review's after-run shared it
+  with a headless browser).
