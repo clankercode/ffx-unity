@@ -3352,3 +3352,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   FFXU parsed only `SkeletonNode_`, so those 25 joints stayed under the floor. `TryParseSkeletonElement` now reads
   `SkeletonNode<digits>_<n>` everywhere bones are mapped, primary first. Census: 872 `chr/` models, only `m130` has
   a numbered copy. Owner check 290. No follow-ups.
+- **B321 zanarkand-cloister landed 0c1f5f322** (51dd71af6; glm54 review: land with follow-ups). The Zanarkand
+  cloister skip lands in `dome02` (story 2775) at Spectral Keeper, not the Chamber of the Fayth. The post-boss wait
+  at story 2780 is the game's battle results (`MenuOpen 0x40010100`): Confirm goes on to 2785/2790. New self-test
+  flag `--cloister-menu-confirm` (8ceccbc2c); Bevelle devsave 71 documented (9d39da22a). Owner check 291.
+  Not checked: a real-solve control (no Zanarkand site for `--selftest-cloister-manual`, no devsave at 2775).
