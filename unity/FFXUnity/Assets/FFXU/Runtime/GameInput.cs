@@ -354,9 +354,29 @@ namespace FFXU.Runtime
         }
 
         /// <summary>True while <paramref name="scan"/> has a queued, held, release-gap, or wall-timed synthetic tap in flight.</summary>
-        internal bool IsScanTapBusy(int scan) =>
-            (uint)scan < 256 && (_queued[scan] > 0 || _holdUntil[scan] > 0 || _upUntil[scan] > 0
-                || _taps[scan] > Time.realtimeSinceStartupAsDouble);
+        internal bool IsScanTapBusy(int scan) => IsScanTapBusy(scan, Time.realtimeSinceStartupAsDouble);
+
+        /// <summary>Pure overload of <see cref="IsScanTapBusy(int)"/> with an explicit clock for EditMode tests.</summary>
+        internal bool IsScanTapBusy(int scan, double now) =>
+            (uint)scan < 256 && (_queued[scan] > 0 || _holdUntil[scan] > 0 || _upUntil[scan] > 0 || _taps[scan] > now);
+
+        /// <summary>
+        /// Queues one update-paced press of <paramref name="scan"/> only when no synthetic tap of that key is already
+        /// queued, held, in its release gap, or active as a wall-timed tap (<see cref="IsScanTapBusy(int, double)"/>).
+        /// Returns true when a press was queued; false when <paramref name="scan"/> was busy or out of range, and when
+        /// <see cref="TapUpdates"/> drops the press (the game holds the PC's input, or <see cref="DroppedTapScan"/> is
+        /// that scan).
+        /// </summary>
+        internal bool TapUpdatesIfIdle(int scan, int updates = 2) =>
+            TapUpdatesIfIdle(scan, updates, Time.realtimeSinceStartupAsDouble);
+
+        internal bool TapUpdatesIfIdle(int scan, int updates, double now)
+        {
+            if ((uint)scan > 255 || scan <= 1 || IsScanTapBusy(scan, now)) return false;
+            int queued = _queued[scan];
+            TapUpdates(scan, updates);
+            return _queued[scan] > queued;
+        }
 
         /// <summary>
         /// Steps one update-paced synthetic tap (<see cref="TapUpdates"/>) for <paramref name="scan"/> and returns

@@ -302,9 +302,8 @@ namespace FFXU.Runtime.SelfTests
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > deadline) { Finish(false, "timed out opening Triangle > Help"); yield break; }
                 int cur = host.View.Current?.Menus.MainCursor ?? -1;
-                if (now >= nextTap)
+                if (now >= nextTap && SelfTestInput.TapIfIdle(host, cur == helpIdx ? ConfirmScan : DownScan, 2))
                 {
-                    host.TapUpdates(cur == helpIdx ? ConfirmScan : DownScan, 2);
                     nextTap = now + 0.25;
                 }
                 yield return null;
@@ -345,7 +344,7 @@ namespace FFXU.Runtime.SelfTests
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now - closeStart > 6.0) { Finish(false, "Triangle menu did not close"); yield break; }
-                if (now >= closeTap) { host.TapUpdates(CancelScan, 2); closeTap = now + 0.35; }
+                if (now >= closeTap && SelfTestInput.TapIfIdle(host, CancelScan, 2)) closeTap = now + 0.35;
                 yield return null;
             }
             Finish(true, "Triangle > Help (now_help) verified (2-col Basic Terms, Overdrives help9 diagram, both looks, clean exit)");
@@ -427,9 +426,9 @@ namespace FFXU.Runtime.SelfTests
             {
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (now > talkDeadline) { Finish(false, $"Sphere Monitor did not open (open={arena.Open}, mask=0x{host.View.Current?.Menus.MainMask:x})"); yield break; }
-                if (now >= nextTap && (host.View.Current?.World.PlayerControl ?? false))
+                if (now >= nextTap && (host.View.Current?.World.PlayerControl ?? false)
+                    && SelfTestInput.TapIfIdle(host, TalkScan, 2))
                 {
-                    host.TapUpdates(TalkScan, 2);
                     nextTap = now + 0.6;
                 }
                 yield return null;
