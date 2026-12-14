@@ -29,6 +29,19 @@ use crate::battle::Source;
 
 /// `MsSaveAddAP_00784610(chr, n)` (cdecl): the routine the battle results pay AP through.
 pub const MS_SAVE_ADD_AP: u32 = 0x0078_4610;
+/// `MsSaveItemUse(item, n)` (`0x00790550`, cdecl): the routine battle spoils and shops add items through.
+pub const MS_SAVE_ITEM_USE: u32 = 0x0079_0550;
+/// `g_SaveItemIds` (`0x70` × `u16`) and `g_SaveItemCounts` (`0x70` × `u8`).
+const SAVE_ITEM_IDS: u32 = 0x0113_095c;
+const SAVE_ITEM_COUNTS: u32 = 0x0113_0b5c;
+const SAVE_ITEM_SLOTS: u32 = 0x70;
+/// Valid standard inventory item IDs (`0x2000..=0x206f`).
+pub const ITEM_ID_MIN: u32 = 0x2000;
+pub const ITEM_ID_MAX: u32 = ITEM_ID_MIN + SAVE_ITEM_SLOTS - 1;
+/// Maximum stack size of an inventory item in FFX.
+pub const ITEM_MAX_COUNT: u32 = 99;
+/// Maximum number of items one batch grant may add.
+pub const MAX_GRANT_ITEMS: usize = 16;
 /// `g_SaveData`'s `ply_save` array (stride `0x94`).
 const PLY_SAVE: u32 = 0x0113_205c;
 const PLY_SAVE_SIZE: u32 = 0x94;
@@ -188,6 +201,96 @@ impl ApSave for ExecSave<'_> {
     }
 }
 
+// ---- grant items ----------------------------------------------------------------------------------------------
+
+/// What one item's grant did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ItemGrant {
+    pub item: u32,
+    pub asked: u32,
+    pub added: u32,
+    pub dropped: u32,
+    pub count_before: u8,
+    pub count_after: u8,
+}
+
+/// The save inventory `grant_item` works on: slot count reads, and the game's `MsSaveItemUse`.
+pub trait ItemSave {
+    fn item_count(&mut self, item: u32) -> u8;
+    fn add_item(&mut self, item: u32, amount: u32) -> Result<i32, String>;
+}
+
+fn read_save_item_count(mem: &impl Mem, item: u32) -> u8 {
+    for i in 0..SAVE_ITEM_SLOTS {
+        let id: u16 = mem.read(SAVE_ITEM_IDS + i * 2);
+        let count: u8 = mem.read(SAVE_ITEM_COUNTS + i);
+        if u32::from(id) == item && count != 0 {
+            return count;
+        }
+    }
+    0
+}
+
+/// Adds `amount` (1..=99) of `item` (`0x2000..=0x206f`) through `MsSaveItemUse`.
+pub fn grant_item(save: &mut impl ItemSave, item: u32, amount: u32) -> Result<ItemGrant, String> {
+    let before = save.item_count(item);
+    let rc = save.add_item(item, amount)?;
+    if rc != 0 {
+        return Err("inventory is full".into());
+    }
+    let after = save.item_count(item);
+    let added = u32::from(after.saturating_sub(before));
+    let dropped = amount.saturating_sub(added);
+    Ok(ItemGrant {
+        item,
+        asked: amount,
+        added,
+        dropped,
+        count_before: before,
+        count_after: after,
+    })
+}
+
+#[cfg(test)]
+impl<M: Mem> ItemSave for MemSave<M> {
+    fn item_count(&mut self, item: u32) -> u8 {
+        read_save_item_count(&self.0, item)
+    }
+    fn add_item(&mut self, item: u32, amount: u32) -> Result<i32, String> {
+        Ok(ffx_battle::save::bridge::ms_save_item_use(&mut self.0, item, amount.cast_signed()))
+    }
+}
+
+impl ItemSave for ExecSave<'_> {
+    fn item_count(&mut self, item: u32) -> u8 {
+        read_save_item_count(&self.0.mem(), item)
+    }
+    fn add_item(&mut self, item: u32, amount: u32) -> Result<i32, String> {
+        self.0
+            .call_cdecl(MS_SAVE_ITEM_USE, &[item, amount])
+            .map(u32::cast_signed)
+            .map_err(|e| format!("MsSaveItemUse failed: {e}"))
+    }
+}
+
+/// Checks an item-grant request before it is queued.
+pub fn check_item_request(items: &[(u32, u32)]) -> Result<(), String> {
+    if items.is_empty() || items.len() > MAX_GRANT_ITEMS {
+        return Err(format!("item count must be 1 to {MAX_GRANT_ITEMS}"));
+    }
+    for &(item, amount) in items {
+        if !(ITEM_ID_MIN..=ITEM_ID_MAX).contains(&item) {
+            return Err(format!(
+                "no such item (id 0x{item:x}; valid items are 0x{ITEM_ID_MIN:x}..=0x{ITEM_ID_MAX:x})"
+            ));
+        }
+        if amount == 0 || amount > ITEM_MAX_COUNT {
+            return Err(format!("the amount must be 1 to {ITEM_MAX_COUNT}"));
+        }
+    }
+    Ok(())
+}
+
 // ---- the gate -------------------------------------------------------------------------------------------------
 
 fn read_u8(src: &impl Source, at: u32) -> Option<u8> {
@@ -203,6 +306,16 @@ fn read_u32(src: &impl Source, at: u32) -> Option<u32> {
 /// Why AP can't be granted now, or `None` when they can: read on the game thread before the adds.
 #[must_use]
 pub fn gate(src: &impl Source) -> Option<&'static str> {
+    gate_inner(src, "not in battle (the results pay AP there)")
+}
+
+/// Why items can't be granted now, or `None` when they can: read on the game thread before the adds.
+#[must_use]
+pub fn gate_items(src: &impl Source) -> Option<&'static str> {
+    gate_inner(src, "not in battle")
+}
+
+fn gate_inner(src: &impl Source, battle_reason: &'static str) -> Option<&'static str> {
     use crate::map_jump::{BATTLE, BATTLE_PENDING, CURRENT_MAP, JUMP_REQUEST, MENU_ACTIVE_MASK, MENU_RESERVE};
     let Some(map) = read_u32(src, CURRENT_MAP) else {
         return Some("the game is not running");
@@ -212,7 +325,7 @@ pub fn gate(src: &impl Source) -> Option<&'static str> {
         return Some("no game is loaded");
     }
     if read_u8(src, BATTLE).is_some_and(|v| v != 0) || read_u8(src, BATTLE_PENDING).is_some_and(|v| v != 0) {
-        return Some("not in battle (the results pay AP there)");
+        return Some(battle_reason);
     }
     if read_u32(src, MENU_ACTIVE_MASK).is_some_and(|v| v != 0)
         || read_u32(src, MENU_RESERVE).is_some_and(|v| v != u32::MAX)
@@ -291,6 +404,41 @@ pub(crate) fn run(exec: &mut ffx_host::exec::Exec, mask: u32, amount: u32) -> St
     out.to_string()
 }
 
+/// The item-grant job: the gate, then each `(item, amount)` in order through `MsSaveItemUse`.
+pub(crate) fn run_items(exec: &mut ffx_host::exec::Exec, requests: &[(u32, u32)]) -> String {
+    if let Some(why) = gate_items(exec.arena()) {
+        return json!({ "ok": false, "error": why }).to_string();
+    }
+    let mut items = Vec::with_capacity(requests.len());
+    for &(item, amount) in requests {
+        let save = &mut ExecSave(&mut *exec);
+        match grant_item(save, item, amount) {
+            Ok(g) => {
+                eprintln!(
+                    "ffx cheats: grant item 0x{:04x} x{}: added {}, dropped {}, count {} -> {}",
+                    g.item, g.asked, g.added, g.dropped, g.count_before, g.count_after
+                );
+                items.push(json!({
+                    "item": g.item, "asked": g.asked, "added": g.added, "dropped": g.dropped,
+                    "count_before": g.count_before, "count_after": g.count_after,
+                }));
+            }
+            Err(e) => items.push(json!({ "item": item, "error": e })),
+        }
+    }
+    let ok = items.iter().any(|m| m.get("error").is_none());
+    let mut out = json!({ "ok": ok, "items": items });
+    if !ok {
+        let msg = if items.len() == 1 {
+            items[0].get("error").and_then(|v| v.as_str()).unwrap_or("no item could be added")
+        } else {
+            "no item could be added"
+        };
+        out["error"] = json!(msg);
+    }
+    out.to_string()
+}
+
 // ---- tickets ---------------------------------------------------------------------------------------------------
 
 /// Results kept for the asker to pick up (older ones are forgotten).
@@ -342,9 +490,11 @@ mod tests {
 
     const BASE: u32 = 0x0112_0000;
     const TABLE: u32 = 0x0114_0000;
+    const ITEM_TABLE: u32 = 0x0114_4000;
     const PLY_ROM: u32 = 0x0112_a938;
+    const ITEM_ROM: u32 = 0x0112_a940;
 
-    /// A save with one kernel `ply_rom` table (all members share `cubic`, `quadratic`, `linear`).
+    /// A save with one kernel `ply_rom` table (all members share `cubic`, `quadratic`, `linear`) and `item` table.
     fn save(level: u8, ap: u32, cubic: u8, quadratic: u8, linear: u8) -> MemSave<VecMem> {
         let mut m = VecMem::new(BASE, 0x30000);
         m.write(PLY_ROM, TABLE);
@@ -360,6 +510,17 @@ mod tests {
             m.write(r + 0x11, cubic);
             m.write(r + 0x12, quadratic);
             m.write(r + 0x13, linear);
+        }
+        // item excel table: records 0..=111, stride 0x20, data at +0x20
+        m.write(ITEM_ROM, ITEM_TABLE);
+        m.write(ITEM_TABLE, 1i16);
+        m.write(ITEM_TABLE + 8, 0u16);
+        m.write(ITEM_TABLE + 10, (SAVE_ITEM_SLOTS - 1) as u16);
+        m.write(ITEM_TABLE + 12, 0x20u16);
+        m.write(ITEM_TABLE + 14, 0u16);
+        m.write(ITEM_TABLE + 16, 0x20u32);
+        for slot in 0..SAVE_ITEM_SLOTS {
+            m.write(SAVE_ITEM_IDS + slot * 2, 0xffu16);
         }
         for chr in 0..MEMBERS {
             m.write(ply(chr) + PLY_SPHERE_LEVEL, level);
@@ -585,5 +746,61 @@ mod tests {
         close_ticket(pending[0], "{}".into());
         assert!(open_ticket().is_some(), "an answered ticket makes room");
         assert_eq!(ticket_result(pending[1]), Some(None));
+    }
+
+    #[test]
+    fn item_requests_are_checked() {
+        assert!(check_item_request(&[(0x2046, 99)]).is_ok());
+        assert!(check_item_request(&[(0x2046, 99), (0x2047, 99), (0x2048, 99), (0x2049, 99)]).is_ok());
+        assert!(check_item_request(&[]).is_err());
+        assert!(check_item_request(&[(0x2046, 0)]).is_err());
+        assert!(check_item_request(&[(0x2046, 100)]).is_err());
+        assert!(check_item_request(&[(0x1fff, 1)]).is_err());
+        assert!(check_item_request(&[(0x2070, 1)]).is_err());
+        let too_many = vec![(0x2046, 1); MAX_GRANT_ITEMS + 1];
+        assert!(check_item_request(&too_many).is_err());
+    }
+
+    #[test]
+    fn grant_item_adds_caps_at_99_and_reports_full_inventory() {
+        let mut s = save(0, 0, 1, 2, 10);
+        // Fresh inventory: Power Sphere goes into slot 0 at 99
+        let g = grant_item(&mut s, 0x2046, 99).unwrap();
+        assert_eq!((g.count_before, g.count_after, g.added, g.dropped), (0, 99, 99, 0));
+        assert_eq!(s.item_count(0x2046), 99);
+        // Already at 99: 0 added, 99 dropped
+        let g = grant_item(&mut s, 0x2046, 99).unwrap();
+        assert_eq!((g.count_before, g.count_after, g.added, g.dropped), (99, 99, 0, 99));
+        // Partial stack: 15 -> 99 (+84, 15 dropped)
+        let g = grant_item(&mut s, 0x2047, 15).unwrap();
+        assert_eq!((g.count_before, g.count_after, g.added, g.dropped), (0, 15, 15, 0));
+        let g = grant_item(&mut s, 0x2047, 99).unwrap();
+        assert_eq!((g.count_before, g.count_after, g.added, g.dropped), (15, 99, 84, 15));
+        // All four basic spheres fit cleanly
+        for id in [0x2046u32, 0x2047, 0x2048, 0x2049] {
+            let _ = grant_item(&mut s, id, 99).unwrap();
+            assert_eq!(s.item_count(id), 99);
+        }
+        // Full inventory (all 112 slots occupied by other items): adding a new item fails cleanly
+        let mut full = save(0, 0, 1, 2, 10);
+        for slot in 0..SAVE_ITEM_SLOTS {
+            full.0.write(SAVE_ITEM_IDS + slot * 2, (0x2000 + slot) as u16);
+            full.0.write(SAVE_ITEM_COUNTS + slot, 1u8);
+        }
+        // Replace slot 0x46 (Power Sphere) with a duplicate of 0x2000 so 0x2046 is absent and no slot is free
+        full.0.write(SAVE_ITEM_IDS + 0x46 * 2, 0x2000u16);
+        let err = grant_item(&mut full, 0x2046, 99).unwrap_err();
+        assert!(err.contains("full"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn item_gate_matches_ap_gate_with_clean_battle_reason() {
+        assert_eq!(gate_items(&Fake::field()), None);
+        let mut f = Fake::field();
+        f.0.insert(crate::map_jump::BATTLE, 1);
+        assert_eq!(gate_items(&f), Some("not in battle"));
+        let mut f = Fake::field();
+        f.put32(SPHERE_GRID_RUNNING, 1);
+        assert!(gate_items(&f).unwrap().contains("sphere grid"));
     }
 }

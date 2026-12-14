@@ -1,8 +1,8 @@
-# FFXU's own Lua mod (docs/modding.md, API 12): grant AP from Esc › Mods (a debug / cheat helper). Off until Settings ›
-# Mods turns it on, and it works only while Settings › Mods › "Allow cheat mods" is on too.
+# FFXU's own Lua mod (docs/modding.md, API 16): grant AP and basic activation spheres from Esc › Mods (a debug / cheat
+# helper). Off until Settings › Mods turns it on, and it works only while Settings › Mods › "Allow cheat mods" is on too.
 id = "grant-ap"
-name = "Grant AP"
-version = "1.0.0"
-api = 12
+name = "Grant AP & Spheres"
+version = "2.0.0"
+api = 16
 enabled = false
 cheats = true              # asks for ffxu.cheats (the player must still allow cheat mods)

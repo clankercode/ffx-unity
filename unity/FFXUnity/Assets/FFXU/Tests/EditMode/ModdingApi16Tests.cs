@@ -1,0 +1,321 @@
+// FFXU (lane grant-ap-spheres): mod API 16 tests — collapsible sections (ffxu.menu.section), inline button rows
+// (ffxu.menu.row), sectioned ffxu.menu.action, inventory item grants (ffxu.cheats.grant_item), API 15 isolation,
+// and the bundled grant-ap mod.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using FFXU.Modding;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace FFXU.Tests
+{
+    public sealed partial class ModdingTests
+    {
+        private sealed class ItemCheatServices : Services, IModCheats, IModItemCheats
+        {
+            public bool Allowed;
+            public string Refusal;
+            public readonly List<(uint Mask, uint Amount)> ApGrants = new List<(uint, uint)>();
+            public readonly List<(uint[] Items, uint[] Amounts)> ItemGrants = new List<(uint[], uint[])>();
+            public readonly Dictionary<long, string> Answers = new Dictionary<long, string>();
+            public readonly Dictionary<uint, string> Names = new Dictionary<uint, string>();
+            private long _nextTicket = 1;
+
+            public bool CheatsAllowed => Allowed;
+
+            public long GrantAp(uint mask, uint amount, out string error)
+            {
+                error = Refusal ?? "";
+                if (Refusal != null) return 0;
+                ApGrants.Add((mask, amount));
+                return _nextTicket++;
+            }
+
+            public int GrantApResult(long ticket, out string json) => PopAnswer(ticket, out json);
+
+            public long GrantItems(uint[] itemIds, uint[] amounts, out string error)
+            {
+                error = Refusal ?? "";
+                if (Refusal != null) return 0;
+                ItemGrants.Add(((uint[])itemIds.Clone(), (uint[])amounts.Clone()));
+                return _nextTicket++;
+            }
+
+            public int GrantItemsResult(long ticket, out string json) => PopAnswer(ticket, out json);
+
+            public string ItemName(uint itemId) => Names.TryGetValue(itemId, out string name) ? name : "";
+
+            public IReadOnlyList<ModMember> Members() => new[]
+            {
+                new ModMember { Index = 0, Name = "Tidus", Joined = true, SphereLevel = 2, Ap = 0, TotalAp = 100 },
+                new ModMember { Index = 1, Name = "Yuna", Joined = true, SphereLevel = 1, Ap = 0, TotalAp = 50 },
+            };
+
+            private int PopAnswer(long ticket, out string json)
+            {
+                if (Answers.TryGetValue(ticket, out json)) { Answers.Remove(ticket); return json == null ? -1 : 1; }
+                json = "";
+                return 0;
+            }
+        }
+
+        private static string Api16Toml(string id, bool cheats) => Toml(id, 16, cheats ? "cheats = true\n" : "");
+
+        // ---- API 15 isolation --------------------------------------------------------------------------------------
+
+        [Test]
+        public void Api15ModsDoNotSeeApi16MenuOrItemCheats()
+        {
+            Write("api15",
+                "ffxu.log('sec:' .. tostring(ffxu.menu.section) .. ':row:' .. tostring(ffxu.menu.row) .. ':item:' .. tostring(ffxu.cheats.grant_item))\n" +
+                "local ok = pcall(function() ffxu.menu.action('a', 'A', function() end, { section = 's' }) end)\n" +
+                "ffxu.log('tbl:' .. tostring(ok))",
+                Toml("api15", 15, "cheats = true\n"));
+            var host = Load();
+            Assert.That(host.Find("api15").Running, Is.True, host.Find("api15").Error);
+            var logs = _services.Logs("api15");
+            Assert.That(logs, Does.Contain("sec:nil:row:nil:item:nil"));
+            Assert.That(logs, Does.Contain("tbl:false"), "API 15 action still rejects a table as 4th argument");
+        }
+
+        // ---- ffxu.menu.section & ffxu.menu.row ---------------------------------------------------------------------
+
+        [Test]
+        public void Api16MenuSectionsAndButtonRowsRegisterReplaceRunAndRemove()
+        {
+            Write("org", @"
+ffxu.menu.section('party', 'Party AP', { collapsed = false, description = 'Whole party AP' })
+ffxu.menu.section('chars', 'Characters', { collapsed = true, description = 'Per character' })
+ffxu.menu.section('party', 'Party AP Updated', { collapsed = false, description = 'Updated desc' })
+ffxu.menu.row('party-row', 'Party', {
+  { id = '100', label = '+100', fn = function() ffxu.log('p100') end, description = 'Add 100 AP' },
+  { label = '+1000', fn = function() ffxu.log('p1000') end },
+}, { section = 'party', description = 'Row fallback' })
+ffxu.menu.action('plain', 'Plain Action', function() ffxu.log('plain') end, { section = 'chars', description = 'Single button' })
+", Api16Toml("org", false));
+            var host = Load();
+            var m = host.Find("org");
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(m.Sections.Count, Is.EqualTo(2));
+            Assert.That(m.Sections[0].Id, Is.EqualTo("party"));
+            Assert.That(m.Sections[0].Label, Is.EqualTo("Party AP Updated"));
+            Assert.That(m.Sections[0].Description, Is.EqualTo("Updated desc"));
+            Assert.That(m.Sections[0].Collapsed, Is.False);
+            Assert.That(m.Sections[1].Collapsed, Is.True);
+
+            Assert.That(m.Actions.Count, Is.EqualTo(2));
+            Assert.That(m.Actions[0].SectionId, Is.EqualTo("party"));
+            Assert.That(m.Actions[0].Buttons.Count, Is.EqualTo(2));
+            Assert.That(m.Actions[0].Buttons[0].Id, Is.EqualTo("100"));
+            Assert.That(m.Actions[0].Buttons[1].Id, Is.EqualTo("2"), "missing button id defaults to 1-based index");
+            Assert.That(m.Actions[1].SectionId, Is.EqualTo("chars"));
+            Assert.That(m.Actions[1].Buttons, Is.Empty);
+
+            Assert.That(host.RunActionButton("org", "party-row", "100"), Is.Null);
+            Assert.That(host.RunActionButton("org", "party-row", "2"), Is.Null);
+            Assert.That(host.RunAction("org", "plain"), Is.Null);
+            Assert.That(host.RunActionButton("org", "party-row", "nope"), Does.Contain("no longer has that button"));
+            Assert.That(_services.Logs("org"), Does.Contain("p100"));
+            Assert.That(_services.Logs("org"), Does.Contain("p1000"));
+            Assert.That(_services.Logs("org"), Does.Contain("plain"));
+        }
+
+        [Test]
+        public void Api16MenuValidationAndRemoveHandleEdgeCases()
+        {
+            Write("empty-btns", "ffxu.menu.row('r', 'Row', {})", Api16Toml("empty-btns", false));
+            Write("dup-btns", "ffxu.menu.row('r', 'Row', { { id = 'a', label = 'A', fn = function() end }, { id = 'a', label = 'B', fn = function() end } })", Api16Toml("dup-btns", false));
+            Write("bad-sec", "ffxu.menu.section('s', 'Sec', { collapsed = 'yes' })", Api16Toml("bad-sec", false));
+            Write("rm-sec", @"
+ffxu.menu.section('s1', 'Sec 1')
+ffxu.menu.row('r1', 'Row 1', { { label = 'Go', fn = function() end } }, { section = 's1' })
+ffxu.log('rm:' .. tostring(ffxu.menu.remove('s1')) .. ':' .. tostring(ffxu.menu.remove('r1')) .. ':' .. tostring(ffxu.menu.remove('s1')))
+", Api16Toml("rm-sec", false));
+            var host = Load();
+            Assert.That(host.Find("empty-btns").Error, Does.Contain("1 to " + ModHost.MaxButtonsPerRow));
+            Assert.That(host.Find("dup-btns").Error, Does.Contain("duplicate button id"));
+            Assert.That(host.Find("bad-sec").Error, Does.Contain("collapsed must be a boolean"));
+            Assert.That(_services.Logs("rm-sec"), Does.Contain("rm:true:true:false"));
+            Assert.That(host.Find("rm-sec").Sections, Is.Empty);
+            Assert.That(host.Find("rm-sec").Actions, Is.Empty);
+        }
+
+        [Test]
+        public void Api16FailingButtonStopsItsMod()
+        {
+            Write("boom-btn", "ffxu.menu.row('r', 'Row', { { id = 'b', label = 'Boom', fn = function() error('kaboom') end } })", Api16Toml("boom-btn", false));
+            var host = Load();
+            string why = host.RunActionButton("boom-btn", "r", "b");
+            Assert.That(why, Does.Contain("kaboom"));
+            Assert.That(host.Find("boom-btn").Running, Is.False);
+        }
+
+        // ---- ffxu.cheats.grant_item --------------------------------------------------------------------------------
+
+        [Test]
+        public void Api16GrantItemRespectsCheatGatesAndRefusesCleanly()
+        {
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            Write("plain", "local ok, why = ffxu.cheats.grant_item('power_sphere', 99)\nffxu.log('r:' .. tostring(ok) .. ':' .. tostring(why))", Api16Toml("plain", false));
+            Load();
+            Assert.That(cheats.ItemGrants, Is.Empty);
+            Assert.That(cheats.Logs("plain"), Does.Contain("r:false:" + ModHost.CheatsNotAsked));
+
+            cheats.Allowed = false;
+            Write("off", "local ok, why = ffxu.cheats.grant_item({'power_sphere', 'mana_sphere'}, 99)\nffxu.log('r:' .. tostring(ok) .. ':' .. tostring(why))", Api16Toml("off", true));
+            Load();
+            Assert.That(cheats.ItemGrants, Is.Empty);
+            Assert.That(cheats.Logs("off"), Does.Contain("r:false:" + ModHost.CheatsOff));
+            int offToasts = 0;
+            foreach (var c in cheats.Calls) if (c.StartsWith("toast off:", StringComparison.Ordinal)) offToasts++;
+            Assert.That(offToasts, Is.EqualTo(1), "batch refusal still emits exactly one toast");
+        }
+
+        [Test]
+        public void Api16GrantItemSupportsSingleBatchPairsCallbacksAndSummaries()
+        {
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            Write("items", @"
+ffxu.log('q1:' .. tostring(ffxu.cheats.grant_item('power_sphere', 99, function(r)
+  local it = r.items[1]
+  ffxu.log('cb1:' .. tostring(r.ok) .. ':' .. it.item .. ':' .. it.name .. ':' .. it.added .. ':' .. it.count_after)
+end)))
+ffxu.log('q2:' .. tostring(ffxu.cheats.grant_item({'power_sphere', 'mana_sphere', 'speed_sphere', 'ability_sphere'}, 99)))
+ffxu.log('q3:' .. tostring(ffxu.cheats.grant_item({ { 0x2046, 10 }, { item = 'Mana Sphere', amount = 25 } })))
+", Api16Toml("items", true));
+            var host = Load();
+            Assert.That(host.Find("items").Running, Is.True, host.Find("items").Error);
+            Assert.That(cheats.ItemGrants, Has.Count.EqualTo(3));
+            Assert.That(cheats.ItemGrants[0].Items, Is.EqualTo(new uint[] { 0x2046 }));
+            Assert.That(cheats.ItemGrants[0].Amounts, Is.EqualTo(new uint[] { 99 }));
+            Assert.That(cheats.ItemGrants[1].Items, Is.EqualTo(new uint[] { 0x2046, 0x2047, 0x2048, 0x2049 }));
+            Assert.That(cheats.ItemGrants[1].Amounts, Is.EqualTo(new uint[] { 99, 99, 99, 99 }));
+            Assert.That(cheats.ItemGrants[2].Items, Is.EqualTo(new uint[] { 0x2046, 0x2047 }));
+            Assert.That(cheats.ItemGrants[2].Amounts, Is.EqualTo(new uint[] { 10, 25 }));
+            Assert.That(host.PendingGrants, Is.EqualTo(3));
+
+            cheats.Answers[1] = "{\"ok\":true,\"items\":[{\"item\":8262,\"asked\":99,\"added\":84,\"dropped\":15,\"count_before\":15,\"count_after\":99}]}";
+            cheats.Answers[2] = "{\"ok\":true,\"items\":[{\"item\":8262,\"asked\":99,\"added\":0,\"dropped\":99,\"count_before\":99,\"count_after\":99}]}";
+            cheats.Answers[3] = "{\"ok\":false,\"error\":\"inventory is full\",\"items\":[{\"item\":8262,\"error\":\"inventory is full\"}]}";
+            host.PollCheats();
+            Assert.That(host.PendingGrants, Is.EqualTo(0));
+
+            var logs = cheats.Logs("items");
+            Assert.That(logs, Does.Contain("cb1:true:8262:Power Sphere:84:99"));
+            Assert.That(logs, Does.Contain("cheat grant item: Power Sphere 15 → 99 (+84, 15 past 99 dropped)"));
+            Assert.That(logs, Does.Contain("cheat grant item: Power Sphere already at 99"));
+            Assert.That(logs, Does.Contain("cheat grant item: refused: inventory is full"));
+        }
+
+        [Test]
+        public void Api16GrantItemValidatesIdsAndAmounts()
+        {
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            Write("bad-id", "ffxu.cheats.grant_item(0x1fff, 1)", Api16Toml("bad-id", true));
+            Write("bad-name", "ffxu.cheats.grant_item('mega_elixir_nope', 1)", Api16Toml("bad-name", true));
+            Write("bad-amt", "ffxu.cheats.grant_item('power_sphere', 100)", Api16Toml("bad-amt", true));
+            Write("empty", "ffxu.cheats.grant_item({}, 99)", Api16Toml("empty", true));
+            var host = Load();
+            Assert.That(host.Find("bad-id").Error, Does.Contain("item must be"));
+            Assert.That(host.Find("bad-name").Error, Does.Contain("item must be"));
+            Assert.That(host.Find("bad-amt").Error, Does.Contain("amount must be"));
+            Assert.That(host.Find("empty").Error, Does.Contain("1 to " + ModHost.MaxGrantItems));
+        }
+
+        [Test]
+        public void BundledGrantApModLoadsOrganizesSectionsAndGrantsApAndSpheres()
+        {
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            string bundledDir = Path.Combine(Application.streamingAssetsPath, "mods");
+            Assert.That(Directory.Exists(Path.Combine(bundledDir, "grant-ap")), Is.True, "bundled grant-ap folder must exist");
+
+            var host = new ModHost(_services, _state, id => id == "grant-ap" ? true : (bool?)false);
+            host.LoadAll(_dir, bundledDir);
+            var m = host.Find("grant-ap");
+            Assert.That(m, Is.Not.Null);
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(m.Manifest.Api, Is.EqualTo(16));
+            Assert.That(m.Manifest.Enabled, Is.False, "bundled grant-ap stays off by default");
+            Assert.That(m.Sections.Count, Is.EqualTo(3));
+            Assert.That(m.Sections[0].Id, Is.EqualTo("party-ap"));
+            Assert.That(m.Sections[0].Collapsed, Is.False);
+            Assert.That(m.Sections[1].Id, Is.EqualTo("spheres"));
+            Assert.That(m.Sections[1].Collapsed, Is.False);
+            Assert.That(m.Sections[2].Id, Is.EqualTo("members"));
+            Assert.That(m.Sections[2].Collapsed, Is.True, "individual characters start collapsed");
+            Assert.That(m.Actions.Count, Is.EqualTo(9), "1 party row + 1 spheres row + 7 character rows");
+
+            Assert.That(host.RunActionButton("grant-ap", "party-ap-row", "next"), Is.Null);
+            Assert.That(cheats.ApGrants, Is.EqualTo(new[] { (0x7fu, 0u) }));
+
+            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "power"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "mana"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "speed"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "ability"), Is.Null);
+            Assert.That(host.RunActionButton("grant-ap", "spheres-basic", "all"), Is.Null);
+            Assert.That(cheats.ItemGrants, Has.Count.EqualTo(5));
+            Assert.That(cheats.ItemGrants[0].Items, Is.EqualTo(new uint[] { 0x2046 }));
+            Assert.That(cheats.ItemGrants[1].Items, Is.EqualTo(new uint[] { 0x2047 }));
+            Assert.That(cheats.ItemGrants[2].Items, Is.EqualTo(new uint[] { 0x2048 }));
+            Assert.That(cheats.ItemGrants[3].Items, Is.EqualTo(new uint[] { 0x2049 }));
+            Assert.That(cheats.ItemGrants[4].Items, Is.EqualTo(new uint[] { 0x2046, 0x2047, 0x2048, 0x2049 }));
+            Assert.That(cheats.ItemGrants[4].Amounts, Is.EqualTo(new uint[] { 99, 99, 99, 99 }));
+        }
+
+        [Test]
+        public void Api16ActionRowReplacementAndRunActionGuardAndPendingStopAreSafe()
+        {
+            var cheats = new ItemCheatServices { Allowed = true };
+            _services = cheats;
+            Write("edge", @"
+ffxu.menu.section('same', 'Section Same')
+ffxu.menu.action('same', 'Plain', function() ffxu.log('plain') end)
+-- Replace plain action with a button row of the same id
+ffxu.menu.row('same', 'Row', { { id = 'b1', label = 'Btn', fn = function() ffxu.log('btn') end } })
+-- Queue an item grant with callback, then stop before it answers
+ffxu.cheats.grant_item({'power_sphere', 'mana_sphere'}, 99, function() ffxu.log('cb-should-not-run') end)
+", Api16Toml("edge", true));
+            var host = Load();
+            var m = host.Find("edge");
+            Assert.That(m.Running, Is.True, m.Error);
+
+            // Calling RunAction on a button row returns error cleanly and does NOT stop the mod
+            Assert.That(host.RunAction("edge", "same"), Does.Contain("no longer"));
+            Assert.That(m.Running, Is.True, "RunAction on a button row must not stop the mod");
+            Assert.That(host.RunActionButton("edge", "same", "b1"), Is.Null);
+            Assert.That(cheats.Logs("edge"), Does.Contain("btn"));
+
+            // Stop mod while grant is pending: answer still logs/toasts (compact for multi-item), callback skipped
+            host.SetEnabled("edge", false);
+            Assert.That(m.Running, Is.False);
+            cheats.Answers[1] = "{\"ok\":true,\"items\":[" +
+                "{\"item\":8262,\"asked\":99,\"added\":97,\"dropped\":2,\"count_before\":2,\"count_after\":99}," +
+                "{\"item\":8263,\"asked\":99,\"added\":99,\"dropped\":0,\"count_before\":0,\"count_after\":99}]}";
+            host.PollCheats();
+            Assert.That(cheats.Logs("edge"), Does.Not.Contain("cb-should-not-run"));
+            Assert.That(cheats.Logs("edge"), Does.Contain("cheat grant item: Power Sphere 2 → 99 (+97, 2 past 99 dropped); Mana Sphere 0 → 99 (+99)"));
+            Assert.That(cheats.Calls, Has.Some.Contains("Power Sphere →99 (+97), Mana Sphere →99 (+99)"));
+        }
+
+        [Test]
+        public void Api16RemoveClearsBothActionAndSectionSharingAnId()
+        {
+            Write("dup-id", @"
+ffxu.menu.section('shared', 'Sec')
+ffxu.menu.action('shared', 'Act', function() end)
+ffxu.log('rm:' .. tostring(ffxu.menu.remove('shared')))
+", Api16Toml("dup-id", false));
+            var host = Load();
+            var m = host.Find("dup-id");
+            Assert.That(m.Running, Is.True, m.Error);
+            Assert.That(_services.Logs("dup-id"), Does.Contain("rm:true"));
+            Assert.That(m.Actions, Is.Empty);
+            Assert.That(m.Sections, Is.Empty);
+        }
+    }
+}

@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 15; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 16; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (15) |
+| `ffxu.api` | 1 | the API version this FFXU runs (16) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -675,10 +675,12 @@ ffxu.menu.action("yuna-1000", "Yuna: 1,000 AP", function()
 end, "Gives Yuna 1,000 AP, paid as battle AP")
 ```
 
-### The bundled mod: Grant AP
+### The bundled mod: Grant AP & Spheres
 
-`StreamingAssets/mods/grant-ap` (`cheats = true`, off by default) adds 24 actions to Esc › Mods: 100 AP, 1,000 AP or
-the AP for the next S.Lv, for the whole party or for one member. It refuses in battle before asking; FFXU refuses the
+`StreamingAssets/mods/grant-ap` (`api = 16`, `cheats = true`, off by default) organizes its Esc › Mods actions into
+collapsible sections with inline button rows: **Party AP** (`+100 AP`, `+1,000 AP`, `+1 S.Lv` for the party),
+**Spheres (+99)** (`Power ×99`, `Mana ×99`, `Speed ×99`, `Ability ×99`, and `All 4 ×99`), and **Party Members**
+(collapsed by default, with one inline button row per character). It refuses in battle before asking; FFXU refuses the
 rest. Turn it on in Settings › Mods, and turn on Allow cheat mods too.
 
 ## API version 13
@@ -861,6 +863,50 @@ ffxu.on("update", function()
 end)
 ```
 
+## API version 16
+
+`api = 16` in `mod.toml`. Everything in API 1 to 15 stays; API 1 to 15 mods see none of the API 16 additions.
+
+### Organized Esc › Mods menus: collapsible sections and inline button rows
+
+API 16 extends `ffxu.menu` so a mod with many related actions can group them into collapsible sections and compact
+inline button rows instead of a long flat list. Left/Right selects buttons on a focused button row (or folds/unfolds a
+focused section header), Enter runs the focused button or toggles the section, and clicking any button runs it directly.
+The Mods-page filter searches across section names, row labels, button labels and descriptions (including collapsed
+sections) and flattens matching buttons into directly runnable filter rows.
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.menu.section(id, label[, opts])` | Adds or updates a collapsible section (up to 16 per mod). `opts` is an optional description string or `{ collapsed = bool, description = string }`. Collapsed state set by the player persists while the session runs. |
+| `ffxu.menu.row(id, label, buttons[, opts])` | Adds or updates an inline button row (counts toward the 32-entry cap per mod; 1 to 8 buttons per row). Each button is `{ [id = string], label = string (32 chars max), fn = function, [description = string] }`. `opts` is an optional description string or `{ description = string, section = section_id }`. |
+| `ffxu.menu.action(id, label, fn[, desc_or_opts])` | In API 16, the fourth argument may also be a table `{ description = string, section = section_id }` to place a single-action row inside a collapsible section. |
+| `ffxu.menu.remove(id)` | Removes an action, button row, or section by `id`; returns `true` when found. |
+
+### `ffxu.cheats.grant_item`: inventory item grants
+
+Requires `cheats = true` in `mod.toml` and Settings › Mods › **Allow cheat mods** (the same gate, waiting cap, and
+one-log / one-toast audit rule as `ffxu.cheats.grant_ap`). Runs on the game thread at the next frame boundary through
+the game's `MsSaveItemUse`, clamping each slot to 99 and using the first free slot when absent. Refused with the same
+safety gate as `grant_ap` (no save, battle, open game menu, sphere grid, save screen / active save, room change).
+
+| Call | What it does |
+| --- | --- |
+| `ffxu.cheats.grant_item(item, amount[, done])` | Grants `amount` (1 to 99) of `item` (numeric ID `0x2000..0x206f` or sphere slug `"power_sphere"`, `"mana_sphere"`, `"speed_sphere"`, `"ability_sphere"`, `"fortune_sphere"`). Returns `true` (queued) or `false, reason`. |
+| `ffxu.cheats.grant_item(items, amount[, done])` | Batch grant (1 to 16 items, applied in one frame-boundary job; partial success keeps earlier items if inventory fills) with a shared `amount` (1 to 99), or omit `amount` and pass `{ { item, amount }, ... }` pairs. Produces one log line and one toast. |
+
+`done(result)` is called once the game answers: `{ ok, error?, items = { { item, name, asked, added, dropped, count_before, count_after } or { item, name, error }, ... } }`.
+
+```lua
+-- mod.toml: api = 16, cheats = true
+ffxu.menu.section("spheres", "Spheres (+99)", { collapsed = false })
+ffxu.menu.row("basic-spheres", "Add 99", {
+  { id = "power", label = "Power ×99", fn = function() ffxu.cheats.grant_item("power_sphere", 99) end },
+  { id = "all",   label = "All 4 ×99", fn = function()
+      ffxu.cheats.grant_item({ "power_sphere", "mana_sphere", "speed_sphere", "ability_sphere" }, 99)
+    end },
+}, { section = "spheres" })
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -901,6 +947,13 @@ end)
 
 ## Checks
 
+- EditMode `ModdingTests` (API 16, `ModdingApi16Tests.cs`) & `ModActionsViewTests`: `ffxu.menu.section`, `ffxu.menu.row`,
+  sectioned `ffxu.menu.action`, `ffxu.menu.remove` on sections/rows, `ffxu.cheats.grant_item` (single item, sphere aliases,
+  batch list, `{item, amount}` pairs, gates, refusal, callback, summary, API 15 isolation), collapsible section folding
+  (click, Enter, Left/Right, persisted across republish), inline button navigation (Left/Right, Enter, click, hover
+  description), button-aware filter flattening (including collapsed sections), and bundled `grant-ap` load & action checks.
+- Native `cheats` tests (`tools/native.sh test cheats`): AP and item-grant rules (`MsSaveItemUse`, cap at 99, partial
+  stack, full inventory refusal, request bounds, gate).
 - EditMode `ModHostApi15OverkillTests` (API 15, `ModHostApi15OverkillTests.cs`): 88-byte FXBV parsing (overkill
   threshold/left, `SensorHidden` bit, `BitScan`, and 80-byte backward compatibility), a Lua test mod reading all API 15
   fields across unrevealed / Sensor / Scan / overkill / `NO_OVERKILL` transitions, API 14 isolation and read-only

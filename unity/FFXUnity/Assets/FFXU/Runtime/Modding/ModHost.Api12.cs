@@ -37,11 +37,13 @@ namespace FFXU.Modding
         IReadOnlyList<ModMember> Members();
     }
 
-    /// <summary>One action a mod added with <c>ffxu.menu.action</c>.</summary>
+    /// <summary>One action (or API 16 button row) a mod added to the Esc menu's Mods page.</summary>
     public sealed class ModMenuAction
     {
-        public string Id = "", Label = "", Description = "";
+        public string Id = "", Label = "", Description = "", SectionId = "";
         internal DynValue Fn;
+        /// <summary>API 16: inline buttons on a button row (empty for a plain single-action row).</summary>
+        public readonly List<ModMenuButton> Buttons = new List<ModMenuButton>();
     }
 
     public sealed partial class ModHost
@@ -58,9 +60,12 @@ namespace FFXU.Modding
 
         public sealed partial class Mod
         {
-            /// <summary>API 12: its Mods-page actions, in the order added.</summary>
+            /// <summary>API 12: its Mods-page actions (and API 16 button rows), in the order added.</summary>
             internal readonly List<ModMenuAction> MenuActions = new List<ModMenuAction>();
             public IReadOnlyList<ModMenuAction> Actions => MenuActions;
+            /// <summary>API 16: collapsible sections for its Mods-page actions, in the order added.</summary>
+            internal readonly List<ModMenuSection> MenuSections = new List<ModMenuSection>();
+            public IReadOnlyList<ModMenuSection> Sections => MenuSections;
         }
 
         private sealed class PendingGrant
@@ -68,6 +73,7 @@ namespace FFXU.Modding
             internal Mod Mod;
             internal long Ticket;
             internal DynValue Done;
+            internal bool IsItems;
         }
 
         private readonly List<PendingGrant> _grants = new List<PendingGrant>();
@@ -82,18 +88,25 @@ namespace FFXU.Modding
             var menu = new Table(script);
             menu.Set("action", DynValue.NewCallback((c, a) => MenuAction(m, a), "action"));
             menu.Set("remove", DynValue.NewCallback((c, a) => MenuRemove(m, a), "remove"));
+            if (m.Manifest.Api >= 16) Api16Menu(m, menu);
             ffxu.Set("menu", ReadOnly(m, menu, "ffxu.menu"));
 
             var cheats = new Table(script);
             cheats.Set("allowed", DynValue.NewCallback((c, a) => Answer(CheatGate(m)), "allowed"));
             cheats.Set("grant_ap", DynValue.NewCallback((c, a) => GrantAp(m, a), "grant_ap"));
             cheats.Set("members", DynValue.NewCallback((c, a) => Members(m), "members"));
+            if (m.Manifest.Api >= 16) Api16Cheats(m, cheats);
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
         private void StopApi12(Mod m)
         {
-            if (m.MenuActions.Count > 0) { m.MenuActions.Clear(); ActionsVersion++; }
+            if (m.MenuActions.Count > 0 || m.MenuSections.Count > 0)
+            {
+                m.MenuActions.Clear();
+                m.MenuSections.Clear();
+                ActionsVersion++;
+            }
             for (int i = _grants.Count - 1; i >= 0; i--)
                 if (_grants[i].Mod == m) _grants[i].Done = null; // the answer still logs; no call into a stopped script
         }
@@ -107,7 +120,15 @@ namespace FFXU.Modding
             var fn = a[2];
             if (fn.Type != DataType.Function && fn.Type != DataType.ClrFunction)
                 throw new ScriptRuntimeException("ffxu.menu.action: the handler must be a function");
-            string description = a.Count > 3 && !a[3].IsNil() ? a.AsType(3, "action", DataType.String).String : "";
+            string description = "";
+            string sectionId = "";
+            if (a.Count > 3 && !a[3].IsNil())
+            {
+                if (m.Manifest.Api >= 16 && a[3].Type == DataType.Table)
+                    ReadMenuEntryOpts(a[3].Table, "ffxu.menu.action", out description, out sectionId);
+                else
+                    description = a.AsType(3, "action", DataType.String).String;
+            }
             if (id.Length == 0 || id.Length > ActionIdLength) throw new ScriptRuntimeException($"ffxu.menu.action: the id must be 1 to {ActionIdLength} characters");
             if (label.Trim().Length == 0) throw new ScriptRuntimeException("ffxu.menu.action: the label is empty");
             label = Clip(OneLine(label), ActionLabelLength);
@@ -115,12 +136,13 @@ namespace FFXU.Modding
             foreach (var old in m.MenuActions)
                 if (old.Id == id)
                 {
-                    old.Label = label; old.Description = description; old.Fn = fn;
+                    old.Label = label; old.Description = description; old.SectionId = sectionId; old.Fn = fn;
+                    old.Buttons.Clear();
                     ActionsVersion++;
                     return DynValue.True;
                 }
             if (m.MenuActions.Count >= MaxActions) throw new ScriptRuntimeException($"ffxu.menu.action: a mod may add {MaxActions} actions at most");
-            m.MenuActions.Add(new ModMenuAction { Id = id, Label = label, Description = description, Fn = fn });
+            m.MenuActions.Add(new ModMenuAction { Id = id, Label = label, Description = description, SectionId = sectionId, Fn = fn });
             ActionsVersion++;
             return DynValue.True;
         }
@@ -128,9 +150,14 @@ namespace FFXU.Modding
         private DynValue MenuRemove(Mod m, CallbackArguments a)
         {
             string id = a.AsType(0, "remove", DataType.String).String;
-            for (int i = 0; i < m.MenuActions.Count; i++)
-                if (m.MenuActions[i].Id == id) { m.MenuActions.RemoveAt(i); ActionsVersion++; return DynValue.True; }
-            return DynValue.False;
+            bool removed = false;
+            for (int i = m.MenuActions.Count - 1; i >= 0; i--)
+                if (m.MenuActions[i].Id == id) { m.MenuActions.RemoveAt(i); removed = true; }
+            if (m.Manifest.Api >= 16)
+                for (int i = m.MenuSections.Count - 1; i >= 0; i--)
+                    if (m.MenuSections[i].Id == id) { m.MenuSections.RemoveAt(i); removed = true; }
+            if (removed) ActionsVersion++;
+            return removed ? DynValue.True : DynValue.False;
         }
 
         private static string OneLine(string s) => s.IndexOf('\n') < 0 && s.IndexOf('\r') < 0 ? s : s.Replace('\r', ' ').Replace('\n', ' ');
@@ -145,7 +172,7 @@ namespace FFXU.Modding
             if (m == null || !m.Running) return "the mod is not running";
             ModMenuAction action = null;
             foreach (var x in m.MenuActions) if (x.Id == actionId) { action = x; break; }
-            if (action == null) return "the mod no longer has that action";
+            if (action == null || action.Fn == null) return "the mod no longer has that action";
             Invoke(m, action.Fn, m.Args0, EventBudgetMs, "menu action '" + actionId + "'");
             return m.Running ? null : m.Error;
         }
@@ -263,13 +290,25 @@ namespace FFXU.Modding
         public void PollCheats()
         {
             if (_grants.Count == 0 || _services is not IModCheats cheats) return;
+            var itemCheats = _services as IModItemCheats;
             for (int i = 0; i < _grants.Count; i++)
             {
                 var g = _grants[i];
-                int state = cheats.GrantApResult(g.Ticket, out string json);
-                if (state == 0) continue;
-                _grants.RemoveAt(i--);
-                Answered(g, state > 0 ? json : null);
+                if (g.IsItems)
+                {
+                    if (itemCheats == null) { _grants.RemoveAt(i--); AnsweredItems(g, null); continue; }
+                    int state = itemCheats.GrantItemsResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    AnsweredItems(g, state > 0 ? json : null);
+                }
+                else
+                {
+                    int state = cheats.GrantApResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    Answered(g, state > 0 ? json : null);
+                }
             }
         }
 
