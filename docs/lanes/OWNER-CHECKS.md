@@ -2136,6 +2136,25 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      them) and her tongue sits in her mouth.
      Result:
 
+291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
+     Cloister of Trials (`dome07`, from `dome01` at story 2767) and choose "Skip it" or "Skip it + Destruction Sphere":
+     you land in `dome02` (story 2775) and fight Spectral Keeper (Magistral Rod granted with "+ Destruction Sphere"),
+     not the Chamber of the Fayth. After the win the lift scene fades to black and the battle results appear: press
+     Confirm until they close, and the scene goes on to the Chamber of the Fayth without the skip offered again.
+     Result:
+
+292. **FFX-2 Yuna and Rikku at low HP** (B316 x2-low-hp, 19640b006). Turn on the FFX-2 models (Settings › Graphics ›
+     Character models), start a battle and drop both below 50% HP: in their kneel and W-sit, hips, legs, Yuna's
+     half-skirt and Rikku's shorts stay joined and grounded, and move smoothly. Check attacks, KO, Stone and victory
+     too, and an HD field room. Known: Yuna's braid still falls forward over her chest in the deep kneel.
+     Result:
+
+293. **Airship destination list in English** (B329 airship-list-language, a7d696834). With Text language on "the game's
+     default" (English), talk to Cid on the airship bridge in both looks: the NavMap buttons read List / Input /
+     Search and the destination rows are English. Switch Text language to French or Japanese (restart): their own
+     words show. Item icons and help pictures follow the language too.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

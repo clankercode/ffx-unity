@@ -72,6 +72,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         private int _inFlight;
         private int _magicId;
         private int _batchMagicId;
+        private int _language = -1;
+        private int _batchLanguage = -1;
         private bool _reloading;
         private int _version;
         private bool _quittingHooked;
@@ -174,24 +176,30 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         /// Supports switching localized texture sets cleanly without modifying finalized non-readable textures and
         /// recovers from earlier transient failures when a new <paramref name="magicId"/> arrives.
         /// </summary>
-        internal void EnsureLoading(int magicId)
+        internal void EnsureLoading(int magicId, int language = 1)
         {
             // Never overwrite an externally supplied test atlas.
             if (_atlas != null && !_ownsAtlas) return;
 
-            if (magicId > 0 && magicId != _magicId)
+            int requestMagic = magicId > 0 ? magicId : SlotsLogic.FallbackMagicId;
+            bool needSwitch = (magicId > 0 && magicId != _magicId)
+                || (_batchMagicId > 0 && _batchLanguage >= 0 && !SameLanguageSheets(_batchMagicId, _batchLanguage, requestMagic, language));
+            if (needSwitch)
             {
-                bool sameGroup = _batchMagicId > 0 && SameLanguageSheets(_batchMagicId, magicId);
+                bool sameGroup = _batchMagicId > 0 && _batchLanguage >= 0
+                    && SameLanguageSheets(_batchMagicId, _batchLanguage, requestMagic, language);
                 if (_loadedMask == AllSheetsMask && sameGroup && !_reloading)
                 {
                     // Identical localized sheets (e.g. land/underwater pair 697 <-> 698): latch without redownloading.
                     _magicId = magicId;
+                    _language = language;
                     return;
                 }
                 if (sameGroup && _inFlight > 0)
                 {
                     // Already decoding this language group (e.g. fallback 697 started before magicId arrived).
                     _magicId = magicId;
+                    _language = language;
                     return;
                 }
 
@@ -214,7 +222,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 }
 
                 _magicId = magicId;
-                _batchMagicId = magicId;
+                _batchMagicId = requestMagic;
+                _language = language;
+                _batchLanguage = language;
                 _staging = null;
                 _stagedMask = 0;
                 _inFlight = 0;
@@ -243,13 +253,14 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             var fetch = GetTextureFetcher();
             if (fetch == null) return;
 
-            int requestMagic = _magicId > 0 ? _magicId : SlotsLogic.FallbackMagicId;
             _batchMagicId = requestMagic;
+            _language = language;
+            _batchLanguage = language;
             for (int i = 0; i < SlotsLogic.SheetCount; i++)
             {
                 if (_stage[i] != 0 || _tasks[i] != null) continue;
-                string primary = SlotsLogic.TexturePath(requestMagic, i);
-                string fallback = SlotsLogic.TexturePath(SlotsLogic.FallbackMagicId, i);
+                string primary = SlotsLogic.TexturePath(requestMagic, i, language);
+                string fallback = SlotsLogic.TexturePath(SlotsLogic.FallbackMagicId, i, 1);
                 bool sameAsFallback = string.Equals(primary, fallback, StringComparison.Ordinal);
                 _stage[i] = sameAsFallback ? (byte)2 : (byte)1;
                 _tasks[i] = fetch.Request("runtime", primary, 0);
@@ -266,6 +277,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             if (_atlas != null || _loadedMask != 0 || _inFlight > 0 || _reloading) return;
             _magicId = 0;
             _batchMagicId = 0;
+            _language = -1;
+            _batchLanguage = -1;
             _staging = null;
             _stagedMask = 0;
             for (int i = 0; i < SlotsLogic.SheetCount; i++)
@@ -416,6 +429,8 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             _inFlight = 0;
             _magicId = 0;
             _batchMagicId = 0;
+            _language = -1;
+            _batchLanguage = -1;
             _reloading = false;
             for (int i = 0; i < SlotsLogic.SheetCount; i++)
             {
@@ -483,8 +498,9 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
             }
         }
 
-        private static bool SameLanguageSheets(int a, int b) =>
-            a > 0 && b > 0 && LanguageGroup(a) == LanguageGroup(b);
+        internal static bool SameLanguageSheets(int a, int langA, int b, int langB) =>
+            a > 0 && b > 0 && LanguageGroup(a) == LanguageGroup(b)
+            && LocalizedAssets.UseChineseMagicTextures(a, langA) == LocalizedAssets.UseChineseMagicTextures(b, langB);
 
         private static int CountBits(int mask) =>
             (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1);

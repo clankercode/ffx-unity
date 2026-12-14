@@ -269,6 +269,7 @@ namespace FFXU.Runtime.Animation
             if (byName.TryGetValue(CanonicalRig.Hips, out int hipsBone) && game.TryBone(CanonicalRig.Hips, out var gh))
             {
                 bones[hipsBone].PositionFromGame = 1;
+                bool anchoredFromAnkles = false;
                 // Measured from the ankles, not the model roots: some game people stand on their root, others (most
                 // NPCs) hang from it at the hips. The shown ankles land where the game's are, scaled about them.
                 if (byName.TryGetValue(CanonicalRig.LeftFoot, out int sl) && byName.TryGetValue(CanonicalRig.RightFoot, out int sr)
@@ -295,26 +296,44 @@ namespace FFXU.Runtime.Animation
                         bones[hipsBone].PositionScale = ratio;
                         // rotate(K⁻¹, game − offset)·ratio puts the game's ankle on the shown ankle
                         alignOffset = gAnkle - sAnkle / ratio;
-                        int followers0 = BindUnmappedHelpers(bones, gPos, gRot, null, null);
-                        return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, false, byName, followers0);
+                        anchoredFromAnkles = true;
                     }
                 }
-                if (hips == HipsScaling.LegLength)
+                if (!anchoredFromAnkles)
                 {
-                    // the game hips above the character's root (its floor), against the shown hips above the shown floor
-                    // (the instance root), in skel: the feet keep the ground whatever the two models' proportions
-                    float gameLeg = RigMap.UnityPosition(gh.RestPosition).y;
-                    float shownLeg = math.rotate(rA, gPos[hipsBone]).y;
-                    if (gameLeg > 1e-4f && shownLeg > 1e-6f) bones[hipsBone].PositionScale = shownLeg / gameLeg;
+                    if (hips == HipsScaling.LegLength)
+                    {
+                        // the game hips above the character's root (its floor), against the shown hips above the shown floor
+                        // (the instance root), in skel: the feet keep the ground whatever the two models' proportions
+                        float gameLeg = RigMap.UnityPosition(gh.RestPosition).y;
+                        float shownLeg = math.rotate(rA, gPos[hipsBone]).y;
+                        if (gameLeg > 1e-4f && shownLeg > 1e-6f) bones[hipsBone].PositionScale = shownLeg / gameLeg;
+                    }
+                    else
+                    {
+                        // spec §8's risk, kept for the comparison: scaled by the two models' whole heights
+                        float shownHeight = 0f;
+                        for (int i = 0; i < n; i++) shownHeight = math.max(shownHeight, math.rotate(rA, gPos[i]).y);
+                        if (game.Height > 1e-4f && shownHeight > 1e-6f)
+                            bones[hipsBone].PositionScale = shownHeight / game.Height;
+                    }
                 }
-                else
+
+                // Lane B316: split-pelvis rigs (Softimage/FFX/FFX-2) branch the lower pelvis (legs, shorts, skirts)
+                // from a common COG node independently of Hips. Drive Pelvis from the game's Pelvis element with the
+                // same ankle-anchored leg ratio so upper body and pelvis/legs stay locked across every motion
+                // (low HP crouch, KO, jumps, attacks, victory, escape) while preserving independent pelvis rotation.
+                float hipsRatio = bones[hipsBone].PositionScale;
+                if (byName.TryGetValue(CanonicalRig.Pelvis, out int pelvisBone)
+                    && pelvisBone != hipsBone && !IsAncestor(descs, hipsBone, pelvisBone))
                 {
-                    // spec §8's risk, kept for the comparison: scaled by the two models' whole heights
-                    float shownHeight = 0f;
-                    for (int i = 0; i < n; i++) shownHeight = math.max(shownHeight, math.rotate(rA, gPos[i]).y);
-                    if (game.Height > 1e-4f && shownHeight > 1e-6f)
-                        bones[hipsBone].PositionScale = shownHeight / game.Height;
+                    bones[pelvisBone].PositionFromGame = 1;
+                    bones[pelvisBone].PositionScale = hipsRatio;
                 }
+                // Class-wide guard: if any primary body branch (legs or spine) on a split-pelvis shown rig still has
+                // no PositionFromGame ancestor (e.g. a split-pelvis shown rig paired with a game map lacking Pelvis),
+                // bind its COG-co-located sibling root to follow Hips so torso and legs can never detach.
+                BindDetachedBodyBranches(bones, descs, byName, gPos, gRot, hipsBone, gh, rA, alignScale, hipsRatio, eps, ref mapped);
             }
             int followers = BindUnmappedHelpers(bones, gPos, gRot, null, null);
             return new RetargetRig(bones, elements.ToArray(), rA, alignScale, alignOffset, mapped, false, false, byName, followers);
@@ -465,6 +484,83 @@ namespace FFXU.Runtime.Animation
             for (int p = descs[bone].Parent; p >= 0; p = descs[p].Parent)
                 if (p == ancestor) return true;
             return false;
+        }
+
+        private static bool HasPositionRoot(NativeBoneDesc[] descs, RetargetBone[] bones, int bone)
+        {
+            for (int cur = bone; cur >= 0; cur = descs[cur].Parent)
+                if (bones[cur].PositionFromGame != 0) return true;
+            return false;
+        }
+
+        private static int LowestCommonAncestor(NativeBoneDesc[] descs, int a, int b)
+        {
+            for (int pa = a; pa >= 0; pa = descs[pa].Parent)
+            {
+                for (int pb = b; pb >= 0; pb = descs[pb].Parent)
+                    if (pa == pb) return pa;
+            }
+            return -1;
+        }
+
+        private static readonly string[] PrimaryBodyBranches =
+        {
+            CanonicalRig.LeftUpperLeg,
+            CanonicalRig.RightUpperLeg,
+            CanonicalRig.Spine,
+        };
+
+        /// <summary>
+        /// Lane B316: safety fallback for split-pelvis shown skeletons when the game map lacks a separate
+        /// <see cref="CanonicalRig.Pelvis"/> bone. Any primary body branch (legs or spine) that does not descend from
+        /// a <c>PositionFromGame</c> bone gets its COG-co-located sibling root bound to <c>Hips</c>.
+        /// </summary>
+        private static void BindDetachedBodyBranches(
+            RetargetBone[] bones,
+            NativeBoneDesc[] descs,
+            Dictionary<string, int> byName,
+            float3[] gPos,
+            quaternion[] gRot,
+            int hipsBone,
+            RigMap.Bone gameHips,
+            quaternion rA,
+            float alignScale,
+            float hipsRatio,
+            float eps,
+            ref int mapped)
+        {
+            int hipsSlot = bones[hipsBone].Slot;
+            if (hipsSlot < 0) return;
+            quaternion restHipsC = math.normalize((quaternion)RigMap.UnityRotation(gameHips.RestRotation));
+            // Convert game-unit tolerance to shown-skeleton space (e.g. alignScale=10 for metre-scale glTF rigs).
+            float invScale = 1f / math.max(alignScale, 1e-6f);
+            float colocTol = math.max(eps * 10f * invScale, 0.05f * invScale);
+            for (int k = 0; k < PrimaryBodyBranches.Length; k++)
+            {
+                if (!byName.TryGetValue(PrimaryBodyBranches[k], out int limb)) continue;
+                if (HasPositionRoot(descs, bones, limb)) continue;
+                int cog = LowestCommonAncestor(descs, hipsBone, limb);
+                if (cog < 0) continue;
+                // Walk strict ancestors on the path cog -> limb (highest first) so only a bone on this body branch
+                // can be chosen — never an unrelated decoy sibling (weapon/cloth root) hanging off cog.
+                int target = -1;
+                for (int cur = descs[limb].Parent; cur >= 0 && cur != cog; cur = descs[cur].Parent)
+                {
+                    if (bones[cur].Slot < 0 && math.length(gPos[cur] - gPos[hipsBone]) <= colocTol)
+                        target = cur;
+                }
+                if (target < 0 && bones[cog].Slot < 0 && math.length(gPos[cog] - gPos[hipsBone]) <= colocTol)
+                {
+                    target = cog;
+                }
+                if (target < 0) continue;
+                quaternion boneC = math.mul(rA, gRot[target]);
+                bones[target].Slot = hipsSlot;
+                bones[target].Offset = math.normalize(math.mul(math.inverse(restHipsC), boneC));
+                bones[target].PositionFromGame = 1;
+                bones[target].PositionScale = hipsRatio;
+                mapped++;
+            }
         }
 
         // ---- the per-update decode (the "B update") ----

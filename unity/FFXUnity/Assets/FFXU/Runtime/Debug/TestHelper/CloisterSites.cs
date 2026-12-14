@@ -34,6 +34,8 @@ namespace FFXU.Runtime.DebugTools
         // SkipStory matches native TRIALS[].steps[].done_story: Kilika (w37 e4 -> room 45), Macalania (w44 e4 -> room
         // 106) and Bevelle (w56 e4 -> room 226) jump straight to the next room (done_story: None) where the post-trial
         // scene advances the story past DoneStory.
+        // Zanarkand (lane B321): solving the trial sets story = 2775 and dome0700 w42 e4 enters dome0200 (room 317)
+        // for the Spectral Keeper boss fight; the skip stops at 317 (story 2775), not 318 (Chamber of the Fayth).
         internal static readonly CloisterSite[] All =
         {
             new CloisterSite("Besaid", 122, 164, 164, 103, 0x01, 0, 0, ""),
@@ -41,7 +43,7 @@ namespace FFXU.Runtime.DebugTools
             new CloisterSite("Djose", 214, 998, 998, 90, 0x04, 46, 82, "81,214"),
             new CloisterSite("Macalania", 239, 1557, 0, 106, 0x08, 58, 80, "239", unsolvedFrom: 1542),
             new CloisterSite("Bevelle", 306, 2145, 0, 226, 0x10, 71, 182, "306"),
-            new CloisterSite("Zanarkand", 320, 2775, 2775, 318, 0x20, 98, 316, "320"),
+            new CloisterSite("Zanarkand", 320, 2775, 2775, 317, 0x20, 98, 316, "320"),
         };
 
         internal static CloisterSite? Find(string name)
