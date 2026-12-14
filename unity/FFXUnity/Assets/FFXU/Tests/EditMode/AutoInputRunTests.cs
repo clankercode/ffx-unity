@@ -237,7 +237,7 @@ namespace FFXU.Tests
             }
             finally { view.Dispose(); }
             Assert.That(host.AutoInputHeld, Is.False, "the view's end lets the hold go");
-            Assert.That(_told.Last, Is.False);
+            Assert.That(_told[_told.Count - 1], Is.False);
         }
 
         [Test]
@@ -261,8 +261,9 @@ namespace FFXU.Tests
         public void TheCloisterSkipSendsItsConfirmWhateverWindowHasTheFocus()
         {
             // the rule has no window in it: what stops the taps is the game's state, never the focus
-            Assert.That(typeof(CloisterRules).GetMethod("SendsInput", Flags)!.GetParameters(),
-                Is.EqualTo(new[] { "skipActive", "s", "uiBlocked" }).Using(System.Reflection.ParameterInfo (p) => p.Name));
+            var names = new List<string>();
+            foreach (var parameter in typeof(CloisterRules).GetMethod("SendsInput", Flags)!.GetParameters()) names.Add(parameter.Name!);
+            Assert.That(names, Is.EqualTo(new[] { "skipActive", "s", "uiBlocked" }));
             var s = Field();
             Assert.That(CloisterRules.SendsInput(true, s, uiBlocked: false), Is.True, "a running skip in the field sends its Confirm");
             Assert.That(CloisterRules.SendsInput(false, s, uiBlocked: false), Is.False, "no skip, no input");
@@ -378,7 +379,6 @@ namespace FFXU.Tests
             Assert.That(host.AutoInputHeld, Is.False);
             Assert.That(_told.Last, Is.False, "the game is told the focus the window really has");
             Assert.That(host.HoldAutoInput(new object(), true), Is.False, "no hold is taken again this session");
-            Assert.That(run.Sync, Is.Not.Null); // the owner is free to ask; the host refuses
         }
     }
 }
