@@ -113,7 +113,7 @@ frame times aren't CPU-starved.
 `--devsave=N` requests a developer save once an event starts. F12 shows the
 developer overlay, F9 the frame times, F10 the options; F1-F4 always reach
 the game (its boosters). `[` and `]`, or Ctrl+Shift+Down and Ctrl+Shift+Up,
-step the game speed through ×0.25, ×0.5, ×1, ×1.5, ×2, ×4 and ×8, save it like
+step the game speed through ×0.25, ×0.5, ×1, ×1.5, ×2, ×3, ×4, ×8, ×12 and ×16, save it like
 the Game page's row, and show the new speed for about 1.5 s. They do nothing
 while the PC menu or another FFXU screen is open, on the game's name entry, or
 in self-ending runs. `--no-game` leaves just the scaffold scene. World and

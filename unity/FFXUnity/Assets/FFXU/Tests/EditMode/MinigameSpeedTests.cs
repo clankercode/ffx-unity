@@ -98,6 +98,21 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void DropsToOneAndRestoresNewSpeeds3x12xAnd16x()
+        {
+            foreach (double speed in new[] { 3.0, 12.0, 16.0 })
+            {
+                var g = new Fake { Speed = speed };
+                Assert.AreEqual(MinigameSpeed.Action.Drop, g.Frame(1), $"x{speed} drops on raw-pad minigame");
+                Assert.AreEqual(1.0, g.Speed);
+                g.Quiet(MinigameSpeed.ReleaseSeconds + 0.2);
+                Assert.AreEqual(speed, g.Speed, $"x{speed} restores after quiet release");
+                Assert.AreEqual("Game speed ×" + UserSettings.SpeedNumber(speed),
+                    UserSettings.SpeedNotices[UserSettings.SpeedIndex(g.Speed)]);
+            }
+        }
+
+        [Test]
         public void ReasonsHaveNames()
         {
             Assert.AreEqual("a raw-pad loop", MinigameSpeed.ReasonName(1));
