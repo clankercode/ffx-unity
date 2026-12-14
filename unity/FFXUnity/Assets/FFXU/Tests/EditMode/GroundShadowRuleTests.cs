@@ -355,5 +355,69 @@ namespace FFXU.Tests.EditMode
             Assert.IsTrue(boxes);
             Assert.IsTrue(floor);
         }
+
+        [Test]
+        public void GroundShadowFloorAndHybridPassesDeduplicateOverlapsWithoutTouchingFloorShadowOrCharacterBits()
+        {
+            // B352 review: walk-mesh floors have overlapping mitered boundary skirts (RoomGeometry.Floor), and hybrid
+            // 3D+2D rooms draw both boxes and floor mesh. Both passes must deduplicate per caster in stencil bits 0..5
+            // (ReadMask 191 = 128 | 63, WriteMask 63, Comp Greater, Pass Replace) so overlapping skirts and hybrid
+            // coplanar/raised walk-mesh faces never double-darken blobs, character bit 128 stays rejected, and
+            // FfxuRoomFloor's bit 64 is neither read nor modified.
+            var shader = Resources.Load<Shader>("FfxuGroundShadow");
+            Assert.That(shader, Is.Not.Null);
+            var mat = new Material(shader);
+            try
+            {
+                Assert.That(mat.FindPass("GroundShadowHybridBox"), Is.EqualTo(3),
+                    "GroundShadowHybridBox pass must exist to stamp per-caster stencil slots on hybrid 3D+2D floors");
+                Assert.That(mat.HasProperty("_GSStencilRef"), Is.True,
+                    "FfxuGroundShadow must expose _GSStencilRef for per-caster stencil slot deduplication");
+            }
+            finally { Object.DestroyImmediate(mat); }
+
+            string shaderPath = System.IO.Path.Combine(Application.dataPath, "FFXU", "Runtime", "Look", "GroundShadows", "Resources", "FfxuGroundShadow.shader");
+            string text = System.IO.File.ReadAllText(shaderPath);
+            Assert.That(text, Does.Contain("Ref [_GSStencilRef]"));
+            Assert.That(text, Does.Contain("ReadMask 191"));
+            Assert.That(text, Does.Contain("WriteMask 63"));
+            Assert.That(text, Does.Contain("Comp Greater"));
+            Assert.That(text, Does.Contain("Pass Replace"));
+        }
+
+        [Test]
+        public void CasterStencilSlotsRejectCharactersAndSelfOverlapsWhileIgnoringFloorShadowBit()
+        {
+            Assert.That(GroundShadowRule.MaxCasters, Is.LessThanOrEqualTo(GroundShadowRule.StencilSlotMask));
+            Assert.That(GroundShadowRule.StencilSlotMask, Is.EqualTo(63));
+            Assert.That(GroundShadowRule.StencilReadMask, Is.EqualTo(191));
+
+            for (int i = 0; i < GroundShadowRule.MaxCasters; i++)
+            {
+                int slot = GroundShadowRule.CasterStencilRef(i);
+                Assert.That(slot, Is.EqualTo(i + 1));
+
+                // Fresh floor pixel (0) and FloorShadow-marked pixel (64) both pass first draw.
+                Assert.IsTrue(GroundShadowRule.StencilPasses(0, slot));
+                Assert.IsTrue(GroundShadowRule.StencilPasses(64, slot));
+
+                // Same caster's overlapping skirt or hybrid floor after box (slot or 64|slot) is rejected.
+                Assert.IsFalse(GroundShadowRule.StencilPasses((byte)slot, slot));
+                Assert.IsFalse(GroundShadowRule.StencilPasses((byte)(64 | slot), slot));
+
+                // Character pixels (bit 128, with any lower bits) are always rejected.
+                Assert.IsFalse(GroundShadowRule.StencilPasses(128, slot));
+                Assert.IsFalse(GroundShadowRule.StencilPasses((byte)(128 | 64), slot));
+                Assert.IsFalse(GroundShadowRule.StencilPasses((byte)(128 | (slot - 1)), slot));
+
+                // Previous caster's pixel passes the next caster.
+                if (i > 0)
+                {
+                    int prev = GroundShadowRule.CasterStencilRef(i - 1);
+                    Assert.IsTrue(GroundShadowRule.StencilPasses((byte)prev, slot));
+                    Assert.IsTrue(GroundShadowRule.StencilPasses((byte)(64 | prev), slot));
+                }
+            }
+        }
     }
 }

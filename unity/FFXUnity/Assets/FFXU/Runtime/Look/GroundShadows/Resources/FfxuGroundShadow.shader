@@ -4,6 +4,10 @@
 // along the room's key light plus animated foot-contact AO: no extra render targets, no shadow-map pass, no grey disc.
 Shader "FFXU/Look/GroundShadow"
 {
+    Properties
+    {
+        [HideInInspector] _GSStencilRef("Caster stencil ref (bits 0..5)", Float) = 1
+    }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Transparent" }
@@ -34,9 +38,10 @@ Shader "FFXU/Look/GroundShadow"
         {
             float4 positionCS : SV_POSITION;
             float3 positionWS : TEXCOORD0;
-            float3 normalWS : TEXCOORD1;
-            float3 ndcw : TEXCOORD2;
-            float edgeAlpha : TEXCOORD3;
+            float3 positionDS : TEXCOORD1;
+            float3 normalWS : TEXCOORD2;
+            float3 ndcw : TEXCOORD3;
+            float edgeAlpha : TEXCOORD4;
         };
 
         Varyings Vert(Attributes v)
@@ -51,6 +56,7 @@ Shader "FFXU/Look/GroundShadow"
         {
             FloorVaryings o;
             o.positionWS = TransformObjectToWorld(v.positionOS);
+            o.positionDS = mul(_GSWorldToBox, float4(o.positionWS, 1.0)).xyz;
             o.normalWS = TransformObjectToWorldNormal(v.normalOS);
             o.positionCS = TransformWorldToHClip(o.positionWS);
             o.ndcw = float3(o.positionCS.x * sign(UNITY_MATRIX_P[0][0]), o.positionCS.y * sign(UNITY_MATRIX_P[1][1]), o.positionCS.w);
@@ -138,9 +144,8 @@ Shader "FFXU/Look/GroundShadow"
             return fall * liftFade * yFade;
         }
 
-        half4 ShadeGroundShadow(float3 positionWS, float upFacing, float extraMask)
+        half4 ShadeGroundShadow(float3 positionWS, float3 positionDS, float upFacing, float extraMask)
         {
-            float3 positionDS = mul(_GSWorldToBox, float4(positionWS, 1.0)).xyz;
             clip(0.5 - Max3(abs(positionDS.x), abs(positionDS.y), abs(positionDS.z)));
 
             float groundY = _GSRoot.w;
@@ -198,18 +203,21 @@ Shader "FFXU/Look/GroundShadow"
             float upFacing = crossLen > 1e-7 ? smoothstep(0.30, 0.62, abs(crossN.y) / crossLen) : 1.0;
 
             if (!valid) discard;
-            return ShadeGroundShadow(positionWS, upFacing, 1.0);
+            float3 positionDS = mul(_GSWorldToBox, float4(positionWS, 1.0)).xyz;
+            return ShadeGroundShadow(positionWS, positionDS, upFacing, 1.0);
         }
 
         half4 FragFloor(FloorVaryings i) : SV_Target
         {
+            // Early-out outside the caster's decal box before painting bounds, skirt fade, and normal math.
+            clip(0.5 - Max3(abs(i.positionDS.x), abs(i.positionDS.y), abs(i.positionDS.z)));
             float2 ndc = i.ndcw.xy / i.ndcw.z;
             clip(float4(ndc.x - _FfxuRoomPainting.x, _FfxuRoomPainting.y - ndc.x, ndc.y - _FfxuRoomPainting.z, _FfxuRoomPainting.w - ndc.y));
             float skirt = smoothstep(0.0, 1.0, i.edgeAlpha);
             clip(skirt - 0.001);
             float3 n = normalize(i.normalWS);
             float upFacing = smoothstep(0.30, 0.62, abs(n.y));
-            return ShadeGroundShadow(i.positionWS, upFacing, skirt);
+            return ShadeGroundShadow(i.positionWS, i.positionDS, upFacing, skirt);
         }
         ENDHLSL
 
@@ -259,9 +267,11 @@ Shader "FFXU/Look/GroundShadow"
         Pass
         {
             Name "GroundShadowFloor"
-            // Lane B352: direct walk-mesh floor projection for rebuilt 2D rooms so FfxuRoomFloor never writes depth
-            // into activeDepthTexture (preserving 3D FXDR water/cloud/caustic effects). Matches FfxuRoomFloor's
+            // Lane B352 + review: direct walk-mesh floor projection for rebuilt 2D rooms so FfxuRoomFloor never writes
+            // depth into activeDepthTexture (preserving 3D FXDR water/cloud/caustic effects). Matches FfxuRoomFloor's
             // Offset 1, 1 so character boots, foreground planes, and coplanar 3D map floors win depth.
+            // Per-caster stencil deduplication in bits 0..5 (1..24) rejects overlapping walk-mesh skirts and pixels
+            // already shaded by GroundShadowHybridBox, always rejects characters (bit 128), and ignores bit 64.
             Blend Zero SrcColor
             Cull Off
             ZTest LEqual
@@ -270,14 +280,43 @@ Shader "FFXU/Look/GroundShadow"
             ColorMask RGB
             Stencil
             {
-                Ref 0
-                ReadMask 128
-                Comp Equal
+                Ref [_GSStencilRef]
+                ReadMask 191
+                WriteMask 63
+                Comp Greater
+                Pass Replace
             }
 
             HLSLPROGRAM
             #pragma vertex VertFloor
             #pragma fragment FragFloor
+            #pragma target 3.5
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "GroundShadowHybridBox"
+            // B352 review: depth-projected box pass for hybrid 3D+2D rebuilt rooms. Stamps the caster's stencil slot
+            // (bits 0..5) on shaded 3D-map pixels so the following GroundShadowFloor pass never double-darkens where
+            // a coarse walk-mesh sits above coplanar 3D map geometry.
+            Blend Zero SrcColor
+            Cull Front
+            ZTest Always
+            ZWrite Off
+            ColorMask RGB
+            Stencil
+            {
+                Ref [_GSStencilRef]
+                ReadMask 191
+                WriteMask 63
+                Comp Greater
+                Pass Replace
+            }
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
             #pragma target 3.5
             ENDHLSL
         }
