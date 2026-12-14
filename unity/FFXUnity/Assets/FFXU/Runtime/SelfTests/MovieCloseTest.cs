@@ -266,6 +266,33 @@ namespace FFXU.Runtime
             // no route: the save's own scene opens the movie (a developer save's, a few frames after its room), with the
             // focus already away when asked for (lane B223: the census of other movies)
             if (_fromTalk && !_unfocused) TakeFocus(host!, ref unfocus, "before the movie");
+            // lane B347: --movie-reload-at=S loads the run's developer save again S seconds after its movie opened, while
+            // that movie's stock file is still being read (the owner's quick load over SIN_us at 0.5 s). The view closes over
+            // the read; the save's movie opens again, and the check below then requires its picture: before the lane the
+            // gate stayed shut and the second movie's file was never asked for (its card, then the end at 10 s)
+            if (GameSettings.Arg("movie-reload-at") != null)
+            {
+                float reloadAt = GameSettings.Float("movie-reload-at", .5f);
+                double firstBy = Time.realtimeSinceStartupAsDouble + 60;
+                while (MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < firstBy) yield return null;
+                if (MovieView.Instance is not { IsActive: true } first) { Finish(false, "no movie opened before the reload"); yield break; }
+                string firstName = first.MovieName;
+                double firstOpened = Time.realtimeSinceStartupAsDouble;
+                while (Time.realtimeSinceStartupAsDouble - firstOpened < reloadAt && first.IsActive) yield return null;
+                if (!first.IsActive || first.StockRunningFor <= 0)
+                {
+                    Finish(false, $"{firstName}: its stock file was no longer being read {reloadAt:0.##} s in (active {first.IsActive}; {first.Stages()}): the reload must come while it is (a longer --movie-slow-import)");
+                    yield break;
+                }
+                int save = GameSettings.Int("devsave", 22);
+                Say($"{firstName}: its stock file being read ({first.Stages()}); loading developer save {save} over it, {Time.realtimeSinceStartupAsDouble - firstOpened:F2} s after the open");
+                if (UI.Ui.Instance == null || host?.Game is not { } reloadGame || !UI.Ui.Instance.LoadDevSave(reloadGame, save))
+                { Finish(false, $"{firstName}: the load of developer save {save} was refused"); yield break; }
+                double closeBy = Time.realtimeSinceStartupAsDouble + 20;
+                while (first.IsActive && Time.realtimeSinceStartupAsDouble < closeBy) yield return null;
+                if (first.IsActive) { Finish(false, $"{firstName}: the view still stood 20 s after the load was asked for"); yield break; }
+                Say($"{firstName}: the view closed for the load (the stock file asked for {MovieView.LastStockAsks} time(s)); waiting for the save's movie again");
+            }
             double opensBy = Time.realtimeSinceStartupAsDouble + 60;
             while (MovieView.Instance is not { IsActive: true } && Time.realtimeSinceStartupAsDouble < opensBy) yield return null;
             if (MovieView.Instance is not { IsActive: true } view0) { Finish(false, "no movie opened"); yield break; }
