@@ -1105,7 +1105,7 @@ namespace FFXU.Tests.EditMode
         /// upper-body waist (<c>Hips -> Spine -> Chest -> Neck -> Head</c>) and the lower pelvis
         /// (<c>Pelvis -> PelvisSplit -> Left/RightUpperLeg -> LowerLeg -> Foot</c>), plus a matching game RigMap.
         /// </summary>
-        private static (ClassicLibrary.Instance Inst, GameObject Node, Transform[] Bones, string?[] ShownNames, RigMap GameMap)
+        internal static (ClassicLibrary.Instance Inst, GameObject Node, Transform[] Bones, string?[] ShownNames, RigMap GameMap)
             BuildSplitPelvisPair(bool includeGamePelvis)
         {
             // Shown skeleton in game y-down space under a root turned 180 about Z (same as classic/FFX-2 models).
@@ -1197,7 +1197,7 @@ namespace FFXU.Tests.EditMode
             return (inst, node, bones, shownNames, gameMap!);
         }
 
-        private static Actor SplitPelvisActorPose(Vector3 cogOffset, Quaternion hipsRot, Quaternion pelvisRot)
+        internal static Actor SplitPelvisActorPose(Vector3 cogOffset, Quaternion hipsRot, Quaternion pelvisRot)
         {
             // Mirrors the 22-bone split-pelvis skeleton in game y-down space (same indices as BuildSplitPelvisPair).
             Vector3 cog = new Vector3(0f, -10f, 0f) + cogOffset;
