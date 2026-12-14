@@ -1253,5 +1253,123 @@ namespace FFXU.Tests.EditMode
                 Object.DestroyImmediate(mesh2);
             }
         }
+
+        [Test]
+        public void DualSkeletonMapsPreferPrimaryAndNeverClobberOrDropSecondaryNodes()
+        {
+            // 1. glTF skeleton & world-matrix readers: SkeletonNode2_ appearing AFTER SkeletonNode_ (as on m130)
+            //    must NOT clobber primary translation, parent chain, or Skinned flag; and SkeletonNode2_ appearing
+            //    BEFORE SkeletonNode_ must yield to primary, while elements present ONLY on SkeletonNode2_ are kept.
+            const string primaryFirstJson = @"{
+                ""nodes"": [
+                    { ""name"": ""SkeletonNode_0"", ""translation"": [1, 2, 3], ""children"": [1] },
+                    { ""name"": ""SkeletonNode_22"", ""translation"": [4, 5, 6] },
+                    { ""name"": ""SkeletonNode2_0"", ""translation"": [100, 200, 300], ""children"": [3, 4] },
+                    { ""name"": ""SkeletonNode2_22"", ""translation"": [400, 500, 600] },
+                    { ""name"": ""SkeletonNode2_99"", ""translation"": [7, 8, 9] }
+                ],
+                ""skins"": [ { ""joints"": [0, 1] } ]
+            }";
+            const string secondaryFirstJson = @"{
+                ""nodes"": [
+                    { ""name"": ""SkeletonNode2_0"", ""translation"": [100, 200, 300], ""children"": [1, 2] },
+                    { ""name"": ""SkeletonNode2_22"", ""translation"": [400, 500, 600] },
+                    { ""name"": ""SkeletonNode2_99"", ""translation"": [7, 8, 9] },
+                    { ""name"": ""SkeletonNode_0"", ""translation"": [1, 2, 3], ""children"": [4] },
+                    { ""name"": ""SkeletonNode_22"", ""translation"": [4, 5, 6] }
+                ],
+                ""skins"": [ { ""joints"": [3, 4] } ]
+            }";
+            foreach (string json in new[] { primaryFirstJson, secondaryFirstJson })
+            {
+                var skel = FFXU.Runtime.Looks.ModelDetail.ModelRetarget.ReadGltfSkeletonJson(json);
+                Assert.That(skel.ContainsKey(0) && skel.ContainsKey(22) && skel.ContainsKey(99), Is.True);
+                Assert.That(skel[0].Skinned, Is.True, "primary Skinned=true must not be clobbered by unskinned SkeletonNode2_0");
+                Assert.That(skel[22].Skinned, Is.True, "primary Skinned=true must not be clobbered by unskinned SkeletonNode2_22");
+                Assert.That(Vector3.Distance(skel[22].LocalTranslation, new Vector3(4f, 5f, 6f)), Is.LessThan(1e-4f));
+                Assert.That(Vector3.Distance(skel[99].LocalTranslation, new Vector3(7f, 8f, 9f)), Is.LessThan(1e-4f));
+
+                var worlds = FFXU.Runtime.Looks.ModelDetail.HighDetailClothRetarget.ReadBoneWorldMatricesJson(json);
+                Assert.That(Vector3.Distance(worlds[22].GetColumn(3), new Vector3(5f, 7f, 9f)), Is.LessThan(1e-4f),
+                    "primary world matrix must win over SkeletonNode2_");
+                Assert.That(Vector3.Distance(worlds[99].GetColumn(3), new Vector3(107f, 208f, 309f)), Is.LessThan(1e-4f),
+                    "secondary-only element must still be indexed");
+            }
+
+            // 2. Transform hierarchy maps (secondary BEFORE primary in sibling order): ElementTransform,
+            //    RigMappedView.Create, PartyPickerStage.IndexNodes, and BoneDriver.AttachClipBases.
+            var rootGo = new GameObject("dual-order");
+            var mesh0 = new Mesh();
+            var mesh2 = new Mesh();
+            try
+            {
+                // Place SkeletonNode2_ BEFORE SkeletonNode_ under rootGo
+                var s2_0 = new GameObject("SkeletonNode2_0").transform; s2_0.SetParent(rootGo.transform, false);
+                var s2_1 = new GameObject("SkeletonNode2_1").transform; s2_1.SetParent(s2_0, false);
+                var s2_2 = new GameObject("SkeletonNode2_2").transform; s2_2.SetParent(s2_1, false); // unskinned
+                var s1_0 = new GameObject("SkeletonNode_0").transform; s1_0.SetParent(rootGo.transform, false);
+                var s1_1 = new GameObject("SkeletonNode_1").transform; s1_1.SetParent(s1_0, false);
+                var s1_2 = new GameObject("SkeletonNode_2").transform; s1_2.SetParent(s1_1, false); // unskinned
+
+                var go2 = new GameObject("MeshNode2Shape"); go2.transform.SetParent(rootGo.transform, false);
+                var skin2 = go2.AddComponent<SkinnedMeshRenderer>(); skin2.bones = new[] { s2_0, s2_1 };
+                var go0 = new GameObject("MeshNode0Shape"); go0.transform.SetParent(rootGo.transform, false);
+                var skin0 = go0.AddComponent<SkinnedMeshRenderer>(); skin0.bones = new[] { s1_0, s1_1 };
+                var rigidGo = new GameObject("MeshNode1Shape"); rigidGo.transform.SetParent(rootGo.transform, false);
+                var rigidRen = rigidGo.AddComponent<MeshRenderer>();
+
+                var inst = new ClassicLibrary.Instance(rootGo);
+                // Intentionally add MeshNode2Shape before MeshNode0Shape
+                inst.Parts.Add(new ClassicLibrary.Part(skin2, mesh2, MeshExtras.OfModel(2), 0, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(skin0, mesh0, MeshExtras.OfModel(0), 1, 0));
+                inst.Parts.Add(new ClassicLibrary.Part(rigidRen, mesh0, MeshExtras.OfModel(1), 2, 0));
+
+                var driver = new StateView3D.BoneDriver(inst);
+                Assert.That(driver.ElementTransform(0), Is.SameAs(s1_0), "ElementTransform must prefer primary SkeletonNode_0");
+                Assert.That(driver.ElementTransform(1), Is.SameAs(s1_1), "ElementTransform must prefer primary SkeletonNode_1");
+
+                var pickerNodes = new Dictionary<int, Transform>();
+                FFXU.Runtime.UI.PartyPicker.PartyPickerStage.IndexNodes(rootGo.transform, pickerNodes);
+                Assert.That(pickerNodes[0], Is.SameAs(s1_0), "PartyPickerStage.IndexNodes must prefer primary");
+                Assert.That(pickerNodes[2], Is.SameAs(s1_2), "PartyPickerStage.IndexNodes must prefer primary");
+
+                string rigJson = RigMapTests.PersonJson("m130", 3,
+                    new[] { ("Hips", 0), ("Head", 2) },
+                    System.Array.Empty<(string, int, Vector3)>(),
+                    System.Array.Empty<(string, int[])>());
+                var map = FFXU.Runtime.Animation.RigMap.Parse(rigJson, out string rigErr);
+                Assert.That(map, Is.Not.Null, rigErr);
+                var classicView = new FFXU.Runtime.Animation.ClassicRigView(rootGo) { Instance = inst, Bones = driver };
+                var mapped = FFXU.Runtime.Animation.RigMappedView.Create(classicView, map!, map!, rootGo.transform);
+                Assert.That(mapped, Is.Not.Null);
+                Assert.That(mapped!.Node(0), Is.SameAs(s1_0), "RigMappedView must prefer primary SkeletonNode_0");
+                Assert.That(mapped.Node(2), Is.SameAs(s1_2), "RigMappedView must prefer primary SkeletonNode_2");
+
+                // AttachClipBases + Play must pose BOTH unskinned SkeletonNode_2 and unskinned SkeletonNode2_2
+                driver.AttachClipBases(new ushort[] { 0, 2, 0 });
+                const int bones = 3;
+                var v = new float[2 * bones * ReserveIdle.Clip.Stride];
+                for (int f = 0; f < 2; f++)
+                {
+                    int o1 = (f * bones + 1) * ReserveIdle.Clip.Stride;
+                    v[o1 + 1] = 2f; v[o1 + 6] = 1f; v[o1 + 7] = 1f; v[o1 + 8] = 1f; v[o1 + 9] = 1f;
+                    int o2 = (f * bones + 2) * ReserveIdle.Clip.Stride;
+                    v[o2 + 1] = 0.5f; v[o2 + 6] = 1f; v[o2 + 7] = 1f; v[o2 + 8] = 1f; v[o2 + 9] = 1f;
+                    int o0 = (f * bones + 0) * ReserveIdle.Clip.Stride;
+                    v[o0 + 6] = 1f; v[o0 + 7] = 1f; v[o0 + 8] = 1f; v[o0 + 9] = 1f;
+                }
+                var clip = new ReserveIdle.Clip(2, bones, 1f, v);
+                driver.Play(clip, 0.25f);
+                Assert.That(Vector3.Distance(s1_2.localPosition, new Vector3(0f, 0.5f, 0f)), Is.LessThan(1e-4f));
+                Assert.That(Vector3.Distance(s2_2.localPosition, new Vector3(0f, 0.5f, 0f)), Is.LessThan(1e-4f),
+                    "unskinned secondary SkeletonNode2_2 must also be posed by AttachClipBases + Play");
+            }
+            finally
+            {
+                Object.DestroyImmediate(rootGo);
+                Object.DestroyImmediate(mesh0);
+                Object.DestroyImmediate(mesh2);
+            }
+        }
     }
 }

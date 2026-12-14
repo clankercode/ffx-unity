@@ -197,8 +197,11 @@ namespace FFXU.Runtime.Animation
             var nodes = new Dictionary<int, Transform>();
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
             {
-                if (StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e) && !nodes.ContainsKey(e))
+                if (!StateView3D.BoneDriver.TryParseSkeletonElement(t.name, out int e, out bool isPrimary)) continue;
+                if (!nodes.TryGetValue(e, out var existing))
                     nodes.Add(e, t);
+                else if (isPrimary && (!StateView3D.BoneDriver.TryParseSkeletonElement(existing.name, out _, out bool existingPrimary) || !existingPrimary))
+                    nodes[e] = t;
             }
             foreach (var b in shown.Bones)
                 if (nodes.ContainsKey(b.Element)) return new RigMappedView(classic, game, shown, nodes);
