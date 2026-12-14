@@ -30,12 +30,15 @@ namespace FFXU.Runtime
     internal sealed class CharTexAnimSelfTest : MonoBehaviour
     {
         private const int Confirm = 0x1c;
+        private static readonly int[] Directions = { 0xc8, 0xcd, 0xd0, 0xcb };
 
         private string? _shotDir;
         private string _tag = "after";
         private double _speed = 1.0;
         private int _captureFrame = -1;
         private int _endFrame = 5200;
+        private double _censusSeconds;
+        private double _censusStarted = -1;
         private double _started;
         private double _lastProgressAt;
         private uint _lastUpdate;
@@ -45,11 +48,15 @@ namespace FFXU.Runtime
         private bool _capturedMain, _capturedSecondary;
         private double _nextTapAt;
         private uint _lastTapUpdate;
+        private int _walkDir = -1;
+        private double _walkDirSince;
+        private int _walkCycle;
 
         private readonly Dictionary<ushort, string> _lastLogged = new();
         private readonly HashSet<int> _cidTexIndices = new();
         private readonly HashSet<string> _ctaModelsSeen = new(StringComparer.OrdinalIgnoreCase);
         private int _cidTransitions;
+        private int _totalTransitions;
         private int _cidMaxTex = -1;
         private int _cidCryingFrame = -1;
         private int _capturedCount;
@@ -72,9 +79,18 @@ namespace FFXU.Runtime
             _tag = GameSettings.Arg("char-texanim-tag") ?? (CharacterTextureAnimations.Disabled ? "before" : "after");
             if (double.TryParse(GameSettings.Arg("char-texanim-speed") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out double spd) && spd >= 0.5 && spd <= 8.0)
                 _speed = spd;
+            if (double.TryParse(GameSettings.Arg("char-texanim-census-sec") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out double cs) && cs > 0)
+                _censusSeconds = cs;
             _captureFrame = GameSettings.Int("char-texanim-capture-frame", -1);
             _endFrame = GameSettings.Int("char-texanim-end-frame", 5200);
             _started = _lastProgressAt = Time.realtimeSinceStartupAsDouble;
+        }
+
+        private void ReleaseWalk(Interop.FfxGame? game)
+        {
+            if (_walkDir >= 0 && game != null)
+                game.ScanInput(Directions[_walkDir], false);
+            _walkDir = -1;
         }
 
         private void LateUpdate()
@@ -109,29 +125,81 @@ namespace FFXU.Runtime
             }
 
             string level = s.World.Level ?? "";
+
+            // General room census mode (--char-texanim-census-sec=S): observe CTA in the loaded room in both looks.
+            if (_censusSeconds > 0)
+            {
+                if (level.Length == 0 || level.IndexOf("titl", StringComparison.OrdinalIgnoreCase) >= 0 || world.ModelsPending != 0)
+                    return;
+                if (_censusStarted < 0)
+                {
+                    _censusStarted = now;
+                    Debug.Log($"ffx selftest char-texanim: census start in {level} (event={s.World.Event}, story={s.World.Story}, actors={s.Actors.Count})");
+                }
+                if (Math.Abs(game.Speed - _speed) > 0.05) game.SetSpeed(_speed);
+                // Switch to Classic halfway through to prove both looks draw cleanly.
+                bool wantClassic = (now - _censusStarted) >= _censusSeconds * 0.5;
+                if (LiveLook.Classic != wantClassic) LiveLook.Set(wantClassic, "char-texanim-selftest");
+                ObserveActors(s, world, eventFrame, out _, out _, out _, out _);
+                if (now - _censusStarted >= _censusSeconds)
+                    Finish(true, $"census in {level}: transitions={_totalTransitions}; ctaModels=[{string.Join(",", _ctaModelsSeen)}]");
+                return;
+            }
+
             bool isHiku08 = level.IndexOf("hiku08", StringComparison.OrdinalIgnoreCase) >= 0;
 
-            // Fast-forward through zkrn06 / pre-cutscene FMVs (SNS_jp, SWA_jp) before hiku08.
+            // Fast-forward and walk through zkrn06 / pre-cutscene FMVs (SNS_jp, SWA_jp) before hiku08.
             if (!isHiku08)
             {
                 if (_inHiku08)
                 {
+                    ReleaseWalk(game);
                     EvaluateAndFinish("left hiku08");
                     return;
                 }
                 if (Math.Abs(game.Speed - 4.0) > 0.05) game.SetSpeed(4.0);
-                // Tap confirm politely during non-FMV dialogue if any appears before hiku08.
-                if (!s.World.PlayerControl && s.Messages.Count > 0 && now >= _nextTapAt && unchecked(s.Update - _lastTapUpdate) >= 8)
+                if (level.IndexOf("zkrn", StringComparison.OrdinalIgnoreCase) >= 0 && s.World.PlayerControl)
                 {
-                    if (SelfTestInput.TapIfIdle(host, Confirm, 2))
+                    // Cycle walk directions (up/right/down/left, 2.5s each) + Confirm tap until the scene triggers.
+                    if (_walkDir < 0 || now - _walkDirSince >= 2.5)
                     {
-                        _lastTapUpdate = s.Update;
-                        _nextTapAt = now + 0.35;
+                        if (_walkDir >= 0) game.ScanInput(Directions[_walkDir], false);
+                        _walkDir = (_walkDir + 1) % Directions.Length;
+                        if (_walkDir == 0) _walkCycle++;
+                        if (_walkCycle > 3)
+                        {
+                            ReleaseWalk(game);
+                            Finish(false, $"walked 3 full cycles in {level} without triggering cutscene");
+                            return;
+                        }
+                        _walkDirSince = now;
+                        game.ScanInput(Directions[_walkDir], true);
+                    }
+                    if (now >= _nextTapAt && unchecked(s.Update - _lastTapUpdate) >= 8)
+                    {
+                        if (SelfTestInput.TapIfIdle(host, Confirm, 2))
+                        {
+                            _lastTapUpdate = s.Update;
+                            _nextTapAt = now + 0.35;
+                        }
+                    }
+                }
+                else
+                {
+                    ReleaseWalk(game);
+                    if (!s.World.PlayerControl && s.Messages.Count > 0 && now >= _nextTapAt && unchecked(s.Update - _lastTapUpdate) >= 8)
+                    {
+                        if (SelfTestInput.TapIfIdle(host, Confirm, 2))
+                        {
+                            _lastTapUpdate = s.Update;
+                            _nextTapAt = now + 0.35;
+                        }
                     }
                 }
                 return;
             }
 
+            ReleaseWalk(game);
             if (!_inHiku08)
             {
                 _inHiku08 = true;
@@ -141,39 +209,7 @@ namespace FFXU.Runtime
 
             // Inspect all live actors for CTA activity.
             var cta = world.CharTexAnim;
-            ushort cidSlot = 0;
-            bool cidFound = false;
-            bool cidHasCta = false;
-            int cidMaxTexNow = -1;
-
-            var actors = s.Actors;
-            for (int i = 0; i < actors.Count; i++)
-            {
-                var a = actors[i];
-                string model = a.Model ?? "";
-                bool isCid = string.Equals(model, "n257", StringComparison.OrdinalIgnoreCase);
-                if (isCid) { cidSlot = a.Slot; cidFound = true; }
-
-                if (cta.TryGetSlotSummary(a.Slot, out int maxTex, out int layers, out bool uvMode))
-                {
-                    _ctaModelsSeen.Add(model);
-                    string desc = cta.DescribeSlot(a.Slot);
-                    if (!_lastLogged.TryGetValue(a.Slot, out var prev) || prev != desc)
-                    {
-                        _lastLogged[a.Slot] = desc;
-                        Debug.Log($"ffx selftest char-texanim: ef={eventFrame} upd={s.Update} slot={a.Slot} model={model} mot={a.Motion} mf={a.MotionFrame:F1} -> {desc}");
-                        if (isCid) _cidTransitions++;
-                    }
-                    if (isCid)
-                    {
-                        cidHasCta = true;
-                        cidMaxTexNow = maxTex;
-                        _cidTexIndices.Add(maxTex);
-                        if (maxTex > _cidMaxTex) _cidMaxTex = maxTex;
-                        if (maxTex >= 6 && _cidCryingFrame < 0) _cidCryingFrame = eventFrame;
-                    }
-                }
-            }
+            ObserveActors(s, world, eventFrame, out ushort cidSlot, out bool cidFound, out bool cidHasCta, out int cidMaxTexNow);
 
             // Capture logic:
             // 1) Explicit --char-texanim-capture-frame=F (used for matched BEFORE run with --no-char-texanim).
@@ -222,6 +258,51 @@ namespace FFXU.Runtime
                 || (s.World.PlayerControl && eventFrame > 200))
             {
                 EvaluateAndFinish($"reached eventFrame={eventFrame} control={s.World.PlayerControl}");
+            }
+        }
+
+        private void ObserveActors(
+            Snapshot s,
+            StateView3D world,
+            int eventFrame,
+            out ushort cidSlot,
+            out bool cidFound,
+            out bool cidHasCta,
+            out int cidMaxTexNow)
+        {
+            cidSlot = 0;
+            cidFound = false;
+            cidHasCta = false;
+            cidMaxTexNow = -1;
+            var cta = world.CharTexAnim;
+            var actors = s.Actors;
+            for (int i = 0; i < actors.Count; i++)
+            {
+                var a = actors[i];
+                string model = a.Model ?? "";
+                bool isCid = string.Equals(model, "n257", StringComparison.OrdinalIgnoreCase);
+                if (isCid) { cidSlot = a.Slot; cidFound = true; }
+
+                if (cta.TryGetSlotSummary(a.Slot, out int maxTex, out int layers, out bool uvMode))
+                {
+                    _ctaModelsSeen.Add(model);
+                    string desc = cta.DescribeSlot(a.Slot);
+                    if (!_lastLogged.TryGetValue(a.Slot, out var prev) || prev != desc)
+                    {
+                        _lastLogged[a.Slot] = desc;
+                        _totalTransitions++;
+                        Debug.Log($"ffx selftest char-texanim: ef={eventFrame} upd={s.Update} slot={a.Slot} model={model} mot={a.Motion} mf={a.MotionFrame:F1} -> {desc}");
+                        if (isCid) _cidTransitions++;
+                    }
+                    if (isCid)
+                    {
+                        cidHasCta = true;
+                        cidMaxTexNow = maxTex;
+                        _cidTexIndices.Add(maxTex);
+                        if (maxTex > _cidMaxTex) _cidMaxTex = maxTex;
+                        if (maxTex >= 6 && _cidCryingFrame < 0) _cidCryingFrame = eventFrame;
+                    }
+                }
             }
         }
 
@@ -341,6 +422,7 @@ namespace FFXU.Runtime
             _done = true;
             if (GameHost.Instance?.Game is { } g)
             {
+                ReleaseWalk(g);
                 g.SetPaused(false);
                 g.SetSpeed(1.0);
             }
