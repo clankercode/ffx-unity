@@ -134,8 +134,10 @@ namespace FFXU.Runtime.Effects
         internal (int Draws, int Textured, uint Update) Shown { get; private set; }
         internal HashSet<string> Ids => _shownIds;
         internal int TextureCount => _shownTextures.Count;
-        // Per pass: whether a draw of it samples the frame copy (FrameBuffer; the DTT pass).
+        // Per pass: whether a draw of it samples the frame copy (FrameBuffer; the DTT pass),
+        // or clears depth (PersZClear / ZClear, isolated on a scratch depth copy in EffectRenderPasses).
         internal readonly bool[] NeedsCopy = new bool[PassAfterPost + 1];
+        internal readonly bool[] HasDepthClear = new bool[PassAfterPost + 1];
         // Lane B354: lazy 512x512 Render World To Texture ("RWTT") target for ground-shatter battle moves.
         internal readonly RwttTarget Rwtt = new();
         internal bool NeedsRwttRender => Rwtt.NeedsRender;
@@ -253,7 +255,8 @@ namespace FFXU.Runtime.Effects
                 // it was, so the frame that resumes still sees the room change (cursor, blend, always-1x and wet state)
                 _waitingRestore = true;
                 _seen = -1;
-                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length);
+                _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+                Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length);
                 _cursor.Reset(); _blend.Reset(); ResetGrowthHold();
                 ReleaseRwtt(clearState: true);
                 _rwttInBattle = false;
@@ -454,7 +457,8 @@ namespace FFXU.Runtime.Effects
 
         private void Build(uint update, TextureFetcher fetch, float alpha = 1)
         {
-            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear(); Array.Clear(NeedsCopy, 0, NeedsCopy.Length); _pending = false;
+            _parts.Clear(); _shownIds.Clear(); _shownTextures.Clear();
+            Array.Clear(NeedsCopy, 0, NeedsCopy.Length); Array.Clear(HasDepthClear, 0, HasDepthClear.Length); _pending = false;
             UnderwaterDraws = 0; ListedUnderwaterDraws = 0; // lane R8/B93
             _underwaterReplaces = Looks.Underwater.UnderwaterRuntime.Replaces;
             // lane R10: the game's falls go to FFXU's look (their shapes), not drawn here
@@ -530,6 +534,7 @@ namespace FFXU.Runtime.Effects
                 BenchProbe.End("fx.build-material", probe);
                 if (!material) { used = first; continue; }
                 if (rwttDraw) hasRwttDraw = true;
+                if (state.IsDepthClear) HasDepthClear[d.Pass] = true;
                 if (fb || state.NeedsScreenCopy) { NeedsCopy[d.Pass] = true; if (fb) NoteFrameBuffer(Capture, d); }
                 if (state.Textured && textureKey.Length != 0) { textured++; _shownTextures.Add(textureKey); }
                 if (id != null) _shownIds.Add(id);
