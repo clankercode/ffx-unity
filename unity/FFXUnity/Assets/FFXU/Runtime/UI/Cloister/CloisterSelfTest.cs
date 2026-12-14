@@ -37,7 +37,7 @@ namespace FFXU.Runtime.UI.Cloister
         /// refuses runs the name rules and re-sets its error line, which need not happen every frame.</summary>
         private const double NameEntrySubmitSeconds = 0.5;
         private static readonly int[] ArrowScans = { 0xc8, 0xd0, 0xcb, 0xcd }; // Up, Down, Left, Right
-        private enum Phase { WaitOffer, CapturePanel, WaitSkip, WaitManual, SettleEnd, Done }
+        private enum Phase { WaitOffer, CapturePanel, WaitSkip, WaitManual, SettleEnd, WaitBattle, Done }
 
         private readonly struct WalkStep
         {
@@ -69,6 +69,9 @@ namespace FFXU.Runtime.UI.Cloister
         private byte _startChestBits;
         private int _startItems;
         private bool _sawOffer, _sawChestOpenInTrial, _sawRoomFlagOpenInTrial, _sawFallback, _shotPending, _endPackRequested, _endPackDone;
+        private bool _battleSeen, _battleShotPending;
+        private double _battleSeenAt;
+        private string _pendingPass = "";
         private byte[]? _endPackBuf, _endPackText;
         private int _settleFrames;
         private bool _finished;
@@ -160,7 +163,8 @@ namespace FFXU.Runtime.UI.Cloister
 
         private int TimeoutSeconds() =>
             GameSettings.Int("selftest-timeout", _mode == "reach" || _walkTargets.Count > 0 ? 150 : 90)
-            + Math.Max(0, GameSettings.Int("cloister-linger", 0));
+            + Math.Max(0, GameSettings.Int("cloister-linger", 0))
+            + Math.Max(0, GameSettings.Int("cloister-expect-battle", 0));
 
         private void LateUpdate()
         {
@@ -380,7 +384,38 @@ namespace FFXU.Runtime.UI.Cloister
                     if (--_settleFrames > 0) return;
                     VerifyAndFinish(game, cl, st, s);
                     break;
+
+                case Phase.WaitBattle:
+                    TickWaitBattle(game, st, s, now);
+                    break;
             }
+        }
+
+        internal static bool ValidatePostSkipTarget(
+            ushort room,
+            ushort story,
+            int expectRoom,
+            int expectStory,
+            int maxStory,
+            out string error)
+        {
+            if (expectRoom > 0 && room != expectRoom)
+            {
+                error = $"expected room {expectRoom}, got {room} (story {story})";
+                return false;
+            }
+            if (expectStory > 0 && story < expectStory)
+            {
+                error = $"expected story >= {expectStory}, got {story} (room {room})";
+                return false;
+            }
+            if (maxStory > 0 && story > maxStory)
+            {
+                error = $"expected story <= {maxStory}, got {story} (room {room})";
+                return false;
+            }
+            error = "";
+            return true;
         }
 
         private void VerifyAndFinish(FfxGame game, CloisterView cl, CloisterState st, Snapshot s)
@@ -395,12 +430,15 @@ namespace FFXU.Runtime.UI.Cloister
                 Finish(false, $"speed not restored: {game.Speed:F2}");
                 return;
             }
+            int wantRoom = GameSettings.Int("cloister-expect-room", 0);
             int wantStory = GameSettings.Int("cloister-expect-story", 0);
-            if (wantStory > 0 && st.Story < wantStory)
+            int maxStory = GameSettings.Int("cloister-max-story", 0);
+            if (!ValidatePostSkipTarget(st.Room, st.Story, wantRoom, wantStory, maxStory, out string targetErr))
             {
-                Finish(false, $"expected story >= {wantStory}, got {st.Story}");
+                Finish(false, targetErr);
                 return;
             }
+            string passDetail;
             if (_mode == "prize")
             {
                 bool bitChanged = st.ChestBits != _startChestBits && (st.ChestBits & ~_startChestBits) != 0;
@@ -414,8 +452,7 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 1 result missing prize text: '{cl.LastResult}'");
                     return;
                 }
-                string prizeOk = $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
-                if (!StartLinger(prizeOk, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, prizeOk);
+                passDetail = $"prize ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{_startChestBits:x2}->0x{st.ChestBits:x2} roomFlag={_sawRoomFlagOpenInTrial} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
             }
             else if (_mode == "skip")
             {
@@ -429,9 +466,81 @@ namespace FFXU.Runtime.UI.Cloister
                     Finish(false, $"choice 2 unexpected result: '{cl.LastResult}'");
                     return;
                 }
-                string skipOk = $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
-                if (!StartLinger(skipOk, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, skipOk);
+                passDetail = $"skip ok: room {_startRoom}->{st.Room} story {_startStory}->{st.Story} bits 0x{st.ChestBits:x2} fallback={_sawFallback} result='{cl.LastResult}' speed={game.Speed:F2}";
             }
+            else
+            {
+                return;
+            }
+
+            if (GameSettings.Int("cloister-expect-battle", 0) > 0)
+            {
+                _pendingPass = passDetail;
+                _battleSeen = false;
+                _battleShotPending = false;
+                _phase = Phase.WaitBattle;
+                _phaseAt = Time.realtimeSinceStartupAsDouble;
+                Debug.Log($"ffx selftest-cloister: waiting for battle in room {st.Room} story {st.Story}");
+                return;
+            }
+            if (!StartLinger(passDetail, Time.realtimeSinceStartupAsDouble, st.Room, st.Story)) Finish(true, passDetail);
+        }
+
+        private void TickWaitBattle(FfxGame game, CloisterState st, Snapshot s, double now)
+        {
+            int waitSecs = GameSettings.Int("cloister-expect-battle", 0);
+            int wantRoom = GameSettings.Int("cloister-expect-room", 0);
+            int maxStory = GameSettings.Int("cloister-max-story", 0);
+            if (!_battleSeen)
+            {
+                if (!ValidatePostSkipTarget(st.Room, st.Story, wantRoom, 0, maxStory, out string targetErr))
+                {
+                    Finish(false, $"left expected target before battle started: {targetErr}");
+                    return;
+                }
+                if (!s.World.Battle && !st.PlayerControl && !CutsceneSkip.HasChoice(s))
+                {
+                    uint hidden = PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+                    _introConfirmer.Tick(s, hidden, _tapConfirm);
+                }
+                if (s.World.Battle)
+                {
+                    _battleSeen = true;
+                    _battleSeenAt = now;
+                    Debug.Log($"ffx selftest-cloister: battle started room={st.Room} story={st.Story} level={s.World.Level} btlWin={s.Menus.BattleWindow}");
+                    return;
+                }
+                if (now - _phaseAt > waitSecs)
+                {
+                    Finish(false, $"expected battle did not start within {waitSecs} s (room={st.Room} story={st.Story} level={s.World.Level} ctrl={st.PlayerControl})");
+                }
+                return;
+            }
+
+            bool readyToShot = s.Battlers.Count > 0
+                && !s.World.SceneLoading
+                && !s.World.MapChange
+                && !s.World.Fading
+                && now - _battleSeenAt >= 2.5;
+            if (!readyToShot && now - _battleSeenAt < 15.0)
+                return;
+            if (_shotsDir != null && !_battleShotPending)
+            {
+                ScreenCapture.CaptureScreenshot(Path.Combine(_shotsDir, "battle.png"));
+                _battleShotPending = true;
+                _settleFrames = 6;
+                return;
+            }
+            if (_battleShotPending && --_settleFrames > 0) return;
+            var monsters = new List<string>();
+            for (int i = 0; i < s.Battlers.Count; i++)
+            {
+                var b = s.Battlers[i];
+                if (b.Index >= 0x14 && b.Exists)
+                    monsters.Add($"b{b.Index}:{b.Hp}/{b.MaxHp}");
+            }
+            string detail = $"{_pendingPass}; battle started room={st.Room} story={st.Story} level={s.World.Level} monsters=[{string.Join(",", monsters)}]";
+            if (!StartLinger(detail, now, st.Room, st.Story)) Finish(true, detail);
         }
 
         private static string DescribeExits(FfxGame game, Snapshot s)
