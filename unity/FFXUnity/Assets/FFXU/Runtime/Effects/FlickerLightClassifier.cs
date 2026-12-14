@@ -60,8 +60,8 @@ namespace FFXU.Runtime.Effects
         internal const float MaxCoord = 50000.0f;
         /// <summary>Compact emitter size ceiling (world units) for Path 2 (multi-particle stationary candles/lamps/braziers).</summary>
         internal const float MaxCompactEmitterSize = 32.0f;
-        /// <summary>Maximum per-update centroid step (world units) for Path 2 compact emitters (rejects fast particle streams).</summary>
-        internal const float MaxCompactEmitterStep = 1.0f;
+        /// <summary>Maximum per-update centroid step (world units) for Path 2 compact emitters (rejects fast particle streams while allowing dancing torch flames).</summary>
+        internal const float MaxCompactEmitterStep = 2.0f;
         /// <summary>Maximum total centroid drift (world units) for Path 2 compact emitters.</summary>
         internal const float MaxCompactEmitterDriftCap = 1.5f;
         /// <summary>Vertical span ceiling identifying a flat horizontal plane (water sheets, dock ripples, or floor light pools).</summary>
@@ -78,8 +78,6 @@ namespace FFXU.Runtime.Effects
         private const int DisqualifySamples = 15;
         /// <summary>Samples (~6 game seconds at 30 Hz) after which an active effect that still has not qualified is permanently disqualified so steady-state vertex scanning drops to zero.</summary>
         private const int SettleDisqualifySamples = 180;
-        /// <summary>Maximum vertices sampled per draw during warmup classification (bounds per-draw scan cost on 1000+ vertex meshes).</summary>
-        private const int MaxSampledVerts = 64;
 
         private struct DrawSlot
         {
@@ -230,13 +228,8 @@ namespace FFXU.Runtime.Effects
                 int valid = 0;
                 bool farCoord = false;
                 int end = Math.Min(d.First + visible, vertLimit);
-                int avail = end - d.First;
-                if (avail < 3) continue;
-                int stride = avail > MaxSampledVerts ? avail / MaxSampledVerts : 1;
-                int sampled = 0;
-                for (int v = d.First; v < end; v += stride)
+                for (int v = d.First; v < end; v++)
                 {
-                    sampled++;
                     LastObservedVertices++;
                     var p = capture.Positions[v];
                     var c = capture.Colours[v];
@@ -271,15 +264,13 @@ namespace FFXU.Runtime.Effects
                 double uvSum = 0;
                 if (flatHoriz && spanXZ >= FlatRippleMinXZ && end <= capture.Uvs.Length)
                 {
-                    for (int v = d.First; v < end; v += stride)
+                    for (int v = d.First; v < end; v++)
                     {
                         var uv = capture.Uvs[v];
                         uvSum += uv.x + uv.y * 7.0;
                     }
                 }
                 Vector3 centroid = sumP / valid;
-                double weight = sampled > 0 ? (double)avail / sampled : 1.0;
-                int scaledVerts = Math.Max(valid, (int)Math.Round(valid * weight));
 
                 // Accumulate per-effect frame stats.
                 ref var acc = ref _accum[ei];
@@ -301,9 +292,9 @@ namespace FFXU.Runtime.Effects
                 if (add) acc.AddDraws++; else acc.NonAddDraws++;
                 if (flatWater) acc.FlatWaterDraws++;
                 if (flatHoriz) acc.FlatHorizDraws++;
-                acc.Verts += scaledVerts;
-                acc.SumP += sumP * (float)weight;
-                acc.Lum += drawLum * weight;
+                acc.Verts += valid;
+                acc.SumP += sumP;
+                acc.Lum += drawLum;
 
                 // Per-draw persistent tracking (Path 1): uses mean per-vertex luminance so particle-count jitter
                 // cannot fake a brightness flicker.
@@ -312,7 +303,7 @@ namespace FFXU.Runtime.Effects
                     _nth.TryGetValue(d.Key, out int nth);
                     _nth[d.Key] = nth + 1;
                     int di = GetOrAddDraw(d.Key, nth, ei);
-                    if (di >= 0) UpdateDraw(ref _draws[di], ref _effects[ei], add, flatWater, flatHoriz, visible, centroid, size, spanXZ, uvSum, drawLum / valid);
+                    if (di >= 0) UpdateDraw(ref _draws[di], ref _effects[ei], add, flatWater, flatHoriz, valid, centroid, size, spanXZ, uvSum, drawLum / valid);
                 }
             }
 
@@ -356,7 +347,7 @@ namespace FFXU.Runtime.Effects
                 ef.LumSqSum += acc.Lum * acc.Lum;
 
                 int totalDraws = ef.AddDraws + ef.NonAddDraws;
-                if (ef.Samples >= MinSamples && totalDraws > 0 && ef.HasFlatRipple && ef.FlatHorizDraws > totalDraws / 2)
+                if (ef.Samples >= MinSamples && totalDraws > 0 && ef.HasFlatRipple && ef.FlatHorizDraws == totalDraws)
                 {
                     ef.Disqualified = true;
                     continue;
@@ -424,7 +415,7 @@ namespace FFXU.Runtime.Effects
             ds.LumSqSum += meanVertLum * meanVertLum;
 
             if (!ds.Qualified && ds.Samples >= MinSamples && ds.AddCount > ds.NonAddCount
-                && ds.FlatWaterCount == 0 && ds.MinSize >= MinDrawSize && ds.MaxSize <= MaxDrawSize)
+                && ds.FlatWaterCount == 0 && ds.MaxSize >= MinDrawSize && ds.MaxSize <= MaxDrawSize)
             {
                 // Flat horizontal planes with scrolling UVs or moving/expanding vertices are water ripples (e.g. ptkl10 dock rings),
                 // whereas completely stationary static-UV horizontal light pools (e.g. bsvr03 table lantern pools) still qualify.
@@ -474,7 +465,7 @@ namespace FFXU.Runtime.Effects
             // Path 2: compact stationary additive emitter (e.g., multi-particle temple candle/brazier) whose combined brightness loops.
             if (!ef.HasFlatRipple && addShare >= 0.75 && ef.FlatWaterDraws == 0 && ef.MaxSize >= MinDrawSize && ef.MaxSize <= MaxCompactEmitterSize)
             {
-                float driftLimit = Mathf.Min(MaxCompactEmitterDriftCap, Mathf.Max(0.5f, ef.MaxSize * 0.10f));
+                float driftLimit = Mathf.Min(MaxCompactEmitterDriftCap, Mathf.Max(0.8f, ef.MaxSize * 0.15f));
                 if (ef.MaxStep <= MaxCompactEmitterStep && ef.MaxDrift <= driftLimit
                     && ef.Reversals >= MinReversals && effCv >= MinCv
                     && (ef.LumMax - ef.LumMin) >= mean * MinPeakSwingRatio)
