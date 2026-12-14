@@ -3339,5 +3339,5 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `Parse` length guard, `--sensor-cycle` self-test, party-aim tests). Native reads actor +0x5a4 and `NO_OVERKILL`
   (Sensor header 52→61 bytes); the line shows the threshold itself (the game's check is `counter <= 0`). Post-land
   native clippy/build/install, native 633/0/2, compile, EditMode 23/0/1. Owner check 289. Follow-ups: (a) Lua
-  `battlers[i].overkill` with HP's visibility rule; (b) `SensorSelfTest.FieldReady` can start a battle before the
+  overkill threshold → B328 lua-overkill (owner: always readable, plus whether Sensor is on, gated helpers ok); (b) `SensorSelfTest.FieldReady` can start a battle before the
   field settles on a saturated x-left.
