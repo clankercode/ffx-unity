@@ -362,7 +362,11 @@ namespace FFXU.Runtime
         /// <summary>Lane B322: FFXU itself is sending input to the game (a cutscene skip running). Its taps are decided
         /// once per frame, so the unfocused frame limit would slow a skip in another window to a tap every few frames;
         /// while it runs the window keeps the player's pace.</summary>
-        internal static bool AutoInput => GameHost.Instance is { AutoInputHeld: true };
+        internal static bool AutoInput => !PlantNoLift && GameHost.Instance is { AutoInputHeld: true };
+
+        /// <summary>Lane B322: <c>--selftest-cutscene-skip --skip-plant-cap</c> keeps the unfocused limit during a skip, to
+        /// measure what the limit costs the skip.</summary>
+        internal static bool PlantNoLift;
         private bool _liftLogged;
 
         private void Update()

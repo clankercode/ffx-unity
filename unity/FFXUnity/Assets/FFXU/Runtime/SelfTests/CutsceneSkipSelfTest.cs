@@ -40,7 +40,8 @@ namespace FFXU.Runtime
     /// its input hold back when it ends; the line says how long it was unfocused and how many frames, game updates and
     /// taps that took. With <c>--background=save</c> (which installs the background frame limit for the run) the check
     /// also sees the 30 fps limit lifted for the skip and back within 1.5 s after it.
-    /// <c>--skip-plant-hold</c> refuses the host's auto-input hold, as before lane B322, so the check must fail.</item>
+    /// <c>--skip-plant-hold</c> refuses the host's auto-input hold, as before lane B322, so the check must fail;
+    /// <c>--skip-plant-cap</c> keeps the unfocused frame limit during the skip (to measure what it costs).</item>
     /// </list>
     /// </summary>
     [DefaultExecutionOrder(200)]
@@ -73,11 +74,13 @@ namespace FFXU.Runtime
         private double _choiceTalkAt = -1;
         private double _choiceVerifyAt = -1;
         private bool _plant;
-        // Lane B322: --skip-unfocused (the window loses the focus for the whole skip) and --skip-plant-hold.
+        // Lane B322: --skip-unfocused (the window loses the focus for the whole skip), --skip-plant-hold and
+        // --skip-plant-cap. _skipLimit is the frame limit while the skip ran (lifted only with --background=save).
         private bool _unfocused;
         private double _unfocusedAt, _restoredAt;
         private uint _unfocusedUpdate;
         private int _unfocusedFrame;
+        private int _skipLimit;
         private string? _unfocusedLine;
         private string _finalState = "";
         // The stall rule's input of the frame: set by CheckProgressStall, read by HeldLegitimately in the same check.
@@ -112,6 +115,8 @@ namespace FFXU.Runtime
             _unfocused = GameSettings.Flag("skip-unfocused");
             GameHost.PlantNoAutoInput = GameSettings.Flag("skip-plant-hold");
             if (GameHost.PlantNoAutoInput) Debug.Log("ffx selftest cutscene-skip: --skip-plant-hold: the host's auto-input hold is refused (the fault this check must find)");
+            BackgroundPower.PlantNoLift = GameSettings.Flag("skip-plant-cap");
+            if (BackgroundPower.PlantNoLift) Debug.Log("ffx selftest cutscene-skip: --skip-plant-cap: the unfocused frame limit is not lifted during the skip");
             // The shared rule's own hold (a room loading) stays; a window the taps cannot end is added to it.
             _roomLoading = _stall.Held;
             _stall.Held = HeldLegitimately;
@@ -122,6 +127,7 @@ namespace FFXU.Runtime
         {
             GameInput.DroppedTapScan = -1;
             GameHost.PlantNoAutoInput = false;
+            BackgroundPower.PlantNoLift = false;
         }
 
         private void LateUpdate()
@@ -462,11 +468,13 @@ namespace FFXU.Runtime
                     { Finish(false, $"restart failed: result={restart} skipping={ui.Pause.Skipping} speed={game.Speed}"); return; }
                     if (_unfocused && (host.Focused || !host.AutoInputHeld))
                     { Finish(false, $"--skip-unfocused: after the restart focused={host.Focused} autoInput={host.AutoInputHeld}"); return; }
+                    _skipLimit = Application.targetFrameRate;
                     _phase = 2;
                     break;
                 case 2:
-                    // Lane B322: unfocused, the skip must run exactly as focused: speed, notice and input hold.
-                    if (_unfocused && (host.Focused || !host.AutoInputHeld
+                    // Lane B322: unfocused, the skip must run exactly as focused: speed, notice and input hold. While it
+                    // runs only: on the frame it ends by itself the notice is gone and the speed is back, as below.
+                    if (ui.Pause.Skipping && _unfocused && (host.Focused || !host.AutoInputHeld
                         || Math.Abs(game.Speed - CutsceneSkip.SkipSpeed) > 1e-6 || !ui.Pause.SkipNoticeShown))
                     {
                         Finish(false, $"--skip-unfocused: the skip did not go on unfocused: focused={host.Focused} autoInput={host.AutoInputHeld} speed={game.Speed:0.##} notice={ui.Pause.SkipNoticeShown} '{ui.Pause.SkipNotice}' ({Describe(s)})");
@@ -504,7 +512,7 @@ namespace FFXU.Runtime
                     int frames = Time.frameCount - _unfocusedFrame;
                     uint updates = unchecked(s.Update - _unfocusedUpdate);
                     _unfocusedLine = $"--skip-unfocused: the whole skip ran with the window unfocused: {unfocusedFor:F2} s, {frames} Unity frames "
-                        + $"({frames / unfocusedFor:F0} fps, frame limit {Application.targetFrameRate}), {updates} game updates ({updates / unfocusedFor:F0} upd/s at x{CutsceneSkip.SkipSpeed:0.##}), {ui.Pause.SkipTaps} taps, speed back to {game.Speed:0.##}";
+                        + $"({frames / unfocusedFor:F0} fps, frame limit {_skipLimit} during the skip and {Application.targetFrameRate} after it), {updates} game updates ({updates / unfocusedFor:F0} upd/s at x{CutsceneSkip.SkipSpeed:0.##}), {ui.Pause.SkipTaps} taps, speed back to {game.Speed:0.##}";
                     Debug.Log($"ffx selftest cutscene-skip: {_unfocusedLine}");
                     Debug.Log(_finalState);
                     // The skip is over and the window still unfocused: the background frame limit, lifted for the

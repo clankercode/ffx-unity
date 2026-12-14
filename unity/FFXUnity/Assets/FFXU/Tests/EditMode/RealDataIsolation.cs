@@ -209,6 +209,7 @@ public sealed class RealDataIsolation
         ClassicLibrary.Asset.HairWorkerHookForTest = null;
         GameHost.FocusSentForTest = null; // lane B322
         GameHost.PlantNoAutoInput = false;
+        BackgroundPower.PlantNoLift = false;
     }
 }
 
