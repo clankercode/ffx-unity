@@ -172,6 +172,31 @@ namespace FFXU.Runtime
             double deadline = Time.realtimeSinceStartupAsDouble + GameSettings.Int("selftest-timeout", 420);
             bool Late() => Time.realtimeSinceStartupAsDouble > deadline;
             while (!Late() && !Settled(host)) yield return null;
+            // lane B331: --room-anim-warp=MAP[,ENT] jumps directly to the room to measure
+            if (GameSettings.Arg("room-anim-warp") is { Length: > 0 } warpArg)
+            {
+                var wp = warpArg.Split(',');
+                int warpEnt = 0;
+                if (wp.Length == 0 || !Number(wp[0], out int warpMap) || (wp.Length > 1 && !Number(wp[1], out warpEnt)))
+                { Finish(false, $"--room-anim-warp: '{warpArg}' is not MAP[,ENT]"); yield break; }
+                // Wait for the initial devsave's loading cover and opening frame to finish before RequestMapJump.
+                while (!Late() && !WarpWait.AnyRoomShown(host, requireControl: true)) yield return null;
+                for (float wt = 0; !Late() && wt < 0.75f; wt += Time.unscaledDeltaTime) yield return null;
+                if (host.View.Current?.World.Map != warpMap)
+                {
+                    Stage($"room-anim warp {warpMap}", 30, $"warp to map {warpMap}");
+                    if (host.Game?.RequestMapJump(warpMap, warpEnt) != true)
+                    { Finish(false, $"RequestMapJump({warpMap}, {warpEnt}) refused: {host.Game?.LastError}"); yield break; }
+                    double warpDeadline = Time.realtimeSinceStartupAsDouble + 25.0;
+                    var grace = new WarpWait.ControlOrGrace(3.0);
+                    while (!Late() && Time.realtimeSinceStartupAsDouble < warpDeadline
+                        && !(grace.Step(host, warpMap, Time.realtimeSinceStartupAsDouble) && StateView3D.Instance is { ModelsPending: 0 }))
+                        yield return null;
+                    if (Late() || !WarpWait.IsReady(host, warpMap))
+                    { Finish(false, $"warp to map {warpMap} timed out: {Where(host)}"); yield break; }
+                    Debug.Log($"ffx selftest room-anim: warped to {Where(host)}");
+                }
+            }
             foreach (var step in (GameSettings.Arg("room-anim-walk") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var targets = new List<int>();
@@ -428,6 +453,10 @@ namespace FFXU.Runtime
             int sourceChanges = 0, jumpsFrom = draw?.AtOneJumps ?? 0;
             // the source state's game ticks, played forward (steps of at most 10 ticks: a jump to the newest not counted)
             double sourceTicks = 0, lastSourceTicks = double.NaN;
+            bool probe = GameSettings.Flag("room-anim-probe");
+            var probeStats = probe ? new Dictionary<string, EffectProbe>(StringComparer.Ordinal) : null;
+            uint probeLastUpdate = 0;
+            var listedTrace = new List<(double T, double Val)>(512);
             while (Time.realtimeSinceStartupAsDouble - start < seconds || kept.Count < shots)
             {
                 yield return new WaitForEndOfFrame();
@@ -448,6 +477,11 @@ namespace FFXU.Runtime
                         sum += capture.Colours[i].a + capture.Colours[i].r + capture.Positions[i].y * .001;
                 if (draw != null && draw.Shown.Draws == 0) empty++;
                 if (capture != null && s != null && capture.Update < s.Update) behind++;
+                if (probeStats != null && draw != null && capture != null && capture.Update != probeLastUpdate)
+                {
+                    probeLastUpdate = capture.Update;
+                    SampleEffects(draw, capture, Time.realtimeSinceStartupAsDouble - start, probeStats);
+                }
                 csv.Append(frames).Append(',').Append((Time.realtimeSinceStartupAsDouble - start).ToString("F4", CultureInfo.InvariantCulture))
                     .Append(',').Append(Time.unscaledDeltaTime.ToString("F4", CultureInfo.InvariantCulture))
                     .Append(',').Append(s?.Update ?? 0).Append(',').Append(host.View.Decoded)
@@ -474,7 +508,11 @@ namespace FFXU.Runtime
                 if (frames > 0 && look != lastLook) lookChanges++;
                 lastLook = look;
                 var (listedDraws, listedSum) = draw != null ? ListedSum(draw) : (0, 0.0);
-                if (listedDraws > 0) listedFrames++;
+                if (listedDraws > 0)
+                {
+                    listedFrames++;
+                    listedTrace.Add((Time.realtimeSinceStartupAsDouble - start, listedSum));
+                }
                 int fallTaken = draw != null ? draw.AtOneFallTaken() : 0;
                 if (fallTaken > 0) { fallTakenFrames++; fallTakenDraws += fallTaken; }
                 if (frames > 0 && listedSum != lastListed) listedChanges++;
@@ -519,7 +557,11 @@ namespace FFXU.Runtime
             string takenNote = fallTakenFrames > 0
                 ? FormattableString.Invariant($" ({fallTakenDraws} draw(s) in {fallTakenFrames} frame(s) taken by falling-water)")
                 : "";
-            string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s){takenNote}, changed {listedChanges} time(s), {sourceChanges} source change(s), the source's game ticks {listedRate:F1} a second (head {headRate:F1}), {jumps} jump(s) to the newest;")
+            double flickerPeriod = EstimatePeriodSeconds(listedTrace);
+            string periodNote = flickerPeriod > 0
+                ? FormattableString.Invariant($" flicker period {flickerPeriod:F2} s ({1.0 / flickerPeriod:F2} Hz),")
+                : "";
+            string line = FormattableString.Invariant($" {(speed > 0 ? $"x{speed:0.##} " : "")}speed running {host.Game?.RunningSpeed:0.##}, game clock {gameSeconds / elapsed:F2} s a second, {ticks:F0} logic ticks ({(updates > 0 ? ticks / updates : 0):F2} an update), light values changed {lookChanges} time(s), always-1x effects drawn in {listedFrames} frame(s){takenNote},{periodNote} changed {listedChanges} time(s), {sourceChanges} source change(s), the source's game ticks {listedRate:F1} a second (head {headRate:F1}), {jumps} jump(s) to the newest;")
                 + $" cap {fps}: {frames} frames in {elapsed:F2} s ({frames / elapsed:F1} fps), {updates} game updates, {empty} frame(s) with no effect drawn, {behind} with a capture older than the update shown, {_meshWarnings - warnings} refused mesh upload(s), "
                 + $"{seen.Count} texture animation(s) (the most frames one showed: {most}; {changes} change(s) of a frame);";
             if (MapView.Instance is { Showing: true } map)
@@ -530,6 +572,196 @@ namespace FFXU.Runtime
             }
             summary.Append(line);
             Debug.Log($"ffx selftest room-anim:{line} {Path.Combine(_dir, $"{label}.csv")}");
+            if (probeStats != null) LogEffectProbe(label, elapsed, probeStats, seen);
+        }
+
+        private sealed class EffectProbe
+        {
+            public int Samples, MinDraws = int.MaxValue, MaxDraws, MinVerts = int.MaxValue, MaxVerts;
+            public int AddDraws, AlphaDraws, SubDraws, PosChanged, UvChanged, ColChanged;
+            public bool HasFirst;
+            public Vector3 FirstCentroid, LastCentroid;
+            public float MaxDrift, MaxCentroidStep, MaxSpanXZ, MaxSpanY;
+            public double LastUvSum, LastColSum;
+            public readonly List<(double T, double Lum)> Trace = new();
+            public readonly HashSet<string> Textures = new(StringComparer.Ordinal);
+        }
+
+        private static void SampleEffects(EffectDrawView draw, EffectDrawView.Frame capture, double t, Dictionary<string, EffectProbe> stats)
+        {
+            var perId = new Dictionary<string, (int Draws, int Verts, int Add, int Alpha, int Sub, Vector3 SumP, Vector3 MinP, Vector3 MaxP, double Lum, double UvSum, double ColSum, HashSet<string> Tex)>(StringComparer.Ordinal);
+            int vLimit = Math.Min(capture.Positions.Length, capture.Colours.Length);
+            for (int i = 0; i < capture.Draws.Count; i++)
+            {
+                var d = capture.Draws[i];
+                int visible = d.VisibleVertices;
+                if (visible <= 0 || d.First < 0) continue;
+                string id = draw.IdOf(i) ?? "-";
+                if (!perId.TryGetValue(id, out var acc))
+                    acc = (0, 0, 0, 0, 0, Vector3.zero, new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), new Vector3(float.MinValue, float.MinValue, float.MinValue), 0, 0, 0, new HashSet<string>(StringComparer.Ordinal));
+                var look = EffectDrawView.LookOf(d, capture.Blends);
+                bool sub = look.Op == UnityEngine.Rendering.BlendOp.ReverseSubtract || look.Op == UnityEngine.Rendering.BlendOp.Subtract;
+                bool add = !sub && ((d.Flags & 2) != 0 || (look.Dst == UnityEngine.Rendering.BlendMode.One && look.Op == UnityEngine.Rendering.BlendOp.Add));
+                acc.Draws++;
+                if (sub) acc.Sub++; else if (add) acc.Add++; else acc.Alpha++;
+                acc.Tex.Add(Path.GetFileName(d.Texture ?? ""));
+                int end = Math.Min(d.First + visible, vLimit);
+                for (int v = d.First; v < end; v++)
+                {
+                    var p = capture.Positions[v];
+                    var c = capture.Colours[v];
+                    if (!EffectDrawView.ValidPoint(p) || EffectDrawView.Unset(c)) continue;
+                    acc.Verts++;
+                    acc.SumP += p;
+                    acc.MinP = Vector3.Min(acc.MinP, p);
+                    acc.MaxP = Vector3.Max(acc.MaxP, p);
+                    double lum = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) * c.a;
+                    acc.Lum += lum;
+                    acc.ColSum += c.r + c.g * 2.0 + c.b * 3.0 + c.a * 5.0;
+                    if (v < capture.Uvs.Length) acc.UvSum += capture.Uvs[v].x + capture.Uvs[v].y * 7.0;
+                }
+                perId[id] = acc;
+            }
+            foreach (var kv in perId)
+            {
+                if (!stats.TryGetValue(kv.Key, out var st)) stats[kv.Key] = st = new EffectProbe();
+                var a = kv.Value;
+                st.Samples++;
+                if (a.Draws < st.MinDraws) st.MinDraws = a.Draws;
+                if (a.Draws > st.MaxDraws) st.MaxDraws = a.Draws;
+                if (a.Verts < st.MinVerts) st.MinVerts = a.Verts;
+                if (a.Verts > st.MaxVerts) st.MaxVerts = a.Verts;
+                st.AddDraws += a.Add; st.AlphaDraws += a.Alpha; st.SubDraws += a.Sub;
+                foreach (var tx in a.Tex) st.Textures.Add(tx);
+                if (a.Verts > 0)
+                {
+                    Vector3 c = a.SumP / a.Verts;
+                    float sx = a.MaxP.x - a.MinP.x, sy = a.MaxP.y - a.MinP.y, sz = a.MaxP.z - a.MinP.z;
+                    float sxz = Mathf.Sqrt(sx * sx + sz * sz);
+                    if (sxz > st.MaxSpanXZ) st.MaxSpanXZ = sxz;
+                    if (sy > st.MaxSpanY) st.MaxSpanY = sy;
+                    if (!st.HasFirst) { st.HasFirst = true; st.FirstCentroid = st.LastCentroid = c; }
+                    else
+                    {
+                        float drift = Vector3.Distance(c, st.FirstCentroid);
+                        float step = Vector3.Distance(c, st.LastCentroid);
+                        if (drift > st.MaxDrift) st.MaxDrift = drift;
+                        if (step > st.MaxCentroidStep) st.MaxCentroidStep = step;
+                        if (step > 0.01f) st.PosChanged++;
+                        st.LastCentroid = c;
+                    }
+                }
+                if (st.Samples > 1)
+                {
+                    if (Math.Abs(a.UvSum - st.LastUvSum) > 1e-3) st.UvChanged++;
+                    if (Math.Abs(a.ColSum - st.LastColSum) > 1e-3) st.ColChanged++;
+                }
+                st.LastUvSum = a.UvSum;
+                st.LastColSum = a.ColSum;
+                st.Trace.Add((t, a.Lum));
+            }
+        }
+
+        private static void LogEffectProbe(string label, double elapsed, Dictionary<string, EffectProbe> stats,
+            List<(TextureAnimations.Animation Animation, HashSet<int> Frames)> texAnims)
+        {
+            var sb = new StringBuilder();
+            sb.Append($"ffx selftest room-anim probe [{label}] ({elapsed:F2}s):");
+            foreach (var kv in new SortedDictionary<string, EffectProbe>(stats, StringComparer.Ordinal))
+            {
+                var st = kv.Value;
+                double mean = 0, min = double.MaxValue, max = double.MinValue;
+                foreach (var p in st.Trace) { mean += p.Lum; if (p.Lum < min) min = p.Lum; if (p.Lum > max) max = p.Lum; }
+                if (st.Trace.Count > 0) mean /= st.Trace.Count;
+                double varSum = 0;
+                int crossings = 0;
+                for (int i = 0; i < st.Trace.Count; i++)
+                {
+                    double d = st.Trace[i].Lum - mean;
+                    varSum += d * d;
+                    if (i > 0 && (st.Trace[i - 1].Lum - mean) * d < 0) crossings++;
+                }
+                double cv = st.Trace.Count > 1 && mean > 1e-6 ? Math.Sqrt(varSum / st.Trace.Count) / mean : 0;
+                double hz = elapsed > 0 && crossings >= 2 ? crossings / (2.0 * elapsed) : 0;
+                double period = hz > 0 ? 1.0 / hz : 0;
+                sb.Append(FormattableString.Invariant(
+                    $"\n  fx {kv.Key}: samples={st.Samples} draws={st.MinDraws}..{st.MaxDraws} verts={st.MinVerts}..{st.MaxVerts} add/alp/sub={st.AddDraws}/{st.AlphaDraws}/{st.SubDraws} drift={st.MaxDrift:F2} step={st.MaxCentroidStep:F2} posChg={st.PosChanged} colChg={st.ColChanged} uvChg={st.UvChanged} span=({st.MaxSpanXZ:F1},{st.MaxSpanY:F1}) lum={min:F2}..{max:F2} mean={mean:F2} cv={cv:F3} hz={hz:F2} period={period:F2}s tex=[{string.Join(",", st.Textures)}]"));
+            }
+            foreach (var (a, frames) in texAnims)
+                sb.Append(FormattableString.Invariant($"\n  texanim {a.Name}: frames={a.Frames.Length} playing={a.Playing} shownUnique={frames.Count} rate={a.Rate:F2}/s"));
+            Debug.Log(sb.ToString());
+        }
+
+        /// <summary>
+        /// Lane B331: estimates the fundamental real-time oscillation period (in seconds) of a sampled trace via
+        /// uniform-grid autocorrelation over [0.20 s, min(3.5 s, span/2)]. Returns 0 when no periodic oscillation exists.
+        /// </summary>
+        private static double EstimatePeriodSeconds(List<(double T, double Val)> trace)
+        {
+            if (trace.Count < 20) return 0;
+            double t0 = trace[0].T, t1 = trace[trace.Count - 1].T;
+            double span = t1 - t0;
+            if (span < 0.8) return 0;
+            const double step = 1.0 / 30.0;
+            int n = Math.Min((int)(span / step) + 1, 600);
+            if (n < 24) return 0;
+            var grid = new double[n];
+            int src = 0;
+            double mean = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double t = t0 + i * step;
+                while (src + 1 < trace.Count && trace[src + 1].T < t) src++;
+                if (src + 1 < trace.Count && trace[src + 1].T > trace[src].T)
+                {
+                    double w = (t - trace[src].T) / (trace[src + 1].T - trace[src].T);
+                    grid[i] = trace[src].Val + (trace[src + 1].Val - trace[src].Val) * Math.Clamp(w, 0.0, 1.0);
+                }
+                else grid[i] = trace[src].Val;
+                mean += grid[i];
+            }
+            mean /= n;
+            double var0 = 0;
+            for (int i = 0; i < n; i++) { grid[i] -= mean; var0 += grid[i] * grid[i]; }
+            if (var0 <= 1e-9) return 0;
+
+            int minLag = Math.Max(6, (int)(0.20 / step));
+            int maxLag = Math.Min(n / 2, (int)(3.5 / step));
+            if (maxLag <= minLag + 2) return 0;
+            var ac = new double[maxLag + 1];
+            for (int lag = 0; lag <= maxLag; lag++)
+            {
+                double s = 0, a = 0, b = 0;
+                int m = n - lag;
+                for (int i = 0; i < m; i++) { s += grid[i] * grid[i + lag]; a += grid[i] * grid[i]; b += grid[i + lag] * grid[i + lag]; }
+                ac[lag] = a > 1e-12 && b > 1e-12 ? s / Math.Sqrt(a * b) : 0;
+            }
+            // Find the first local peak with strong positive correlation after the autocorrelation dips below 0.35.
+            bool dipped = false;
+            int bestLag = 0;
+            double bestVal = 0.35;
+            for (int lag = minLag; lag < maxLag; lag++)
+            {
+                if (ac[lag] < 0.35) dipped = true;
+                if (!dipped) continue;
+                if (ac[lag] > bestVal && ac[lag] >= ac[lag - 1] && ac[lag] >= ac[lag + 1])
+                {
+                    bestVal = ac[lag];
+                    bestLag = lag;
+                    break;
+                }
+            }
+            if (bestLag > 0) return bestLag * step;
+            // Fallback: mean-crossing period on a 3-point smoothed trace.
+            int crossings = 0;
+            double prev = (grid[0] + grid[1] + grid[2]) / 3.0;
+            for (int i = 2; i + 1 < n; i++)
+            {
+                double cur = (grid[i - 1] + grid[i] + grid[i + 1]) / 3.0;
+                if (prev * cur < 0) crossings++;
+                prev = cur;
+            }
+            return crossings >= 2 ? (2.0 * span) / crossings : 0;
         }
 
         /// <summary>Where a screenshot's colours are in a pixel: it is RGB24 or RGBA32 (ARGB32 and BGRA32 put them elsewhere).</summary>
@@ -591,7 +823,7 @@ namespace FFXU.Runtime
                 ids[id] = (e.Draws + 1, e.Vertices + capture.Draws[i].VisibleVertices, e.Textures);
             }
             foreach (var kv in ids)
-                text.Append($"\n  id {kv.Key}: {kv.Value.Draws} draw(s), {kv.Value.Vertices} vertices, on the always-1x list {AlwaysAtOne.Effect(kv.Key)}, textures {string.Join(" ", kv.Value.Textures)}");
+                text.Append($"\n  id {kv.Key}: {kv.Value.Draws} draw(s), {kv.Value.Vertices} vertices, on the always-1x list {AlwaysAtOne.Effect(kv.Key)}, flicker rule {draw.IsFlickerRuleMatch(kv.Key)}, textures {string.Join(" ", kv.Value.Textures)}");
             for (int i = 0; i < capture.Draws.Count && i < 80; i++)
             {
                 var d = capture.Draws[i];

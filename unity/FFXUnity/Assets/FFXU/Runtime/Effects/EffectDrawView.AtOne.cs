@@ -28,6 +28,13 @@ namespace FFXU.Runtime.Effects
         internal void Start(double ticks) { Head = Old = SegStart = ticks; Running = true; Fading = false; Fade = 1; }
         internal void Stop() { Running = false; Fading = false; Fade = 1; }
 
+        /// <summary>Lane B331: cross-fades to <paramref name="newest"/> when a newly classified flickering light joins mid-room.</summary>
+        internal void JumpToNewest(double newest)
+        {
+            if (!Running || newest <= Head) return;
+            Old = Head; Head = SegStart = newest; Fade = 0; Fading = true; Jumps++;
+        }
+
         /// <summary>A drawn frame <paramref name="dt"/> wall seconds after the last; <paramref name="newest"/> is the ticks of the newest state kept.</summary>
         internal void Advance(double dt, bool held, double newest)
         {
@@ -72,6 +79,24 @@ namespace FFXU.Runtime.Effects
         private readonly Dictionary<(ulong, int), int> _atAt = new(256);
         private readonly Dictionary<ulong, int> _atNth = new(256);
         private TextureFetcher _atFetch;
+        // lane B331: runtime flickering-light rule (zero allocations per capture)
+        private readonly FlickerLightClassifier _flicker = new();
+        private Func<int, bool> _placedByMatrixFn;
+
+        private bool PlacedByMatrixAt(int drawIndex) => _owners.PlacedByMatrixAt(drawIndex);
+        private bool IsAtOneEffect(string id) => AlwaysAtOne.Effect(id) || _flicker.IsFlickering(id);
+        private bool AtOneReplaced(int drawIndex, string id, Draw d) =>
+            FallTaken(id, d)
+            || (Looks.Underwater.UnderwaterRuntime.Replaces && IsUnderwaterOverlay(id, d, out _))
+            || Remaster.EffectReplacements.IsSkipped(id, FxOwner(drawIndex));
+
+        /// <summary>Lane B331: runs the flickering-light classifier on the freshly decoded capture.</summary>
+        private void FlickerObserve()
+        {
+            if (!AlwaysAtOne.On) return;
+            _flicker.Observe(Capture, _idOfFn ??= IdOf, _placedByMatrixFn ??= PlacedByMatrixAt);
+            if (_flicker.Changed && _atActive) _pending = true;
+        }
 
         /// <summary>For the checks: the game ticks the listed effects have played through (30 a wall second whatever the speed).</summary>
         internal double AtOneTicks => _atActive ? _atHead.Advanced : _atBypassTicks;
@@ -93,7 +118,7 @@ namespace FFXU.Runtime.Effects
                 if (!_atActive)
                 {
                     string id = _owners.IdAt(i, _level ?? "");
-                    if (!AlwaysAtOne.Effect(id) || FallTaken(id, f.Draws[i])) continue;
+                    if (!IsAtOneEffect(id) || AtOneReplaced(i, id, f.Draws[i])) continue;
                 }
                 var d = f.Draws[i];
                 draws++;
@@ -174,9 +199,9 @@ namespace FFXU.Runtime.Effects
         /// A new capture while active: its listed draws are the newest state, kept while they are within the stretch
         /// being played. None (the effect stopped, or a script took it away): nothing listed is drawn, as the game has it.
         /// </summary>
-        private void AtOneTake(Api.Snapshot state) => AtOneTakeAt(TicksOf(Capture.Update, state));
+        private void AtOneTake(Api.Snapshot state, bool flickerJoined = false) => AtOneTakeAt(TicksOf(Capture.Update, state), flickerJoined);
 
-        private void AtOneTakeAt(double ticks)
+        private void AtOneTakeAt(double ticks, bool flickerJoined = false)
         {
             if (!_atActive) return;
             if (_growthAppliedRevision != Revision || _growthAppliedUpdate != Capture.Update) ApplyGrowthHold();
@@ -184,7 +209,7 @@ namespace FFXU.Runtime.Effects
             for (int i = 0; i < Capture.Draws.Count; i++)
             {
                 string id = _owners.IdAt(i, _level);
-                if (AlwaysAtOne.Effect(id) && !FallTaken(id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
+                if (IsAtOneEffect(id) && !AtOneReplaced(i, id, Capture.Draws[i])) CopyDraw(Capture, Capture.Draws[i], _atLatest);
             }
             if (_atLatest.Draws.Count == 0) { AtOneReset(); return; }
             // lane B261: withhold held tail slots so AppendBlend never blends from them on the next state
@@ -203,6 +228,15 @@ namespace FFXU.Runtime.Effects
             {
                 _atHead.Start(ticks); Keep(_atLatest, ticks, Capture.Update);
                 // drawn from this frame on (AtOneFrame has already run this frame)
+                AtOneDraw(Capture.Update);
+                return;
+            }
+            if (flickerJoined)
+            {
+                // lane B331: a newly classified light joined mid-room; keep this state and cross-fade to it so the
+                // light does not disappear while the playhead finishes playing older states that lacked it
+                Keep(_atLatest, ticks, Capture.Update);
+                _atHead.JumpToNewest(ticks);
                 AtOneDraw(Capture.Update);
                 return;
             }
@@ -378,19 +412,37 @@ namespace FFXU.Runtime.Effects
         /// <summary>Lane R10: a fall the falling-water look draws instead (never kept here).</summary>
         private bool FallTaken(string id, Draw d) => _fallsHidden && Looks.FallingWater.FallingWaterRules.Effect(id) && CanTakeFall(d, Capture.Blends);
 
-        /// <summary>Whether Build leaves draw <paramref name="id"/> out: a listed effect while it plays on its own clock.</summary>
-        private bool AtOneSkips(string id) => _atActive && AlwaysAtOne.Effect(id);
+        /// <summary>Whether Build leaves draw <paramref name="id"/> out: a listed or rule-classified flickering light while it plays on its own clock.</summary>
+        private bool AtOneSkips(string id) => _atActive && IsAtOneEffect(id);
+
+        /// <summary>Lane B331, for census and tests: whether effect <paramref name="id"/> is currently put at 1×.</summary>
+        internal bool IsAtOneForCensus(string id) => AlwaysAtOne.On && IsAtOneEffect(id);
+
+        /// <summary>Lane B331, for census and diagnostics: whether the runtime rule (not only the hand list) classified <paramref name="id"/>.</summary>
+        internal bool IsFlickerRuleMatch(string id) => _flicker.IsFlickering(id);
+
+        /// <summary>Lane B331, for EditMode tests: whether AlwaysAtOne is active at <paramref name="speed"/>.</summary>
+        internal bool AtOneActiveForTest(double speed) => AlwaysAtOne.On && UpdateCursor.Steps(speed);
 
         /// <summary>Lane B261, for EditMode tests: feeds Capture into the real always-1x pipeline (GrowthHold + AtOneTake + Keep).</summary>
-        internal void AtOneTakeForTest(string level, uint[] ownerWords, double ticks, Texture2D texture)
+        internal void AtOneTakeForTest(string level, uint[] ownerWords, double ticks, Texture2D texture, uint[] ownerFlags = null)
         {
-            _atActive = true;
+            _atActive = AlwaysAtOne.On;
             _level = level;
-            int need = 4 + 4 * ownerWords.Length;
+            int placeCount = ownerFlags != null ? ownerWords.Length : 0;
+            int need = 4 + 4 * ownerWords.Length + 20 * placeCount;
             if (_owners.Bytes.Length < need) _owners.Bytes = new byte[need];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(0, 4), (uint)ownerWords.Length);
             for (int i = 0; i < ownerWords.Length; i++)
                 System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(4 + 4 * i, 4), ownerWords[i]);
+            int at = 4 + 4 * ownerWords.Length;
+            for (int i = 0; i < placeCount; i++)
+            {
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(at, 4), ownerWords[i]);
+                Array.Clear(_owners.Bytes, at + 4, 12);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(_owners.Bytes.AsSpan(at + 16, 4), ownerFlags[i]);
+                at += 20;
+            }
             _owners.Index(need, Capture.Draws.Count);
             if (texture != null)
             {
@@ -403,7 +455,8 @@ namespace FFXU.Runtime.Effects
             }
             Revision++;
             ApplyGrowthHold();
-            AtOneTakeAt(ticks);
+            FlickerObserve();
+            AtOneTakeAt(ticks, _flicker.Changed);
         }
 
         /// <summary>Lane B261, for EditMode tests: builds the always-1x mesh at playhead <paramref name="headTicks"/>.</summary>
