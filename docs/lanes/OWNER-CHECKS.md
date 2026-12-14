@@ -2118,6 +2118,13 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      runs at ×8.
      Result:
 
+288. **Intro skip hint** (B323 intro-skip-hint, 16dae2651). Set Settings › Skip intro Off and relaunch (also after a
+     Game Over or a soft reset). During the start-up notice, the logos, the campfire opening and an FMV, press a key,
+     pad button or mouse click that doesn't skip: a hint at the bottom right names the real skip input (keyboard or
+     pad glyph), clear of subtitles and the Skip FMV button; pressing again refreshes it. Both looks and a large
+     Interface scale. Then press skip: the phase ends, and none of the presses reach the Title menu.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
