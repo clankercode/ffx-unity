@@ -530,16 +530,25 @@ namespace FFXU.Runtime.UI.FieldMenu
             return g.Valid ? $"Gear #{g.SlotId & 0xfff}" : "(None)";
         }
 
-        private static string FormatSlotDots(in EquipmentGear g)
+        /// <summary>The glyphs of a slot: an ability (filled) and a free slot (hollow).</summary>
+        public const char SlotFull = '●', SlotEmpty = '○';
+
+        /// <summary>
+        /// A piece's slots as its row's dots: one glyph a slot, the first <paramref name="filled"/> filled and the
+        /// rest hollow; nothing for a piece without slots. The battle results screen draws the same dots for the gear
+        /// it won (lane B360), so the game has one dot style.
+        /// </summary>
+        public static string SlotDots(int slots, int filled)
         {
-            int slots = g.EffectiveSlots();
             if (slots <= 0) return "";
-            int filled = g.FilledAbilities();
+            if (slots > EquipmentGear.MaxAbilities) slots = EquipmentGear.MaxAbilities;
             if (filled > slots) filled = slots;
-            Span<char> buf = stackalloc char[4];
-            for (int i = 0; i < slots; i++) buf[i] = i < filled ? '●' : '○';
+            Span<char> buf = stackalloc char[EquipmentGear.MaxAbilities];
+            for (int i = 0; i < slots; i++) buf[i] = i < filled ? SlotFull : SlotEmpty;
             return new string(buf.Slice(0, slots));
         }
+
+        private static string FormatSlotDots(in EquipmentGear g) => SlotDots(g.EffectiveSlots(), g.FilledAbilities());
 
         private static void FormatBadge(
             in EquipmentGear g,
