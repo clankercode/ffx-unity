@@ -114,9 +114,9 @@ namespace FFXU.Interop
         /// <summary>
         /// Lane B182: the gear the results screen lists as won, with what each piece is, as
         /// <see cref="EndGearRecord"/>-byte records (u16 id, u16 name, u8 character, u8 kind (1 armour), u8 formula,
-        /// u8 power, u8 crit, u8 slots, four u16 auto-abilities, u16 spare, u32 sell price (lane B360: the game's own for the piece's save record, 0xffffffff until the
-        /// weapon shop has opened this game, the only menu that loads the game's ability prices); little-endian). Returns how many, 0 while
-        /// the screen is closed or with a native library from before this call existed.
+        /// u8 power, u8 crit, u8 slots, four u16 auto-abilities, u16 spare, u32 sell price (lane B360: the weapon
+        /// shop's sell price from <c>arms_rate.bin</c> loaded read-only at boot, 0xffffffff only if unavailable);
+        /// little-endian). Returns how many, 0 while the screen is closed or with a native library from before this call existed.
         /// </summary>
         public int BattleEndGear(byte[] buffer)
         {
