@@ -3590,3 +3590,20 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   code kept the freed arrays. Tests only: the check reads the initialiser's IL, a census bans static-constructor
   re-runs in FFXU code, and `StaticTablesGuard` fails any test that swaps GameInput's tables. 3 full runs 4131/0,
   review run 4154/0. Open: the MessageViewBare 1440 B allocation flake has another cause.
+- **B366 blitz-diagonals landed bc9705d92** (77786a515; agy Neon review: land with follow-ups, no fixes). The owner's
+  odd diagonals are the game's Manual B mode (`PlayerSetDirFix(0, 0)`: camera-relative, yaw re-latched on a turn over
+  0.349 rad); Manual A (`PlayerSetDirFix(1, 0)`) gives exact 45°. FFXU input and the radar frame are right (32/32 live,
+  0.0° arrow error). Added: 5 EditMode tests, `--blitz-diagonals` probe, read-only `GameInput` test hooks. Owner
+  check 331. Follow-up B368 blitz-mode-badge: mode label + Manual B camera-forward mark, Lua `movement`, probe gate.
+- **B368 blitz-mode-badge landed 9ec42255e** (0b43d643e; agy Neon review: land, 2 fixes: label 16 px bold on a dark
+  pill for 720p, stale `CameraYaw` cleared on decode). Radar mode label per mode, Manual B rim wedge from the live
+  camera yaw (the game's latched yaw would need an FXBZ v4 bump and goes stale off-possession), Lua `movement` and
+  `camera_yaw` on `ffxu.blitz.state()` (API 7, additive), 2° Manual A probe gate. 220/220, sweep 3/3. Owner check
+  333. Follow-up: `--blitz-diagonals-mode=shots` should assert all 3 mode captures ran.
+- **B365 primer-scan landed** (6fa47cb65 + lead merge b1bc4ad3d; Opus-high review: land with follow-ups, 1 fix 3b9f5ea42:
+  the scan skips saves whose check word fails, so a damaged file can't feed "learn all"; class test 0b1b5b69c pins
+  every cheat gate to all four no-game maps). Primers = u32 at save +0x3d50, bits 0-25, granted through the game's
+  own `TkMsImportantSet(0xa004+n)`. Mod API 18 + Primer Helper mod (off by default, cheat-gated). Native 736 pass,
+  EditMode 180/0/1, devsave 32 live PASS, sweep 3/3. Owner check 332. Follow-ups: (a) cheats-off refusal toast is
+  cut before its reason and its count (25) differs from the button (18); (b) one helper for the no-game map list
+  in `cheats.rs` (5 copies); (c) the devsave timing test needs a C# path to the archived saves.

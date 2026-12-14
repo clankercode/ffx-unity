@@ -53,6 +53,26 @@ int64_t ffxu_unlock_airship_destinations(ffxu_game *g, uint32_t mask);
  * "already"}), written into buf when it fits cap with its NUL. */
 int32_t ffxu_unlock_airship_destinations_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
 
+/* Al Bhed primers (lane B365): read-only query of the 26 known-letter bits
+ * (g_SaveData + 0x3d10, save file +0x3d50). Returns 0..0x03ffffff, or -1
+ * when no game is loaded. */
+int32_t ffxu_primers_known(ffxu_game *g);
+
+/* Learn primers: on the game thread at the next frame boundary each letter
+ * in mask (a non-empty subset of 0x03ffffff) not known yet is picked up as
+ * the game picks a primer up (TkMsImportantSet(0xa004 + bit): the primer's
+ * key item, then the letter's bit; nothing else). Refused at once with no
+ * game loaded or a mask outside the 26 letters; on the game thread in
+ * battle, in the sphere grid, during a room change, or while a save is
+ * written or loaded. Game menus and the compilation sphere's own screen are
+ * allowed. Returns a ticket (> 0), or 0 with ffxu_last_error set. */
+int64_t ffxu_learn_primers(ffxu_game *g, uint32_t mask);
+
+/* -2 while pending, -1 for an unknown ticket, else the JSON's length
+ * ({"ok", "error"?, "mask_asked", "mask_before", "mask_after", "added",
+ * "already"}), written into buf when it fits cap with its NUL. */
+int32_t ffxu_learn_primers_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
+
 /* Dev-only self-test seam (not exposed to Lua mods): clears only the 9 discoverable airship bits. */
 int64_t ffxu_dev_clear_airship_destinations(ffxu_game *g);
 

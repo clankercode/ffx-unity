@@ -1,0 +1,10 @@
+# FFXU's own Lua mod (docs/modding.md, API 18): scans every save for the 26 Al Bhed primers and shows the primers
+# known, the missing ones (Primer I..XXVI) and which save holds each, on the compilation sphere's own screen (the
+# game's own list stops at slot 199) and from Esc › Mods, with optional cheat-gated buttons to learn them.
+# Off until Settings › Mods turns it on; learning works only while Settings › Mods › "Allow cheat mods" is on too.
+id = "primer-helper"
+name = "Primer Helper"
+version = "1.0.0"
+api = 18
+enabled = false
+cheats = true              # learning requires Settings › Mods › "Allow cheat mods"; the readout itself needs no cheat

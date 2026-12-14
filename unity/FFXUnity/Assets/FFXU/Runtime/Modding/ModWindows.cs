@@ -55,9 +55,9 @@ namespace FFXU.Modding
         private readonly HudKeepOut[] _keepOutArr = new HudKeepOut[32];
         private readonly List<Rect> _placedAnchored = new List<Rect>(8);
         private readonly List<Rect> _placedFollow = new List<Rect>(16);
-        private VisualElement _safe, _full, _overPassword;
+        private VisualElement _safe, _full, _overPassword, _overSphere;
         private int _version = -1;
-        private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive;
+        private bool _hidden, _nameEntryOpen, _passwordOpen, _passwordActive, _sphereOpen, _sphereActive;
         private View _hover;
         private double _lastNow = double.NaN;
         private float _frameMotion = 1f;
@@ -86,6 +86,9 @@ namespace FFXU.Modding
             _overPassword = new VisualElement { name = UiOrder.PasswordOverlayLayerName, pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_overPassword, root);
             UiOrder.PlaceUnderFront(_overPassword);
+            _overSphere = new VisualElement { name = UiOrder.SphereOverlayLayerName, pickingMode = PickingMode.Ignore };
+            SafeArea.Attach(_overSphere, root);
+            UiOrder.PlaceUnderFront(_overSphere);
             if (ui.NameEntry?.Layer is { } neLayer && neLayer.parent == root)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
@@ -99,6 +102,9 @@ namespace FFXU.Modding
             _nameEntryOpen = nameEntryOpen;
             _passwordOpen = passwordOpen;
         }
+
+        /// <summary>The compilation sphere's own screen is up (API 18, lane B365): only "sphere" windows show, on their own layer.</summary>
+        internal void SetSphere(bool open) => _sphereOpen = open;
 
         /// <summary>Each frame: the windows' list, their place and what of them changed, then their visibility.</summary>
         /// <param name="baseHidden">FFXU's overlays are hidden (the Esc menu, a movie, the map, the developer panel, a save screen).</param>
@@ -122,6 +128,8 @@ namespace FFXU.Modding
             if (!Attach()) return;
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
             _passwordActive = _passwordOpen && !hidden;
+            _sphereActive = _sphereOpen && !hidden;
+            if (_sphereActive && _overSphere != null) UiOrder.PlaceUnderFront(_overSphere);
             if (_passwordActive && _overPassword != null && Ui.Instance?.NameEntry?.Layer is { } neLayer)
                 UiOrder.PlaceAfter(_overPassword, neLayer);
             double dt = 0.0;
@@ -137,7 +145,7 @@ namespace FFXU.Modding
             {
                 var w = windows[i];
                 if (w.Follow >= 0 || !_views.TryGetValue(w, out var v)) continue;
-                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu);
+                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu, _sphereActive);
                 if (want)
                 {
                     var targetLayer = LayerFor(w);
@@ -185,7 +193,7 @@ namespace FFXU.Modding
             {
                 var w = windows[i];
                 if (w.Follow < 0 || !_views.TryGetValue(w, out var v)) continue;
-                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu);
+                bool want = ModWindowVisibility.ShouldShow(w.Show, hidden, _nameEntryOpen, _passwordOpen, battle, gameMenu, _sphereActive);
                 if (want && IsBarWindowSuppressed(w)) want = false;
                 if (want)
                 {
@@ -209,7 +217,8 @@ namespace FFXU.Modding
         }
 
         private VisualElement LayerFor(ModWindow w) =>
-            _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword : (w.Full ? _full : _safe);
+            _sphereActive && _overSphere != null && (w.Show & ModShow.Sphere) != 0 ? _overSphere
+            : _passwordActive && _overPassword != null && (w.Show & ModShow.Password) != 0 ? _overPassword : (w.Full ? _full : _safe);
 
         /// <summary>
         /// Lane B349: appends live keep-out rectangles of all shown screen-anchored mod windows in
@@ -859,7 +868,8 @@ namespace FFXU.Modding
             _full?.RemoveFromHierarchy();
             _safe?.RemoveFromHierarchy();
             _overPassword?.RemoveFromHierarchy();
-            _full = _safe = _overPassword = null;
+            _overSphere?.RemoveFromHierarchy();
+            _full = _safe = _overPassword = _overSphere = null;
             foreach (var t in _images.Values) if (t != null) UnityEngine.Object.Destroy(t);
             _images.Clear();
             _hover = null;
@@ -874,10 +884,14 @@ namespace FFXU.Modding
         /// True when a window with <paramref name="show"/> should be visible this frame.
         /// While <paramref name="nameEntryOpen"/> is true, only windows with <see cref="ModShow.Password"/> show,
         /// and only on the airship password screen (<paramref name="passwordOpen"/>), never during character/aeon rename.
+        /// While the compilation sphere's own screen is up (<paramref name="sphereOpen"/>, API 18), only windows with
+        /// <see cref="ModShow.Sphere"/> show (lane B365).
         /// </summary>
-        public static bool ShouldShow(ModShow show, bool baseHidden, bool nameEntryOpen, bool passwordOpen, bool battle, bool gameMenu)
+        public static bool ShouldShow(ModShow show, bool baseHidden, bool nameEntryOpen, bool passwordOpen, bool battle, bool gameMenu,
+            bool sphereOpen = false)
         {
             if (baseHidden) return false;
+            if (sphereOpen) return (show & ModShow.Sphere) != 0;
             if (nameEntryOpen) return passwordOpen && (show & ModShow.Password) != 0;
             return gameMenu ? (show & ModShow.Menus) != 0 : battle ? (show & ModShow.Battle) != 0 : (show & ModShow.Field) != 0;
         }

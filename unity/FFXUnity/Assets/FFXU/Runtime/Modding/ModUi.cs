@@ -14,11 +14,12 @@ namespace FFXU.Modding
 
     /// <summary>
     /// When a window shows (<c>show</c>): in the field, in a battle, while one of the game's own menus is open, or
-    /// (API 17) beside the airship password screen (<see cref="Password"/>). Every window hides under the Esc menu,
+    /// (API 17) beside the airship password screen (<see cref="Password"/>), or (API 18) on the compilation sphere's own
+    /// screen (<see cref="Sphere"/>; nothing else shows there). Every window hides under the Esc menu,
     /// in movies, and while the map, the developer panel, a save screen or character/aeon name entry is up.
     /// </summary>
     [Flags]
-    public enum ModShow { None = 0, Field = 1, Battle = 2, Menus = 4, Password = 8, Always = Field | Battle | Menus }
+    public enum ModShow { None = 0, Field = 1, Battle = 2, Menus = 4, Password = 8, Sphere = 16, Always = Field | Battle | Menus }
 
     /// <summary>One element of a window. Fields that don't apply to its kind stay at their defaults.</summary>
     public sealed class ModItem
