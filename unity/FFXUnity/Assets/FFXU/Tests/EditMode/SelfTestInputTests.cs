@@ -353,7 +353,7 @@ namespace FFXU.Tests
         [Test]
         public void PacedTapSurvivesGameThreadHitchWithoutDroppingPress()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             input.TapUpdates(0xd0, 3);
 
             // Frame 0 at update 100: tap starts.
@@ -369,7 +369,7 @@ namespace FFXU.Tests
         [Test]
         public void PacedTapReleasesPromptlyWhenGameIsPaused()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             input.TapUpdates(0x30, 3);
 
             Assert.That(input.StepPacedTap(0x30, 100, 10.0, focused: true, paused: true), Is.True);
@@ -381,7 +381,7 @@ namespace FFXU.Tests
         [Test]
         public void PacedTapPreservesReleaseGapAcrossHitchBetweenTwoQueuedPresses()
         {
-            var input = new GameInput();
+            using var input = new GameInput();
             input.TapUpdates(0xd0, 2);
             input.TapUpdates(0xd0, 2);
 

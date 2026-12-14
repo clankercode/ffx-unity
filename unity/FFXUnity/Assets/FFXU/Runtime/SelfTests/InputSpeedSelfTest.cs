@@ -279,6 +279,27 @@ namespace FFXU.Runtime
                 if (!ok) _failures.Add($"field x{speed:0.#} kb Down delta={delta} trg={st.TrgEdges} rep={st.RepEdges}");
             }
 
+            // Held-key repeat cadence in Field menu at x1 vs x4 (proves scrolling doesn't speed up at x4).
+            int fieldHoldX1 = -1;
+            foreach (double speed in new[] { 1.0, 4.0 })
+            {
+                game.SetSpeed(speed);
+                yield return _input.WaitSeconds(0.25);
+                FfxGame.DrainInputTrace();
+                _input.Press(Key.DownArrow);
+                yield return _input.WaitSeconds(1.0);
+                _input.ReleaseKeys();
+                yield return _input.WaitSeconds(0.18);
+                string raw = FfxGame.DrainInputTrace();
+                var st = ParseTrace(raw, BitDown);
+                if (speed < 1.5) fieldHoldX1 = st.RepEdges;
+                bool ok = speed < 1.5 ? st.RepEdges is >= 3 and <= 6 : (fieldHoldX1 > 0 && st.RepEdges <= fieldHoldX1 + 2 && st.RepEdges >= Math.Max(3, fieldHoldX1 - 1));
+                string msg = $"ffx input-speed: field x{speed:0.#} kb HoldDown 1.0s: held={st.HeldUpdates} trg={st.TrgEdges} rep={st.RepEdges} (~{st.RepEdges}/s)";
+                Debug.Log(msg);
+                _summaryLines.Add(msg);
+                if (!ok) _failures.Add($"field x{speed:0.#} kb HoldDown rep={st.RepEdges} (x1={fieldHoldX1})");
+            }
+
             // Optional Sphere Grid check if Sphere Grid option (Id == 3) is unlocked in this save.
             game.SetSpeed(1.0);
             yield return _input.WaitSeconds(0.2);
@@ -358,6 +379,46 @@ namespace FFXU.Runtime
                     Debug.Log(msg);
                     _summaryLines.Add(msg);
                     if (!ok) _failures.Add($"sphere-grid x{speed:0.#} kb Down delta={delta} trg={st.TrgEdges} rep={st.RepEdges}");
+                }
+
+                // If 'Use' (row 1) opens the Sphere Grid ItemsPanel with >= 3 spheres, verify AbmapReadPad
+                // real-time repeat pacing on a multi-entry list (CommandPanel only has 2 rows and clamps at 1).
+                game.SetSpeed(1.0);
+                yield return _input.WaitSeconds(0.2);
+                if (ReadSpherePanel(game) && _sgPanel.Shown && _sgPanel.Panel == SphereGridPanel.CommandPanel && _sgPanel.Cursor == 1)
+                {
+                    host.TapUpdatesIfIdle(ScanConfirm, 2);
+                    yield return _input.WaitSeconds(0.5);
+                }
+                if (ReadSpherePanel(game) && _sgPanel.Shown && _sgPanel.Panel == SphereGridPanel.ItemsPanel && _sgPanel.Count >= 3)
+                {
+                    foreach (double speed in new[] { 4.0, 8.0 })
+                    {
+                        game.SetSpeed(1.0);
+                        for (int tries = 0; tries < 12 && ReadSpherePanel(game) && _sgPanel.Cursor > 0; tries++)
+                        {
+                            host.TapUpdatesIfIdle(ScanUp, 2);
+                            yield return _input.WaitSeconds(0.18);
+                        }
+                        game.SetSpeed(speed);
+                        yield return _input.WaitSeconds(0.25);
+                        ReadSpherePanel(game);
+                        int c0 = _sgPanel.Cursor;
+                        yield return _input.Tap(Key.DownArrow, holdSec, 0.08);
+                        yield return _input.WaitSeconds(0.18);
+                        ReadSpherePanel(game);
+                        int c1 = _sgPanel.Cursor;
+                        int delta = c1 - c0;
+                        bool ok = delta == 1;
+                        string msg = $"ffx input-speed: sphere-grid-items x{speed:0.#} kb Down hold={holdSec * 1000:0}ms: cursor {c0}->{c1} (delta {delta}, count={_sgPanel.Count})";
+                        Debug.Log(msg);
+                        _summaryLines.Add(msg);
+                        if (!ok) _failures.Add($"sphere-grid-items x{speed:0.#} kb Down delta={delta}");
+                    }
+                    // Close ItemsPanel back to CommandPanel.
+                    game.SetSpeed(1.0);
+                    host.TapUpdatesIfIdle(ScanCancel, 2);
+                    yield return _input.WaitSeconds(0.35);
                 }
             }
             else

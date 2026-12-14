@@ -14,6 +14,8 @@ namespace FFXU.Tests.EditMode
     {
         private const int ScanConfirm = 0x2e; // Key.C
         private const int ScanDown = 0xd0;    // Key.DownArrow
+        private const int ScanUp = 0xc8;      // Key.UpArrow
+        private const int ScanLeft = 0xcb;    // Key.LeftArrow
         private const int ScanEnter = 0x1c;   // Key.Enter
         private const ushort PadSouth = 0x1000;
 
@@ -226,6 +228,191 @@ namespace FFXU.Tests.EditMode
             {
                 for (int i = 0; i < 32; i++)
                     _input.Poll(_game, focused: true, captured: false, update: update++);
+            });
+        }
+
+        [Test]
+        public void UnfocusedWithAutoInputCancelsInFlightSubframePlayerHold()
+        {
+            long update = 700;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Frame 1: sub-frame press+release of Confirm while focused.
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(1));
+
+            // Frame 2 (same update, game hasn't stepped): window loses focus while FFXU AutoInputHeld is active (B322).
+            // Player's in-flight sub-frame hold MUST be cancelled, while FFXU's own TapUpdates still goes through.
+            _input.TapUpdates(ScanEnter, 2);
+            InputSystem.Update();
+            _input.Poll(_game, focused: false, captured: false, update: update, ffxuInput: true);
+            Assert.That(_input.KeyThisFrame(ScanConfirm, playerDown: false, taps: true, update: update, now: 0, paused: false),
+                Is.False, "unfocused window with B322 ffxuInput must cancel player's in-flight sub-frame hold");
+            Assert.That(GameInput.PressesSent[ScanEnter], Is.EqualTo(1),
+                "FFXU's own TapUpdates must still run while unfocused with ffxuInput");
+        }
+
+        [Test]
+        public void CaptureAndHoldAllCancelInFlightSubframePlayerHold()
+        {
+            long update = 750;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(1));
+
+            // Capturing view opens before next game update -> must release player's sub-frame hold immediately.
+            InputSystem.Update();
+            _input.ReleaseForCapture(_game, focused: true, update: update);
+            Assert.That(_input.KeyThisFrame(ScanConfirm, playerDown: false, taps: true, update: update, now: 0, paused: false),
+                Is.False, "ReleaseForCapture must cancel in-flight sub-frame player hold");
+
+            // Same for HoldAll (free camera).
+            t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            GameInput.HoldAll = true;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+            Assert.That(_input.KeyThisFrame(ScanConfirm, playerDown: false, taps: true, update: update, now: 0, paused: false),
+                Is.False, "HoldAll must cancel in-flight sub-frame player hold");
+        }
+
+        [Test]
+        public void BlockHeldInputAndPcMenuCloseClearSameFrameTransitions()
+        {
+            long update = 800;
+            _input.SetPcCapture(_game, true);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Same-frame press+release of Confirm while closing Esc/PC menu (SetPcCapture(false) runs before Poll).
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            _input.SetPcCapture(_game, false);
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(0),
+                "closing PC menu must clear same-frame transitions so menu button presses never leak");
+
+            // Explicit BlockHeldInput() before Poll also clears same-frame transitions.
+            t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            GameInput.BlockHeldInput();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(0),
+                "BlockHeldInput must clear same-frame transitions");
+        }
+
+        [Test]
+        public void SpeedChordAndWithholdBlockSubframePresses()
+        {
+            long update = 850;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            // Ctrl+Shift+UpArrow pressed and released within the same frame -> speed chord, must not reach game.
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.LeftCtrl, Key.LeftShift, Key.UpArrow), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.LeftCtrl, Key.LeftShift), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanUp], Is.EqualTo(0),
+                "sub-frame Ctrl+Shift+UpArrow speed chord must not leak ArrowUp to game");
+
+            // Release modifiers.
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState());
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+
+            // WithholdUntilReleased(ScanConfirm) on a sub-frame press+release must not leak Confirm.
+            t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.C), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            GameInput.WithholdUntilReleased(ScanConfirm);
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+            Assert.That(GameInput.PressesSent[ScanConfirm], Is.EqualTo(0),
+                "WithholdUntilReleased must block sub-frame press+release too");
+        }
+
+        [Test]
+        public void HorizontalListNavProjectsSubframeLeftRightOntoUpDown()
+        {
+            long update = 900;
+            GameInput.HorizontalListNav = true;
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: update);
+
+            double t = InputState.currentTime;
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(Key.LeftArrow), time: t + 0.001);
+            InputSystem.QueueStateEvent(_keyboard, new KeyboardState(), time: t + 0.002);
+            InputSystem.Update();
+            _input.Poll(_game, focused: true, captured: false, update: ++update);
+
+            Assert.That(GameInput.PressesSent[ScanLeft], Is.EqualTo(0),
+                "HorizontalListNav must not leak raw LeftArrow on sub-frame tap");
+            Assert.That(GameInput.PressesSent[ScanUp], Is.EqualTo(1),
+                "HorizontalListNav must project sub-frame LeftArrow onto UpArrow");
+        }
+
+        [Test]
+        public void DisposeUnsubscribesFromInputSystemOnEvent()
+        {
+            int before = GameInput.ActiveEventSubscriptions;
+            var extra = new GameInput();
+            Assert.That(GameInput.ActiveEventSubscriptions, Is.EqualTo(before + 1));
+            extra.Dispose();
+            Assert.That(GameInput.ActiveEventSubscriptions, Is.EqualTo(before));
+            // Idempotent second Dispose must not decrement again.
+            extra.Dispose();
+            Assert.That(GameInput.ActiveEventSubscriptions, Is.EqualTo(before));
+        }
+
+        [Test]
+        public void SteadyStateOnInputEventAndPollAllocateZeroBytes()
+        {
+            long update = 950;
+            // Pre-build states outside the measurement loop (KeyboardState(params Key[]) allocates a Key[] argument).
+            var kbDown = new KeyboardState(Key.DownArrow);
+            var kbUp = new KeyboardState();
+            var padDown = new GamepadState { buttons = 1u << (int)GamepadButton.DpadDown };
+            var padUp = new GamepadState();
+            // Warm up keyboard and gamepad event handling.
+            for (int i = 0; i < 4; i++)
+            {
+                InputSystem.QueueStateEvent(_keyboard, i % 2 == 0 ? kbDown : kbUp);
+                InputSystem.QueueStateEvent(_gamepad, i % 2 == 0 ? padDown : padUp);
+                InputSystem.Update();
+                _input.Poll(_game, focused: true, captured: false, update: update++);
+            }
+
+            AllocCounter.ResetSourceForTest();
+            Assert.That(AllocCounter.Available, Is.True);
+            Allocations.None("GameInput.OnInputEvent + Poll steady state", () =>
+            {
+                for (int i = 0; i < 16; i++)
+                {
+                    InputSystem.QueueStateEvent(_keyboard, i % 2 == 0 ? kbDown : kbUp);
+                    InputSystem.QueueStateEvent(_gamepad, i % 2 == 0 ? padDown : padUp);
+                    InputSystem.Update();
+                    _input.Poll(_game, focused: true, captured: false, update: update++);
+                }
             });
         }
     }

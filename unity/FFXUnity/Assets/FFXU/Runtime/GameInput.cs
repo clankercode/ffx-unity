@@ -28,6 +28,7 @@ namespace FFXU.Runtime
         private readonly bool[] _frameSubframe = new bool[256];
         private bool _hasEventKeyTransitions;
         private bool _hasFrameKeyTransitions;
+        private bool _hasPendingKeyTransitions;
         private long _pollUpdate = -1;
         private double _pollNow;
         private readonly long[] _repressReleaseUntil = new long[256];
@@ -46,10 +47,12 @@ namespace FFXU.Runtime
         private readonly long[] _padSubframeUntil = new long[4];
         private readonly double[] _padSubframeAt = new double[4];
         private bool _disposed;
+        internal static int ActiveEventSubscriptions { get; private set; }
 
         internal GameInput()
         {
             InputSystem.onEvent += OnInputEvent;
+            ActiveEventSubscriptions++;
         }
 
         public void Dispose()
@@ -57,6 +60,7 @@ namespace FFXU.Runtime
             if (_disposed) return;
             _disposed = true;
             InputSystem.onEvent -= OnInputEvent;
+            ActiveEventSubscriptions--;
         }
 
         private void OnInputEvent(InputEventPtr eventPtr, InputDevice device)
@@ -724,9 +728,20 @@ namespace FFXU.Runtime
                     if (!OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int source)
                     {
                         // An arrow pressed with Ctrl+Shift stays withheld until released (no stray cursor move after).
-                        if (chord && key.isPressed && IsArrow(key.keyCode)) _blockedKeys[source] = true;
+                        if (chord && IsArrow(key.keyCode))
+                        {
+                            if (key.isPressed) _blockedKeys[source] = true;
+                            _eventKeySawPress[source] = false;
+                            _eventKeySawRelease[source] = false;
+                        }
                         // lane B26: a press the operations menu took (its double tap) stays withheld until released
-                        if (WithholdPending[source]) { WithholdPending[source] = false; if (key.isPressed) _blockedKeys[source] = true; }
+                        if (WithholdPending[source])
+                        {
+                            WithholdPending[source] = false;
+                            if (key.isPressed) _blockedKeys[source] = true;
+                            _eventKeySawPress[source] = false;
+                            _eventKeySawRelease[source] = false;
+                        }
                         _blockedKeys[source] &= key.isPressed;
                         if (canSend && key.isPressed && !_blockedKeys[source])
                         {
@@ -736,7 +751,8 @@ namespace FFXU.Runtime
                             if (scan is > 1 and < 256) down[scan] = true;
                         }
                     }
-            CollectSameFrameKeyTransitions(keyboard, focused && !captured && !_pcCaptured && !HoldAll, suppressDir, ref anyRealKey);
+            if (!canSend && _hasPendingKeyTransitions) ClearPendingKeyTransitions();
+            CollectSameFrameKeyTransitions(keyboard, canSend, suppressDir, horizontalNav, ref anyRealKey);
             if (_hasWithholdPending) { _hasWithholdPending = false; Array.Clear(WithholdPending, 0, WithholdPending.Length); }
             LastPollHadRealKey = anyRealKey;
             // lane B26: the player's own arrows (not the views' taps, merged below) turned into the game camera's frame
@@ -802,12 +818,13 @@ namespace FFXU.Runtime
         internal bool KeyThisFrame(int scan, bool playerDown, bool taps, long update, double now, bool paused) =>
             KeyThisFrame(scan, playerDown, _frameRepressed[scan], _frameSubframe[scan], taps, update, now, paused);
 
-        private void CollectSameFrameKeyTransitions(Keyboard keyboard, bool active, bool suppressDir, ref bool anyRealKey)
+        private void CollectSameFrameKeyTransitions(Keyboard keyboard, bool active, bool suppressDir, bool horizontalNav, ref bool anyRealKey)
         {
             if (!_hasEventKeyTransitions) return;
             _hasEventKeyTransitions = false;
             if (active && keyboard != null)
             {
+                bool useWasd = Turn != TurnIdentity || OwnModeDrawn;
                 foreach (var key in keyboard.allKeys)
                 {
                     if (OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
@@ -815,10 +832,18 @@ namespace FFXU.Runtime
                     bool sawRel = _eventKeySawRelease[source];
                     bool sawPrs = _eventKeySawPress[source];
                     if (!sawPrs) continue;
-                    int own = OwnModeKeys ? OwnModeAction(source) : -1;
-                    int scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
+                    int scan = -1;
+                    if (useWasd)
+                    {
+                        foreach (var (walk, arrow) in WasdArrows)
+                            if (FfxuKeys.KeyOf(walk) == key.keyCode) { scan = arrow; break; }
+                    }
+                    if (scan < 0)
+                    {
+                        int own = OwnModeKeys ? OwnModeAction(source) : -1;
+                        scan = own >= 0 ? own : ActionOf(UserSettings.Current, source, false);
+                    }
                     if (scan is <= 1 or >= 256) continue;
-                    if (suppressDir && scan is ArrowUp or ArrowDown or ArrowLeft or ArrowRight) continue;
                     if (key.isPressed)
                     {
                         if (sawRel) { _frameRepressed[scan] = true; _hasFrameKeyTransitions = true; }
@@ -830,9 +855,66 @@ namespace FFXU.Runtime
                         _hasFrameKeyTransitions = true;
                     }
                 }
+                if (_hasFrameKeyTransitions)
+                {
+                    TransformDirectionFlags(_frameRepressed, suppressDir, horizontalNav);
+                    TransformDirectionFlags(_frameSubframe, suppressDir, horizontalNav);
+                }
             }
             Array.Clear(_eventKeySawRelease, 0, _eventKeySawRelease.Length);
             Array.Clear(_eventKeySawPress, 0, _eventKeySawPress.Length);
+        }
+
+        private static void TransformDirectionFlags(bool[] flags, bool suppressDir, bool horizontalNav)
+        {
+            if (Turn != TurnIdentity)
+            {
+                int bits = (flags[ArrowUp] ? 1 : 0) | (flags[ArrowDown] ? 2 : 0) | (flags[ArrowLeft] ? 4 : 0) | (flags[ArrowRight] ? 8 : 0);
+                if (bits != 0)
+                {
+                    bits = Cameras.CameraMath.TurnDirections(bits, Turn);
+                    flags[ArrowUp] = (bits & 1) != 0; flags[ArrowDown] = (bits & 2) != 0;
+                    flags[ArrowLeft] = (bits & 4) != 0; flags[ArrowRight] = (bits & 8) != 0;
+                }
+            }
+            if (suppressDir)
+            {
+                flags[ArrowUp] = flags[ArrowDown] = flags[ArrowLeft] = flags[ArrowRight] = false;
+            }
+            else if (horizontalNav)
+            {
+                bool up = flags[ArrowUp], dn = flags[ArrowDown], lt = flags[ArrowLeft], rt = flags[ArrowRight];
+                ProjectHorizontalDirections(ref up, ref dn, ref lt, ref rt);
+                flags[ArrowUp] = up; flags[ArrowDown] = dn; flags[ArrowLeft] = lt; flags[ArrowRight] = rt;
+            }
+        }
+
+        private void ClearPendingKeyForScan(int scan)
+        {
+            _repressReleaseUntil[scan] = 0;
+            _repressPending[scan] = false;
+            _subframeHoldUntil[scan] = 0;
+        }
+
+        private void ClearPendingKeyTransitions()
+        {
+            _hasPendingKeyTransitions = false;
+            Array.Clear(_repressReleaseUntil, 0, _repressReleaseUntil.Length);
+            Array.Clear(_repressReleaseAt, 0, _repressReleaseAt.Length);
+            Array.Clear(_repressPending, 0, _repressPending.Length);
+            Array.Clear(_subframeHoldUntil, 0, _subframeHoldUntil.Length);
+            Array.Clear(_subframeHoldAt, 0, _subframeHoldAt.Length);
+        }
+
+        private void ClearPendingPadTransitions()
+        {
+            Array.Clear(_padRepressMask, 0, _padRepressMask.Length);
+            Array.Clear(_padRepressPending, 0, _padRepressPending.Length);
+            Array.Clear(_padRepressUntil, 0, _padRepressUntil.Length);
+            Array.Clear(_padRepressAt, 0, _padRepressAt.Length);
+            Array.Clear(_padSubframeMask, 0, _padSubframeMask.Length);
+            Array.Clear(_padSubframeUntil, 0, _padSubframeUntil.Length);
+            Array.Clear(_padSubframeAt, 0, _padSubframeAt.Length);
         }
 
         internal bool KeyThisFrame(int scan, bool playerDown, bool playerRepressed, bool playerSubframeTap, bool taps, long update, double now, bool paused)
@@ -842,11 +924,13 @@ namespace FFXU.Runtime
                 _repressReleaseUntil[scan] = update >= 0 ? update + 1 : 0;
                 _repressReleaseAt[scan] = now;
                 _repressPending[scan] = true;
+                _hasPendingKeyTransitions = true;
             }
             if (!playerDown && playerSubframeTap && !_sentKeys[scan] && _subframeHoldUntil[scan] == 0 && _repressReleaseUntil[scan] == 0)
             {
                 _subframeHoldUntil[scan] = update >= 0 ? update + 1 : 0;
                 _subframeHoldAt[scan] = now;
+                _hasPendingKeyTransitions = true;
             }
             if (_repressReleaseUntil[scan] != 0)
             {
@@ -867,6 +951,7 @@ namespace FFXU.Runtime
                 {
                     _subframeHoldUntil[scan] = update >= 0 ? update + 1 : 0;
                     _subframeHoldAt[scan] = now;
+                    _hasPendingKeyTransitions = true;
                 }
             }
             bool subHold = false;
@@ -910,6 +995,14 @@ namespace FFXU.Runtime
             _blockedMouse[4] = m?.forwardButton.isPressed == true;
             for (int i = 0; i < _pads.Length; i++)
                 _blockedPads[i] = _pads[i] != null ? ReadPad(_pads[i]) : default;
+            // Clear same-frame transitions so a button pressed+released inside a closing FFXU menu cannot leak.
+            _hasEventKeyTransitions = false;
+            Array.Clear(_eventKeySawRelease, 0, _eventKeySawRelease.Length);
+            Array.Clear(_eventKeySawPress, 0, _eventKeySawPress.Length);
+            Array.Clear(_eventPadSawRelease, 0, _eventPadSawRelease.Length);
+            Array.Clear(_eventPadSawPress, 0, _eventPadSawPress.Length);
+            if (_hasPendingKeyTransitions) ClearPendingKeyTransitions();
+            ClearPendingPadTransitions();
         }
 
         /// <summary>
@@ -923,7 +1016,7 @@ namespace FFXU.Runtime
                 var prefs = UserSettings.Current;
                 foreach (var key in k.allKeys)
                 {
-                    if (!key.isPressed || OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                    if (OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
                     int action = ActionOf(prefs, source, false);
                     bool isDir = action is ArrowUp or ArrowDown or ArrowLeft or ArrowRight
                         || source is ArrowUp or ArrowDown or ArrowLeft or ArrowRight;
@@ -932,11 +1025,25 @@ namespace FFXU.Runtime
                         foreach (var (walk, _) in WasdArrows)
                             if (FfxuKeys.KeyOf(walk) == key.keyCode) { isDir = true; break; }
                     }
-                    if (isDir) _blockedKeys[source] = true;
+                    if (!isDir) continue;
+                    if (key.isPressed) _blockedKeys[source] = true;
+                    _eventKeySawPress[source] = false;
+                    _eventKeySawRelease[source] = false;
                 }
             }
+            ClearPendingKeyForScan(ArrowUp);
+            ClearPendingKeyForScan(ArrowDown);
+            ClearPendingKeyForScan(ArrowLeft);
+            ClearPendingKeyForScan(ArrowRight);
             for (int i = 0; i < _pads.Length; i++)
             {
+                _eventPadSawPress[i] &= unchecked((ushort)~0x0f);
+                _eventPadSawRelease[i] &= unchecked((ushort)~0x0f);
+                _padRepressMask[i] &= unchecked((ushort)~0x0f);
+                _padRepressPending[i] &= unchecked((ushort)~0x0f);
+                if (_padRepressMask[i] == 0) _padRepressUntil[i] = 0;
+                _padSubframeMask[i] &= unchecked((ushort)~0x0f);
+                if (_padSubframeMask[i] == 0) _padSubframeUntil[i] = 0;
                 if (_pads[i] == null) continue;
                 var cur = ReadPad(_pads[i]);
                 _blockedPads[i].Buttons |= (ushort)(cur.Buttons & 0x0f);
@@ -972,20 +1079,10 @@ namespace FFXU.Runtime
             Array.Clear(_frameSubframe, 0, _frameSubframe.Length);
             _hasEventKeyTransitions = false;
             _hasFrameKeyTransitions = false;
-            Array.Clear(_repressReleaseUntil, 0, _repressReleaseUntil.Length);
-            Array.Clear(_repressReleaseAt, 0, _repressReleaseAt.Length);
-            Array.Clear(_repressPending, 0, _repressPending.Length);
-            Array.Clear(_subframeHoldUntil, 0, _subframeHoldUntil.Length);
-            Array.Clear(_subframeHoldAt, 0, _subframeHoldAt.Length);
+            ClearPendingKeyTransitions();
             Array.Clear(_eventPadSawRelease, 0, _eventPadSawRelease.Length);
             Array.Clear(_eventPadSawPress, 0, _eventPadSawPress.Length);
-            Array.Clear(_padRepressMask, 0, _padRepressMask.Length);
-            Array.Clear(_padRepressPending, 0, _padRepressPending.Length);
-            Array.Clear(_padRepressUntil, 0, _padRepressUntil.Length);
-            Array.Clear(_padRepressAt, 0, _padRepressAt.Length);
-            Array.Clear(_padSubframeMask, 0, _padSubframeMask.Length);
-            Array.Clear(_padSubframeUntil, 0, _padSubframeUntil.Length);
-            Array.Clear(_padSubframeAt, 0, _padSubframeAt.Length);
+            ClearPendingPadTransitions();
             Poll(game, false, false, -1, false);
         }
 
