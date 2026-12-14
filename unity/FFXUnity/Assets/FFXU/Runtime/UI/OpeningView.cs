@@ -54,7 +54,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B323: whether the boot curtain may lift for the loaded room. When the logo is auto-skipped
         /// (or a devsave / loadpack boots directly), <c>0x15c</c> (<c>/map/titl/titl02/</c>) stays covered so it never
         /// flashes; otherwise it reveals cleanly so the player sees the logo and opening sequence.</summary>
-        internal static bool ShouldRevealMap(bool passedLogo, int map, string level, string? loadedLevel, bool hideLogoMap)
+        internal static bool ShouldRevealMap(bool passedLogo, int map, string level, string loadedLevel, bool hideLogoMap)
         {
             if (level.Length == 0 || loadedLevel != level) return false;
             if (!passedLogo && map == 0x17) return false;
@@ -63,7 +63,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Lane B323: finishes the start-up autosave notice early when the player presses Start.</summary>
-        internal bool SkipNotice(FfxGame? game)
+        internal bool SkipNotice(FfxGame game)
         {
             if (game == null || !NoticeShowing) return false;
             game.OpeningFinish();

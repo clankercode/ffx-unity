@@ -280,7 +280,7 @@ namespace FFXU.Runtime.UI
             if (_stage == Stage.FadeIn)
             {
                 double elapsed = Math.Max(0.0, now - _stageStart);
-                if (elapsed >= FadeInSeconds)
+                if (elapsed + 1e-6 >= FadeInSeconds)
                 {
                     Alpha = 1f;
                     _stage = Stage.Hold;
@@ -312,7 +312,7 @@ namespace FFXU.Runtime.UI
             if (_stage == Stage.FadeOut)
             {
                 double elapsed = Math.Max(0.0, now - _stageStart);
-                if (elapsed >= FadeOutSeconds)
+                if (elapsed + 1e-6 >= FadeOutSeconds)
                 {
                     HideImmediate();
                     return 0f;
