@@ -2125,6 +2125,17 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Interface scale. Then press skip: the phase ends, and none of the presses reach the Title menu.
      Result:
 
+289. **Overkill in the Sensor box and Scan** (B319 sensor-overkill, 4e72b12e0). In battle, both looks: aim at a fiend
+     without Sensor (no box, no overkill line), then with Sensor or after Scan: the box above the commands starts with
+     `Overkill <n>` (the damage one blow must reach), and Scan's popup shows `OVERKILL <n>` beside STR and MAG. Move
+     the aim between two fiends: the box keeps its width. A boss with a five-digit threshold fits on one line.
+     Result:
+
+290. **Yunalesca's eyes and tongue** (B325 yunalesca-eyes, 2d54b9469). Fight Yunalesca (`dome06`) through her third
+     form in both looks at ×1 and ×4: both glowing green eyes fill her sockets (no floor or pillars seen through
+     them) and her tongue sits in her mouth.
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
