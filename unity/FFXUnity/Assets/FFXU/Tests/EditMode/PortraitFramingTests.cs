@@ -592,5 +592,84 @@ namespace FFXU.Tests
             Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, withBad, withBad.Length, new Vector3(10, 9, -5), Vector3.forward, out var fc, out float fr), Is.True);
             Assert.That(float.IsFinite(fc.x + fc.y + fc.z + fr), Is.True);
         }
+
+        [Test]
+        public void WingedBodyKeepsFullWingspanAndMidpointFraming()
+        {
+            // Valefor / Bahamut class: dense torso + head with wide connected wings reaching ~3.4x median radius.
+            // Core must not amputate the wings and turn a winged silhouette into a tight torso close-up.
+            var torso = Box(new Vector3(12, 18, 12), new Vector3(0, 3, 0), per: 5); // 125 points
+            var leftWing = new List<Vector3>();
+            var rightWing = new List<Vector3>();
+            for (int ix = 0; ix < 6; ix++)
+                for (int iy = 0; iy < 4; iy++)
+                {
+                    float x = 7f + ix * 4.8f; // reaches +-31 (~3.4x median radius)
+                    float y = 7f + iy * 4.5f;
+                    leftWing.Add(new Vector3(-x, y, -2f));
+                    rightWing.Add(new Vector3(x, y, -2f));
+                }
+            var winged = Join(torso, leftWing.ToArray(), rightWing.ToArray());
+            var head = new Vector3(0, 20, 4);
+
+            var coreOut = new Vector3[winged.Length];
+            int kept = PortraitFraming.Core(winged, winged.Length, coreOut, out _);
+            Assert.That(kept, Is.EqualTo(winged.Length), "connected wings within normal reach must stay in the core");
+
+            var shape = PortraitFraming.Measure(winged, winged.Length, head);
+            Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Midpoint));
+            Assert.That(shape.Length, Is.GreaterThan(55f), "full wingspan (~62 units) must not be clipped");
+        }
+
+        [Test]
+        public void QuadrupedWithNaturalTailKeepsQuadrupedMode()
+        {
+            // Ixion class: dense horse body + head/legs with a connected tail reaching ~3.0x median radius.
+            // Clipping the tail shrinks Length below 1.15 * Height and regresses Quadruped -> Midpoint.
+            var body = Box(new Vector3(10, 18, 20), new Vector3(0, 0, 2), per: 5); // 125 points (Length 20, Height 18 -> Midpoint without tail)
+            var tail = new List<Vector3>();
+            for (int iz = 0; iz < 4; iz++)
+                for (int iy = 0; iy < 2; iy++)
+                    for (int ix = 0; ix < 2; ix++)
+                        tail.Add(new Vector3(-1.5f + ix * 3f, 8f + iy * 4f, -10f - iz * 4.5f)); // reaches z = -23.5 (Length ~35.5 >= 1.15*18)
+            var horse = Join(body, tail.ToArray());
+            var head = new Vector3(0, 17, 11);
+
+            var coreOut = new Vector3[horse.Length];
+            int kept = PortraitFraming.Core(horse, horse.Length, coreOut, out _);
+            Assert.That(kept, Is.EqualTo(horse.Length), "a quadruped's natural tail must stay in the core");
+
+            var shape = PortraitFraming.Measure(horse, horse.Length, head);
+            Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Quadruped),
+                $"natural tail must not regress Quadruped into {PortraitFraming.Classify(shape)} ({shape})");
+        }
+
+        [Test]
+        public void CompactWingedBodyDoesNotFlipFromMidpointToHumanoid()
+        {
+            // Mindy class: compact upright torso/head (height 11, width 3.5) with wings reaching ~2.8x median radius
+            // (total span ~15 > height 11, so B37 classifies her Midpoint). Clipping the wings leaves height 11 > 1.25 * 5
+            // and flips her to Humanoid (producing an extreme close-up helmet crop).
+            var torso = Box(new Vector3(3.5f, 11f, 3.5f), Vector3.zero, per: 5); // 125 points
+            var wings = new List<Vector3>();
+            for (int ix = 0; ix < 4; ix++)
+                for (int iy = 0; iy < 3; iy++)
+                {
+                    float x = 3.2f + ix * 1.8f; // reaches +-8.6 (~2.8x median radius)
+                    float y = 4.5f + iy * 2.0f;
+                    wings.Add(new Vector3(-x, y, -1.5f));
+                    wings.Add(new Vector3(x, y, -1.5f));
+                }
+            var bee = Join(torso, wings.ToArray());
+            var head = new Vector3(0, 10.2f, 0.5f);
+
+            var coreOut = new Vector3[bee.Length];
+            int kept = PortraitFraming.Core(bee, bee.Length, coreOut, out _);
+            Assert.That(kept, Is.EqualTo(bee.Length), "compact insect wings must stay in the core");
+
+            var shape = PortraitFraming.Measure(bee, bee.Length, head);
+            Assert.That(PortraitFraming.Classify(shape), Is.EqualTo(PortraitMode.Midpoint),
+                $"clipping wings must not flip Midpoint into {PortraitFraming.Classify(shape)} ({shape})");
+        }
     }
 }

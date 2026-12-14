@@ -422,9 +422,17 @@ namespace FFXU.Runtime.UI.Battle
         };
 
         /// <summary>
+        /// Lane B353: outer reach (in multiples of the median radial distance from the coordinate-wise median) that must
+        /// be exceeded before outlier pruning runs. Normal winged, tailed, limbed and floating-orb bodies (Valefor,
+        /// Bahamut, Ixion, Mindy, Shiva, Ifrit, Gold Element) stay within this reach and take the O(n) fast path
+        /// untouched, preserving B37's framing modes and silhouettes. Models with genuine far-reaching appendages
+        /// (Anima's chains at 3.5–7.1×, long whips, protruding lances/props, attached effects) exceed it and run the
+        /// density filter.
+        /// </summary>
+        internal const float CoreTriggerScale = 4.0f;
+        /// <summary>
         /// Lane B353: inner radius (in multiples of the median radial distance from the coordinate-wise median) always
-        /// kept in a body's core. Uniform boxes, spheres, rods and floating-orb fiends (Gold Element <= 2.07×) sit
-        /// inside this radius and take the O(n) fast path without touching any points.
+        /// kept in a body's core once <see cref="CoreTriggerScale"/> triggers outlier pruning.
         /// </summary>
         internal const float CoreKeepScale = 2.2f;
         /// <summary>Lane B353: neighbourhood radius (in multiples of median radial distance) used to measure local density for points beyond <see cref="CoreKeepScale"/>.</summary>
@@ -435,11 +443,12 @@ namespace FFXU.Runtime.UI.Battle
         /// <summary>
         /// Lane B353: copies the core points of <paramref name="points"/>[0..<paramref name="count"/>] into
         /// <paramref name="into"/>, dropping thin far-reaching parts (chains, long cloth, weapons, tails, attached
-        /// effects) that lie beyond <see cref="CoreKeepScale"/> times the median radial distance from the
-        /// coordinate-wise median and have low local point density (&lt; <see cref="CoreMinDensityShare"/> of the
-        /// body's 85th-percentile density within <see cref="CoreDensityRadius"/> times the median radius). Dense
-        /// connected limbs (such as a tall figure's legs) stay in the core; compact bodies and floating orbs
-        /// (Gold Element) take the O(n) fast path untouched. No allocation after scratch warm-up.
+        /// effects) when the model has points reaching past <see cref="CoreTriggerScale"/> times the median radial
+        /// distance from the coordinate-wise median. Once triggered, points within <see cref="CoreKeepScale"/> stay
+        /// unconditionally and points beyond stay only when their local point density within
+        /// <see cref="CoreDensityRadius"/> times the median radius is at least <see cref="CoreMinDensityShare"/> of
+        /// the body's 85th-percentile density. Compact bodies, winged/tailed silhouettes and floating orbs take the O(n)
+        /// fast path untouched. No allocation after scratch warm-up.
         /// </summary>
         internal static int Core(Vector3[] points, int count, Vector3[] into, out Vector3 median)
         {
@@ -484,8 +493,11 @@ namespace FFXU.Runtime.UI.Battle
             float medSq = Select(_sorted, 0, finite - 1, finite >> 1);
             if (!float.IsFinite(medSq) || !(medSq > 1e-8f))
                 return CopyFinite(points, count, into);
+            float triggerSq = (CoreTriggerScale * CoreTriggerScale) * medSq;
+            if (!float.IsFinite(triggerSq) || maxSq <= triggerSq)
+                return CopyFinite(points, count, into);
             float keepSq = (CoreKeepScale * CoreKeepScale) * medSq;
-            if (!float.IsFinite(keepSq) || maxSq <= keepSq)
+            if (!float.IsFinite(keepSq))
                 return CopyFinite(points, count, into);
             float neighSq = (CoreDensityRadius * CoreDensityRadius) * medSq;
             for (int i = 0; i < count; i++) _density[i] = float.IsFinite(_distSq[i]) ? 1f : 0f;
