@@ -1,4 +1,4 @@
-# B340 final-form-blur: the FINAL FORM watermark as blurry as the reference, and a wider-spaced subtitle
+# B340 final-form-blur: a FINAL FORM watermark as blurry as the reference, a wider-spaced subtitle
 
 Owner (2026-12-14): "for bossbars, "FINAL FORM" in the bg behind multiphase bosses should be much blurrier than the
 latest http://xsm:10435/ffxu/boss-bars/index.html shows for yunalesca. should be like the ff33/fahrenheit version."
@@ -20,8 +20,8 @@ Small change. Starts after B338 bossbar-kill-overkill has landed (it rewrites th
 ## Do
 
 1. Make the watermark match the reference: soft all over, no sharp front fill, the same overall density (compare by
-   eye and by a crop's mean and peak alpha against a reference render with the same text, size and scale). Use a cheap way that suits
-   UI Toolkit, for example one stacked-copy pass or a blurred shadow-only label. Don't add 17 live labels if one
+   eye and by a crop's mean and peak alpha against a reference render with the same text, size and scale). Use a
+   cheap way that suits UI Toolkit, for example one stacked-copy pass or a blurred shadow-only label. Don't add 17 live labels if one
    label with the right shadow gets the same look.
 2. Keep the fade-in on the transition, Classic and Remastered alike, and keep the OVERKILL halo (B338's `haloRadius`
    path) unchanged.
@@ -46,16 +46,16 @@ Small change. Starts after B338 bossbar-kill-overkill has landed (it rewrites th
 
 ## Report
 
-Write `.scratch/final-form-blur/REPORT.md`: line 1 `ready <sha>` or `blocked <sha>`; what changed (watermark and subtitle spacing), before/after
-pictures, tests; an owner-check line ("try in build NNN: …"). Commit it with `git add -f`, last, and stop.
+Write `.scratch/final-form-blur/REPORT.md`: line 1 `ready <sha>` or `blocked <sha>`; what changed (watermark and
+subtitle spacing), before/after pictures, tests; an owner-check line ("try in build NNN: …"). Commit it with `git add -f`, last, and stop.
 
 ## Rules
 
 - Read `docs/lanes/RULES.md` and `/data/projects/ffx-unity/.scratch/crash-continue.md` first.
-- Work only in `/data/projects/ffx-unity-wt/final-form-blur`. Never edit the main tree or `/data/projects/ffx-bossbars`,
-  never push, never run `tools/wt.sh land`.
-- Players only through `tools/xleft.sh` with `--host x-left` and `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/final-form-blur`;
-  developer saves only; windowed; clean both boxes after (`--host x-left clean --all`, then `--host x-boss`).
+- Work only in `/data/projects/ffx-unity-wt/final-form-blur`. Never edit the main tree or
+  `/data/projects/ffx-bossbars`, never push, never run `tools/wt.sh land`.
+- Players only through `tools/xleft.sh` with `--host x-left` and
+  `FFXU_XLEFT_DIR=/data/shared/ffxu-runs/final-form-blur`; developer saves only; windowed; clean both boxes after (`--host x-left clean --all`, then `--host x-boss`).
 - Nothing derived from the game goes into git. Never `pgrep -f`, `pkill -f` or `killall`; stop only PIDs you started.
 - Long jobs run in the background; wait on their exact PID. Never end your turn to wait.
 - Before each commit: restore re-saved `Assets/FFXU/Settings/*.asset`, `ProjectSettings/*.asset` and
