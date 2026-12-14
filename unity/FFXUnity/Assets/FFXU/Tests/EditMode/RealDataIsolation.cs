@@ -72,6 +72,7 @@ public sealed class RealDataIsolation
         ResetRuntime();
         _testStartUtc = DateTime.UtcNow;
         _settingsBefore = RealDataSnapshot.Settings();
+        FFXU.Tests.StaticTablesGuard.Arm();
     }
 
     internal static void AfterTest()
@@ -92,6 +93,9 @@ public sealed class RealDataIsolation
                 DeleteQuietly(testDir);
             }
         }
+        // lane B363: a test that swapped or changed GameInput's static tables fails here, not 500 tests later
+        string tables = FFXU.Tests.StaticTablesGuard.Check();
+        if (tables != null) Assert.Fail(tables);
         AssertUnchanged(TestHeadline, TestLiveHeadline, _settingsBefore, after, _testStartUtc);
     }
 
@@ -148,6 +152,7 @@ public sealed class RealDataIsolation
         Paths.SetDataForTest(_root);
         UserSettings.RealDataGuard = true;
         ResetRuntime();
+        FFXU.Tests.StaticTablesGuard.Arm();
     }
 
     private static void DeleteQuietly(string path)
