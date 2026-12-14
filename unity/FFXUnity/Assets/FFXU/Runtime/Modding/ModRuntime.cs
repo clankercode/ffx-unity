@@ -25,7 +25,7 @@ namespace FFXU.Modding
     /// Mods page's switch; automated runs have it off unless they ask (<see cref="UserSettings.ModsForRun"/>).
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
-    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats
+    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -1428,10 +1428,31 @@ namespace FFXU.Modding
             foreach (var m in _actionMods)
             {
                 var g = new ModActionGroup { ModId = m.Id, Name = m.Name };
+                foreach (var s in m.Sections)
+                    g.Sections.Add(new ModActionSection { Id = s.Id, Label = s.Label, Description = s.Description, Collapsed = s.Collapsed });
                 foreach (var a in m.Actions)
                 {
                     string modId = m.Id, actionId = a.Id;
-                    g.Actions.Add(new ModAction { Id = a.Id, Label = a.Label, Description = a.Description, Run = () => _host.RunAction(modId, actionId) });
+                    var item = new ModAction
+                    {
+                        Id = a.Id,
+                        Label = a.Label,
+                        Description = a.Description,
+                        SectionId = a.SectionId,
+                        Run = a.Buttons.Count == 0 ? (Func<string>)(() => _host.RunAction(modId, actionId)) : null,
+                    };
+                    foreach (var b in a.Buttons)
+                    {
+                        string buttonId = b.Id;
+                        item.Buttons.Add(new ModActionButton
+                        {
+                            Id = b.Id,
+                            Label = b.Label,
+                            Description = b.Description,
+                            Run = () => _host.RunActionButton(modId, actionId, buttonId),
+                        });
+                    }
+                    g.Actions.Add(item);
                 }
                 groups.Add(g);
             }
@@ -1460,6 +1481,35 @@ namespace FFXU.Modding
                 case FfxGame.GrantState.Done: return 1;
                 default: return -1;
             }
+        }
+
+        public long GrantItems(uint[] itemIds, uint[] amounts, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.GrantItems(itemIds, amounts);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int GrantItemsResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.GrantItemsResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
+        }
+
+        public string ItemName(uint itemId)
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return "";
+            string lang = _mapNameLanguage.Length > 0 ? _mapNameLanguage : "en";
+            string raw = game.KernelName((int)itemId, lang);
+            return string.IsNullOrEmpty(raw) ? "" : MessageView.Clean(raw).Trim();
         }
 
         public IReadOnlyList<ModMember> Members()
