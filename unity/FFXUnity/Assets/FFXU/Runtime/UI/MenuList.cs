@@ -172,6 +172,10 @@ namespace FFXU.Runtime.UI
         internal VisualElement RowElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Element : null;
         /// <summary>Lane B180: row <paramref name="i"/>'s text (after its cursor cell), null past the rows.</summary>
         internal VisualElement RowTextElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Text : null;
+        /// <summary>Lane B360: row <paramref name="i"/>'s count/owner label (null if never created or past the rows).</summary>
+        internal Label RowCountElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Count : null;
+        /// <summary>Lane B360: row <paramref name="i"/>'s cursor mark, null past the rows.</summary>
+        internal VisualElement RowMarkElement(int i) => (uint)i < (uint)_rows.Count ? _rows[i].Mark : null;
 
         private UnityEngine.Rect[] _cells;
         /// <summary>

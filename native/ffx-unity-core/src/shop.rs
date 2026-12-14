@@ -13,6 +13,7 @@
 //! Addresses come from `FFX.exe` via ffx-rust's `crates/ffx-menu/src/tk.rs`
 //! and `crates/ffx-menu/src/wp5g_menu.rs`.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -288,21 +289,26 @@ fn scaled_price(base: i32, ratio: i32) -> i32 {
     if p == 0 { 1 } else { p }
 }
 
-fn scaled_level_value<S: Source>(mem: &Overlay<'_, S>, sum: i32, slots: u32, empty: u32) -> u32 {
+/// The three level scales `AbmapScaledLevelValue` reads (`0x00b3eb58`, `0x00b3eb94`, `0x00b3eb98`: 1.5, 3 and 5
+/// in the game's data), as the bits they were read as.
+type LevelScaleBits = [u32; 3];
+
+fn level_scales_of(bits: LevelScaleBits) -> [f32; 3] {
+    let mut scales = [1.5_f32, 3.0, 5.0];
+    for (scale, bits) in scales.iter_mut().zip(bits.iter()) {
+        if *bits != 0 {
+            *scale = f32::from_bits(*bits);
+        }
+    }
+    scales
+}
+
+fn scaled_level_value_of(sum: i32, slots: u32, empty: u32, scales: [f32; 3]) -> u32 {
     if empty == 4 {
         return 100_000;
     }
-    let [a, b, c] = LEVEL_SCALES.map(|at| {
-        let bits = mem.read::<u32>(at);
-        if bits == 0 { None } else { Some(f32::from_bits(bits)) }
-    });
-    let scales = [
-        1.0_f32,
-        1.0_f32,
-        a.unwrap_or(1.5),
-        b.unwrap_or(3.0),
-        c.unwrap_or(5.0),
-    ];
+    let [a, b, c] = scales;
+    let scales = [1.0_f32, 1.0_f32, a, b, c];
     let (Some(&ti), Some(&tj)) = (scales.get(slots as usize), scales.get(empty as usize)) else {
         return 0;
     };
@@ -317,19 +323,171 @@ fn weapon_value<S: Source>(
     slots: u8,
     abilities: &[u16; 4],
 ) -> u32 {
-    let n = u32::from(slots.min(4));
+    gear_value_of(
+        slots,
+        abilities,
+        level_scales_of(LEVEL_SCALES.map(|at| mem.read::<u32>(at))),
+        |id| excel_record(mem, i32::from(id & 0xfff), price_table).map(|rec| mem.read::<u32>(rec)),
+    )
+}
+
+/// `MenuShop_WeaponPrice`'s base value (`AbmapScaledLevelValue`): the prices of the piece's abilities within its
+/// slot count, added, plus 50, times the scale of its slot count and of its empty slots.
+fn gear_value_of(slots: u8, abilities: &[u16; 4], scales: [f32; 3], price: impl Fn(u16) -> Option<u32>) -> u32 {
+    if slots > 4 {
+        return 0;
+    }
+    let n = u32::from(slots);
     let mut empty = n;
     let mut sum = 0u32;
     for &id in abilities.iter().take(n as usize) {
         if id == 0 || id == 0xff {
             continue;
         }
-        if let Some(rec) = excel_record(mem, i32::from(id & 0xfff), price_table) {
-            sum = sum.wrapping_add(mem.read::<u32>(rec));
+        if let Some(p) = price(id) {
+            sum = sum.wrapping_add(p);
         }
         empty = empty.saturating_sub(1);
     }
-    scaled_level_value(mem, sum.cast_signed(), n, empty)
+    scaled_level_value_of(sum.cast_signed(), n, empty, scales)
+}
+
+/// No record in the ability price table: an id the table does not know adds nothing.
+const NO_PRICE: u32 = u32::MAX;
+
+/// Archive path of category `0x2f` part 0 (`arms_rate.bin`): the ability base price table
+/// `MenuWShop_Ctrl` reads into `WSHOP_PRICE_TABLE` (`cdrom.fnd` maps 0x2f/0 here).
+const ARMS_RATE_PATH: &str = "ffx_ps2/ffx/master/jppc/battle/kernel/arms_rate.bin";
+
+/// Lane B360: what the weapon shop's gear prices are made of (the ability price table `arms_rate.bin` and the
+/// `.rdata` level scales). Loaded read-only from `data/FFX_Data.vbf` at game boot so battle results rows show
+/// sell values immediately without visiting a weapon shop first, and refreshed once if a weapon shop opens later
+/// (so any modded `arms_rate.bin` loaded by the game is reflected too).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct GearPrices {
+    /// The first word of each ability's record by `id & 0xfff`; [`NO_PRICE`] where the table has none.
+    prices: Box<[u32; 0x1000]>,
+    scales: LevelScaleBits,
+    from_shop: bool,
+}
+
+impl GearPrices {
+    /// Parses `arms_rate.bin` (a kernel Excel table whose records start with a little-endian `u32` base price).
+    /// Out-of-range IDs fall back to segment 0's first record, matching `TkMn2GetExcelData` / `MsGetExcelData`.
+    pub(crate) fn from_table_bytes(bytes: &[u8], scales: LevelScaleBits) -> Option<Self> {
+        let table = ffx_kernel::Table::parse(bytes).ok()?;
+        let first_seg = table.segments().first()?;
+        if first_seg.record_size < 4 || first_seg.is_empty() {
+            return None;
+        }
+        let first_rec = table.record(first_seg.first)?;
+        let fallback = u32::from_le_bytes(first_rec.get(0..4)?.try_into().ok()?);
+        let mut prices = Box::new([fallback; 0x1000]);
+        for id in table.ids() {
+            let idx = usize::from(id);
+            if idx >= prices.len() {
+                continue;
+            }
+            if let Some(word) = table.record(id).and_then(|r| r.get(0..4))
+                && let Ok(raw) = <[u8; 4]>::try_from(word)
+            {
+                prices[idx] = u32::from_le_bytes(raw);
+            }
+        }
+        Some(Self {
+            prices,
+            scales,
+            from_shop: false,
+        })
+    }
+
+    pub(crate) fn read_shared<S: Source>(mem: &Overlay<'_, S>, price_table: u32) -> Self {
+        let mut prices = Box::new([NO_PRICE; 0x1000]);
+        for (id, slot) in prices.iter_mut().enumerate() {
+            let id = i32::try_from(id).unwrap_or(i32::MAX);
+            if let Some(rec) = excel_record(mem, id, price_table) {
+                *slot = mem.read::<u32>(rec);
+            }
+        }
+        Self {
+            prices,
+            scales: LEVEL_SCALES.map(|at| mem.read::<u32>(at)),
+            from_shop: true,
+        }
+    }
+
+    /// `MenuShop_WeaponSellPrice` of a piece whose save record has the flag byte `flags` (`+3`; `0xd` set: it
+    /// cannot be sold, 0), the slot count `slots` (`+0xb`) and these abilities: a quarter of [`gear_value_of`], at
+    /// least 1. The number the shop's Sell list shows.
+    pub(crate) fn sell_price(&self, flags: u8, slots: u8, abilities: &[u16; 4]) -> u32 {
+        if flags & 0xd != 0 {
+            return 0;
+        }
+        let value = gear_value_of(slots, abilities, level_scales_of(self.scales), |id| {
+            match self.prices[usize::from(id & 0xfff)] {
+                NO_PRICE => None,
+                p => Some(p),
+            }
+        });
+        u32::try_from(quarter_or_one(value.cast_signed())).unwrap_or(1)
+    }
+}
+
+fn gear_prices_cell() -> &'static Mutex<Option<GearPrices>> {
+    static V: OnceLock<Mutex<Option<GearPrices>>> = OnceLock::new();
+    V.get_or_init(|| Mutex::new(None))
+}
+
+/// Keeps the shop's price inputs once the weapon shop is ready (`ready == true`, states `7..=0x21`):
+/// refreshes once from `WSHOP_PRICE_TABLE` so any modded `arms_rate.bin` loaded by the game takes effect.
+fn keep_gear_prices<S: Source>(mem: &Overlay<'_, S>, price_table: u32) {
+    let mut kept = gear_prices_cell().lock().unwrap_or_else(PoisonError::into_inner);
+    if kept.as_ref().is_some_and(|k| k.from_shop) || price_table == 0 {
+        return;
+    }
+    let segments = mem.read::<i16>(price_table);
+    if (1..=256).contains(&segments) {
+        *kept = Some(GearPrices::read_shared(mem, price_table));
+    }
+}
+
+/// Loads the ability price table (`arms_rate.bin`) read-only from `game_dir/data/FFX_Data.vbf`.
+pub(crate) fn load_gear_prices_from_game_dir(game_dir: &Path, scales: LevelScaleBits) -> bool {
+    let vbf_path = game_dir.join("data").join("FFX_Data.vbf");
+    let Ok(archive) = ffx_vbf::Archive::open(&vbf_path) else {
+        return false;
+    };
+    let Some(entry) = archive.find(ARMS_RATE_PATH) else {
+        return false;
+    };
+    let Ok(bytes) = archive.read(entry) else {
+        return false;
+    };
+    let Some(prices) = GearPrices::from_table_bytes(&bytes, scales) else {
+        return false;
+    };
+    *gear_prices_cell().lock().unwrap_or_else(PoisonError::into_inner) = Some(prices);
+    true
+}
+
+/// Loads the ability price table from `game_dir` and the `.rdata` level scales from `arena` at game boot
+/// (read-only, bounds-checked against `arena.is_mapped`).
+pub(crate) fn load_gear_prices_from_game(game_dir: &Path, arena: &Arena) -> bool {
+    let scales = LEVEL_SCALES.map(|at| {
+        if arena.is_mapped(at, 4) {
+            let mut b = [0u8; 4];
+            arena.read_bytes(at, &mut b);
+            u32::from_le_bytes(b)
+        } else {
+            0
+        }
+    });
+    load_gear_prices_from_game_dir(game_dir, scales)
+}
+
+/// Runs `f` on the kept gear prices (`None` if neither game data nor a weapon shop has loaded them).
+pub(crate) fn with_gear_prices<R>(f: impl FnOnce(Option<&GearPrices>) -> R) -> R {
+    f(gear_prices_cell().lock().unwrap_or_else(PoisonError::into_inner).as_ref())
 }
 
 fn pack_gear_name(name: u16, character: u8, kana: u8) -> u32 {
@@ -819,6 +977,10 @@ fn read_weapon_shop<S: Source>(
         return;
     }
 
+    // Lane B360: refresh cached gear prices once the shop is ready (states 7..=0x21), so any modded
+    // arms_rate.bin loaded by the game is reflected too. Closing/unready states never touch the cache.
+    keep_gear_prices(mem, price_table);
+
     s.worn = read_worn_gear(mem, kana);
     s.equip_used = count_equip_used(mem);
     s.equip_max = 200;
@@ -1117,6 +1279,8 @@ fn newest() -> &'static Mutex<ShopState> {
 pub fn reset() {
     SHOP_OPEN.store(false, Ordering::Release);
     *newest().lock().unwrap_or_else(PoisonError::into_inner) = ShopState::default();
+    // (the kept gear prices belong to the game that stopped)
+    *gear_prices_cell().lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Whether a shop was open on the newest game update.
@@ -1323,8 +1487,71 @@ mod tests {
         assert_eq!(s.help, vec![0x57, 0x78]);
     }
 
+    /// Serializes unit tests that mutate the global `gear_prices_cell()` cache.
+    static GEAR_PRICES_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Lane B360: the prices kept while the shop runs are the ones its Sell list shows, so the results screen
+    /// can price the gear it won with them later; nothing is kept before the shop has read its tables.
+    #[test]
+    fn kept_gear_prices_match_the_sell_list_once_the_shop_has_its_tables() {
+        use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+        let _guard = GEAR_PRICES_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        reset();
+        let f = Fake::default();
+        f.u32(MENU_MAIN_MASK, WEAPON_SHOP_MASK);
+        f.u32(MENU_SLOTS + SLOT_WEAPON_SHOP * 4, 0x30_0000);
+        f.u32(0x30_0000 + 0x1c, 0x17); // SellList: the tables were read at state 6
+        f.u32(0x0113_07d8, 2000);
+        f.i32(ATEL_SHOP_RATIO, 100);
+
+        // Ability price table at 0x31_0000: ability 0x1e costs 200.
+        let mut ab_prices: Vec<[u8; 4]> = vec![0u32.to_le_bytes(); 0x1f];
+        ab_prices[0x1e] = 200u32.to_le_bytes();
+        let ab_refs: Vec<&[u8]> = ab_prices.iter().map(|p| p.as_slice()).collect();
+        f.excel(0x31_0000, 0, &ab_refs, 4);
+        f.u32(WSHOP_PRICE_TABLE, 0x31_0000);
+
+        // The sell window lists three pieces won in the last battle (`MsGetSaveWeapon(0x7000 + i)`): one with
+        // Firestrike in 2 slots, one the flags refuse to sell, one with four empty slots.
+        f.u32(WSHOP_SELL_WIN, 0x35_0000);
+        f.u16(0x35_0000 + 0x30, 3);
+        let mut record = [0u8; 22];
+        record[2] = 1; // in use
+        record[0xb] = 2; // 2 slots
+        record[0xe..0x10].copy_from_slice(&0x801eu16.to_le_bytes());
+        record[0x10..0x12].copy_from_slice(&0x00ffu16.to_le_bytes());
+        for k in 0..3u32 {
+            f.u16(MENU_ITEM_LIST + k * 4, u16::try_from(0x7000 + k).unwrap_or(0));
+            f.u8(MENU_ITEM_LIST + k * 4 + 3, 1);
+            f.put(SPOILS + GEAR_RECORDS + k * GEAR_RECORD, &record);
+        }
+        f.u8(SPOILS + GEAR_RECORDS + GEAR_RECORD + 3, 0x8); // cannot be sold
+        f.put(SPOILS + GEAR_RECORDS + 2 * GEAR_RECORD + 0xe, &[0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0]);
+        f.u8(SPOILS + GEAR_RECORDS + 2 * GEAR_RECORD + 0xb, 4);
+
+        assert!(with_gear_prices(|p| p.is_none()), "nothing is kept before the shop has read its tables");
+        let s = read(&f, 300, 1);
+        assert_eq!(s.page, PAGE_SELL_LIST);
+        assert_eq!(s.sell.len(), 3);
+        let kept = with_gear_prices(|p| p.cloned()).expect("kept once the shop has its tables");
+        // (200 + 50) * 1.5 (2 slots) * 1.0 (1 filled) = 375, a quarter of it 93
+        assert_eq!(s.sell[0].price, 93);
+        assert_eq!(i32::try_from(kept.sell_price(0, 2, &[0x801e, 0xff, 0xff, 0xff])).unwrap(), s.sell[0].price);
+        assert_eq!(s.sell[1].price, 0);
+        assert_eq!(i32::try_from(kept.sell_price(0x8, 2, &[0x801e, 0xff, 0xff, 0xff])).unwrap(), s.sell[1].price);
+        // four empty slots are worth 100,000 however many they hold
+        assert_eq!(s.sell[2].price, 25_000);
+        assert_eq!(i32::try_from(kept.sell_price(0, 4, &[0xff; 4])).unwrap(), s.sell[2].price);
+        // an ability the price table does not know adds nothing: 50 * 1.5 * 1.0 = 75, a quarter of it 18
+        assert_eq!(kept.sell_price(0, 2, &[0x80ff, 0xff, 0xff, 0xff]), 18);
+        reset();
+        assert!(with_gear_prices(|p| p.is_none()), "a game stop forgets them");
+    }
+
     #[test]
     fn weapon_shop_reads_stock_prices_and_worn_compare() {
+        let _guard = GEAR_PRICES_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        reset();
         let f = Fake::default();
         f.u32(MENU_MAIN_MASK, WEAPON_SHOP_MASK);
         f.u32(MENU_SLOTS + SLOT_WEAPON_SHOP * 4, 0x30_0000);
@@ -1410,5 +1637,148 @@ mod tests {
         let enc = encode(&s);
         assert_eq!(&enc[0..4], b"FXSH");
         assert!(enc.len() >= HEADER_BYTES + WORN_SLOTS * WORN_BYTES + ENTRY_BYTES);
+    }
+
+    #[test]
+    fn arms_rate_table_parses_and_rejects_malformed_bytes() {
+        // Malformed / truncated / short-record inputs refuse cleanly without panic.
+        assert!(GearPrices::from_table_bytes(&[], [0; 3]).is_none());
+        assert!(GearPrices::from_table_bytes(&[0; 20], [0; 3]).is_none());
+
+        // Single-segment Excel table: ids 0..=2, stride 4, records [150, 200, 600].
+        let mut bytes = vec![0u8; 20 + 12];
+        bytes[0..2].copy_from_slice(&1u16.to_le_bytes()); // 1 segment
+        bytes[8..10].copy_from_slice(&0u16.to_le_bytes()); // first = 0
+        bytes[10..12].copy_from_slice(&2u16.to_le_bytes()); // last = 2
+        bytes[12..14].copy_from_slice(&4u16.to_le_bytes()); // stride = 4
+        bytes[14..16].copy_from_slice(&12u16.to_le_bytes()); // data_len = 12
+        bytes[16..20].copy_from_slice(&20u32.to_le_bytes()); // data_off = 20
+        bytes[20..24].copy_from_slice(&150u32.to_le_bytes());
+        bytes[24..28].copy_from_slice(&200u32.to_le_bytes());
+        bytes[28..32].copy_from_slice(&600u32.to_le_bytes());
+
+        let prices = GearPrices::from_table_bytes(&bytes, [0; 3]).expect("valid arms_rate table");
+        // 2 slots, ability 0x8001 (200) + 1 empty: (200 + 50) * 1.5 * 1.0 = 375 -> 93.
+        assert_eq!(prices.sell_price(0, 2, &[0x8001, 0xff, 0xff, 0xff]), 93);
+        // Out-of-range id 0x80ff falls back to segment 0 record 0 (150), matching TkMn2GetExcelData:
+        // (150 + 50) * 1.5 * 1.0 = 300 -> 75.
+        assert_eq!(prices.sell_price(0, 2, &[0x80ff, 0xff, 0xff, 0xff]), 75);
+        // 0 slots: (0 + 50) * 1.0 * 1.0 = 50 -> 12.
+        assert_eq!(prices.sell_price(0, 0, &[0xff; 4]), 12);
+        // > 4 slots: AbmapScaledLevelValue returns 0 -> quarter_or_one(0) = 1.
+        assert_eq!(prices.sell_price(0, 5, &[0x8001, 0x8002, 0xff, 0xff]), 1);
+    }
+
+    #[test]
+    fn closing_or_unready_weapon_shop_never_overwrites_gear_prices() {
+        let _guard = GEAR_PRICES_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        reset();
+        let f = Fake::default();
+        f.u32(MENU_MAIN_MASK, WEAPON_SHOP_MASK);
+        f.u32(MENU_SLOTS + SLOT_WEAPON_SHOP * 4, 0x30_0000);
+        f.u32(0x30_0000 + 0x1c, 0x22); // closing state: not ready
+        let mut ab_prices: Vec<[u8; 4]> = vec![999u32.to_le_bytes(); 4];
+        ab_prices[0] = 999u32.to_le_bytes();
+        let ab_refs: Vec<&[u8]> = ab_prices.iter().map(|p| p.as_slice()).collect();
+        f.excel(0x31_0000, 0, &ab_refs, 4);
+        f.u32(WSHOP_PRICE_TABLE, 0x31_0000);
+
+        let s = read(&f, 1, 1);
+        assert_eq!(s.page, PAGE_CLOSED);
+        assert!(with_gear_prices(|p| p.is_none()), "closing shop must not keep stale table");
+    }
+
+    #[test]
+    fn gear_prices_load_from_game_data_without_shop_and_match_shop_sell_list() {
+        use ffx_battle::reward::bridge::{GEAR_RECORD, GEAR_RECORDS, SPOILS};
+        let Some(game_dir) = crate::test_support::game_dir(
+            "shop::tests::gear_prices_load_from_game_data_without_shop_and_match_shop_sell_list",
+        ) else {
+            return;
+        };
+        let _guard = GEAR_PRICES_TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        reset();
+        // Missing dir fails cleanly.
+        assert!(!load_gear_prices_from_game_dir(Path::new("/nonexistent-ffxu-dir"), [0; 3]));
+        assert!(with_gear_prices(|p| p.is_none()));
+
+        // Real game data loads arms_rate.bin without ever opening a weapon shop.
+        assert!(load_gear_prices_from_game_dir(&game_dir, [0; 3]));
+        let loaded = with_gear_prices(|p| p.cloned()).expect("loaded from VBF without shop");
+
+        // Compare against shop::read's Sell list fed the exact same arms_rate.bin bytes in guest RAM,
+        // across weapons & armour with 0-4 abilities and unsellable flags.
+        let vbf = ffx_vbf::Archive::open(game_dir.join("data/FFX_Data.vbf")).unwrap();
+        let entry = vbf.find(ARMS_RATE_PATH).expect("arms_rate.bin in VBF");
+        let raw = vbf.read(entry).unwrap();
+
+        let f = Fake::default();
+        f.u32(MENU_MAIN_MASK, WEAPON_SHOP_MASK);
+        f.u32(MENU_SLOTS + SLOT_WEAPON_SHOP * 4, 0x30_0000);
+        f.u32(0x30_0000 + 0x1c, 0x17); // SellList
+        f.put(0x31_0000, &raw);
+        f.u32(WSHOP_PRICE_TABLE, 0x31_0000);
+        f.u32(WSHOP_SELL_WIN, 0x35_0000);
+
+        // 7 test pieces: weapon/armour, 0..=4 abilities, 0..=4 slots, 4 empty slots, unsellable flag.
+        let cases: &[(u8, u8, u8, [u16; 4])] = &[
+            (0, 0, 0, [0xff, 0xff, 0xff, 0xff]),           // 0-slot weapon, 0 abilities
+            (0, 1, 1, [0x801e, 0xff, 0xff, 0xff]),         // 1-slot weapon, 1 ability
+            (0, 0, 2, [0x801e, 0xff, 0xff, 0xff]),         // 2-slot weapon, 1 ability + 1 empty
+            (0, 1, 3, [0x8001, 0x8005, 0xff, 0xff]),       // 3-slot armour, 2 abilities + 1 empty
+            (0, 0, 4, [0x8001, 0x8005, 0x801e, 0xff]),     // 4-slot weapon, 3 abilities + 1 empty
+            (0, 1, 4, [0x8001, 0x8005, 0x801e, 0x802a]),   // 4-slot armour, 4 abilities
+            (0, 0, 4, [0xff, 0xff, 0xff, 0xff]),           // 4 empty slots -> 25,000
+            (0x4, 0, 4, [0x8001, 0x8005, 0x801e, 0x802a]), // unsellable -> 0
+        ];
+        f.u16(0x35_0000 + 0x30, u16::try_from(cases.len()).unwrap());
+        for (k, &(flags, armor, slots, abilities)) in cases.iter().enumerate() {
+            let k32 = u32::try_from(k).unwrap();
+            let mut rec = [0u8; 22];
+            rec[2] = 1; // in use
+            rec[3] = flags;
+            rec[5] = armor;
+            rec[0xb] = slots;
+            for (j, a) in abilities.iter().enumerate() {
+                rec[0xe + 2 * j..0x10 + 2 * j].copy_from_slice(&a.to_le_bytes());
+            }
+            f.u16(MENU_ITEM_LIST + k32 * 4, u16::try_from(0x7000 + k).unwrap());
+            f.u8(MENU_ITEM_LIST + k32 * 4 + 3, 1);
+            f.put(SPOILS + GEAR_RECORDS + k32 * GEAR_RECORD, &rec);
+        }
+
+        let s = read(&f, 10, 1);
+        assert_eq!(s.sell.len(), cases.len());
+        for (k, &(flags, _, slots, abilities)) in cases.iter().enumerate() {
+            let from_vbf = loaded.sell_price(flags, slots, &abilities);
+            assert_eq!(
+                i32::try_from(from_vbf).unwrap(),
+                s.sell[k].price,
+                "case {k}: VBF price must match shop Sell list"
+            );
+            if flags & 0xd == 0 {
+                assert!(from_vbf > 0 && from_vbf != crate::spoil_gear::SELL_UNKNOWN, "case {k} priced");
+            } else {
+                assert_eq!(from_vbf, 0, "case {k} unsellable");
+            }
+        }
+        assert_eq!(loaded.sell_price(0, 4, &[0xff; 4]), 25_000);
+
+        // And spoil_gear::read immediately produces the same known sell price without a shop.
+        let m = Fake::default();
+        m.u32(MENU_MAIN_MASK, 0x20000);
+        m.u8(0x0231_0f72, 1);
+        m.u16(0x0231_0f8e, 0x7000);
+        let mut spoil = [0u8; 22];
+        spoil[2] = 1;
+        spoil[0xb] = 2;
+        spoil[0xe..0x10].copy_from_slice(&0x801eu16.to_le_bytes());
+        spoil[0x10..0x12].copy_from_slice(&0x00ffu16.to_le_bytes());
+        m.put(SPOILS + GEAR_RECORDS, &spoil);
+        let won = crate::spoil_gear::read(&m);
+        assert_eq!(won.as_slice().len(), 1);
+        assert_eq!(won.as_slice()[0].sell, loaded.sell_price(0, 2, &[0x801e, 0xff, 0xff, 0xff]));
+        assert_ne!(won.as_slice()[0].sell, crate::spoil_gear::SELL_UNKNOWN);
+        reset();
     }
 }

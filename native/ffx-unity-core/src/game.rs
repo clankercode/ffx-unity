@@ -1160,6 +1160,11 @@ fn run_game(
         Err(e) => return format!("boot: {e}"),
     };
     let s = exec.shared();
+    // lane B360: load arms_rate.bin read-only from FFX_Data.vbf at boot so battle results rows show
+    // equipment sell values immediately without needing a weapon shop visit first.
+    if let Some(game_dir) = exe.parent() {
+        crate::shop::load_gear_prices_from_game(game_dir, s.arena());
+    }
     // lane N3: the host's own sampler (CPU addresses and host entries of the main thread) for the cost measurement
     if crate::host_cost::enabled() && std::env::var_os("FFX_HOST_SAMPLE").is_some() {
         ffx_host::sample::start_global(s);

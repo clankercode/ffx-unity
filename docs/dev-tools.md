@@ -1581,6 +1581,7 @@ Item shops (MainMask `0x2000`, slot `0xd`) and weapon/armour shops (MainMask `0x
 - `--selftest-shop=weapon [--loadpack=PATH|--devsave=N] [--shop-choice=N[,M]] [--shop-warp=MAP] [--shop-actor=ID|--shop-npc=X,Y,Z] [--shop-via=X,Y,Z] [--shop-shots=DIR] [--shop-no-sell]`: opens a weapon/armour shop, verifies compare pane & both looks, buys 1 affordable weapon (handling `BuyConfirm` + `EquipConfirm` without bleed), checks exact gil & equipment-count delta, checks Sell tab & sells bought gear back, and exits cleanly.
 - `--selftest-shop=clip-mouse` / `--selftest-shop=clip-pad` with `--shop-clip=DIR --frame-limit=60`: records every frame (`FrameClip`) of a full purchase by mouse or by virtual gamepad for 60 fps MP4 encoding.
 - `--selftest-shop=probe`: logs actors, talk choices, and shop stock for merchant discovery. Every wait enforces a 5 s stall fail guard.
+- `--selftest-results-gear --devsave=79 --battle=17,0,1 [--look=classic] [--results-gear-hold=S] [--results-gear-shot]` (lane B360): fights a battle that drops equipment, waits for the results screen and logs each "Equipment won" row as text (name, slot dots, sell value, owner, one or two lines, the boxes of its parts); PASS when every row shows the dots and known sell value from `arms_rate.bin` (loaded read-only at boot without visiting a shop) and nothing leaves its row (no `--battle-win`: its forced end rolls no drops). `--results-gear-hold` keeps the screen up first; `--results-gear-shot` saves `results-gear.png` in the run's data folder.
 
 ## Monster Arena (lane B289)
 

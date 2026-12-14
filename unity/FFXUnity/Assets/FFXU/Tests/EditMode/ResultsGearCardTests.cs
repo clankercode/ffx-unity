@@ -6,7 +6,8 @@ namespace FFXU.Tests
 {
     /// <summary>
     /// Lane B182: the results screen's card for a piece of gear won, read from the native records
-    /// (<c>ffxu_battle_end_gear</c>, 20 bytes each). Made-up ids, names and values only.
+    /// (<c>ffxu_battle_end_gear</c>, 24 bytes each since lane B360:
+    /// the 20 of the card and the <c>u32</c> sell price of the row). Made-up ids, names and values only.
     /// </summary>
     public sealed class ResultsGearCardTests
     {
@@ -90,6 +91,23 @@ namespace FFXU.Tests
             diff = baseRec; diff.Crit = 6; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
             diff = baseRec; diff.Slots = 3; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
             diff = baseRec; diff.Ability1 = 0x8002; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+            diff = baseRec; diff.Sell = 125; Assert.That(WonGearCard.Same(in baseRec, in diff), Is.False);
+
+            // Lane B360: the price is the record's last word; a record without it says the piece cannot be sold
+            var priced = new byte[WonGearCard.RecordBytes * 2];
+            Put(priced, 0, 0x7000, 10, 0, false, 1, 16, 3, 2, 0x8001, 0xff);
+            Put(priced, 1, 0x7001, 11, 0, false, 1, 16, 3, 2, 0x8001, 0xff);
+            priced[20] = 0x39; priced[21] = 0x30;
+            priced[24 + 20] = 0xff; priced[24 + 21] = 0xff; priced[24 + 22] = 0xff; priced[24 + 23] = 0xff;
+            var first = WonGearCard.Read(priced, 0);
+            var second = WonGearCard.Read(priced, 1);
+            Assert.That((first.Sell, first.SellKnown), Is.EqualTo((12_345u, true)), "little-endian, the last four bytes");
+            Assert.That((second.Sell, second.SellKnown), Is.EqualTo((WonGearCard.SellUnknown, false)));
+            Assert.That(second.Ability0, Is.EqualTo(0x8001), "the record after a priced one still reads whole");
+            Assert.That(SellValue.RowText(in first), Is.EqualTo("12k G"), "from 10,000 the row writes thousands");
+            Assert.That(SellValue.CardText(in first), Is.EqualTo("Sells for 12,345 G"), "the card writes the price whole");
+            Assert.That(SellValue.RowText(in second), Is.Empty);
+            Assert.That(baseRec.SellKnown, Is.True, "a record without a price word is a piece that cannot be sold");
         }
     }
 }
