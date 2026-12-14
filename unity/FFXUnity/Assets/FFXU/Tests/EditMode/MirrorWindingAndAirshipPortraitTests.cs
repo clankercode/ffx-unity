@@ -286,5 +286,87 @@ namespace FFXU.Tests.EditMode
                         Assert.That(Vector3.Distance(byDirect.size, byRot.size), Is.LessThan(1e-2f), $"sign ({sx},{sy},{sz})");
                     }
         }
+
+        [Test]
+        public void SkinMirrorCullAndActorFaderPreserveCullAndOriginalMaterial()
+        {
+            var shader = Resources.Load<Shader>("ClassicCharacter") ?? Shader.Find("FFXU/Classic/Character");
+            Assert.That(shader, Is.Not.Null, "ClassicCharacter shader required");
+            var root = new GameObject("skin-mirror-fader-lifecycle-test");
+            var boneGo = new GameObject("SkeletonNode_0");
+            var smrGo = new GameObject("MeshNode0Shape");
+            var mesh = new Mesh();
+            var origMat = new Material(shader);
+            var depthTex = new Texture2D(2, 2);
+            var cull = new SkinMirrorCull();
+            ActorFader? fader = null;
+            try
+            {
+                boneGo.transform.SetParent(root.transform, false);
+                smrGo.transform.SetParent(root.transform, false);
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+                mesh.normals = new[] { Vector3.back, Vector3.back, Vector3.back };
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.boneWeights = new[]
+                {
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f },
+                };
+                mesh.bindposes = new[] { Matrix4x4.identity };
+                origMat.SetFloat("_Cull", (float)CullMode.Back);
+                origMat.SetFloat("_ActorAlpha", 1f);
+
+                var smr = smrGo.AddComponent<SkinnedMeshRenderer>();
+                smr.sharedMesh = mesh;
+                smr.bones = new[] { boneGo.transform };
+                smr.sharedMaterials = new[] { origMat };
+
+                // Frame 1: mirrored bone while opaque -> Cull flips Back -> Front.
+                boneGo.transform.localScale = new Vector3(-1f, 1f, 1f);
+                cull.SyncRenderer(smr);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+
+                // Frame 2: actor starts fading (e.g. death dissolve) -> must NOT double-flip back to Back or destroy orig.
+                StateView3D.ApplyActorFade(ref fader, cull, root, 0.5f);
+                cull.SyncRenderer(smr, fadeDepthOn: true, fadeDepthTex: depthTex);
+                Assert.That(smr.sharedMaterials[0], Is.Not.Null);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front),
+                    "faded mirrored material must stay Front-culled, not double-flipped");
+                Assert.That(smr.sharedMaterials[0].GetFloat("_ActorAlpha"), Is.EqualTo(0.5f).Within(1e-4f));
+
+                // Steady-state re-sync while faded + depth active must not log or allocate.
+                long before = AllocCounter.TotalBytes();
+                for (int k = 0; k < 20; k++) cull.SyncRenderer(smr, fadeDepthOn: true, fadeDepthTex: depthTex);
+                long delta = AllocCounter.Since(before);
+                if (delta >= 0) Assert.That(delta, Is.EqualTo(0L), "steady-state faded SkinMirrorCull must not allocate");
+
+                // Frame 3: opacity updates -> flipped clone receives new opacity with zero mutation to origMat.
+                StateView3D.ApplyActorFade(ref fader, cull, root, 0.25f);
+                cull.SyncRenderer(smr, fadeDepthOn: true, fadeDepthTex: depthTex);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_ActorAlpha"), Is.EqualTo(0.25f).Within(1e-4f));
+                Assert.That(origMat.GetFloat("_Cull"), Is.EqualTo((float)CullMode.Back), "shared library material must never be mutated");
+                Assert.That(origMat.GetFloat("_ActorAlpha"), Is.EqualTo(1f));
+
+                // Frame 4: fade ends -> original live library material is restored cleanly (never a destroyed clone).
+                StateView3D.ApplyActorFade(ref fader, cull, root, 1f);
+                Assert.That(ReferenceEquals(smr.sharedMaterials[0], origMat), Is.True,
+                    "original library material must be restored alive after fade ends");
+                Assert.That(smr.sharedMaterials[0] != null, Is.True);
+
+                // Re-sync while still mirrored -> flips cleanly again.
+                cull.SyncRenderer(smr);
+                Assert.That(smr.sharedMaterials[0].GetFloat("_Cull"), Is.EqualTo((float)CullMode.Front));
+            }
+            finally
+            {
+                cull.Dispose();
+                fader?.Dispose();
+                Object.DestroyImmediate(depthTex);
+                Object.DestroyImmediate(origMat);
+                Object.DestroyImmediate(mesh);
+                Object.DestroyImmediate(root);
+            }
+        }
     }
 }

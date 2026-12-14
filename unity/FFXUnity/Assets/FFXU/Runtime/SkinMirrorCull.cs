@@ -16,6 +16,9 @@ namespace FFXU.Runtime
         private static readonly int CullId = Shader.PropertyToID("_Cull");
         private static readonly int ActorAlphaId = Shader.PropertyToID("_ActorAlpha");
 
+        /// <summary>Bumped whenever <see cref="SkinMirrorCull"/> swaps a renderer's <c>sharedMaterials</c>.</summary>
+        internal static int MaterialRevision { get; private set; }
+
         private sealed class Entry
         {
             public readonly SkinnedMeshRenderer Renderer;
@@ -27,6 +30,9 @@ namespace FFXU.Runtime
             public Material?[] FlippedMats = Array.Empty<Material?>();
             public Material?[] AppliedMats = Array.Empty<Material?>();
             public bool[] AppliedFlipped = Array.Empty<bool>();
+            public bool[] HasFadeDepthPass = Array.Empty<bool>();
+            public bool[] AppliedDepthOn = Array.Empty<bool>();
+            public Texture?[] AppliedDepthTex = Array.Empty<Texture?>();
 
             public Entry(SkinnedMeshRenderer renderer) { Renderer = renderer; }
         }
@@ -59,19 +65,21 @@ namespace FFXU.Runtime
             return original;
         }
 
-        internal void Sync(ClassicLibrary.Instance? model)
+        internal void Sync(ClassicLibrary.Instance? model, ActorFader? fader = null)
         {
             if (model == null) return;
+            bool fadeDepthOn = fader != null && fader.DepthOn;
+            Texture? fadeDepthTex = fader?.DepthTexture;
             var parts = model.Parts;
             for (int i = 0; i < parts.Count; i++)
             {
                 var r = parts[i].Renderer;
                 if (r is SkinnedMeshRenderer skin && skin != null && skin.enabled)
-                    SyncRenderer(skin);
+                    SyncRenderer(skin, fadeDepthOn, fadeDepthTex);
             }
         }
 
-        internal void SyncRenderer(SkinnedMeshRenderer skin)
+        internal void SyncRenderer(SkinnedMeshRenderer skin, bool fadeDepthOn = false, Texture? fadeDepthTex = null)
         {
             if (skin == null) return;
             var mesh = skin.sharedMesh;
@@ -106,10 +114,15 @@ namespace FFXU.Runtime
                 entry.FlippedMats = new Material?[matCount];
                 entry.AppliedMats = new Material?[matCount];
                 entry.AppliedFlipped = new bool[matCount];
+                entry.HasFadeDepthPass = new bool[matCount];
+                entry.AppliedDepthOn = new bool[matCount];
+                entry.AppliedDepthTex = new Texture?[matCount];
                 for (int s = 0; s < matCount; s++)
                 {
-                    entry.OrigMats[s] = _matBuf[s];
-                    entry.AppliedMats[s] = _matBuf[s];
+                    var m = _matBuf[s];
+                    entry.OrigMats[s] = m;
+                    entry.AppliedMats[s] = m;
+                    entry.HasFadeDepthPass[s] = m != null && m.FindPass(ActorFadeDepth.PassName) >= 0;
                 }
             }
 
@@ -132,6 +145,9 @@ namespace FFXU.Runtime
                     entry.OrigMats[s] = cur;
                     entry.AppliedMats[s] = cur;
                     entry.AppliedFlipped[s] = false;
+                    entry.HasFadeDepthPass[s] = cur != null && cur.FindPass(ActorFadeDepth.PassName) >= 0;
+                    entry.AppliedDepthOn[s] = false;
+                    entry.AppliedDepthTex[s] = null;
                 }
 
                 bool wantFlip = false;
@@ -149,13 +165,9 @@ namespace FFXU.Runtime
                 }
                 else if (wantFlip && entry.OrigMats[s] is { } orig && entry.FlippedMats[s] is { } flipped)
                 {
-                    // Keep ActorFader opacity live on flipped clones with zero allocations.
-                    if (orig.HasProperty(ActorAlphaId))
-                    {
-                        float alpha = orig.GetFloat(ActorAlphaId);
-                        if (flipped.GetFloat(ActorAlphaId) != alpha)
-                            flipped.SetFloat(ActorAlphaId, alpha);
-                    }
+                    // Keep ActorFader opacity and fade-depth state live on flipped clones with zero allocations.
+                    SyncFadeProperties(orig, flipped, entry.HasFadeDepthPass[s], fadeDepthOn, fadeDepthTex,
+                        ref entry.AppliedDepthOn[s], ref entry.AppliedDepthTex[s], forceDepth: false);
                 }
             }
 
@@ -196,18 +208,45 @@ namespace FFXU.Runtime
                         hideFlags = HideFlags.HideAndDontSave,
                     };
                     clone.SetFloat(CullId, (float)flippedCull);
+                    SyncFadeProperties(orig, clone, entry.HasFadeDepthPass[s], fadeDepthOn, fadeDepthTex,
+                        ref entry.AppliedDepthOn[s], ref entry.AppliedDepthTex[s], forceDepth: fadeDepthOn || fadeDepthTex != null);
                     entry.FlippedMats[s] = clone;
                 }
                 else
                 {
                     entry.FlippedMats[s]!.SetFloat(CullId, (float)flippedCull);
-                    if (orig.HasProperty(ActorAlphaId))
-                        entry.FlippedMats[s]!.SetFloat(ActorAlphaId, orig.GetFloat(ActorAlphaId));
+                    SyncFadeProperties(orig, entry.FlippedMats[s]!, entry.HasFadeDepthPass[s], fadeDepthOn, fadeDepthTex,
+                        ref entry.AppliedDepthOn[s], ref entry.AppliedDepthTex[s], forceDepth: false);
                 }
                 entry.AppliedMats[s] = entry.FlippedMats[s];
             }
 
             skin.sharedMaterials = entry.AppliedMats;
+            MaterialRevision++;
+        }
+
+        private static void SyncFadeProperties(Material orig, Material flipped, bool hasFadeDepthPass,
+            bool fadeDepthOn, Texture? fadeDepthTex, ref bool appliedDepthOn, ref Texture? appliedDepthTex, bool forceDepth)
+        {
+            if (orig.HasProperty(ActorAlphaId))
+            {
+                float alpha = orig.GetFloat(ActorAlphaId);
+                if (flipped.GetFloat(ActorAlphaId) != alpha)
+                    flipped.SetFloat(ActorAlphaId, alpha);
+            }
+            if (hasFadeDepthPass)
+            {
+                if (forceDepth || appliedDepthOn != fadeDepthOn)
+                {
+                    appliedDepthOn = fadeDepthOn;
+                    flipped.SetFloat(ActorFadeDepth.OnId, fadeDepthOn ? 1f : 0f);
+                }
+                if ((forceDepth && fadeDepthTex != null) || !ReferenceEquals(appliedDepthTex, fadeDepthTex))
+                {
+                    appliedDepthTex = fadeDepthTex;
+                    flipped.SetTexture(ActorFadeDepth.DepthId, fadeDepthTex);
+                }
+            }
         }
 
         private void RebuildMeshCache(Entry entry, SkinnedMeshRenderer skin, Mesh mesh)
@@ -223,6 +262,9 @@ namespace FFXU.Runtime
             entry.FlippedMats = Array.Empty<Material?>();
             entry.AppliedMats = Array.Empty<Material?>();
             entry.AppliedFlipped = Array.Empty<bool>();
+            entry.HasFadeDepthPass = Array.Empty<bool>();
+            entry.AppliedDepthOn = Array.Empty<bool>();
+            entry.AppliedDepthTex = Array.Empty<Texture?>();
 
             _weightBuf.Clear();
             mesh.GetBoneWeights(_weightBuf);
@@ -281,10 +323,31 @@ namespace FFXU.Runtime
                             entry.AppliedMats[s] = _matBuf[s];
                         }
                     }
-                    if (anyOurs) entry.Renderer.sharedMaterials = entry.AppliedMats;
+                    if (anyOurs)
+                    {
+                        entry.Renderer.sharedMaterials = entry.AppliedMats;
+                        MaterialRevision++;
+                    }
                 }
             }
             DestroyFlipped(entry);
+            for (int s = 0; s < entry.AppliedFlipped.Length; s++)
+            {
+                entry.AppliedFlipped[s] = false;
+                entry.AppliedDepthOn[s] = false;
+                entry.AppliedDepthTex[s] = null;
+            }
+        }
+
+        /// <summary>
+        /// Restores original materials on every tracked renderer and destroys flipped clones without discarding the
+        /// cached bone/submesh tables. Called before <see cref="ActorFader"/> captures or restores materials so the
+        /// fader never captures a <see cref="SkinMirrorCull"/> clone as its original.
+        /// </summary>
+        internal void Restore()
+        {
+            for (int i = 0; i < _entries.Count; i++)
+                RestoreAndDestroy(_entries[i]);
         }
 
         private static void DestroyFlipped(Entry entry)

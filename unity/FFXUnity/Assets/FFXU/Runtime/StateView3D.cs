@@ -1058,6 +1058,7 @@ namespace FFXU.Runtime
             if (_library == null || n.Instance == null) return false;
             var game = Animation.RigMaps.For(n.GameModel, _library.Path("chr", n.GameModel, quiet: true));
             if (game == null || game.Kind != Animation.RigKind.Person) return false;
+            n.MirrorCull.Dispose();
             n.Instance.DisposeCloth();
             Destroy(n.Instance.Root);
             n.Instance = Animation.StandInHumanoid.Build(n.Root.transform);
@@ -2065,7 +2066,7 @@ namespace FFXU.Runtime
                 n.Root.SetActive(active);
                 if (reservePortrait)
                 {
-                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    DisposeActorFade(ref n.Fader, n.MirrorCull);
                     n.Root.transform.SetPositionAndRotation(new Vector3(0f, -10000f, 0f), Quaternion.identity);
                     n.Root.transform.localScale = Vector3.one;
                     _reserveHolderNodes.Add(a.Slot);
@@ -2121,13 +2122,13 @@ namespace FFXU.Runtime
                 _reserveHolderCache.Remove(a.Slot);
                 if (!active || n.Instance == null)
                 {
-                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    DisposeActorFade(ref n.Fader, n.MirrorCull);
                     continue;
                 }
                 if (portraitOnly)
                 {
                     // Off-camera CTB avatars posed only on HiddenLayer stay opaque and avoid cloning fade materials.
-                    if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
+                    DisposeActorFade(ref n.Fader, n.MirrorCull);
                 }
                 else
                 {
@@ -2136,15 +2137,7 @@ namespace FFXU.Runtime
                     float opacity = ActorFader.Opacity(a, previous, f.Alpha, view.Cut);
                     if (!_noVfxActors) opacity = Mathf.Min(opacity, vfxOpacity);
                     if (forced >= 0f) opacity = Mathf.Min(opacity, forced);
-                    if (opacity >= .999f)
-                    {
-                        if (n.Fader != null) { n.Fader.Dispose(); n.Fader = null; }
-                    }
-                    else
-                    {
-                        n.Fader ??= new ActorFader();
-                        n.Fader.Apply(n.Instance, opacity);
-                    }
+                    ApplyActorFade(ref n.Fader, n.MirrorCull, n.Instance.Root, opacity);
                 }
                 if (over is { OwnsRoot: true }) n.Root.transform.SetPositionAndRotation(over.RootPosition, over.RootRotation);
                 else n.Root.transform.SetPositionAndRotation(f.Root.Origin, f.Root.Rotation);
@@ -2212,7 +2205,7 @@ namespace FFXU.Runtime
                 if (n.Root != null && n.Root.activeSelf)
                 {
                     if (n.Blink != null) n.Blink.Tick(gameUpdate, dt, worldPaused);
-                    if (n.Instance != null) n.MirrorCull.Sync(n.Instance);
+                    if (n.Instance != null) n.MirrorCull.Sync(n.Instance, n.Fader);
                 }
             }
             // lane B19: a room whose 2D layers are not shown yet, or whose animations' frame textures are still
@@ -2225,6 +2218,34 @@ namespace FFXU.Runtime
             TrimPool();
         }
 
+        /// <summary>
+        /// Restores <paramref name="mirrorCull"/> before <paramref name="fader"/> captures or releases materials so
+        /// <see cref="ActorFader"/> always captures and restores the actor's real library materials rather than a
+        /// <see cref="SkinMirrorCull"/> clone.
+        /// </summary>
+        internal static void ApplyActorFade(ref ActorFader? fader, SkinMirrorCull mirrorCull, GameObject root, float opacity)
+        {
+            if (opacity >= .999f)
+            {
+                DisposeActorFade(ref fader, mirrorCull);
+                return;
+            }
+            if (fader == null)
+            {
+                mirrorCull.Restore();
+                fader = new ActorFader();
+            }
+            fader.Apply(root, opacity);
+        }
+
+        internal static void DisposeActorFade(ref ActorFader? fader, SkinMirrorCull mirrorCull)
+        {
+            if (fader == null) return;
+            mirrorCull.Restore();
+            fader.Dispose();
+            fader = null;
+        }
+
         /// <summary>The pool keeps a few models for the next room. Called after this frame has claimed what it needs.</summary>
         private void TrimPool()
         {
@@ -2232,9 +2253,9 @@ namespace FFXU.Runtime
             {
                 var n = _actorPool[0].Node;
                 _actorPool.RemoveAt(0);
+                n.MirrorCull.Dispose();
                 n.Fader?.Dispose();
                 n.Fader = null;
-                n.MirrorCull.Dispose();
                 n.Instance?.DisposeCloth();
                 Destroy(n.Root);
             }
@@ -2247,9 +2268,9 @@ namespace FFXU.Runtime
             {
                 var n = _ready[0].Node;
                 _ready.RemoveAt(0);
+                n.MirrorCull.Dispose();
                 n.Fader?.Dispose();
                 n.Fader = null;
-                n.MirrorCull.Dispose();
                 n.Instance?.DisposeCloth();
                 Destroy(n.Root);
             }
@@ -2880,9 +2901,9 @@ namespace FFXU.Runtime
         }
         private void Pool(ActorNode n)
         {
+            n.MirrorCull.Dispose();
             n.Fader?.Dispose();
             n.Fader = null;
-            n.MirrorCull.Dispose();
             if (n.Instance == null) { Destroy(n.Root); return; }
             Effects.ClothView.ResetBindings(n.Instance);
             if (!ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied))
@@ -3639,11 +3660,11 @@ namespace FFXU.Runtime
             }
             _poseBatch.Dispose();
             _deathFades.Clear();
-            foreach (var actor in _actors.Values) { actor.Fader?.Dispose(); actor.Fader = null; actor.MirrorCull.Dispose(); actor.Instance?.DisposeCloth(); }
-            foreach (var actor in _actorPool) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.MirrorCull.Dispose(); actor.Node.Instance?.DisposeCloth(); }
-            foreach (var actor in _ready) { actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.MirrorCull.Dispose(); actor.Node.Instance?.DisposeCloth(); }
-            foreach (var actor in _claimed.Values) { actor.Fader?.Dispose(); actor.Fader = null; actor.MirrorCull.Dispose(); actor.Instance?.DisposeCloth(); }
-            foreach (var actor in _spareLoads) { actor.Fader?.Dispose(); actor.Fader = null; actor.MirrorCull.Dispose(); actor.Instance?.DisposeCloth(); }
+            foreach (var actor in _actors.Values) { actor.MirrorCull.Dispose(); actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
+            foreach (var actor in _actorPool) { actor.Node.MirrorCull.Dispose(); actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
+            foreach (var actor in _ready) { actor.Node.MirrorCull.Dispose(); actor.Node.Fader?.Dispose(); actor.Node.Fader = null; actor.Node.Instance?.DisposeCloth(); }
+            foreach (var actor in _claimed.Values) { actor.MirrorCull.Dispose(); actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
+            foreach (var actor in _spareLoads) { actor.MirrorCull.Dispose(); actor.Fader?.Dispose(); actor.Fader = null; actor.Instance?.DisposeCloth(); }
             foreach (var list in _staging.Values)
                 foreach (var task in list)
                     if (task.IsCompletedSuccessfully) task.Result?.DisposeCloth();
