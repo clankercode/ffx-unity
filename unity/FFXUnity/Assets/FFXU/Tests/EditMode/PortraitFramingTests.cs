@@ -455,5 +455,142 @@ namespace FFXU.Tests
             Assert.That(PortraitFraming.Classify(byElem!.RestShape(wolf.HeadPoint, scratch)), Is.EqualTo(PortraitMode.Quadruped));
             Assert.That(PortraitFraming.Classify(byName!.RestShape(wolf.HeadPoint, scratch)), Is.EqualTo(PortraitMode.Quadruped));
         }
+
+        // Lane B353: a thin line of points (a chain, ribbon, weapon or long tail) from a to b
+        private static Vector3[] Chain(Vector3 a, Vector3 b, int count)
+        {
+            var pts = new Vector3[count];
+            for (int i = 0; i < count; i++)
+                pts[i] = Vector3.Lerp(a, b, count > 1 ? i / (float)(count - 1) : 0f);
+            return pts;
+        }
+
+        [Test]
+        public void TallBodyWithFarChainsClassifiesAndFramesLikeTheBodyAlone()
+        {
+            // Anima's class: a tall humanoid torso (~22 x 34 x 13) with four long thin chains/anchors reaching ~+-48, +-50
+            // (~23% of total points), seen from the front-quarter direction.
+            var body = Box(new Vector3(22, 34, 13), Vector3.zero, per: 6); // 216 points
+            var head = new Vector3(0, 33, 0);
+            var direction = new Vector3(.40f, .14f, .90f);
+
+            var chains = Join(
+                Chain(new Vector3(-32, 4, -20), new Vector3(-48, 2, -50), 16),
+                Chain(new Vector3(32, 4, -20), new Vector3(48, 2, -50), 16),
+                Chain(new Vector3(-32, 4, 10), new Vector3(-48, 6, 30), 16),
+                Chain(new Vector3(32, 4, 10), new Vector3(48, 6, 30), 16));
+            var withChains = Join(body, chains);
+
+            var cleanShape = PortraitFraming.Measure(body, body.Length, head);
+            var chainShape = PortraitFraming.Measure(withChains, withChains.Length, head);
+
+            Assert.That(PortraitFraming.Classify(cleanShape), Is.EqualTo(PortraitMode.Humanoid));
+            Assert.That(PortraitFraming.Classify(chainShape), Is.EqualTo(PortraitMode.Humanoid),
+                $"far chains must not turn a tall body into {PortraitFraming.Classify(chainShape)} ({chainShape})");
+            Assert.That(chainShape.Length, Is.EqualTo(cleanShape.Length).Within(cleanShape.Length * .15f));
+            Assert.That(chainShape.Width, Is.EqualTo(cleanShape.Width).Within(cleanShape.Width * .15f));
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, body, body.Length, head, direction, out var c0, out float r0), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Humanoid, withChains, withChains.Length, head, direction, out var c1, out float r1), Is.True);
+            Assert.That(r1, Is.EqualTo(r0).Within(r0 * .15f), "chains must not zoom out Humanoid framing");
+            Assert.That(Vector3.Distance(c1, c0), Is.LessThan(r0 * .15f), "chains must not pull Humanoid centre");
+        }
+
+        [Test]
+        public void MidpointBodyWithSymmetricOrOneSidedOutliersFramesLikeTheBodyAlone()
+        {
+            var body = Box(new Vector3(18, 20, 16), Vector3.zero, per: 6); // 216 points
+            var head = new Vector3(0, 18, 0);
+            var direction = new Vector3(.35f, .14f, .92f);
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, body, body.Length, head, direction, out var c0, out float r0), Is.True);
+
+            // Symmetric thin chains/cloth reaching +-70 on both sides (20% of points)
+            var symmetric = Join(body,
+                Chain(new Vector3(-35, 6, 0), new Vector3(-70, 4, -20), 27),
+                Chain(new Vector3(35, 6, 0), new Vector3(70, 4, 20), 27));
+            Assert.That(Classify(symmetric, head), Is.EqualTo(PortraitMode.Midpoint));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, symmetric, symmetric.Length, head, direction, out var cs, out float rs), Is.True);
+            Assert.That(rs, Is.EqualTo(r0).Within(r0 * .15f), "symmetric chains must not zoom out Midpoint framing");
+            Assert.That(Vector3.Distance(cs, c0), Is.LessThan(r0 * .15f));
+
+            // One-sided long weapon/ribbon/effect reaching +80 on one side (15% of points)
+            var oneSided = Join(body, Chain(new Vector3(36, 10, 0), new Vector3(80, 12, 10), 38));
+            Assert.That(Classify(oneSided, head), Is.EqualTo(PortraitMode.Midpoint));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, oneSided, oneSided.Length, head, direction, out var co, out float ro), Is.True);
+            Assert.That(ro, Is.EqualTo(r0).Within(r0 * .15f), "one-sided long prop must not zoom out Midpoint framing");
+            Assert.That(Vector3.Distance(co, c0), Is.LessThan(r0 * .15f));
+        }
+
+        [Test]
+        public void QuadrupedWithLongTrailingOutlierStillFramesHeadAndFront()
+        {
+            var wolf = Box(new Vector3(8, 12, 30), Vector3.zero, per: 6); // 216 points
+            var head = new Vector3(0, 10, 14);
+            var direction = new Vector3(.82f, .14f, .57f);
+            var withTail = Join(wolf, Chain(new Vector3(0, 4, -40), new Vector3(0, 3, -95), 40));
+
+            Assert.That(Classify(withTail, head), Is.EqualTo(PortraitMode.Quadruped));
+            Assert.That(PortraitFraming.Fit(PortraitMode.Quadruped, wolf, wolf.Length, head, direction, out var c0, out float r0), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Quadruped, withTail, withTail.Length, head, direction, out var c1, out float r1), Is.True);
+            Assert.That(r1, Is.EqualTo(r0).Within(r0 * .20f), "a far trailing tail/chain must not inflate Quadruped extent");
+            Assert.That(Vector3.Distance(c1, c0), Is.LessThan(r0 * .20f));
+        }
+
+        [Test]
+        public void FrameAllIgnoresFarThinOutliersWhileKeepingFloatingParts()
+        {
+            // A compact body with a far thin attached effect/chain must not zoom out even in FrameAll.
+            var body = Box(new Vector3(16, 18, 14), Vector3.zero, per: 6);
+            var head = new Vector3(0, 17, 0);
+            var direction = new Vector3(.2f, .14f, .97f);
+            var withOutlier = Join(body,
+                Chain(new Vector3(-40, 8, 0), new Vector3(-85, 8, 0), 24),
+                Chain(new Vector3(40, 8, 0), new Vector3(85, 8, 0), 24));
+
+            Assert.That(PortraitFraming.Fit(PortraitMode.FrameAll, body, body.Length, head, direction, out var c0, out float r0), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.FrameAll, withOutlier, withOutlier.Length, head, direction, out var c1, out float r1), Is.True);
+            Assert.That(r1, Is.EqualTo(r0).Within(r0 * .15f), "far thin outliers must not set FrameAll bounds");
+            Assert.That(Vector3.Distance(c1, c0), Is.LessThan(r0 * .15f));
+        }
+
+        [Test]
+        public void CoreCentreAndEdgeCasesStaySafeAndUnbiased()
+        {
+            // CoreCentre resists an asymmetric far outlier (used by quadruped camera yaw in BattlePortraits.Modes)
+            var body = Box(new Vector3(8, 10, 12), new Vector3(10, 0, -5), per: 5);
+            var cleanCentre = PortraitFraming.CoreCentre(body, body.Length);
+            var withSpike = Join(body, Chain(new Vector3(50, 5, -5), new Vector3(140, 5, -5), 25));
+            var spikeCentre = PortraitFraming.CoreCentre(withSpike, withSpike.Length);
+            Assert.That(Vector3.Distance(spikeCentre, cleanCentre), Is.LessThan(0.5f));
+
+            // Edge cases: empty, <8 points, coincident points, in-place aliasing when kept<8, and NaN/Infinity points
+            var scratch = new Vector3[16];
+            Assert.That(PortraitFraming.Core(scratch, 0, scratch, out _), Is.EqualTo(0));
+            var few = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward };
+            Assert.That(PortraitFraming.Core(few, few.Length, scratch, out _), Is.EqualTo(4));
+
+            var coincident = new Vector3[12];
+            for (int i = 0; i < coincident.Length; i++) coincident[i] = new Vector3(3, 4, 5);
+            Assert.That(PortraitFraming.Core(coincident, coincident.Length, scratch, out var cMed), Is.EqualTo(12));
+            Assert.That(cMed, Is.EqualTo(new Vector3(3, 4, 5)));
+
+            // Small set (10 points) with 6 core + 4 far outliers where kept < 8: in-place must preserve all 10 points uncorrupted
+            var inPlace = new Vector3[10];
+            for (int i = 0; i < 6; i++) inPlace[i] = new Vector3(i * 0.1f, 0, 0);
+            for (int i = 6; i < 10; i++) inPlace[i] = new Vector3(100f + i * 20f, 0, 0);
+            var snapshot = (Vector3[])inPlace.Clone();
+            int n = PortraitFraming.Core(inPlace, inPlace.Length, inPlace, out _);
+            Assert.That(n, Is.EqualTo(10));
+            Assert.That(inPlace, Is.EqualTo(snapshot));
+
+            // Non-finite points are excluded cleanly without poisoning median, Measure or Fit
+            var withBad = Join(body, new[] { new Vector3(float.NaN, 0, 0), new Vector3(float.PositiveInfinity, 1, 2) });
+            int cleanN = PortraitFraming.Core(withBad, withBad.Length, new Vector3[withBad.Length], out var med);
+            Assert.That(cleanN, Is.EqualTo(body.Length));
+            Assert.That(float.IsFinite(med.x + med.y + med.z), Is.True);
+            Assert.That(PortraitFraming.Fit(PortraitMode.Midpoint, withBad, withBad.Length, new Vector3(10, 9, -5), Vector3.forward, out var fc, out float fr), Is.True);
+            Assert.That(float.IsFinite(fc.x + fc.y + fc.z + fr), Is.True);
+        }
     }
 }

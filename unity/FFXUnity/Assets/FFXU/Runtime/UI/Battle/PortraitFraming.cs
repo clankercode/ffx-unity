@@ -422,27 +422,155 @@ namespace FFXU.Runtime.UI.Battle
         };
 
         /// <summary>
-        /// A body's shape from its points (<paramref name="count"/> of <paramref name="points"/>, world space, y up),
+        /// Lane B353: inner radius (in multiples of the median radial distance from the coordinate-wise median) always
+        /// kept in a body's core. Uniform boxes, spheres, rods and floating-orb fiends (Gold Element <= 2.07×) sit
+        /// inside this radius and take the O(n) fast path without touching any points.
+        /// </summary>
+        internal const float CoreKeepScale = 2.2f;
+        /// <summary>Lane B353: neighbourhood radius (in multiples of median radial distance) used to measure local density for points beyond <see cref="CoreKeepScale"/>.</summary>
+        internal const float CoreDensityRadius = 1.4f;
+        /// <summary>Lane B353: minimum local-density share (of the body's 85th-percentile density) required for a point beyond <see cref="CoreKeepScale"/> to stay in the core.</summary>
+        internal const float CoreMinDensityShare = 0.25f;
+
+        /// <summary>
+        /// Lane B353: copies the core points of <paramref name="points"/>[0..<paramref name="count"/>] into
+        /// <paramref name="into"/>, dropping thin far-reaching parts (chains, long cloth, weapons, tails, attached
+        /// effects) that lie beyond <see cref="CoreKeepScale"/> times the median radial distance from the
+        /// coordinate-wise median and have low local point density (&lt; <see cref="CoreMinDensityShare"/> of the
+        /// body's 85th-percentile density within <see cref="CoreDensityRadius"/> times the median radius). Dense
+        /// connected limbs (such as a tall figure's legs) stay in the core; compact bodies and floating orbs
+        /// (Gold Element) take the O(n) fast path untouched. No allocation after scratch warm-up.
+        /// </summary>
+        internal static int Core(Vector3[] points, int count, Vector3[] into, out Vector3 median)
+        {
+            median = Vector3.zero;
+            if (count <= 0) return 0;
+            Grow(count);
+            int finite = 0;
+            for (int i = 0; i < count; i++)
+            {
+                var p = points[i];
+                if (!float.IsFinite(p.x + p.y + p.z)) continue;
+                _sorted[finite++] = p.x;
+            }
+            if (finite == 0) return 0;
+            float mx = MedianInPlace(_sorted, finite);
+            int k = 0;
+            for (int i = 0; i < count; i++) if (float.IsFinite(points[i].x + points[i].y + points[i].z)) _sorted[k++] = points[i].y;
+            float my = MedianInPlace(_sorted, finite);
+            k = 0;
+            for (int i = 0; i < count; i++) if (float.IsFinite(points[i].x + points[i].y + points[i].z)) _sorted[k++] = points[i].z;
+            float mz = MedianInPlace(_sorted, finite);
+            median = new Vector3(mx, my, mz);
+            if (!float.IsFinite(mx + my + mz) || finite < 8)
+                return CopyFinite(points, count, into);
+            float maxSq = 0f;
+            k = 0;
+            for (int i = 0; i < count; i++)
+            {
+                var p = points[i];
+                if (!float.IsFinite(p.x + p.y + p.z))
+                {
+                    _distSq[i] = float.PositiveInfinity;
+                    continue;
+                }
+                float dx = p.x - mx, dy = p.y - my, dz = p.z - mz;
+                float d2 = dx * dx + dy * dy + dz * dz;
+                if (!float.IsFinite(d2)) d2 = float.PositiveInfinity;
+                _distSq[i] = d2;
+                _sorted[k++] = d2;
+                if (float.IsFinite(d2) && d2 > maxSq) maxSq = d2;
+            }
+            float medSq = Select(_sorted, 0, finite - 1, finite >> 1);
+            if (!float.IsFinite(medSq) || !(medSq > 1e-8f))
+                return CopyFinite(points, count, into);
+            float keepSq = (CoreKeepScale * CoreKeepScale) * medSq;
+            if (!float.IsFinite(keepSq) || maxSq <= keepSq)
+                return CopyFinite(points, count, into);
+            float neighSq = (CoreDensityRadius * CoreDensityRadius) * medSq;
+            for (int i = 0; i < count; i++) _density[i] = float.IsFinite(_distSq[i]) ? 1f : 0f;
+            for (int i = 0; i < count; i++)
+            {
+                if (!float.IsFinite(_distSq[i])) continue;
+                float xi = points[i].x, yi = points[i].y, zi = points[i].z;
+                for (int j = i + 1; j < count; j++)
+                {
+                    if (!float.IsFinite(_distSq[j])) continue;
+                    float dx = xi - points[j].x, dy = yi - points[j].y, dz = zi - points[j].z;
+                    if (dx * dx + dy * dy + dz * dz <= neighSq)
+                    {
+                        _density[i] += 1f;
+                        _density[j] += 1f;
+                    }
+                }
+            }
+            k = 0;
+            for (int i = 0; i < count; i++) if (float.IsFinite(_distSq[i])) _sorted[k++] = _density[i];
+            int refIdx = Mathf.Clamp(Mathf.FloorToInt(0.85f * (finite - 1)), 0, finite - 1);
+            float minDensity = CoreMinDensityShare * Select(_sorted, 0, finite - 1, refIdx);
+            int kept = 0;
+            for (int i = 0; i < count; i++)
+                if (float.IsFinite(_distSq[i]) && (_distSq[i] <= keepSq || _density[i] >= minDensity)) kept++;
+            if (kept < 8)
+                return CopyFinite(points, count, into);
+            int outCount = 0;
+            for (int i = 0; i < count; i++)
+                if (float.IsFinite(_distSq[i]) && (_distSq[i] <= keepSq || _density[i] >= minDensity)) into[outCount++] = points[i];
+            return outCount;
+        }
+
+        private static int CopyFinite(Vector3[] points, int count, Vector3[] into)
+        {
+            int n = 0;
+            for (int i = 0; i < count; i++)
+                if (float.IsFinite(points[i].x + points[i].y + points[i].z)) into[n++] = points[i];
+            return n;
+        }
+
+        /// <summary>Lane B353: mean of the body's core points (unaffected by asymmetric far outliers).</summary>
+        internal static Vector3 CoreCentre(Vector3[] points, int count)
+        {
+            if (count <= 0) return Vector3.zero;
+            Grow(count);
+            int n = Core(points, count, _core, out _);
+            Vector3 sum = Vector3.zero;
+            for (int i = 0; i < n; i++) sum += _core[i];
+            return n > 0 ? sum / n : Vector3.zero;
+        }
+
+        private static float MedianInPlace(float[] v, int n)
+        {
+            int hi = n >> 1, lo = (n - 1) >> 1;
+            float a = Select(v, 0, n - 1, lo);
+            return hi == lo ? a : .5f * (a + Select(v, lo, n - 1, hi));
+        }
+
+        /// <summary>
+        /// A body's shape from its core points (<paramref name="count"/> of <paramref name="points"/>, world space, y up),
         /// the game's head point and <see cref="PortraitShape.Solid"/> (<paramref name="solid"/>). The long axis is the
-        /// points' main horizontal direction (bodies stand at any angle).
+        /// core points' main horizontal direction (bodies stand at any angle).
         /// </summary>
         internal static PortraitShape Measure(Vector3[] points, int count, Vector3 head, float solid = 1)
         {
             var s = new PortraitShape { Points = count, Solid = solid };
             if (count == 0) return s;
+            Grow(count);
+            int coreCount = Core(points, count, _core, out _);
+            s.Points = coreCount;
+            if (coreCount == 0) return s;
             float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
             double mx = 0, mz = 0;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < coreCount; i++)
             {
-                var p = points[i];
+                var p = _core[i];
                 minY = Mathf.Min(minY, p.y); maxY = Mathf.Max(maxY, p.y);
                 mx += p.x; mz += p.z;
             }
-            mx /= count; mz /= count;
+            mx /= coreCount; mz /= coreCount;
             double xx = 0, xz = 0, zz = 0;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < coreCount; i++)
             {
-                double dx = points[i].x - mx, dz = points[i].z - mz;
+                double dx = _core[i].x - mx, dz = _core[i].z - mz;
                 xx += dx * dx; xz += dx * dz; zz += dz * dz;
             }
             // the main axis of the horizontal spread (a 2×2 covariance's first eigenvector)
@@ -450,10 +578,10 @@ namespace FFXU.Runtime.UI.Battle
             var along = new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle));
             var across = new Vector2(-along.y, along.x);
             float lo = float.PositiveInfinity, hi = float.NegativeInfinity, wlo = float.PositiveInfinity, whi = float.NegativeInfinity;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < coreCount; i++)
             {
-                float a = (float)((points[i].x - mx) * along.x + (points[i].z - mz) * along.y);
-                float c = (float)((points[i].x - mx) * across.x + (points[i].z - mz) * across.y);
+                float a = (float)((_core[i].x - mx) * along.x + (_core[i].z - mz) * along.y);
+                float c = (float)((_core[i].x - mx) * across.x + (_core[i].z - mz) * across.y);
                 lo = Mathf.Min(lo, a); hi = Mathf.Max(hi, a); wlo = Mathf.Min(wlo, c); whi = Mathf.Max(whi, c);
             }
             s.Height = maxY - minY; s.Length = hi - lo; s.Width = whi - wlo;
@@ -505,14 +633,16 @@ namespace FFXU.Runtime.UI.Battle
 
         // scratch for the fit, sized to the most points a body gives (no allocation per frame)
         private static float[] _u = new float[256], _v = new float[256], _su = new float[256], _sv = new float[256];
-        private static float[] _d = new float[256];
+        private static float[] _d = new float[256], _distSq = new float[256], _density = new float[256];
+        private static Vector3[] _core = new Vector3[256];
 
         /// <summary>
         /// The picture of <paramref name="mode"/>'s part of a body seen along <paramref name="direction"/> (from the
         /// body towards the camera): its centre and radius (the half-width the picture shows at the centre's depth),
-        /// so that what the mode frames fills the disc and is centred in it. The points are first fit as seen from far
-        /// (each way between two percentiles of the mode's part), then once more through the camera's perspective at that
-        /// distance. False with no points.
+        /// so that what the mode frames fills the disc and is centred in it. Thin far-reaching outliers (chains, long
+        /// cloth, weapons, tails, attached effects) are first dropped via <see cref="Core"/> so they never set the
+        /// extent or bounds. The core points are then fit as seen from far (each way between two percentiles of the
+        /// mode's part), and once more through the camera's perspective at that distance. False with no points.
         /// </summary>
         internal static bool Fit(PortraitMode mode, Vector3[] points, int count, Vector3 head, Vector3 direction,
             out Vector3 centre, out float radius)
@@ -520,27 +650,30 @@ namespace FFXU.Runtime.UI.Battle
             centre = head; radius = 0;
             if (count == 0 || !(direction.sqrMagnitude > 1e-8f)) return false;
             Grow(count);
+            int coreCount = Core(points, count, _core, out _);
+            if (coreCount == 0) return false;
             var d = direction.normalized;
             var right = Vector3.Cross(Vector3.up, d);
             if (right.sqrMagnitude < 1e-6f) right = Vector3.Cross(Vector3.forward, d);
             right.Normalize();
             var up = Vector3.Cross(d, right);
 
-            // the part the mode frames
+            // the part the mode frames, measured on the outlier-trimmed core
             float minY = float.PositiveInfinity, maxY = float.NegativeInfinity, extent = 0;
-            Vector3 lo = points[0], hi = points[0];
-            for (int i = 0; i < count; i++)
+            Vector3 lo = _core[0], hi = _core[0];
+            for (int i = 0; i < coreCount; i++)
             {
-                minY = Mathf.Min(minY, points[i].y); maxY = Mathf.Max(maxY, points[i].y);
-                lo = Vector3.Min(lo, points[i]); hi = Vector3.Max(hi, points[i]);
+                var pt = _core[i];
+                minY = Mathf.Min(minY, pt.y); maxY = Mathf.Max(maxY, pt.y);
+                lo = Vector3.Min(lo, pt); hi = Vector3.Max(hi, pt);
             }
             extent = Mathf.Max(hi.x - lo.x, Mathf.Max(hi.y - lo.y, hi.z - lo.z));
             float below = Mathf.Max(head.y - minY, 1e-3f);
             int n = 0;
             float depth = 0;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < coreCount; i++)
             {
-                var p = points[i];
+                var p = _core[i];
                 bool take = mode switch
                 {
                     // head and shoulders: the top of the body near the head, down to about two fifths of its height
@@ -620,7 +753,7 @@ namespace FFXU.Runtime.UI.Battle
             // shift by the picture's own offset (at the centre's depth one unit across is the radius), then scale
             centre += right * (.5f * (x0 + x1) * radius) + up * (.5f * (y0 + y1) * radius);
             radius = Mathf.Max(radius * scale, .10f * extent, 1e-3f);
-            return !float.IsNaN(centre.x + centre.y + centre.z + radius);
+            return float.IsFinite(centre.x + centre.y + centre.z + radius);
         }
 
         /// <summary>The room kept round a quadruped's head point (its skull's back on a wolf), as a share of the body: the snout.</summary>
@@ -639,9 +772,14 @@ namespace FFXU.Runtime.UI.Battle
 
         private static void Grow(int count)
         {
-            if (_u.Length >= count) return;
+            if (_u.Length >= count && _sorted.Length >= count) return;
             int size = Mathf.NextPowerOfTwo(count);
-            _u = new float[size]; _v = new float[size]; _su = new float[size]; _sv = new float[size]; _d = new float[size];
+            if (_u.Length < size)
+            {
+                _u = new float[size]; _v = new float[size]; _su = new float[size]; _sv = new float[size];
+                _d = new float[size]; _distSq = new float[size]; _density = new float[size]; _core = new Vector3[size];
+            }
+            if (_sorted.Length < size) _sorted = new float[size];
         }
 
         private static float[] _sorted = new float[256];
