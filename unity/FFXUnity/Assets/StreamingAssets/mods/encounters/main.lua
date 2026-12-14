@@ -34,7 +34,7 @@ local function draw()
   if not store.shown then ffxu.ui.close("counter") return end
   ffxu.ui.window("counter", {
     title = TITLE,
-    anchor = "top_right", y = 60, width = 230,
+    anchor = "top_left", y = 56, width = 230,
     show = "field",
     items = {
       {"row", "Battles", tostring(store.battles), id = "battles"},

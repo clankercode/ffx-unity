@@ -7,6 +7,9 @@ namespace FFXU.Runtime.UI
     internal sealed class BoosterView
     {
         private readonly VisualElement _badge, _tip;
+        /// <summary>Lane B349: live booster badge and tip panels for shared HUD keep-out avoidance.</summary>
+        internal VisualElement BadgeElement => _badge;
+        internal VisualElement TipElement => _tip;
         private readonly Label _badges, _tipText;
         private readonly List<string> _active = new();
         private int _key = -1;

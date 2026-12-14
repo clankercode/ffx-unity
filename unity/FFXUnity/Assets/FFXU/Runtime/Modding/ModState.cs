@@ -340,6 +340,7 @@ namespace FFXU.Modding
         {
             public int Index, RonsoRage, ArenaId, Captures;
             public bool Dead;
+            public string Name;
         }
 
         private readonly int[] _prevRages = new int[32];
@@ -406,11 +407,13 @@ namespace FFXU.Modding
                     || _prevEnemies[enemyCount].Dead != b.Dead
                     || _prevEnemies[enemyCount].RonsoRage != b.RonsoRage
                     || _prevEnemies[enemyCount].ArenaId != b.ArenaId
-                    || _prevEnemies[enemyCount].Captures != b.Captures))
+                    || _prevEnemies[enemyCount].Captures != b.Captures
+                    || !string.Equals(_prevEnemies[enemyCount].Name, b.Name, System.StringComparison.Ordinal)))
                     changed = true;
                 _prevEnemies[enemyCount++] = new EnemySig
                 {
                     Index = b.Index, Dead = b.Dead, RonsoRage = b.RonsoRage, ArenaId = b.ArenaId, Captures = b.Captures,
+                    Name = b.Name,
                 };
             }
             if (enemyCount != _prevEnemyCount) changed = true;

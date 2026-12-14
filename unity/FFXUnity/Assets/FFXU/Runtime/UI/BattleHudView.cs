@@ -118,6 +118,7 @@ namespace FFXU.Runtime.UI
             {
                 AddElement(layer, hud._bar?.RootElement, into);
                 AddElement(layer, hud._party, into);
+                AddElement(layer, hud._enemyOd, into);
             }
             var camBound = BattleCameraBar.DrawnBound;
             if (camBound.width > 0f && camBound.height > 0f) into.Add(layer.WorldToLocal(camBound));
@@ -130,11 +131,45 @@ namespace FFXU.Runtime.UI
             }
         }
 
+        /// <summary>
+        /// Lane B349: appends directional keep-out rectangles of all visible battle HUD panels (CTB bar pushes left,
+        /// party HP / command menu / tabs / help box push up, camera bar and enemy OD fallback push down) into
+        /// <paramref name="into"/> without allocating.
+        /// </summary>
+        public static void CollectKeepOuts(VisualElement layer, List<HudKeepOut> into)
+        {
+            if (layer == null || into == null) return;
+            var hud = Current;
+            if (hud != null && hud.Shown)
+            {
+                AddKeepOut(layer, hud._bar?.RootElement, HudAvoidDir.Left, into);
+                AddKeepOut(layer, hud._party, HudAvoidDir.Up, into);
+                AddKeepOut(layer, hud._enemyOd, HudAvoidDir.Down, into);
+            }
+            var camBound = BattleCameraBar.DrawnBound;
+            if (camBound.width > 1f && camBound.height > 1f)
+            {
+                var r = layer.WorldToLocal(camBound);
+                if (r.width > 1f && r.height > 1f) into.Add(new HudKeepOut(r, HudAvoidDir.Down, screenEdge: true));
+            }
+            var menu = Ui.Instance?.Battle;
+            if (menu != null)
+            {
+                AddKeepOut(layer, menu.Panel, HudAvoidDir.Up, into);
+                AddKeepOut(layer, menu.TabsElement, HudAvoidDir.Up, into);
+                AddKeepOut(layer, menu.HelpBox, HudAvoidDir.Up, into);
+            }
+        }
+
+        private static void AddKeepOut(VisualElement layer, VisualElement el, HudAvoidDir dir, List<HudKeepOut> into)
+        {
+            if (HudAvoidance.TryElementRect(el, layer, out Rect r))
+                into.Add(new HudKeepOut(r, dir, screenEdge: true));
+        }
+
         private static void AddElement(VisualElement layer, VisualElement el, List<Rect> into)
         {
-            if (el == null || el.panel == null || el.resolvedStyle.display == DisplayStyle.None) return;
-            var b = el.worldBound;
-            if (b.width > 1f && b.height > 1f) into.Add(layer.WorldToLocal(b));
+            if (HudAvoidance.TryElementRect(el, layer, out Rect r)) into.Add(r);
         }
         /// <summary>For the cost check: the bar and its avatars off, and the time and allocations of their code.</summary>
         internal bool BarEnabled = true;

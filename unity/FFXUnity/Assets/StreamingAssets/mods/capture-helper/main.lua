@@ -1,51 +1,72 @@
 -- Capture helper (FFXU's own Lua mod, API 13): in battle, while one of the first three party members has a Capture
--- weapon, floats "Captured x/10" over each living enemy that is a monster arena fiend with fewer than 10 captures.
--- Fiends at 10 and enemies the arena doesn't list show nothing. Purely event-driven (battle_start, enemies_changed,
--- captures_changed, battle_end, room_enter): no per-update work while labels are shown.
+-- weapon, shows a compact left-side panel listing each living arena fiend species in the fight with fewer than 10
+-- captures ("<Name>  x/10"), kept clear of fiend bars, command menu, and minimap at 16:9 and 21:9. Fiends at 10
+-- and enemies the arena doesn't list show nothing. Purely event-driven (battle_start, enemies_changed,
+-- captures_changed, battle_end, room_enter): no per-update work while shown.
 
-local shown = {} -- window id -> the text it shows
+local last_key = nil
 
-local function close_all()
-  for id in pairs(shown) do
-    ffxu.ui.close(id)
-    shown[id] = nil
+local function close_panel()
+  if last_key ~= nil then
+    ffxu.ui.close("capture")
+    last_key = nil
   end
+end
+
+local function base_name(e)
+  local name = e.name or "?"
+  local letter = e.letter
+  if letter and letter ~= "" then
+    local suffix = " " .. letter
+    if name:sub(-#suffix) == suffix then
+      return name:sub(1, #name - #suffix)
+    end
+  end
+  return name
 end
 
 local function refresh()
   local s = ffxu.state
   if not s.battle or not s.capture.ready then
-    close_all()
+    close_panel()
     return
   end
   local max = s.arena.max
-  local want = {}
+  local seen = {}
+  local items = {}
+  local parts = {}
   for _, e in ipairs(s.enemies) do
     local n = e.captures
     if not e.dead and n ~= nil and n < max then
-      local id = "cap" .. e.index
-      local text = "Captured " .. n .. "/" .. max
-      want[id] = true
-      if shown[id] ~= text then
-        shown[id] = text
-        ffxu.ui.window(id, {
-          follow = e.index,
-          area = "full",
-          y = -8,
-          show = "battle",
-          items = {
-            { "text", text, size = 14, color = n == 0 and "gold" or "text", align = "center" },
-          },
-        })
+      local key = e.arena_id ~= nil and ("a" .. e.arena_id) or ("i" .. e.index)
+      if not seen[key] then
+        seen[key] = true
+        local name = base_name(e)
+        local val = n .. "/" .. max
+        items[#items + 1] = {
+          "row", name, val,
+          id = key,
+          color = n == 0 and "gold" or "text",
+        }
+        parts[#parts + 1] = key .. "=" .. name .. ":" .. val
       end
     end
   end
-  for id in pairs(shown) do
-    if not want[id] then
-      ffxu.ui.close(id)
-      shown[id] = nil
-    end
+  if #items == 0 then
+    close_panel()
+    return
   end
+  local key = table.concat(parts, "|")
+  if key == last_key then return end
+  last_key = key
+  ffxu.ui.window("capture", {
+    title = "Capture",
+    anchor = "top_left",
+    y = 56,
+    width = 230,
+    show = "battle",
+    items = items,
+  })
 end
 
 -- The first update syncs what is already running when the mod loads or reloads, then unregisters itself.
@@ -58,5 +79,5 @@ ffxu.on("update", first)
 ffxu.on("battle_start", refresh)
 ffxu.on("enemies_changed", refresh)
 ffxu.on("captures_changed", refresh)
-ffxu.on("battle_end", close_all)
+ffxu.on("battle_end", close_panel)
 ffxu.on("room_enter", refresh)

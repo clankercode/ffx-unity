@@ -1453,26 +1453,30 @@ end)", Toml("lt", 9));
             _state.CaptureReady = true;
             _state.Update = 3;
             host.Fire(ModEvent.CapturesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(2), "20 and 21; 22 is at 10, 23 isn't an arena fiend");
-            var w20 = Window(host, "capture-helper", "cap20");
-            var w21 = Window(host, "capture-helper", "cap21");
-            Assert.That(w20.Follow, Is.EqualTo(20));
-            Assert.That(w20.Show, Is.EqualTo(ModShow.Battle));
-            Assert.That(w20.Items[0].Text, Is.EqualTo("Captured 0/10"));
-            Assert.That(w21.Items[0].Text, Is.EqualTo("Captured 7/10"));
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(1), "single left-side capture panel for all uncompleted arena fiends");
+            var cap = Window(host, "capture-helper", "capture");
+            Assert.That(cap, Is.Not.Null);
+            Assert.That(cap.Follow, Is.EqualTo(-1), "anchored panel, never overlapping enemy HP bars");
+            Assert.That(cap.Anchor, Is.EqualTo(ModAnchor.TopLeft));
+            Assert.That(cap.Show, Is.EqualTo(ModShow.Battle));
+            Assert.That(cap.Count, Is.EqualTo(2), "20 and 21; 22 is at 10, 23 isn't an arena fiend");
+            Assert.That(cap.Items[0].Text, Is.EqualTo("E20"));
+            Assert.That(cap.Items[0].Value, Is.EqualTo("0/10"));
+            Assert.That(cap.Items[1].Text, Is.EqualTo("E21"));
+            Assert.That(cap.Items[1].Value, Is.EqualTo("7/10"));
 
-            // 21 is captured: its label counts up; at 10 it goes
+            // 21 is captured: its row counts up; at 10 it drops from the panel
             var e21 = _state.Battlers[1];
             e21.Captures = 8; _state.Battlers[1] = e21;
             _state.Update = 4;
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(Window(host, "capture-helper", "cap21").Items[0].Text, Is.EqualTo("Captured 8/10"));
+            Assert.That(Window(host, "capture-helper", "capture").Items[1].Value, Is.EqualTo("8/10"));
             e21.Captures = 10; _state.Battlers[1] = e21;
             _state.Update = 5;
             host.Fire(ModEvent.EnemiesChanged);
-            Assert.That(Window(host, "capture-helper", "cap21"), Is.Null, "a fiend at 10 shows nothing");
+            Assert.That(Window(host, "capture-helper", "capture").Count, Is.EqualTo(1), "a fiend at 10 drops from the panel");
 
-            // a dead enemy loses its label; the weapon coming off clears the rest
+            // a dead enemy drops from the panel; the weapon coming off clears the rest
             var e20 = _state.Battlers[0];
             e20.Dead = true; _state.Battlers[0] = e20;
             _state.Update = 6;
@@ -1485,7 +1489,7 @@ end)", Toml("lt", 9));
             _state.CaptureReady = false;
             _state.Update = 8;
             host.Fire(ModEvent.CapturesChanged);
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "no labels once the Capture weapon is gone");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "panel hides once the Capture weapon is gone");
 
             _state.CaptureReady = true;
             _state.Update = 9;
@@ -1493,7 +1497,7 @@ end)", Toml("lt", 9));
             Assert.That(mod.OpenWindows.Count, Is.EqualTo(1));
             _state.Battle = false;
             host.Fire(ModEvent.BattleEnd, 3.0, "won");
-            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "battle_end clears every label");
+            Assert.That(mod.OpenWindows.Count, Is.EqualTo(0), "battle_end closes the panel");
         }
 
         private static string Toml2(string id, string extra = "") => Toml(id, 2, extra);
