@@ -1173,6 +1173,27 @@ end)
                 "vanished overkilled fiend must emit overkill float");
             Assert.That(fFiend.Value, Is.EqualTo(9999));
             Assert.That(fFiend.BaseScale, Is.EqualTo(14.5f / 21f).Within(0.01f));
+
+            // 6. Delayed g_BtlNumbers damage arriving after HP hits 0 with overkill=true refines the float from remaining HP (125) to true dealt (268) without duplicating
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Dingo", MonsterId = 0x1000 + 1, Hp = 125, MaxHp = 125, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.5f, Depth = 10f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(30.0);
+
+            _state.Battlers[0] = new ModBattler { Index = 20, Enemy = true, Name = "Dingo", MonsterId = 0x1000 + 1, Hp = 0, MaxHp = 125, Dead = true, Overkill = true, Revealed = true, OnScreen = true, X = 0.5f, Y = 0.5f, Depth = 10f };
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(30.05);
+            Assert.That(view.TryFindLiveFloat("boss-bars", 30.06, out var fInit, ModHudFloatKind.Overkill), Is.True);
+            Assert.That(fInit.Value, Is.EqualTo(125));
+
+            host.Fire(ModEvent.Damage, 20, 268, "hp");
+            host.Fire(ModEvent.Damage, 20, 0, "overkill");
+            host.Fire(ModEvent.Update);
+            view.SyncAndConsumeForTest(30.12);
+            Assert.That(view.LiveFloatCount(30.15), Is.EqualTo(1), "late damage refinement must update in-place without spawning a duplicate float");
+            Assert.That(view.TryFindLiveFloat("boss-bars", 30.15, out var fRefined, ModHudFloatKind.Overkill), Is.True);
+            Assert.That(fRefined.Value, Is.EqualTo(268), "late damage popup must refine killing blow from remaining HP to dealt damage");
         }
 
         [Test]

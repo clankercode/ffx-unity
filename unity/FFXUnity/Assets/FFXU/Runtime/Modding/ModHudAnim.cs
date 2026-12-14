@@ -942,15 +942,25 @@ namespace FFXU.Modding
                     && (newest < 0 || _s[i].Born > _s[newest].Born))
                     newest = i;
             }
-            // Late overkill promotion: upgrade a freshly spawned plain Kill slot in-place without doubling its value.
-            if (kind == ModHudFloatKind.Overkill && newest >= 0 && _s[newest].Kind == ModHudFloatKind.Kill
-                && (promote ? now - _s[newest].Last <= 0.60 : (now - _s[newest].Last <= 0.25 && Math.Abs(_s[newest].Value) == Math.Abs(value))))
+            // Late overkill promotion or late killing-blow damage refinement (when g_BtlNumbers lands a few ticks after HP hits 0):
+            // update the live Kill/Overkill slot in-place without spawning a duplicate float.
+            if (newest >= 0
+                && (_s[newest].Kind == ModHudFloatKind.Kill || _s[newest].Kind == ModHudFloatKind.Overkill)
+                && (kind == ModHudFloatKind.Kill || kind == ModHudFloatKind.Overkill)
+                && (promote
+                    ? now - _s[newest].Last <= 0.80
+                    : (kind == ModHudFloatKind.Overkill && _s[newest].Kind == ModHudFloatKind.Kill
+                       && now - _s[newest].Last <= 0.25 && Math.Abs(_s[newest].Value) == Math.Abs(value))))
             {
-                _s[newest].Kind = ModHudFloatKind.Overkill;
-                _s[newest].KillAt = now;
-                _s[newest].Last = now;
-                _s[newest].OverkillStyle = overkillStyle;
-                if (Math.Abs(value) > Math.Abs(_s[newest].Value)) _s[newest].Value = value;
+                if (kind == ModHudFloatKind.Overkill && _s[newest].Kind != ModHudFloatKind.Overkill)
+                {
+                    _s[newest].Kind = ModHudFloatKind.Overkill;
+                    _s[newest].KillAt = now;
+                    _s[newest].Last = now;
+                    _s[newest].OverkillStyle = overkillStyle;
+                }
+                if (Math.Abs(value) > Math.Abs(_s[newest].Value))
+                    _s[newest].Value = value;
                 return;
             }
             if (newest >= 0 && !promote && now - _s[newest].Last <= MergeSec)
@@ -1095,7 +1105,7 @@ namespace FFXU.Modding
 
         public struct Entry
         {
-            public string ModId;
+            public string ModId, GroupId, ChannelKey;
             public HudFloatChannel Channel;
             public Rect DrawnRect;
             public float Scale, DefAx, DefAy;
@@ -1107,7 +1117,8 @@ namespace FFXU.Modding
         public int Capacity => MaxDetached;
         public ref Entry At(int index) => ref _entries[index];
 
-        public void Detach(string modId, HudFloatChannel channel, Rect drawnRect, float scale, float defAx, float defAy, double now)
+        public void Detach(string modId, HudFloatChannel channel, Rect drawnRect, float scale, float defAx, float defAy, double now,
+            string groupId = "", string channelKey = "")
         {
             if (channel == null || channel.Remaining(now) <= 0.0) return;
             int pick = -1;
@@ -1126,6 +1137,8 @@ namespace FFXU.Modding
             _entries[pick] = new Entry
             {
                 ModId = modId ?? "",
+                GroupId = groupId ?? "",
+                ChannelKey = channelKey ?? "",
                 Channel = channel,
                 DrawnRect = drawnRect,
                 Scale = scale > 0f ? scale : 1f,
@@ -1133,6 +1146,24 @@ namespace FFXU.Modding
                 DefAy = defAy,
                 Active = true,
             };
+        }
+
+        public bool TryPromote(string modId, string groupId, string channelKey, int value, ModHudFloatKind kind,
+            int overkillStyle, float baseScale, float ax, float ay, double now)
+        {
+            for (int i = 0; i < MaxDetached; i++)
+            {
+                ref var e = ref _entries[i];
+                if (!e.Active || e.Channel == null || e.Channel.Remaining(now) <= 0.0) continue;
+                if (string.Equals(e.ModId, modId, StringComparison.Ordinal)
+                    && string.Equals(e.GroupId, groupId, StringComparison.Ordinal)
+                    && string.Equals(e.ChannelKey, channelKey, StringComparison.Ordinal))
+                {
+                    e.Channel.Spawn(value, kind, overkillStyle, baseScale, ax, ay, now, promote: true);
+                    return true;
+                }
+            }
+            return false;
         }
 
         public void Prune(double now)

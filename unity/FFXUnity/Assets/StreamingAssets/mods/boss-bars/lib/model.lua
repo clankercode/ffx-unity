@@ -236,7 +236,42 @@ local function make_bar(a, scene, is_main)
     kill_seq = 0,
     kill_shown = 0,
     kill_overkill = false,
+    kill_from_dmg = false,
   }
+end
+
+local function emit_late_kill_update(st, rec, slot, role_tag, ok_now, revealed)
+  local dealt = st.dmg_accum[slot] or 0
+  if dealt <= 0 and not (ok_now and not rec.kill_overkill) then return false end
+  st.dmg_accum[slot] = 0
+  st.overkill_seen[slot] = nil
+  local upgraded = false
+  if dealt > 0 then
+    if not rec.kill_from_dmg then
+      rec.kill_from_dmg = true
+      if dealt > (rec.kill_shown or 0) then
+        rec.kill_shown = dealt
+        upgraded = true
+      end
+    else
+      rec.kill_shown = (rec.kill_shown or 0) + dealt
+      upgraded = true
+    end
+  end
+  if ok_now and not rec.kill_overkill then
+    rec.kill_overkill = true
+    upgraded = true
+  end
+  if not upgraded then return false end
+  st.events[#st.events + 1] = {
+    type = rec.kill_overkill and "overkill" or "kill",
+    role = role_tag,
+    slot = slot,
+    value = rec.kill_shown or 0,
+    revealed = revealed,
+    promote = true,
+  }
+  return true
 end
 
 local function observe_bar(st, bar, by_slot, is_main, role_tag)
@@ -256,6 +291,7 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
       bar.kill_seq = bar.kill_seq + 1
       bar.kill_shown = shown
       bar.kill_overkill = ok_seen
+      bar.kill_from_dmg = dealt > 0
       st.events[#st.events + 1] = {
         type = ok_seen and "overkill" or "kill",
         role = role_tag,
@@ -265,19 +301,11 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
       }
       return true
     end
-    -- Late overkill popup arriving one or two ticks after a vanished kill promotes the live kill float.
-    if bar.hp <= 0 and bar.kill_seq > 0 and not bar.kill_overkill and ok_seen then
-      st.overkill_seen[bar.slot] = nil
-      bar.kill_overkill = true
-      st.events[#st.events + 1] = {
-        type = "overkill",
-        role = role_tag,
-        slot = bar.slot,
-        value = bar.kill_shown,
-        revealed = bar.revealed,
-        promote = true,
-      }
-      return true
+    -- Late overkill or late g_BtlNumbers damage arriving after a vanished kill updates the live float in place.
+    if bar.hp <= 0 and bar.kill_seq > 0 then
+      if emit_late_kill_update(st, bar, bar.slot, role_tag, ok_seen, bar.revealed) then
+        return true
+      end
     end
     if bar.present then
       bar.present = false
@@ -305,10 +333,12 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
   local targeted = a.targeted == true
   local ok_seen = st.overkill_seen[bar.slot] == true
   local ok_now = (a.overkill == true) or ok_seen
-  local late_ok = bar.hp <= 0 and hp <= 0 and bar.kill_seq > 0 and not bar.kill_overkill and ok_now
+  local pending_dealt = st.dmg_accum[bar.slot] or 0
+  local late_update = bar.hp <= 0 and hp <= 0 and bar.kill_seq > 0
+    and ((not bar.kill_overkill and ok_now) or pending_dealt > 0)
   local changed = (hp ~= bar.hp) or (max_hp ~= bar.max_hp) or (not bar.present)
     or (stage ~= bar.stage) or (revealed ~= bar.revealed) or (targeted ~= bar.targeted)
-    or late_ok
+    or late_update
 
   if not changed then return false end
 
@@ -317,7 +347,7 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
   if hp ~= bar.hp or max_hp ~= bar.max_hp then
     st.dmg_accum[bar.slot] = 0
   end
-  if ok_seen then
+  if ok_seen and not late_update then
     st.overkill_seen[bar.slot] = nil
   end
 
@@ -329,6 +359,7 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
     bar.kill_seq = bar.kill_seq + 1
     bar.kill_shown = shown
     bar.kill_overkill = ok_now
+    bar.kill_from_dmg = dealt > 0
     st.events[#st.events + 1] = {
       type = bar.kill_overkill and "overkill" or "kill",
       role = role_tag,
@@ -336,16 +367,8 @@ local function observe_bar(st, bar, by_slot, is_main, role_tag)
       value = shown,
       revealed = revealed or bar.revealed,
     }
-  elseif late_ok then
-    bar.kill_overkill = true
-    st.events[#st.events + 1] = {
-      type = "overkill",
-      role = role_tag,
-      slot = bar.slot,
-      value = bar.kill_shown,
-      revealed = revealed or bar.revealed,
-      promote = true,
-    }
+  elseif late_update then
+    emit_late_kill_update(st, bar, bar.slot, role_tag, ok_now, revealed or bar.revealed)
   elseif not new_max then
     local delta = hp - prev_hp
     if delta < 0 then
@@ -630,6 +653,7 @@ function M.update(st, enemies, now_ms)
           prev.kill_seq = (prev.kill_seq or 0) + 1
           prev.kill_shown = shown
           prev.kill_overkill = ok_now
+          prev.kill_from_dmg = dealt > 0
           st.events[#st.events + 1] = {
             type = ok_now and "overkill" or "kill",
             role = "fiend",
@@ -642,25 +666,16 @@ function M.update(st, enemies, now_ms)
         prev.live = false
         prev.targeted = false
         changed = true
-      elseif prev and not prev.live and prev.monster_id == a.monster_id
-          and (prev.kill_seq or 0) > 0 and not prev.kill_overkill
-          and ((a.overkill == true) or (st.overkill_seen[a.slot] == true)) then
-        st.overkill_seen[a.slot] = nil
-        prev.kill_overkill = true
-        st.events[#st.events + 1] = {
-          type = "overkill",
-          role = "fiend",
-          slot = a.slot,
-          value = prev.kill_shown or 0,
-          revealed = (a.revealed == true) or prev.revealed,
-          promote = true,
-        }
-        changed = true
+      elseif prev and not prev.live and prev.monster_id == a.monster_id and (prev.kill_seq or 0) > 0 then
+        local ok_now = (a.overkill == true) or (st.overkill_seen[a.slot] == true)
+        if emit_late_kill_update(st, prev, a.slot, "fiend", ok_now, (a.revealed == true) or prev.revealed) then
+          changed = true
+        end
       end
     end
   end
 
-  -- Mark any vanished fiends as non-live (or promote a vanished fiend's recent kill on late overkill)
+  -- Mark any vanished fiends as non-live (or refine/promote a vanished fiend's recent kill on late damage/overkill)
   for slot, f in pairs(st.fiends) do
     if f.live and not active_slots[slot] then
       local dealt = st.dmg_accum[slot] or 0
@@ -672,6 +687,7 @@ function M.update(st, enemies, now_ms)
         f.kill_seq = (f.kill_seq or 0) + 1
         f.kill_shown = shown
         f.kill_overkill = ok_seen
+        f.kill_from_dmg = dealt > 0
         st.events[#st.events + 1] = {
           type = ok_seen and "overkill" or "kill",
           role = "fiend",
@@ -684,18 +700,11 @@ function M.update(st, enemies, now_ms)
       f.live = false
       f.targeted = false
       changed = true
-    elseif not f.live and (f.kill_seq or 0) > 0 and not f.kill_overkill and st.overkill_seen[slot] then
-      st.overkill_seen[slot] = nil
-      f.kill_overkill = true
-      st.events[#st.events + 1] = {
-        type = "overkill",
-        role = "fiend",
-        slot = slot,
-        value = f.kill_shown or 0,
-        revealed = f.revealed,
-        promote = true,
-      }
-      changed = true
+    elseif not f.live and (f.kill_seq or 0) > 0 then
+      local ok_seen = st.overkill_seen[slot] == true
+      if emit_late_kill_update(st, f, slot, "fiend", ok_seen, f.revealed) then
+        changed = true
+      end
     end
   end
 
