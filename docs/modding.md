@@ -38,7 +38,7 @@ tables, multi-line strings or `[[arrays of tables]]`.
 id = "hello-ffxu"        # required: lowercase letters, digits, - and _ (64 at most), and the folder's name
 name = "Hello FFXU"      # required: shown on the Mods page
 version = "1.0.0"        # required: any text
-api = 1                  # required: the mod API it needs (this FFXU runs 14; a higher number is refused)
+api = 1                  # required: the mod API it needs (this FFXU runs 15; a higher number is refused)
 entry = "main.lua"       # optional, main.lua by default: a .lua file inside the folder
 enabled = true           # optional, true by default: on until the player switches it
 keep_store = false       # optional (API 2): save ffxu.store beside settings.json, read at the next start
@@ -102,7 +102,7 @@ Everything is in the global table `ffxu`, which is read-only, as are its tables.
 
 | Name | Since | What it does |
 | --- | --- | --- |
-| `ffxu.api` | 1 | the API version this FFXU runs (14) |
+| `ffxu.api` | 1 | the API version this FFXU runs (15) |
 | `ffxu.id`, `ffxu.name`, `ffxu.version` | 1 | the mod's own, from `mod.toml` |
 | `ffxu.log(...)` | 1 | a line in the player log, `[mod <id>] text` (arguments joined by tabs) |
 | `ffxu.on(event, fn)` | 1 | calls `fn` on each `event` (below); several handlers run in the order added |
@@ -150,6 +150,7 @@ read the update. They never run during a reload or while another mod runs.
 | `leader.x`, `.y`, `.z` | 1 | the leader's position in the field (nil when there is none) |
 | `lightning` | 9 | the Thunder Plains' lightning dodges: `known`, `strikes`, `dodged`, `best`, `streak` (see [API version 9](#api-version-9)) |
 | `kimahri` | 10 | Kimahri's party/battle status and learnt Ronso Rages: `joined`, `in_battle`, `rages` (see [API version 10](#api-version-10)) |
+| `sensor`, `no_overkill` | 15 | in battle: whether party Sensor is active and whether the battle forbids overkills (false outside battle; see [API version 15](#api-version-15)) |
 
 A party member's `index` is the character (0 Tidus, 1 Yuna, ...); in a battle its HP and MP are the live values.
 `#ffxu.state.party`, `#ffxu.state.battlers`, `ipairs` and `pairs` work on the read-only tables as on plain ones.
@@ -276,6 +277,8 @@ is empty. `ffxu.state.enemies` (API 2) lists the same tables, enemies only.
 | `limit_bar` | (API 11) true when the game's enemy Overdrive gauge flag is active for this foe (boss aeons and rival aeons, for instance); false for ordinary enemies and party members |
 | `limit`, `limit_max` | (API 11) Overdrive gauge value and maximum; always present for party members, present for an enemy only while `limit_bar` is true (else nil) |
 | `arena_id`, `captures` | (API 13) an enemy's monster arena list row (0-based) and that fiend's capture count (0..10); nil for enemies the arena doesn't list and for party members |
+| `monster_id`, `raw_hp`, `raw_max_hp`, `overkill`, `targeted`, `depth` | (API 14) monster id (`0x1000 + mNNN`), always-available HP/Max HP (ignore Sensor), overkill flag/spent boolean, cursor target flag, and camera depth |
+| `scanned`, `overkill_threshold`, `raw_overkill_threshold`, `overkill_left`, `raw_overkill_left`, `raw_mp`, `raw_max_mp`, `raw_limit`, `raw_limit_max` | (API 15) Scan flag, Sensor-gated and always-available overkill threshold/remaining counter, and always-available MP/Overdrive twins (see [API version 15](#api-version-15)) |
 
 ### Events (API 2)
 
@@ -789,6 +792,75 @@ Peers with R7 threat switching), helper plates, anchored fiend plates with crowd
 floating damage/kill/overkill cues. Its Settings › Mods rows include **HP visibility** (`Show all HP` or
 `Only with Sensor/Scan`, which keeps the name, frame, and phase marks while hiding fill and numbers on unscanned foes).
 
+## API version 15
+
+`api = 15` in `mod.toml` (lane B328, lua-overkill). Everything in API 1 to 14 stays. API 1 to 14 mods see none of
+this. API 15 gives mods every enemy's overkill threshold and live overkill counter (both always-available and
+Sensor-gated), reports whether Sensor or `NO_OVERKILL` is active, adds per-enemy `scanned`, and completes the `raw_*`
+set so every gated battler number has an always-available twin.
+
+### Battle-wide Sensor and overkill flags
+
+- `ffxu.state.sensor`: `true` in battle when a party member or aeon has active Sensor (or always-on Sensor is enabled;
+  `SensorState.PartySensor`), `false` otherwise.
+- `ffxu.state.no_overkill`: `true` in battle when the battle's `NO_OVERKILL` flag is set (no kill can count as an
+  overkill), `false` otherwise.
+
+### Per-battler visibility and overkill fields
+
+- `scanned`: `true` when Scan has been cast on this battler (`+0x616` bit 0 or the Scan window); `revealed` remains
+  `true` when either Sensor (on a non-hidden fiend) or Scan has shown the enemy (and always `true` for party members).
+- `overkill` (API 14, unchanged): boolean — `true` when the enemy was killed with an overkill (`+0xf5f`) or the
+  current action has spent its threshold.
+- `raw_overkill_threshold`: always-available number (ignores Sensor) — the enemy's overkill threshold (`+0x5a4`, the
+  HP damage the killing action must deal in all); `0` when `ffxu.state.no_overkill` is true, when the threshold is not
+  positive, or for party members.
+- `raw_overkill_left`: always-available number (ignores Sensor) — the live overkill counter (`+0xf60`, clamped to
+  `>= 0`), i.e. how much HP damage the current action still needs to trigger overkill (`0` once reached, under
+  `NO_OVERKILL`, or for party members). Note that FFX resets `+0xf60` back to `+0x5a4` at the start of each action that
+  hits the enemy; between actions it holds the previous action's leftover.
+- `overkill_threshold`, `overkill_left`: Sensor-gated twins of the above — `nil` for an enemy while `revealed` is
+  `false` (matching `hp`, `max_hp`, `mp`, `max_mp`), and equal to the raw numbers once revealed (or for party members).
+
+### Gated vs. always-available (`raw_*`) battler numbers
+
+Every gated battler number now follows one naming rule: `<name>` respects FFX's visibility gate (`revealed` for
+Sensor/Scan, or `limit_bar` for enemy Overdrive gauges) and reads `nil` when hidden; `raw_<name>` is always a number
+and ignores Sensor / `limit_bar`.
+
+| Value | Gated (`nil` when hidden) | Always available (ignores gate) | Gate | Since (gated / raw) |
+| --- | --- | --- | --- | --- |
+| Current HP | `hp` | `raw_hp` | `revealed` (Sensor or Scan) | API 1 / API 14 |
+| Max HP | `max_hp` | `raw_max_hp` | `revealed` (Sensor or Scan) | API 1 / API 14 |
+| Current MP | `mp` | `raw_mp` | `revealed` (Sensor or Scan) | API 1 / API 15 |
+| Max MP | `max_mp` | `raw_max_mp` | `revealed` (Sensor or Scan) | API 1 / API 15 |
+| Overkill threshold | `overkill_threshold` | `raw_overkill_threshold` | `revealed` (Sensor or Scan) | API 15 / API 15 |
+| Overkill damage left | `overkill_left` | `raw_overkill_left` | `revealed` (Sensor or Scan) | API 15 / API 15 |
+| Overdrive gauge | `limit` | `raw_limit` | `limit_bar` (party always shown) | API 11 / API 15 |
+| Overdrive max | `limit_max` | `raw_limit_max` | `limit_bar` (party always shown) | API 11 / API 15 |
+
+Notes on other battler info:
+
+- `statuses` (API 11) is already always available (ungated); mods that want Sensor-gated statuses can check `b.revealed`.
+- Live per-battler elemental affinities are not yet exposed on `ffxu.state.battlers` (static base affinities are
+  available via API 3's `ffxu.data.monster(b.monster_id - 0x1000).elements`).
+
+```lua
+-- Show overkill thresholds: respect Sensor when enabled, or always read raw_overkill_threshold
+ffxu.on("update", function()
+  if not ffxu.state.battle or ffxu.state.no_overkill then return end
+  for _, e in ipairs(ffxu.state.enemies) do
+    local shown = e.overkill_threshold       -- nil unless Sensor or Scan revealed this foe
+    local always = e.raw_overkill_threshold  -- always a number (ignores Sensor)
+    if always > 0 then
+      ffxu.log(string.format("%s: sensor=%s revealed=%s scanned=%s shown=%s raw=%d left=%d",
+        e.name, tostring(ffxu.state.sensor), tostring(e.revealed), tostring(e.scanned),
+        tostring(shown), always, e.raw_overkill_left))
+    end
+  end
+end)
+```
+
 ## Live reload
 
 A file watcher notes a change to any file in a mod's folder (the player's and the bundled one); a poll of each mod folder every 2 s stands behind it,
@@ -829,6 +901,10 @@ end)
 
 ## Checks
 
+- EditMode `ModHostApi15OverkillTests` (API 15, `ModHostApi15OverkillTests.cs`): 88-byte FXBV parsing (overkill
+  threshold/left, `SensorHidden` bit, `BitScan`, and 80-byte backward compatibility), a Lua test mod reading all API 15
+  fields across unrevealed / Sensor / Scan / overkill / `NO_OVERKILL` transitions, API 14 isolation and read-only
+  enforcement, and 0-allocation steady frames (`AllocCounter`) with head-motion parity against API 14.
 - EditMode `ModdingTests` (API 12, `ModdingApi12Tests.cs`): `ffxu.menu.action` (add, replace, run, its argument checks
   and its cap), `ffxu.menu.remove`, a failing action, `ffxu.cheats.grant_ap` refused without `cheats = true`, refused
   with Allow cheat mods off (one log line, one toast, nothing sent), queued with both and answered (callback, log, toast),

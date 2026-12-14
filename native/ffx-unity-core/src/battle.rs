@@ -268,7 +268,8 @@ pub struct Battler {
     pub tick: u8,
     /// Lane B320: extra per-battler flags (wire byte 11, previously padding 0):
     /// bit 0 (`0x01`) overkill flag (`+0xf5f != 0`), bit 1 (`0x02`) overkill
-    /// threshold spent (`+0x5a4 > 0 && +0xf60 <= 0 && NO_OVERKILL == 0`).
+    /// threshold spent (`+0x5a4 > 0 && +0xf60 <= 0 && NO_OVERKILL == 0`),
+    /// bit 2 (`0x04`, lane B328) hidden from Sensor (`MsMenuCheckChrLook == 0`).
     pub extra_flags: u8,
     /// Its name in the game's encoding (`MsGetRamChrName`, `+0x540`).
     pub name: Vec<u8>,
@@ -294,6 +295,13 @@ pub struct Battler {
     /// - bits 12..25: `+0x608..=+0x614` nonzero duration counters (Sleep..Slow)
     /// - bits 25..40: `+0x616` extra status bits (Scan..Doom)
     pub status_mask: u64,
+    /// Lane B328: monster overkill threshold (`+0x5a4`), 0 under `NO_OVERKILL`,
+    /// when non-positive, or for party actors.
+    pub overkill_threshold: i32,
+    /// Lane B328: live overkill damage still needed by the current action
+    /// (`+0xf60`, clamped to `>= 0`), 0 once spent, under `NO_OVERKILL`,
+    /// when threshold is not positive, or for party actors.
+    pub overkill_left: i32,
 }
 
 /// A battler's head and feet as its model's points give them (field space,
@@ -703,6 +711,7 @@ fn not_a_target(index: u32, cursor: u8, id: u16) -> bool {
 fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
     let chars: u32 = mem.read(CHR_ARRAY);
     let count = mem.read::<i32>(CHR_COUNT).clamp(0, 256).cast_unsigned();
+    let no_overkill = ffx_battle::death::bridge::NO_OVERKILL.get(mem) != 0;
     (0..ACTORS)
         .filter_map(|i| {
             let a = ms_get_chr(mem, i);
@@ -747,14 +756,23 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
             let (icon_type, icon_number, ctb) = (b(0x5c2), b(0x5c3), b(0x65c));
             let tick = ffx_battle::damage::bridge::ms_get_next_ctb(mem, a, 1, 0, 0);
             let mut extra_flags = 0u8;
+            let mut overkill_threshold = 0i32;
+            let mut overkill_left = 0i32;
             if i >= FIRST_MONSTER {
                 if mem.read::<u8>(a.wrapping_add(0xf5f)) != 0 {
                     extra_flags |= 1;
                 }
                 let threshold = mem.read::<i32>(a.wrapping_add(0x5a4));
                 let counter = mem.read::<i32>(a.wrapping_add(0xf60));
-                if threshold > 0 && counter <= 0 && ffx_battle::death::bridge::NO_OVERKILL.get(mem) == 0 {
-                    extra_flags |= 2;
+                if !no_overkill && threshold > 0 {
+                    overkill_threshold = threshold;
+                    overkill_left = counter.max(0);
+                    if counter <= 0 {
+                        extra_flags |= 2;
+                    }
+                }
+                if ffx_battle::flow::bridge::ms_menu_check_chr_look(mem, i) == 0 {
+                    extra_flags |= 4;
                 }
             }
             Some(Battler {
@@ -773,6 +791,8 @@ fn battlers(mem: &mut impl Mem) -> Vec<Battler> {
                 left: 0,
                 head: head(mem, chara),
                 status_mask,
+                overkill_threshold,
+                overkill_left,
             })
         })
         .collect()
@@ -1302,7 +1322,7 @@ fn water<M: Mem>(mem: &M, battle: bool) -> u8 {
 pub const MAGIC: u32 = u32::from_le_bytes(*b"FXBV");
 pub const VERSION: u16 = 6;
 const HEADER: usize = 76;
-const BATTLER: usize = 80;
+const BATTLER: usize = 88;
 const GEAR: usize = 8;
 const CELL: usize = 12;
 /// Lane B80: a piece of the gear comparison, and the block (4 bytes, then
@@ -1407,6 +1427,8 @@ pub fn encode(v: &View) -> Vec<u8> {
             b.extend(v.to_le_bytes());
         }
         b.extend(x.status_mask.to_le_bytes());
+        b.extend(x.overkill_threshold.to_le_bytes());
+        b.extend(x.overkill_left.to_le_bytes());
         debug_assert_eq!(b.len(), start + BATTLER);
     }
     for t in v.turns.iter().chain(&v.preview_turns) {
@@ -2048,7 +2070,7 @@ mod tests {
         assert_eq!(u16::from_le_bytes([b[6], b[7]]) as usize, HEADER);
         assert_eq!((b[12], b[13], b[14], b[15]), (1, 1, 0, 3));
         assert_eq!(u32::from_le_bytes(b[16..20].try_into().unwrap()), 1 << 20);
-        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 80, 18));
+        assert_eq!((b[30], b[31], b[40], b[41]), (4, 32, 88, 18));
         assert_eq!(
             b.len(),
             HEADER + 4 * BATTLER + 8 * TURNS + 12 * 18 + 4 * WINDOW_ROWS
@@ -2960,5 +2982,71 @@ mod tests {
         // Outside battle: scene is 0
         m.put(0x0112_a8e0, &[0]);
         assert_eq!(read(&m, 103, &mut Overkills::default()).scene, 0);
+    }
+
+    #[test]
+    fn overkill_threshold_left_no_overkill_party_and_sensor_hidden() {
+        let m = battle();
+
+        // Party member 0: even if +0x5a4/+0xf60/+0x5b8 hold non-zero data, party actors read 0
+        let p0 = TOP;
+        m.put(p0 + 0x5a4, &999i32.to_le_bytes());
+        m.put(p0 + 0xf60, &444i32.to_le_bytes());
+        m.put(p0 + 0x5b8, &[8]);
+
+        // Monster 20: active threshold 500, partial counter 200
+        let mon20 = TOP + 20 * SIZE;
+        m.put(mon20 + 0x5a4, &500i32.to_le_bytes());
+        m.put(mon20 + 0xf60, &200i32.to_le_bytes());
+
+        // Monster 21: threshold 800, overshot counter -150 -> left clamps to 0, bit 1 set; hidden from Sensor (+0x5b8 bit 3)
+        let mon21 = TOP + 21 * SIZE;
+        m.put(mon21 + 0x5a4, &800i32.to_le_bytes());
+        m.put(mon21 + 0xf60, &(-150i32).to_le_bytes());
+        m.put(mon21 + 0x5b8, &[8]);
+
+        // Monster 22: non-positive threshold 0, counter 100 -> both read 0
+        let mon22 = TOP + 22 * SIZE;
+        m.put(mon22 + 0xdc8, &[1]);
+        m.put(mon22 + 0xdd9, &[1]);
+        m.put(mon22 + 0xe, &0x1002u16.to_le_bytes());
+        m.put(mon22 + 0x5a4, &0i32.to_le_bytes());
+        m.put(mon22 + 0xf60, &100i32.to_le_bytes());
+
+        let v = read(&m, 200, &mut Overkills::default());
+        let bp0 = v.battlers.iter().find(|x| x.index == 0).unwrap();
+        let b20 = v.battlers.iter().find(|x| x.index == 20).unwrap();
+        let b21 = v.battlers.iter().find(|x| x.index == 21).unwrap();
+        let b22 = v.battlers.iter().find(|x| x.index == 22).unwrap();
+
+        assert_eq!((bp0.overkill_threshold, bp0.overkill_left, bp0.extra_flags), (0, 0, 0));
+        assert_eq!((b20.overkill_threshold, b20.overkill_left, b20.extra_flags), (500, 200, 0));
+        assert_eq!((b21.overkill_threshold, b21.overkill_left, b21.extra_flags), (800, 0, 2 | 4));
+        assert_eq!((b22.overkill_threshold, b22.overkill_left, b22.extra_flags), (0, 0, 0));
+
+        // Encoded wire carries BATTLER=88 with threshold at +80..+84 and left at +84..+88
+        let wire = encode(&v);
+        assert_eq!(wire[40] as usize, 88);
+        let at20 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 20).unwrap();
+        assert_eq!(i32::from_le_bytes(wire[at20 + 80..at20 + 84].try_into().unwrap()), 500);
+        assert_eq!(i32::from_le_bytes(wire[at20 + 84..at20 + 88].try_into().unwrap()), 200);
+        let at21 = HEADER + BATTLER * v.battlers.iter().position(|x| x.index == 21).unwrap();
+        assert_eq!(i32::from_le_bytes(wire[at21 + 80..at21 + 84].try_into().unwrap()), 800);
+        assert_eq!(i32::from_le_bytes(wire[at21 + 84..at21 + 88].try_into().unwrap()), 0);
+        assert_eq!(wire[at21 + 11], 2 | 4);
+
+        // MENU_LOOK (0x0112_a915) overrides the hidden-from-Sensor bit
+        m.put(0x0112_a915, &[1]);
+        let v_look = read(&m, 201, &mut Overkills::default());
+        assert_eq!(v_look.battlers.iter().find(|x| x.index == 21).unwrap().extra_flags & 4, 0);
+
+        // NO_OVERKILL (0x0112_a914) zeroes threshold and left on every monster
+        m.put(0x0112_a914, &[1]);
+        let v_no_ok = read(&m, 202, &mut Overkills::default());
+        for idx in [20u8, 21, 22] {
+            let b = v_no_ok.battlers.iter().find(|x| x.index == idx).unwrap();
+            assert_eq!((b.overkill_threshold, b.overkill_left), (0, 0), "NO_OVERKILL zeroes actor {idx}");
+            assert_eq!(b.extra_flags & 2, 0);
+        }
     }
 }

@@ -73,16 +73,23 @@ namespace FFXU.Modding
         public bool Targeted;
         /// <summary>Lane B320 (API 14): camera-space depth (for front-to-back plate sorting).</summary>
         public float Depth;
+        /// <summary>Lane B328 (API 15): true when Scan has revealed this battler (<c>+0x616</c> bit 0 or Scan window).</summary>
+        public bool Scanned;
+        /// <summary>Lane B328 (API 15): monster overkill threshold (<c>+0x5a4</c>); 0 under <c>NO_OVERKILL</c>, non-positive, or party.</summary>
+        public int OverkillThreshold;
+        /// <summary>Lane B328 (API 15): live overkill damage still needed by the current action (<c>+0xf60</c> clamped &gt;= 0); 0 once spent, under <c>NO_OVERKILL</c>, or party.</summary>
+        public int OverkillLeft;
 
         public bool Same(in ModBattler o) =>
             Index == o.Index && Hp == o.Hp && MaxHp == o.MaxHp && Mp == o.Mp && MaxMp == o.MaxMp && Ctb == o.Ctb
             && string.Equals(Name, o.Name, System.StringComparison.Ordinal) && string.Equals(Letter, o.Letter, System.StringComparison.Ordinal)
-            && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Dead == o.Dead
+            && Targetable == o.Targetable && Enemy == o.Enemy && Revealed == o.Revealed && Scanned == o.Scanned && Dead == o.Dead
             && Haste == o.Haste && Slow == o.Slow && Acting == o.Acting && OnScreen == o.OnScreen && X == o.X && Y == o.Y && InFront == o.InFront
             && StatusMask == o.StatusMask && HasStatusMask == o.HasStatusMask
             && Limit == o.Limit && LimitMax == o.LimitMax && LimitBar == o.LimitBar
             && RonsoRage == o.RonsoRage && ArenaId == o.ArenaId && Captures == o.Captures
-            && MonsterId == o.MonsterId && Overkill == o.Overkill && Targeted == o.Targeted && Depth == o.Depth;
+            && MonsterId == o.MonsterId && Overkill == o.Overkill && OverkillThreshold == o.OverkillThreshold && OverkillLeft == o.OverkillLeft
+            && Targeted == o.Targeted && Depth == o.Depth;
     }
 
     /// <summary>
@@ -165,6 +172,12 @@ namespace FFXU.Modding
         public int ActingActor = -1, ActingCommand = -1;
         /// <summary>Whether the battle command menu or help/status band is open.</summary>
         public bool BattleMenu, BattleHelp;
+
+        // ---- API 15 (lane B328) ----
+        /// <summary>Whether party Sensor is active in battle (<see cref="FFXU.Runtime.UI.Battle.SensorState.PartySensor"/>; false outside battle).</summary>
+        public bool Sensor;
+        /// <summary>Whether the battle forbids overkills (<see cref="FFXU.Runtime.UI.Battle.SensorState.NoOverkill"/>; false outside battle).</summary>
+        public bool NoOverkill;
 
         /// <summary>
         /// Lane B291: an area's Area Conquest progress, the game's own rule (<c>CheckCaptMonster(area, 1)</c>): the area's

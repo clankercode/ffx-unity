@@ -31,6 +31,16 @@ namespace FFXU.Runtime.UI.Battle
         public bool OverkillSpent => (ExtraFlags & 2) != 0;
         /// <summary>Lane B320: either the game's overkill flag or its spent threshold counter.</summary>
         public bool Overkill => (ExtraFlags & 3) != 0;
+        /// <summary>Lane B328: monster is hidden from Sensor (<c>MsMenuCheckChrLook == 0</c>: <c>+0x5b8</c> bit 3 and <c>MENU_LOOK == 0</c>).</summary>
+        public bool SensorHidden => (ExtraFlags & 4) != 0;
+        /// <summary>Lane B328: Scan has been cast on this battler (<c>+0x616</c> bit 0, <see cref="BattleStatuses.BitScan"/>).</summary>
+        public bool Scanned => HasStatusMask && (StatusMask & (1UL << BattleStatuses.BitScan)) != 0;
+        /// <summary>Lane B328: monster overkill threshold (<c>+0x5a4</c>), 0 under <c>NO_OVERKILL</c>, when non-positive, or for party.</summary>
+        public int OverkillThreshold;
+        /// <summary>Lane B328: live overkill damage still needed by the current action (<c>+0xf60</c> clamped to &gt;= 0), 0 once spent, under <c>NO_OVERKILL</c>, or for party.</summary>
+        public int OverkillLeft;
+        /// <summary>Lane B328: true when this record came from a native view carrying overkill numbers (<c>size &gt;= 88</c>).</summary>
+        public bool HasOverkillValues;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
         /// <summary>The Overdrive gauge and its full mark (lane B21; 0 and 0 for a monster or an older view).</summary>
@@ -453,6 +463,9 @@ namespace FFXU.Runtime.UI.Battle
                 x.HeadZ = x.HasHead ? F32(b, o + 64) : 0; x.Feet = x.HasHead ? F32(b, o + 68) : 0;
                 x.HasStatusMask = size >= 80;
                 x.StatusMask = x.HasStatusMask ? U64(b, o + 72) : 0UL;
+                x.HasOverkillValues = size >= 88;
+                x.OverkillThreshold = x.HasOverkillValues ? (int)U32(b, o + 80) : 0;
+                x.OverkillLeft = x.HasOverkillValues ? (int)U32(b, o + 84) : 0;
             }
             int at = header + battlers * size;
             TurnCount = Math.Min(turns, MaxTurns);
