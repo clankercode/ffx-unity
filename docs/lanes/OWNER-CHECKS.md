@@ -226,14 +226,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
     after 040). Load save 41 (or start fresh) and walk at once, without touching the operations menu. Before, the
     leader stood still until a camera mode had been changed once. This was likely also the "couldn't walk" in save 33: the zero turn came in with the camera modes (37280ec), so builds 033 and 034 both had it until a camera mode was changed once.
     Result:
-35. **All six Cloisters of Trials can be skipped, Destruction Sphere included** (lane B38; landed c142782; in the first
-    build after 040). Extends 28 to Kilika, Djose, Macalania, Bevelle and Zanarkand: entering any unfinished cloister
-    offers the same panel, and "Skip it + Destruction Sphere" ends in the next room with that cloister's prize (Red
-    Armlet, Magic Sphere, Luck Sphere, HP Sphere, Magistral Rod) and its statue counted for Baaj's six. Checked live on
-    the test boxes in each cloister, all three choices. The panel no longer flashes over the title when a save loads
-    straight into a cloister. With the game in English the "Prize taken" line names the item in English. A save of
-    yours inside any of the five (or the B44 debug launcher's Cloisters tab when it lands) is the way to try it.
-    Result:
 36. **No black screen after the Wakka and Lulu movie (ILL_us)** (your save 44; lane B42; landed 3b8d11d; in the first
     build after 041). The movie view now lets go within 1 s whenever the game's movie is gone, however it ended. Your
     black screen didn't happen on the test boxes, where the game keeps running unfocused (yours stood still about
@@ -2137,12 +2129,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      them) and her tongue sits in her mouth.
      Result:
 
-291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
-     Cloister of Trials (`dome07`, from `dome01` at story 2767) and choose "Skip it" or "Skip it + Destruction Sphere":
-     you land in `dome02` (story 2775) and fight Spectral Keeper (Magistral Rod granted with "+ Destruction Sphere"),
-     not the Chamber of the Fayth. After the win the lift scene fades to black and the battle results appear: press
-     Confirm until they close, and the scene goes on to the Chamber of the Fayth without the skip offered again.
-     Result:
 
 292. **FFX-2 Yuna and Rikku at low HP** (B316 x2-low-hp, 19640b006). Turn on the FFX-2 models (Settings › Graphics ›
      Character models), start a battle and drop both below 50% HP: in their kneel and W-sit, hips, legs, Yuna's
@@ -2187,6 +2173,23 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Result:
 
 ## Done
+
+291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
+     Cloister of Trials (`dome07`, from `dome01` at story 2767) and choose "Skip it" or "Skip it + Destruction Sphere":
+     you land in `dome02` (story 2775) and fight Spectral Keeper (Magistral Rod granted with "+ Destruction Sphere"),
+     not the Chamber of the Fayth. After the win the lift scene fades to black and the battle results appear: press
+     Confirm until they close, and the scene goes on to the Chamber of the Fayth without the skip offered again.
+     Result: works (the owner, 2026-12-14): the skip takes you to the Spectral Keeper fight.
+
+35. **All six Cloisters of Trials can be skipped, Destruction Sphere included** (lane B38; landed c142782; in the first
+    build after 040). Extends 28 to Kilika, Djose, Macalania, Bevelle and Zanarkand: entering any unfinished cloister
+    offers the same panel, and "Skip it + Destruction Sphere" ends in the next room with that cloister's prize (Red
+    Armlet, Magic Sphere, Luck Sphere, HP Sphere, Magistral Rod) and its statue counted for Baaj's six. Checked live on
+    the test boxes in each cloister, all three choices. The panel no longer flashes over the title when a save loads
+    straight into a cloister. With the game in English the "Prize taken" line names the item in English. A save of
+    yours inside any of the five (or the B44 debug launcher's Cloisters tab when it lands) is the way to try it.
+    Result: works (the owner, 2026-12-14): skipping with the Destruction Sphere in every cloister gets
+    Anima at Baaj.
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
     try. FFXU can now build an IL2CPP player (C# compiled ahead of time) besides the usual Mono one. On the test box
