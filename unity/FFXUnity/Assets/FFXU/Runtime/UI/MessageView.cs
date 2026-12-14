@@ -289,10 +289,15 @@ namespace FFXU.Runtime.UI
             return r;
         }
 
+        /// <summary>
+        /// The lower-left Skip button on screen (Skip FMV, or lane B344's Skip cutscene), for subtitles to clear.
+        /// </summary>
         private Rect SkipFmvRect()
         {
-            var skip = SkipFmvButton.Instance;
-            if (skip == null || !skip.IsVisible || skip.ButtonElement is not { } btn) return default;
+            Button btn = null;
+            if (SkipFmvButton.Instance is { IsVisible: true } fmv) btn = fmv.ButtonElement;
+            else if (SkipCutsceneButton.Instance is { IsVisible: true } scene) btn = scene.ButtonElement;
+            if (btn == null) return default;
             var r = btn.worldBound;
             if (!float.IsFinite(r.x + r.y + r.width + r.height) || r.width <= 0 || r.height <= 0) return default;
             var rb = _root.worldBound;
@@ -1870,7 +1875,8 @@ namespace FFXU.Runtime.UI
                 var (mult, px) = SubtitleScaleNow();
                 if (Mathf.Abs(mult - _lastSubMult) > 1e-4f || Mathf.Abs(px - _lastSubPx) > 1e-4f)
                     SyncSubtitleScale();
-                bool skipVis = SkipFmvButton.Instance is { IsVisible: true };
+                bool skipVis = SkipFmvButton.Instance is { IsVisible: true }
+                    || SkipCutsceneButton.Instance is { IsVisible: true };
                 if (skipVis != _lastSkipFmvVisible) { _lastSkipFmvVisible = skipVis; PlaceShown(); }
             }
             foreach (var w in _windows.Values)

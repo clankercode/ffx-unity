@@ -558,7 +558,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             if (_fastForward == on || host.Game == null) return;
             _fastForward = on;
-            host.Game.SetSpeed(on ? CutsceneSkip.SkipSpeed : 1.0);
+            host.Game.SetSpeed(on ? CutsceneSkip.CloisterSkipSpeed : 1.0);
         }
 
         private void AdvanceCutscene(GameHost host, Snapshot s, double now)

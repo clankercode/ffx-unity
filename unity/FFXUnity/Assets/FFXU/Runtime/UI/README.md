@@ -63,7 +63,7 @@ nothing leaks into the Title menu. `[` / `]`
 and Ctrl+Shift+Down / Up step the game speed (saved like the Game page's row)
 and show it for about 1.5 s. Ctrl+Shift+Right skips a playing movie (via
 `MovieView.Skip()`) or fast-forwards an in-engine cutscene at top game speed
-(×8) with a "Skipping…" notice until control returns, restoring the player's
+(×16, lane B344; ×8 before) with a "Skipping…" notice until control returns, restoring the player's
 previous speed without overwriting saved settings; it stops before choices,
 name entry, menus, battles or movies, and Esc or Ctrl+Shift+Right cancels it.
 A speed chosen by hand while it runs (the operations menu's Speed row, a
@@ -105,6 +105,36 @@ tutorial line that never advances stops the skip (lane B215). The state is the
 map, the story, the running event's name, the menus, the grid, and every open
 window's state, mode, flags, choice, pick and text bytes; a closed window is no
 state. It is the same key the self-test's stall check uses (lane B213).
+
+**Faster skip and the Skip cutscene button (lane B344, owner reports 1010 + 1542).** The skip runs at ×16
+(`CutsceneSkip.SkipSpeed`, the speed list's top; the cloister skip and the test helpers that borrowed it keep ×8 as
+`CloisterSkipSpeed`), and the player's speed comes back exactly however it ends. Its Confirm for plain lines no longer
+comes from Unity's frame (one tap per 8 updates after two snapshots, which at ×16 left most lines waiting): the native
+pacer (`native/ffx-unity-core/src/cutscene_skip.rs`) holds Enter in the keyboard state the game polls on every other
+update, down one update and up the next, so every press is a new edge and never a held key. On every update, before
+it presses, it reads the game's windows again and refuses when any open window is a choice or a number entry
+(`g_AtelMsgWindows +0x1d` bits `0x62`, a choice count in `+0x16 >> 8`, a text box record with rows, or the pad
+handler `TOFuncPadMessageSelect` / `TOFuncPadMessageInputValue`), when a battle runs or is pending, a menu slot is
+open (name entry, save points, the tutorial's screens), the Triangle menu, Esc menu or pause runs, the message bank
+is not the field's, or the player has control. One Confirm on a choice picks its row, which is why the check is on
+the update itself and not a Unity snapshot; it is also reported (`ffxu_cutscene_skip_choice_seen`) and the skip stops
+as `StopReason.Choice` and hands the choice back. While the skip runs the per-page lock of `msg_skip` is waived (no
+1/10 lock, no 150 ms floor, in Classic too): a line ends as soon as the game takes the press, and a page with another
+after it still turns one page per press. C# keeps the tutorial path (the pacer leaves the menu slots alone), the stop
+rules and the speed, and taps a plain line itself only when one waits `NativeFallbackUpdates` (32) with no native
+press; with an older plug-in (`-1` presses) it taps as before. `CutsceneSkip.IsChoice` now counts mode `0x40` (number
+entry) as well. `Taps` is the pacer's presses plus C#'s own.
+
+"Skip cutscene" (`SkipCutsceneButton`, styled and placed like Skip FMV, lower left) shows over an in-engine cutscene
+that has run 4 s (`Controller.MinSceneSeconds`; a blink under 0.5 s, a choice closing or one frame of control, is
+the same scene) and only while the mouse moves, hiding after Skip FMV's idle delay (`CursorPolicy.HideAfter`). It
+never shows while a movie plays or the Skip FMV or Skip tutorial button is up, while a skip runs, or where the skip
+itself would refuse to start (`CanStartInEngine`, the tutorial, a load). A click starts the same skip as
+Ctrl+Shift+Right (`PauseView.StartCutsceneSkipFromButton`, which never cancels a running one). Subtitles keep clear
+of it as of Skip FMV (`MessageView.SkipFmvRect`). Settings › Graphics › Movies › "Skip cutscene button" (on by
+default) turns it off; `--skip-cutscene-button=on|off` overrides. Lua: nothing new is exposed. The pacer must run on
+the game's own update, under the native core's observer, which Lua cannot reach; the button is one more lower-left
+Skip button beside two C# ones, driving the C# skip controller.
 
 ### The PC menu (lane B7)
 
@@ -426,8 +456,9 @@ isolated `--data-dir` under `.scratch/`. Player checks:
 - `--selftest-speed --devsave=7`: the speed hotkeys' step alone (up one, saved and
   named, back one, the notice hidden); the UX check runs the same step after the menu's.
 - `--selftest-cutscene-skip [--devsave=N] [--skip-walk=MAP] [--skip-shot=PATH] [--skip-trace[=S]]
-  [--skip-plant-stall] [--skip-unfocused] [--skip-plant-hold] [--skip-plant-cap]`, `--selftest-cutscene-skip=natural`, `=movie` and
-  `=choice`: cutscene skip
+  [--skip-plant-stall] [--skip-unfocused] [--skip-plant-hold] [--skip-plant-cap]`, `--selftest-cutscene-skip=natural`, `=movie`,
+  `=choice` and `=button` (lane B344: the Skip cutscene button hidden before 4 s, shown in the lower left after with the
+  mouse moving, clicked once, the skip at ×16 back to the 1.5× it started from): cutscene skip
   (`Ctrl+Shift+Right`) for movies and in-engine scenes, verifying the "Skipping…" notice, cancel/restore, and state
   equivalence against a natural run. With `--devsave=N` the scene is the save's own (`--devsave=6`, Besaid's arrival):
   the check waits for it past the title's map (and skips a movie that plays before it) and starts when the skip's own

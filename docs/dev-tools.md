@@ -1799,6 +1799,16 @@ choice up (the plain scenes of devsaves 6 and 22 have no line that waits for Con
 which the skip lifts for an unfocused window and gives back after it. The rules and their reasons are in
 `Runtime/UI/README.md` (the cutscene skip section).
 
+Lane B344 (owner reports 1010 + 1542: a faster cutscene skip and a "Skip cutscene" button). The skip runs at ×16 and
+its Confirm comes from the native pacer (`native/ffx-unity-core/src/cutscene_skip.rs`, exports
+`ffxu_cutscene_skip_presses` / `ffxu_cutscene_skip_choice_seen` in `ffx_unity_msg_skip.h`): one press per game update
+it can read (down one update, up the next), never on an update a choice or number entry is open
+(`g_AtelMsgWindows +0x1d & 0x62` and the other choice signs), and the per-page message lock is waived while it runs.
+`--selftest-cutscene-skip=button --devsave=N [--skip-shot=PATH]` checks the button: hidden for the scene's first 4 s
+with the mouse moving, shown in the lower left after, clicked once, the skip at ×16 to control and back to 1.5×.
+`--skip-cutscene-button=on|off` overrides Settings › Graphics › Movies › "Skip cutscene button". The rules are in
+`Runtime/UI/README.md` (the cutscene skip section).
+
 Lane B283 (the owner: auto Tech Copy). Settings › Game › Blitzball › "Auto Tech Copy: Off / On" (off by default,
 `UserSettings.BlitzAutoTechCopy`; `--blitz-auto-techcopy=on|off`, or the bare flag for On, overrides it for one run
 and greys the row). The game's own rule (`bltz0000`; the module doc of `native/ffx-unity-core/src/blitz_techcopy.rs`

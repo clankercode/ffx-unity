@@ -45,11 +45,22 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>
-        /// The speed a cutscene skip runs at: ×8, a speed of its own (lane B318: until ×12 and ×16 were added it was the top
-        /// of <see cref="UserSettings.Speeds"/>). The skip's taps and holds are counted in game updates and were tried at ×8;
-        /// ×12 and ×16 have not been shown to work in cutscenes, so the skip stays at ×8 whatever the list's top is.
+        /// The speed a cutscene skip runs at: ×16, the top of <see cref="UserSettings.Speeds"/> (lane B344; lane B318 kept it
+        /// at ×8 because the skip's Confirm taps were queued from Unity's frame and ×16 had not been shown to work). Since
+        /// lane B344 the native pacer (<c>native/ffx-unity-core/src/cutscene_skip.rs</c>) presses Confirm on the game's own
+        /// updates, so the update rate no longer outruns the taps. The player's speed comes back exactly when it ends.
         /// </summary>
-        internal const double SkipSpeed = 8;
+        internal const double SkipSpeed = 16;
+        /// <summary>
+        /// Lane B344: the speed the cloister skip and the test helpers that borrowed <see cref="SkipSpeed"/> keep: ×8, the
+        /// speed they were tried at (their own Confirm pacing is per Unity frame, not the native pacer's).
+        /// </summary>
+        internal const double CloisterSkipSpeed = 8;
+        /// <summary>
+        /// Lane B344: <c>g_AtelMsgWindows +0x1d</c> mode bits that make a window a choice (<c>0x20</c>, <c>0x02</c>) or a
+        /// number entry (<c>0x40</c>). The skip never answers either: it stops and hands them back.
+        /// </summary>
+        internal const byte ChoiceOrNumberModeBits = 0x62;
         /// <summary>DirectInput Enter scan code for advancing plain cutscene dialogue boxes.</summary>
         internal const int ConfirmScan = 0x1c;
         /// <summary>Menu slot 0xe (<c>g_TkMenuMainActiveMask</c>): the game's name entry screen.</summary>
@@ -58,12 +69,17 @@ namespace FFXU.Runtime.UI
         internal const byte WaitingModeBit = 0x10;
         /// <summary>Blitzball match pool room (HUD windows read as open messages; never auto-confirm).</summary>
         internal const ushort BlitzMatchMap = 62;
-        /// <summary>Game updates of sustained player control before ending fast-forward (~0.5 s game time, ~60 ms wall at 8×).</summary>
+        /// <summary>Game updates of sustained player control before ending fast-forward (~0.5 s game time, ~30 ms wall at ×16).</summary>
         internal const uint ControlHoldUpdates = 15;
         /// <summary>Minimum game updates between Confirm taps on plain waiting dialogue boxes.</summary>
         internal const uint TapGapUpdates = 8;
         /// <summary>Consecutive distinct snapshots the same waiting plain window must be seen before tapping.</summary>
         internal const int WaitingConfirmSnapshots = 2;
+        /// <summary>
+        /// Lane B344: with the native pacer, game updates a plain line may wait with no native press before C#'s own
+        /// <see cref="PlainMessageConfirmer"/> taps it (a line the pacer's stricter rule refuses; ~0.5 s game time).
+        /// </summary>
+        internal const uint NativeFallbackUpdates = 32;
         /// <summary>Game updates to hold each Confirm tap (1 update so a press cannot bleed into a following choice).</summary>
         internal const int ConfirmTapHoldUpdates = 1;
         /// <summary>Menu slot 0x16: <c>TkMenuCtrlTuto</c>, the game's tutorial controller (sphere grid tutorial).</summary>
@@ -171,14 +187,20 @@ namespace FFXU.Runtime.UI
         private double _updateAt;
         private double _still;
 
+        private int _ownTaps;
+        private long _nativePresses;
+        private uint _nativeAt;
+
         internal bool Active { get; private set; }
         internal double SavedSpeed { get; private set; } = 1.0;
         internal StopReason LastStop { get; private set; }
-        internal int Taps { get; private set; }
+        /// <summary>Confirm presses of the running (or last) skip: C#'s own taps plus the native pacer's presses.</summary>
+        internal int Taps => _ownTaps + (int)Math.Min(int.MaxValue, Math.Max(0, _nativePresses));
 
-        /// <summary>True for an open/opening message window that presents a choice or selection.</summary>
+        /// <summary>True for an open/opening message window that presents a choice, a selection or a number entry
+        /// (lane B344: mode bit <c>0x40</c>, the number entry, too).</summary>
         internal static bool IsChoice(Message m) =>
-            m.State is 1 or 2 && ((m.Mode & 0x22) != 0 || m.Choice >= 0 || (m.Flags >> 8) > 0);
+            m.State is 1 or 2 && ((m.Mode & ChoiceOrNumberModeBits) != 0 || m.Choice >= 0 || (m.Flags >> 8) > 0);
 
         internal static bool HasChoice(Snapshot s)
         {
@@ -295,7 +317,9 @@ namespace FFXU.Runtime.UI
             _tutorialOnly = tutorialOnly;
             SavedSpeed = currentSpeed > 0 ? currentSpeed : 1.0;
             LastStop = StopReason.None;
-            Taps = 0;
+            _ownTaps = 0;
+            _nativePresses = 0;
+            _nativeAt = s != null ? s.Update : 0;
             _hasControlSince = false;
             _controlSinceUpdate = 0;
             _confirmer.ResetAll();
@@ -479,6 +503,12 @@ namespace FFXU.Runtime.UI
         /// <c>GameInput.Poll</c>, so any stop condition clears queued Confirm taps in the same frame before native
         /// input is dispatched. The window's focus is not an input (lane B322): the taps go in an unfocused window too,
         /// through the host's auto-input hold <c>PauseView</c> keeps while the skip runs.
+        /// <para>Lane B344: <paramref name="nativePresses"/> is the native pacer's press count for this skip (<c>-1</c>: no
+        /// pacer, C# taps every plain line as before). With the pacer, plain lines are its job: it presses Confirm on
+        /// the game's own updates, one update down and one up, and never on an update a choice or number entry is open
+        /// (<paramref name="nativeChoice"/>, which stops the skip as <see cref="StopReason.Choice"/>). C# taps a plain
+        /// line only after it waited <see cref="NativeFallbackUpdates"/> with no native press. The tutorial keeps C#'s
+        /// own taps (the pacer leaves the menu slots alone).</para>
         /// </summary>
         internal StopReason Tick(
             Snapshot? s,
@@ -490,9 +520,17 @@ namespace FFXU.Runtime.UI
             Action<int>? clearTap = null,
             Func<bool>? skipMovie = null,
             double? currentSpeed = null,
-            Func<double>? clock = null)
+            Func<double>? clock = null,
+            long nativePresses = -1,
+            bool nativeChoice = false)
         {
             if (!Active) return StopReason.None;
+            if (nativePresses >= 0 && s != null && nativePresses != _nativePresses)
+            {
+                _nativePresses = nativePresses;
+                _nativeAt = s.Update;
+                _confirmer.Reset();
+            }
             if (uiBlocked)
             {
                 Cancel(setSpeed, StopReason.Ui, clearTap, currentSpeed);
@@ -522,7 +560,7 @@ namespace FFXU.Runtime.UI
                 : s.World.Paused ? StopReason.Paused
                 : HasNameEntry(s) ? StopReason.NameEntry
                 : HasBlockingMenu(s) ? StopReason.Menu
-                : HasChoice(s) ? StopReason.Choice
+                : nativeChoice || HasChoice(s) ? StopReason.Choice
                 : StopReason.None;
 
             if (stop != StopReason.None)
@@ -591,10 +629,20 @@ namespace FFXU.Runtime.UI
                 return StopReason.None;
             }
 
-            bool tapped = tutorial
-                ? TutorialConfirm(s, hiddenMessages, tapConfirm)
-                : _confirmer.Tick(s, hiddenMessages, tapConfirm);
-            if (tapped) Taps++;
+            bool tapped;
+            if (tutorial) tapped = TutorialConfirm(s, hiddenMessages, tapConfirm);
+            else if (nativePresses < 0) tapped = _confirmer.Tick(s, hiddenMessages, tapConfirm);
+            else if (unchecked(s.Update - _nativeAt) < NativeFallbackUpdates)
+            {
+                _confirmer.Reset();
+                tapped = false;
+            }
+            else
+            {
+                tapped = _confirmer.Tick(s, hiddenMessages, tapConfirm);
+                if (tapped) _nativeAt = s.Update;
+            }
+            if (tapped) _ownTaps++;
             return StopReason.None;
         }
     }
