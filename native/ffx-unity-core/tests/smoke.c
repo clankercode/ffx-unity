@@ -73,5 +73,7 @@ int ffxu_c_smoke(void) {
     if (ffxu_classic_cloth_params(NULL, NULL, buf, sizeof buf) >= 0 || !*buf) return 32;
     /* lane B302: no archive opened in smoke test, so FFX2_Data.vbf check returns 0 cleanly */
     if (ffxu_classic_has_x2_archive() != 0) return 33;
+    /* lane B320: battle scene returns 0 without a game */
+    if (ffxu_battle_scene(NULL) != 0) return 36;
     return 0;
 }

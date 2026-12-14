@@ -2155,6 +2155,15 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      words show. Item icons and help pictures follow the language too.
      Result:
 
+294. **Boss bars after your feedback** (B320 boss-bars, f2f3749f0). Comparison beside the ffx-bossbars mod's shots:
+     http://xsm:10435/ffxu/boss-bars/index.html. In a boss fight (Yunalesca, Seymour Flux, Geneaux), check: heavy
+     name and gold/crimson subtitle, both "A" crossbars solid, the orange chip stays inside the bar after a hit,
+     fiend plates in Cinzel/Barlow on the Ink plate, the empty track is blurred glass, both looks. Settings › Mods ›
+     boss-bars › HP visibility: "only with Sensor/Scan" hides HP until revealed. Open questions in the gallery's
+     last section: tier colours (green/amber/red) instead of theme colours by default? The mod's size and place
+     (left edge, ~70% wide) instead of ours (centred, ~50%)?
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a

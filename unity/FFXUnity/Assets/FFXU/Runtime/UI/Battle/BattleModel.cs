@@ -24,7 +24,13 @@ namespace FFXU.Runtime.UI.Battle
     public sealed class BattlerInfo
     {
         public const int FirstMonster = 20, NameBytes = 40;
-        public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick;
+        public int Index, Flags, IconType, IconNumber, Id, Slot = -1, Ctb, Tick, ExtraFlags;
+        /// <summary>Lane B320: monster overkill flag (+0xf5f != 0).</summary>
+        public bool OverkillFlag => (ExtraFlags & 1) != 0;
+        /// <summary>Lane B320: monster overkill threshold counter spent (+0x5a4 &gt; 0 &amp;&amp; +0xf60 &lt;= 0 &amp;&amp; !NO_OVERKILL).</summary>
+        public bool OverkillSpent => (ExtraFlags & 2) != 0;
+        /// <summary>Lane B320: either the game's overkill flag or its spent threshold counter.</summary>
+        public bool Overkill => (ExtraFlags & 3) != 0;
         public readonly byte[] Name = new byte[NameBytes];
         public int NameLength;
         /// <summary>The Overdrive gauge and its full mark (lane B21; 0 and 0 for a monster or an older view).</summary>
@@ -437,7 +443,7 @@ namespace FFXU.Runtime.UI.Battle
                 int o = header + i * size;
                 var x = Battlers[i];
                 x.Index = b[o]; x.Flags = b[o + 1]; x.IconType = b[o + 2]; x.IconNumber = b[o + 3];
-                x.Id = U16(b, o + 4); x.Slot = (short)U16(b, o + 6); x.Ctb = b[o + 8]; x.Tick = b[o + 10];
+                x.Id = U16(b, o + 4); x.Slot = (short)U16(b, o + 6); x.Ctb = b[o + 8]; x.Tick = b[o + 10]; x.ExtraFlags = b[o + 11];
                 x.NameLength = Math.Min(Math.Min((int)b[o + 9], BattlerInfo.NameBytes), size - 12);
                 Array.Copy(b, o + 12, x.Name, 0, x.NameLength);
                 bool limits = size >= 12 + BattlerInfo.NameBytes + 3;
