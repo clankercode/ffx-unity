@@ -8,18 +8,20 @@ using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
 
 namespace FFXU.Runtime.SelfTests
 {
     /// <summary>
     /// Lane B329 live check for localized 2D room assets:
     /// <list type="bullet">
-    /// <item><c>--selftest-airship-lang --devsave=102 [--airship-shots=DIR]</c>: walks to Cid on the Airship Bridge
-    /// (<c>hiku08</c>, map 194), opens the NavMap (<c>hiku21</c>, map 382), verifies <see cref="StateView3D.MapAssetLevel"/>
-    /// matches <see cref="LocalizedAssets.MapLevel"/>, captures the main NavMap buttons, opens the destination List
+    /// <item><c>--selftest-airship-lang --devsave=108 [--airship-shots=DIR]</c>: uses the Save Sphere on
+    /// <c>sins00</c> (map 322) to board the airship (<c>hiku08</c>, map 194), walks to Cid (<c>id=8449</c>) to open
+    /// the NavMap (<c>hiku21</c>, map 382), verifies <see cref="StateView3D.MapAssetLevel"/> matches
+    /// <see cref="LocalizedAssets.MapLevel"/>, captures the main NavMap buttons, opens the destination List
     /// (Confirm on the default List button), and captures the List screen.</item>
-    /// <item><c>--selftest-airship-lang=title [--airship-shots=DIR]</c>: waits for <c>titl00</c> (map 23) to draw its
-    /// language-selected 2D title layer and captures a still.</item>
+    /// <item><c>--selftest-airship-lang=title --skip-opening [--airship-shots=DIR]</c>: waits for <c>titl00</c>
+    /// (map 23) to draw its language-selected 2D title layer and captures a still.</item>
     /// </list>
     /// </summary>
     [DefaultExecutionOrder(200)]
@@ -34,11 +36,11 @@ namespace FFXU.Runtime.SelfTests
         private string? _shotsDir;
         private string _shotPrefix = "airship";
         private double _started, _nextTap, _readyAt = -1, _listOpenedAt = -1;
-        private bool _done, _walking, _loggedCid, _capturing, _shotMainDone, _shotListDone, _listConfirmed;
-        private int _cidIndex;
+        private bool _done, _walking, _loggedActors, _capturing, _shotMainDone, _shotListDone, _listConfirmed;
+        private int _lastLoggedMap = -1, _stopIndex, _navStep;
         private ulong _w1MainHash;
         private readonly bool[] _arrows = new bool[4];
-        private readonly List<Vector3> _cidStops = new();
+        private readonly List<Vector3> _stops = new();
         private readonly SelfTestProgress _stall = new("AirshipLang");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -102,6 +104,16 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_walking) return;
 
+            if (s.World.Map != _lastLoggedMap)
+            {
+                _lastLoggedMap = s.World.Map;
+                _loggedActors = false;
+                _stops.Clear();
+                _stopIndex = 0;
+                _navStep = 0;
+                Debug.Log($"ffx selftest airship-lang: entered map={s.World.Map} level={s.World.Level} story={s.World.Story} control={s.World.PlayerControl} lang={s.World.Language}");
+            }
+
             if (s.World.Map == 382)
             {
                 ReleaseArrows(game);
@@ -145,23 +157,24 @@ namespace FFXU.Runtime.SelfTests
 
                 if (!_shotListDone)
                 {
-                    bool listVisible = IsLayerShown(s, 10) || IsLayerShown(s, 11) || (w1 != null && BytesHash(w1) != _w1MainHash);
+                    bool listVisible = IsLayerShown(s, 10) || IsLayerShown(s, 11) || IsLayerShown(s, 12)
+                        || (w1 != null && BytesHash(w1) != _w1MainHash);
                     if (!listVisible)
                     {
                         if (now >= _nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                         {
                             _listConfirmed = true;
                             _nextTap = now + 0.65;
-                            Debug.Log("ffx selftest airship-lang: Confirm List button");
+                            Debug.Log($"ffx selftest airship-lang: Confirm List button (shown=[{ShownLayerList(s)}])");
                         }
                         if (_listConfirmed && now - _readyAt > 12.0)
-                            Finish(false, $"List did not open after Confirm (lang={s.World.Language}, asset={world.MapAssetLevel})");
+                            Finish(false, $"List did not open after Confirm (lang={s.World.Language}, asset={world.MapAssetLevel}, shown=[{ShownLayerList(s)}])");
                         return;
                     }
                     if (_listOpenedAt < 0) _listOpenedAt = now;
                     if (now - _listOpenedAt < 0.7) return;
                     _shotListDone = true;
-                    string summary = $"map=382 lang={s.World.Language} asset={world.MapAssetLevel} listLayer10={IsLayerShown(s, 10)} listLayer11={IsLayerShown(s, 11)}";
+                    string summary = $"map=382 lang={s.World.Language} asset={world.MapAssetLevel} listLayer10={IsLayerShown(s, 10)} listLayer11={IsLayerShown(s, 11)} shown=[{ShownLayerList(s)}]";
                     Debug.Log("ffx selftest airship-lang: navmap list ready " + summary);
                     if (!string.IsNullOrEmpty(_shotsDir))
                     {
@@ -178,6 +191,76 @@ namespace FFXU.Runtime.SelfTests
 
             if (CheckStall(s, now)) return;
 
+            // On non-bridge maps (e.g. sins00 map 322 on devsave=108): use the Save Sphere -> row 1 ("Board airship").
+            if (s.World.Map != 194 && s.World.Map != 255 && s.World.Map != 374)
+            {
+                if (Ui.Instance?.Messages.Choices is { Cursor: >= 0 } choices && now >= _nextTap)
+                {
+                    if (PressRow(choices, 1))
+                    {
+                        _nextTap = now + 1.2;
+                        Debug.Log("ffx selftest airship-lang: clicked Save Sphere row-1 (Board airship)");
+                        return;
+                    }
+                }
+                for (int i = 0; i < s.Messages.Count; i++)
+                {
+                    var m = s.Messages[i];
+                    if (m.State == 2 && m.Window == 2 && m.Text.Length > 0)
+                    {
+                        if (now >= _nextTap)
+                        {
+                            if (_navStep == 0)
+                            {
+                                if (SelfTestInput.TapIfIdle(host, ScanCode.Of(Key.DownArrow)!.Value, 2))
+                                {
+                                    _navStep = 1;
+                                    _nextTap = now + 0.35;
+                                    Debug.Log("ffx selftest airship-lang: Save Sphere Down -> Board airship");
+                                }
+                            }
+                            else
+                            {
+                                if (SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+                                {
+                                    _navStep = 0;
+                                    _nextTap = now + 1.0;
+                                    Debug.Log("ffx selftest airship-lang: Save Sphere Confirm Board airship");
+                                }
+                            }
+                        }
+                        return;
+                    }
+                }
+                if (!s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading) return;
+                if (StateView3D.Instance?.MapLevel != s.World.Level) return;
+                if (!_loggedActors && PlayerAt(s, out var spPlayer))
+                {
+                    _loggedActors = true;
+                    foreach (var a in s.Actors)
+                    {
+                        if (a.Kind == 5)
+                        {
+                            var pos = GameStateView.FieldPoint(a.Position);
+                            Debug.Log($"ffx selftest airship-lang: save sphere id={a.Id} pos={pos:F1} dist={Flat(pos - spPlayer).magnitude:F1}");
+                            _stops.Add(pos);
+                        }
+                    }
+                }
+                if (_stopIndex < _stops.Count)
+                {
+                    game.SetSpeed(1.5);
+                    _walking = true;
+                    var dest = _stops[_stopIndex++];
+                    StartCoroutine(WalkToPoint(host, dest, _stopIndex));
+                }
+                else if (now >= _nextTap && SelfTestInput.TapIfIdle(host, FieldTalkScan, 2))
+                {
+                    _nextTap = now + 0.45;
+                }
+                return;
+            }
+
             if (!s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
             {
                 if (!s.World.MapChange && !s.World.SceneLoading && now >= _nextTap && HasWaitingPlainMessage(s)
@@ -188,9 +271,9 @@ namespace FFXU.Runtime.SelfTests
 
             if (StateView3D.Instance?.MapLevel != s.World.Level) return;
 
-            if (!_loggedCid && PlayerAt(s, out var playerPos))
+            if (!_loggedActors && PlayerAt(s, out var playerPos))
             {
-                _loggedCid = true;
+                _loggedActors = true;
                 var candidates = new List<(float Dist, Vector3 Pos, int Id)>();
                 foreach (var a in s.Actors)
                 {
@@ -200,20 +283,36 @@ namespace FFXU.Runtime.SelfTests
                     if (d > 0.5f && d < 260f) candidates.Add((d, pos, a.Id));
                 }
                 candidates.Sort((a, b) => a.Id == 8449 ? -1 : b.Id == 8449 ? 1 : a.Dist.CompareTo(b.Dist));
-                foreach (var c in candidates) _cidStops.Add(c.Pos);
+                foreach (var c in candidates)
+                {
+                    Debug.Log($"ffx selftest airship-lang: bridge npc id={c.Id} pos={c.Pos:F1} dist={c.Dist:F1}");
+                    _stops.Add(c.Pos);
+                }
             }
 
-            if (_cidIndex < _cidStops.Count)
+            if (_stopIndex < _stops.Count)
             {
                 game.SetSpeed(1.5);
                 _walking = true;
-                var dest = _cidStops[_cidIndex++];
-                StartCoroutine(WalkToPoint(host, dest, _cidIndex));
+                var dest = _stops[_stopIndex++];
+                StartCoroutine(WalkToPoint(host, dest, _stopIndex));
             }
             else if (now >= _nextTap && SelfTestInput.TapIfIdle(host, FieldTalkScan, 2))
             {
                 _nextTap = now + 0.45;
             }
+        }
+
+        private static bool PressRow(MenuList list, int row)
+        {
+            var element = list.Root.Q($"row-{row}");
+            if (element == null || element.worldBound.width < 1) return false;
+            var at = element.worldBound.center;
+            var touch = new Touch { fingerId = 0, phase = UnityEngine.TouchPhase.Began, tapCount = 1, position = at, rawPosition = at };
+            using (var down = PointerDownEvent.GetPooled(touch, default)) { down.target = element; element.SendEvent(down); }
+            touch.phase = UnityEngine.TouchPhase.Ended;
+            using (var up = PointerUpEvent.GetPooled(touch, default)) { up.target = element; element.SendEvent(up); }
+            return true;
         }
 
         private static bool IsLayerShown(Snapshot s, int id)
