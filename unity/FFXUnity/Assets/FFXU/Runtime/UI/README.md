@@ -85,8 +85,10 @@ game its window is active while FFXU sends input; `GameInput.Gates` keeps the
 player's own keys, mouse and pads waiting for the real focus, and FFXU's hotkeys
 too (`GameHost.Focused` is not changed). The keys' decision for a frame is
 `GameInput.KeyThisFrame`, apart from the native game, so EditMode tests check
-that FFXU's tap goes and a player's key does not; that the mouse and the pads
-follow the player's gate is `Poll`'s own wiring, read and live-proven only.
+that FFXU's tap goes and a player's key does not. `Poll` itself needs the native
+game, so its wiring (only the player's gate lets keys, WASD, mouse and pads go)
+is pinned by a test that reads `Poll`'s source, as `EffectsWireTests` reads the
+shaders'; the live runs show it working.
 The background frame limit (lane B61) is lifted for an unfocused window while
 FFXU sends input and is back after it (`BackgroundPolicy.Plan`'s `autoInput`):
 the game updates on its own thread and is not slowed by the cap, but the skip
