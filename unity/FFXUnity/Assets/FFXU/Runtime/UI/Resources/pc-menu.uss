@@ -129,19 +129,56 @@ Button.pc-setting:hover, Button.pc-setting:focus, .pc-setting.ui-row-selected { 
 .pc-mod-btn:hover { background-color: #225460; border-color: #f3c787; color: #f1e9cd; }
 .pc-mod-btn-focused, .pc-mod-btn-focused:hover { background-color: #10404c; border-color: #f3c787; color: #f1e9cd; -unity-font-style: bold; }
 .pc-mod-btn:active { background-color: #346a72; }
-/* Lane B318 (speed-16x): a Settings row with a button per choice (PcMenuChoiceRow), the chosen one marked. The buttons
-   share the line after the name; where they don't fit beside it they go under it, and where they don't fit on one line
-   there, the second group goes under the first. A button is never narrower than its label. (No sibling combinators
-   here: Unity's USS has none, and a sheet with an import error imports empty; UssStyleSheetTests guards it.) */
-.pc-choice-row { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 4px 12px 4px 13px; background-color: #1c414b; border-width: 1px; border-color: #4c777a; }
-.pc-choice-row.ui-row-selected { background-color: #27535b; border-color: #f3c787; }
-.pc-choice-name { flex-shrink: 0; min-width: 170px; margin: 0 10px 0 0; padding: 0; color: #f4f5ec; -unity-text-align: middle-left; }
-.pc-choice-line { flex-direction: row; flex-wrap: wrap; align-items: center; flex-grow: 1; flex-shrink: 1; flex-basis: auto; min-width: 0; margin: 0 -2px; }
+/* Lane B318 / B357 (speed-16x / mods-ui): a Settings row with a button per choice (PcMenuChoiceRow), the chosen one
+   marked clearly by fill + text colour + bold (distinct from hover and keyboard cursor). The buttons share the line
+   after the name; where they don't fit beside it they go under it, and where they don't fit on one line there, the
+   second group goes under the first. A button is never narrower than its label. (No sibling combinators here: Unity's
+   USS has none, and a sheet with an import error imports empty; UssStyleSheetTests guards it.) */
+.pc-choice-row {
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    padding: 4px 12px 4px 13px; background-color: #1c414b;
+    border-width: 1px; border-color: #4c777a;
+}
+.pc-choice-row.ui-row-selected {
+    background-color: #254f59; border-color: #f3c787;
+    border-left-width: 3px; border-left-color: #f3c787; padding-left: 11px;
+}
+.pc-choice-header {
+    flex-direction: row; align-items: center; flex-wrap: wrap;
+    flex-shrink: 0; min-width: 170px; margin: 0 10px 0 0;
+}
+.pc-choice-name { flex-shrink: 0; margin: 0; padding: 0; color: #f4f5ec; -unity-text-align: middle-left; }
+.pc-choice-note {
+    font-size: 13px; color: #a7c4c2; background-color: #112d36;
+    border-width: 1px; border-color: #3d6367; border-radius: 3px;
+    padding: 1px 6px; margin: 0 0 0 8px;
+}
+.pc-choice-line {
+    position: relative; flex-direction: row; flex-wrap: wrap; align-items: center;
+    flex-grow: 1; flex-shrink: 1; flex-basis: auto; min-width: 0; margin: 0 -2px;
+}
 .pc-choice-group { flex-direction: row; flex-grow: 1; flex-shrink: 0; flex-basis: auto; margin: 2px 0; }
-.pc-choice { flex-grow: 1; flex-shrink: 0; flex-basis: auto; min-width: 44px; height: 30px; margin: 0 2px; padding: 0 5px; font-size: 16px; color: #ace0d4; background-color: #143944; border-width: 1px; border-color: #4c777a; border-radius: 3px; }
-.pc-choice:hover { background-color: #27535b; border-color: #f3c787; color: #f1e9cd; }
-.pc-choice-on, .pc-choice-on:hover { background-color: #10404c; border-color: #f3c787; color: #f1e9cd; -unity-font-style: bold; } /* darker than its row, also where the row is selected */
-.pc-binding-fixed .pc-choice { color: #8fa9a8; }
+.pc-choice {
+    flex-grow: 1; flex-shrink: 0; flex-basis: auto; min-width: 44px; height: 30px;
+    margin: 0 2px; padding: 0 8px; font-size: 15px; white-space: nowrap;
+    color: #9fcec4; background-color: #12343e;
+    border-width: 1px; border-color: #436e72; border-radius: 3px;
+}
+.pc-choice:hover { background-color: #214f5b; border-color: #87cec0; color: #eef5f0; }
+.pc-choice-on, .pc-choice-on:hover {
+    background-color: #79cbbd; border-color: #c8f4eb; color: #0a232b; -unity-font-style: bold;
+}
+.pc-choice-on:hover { background-color: #8fd9cc; border-color: #f3c787; color: #0a232b; }
+.pc-choice-mark {
+    position: absolute; height: 3px; border-radius: 2px;
+    background-color: #f3c787;
+}
+.pc-binding-fixed .pc-choice { color: #789494; background-color: #132d35; border-color: #355459; }
+.pc-binding-fixed .pc-choice-on, .pc-binding-fixed .pc-choice-on:hover {
+    background-color: #3a666a; border-color: #6b9698; color: #dceae6; -unity-font-style: bold;
+}
+.pc-mod-setting-choice { margin: 2px 0; min-height: 40px; }
+.pc-mod-setting-choice .pc-choice-header { min-width: 145px; }
 
 /* Lane B357 (mods-ui): Settings › Mods card layout, checkboxes, disclosure arrows, off-mod warning, error state. */
 .pc-mod-cards-host { flex-direction: column; margin-top: 6px; margin-bottom: 4px; flex-shrink: 0; }

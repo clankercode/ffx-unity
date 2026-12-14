@@ -604,6 +604,12 @@ namespace FFXU.Modding
                 {
                     def.Kind = ModSettingKind.Bool;
                     def.DefaultValue = rt.Get("default").IsNil() || rt.Get("default").CastToBool();
+                    var lbls = rt.Get("labels");
+                    if (lbls.Type == DataType.Table && !lbls.Table.Get(1).IsNil() && !lbls.Table.Get(2).IsNil())
+                    {
+                        def.ChoiceLabels.Add(Clip(lbls.Table.Get(1).ToPrintString(), 48));
+                        def.ChoiceLabels.Add(Clip(lbls.Table.Get(2).ToPrintString(), 48));
+                    }
                 }
                 else if (kindStr == "choice")
                 {
@@ -657,7 +663,12 @@ namespace FFXU.Modding
             object val = m.Settings != null && m.Settings.TryGetValue(key, out var cur) ? cur : def.DefaultValue;
             switch (def.Kind)
             {
-                case ModSettingKind.Bool: return val is bool b ? (b ? "On" : "Off") : "On";
+                case ModSettingKind.Bool:
+                {
+                    bool on = val is bool b ? b : true;
+                    if (def.ChoiceLabels.Count >= 2) return on ? def.ChoiceLabels[1] : def.ChoiceLabels[0];
+                    return on ? "On" : "Off";
+                }
                 case ModSettingKind.Choice:
                 {
                     string s = val?.ToString() ?? "";
