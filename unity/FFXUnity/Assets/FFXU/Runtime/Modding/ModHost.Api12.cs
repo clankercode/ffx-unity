@@ -78,6 +78,7 @@ namespace FFXU.Modding
             internal DynValue Done;
             internal bool IsItems;
             internal bool IsAirship;
+            internal bool IsPrimers;
         }
 
         private readonly List<PendingGrant> _grants = new List<PendingGrant>();
@@ -101,6 +102,7 @@ namespace FFXU.Modding
             cheats.Set("members", DynValue.NewCallback((c, a) => Members(m), "members"));
             if (m.Manifest.Api >= 16) Api16Cheats(m, cheats);
             if (m.Manifest.Api >= 17) Api17Cheats(m, cheats);
+            if (m.Manifest.Api >= 18) Api18Cheats(m, cheats);
             ffxu.Set("cheats", ReadOnly(m, cheats, "ffxu.cheats"));
         }
 
@@ -305,10 +307,19 @@ namespace FFXU.Modding
             if (_grants.Count == 0 || _services is not IModCheats cheats) return;
             var itemCheats = _services as IModItemCheats;
             var airshipCheats = _services as IModAirshipCheats;
+            var primerCheats = _services as IModPrimerCheats;
             for (int i = 0; i < _grants.Count; i++)
             {
                 var g = _grants[i];
-                if (g.IsAirship)
+                if (g.IsPrimers)
+                {
+                    if (primerCheats == null) { _grants.RemoveAt(i--); AnsweredPrimers(g, null); continue; }
+                    int state = primerCheats.LearnPrimersResult(g.Ticket, out string json);
+                    if (state == 0) continue;
+                    _grants.RemoveAt(i--);
+                    AnsweredPrimers(g, state > 0 ? json : null);
+                }
+                else if (g.IsAirship)
                 {
                     if (airshipCheats == null) { _grants.RemoveAt(i--); AnsweredAirship(g, null); continue; }
                     int state = airshipCheats.UnlockAirshipDestinationsResult(g.Ticket, out string json);

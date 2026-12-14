@@ -25,7 +25,8 @@ namespace FFXU.Modding
     /// Mods page's switch; automated runs have it off unless they ask (<see cref="UserSettings.ModsForRun"/>).
     /// </summary>
     [DefaultExecutionOrder(150)] // after the game UI (100) has read the snapshot
-    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats
+    public sealed class ModRuntime : MonoBehaviour, IModServices, IModCheats, IModItemCheats, IModAirship, IModAirshipCheats,
+        IModPrimers, IModPrimerCheats
     {
         public static ModRuntime Instance { get; private set; }
         /// <summary>Seconds a changed file waits for more changes before its mod reloads (editors save in steps).</summary>
@@ -220,6 +221,9 @@ namespace FFXU.Modding
             bool mainMenu = (s.Menus.MainMask != 0 || s.SphereGrid.Open) && !escMenu;
             bool nameEntryOpen = Ui.Instance is { NameEntry: { Open: true } };
             bool passwordOpen = nameEntryOpen && Ui.Instance.NameEntry.Session is { target: < 0 };
+            // The compilation sphere's own screens (save machine 0x15..0x1b): API 18 windows for that screen show there
+            _sphereOpen = SaveLoadView.CompilationSphereOpen(s.Menus.SaveState, Ui.Instance?.Flash);
+            _state.CompilationSphere = _sphereOpen;
             bool passwordChanged = passwordOpen != _wasPasswordEntry;
             _wasPasswordEntry = passwordOpen;
             _state.Paused = game.IsPaused || s.World.Paused;
@@ -259,11 +263,15 @@ namespace FFXU.Modding
                 RonsoEvents(battleStarted);
                 CaptureEvents();
                 AirshipEvents(passwordChanged);
+                PrimerEvents();
+                ScanEvents();
                 _host.Fire(ModEvent.Update);
             }
-            else if (passwordChanged)
+            else
             {
-                AirshipEvents(true);
+                if (passwordChanged) AirshipEvents(true);
+                PrimerEvents();
+                ScanEvents();
             }
             if (first) _menus.Seed(pcMenu, escMenu, mainMenu);
             else _menus.Update(pcMenu, escMenu, mainMenu, _host);
@@ -275,10 +283,11 @@ namespace FFXU.Modding
             if (_windows != null)
             {
                 _windows.SetNameEntry(nameEntryOpen, passwordOpen);
+                _windows.SetSphere(_sphereOpen);
                 _windows.TickAnchored(s, baseHidden, _state.Battle, mainMenu, now, _state.Paused);
             }
             _hudView ??= _host.HudGroups.Count > 0 ? new ModHudView(_host) : null;
-            _hudView?.Tick(s, baseHidden || nameEntryOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            _hudView?.Tick(s, baseHidden || nameEntryOpen || _sphereOpen, _state.Battle, mainMenu, now, _state.Paused, _windows);
             _windows?.TickFollow(s, baseHidden, _state.Battle, mainMenu, _hudView);
         }
 
@@ -895,10 +904,11 @@ namespace FFXU.Modding
 
         /// <summary>The mods' windows hide under the Esc and PC menus, in movies, on the map, the developer panel and a save
         /// screen (the game's own menus are the "menus" place; API 17 "password" windows stay up beside the airship password
-        /// dialog while hiding on character/aeon rename).</summary>
+        /// dialog while hiding on character/aeon rename; API 18 "sphere" windows stay up on the compilation sphere's own
+        /// screen, where nothing else shows).</summary>
         private bool BaseWindowsHidden(Snapshot s) =>
             s.Menus.EscMenu || Ui.Instance is { Pause: { Blocking: true } } || _state.Movie || Runtime.RoomMap.MapView.Active
-            || StateOverlay.FullOpen || GameHost.Instance?.Game?.SaveScreen > 0;
+            || StateOverlay.FullOpen || (GameHost.Instance?.Game?.SaveScreen > 0 && !_sphereOpen);
 
         /// <summary>The keys mods bound: a press raises that mod's <c>key</c> event (not while a menu or text field has
         /// the keys).</summary>
@@ -1634,6 +1644,107 @@ namespace FFXU.Modding
             json = "";
             if (GameHost.Instance?.Game is not { } game) return -1;
             switch (game.UnlockAirshipDestinationsResult(ticket, out json))
+            {
+                case FfxGame.GrantState.Pending: return 0;
+                case FfxGame.GrantState.Done: return 1;
+                default: return -1;
+            }
+        }
+
+        // ---- API 18 (lane B365): the Al Bhed primers -----------------------------------------------------------------
+
+        private bool _sphereOpen;
+        private int _lastPrimerMask = int.MinValue;
+        private bool _lastPrimerCheats, _lastPrimerSphere = true;
+        private System.Threading.Tasks.Task<FFXU.Runtime.Saves.PrimerScanResult> _primerScan;
+        private FFXU.Runtime.Saves.PrimerScanResult _primerScanDone;
+        private bool _primerScanFresh;
+        private FFXU.Runtime.Saves.SaveLibrary _primerLibrary;
+
+        /// <summary>Like <see cref="AirshipEvents"/>: fires when the known letters, the cheat setting or the compilation
+        /// sphere's screen change, so a mod that shows them does no work on the updates in between.</summary>
+        private void PrimerEvents()
+        {
+            if (!RunningApi(18)) return;
+            int mask = PrimersKnown();
+            bool cheatsAllowed = CheatsAllowed, sphere = _state.CompilationSphere;
+            if (mask == _lastPrimerMask && cheatsAllowed == _lastPrimerCheats && sphere == _lastPrimerSphere) return;
+            _lastPrimerMask = mask;
+            _lastPrimerCheats = cheatsAllowed;
+            _lastPrimerSphere = sphere;
+            _host.Fire(ModEvent.PrimersChanged);
+        }
+
+        private void ScanEvents()
+        {
+            if (_primerScan == null || !_primerScan.IsCompleted) return;
+            _host.FinishPrimerScan();   // takes the finished scan once and hands it to the mods waiting for it
+            _host.Fire(ModEvent.PrimersScanned);
+        }
+
+        public int PrimersKnown()
+        {
+            if (GameHost.Instance is not { Started: true, Game: { } game }) return -1;
+            return game.PrimersKnown();
+        }
+
+        public bool StartPrimerScan(out string error)
+        {
+            error = "";
+            if (_primerScan != null && !_primerScan.IsCompleted)
+            {
+                error = "a scan is already running";
+                return false;
+            }
+            if (_primerLibrary == null)
+            {
+                // the game's own library when it is up (the same folder either way)
+                _primerLibrary = Ui.Instance is { SaveLibrary: { } library } ? library : new FFXU.Runtime.Saves.SaveLibrary(Paths.Data);
+            }
+            _primerScan = new FFXU.Runtime.Saves.PrimerScanner(_primerLibrary).ScanAsync();
+            return true;
+        }
+
+        public FFXU.Runtime.Saves.PrimerScanResult TakeFinishedPrimerScan(bool last)
+        {
+            if (last)
+            {
+                // a look: the last finished scan, a finished one not handed on yet included; nothing is taken
+                if (_primerScan != null && _primerScan.IsCompletedSuccessfully) return _primerScan.Result;
+                return _primerScanDone;
+            }
+            if (_primerScan != null && _primerScan.IsCompleted)
+            {
+                var task = _primerScan;
+                _primerScan = null;
+                _primerScanDone = task.IsCompletedSuccessfully
+                    ? task.Result
+                    : new FFXU.Runtime.Saves.PrimerScanResult
+                    {
+                        Error = task.Exception?.InnerException?.Message ?? (task.IsCanceled ? "the scan was cancelled" : "the scan failed"),
+                    };
+                _primerScanFresh = true;
+            }
+            // handed on once for each finished scan, however often the host asks in between
+            if (!_primerScanFresh) return null;
+            _primerScanFresh = false;
+            return _primerScanDone;
+        }
+
+        public long LearnPrimers(uint mask, out string error)
+        {
+            error = "";
+            if (GameHost.Instance is not { Started: true, Game: { } game }) { error = "the game is not running"; return 0; }
+            long ticket = game.LearnPrimers(mask);
+            if (ticket <= 0) error = game.LastError;
+            return ticket;
+        }
+
+        public int LearnPrimersResult(long ticket, out string json)
+        {
+            json = "";
+            if (GameHost.Instance?.Game is not { } game) return -1;
+            switch (game.LearnPrimersResult(ticket, out json))
             {
                 case FfxGame.GrantState.Pending: return 0;
                 case FfxGame.GrantState.Done: return 1;
