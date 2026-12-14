@@ -85,9 +85,11 @@ namespace FFXU.Runtime.Battle.Ragdolls
 
         /// <summary>
         /// Where the hips come to rest, in units above the floor: the spring's target less the droop of what is left of
-        /// the body's weight (<see cref="Weight"/> · g / <see cref="Spring"/>, about 2.4 units under water).
+        /// the body's weight (<see cref="Weight"/> · g / <see cref="Spring"/>, about 2.4 units under water), clamped to
+        /// at least 0 so small models never target below the floor.
         /// </summary>
-        public float RestHeight(float size, int seed, float gravity) => Hover <= 0 ? 0 : HoverHeight(size, seed) - Weight * gravity / Spring;
+        public float RestHeight(float size, int seed, float gravity) =>
+            Hover <= 0 ? 0 : Mathf.Max(0, HoverHeight(size, seed) - (Spring > 0 ? Weight * gravity / Spring : 0));
 
         /// <summary>
         /// Settled under water (nothing is added, so the body can sleep where it floats): within 0.15 body sizes of

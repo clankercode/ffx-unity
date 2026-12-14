@@ -517,9 +517,9 @@ namespace FFXU.Runtime
                     // pictures over the first 2.5 s (the fall, the float), then at rest
                     if (_censusShots < 5 && age >= .1 + .5 * _censusShots) { Shot($"census-b{battler}-{_censusShots * 500:0000}ms", s); _censusShots++; }
                     bool water = rig.Medium.Water;
-                    // at rest: barely moving, 3 s in (under water: once its drift has faded, the medium's settle time)
+                    // at rest: barely moving, 3 s of game time in (under water: once its drift has faded, the medium's settle time)
                     double settle = water ? rig.Medium.Settle + 1 : 3;
-                    if (age < settle || body.LastMotion > 3f) { if (age > settle + 10) Finish(false, $"census: battler {battler} never came to rest ({body.LastMotion:F1} units/s)"); break; }
+                    if (body.Age < settle || body.LastMotion > 3f) { if (age > settle + 10) Finish(false, $"census: battler {battler} never came to rest ({body.LastMotion:F1} units/s)"); break; }
                     CensusLine(world, director, s, body, rig, battler);
                     Shot($"census-b{battler}-rest", s);
                     RagdollDirector.SimulatedKo = 0;

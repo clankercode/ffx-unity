@@ -661,6 +661,79 @@ namespace FFXU.Tests
             rig.Destroy();
         }
 
+        [Test]
+        public void RestHeightStaysNonNegativeAndTwoUnderwaterBodiesSettleAndTearDownCleanly()
+        {
+            // B345 review: RestHeight must never go negative for small models (negative rest height is below the floor
+            // and leaves Settled unreachable), and a second body dying while a first is settling must take a distinct
+            // seed, stay finite, and leave no active bodies in PhysX when torn down awake.
+            var w = RagdollMedium.Under; float g = RagdollDirector.Gravity;
+            Assert.That(w.RestHeight(2f, 0, g), Is.GreaterThanOrEqualTo(0f), "small model rest height stays at or above the floor");
+
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var floor = new GameObject("floor"); scene.Owned.Add(floor);
+            var box = floor.AddComponent<BoxCollider>(); box.size = new Vector3(400, 10, 400); box.center = new Vector3(0, -5, 0);
+
+            RagdollBody Spawn(string name, Vector3 at, List<RagdollBody> active)
+            {
+                var holder = new GameObject(name); scene.Owned.Add(holder);
+                holder.transform.position = at;
+                var bones = Bones(k, holder.transform, scene);
+                var rest = Curl(bones);
+                var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+                rig.SetMedium(w);
+                var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+                rig.Sample(before, turn);
+                rig.Pose(before, turn, 1f / 30, 50);
+                Physics.SyncTransforms();
+                return new RagdollBody { Battler = active.Count, Rig = rig, Floor = 0f, Seed = RagdollDirector.FreeSeed(active) };
+            }
+
+            var bodies = new List<RagdollBody>();
+            var first = Spawn("first", new Vector3(-20, 6, 0), bodies);
+            bodies.Add(first);
+            // Step first body halfway through settle (4 s), then second body dies while first is still settling.
+            for (int step = 0; step < 60 * 4; step++)
+            {
+                first.Age += RagdollClock.Step;
+                first.Rig!.Ease(RagdollClock.Step);
+                RagdollDirector.Float(first, first.Rig, w, first.Rig.Parts[0].Body.position.y - first.Floor);
+                Physics.Simulate(RagdollClock.Step);
+                Assert.That(first.Rig.Validate(), Is.True);
+            }
+            var second = Spawn("second", new Vector3(20, 6, 0), bodies);
+            bodies.Add(second);
+            Assert.That(second.Seed, Is.Not.EqualTo(first.Seed), "second body takes a distinct hover seed");
+            for (int step = 0; step < 60 * 2; step++)
+            {
+                foreach (var b in bodies)
+                {
+                    b.Age += RagdollClock.Step;
+                    b.Rig!.Ease(RagdollClock.Step);
+                    RagdollDirector.Float(b, b.Rig, w, b.Rig.Parts[0].Body.position.y - b.Floor);
+                }
+                Physics.Simulate(RagdollClock.Step);
+                foreach (var b in bodies) Assert.That(b.Rig!.Validate(), Is.True);
+            }
+            // Lowering the floor while a body is settled must drop its Floor, unsettle it, and wake its rigidbodies.
+            first.Settled = true;
+            foreach (var part in first.Rig!.Parts) part.Body.Sleep();
+            RagdollDirector.LowerFloor(bodies, -4f);
+            Assert.That(first.Floor, Is.EqualTo(-4f));
+            Assert.That(first.Settled, Is.False, "lowering the floor unsettles a settled underwater body");
+            Assert.That(first.Rig.Parts.Any(p => !p.Body.IsSleeping()), Is.True, "lowering the floor wakes the rig");
+
+            // Battle/room end while both bodies are awake and drifting: teardown removes both from PhysX immediately.
+            var firstPos = first.Rig!.Parts[0].Body.position;
+            var secondPos = second.Rig!.Parts[0].Body.position;
+            foreach (var b in bodies) { AllFinite(b.Rig!, "awake underwater teardown"); b.Rig!.Destroy(); b.Rig = null; }
+            Physics.SyncTransforms();
+            Assert.That(Physics.OverlapSphere(firstPos, 30f).All(c => c == box), Is.True, "first body removed from PhysX");
+            Assert.That(Physics.OverlapSphere(secondPos, 30f).All(c => c == box), Is.True, "second body removed from PhysX");
+        }
+
         // ---- time: physics on the game's clock ----------------------------------------------------------------------
 
         /// <summary>
