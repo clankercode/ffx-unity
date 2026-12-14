@@ -16,7 +16,6 @@
 // Both hooks only engage on the real clock (`clock.is_real()`). Virtual-clock runs (sweep,
 // world_audit, deterministic replays) pass straight through untouched.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -40,40 +39,69 @@ const TO_PAD_LAST: u32 = 0x025d_0a40;
 const TK_GET_CONTROLER_HIST: u32 = 0x0088_8d70;
 const TK_GET_CONTROLER_ANALOG_HIST: u32 = 0x0088_8c20;
 
-/// Monotonic unscaled wall clock for input hold/repeat timers, discounting frame-boundary pauses.
+#[derive(Debug, Default)]
+struct ClockState {
+    epoch: Option<Instant>,
+    paused_ns: u64,
+    hold_started: Option<Instant>,
+}
+
+/// Monotonic unscaled wall clock for input hold/repeat timers, freezing cleanly during frame-boundary pauses
+/// so every thread (including `AsyncControllerTaskManager_ThreadMain`) observes a strictly monotonic clock.
 #[derive(Debug, Default)]
 pub(crate) struct RealInputClock {
-    epoch: Mutex<Option<Instant>>,
-    paused_ns: AtomicU64,
+    state: Mutex<ClockState>,
 }
 
 impl RealInputClock {
     pub(crate) fn reset(&self) {
-        let mut guard = self
-            .epoch
+        let mut st = self
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = None;
-        self.paused_ns.store(0, Ordering::Relaxed);
+        *st = ClockState::default();
     }
 
+    pub(crate) fn begin_wall_hold_at(&self, now: Instant) {
+        let mut st = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        st.epoch.get_or_insert(now);
+        st.hold_started.get_or_insert(now);
+    }
+
+    pub(crate) fn end_wall_hold_at(&self, now: Instant) {
+        let mut st = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(since) = st.hold_started.take() {
+            let ns = u64::try_from(now.saturating_duration_since(since).as_nanos()).unwrap_or(u64::MAX);
+            st.paused_ns = st.paused_ns.saturating_add(ns);
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn discount_wall_hold(&self, held: Duration) {
+        let mut st = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let ns = u64::try_from(held.as_nanos()).unwrap_or(u64::MAX);
-        self.paused_ns.fetch_add(ns, Ordering::Relaxed);
+        st.paused_ns = st.paused_ns.saturating_add(ns);
     }
 
     pub(crate) fn now_secs_at(&self, now: Instant) -> f32 {
-        let start = {
-            let mut guard = self
-                .epoch
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *guard.get_or_insert(now)
-        };
-        let elapsed_ns = u64::try_from(now.saturating_duration_since(start).as_nanos())
+        let mut st = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let start = *st.epoch.get_or_insert(now);
+        let effective = st.hold_started.unwrap_or(now);
+        let elapsed_ns = u64::try_from(effective.saturating_duration_since(start).as_nanos())
             .unwrap_or(u64::MAX);
-        let paused = self.paused_ns.load(Ordering::Relaxed);
-        let active_ns = elapsed_ns.saturating_sub(paused);
+        let active_ns = elapsed_ns.saturating_sub(st.paused_ns);
         #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // matches game's f32 inputGetCurTime
         let secs = (active_ns as f64 * 1e-9) as f32;
         secs
@@ -81,6 +109,15 @@ impl RealInputClock {
 
     pub(crate) fn now_secs(&self) -> f32 {
         self.now_secs_at(Instant::now())
+    }
+}
+
+/// RAII guard freezing `RealInputClock` while the game thread is parked at the frame boundary.
+pub(crate) struct WallHoldGuard;
+
+impl Drop for WallHoldGuard {
+    fn drop(&mut self) {
+        clock().end_wall_hold_at(Instant::now());
     }
 }
 
@@ -119,9 +156,14 @@ impl ToPadTracker {
 
     /// Updates tracker and `TOGetPadStatus` per-button repeat accumulators on an inactive tick
     /// (`g_TOPadGetCtrl == 0 && 0x025d_09c1 == 0`) after the original cleared the pad words.
+    ///
+    /// Intersects `prev_held` / `prev_alt` with `chosen` rather than overwriting: buttons that were
+    /// already active stay set (preventing phantom re-triggers across `ctrl == 0`), buttons released
+    /// during the gap clear cleanly, and fresh presses that begin during `ctrl == 0` stay clear so
+    /// the next active tick never swallows them.
     pub(crate) fn record_inactive<M: ffx_bridge::Mem>(&mut self, mem: &mut M, chosen: u16, now_secs: f32) {
-        self.prev_held = chosen;
-        self.prev_alt = chosen;
+        self.prev_held &= chosen;
+        self.prev_alt &= chosen;
         self.inactive_gap = true;
         for k in 0..16u32 {
             let bit = 1u16 << k;
@@ -172,9 +214,11 @@ pub(crate) fn reset() {
         .reset();
 }
 
-/// Discounts wall time spent parked at the frame boundary (Esc pause / room-load hold).
-pub(crate) fn discount_wall_hold(held: Duration) {
-    clock().discount_wall_hold(held);
+/// Freezes the real-time input clock while parked at the frame boundary (Esc pause / room-load hold);
+/// dropping the returned guard resumes the clock and folds the hold into `paused_ns`.
+pub(crate) fn begin_wall_hold() -> WallHoldGuard {
+    clock().begin_wall_hold_at(Instant::now());
+    WallHoldGuard
 }
 
 fn input_cur_time_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
@@ -192,7 +236,8 @@ fn to_get_pad_status_hook(exec: &mut Exec, args: &Args, next: Next) -> Ret {
         let mem = ArenaMem {
             arena: Arc::clone(exec.shared().arena()),
         };
-        mem.read::<u8>(TO_PAD_CTRL) != 0 || mem.read::<u8>(TO_PAD_CTRL_ALT) != 0
+        mem.read::<u8>(mem.rebase(TO_PAD_CTRL)) != 0
+            || mem.read::<u8>(mem.rebase(TO_PAD_CTRL_ALT)) != 0
     };
 
     if !ctrl_active {
@@ -349,6 +394,25 @@ mod tests {
     }
 
     #[test]
+    fn real_clock_stays_monotonic_across_concurrent_pause() {
+        let c = RealInputClock::default();
+        let t0 = Instant::now();
+        assert_eq!(c.now_secs_at(t0), 0.0);
+        let t1 = t0 + Duration::from_millis(100);
+        assert!((c.now_secs_at(t1) - 0.1).abs() < 1e-4);
+
+        c.begin_wall_hold_at(t1);
+        // Another thread (e.g. AsyncControllerTaskManager) reading mid-pause sees frozen time, never future time.
+        let during = c.now_secs_at(t1 + Duration::from_millis(500));
+        assert!((during - 0.1).abs() < 1e-4, "mid-pause read ({during}) must stay frozen at 0.1s");
+        c.end_wall_hold_at(t1 + Duration::from_millis(1000));
+
+        let after = c.now_secs_at(t1 + Duration::from_millis(1050));
+        assert!(after >= during, "post-pause read ({after}) must never jump backward below mid-pause ({during})");
+        assert!((after - 0.15).abs() < 1e-4, "post-pause read ({after}) must equal 0.15s");
+    }
+
+    #[test]
     fn single_press_over_n_updates_per_frame_gives_one_edge_with_real_time() {
         const DOWN: u16 = 0x4000;
         for speed in [1u32, 2, 4, 8, 16] {
@@ -498,5 +562,32 @@ mod tests {
         assert_eq!(r1, 4);
         assert!((4..=5).contains(&r4), "x4 field held 1.0s ({r4}) must stay at nominal x1 rate");
         assert!((4..=5).contains(&r8), "x8 field held 1.0s ({r8}) must stay at nominal x1 rate");
+    }
+
+    #[test]
+    fn fresh_press_during_ctrl_zero_is_not_swallowed() {
+        const DOWN: u16 = 0x4000;
+        const CONFIRM: u16 = 0x0020;
+
+        // Case 1: Idle active tick -> fresh press begins during ctrl=0 -> active tick must see trg & rep!
+        let mut mem = FakeMem::default();
+        let mut tr = ToPadTracker::default();
+        step_to_pad(&mut mem, Some(&mut tr), true, 0, 10.00);
+        step_to_pad(&mut mem, Some(&mut tr), false, DOWN, 10.01);
+        let (held, trg, rep) = step_to_pad(&mut mem, Some(&mut tr), true, DOWN, 10.02);
+        assert_eq!(held & DOWN, DOWN);
+        assert_eq!(trg & DOWN, DOWN, "fresh press started during ctrl=0 must trigger on next active tick");
+        assert_eq!(rep & DOWN, DOWN, "fresh press started during ctrl=0 must repeat on next active tick");
+
+        // Case 2: Held Confirm -> released during ctrl=0 -> repressed during ctrl=0 -> active tick must trigger!
+        let mut mem = FakeMem::default();
+        let mut tr = ToPadTracker::default();
+        let (_, trg1, _) = step_to_pad(&mut mem, Some(&mut tr), true, CONFIRM, 10.00);
+        assert_eq!(trg1 & CONFIRM, CONFIRM);
+        step_to_pad(&mut mem, Some(&mut tr), false, 0, 10.02);
+        step_to_pad(&mut mem, Some(&mut tr), false, CONFIRM, 10.04);
+        let (_, trg2, rep2) = step_to_pad(&mut mem, Some(&mut tr), true, CONFIRM, 10.06);
+        assert_eq!(trg2 & CONFIRM, CONFIRM, "release + repress during ctrl=0 must trigger on next active tick");
+        assert_eq!(rep2 & CONFIRM, CONFIRM);
     }
 }

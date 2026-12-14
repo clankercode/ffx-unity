@@ -99,11 +99,13 @@ impl Boundary {
     fn wait_at_frame(&self, shared: &Shared) {
         let mut state = self.state();
         let mut held_at = None;
-        let mut held_wall_at = None;
+        let mut wall_hold = None;
         while state.requested && !state.stopping && state.steps == 0 && state.pending.is_empty() {
             state.parked = true;
             held_at.get_or_insert_with(|| shared.clock.now());
-            held_wall_at.get_or_insert_with(Instant::now);
+            if shared.clock.is_real() {
+                wall_hold.get_or_insert_with(crate::input_timing::begin_wall_hold);
+            }
             // Host-level cancellation can happen without going through Game::stop.
             state = self
                 .wake
@@ -115,6 +117,7 @@ impl Boundary {
             }
         }
         state.parked = false;
+        drop(wall_hold);
         if !state.stopping {
             // A job batch gets one update of its own only if no explicit step
             // already permits this update. Jobs arriving later wait for the next boundary.
@@ -123,9 +126,6 @@ impl Boundary {
             state.ready.append(&mut pending);
             if let Some(since) = held_at.filter(|_| shared.clock.is_real()) {
                 discount_hold(shared, shared.clock.now() - since);
-            }
-            if let Some(since_wall) = held_wall_at.filter(|_| shared.clock.is_real()) {
-                crate::input_timing::discount_wall_hold(since_wall.elapsed());
             }
         }
     }
