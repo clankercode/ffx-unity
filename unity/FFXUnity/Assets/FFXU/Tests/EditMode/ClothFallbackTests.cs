@@ -668,10 +668,10 @@ namespace FFXU.Tests.EditMode
             }
             for (int f = 0; f < 10; f++) Frame(f);
             const int Frames = 100;
-            // 0.125 of the machine loop a frame on an idle box (0.46 ms against 3.7 ms). 4x that is the limit: it leaves
-            // room for a starved box (the job's threads are slowed a little more than the loop, by at most the job's
-            // processor time over its wall time, about 3: 1.3 ms in a 0.45 ms frame) and fails the review's mutation,
-            // a 10x slower step (1.02 a frame)
+            // 0.125 of the machine loop a frame on an idle box (0.46 ms against 3.7 ms), 0.19 with the editor on two
+            // cores. 4x the idle figure is the limit: a starved box slows the job's threads a little more than the loop
+            // (two cores shared with four busy loops: 3.3 ms a frame, the loop 11.9 ms, the ratio 0.28), and the
+            // review's mutation, a 10x slower step, reads 1.02 a frame
             const double FramePerMachineMs = 0.50;
             var least = LoadFreeTiming.Least(() => { for (int f = 10; f < 10 + Frames; f++) Frame(f); });
             int free = 0; foreach (var s in states) free += s.Topo!.Free;
@@ -1161,10 +1161,11 @@ namespace FFXU.Tests.EditMode
             Assert.AreEqual(0, alloc, $"0 B GC during {Runs} Burst cut settles");
 
             // The cost, against the machine's speed at the moment (LoadFreeTiming; a fixed 25 ms failed on a loaded
-            // box at 59.7 ms): 2.8 of the machine loop a cut on an idle box (10.2 ms against 3.7 ms). 4x that is the
-            // limit: it leaves room for a starved box (by at most the job's processor time over its wall time, about 3:
-            // 29 ms in a 10 ms cut) and fails the review's mutation, a 10x slower settle (28 a cut)
-            const double CutPerMachineMs = 11.2;
+            // box at 59.7 ms): 2.8 of the machine loop a cut on an idle box (10.2 ms against 3.7 ms), 4.2 with the
+            // editor on two cores. 5x the idle figure is the limit: a starved box slows the job's threads more than
+            // the loop (two cores shared with four busy loops: 71 ms a cut, the loop 8 ms, the ratio 8.9), and the
+            // review's mutation, a 10x slower settle, reads 28 a cut
+            const double CutPerMachineMs = 14.0;
             var least = LoadFreeTiming.Least(() => { for (int r = 0; r < Runs; r++) CutFrame(); });
             TestContext.WriteLine($"40 surfaces 36-step Burst Start settle: {least.WorkMs / Runs:F3} ms/cut with the machine loop at {least.MachineMs:F2} ms " +
                 $"({least.Ratio / Runs:F3} of it a cut; an idle box gives about 2.8, the limit {CutPerMachineMs}), {alloc} B allocated over {Runs} cuts");
