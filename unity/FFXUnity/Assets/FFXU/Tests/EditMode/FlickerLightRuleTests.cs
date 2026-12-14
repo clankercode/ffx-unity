@@ -319,6 +319,63 @@ namespace FFXU.Tests.EditMode
         }
 
         [Test]
+        public void SkyScaleNoiseAndTablePlacedSaveSphereAreNotPicked()
+        {
+            AlwaysAtOne.Forced = true;
+            var view = new EffectDrawView();
+            var tex = new Texture2D(1, 1);
+            // fp35: table-placed save sphere (1 opaque shell + 1 weak additive sparkle, effCv < 0.02); fp9: sky-scale 5000u draw
+            uint[] owners = { FieldOwner(35), FieldOwner(35), FieldOwner(9) };
+            try
+            {
+                for (uint u = 100; u < 140; u++)
+                {
+                    float pulse = 0.5f + 0.35f * Mathf.Sin((u - 100) * 0.5f);
+                    var wire = MakeWire(u,
+                        new SyntheticDraw
+                        {
+                            Key = 0x4501ul,
+                            Flags = 0x8, // opaque/alpha shell dominating brightness
+                            Texture = "sphere_body",
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 8f,
+                            Height = 8f,
+                            Colour = new Color(0.9f, 0.9f, 0.9f, 1.0f),
+                        },
+                        new SyntheticDraw
+                        {
+                            Key = 0x4502ul,
+                            Flags = 0xA, // faint additive sparkle (50% of draws, <2% total brightness swing)
+                            Texture = "sphere_glow",
+                            Center = new Vector3(10f, 5f, 10f),
+                            Width = 8f,
+                            Height = 8f,
+                            Colour = new Color(0.04f * pulse, 0.04f * pulse, 0.04f * pulse, 0.5f),
+                        },
+                        new SyntheticDraw
+                        {
+                            Key = 0x4503ul,
+                            Flags = 0xA, // huge 5000u sky-scale / garbage draw
+                            Texture = "sky_noise",
+                            Center = new Vector3(0f, 0f, 0f),
+                            Width = 5000f,
+                            Height = 3000f,
+                            Colour = new Color(0.5f * pulse, 0.5f * pulse, 0.5f * pulse, 0.5f),
+                        });
+                    Assert.That(view.Capture.Decode(wire, wire.Length), Is.True);
+                    view.AtOneTakeForTest("/map/kino/kino04/", owners, u, tex);
+                }
+                Assert.That(view.IsAtOneForCensus("kino04-fp35"), Is.False, "table-placed save sphere with steady shell must stay at game speed");
+                Assert.That(view.IsAtOneForCensus("kino04-fp9"), Is.False, "sky-scale far draw must stay at game speed");
+            }
+            finally
+            {
+                view.DisposeForTest();
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
+        }
+
+        [Test]
         public void SettingOffPutsEverythingBackAtGameSpeed()
         {
             AlwaysAtOne.Forced = true;
