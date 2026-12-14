@@ -426,6 +426,96 @@ namespace FFXU.Tests
                 "it held while the menu was open, as the game's own numbers do: at most the clock's grace of 0.05 s, not half a second");
         }
 
+        /// <summary>
+        /// ×8 as the host hands it over in a battle (measured on x-left, lane B330: 20 frames of the game in the 1.17 s
+        /// of a number's life): the game's frames (<see cref="Snapshot.Update"/>) 57 ms apart, each running about 14 of
+        /// its ticks, and Unity drawing 134 frames a second.
+        /// </summary>
+        private const float X8GameFrame = 0.057f, DrawFrame = 1f / 134f;
+
+        /// <summary>
+        /// Runs <paramref name="rig"/> to <paramref name="seconds"/> of drawn frames (<see cref="DrawFrame"/>), or
+        /// until <paramref name="until"/> holds, with the game handing a frame over at once and then every
+        /// <see cref="X8GameFrame"/> seconds, each running its share of ×8's 240 ticks a second, read by the view;
+        /// with <paramref name="gameRuns"/> false the game gives no frame (stopped).
+        /// </summary>
+        private static void RunInFrames(Rig rig, float seconds, bool gameRuns = true, Func<bool> until = null)
+        {
+            const float ticks = X8GameFrame * 30f * 8f;
+            float owed = 0f, next = rig.Time;
+            while (rig.Time < seconds - 1e-5f && (until == null || !until()))
+            {
+                if (gameRuns && rig.Time >= next - 1e-6f)
+                {
+                    owed += ticks;
+                    int whole = (int)owed;
+                    owed -= whole;
+                    for (int t = 0; t < whole; t++) rig.Update(read: false);
+                    rig.Read();
+                    next += X8GameFrame;
+                }
+                rig.Frame(DrawFrame);
+            }
+        }
+
+        [Test]
+        public void AtX8TheGamesSlowFramesDoNotHoldTheNumbers()
+        {
+            // A frame of the game 57 ms apart is over the hold of 0.05 s, and is the game running at ×8, not stopped:
+            // the number's clock goes at real time, as at ×1
+            var rig = new Rig(8f);
+            RunInFrames(rig, 0.3f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            RunInFrames(rig, rig.Time + 0.2f, until: () => rig.Hud.PopLive(0));
+            Assert.That(rig.Hud.PopLive(0), Is.True, "the frame the game hands the number over");
+            float born = rig.Hud.PopAge(0);
+            // 0.8 s of drawn frames, 108 of them (the loop's last one may run past the mark)
+            RunInFrames(rig, rig.Time + 0.8f);
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "on screen, by then FFXU's copy");
+            Assert.That(rig.Hud.PopLive(0), Is.False);
+            Assert.That(rig.Hud.PopAge(0) - born, Is.InRange(24f, 24.4f),
+                "the 108 drawn frames are 24.2 ticks of the real clock: not held back by the game's frames");
+        }
+
+        [Test]
+        public void AtX8ABurstOfUpdatesDoesNotMakeTheClockHoldTheFramesAfterIt()
+        {
+            // The host catching up after a hitch hands several frames over in a row, each its own update: the gap the
+            // clock remembers gives way slowly then, so the frames of ×8's usual pace after it still run the clock
+            var rig = new Rig(8f);
+            RunInFrames(rig, 0.3f);
+            for (int i = 0; i < 5; i++) { rig.Update(); rig.Read(); rig.Frame(DrawFrame); }
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            RunInFrames(rig, rig.Time + 0.2f, until: () => rig.Hud.PopLive(0));
+            Assert.That(rig.Hud.PopLive(0), Is.True, "the frame the game hands the number over");
+            float born = rig.Hud.PopAge(0);
+            RunInFrames(rig, rig.Time + 0.8f);
+            Assert.That(rig.Hud.PopAge(0) - born, Is.InRange(24f, 24.4f),
+                "0.8 s of drawn frames are 24.2 ticks of the real clock: none held back after the burst");
+        }
+
+        [Test]
+        public void AtX8AStoppedGameStillHoldsItsNumbers()
+        {
+            // The hold that lets ×8's frames through must still know a game that stopped: a grace of at most twice its
+            // frame, then the numbers hold
+            var rig = new Rig(8f);
+            RunInFrames(rig, 0.3f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            RunInFrames(rig, rig.Time + 0.2f);
+            Assert.That(rig.Hud.PopLive(0), Is.False, "FFXU's copy");
+            float age = rig.Hud.PopAge(0);
+            // the game stops (a pause, a load): a second of drawn frames without one of the game's
+            RunInFrames(rig, rig.Time + 1f, gameRuns: false);
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "still on screen");
+            Assert.That(rig.Hud.PopAge(0) - age, Is.InRange(0f, 3.6f),
+                "held after a grace of at most twice the game's frame (0.114 s, 3.4 ticks), not a second");
+            float held = rig.Hud.PopAge(0);
+            RunInFrames(rig, rig.Time + 0.5f, gameRuns: false);
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "still on screen, half a second later");
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(held - 0.01f, held + 0.01f), "and not a tick older");
+        }
+
         [Test]
         public void ANumberKeepsItsAgeWhenTheSpeedRises()
         {
