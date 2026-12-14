@@ -13,7 +13,11 @@ namespace FFXU.Runtime.UI.Battle
     {
         public const uint Magic = 0x4e535846; // "FXSN"
         public const int SupportedVersion = 1;
-        public const int HeaderBytes = 52;
+        /// <summary>
+        /// The header's length: 61 since lane B319 added its last two words and flags byte (52 before). A buffer
+        /// with a shorter header is refused whole, as one with another version is.
+        /// </summary>
+        public const int HeaderBytes = 61;
         public const int NoActor = 0xff;
 
         public const byte FlagInBattle = 1 << 0;
@@ -24,6 +28,9 @@ namespace FFXU.Runtime.UI.Battle
         public const byte FlagTargetHidden = 1 << 5;
         public const byte FlagScanOpen = 1 << 6;
         public const byte FlagHelpEnabled = 1 << 7;
+
+        /// <summary>Lane B319: bit of the second flags byte (offset 60): the battle has no overkills.</summary>
+        public const byte FlagNoOverkill = 1 << 0;
 
         public const byte ElemFire = 1 << 0;
         public const byte ElemIce = 1 << 1;
@@ -43,6 +50,12 @@ namespace FFXU.Runtime.UI.Battle
 
         public int TargetActor = NoActor;
         public int TargetHp, TargetMaxHp;
+        /// <summary>
+        /// Lane B319: the aimed fiend's overkill threshold (the HP damage the action that kills it must deal in
+        /// all), read where the HP is (<see cref="ShowInfo"/>); 0 when hidden, when the battle has no overkills
+        /// (<see cref="NoOverkill"/>) or when the threshold is not positive: then there is no line.
+        /// </summary>
+        public int TargetOverkill;
         public byte TargetWeak, TargetAbsorb, TargetImmune, TargetHalf;
         public byte[] TargetHelp = Array.Empty<byte>();
         public readonly List<byte[]> TargetStatuses = new List<byte[]>();
@@ -51,10 +64,15 @@ namespace FFXU.Runtime.UI.Battle
         public short ScanState;
         public int ScanHp, ScanMaxHp;
         public byte ScanStr, ScanMag;
+        /// <summary>Lane B319: the scanned monster's overkill threshold, as <see cref="TargetOverkill"/>.</summary>
+        public int ScanOverkill;
         public byte ScanWeak, ScanAbsorb, ScanImmune, ScanHalf;
         public byte[] ScanName = Array.Empty<byte>();
         public byte[] ScanHelp = Array.Empty<byte>();
         public readonly List<byte[]> ScanImmunities = new List<byte[]>();
+
+        /// <summary>Lane B319: the battle has no overkills (the game's <c>NO_OVERKILL</c>): both thresholds are 0.</summary>
+        public bool NoOverkill;
 
         public bool TargetHasElements => (TargetWeak | TargetAbsorb | TargetImmune | TargetHalf) != 0;
 
@@ -64,6 +82,7 @@ namespace FFXU.Runtime.UI.Battle
             Flags = 0;
             TargetActor = NoActor;
             TargetHp = TargetMaxHp = 0;
+            TargetOverkill = 0;
             TargetWeak = TargetAbsorb = TargetImmune = TargetHalf = 0;
             TargetHelp = Array.Empty<byte>();
             TargetStatuses.Clear();
@@ -71,10 +90,12 @@ namespace FFXU.Runtime.UI.Battle
             ScanState = 0;
             ScanHp = ScanMaxHp = 0;
             ScanStr = ScanMag = 0;
+            ScanOverkill = 0;
             ScanWeak = ScanAbsorb = ScanImmune = ScanHalf = 0;
             ScanName = Array.Empty<byte>();
             ScanHelp = Array.Empty<byte>();
             ScanImmunities.Clear();
+            NoOverkill = false;
         }
 
         private static ushort U16(byte[] b, int o) => (ushort)(b[o] | (b[o + 1] << 8));
@@ -167,6 +188,7 @@ namespace FFXU.Runtime.UI.Battle
             TargetHalf = b[17];
             TargetHp = I32(b, 20);
             TargetMaxHp = I32(b, 24);
+            TargetOverkill = I32(b, 52);
             TargetHelp = targetHelp;
 
             ScanActor = b[29];
@@ -175,12 +197,14 @@ namespace FFXU.Runtime.UI.Battle
             ScanMaxHp = I32(b, 36);
             ScanStr = b[40];
             ScanMag = b[41];
+            ScanOverkill = I32(b, 56);
             ScanWeak = b[42];
             ScanAbsorb = b[43];
             ScanImmune = b[44];
             ScanHalf = b[45];
             ScanName = scanName;
             ScanHelp = scanHelp;
+            NoOverkill = (b[60] & FlagNoOverkill) != 0;
             return true;
         }
     }
@@ -196,9 +220,28 @@ namespace FFXU.Runtime.UI.Battle
             (SensorState.ElemWater, "Water", "sensor-elem-water"),
         };
 
+        /// <summary>
+        /// Lane B319: the overkill line's label, as the box's other labels are (a constant here, next to the
+        /// element labels); Scan shows it in capitals.
+        /// </summary>
+        public const string OverkillLabel = "Overkill";
+
+        /// <summary>
+        /// A number as the battle text prints it: invariant digits without separators (the HP line, damage). The
+        /// one place to give the HP and overkill numbers another format.
+        /// </summary>
+        public static string FormatNumber(int n) => n.ToString(CultureInfo.InvariantCulture);
+
         /// <summary>Formats HP as FFX's info/Scan windows show it ("HP cur / max").</summary>
         public static string FormatHp(int hp, int maxHp) =>
-            "HP " + hp.ToString(CultureInfo.InvariantCulture) + " / " + maxHp.ToString(CultureInfo.InvariantCulture);
+            "HP " + FormatNumber(hp) + " / " + FormatNumber(maxHp);
+
+        /// <summary>
+        /// Lane B319: the overkill line ("Overkill 1234") for a threshold; "" when there is none to show (the
+        /// battle has no overkills, or the threshold is 0 or less).
+        /// </summary>
+        public static string FormatOverkill(int threshold) =>
+            threshold > 0 ? OverkillLabel + " " + FormatNumber(threshold) : "";
 
         /// <summary>
         /// The HP text shown next to <paramref name="actorIndex"/> in the target list: populated only for the

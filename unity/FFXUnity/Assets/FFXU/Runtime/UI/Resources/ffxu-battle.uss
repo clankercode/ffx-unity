@@ -323,6 +323,14 @@
 }
 .battle-help-sensor-text { max-height: none; color: #f4f5ec; }
 .sensor-meta { margin-bottom: 4px; }
+/* lane B319: the overkill line, the Sensor strip's first row. Both labels keep their height when the line is
+   blank (a fiend with no threshold), so the box does not jump from fiend to fiend. */
+.sensor-overkill { flex-direction: row; align-items: center; margin-bottom: 4px; }
+.sensor-overkill-tag {
+    height: 16px; margin: 0 8px 0 0; padding: 0; font-size: 13px; color: #9fbfb8; -unity-font-style: bold;
+    flex-shrink: 0;
+}
+.sensor-overkill-val { height: 16px; margin: 0; padding: 0; font-size: 13px; color: #ffe1aa; -unity-font-style: bold; }
 .sensor-elems { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 2px; }
 .sensor-pill { margin: 1px 4px 1px 0; padding: 1px 6px; font-size: 13px; border-radius: 3px; }
 .sensor-cat { padding-left: 0; padding-right: 2px; color: #9fbfb8; -unity-font-style: bold; }
@@ -341,6 +349,8 @@
 .sensor-classic .sensor-cat { color: #c9cde8; }
 .sensor-classic .sensor-chip { border-radius: 0; }
 .sensor-classic .sensor-statuses { color: #fff27a; }
+.sensor-classic .sensor-overkill-tag { color: #c9cde8; }
+.sensor-classic .sensor-overkill-val { color: #fff27a; }
 
 /* Scan (Libra) popup window */
 .scan-panel {
