@@ -72,6 +72,9 @@ namespace FFXU.Runtime.UI
         /// <summary>Number of cached style font definitions (bounded to the known bundled fonts; for tests).</summary>
         internal static int CachedDefinitionCount => Definitions.Count;
 
+        /// <summary>Number of cached soft-SDF watermark font assets (bounded to the known bundled fonts; for tests).</summary>
+        internal static int CachedWatermarkCount => WatermarkByResource.Count;
+
         /// <summary>
         /// Resolves <paramref name="name"/> to a wide-padding dynamic SDF <see cref="StyleFontDefinition"/>
         /// (<c>64 pt, 16 px</c> padding = 0.25 em spread) so soft watermark shadows blur across the entire stroke

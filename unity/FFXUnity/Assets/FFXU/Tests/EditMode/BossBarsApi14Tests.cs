@@ -1826,5 +1826,125 @@ end)
 
             view.Dispose();
         }
+
+        [Test]
+        public void WatermarkAtlasIsCachedAcrossBattlesAndLooksAndFreedOnDispose()
+        {
+            FFXU.Runtime.UI.ModFontRegistry.ClearCache();
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+            var view = new ModHudView(host);
+            var root = new VisualElement();
+            const float canvasW = 1280f, canvasH = 720f;
+            view.AttachForTest(root, canvasW, canvasH);
+
+            // Battle 1 (Remastered): Yunalesca reaches Final Form -> watermark atlas created once and cached.
+            double t = 1.0;
+            _state.Classic = false;
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Yunalesca", MonsterId = 0x1000 + 130, Hp = 24000, MaxHp = 24000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            AdvanceDraw(view, ref t, 0.5, canvasW, canvasH);
+            var b0 = _state.Battlers[0]; b0.Hp = 48000; b0.MaxHp = 48000; _state.Battlers[0] = b0;
+            _state.GameTime = 15.0; host.Fire(ModEvent.Update); AdvanceDraw(view, ref t, 2.0, canvasW, canvasH);
+            b0.Hp = 60000; b0.MaxHp = 60000; _state.Battlers[0] = b0;
+            _state.GameTime = 20.0; host.Fire(ModEvent.Update); AdvanceDraw(view, ref t, 2.0, canvasW, canvasH);
+
+            Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: true, out _, out _, out _), Is.True);
+            Assert.That(FFXU.Runtime.UI.ModFontRegistry.CachedWatermarkCount, Is.EqualTo(1));
+            var wmAsset = FFXU.Runtime.UI.ModFontRegistry.ResolveWatermarkAsset("cinzel");
+            Assert.That(wmAsset != null, Is.True, "Cinzel soft-SDF watermark FontAsset should be created");
+
+            // Look switch to Classic + Battle 2 (Braska's Final Aeon, 2 forms) -> exact same cached watermark atlas, no leak per boss.
+            _state.Classic = true;
+            host.Fire(ModEvent.LookChanged, "classic");
+            host.Fire(ModEvent.BattleEnd);
+            _state.Battle = false;
+            AdvanceDraw(view, ref t, 0.5, canvasW, canvasH);
+
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Braska's Final Aeon", MonsterId = 0x1000 + 132, Hp = 60000, MaxHp = 60000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 12f });
+            _state.GameTime = 40.0;
+            host.Fire(ModEvent.BattleStart);
+            host.Fire(ModEvent.Update);
+            AdvanceDraw(view, ref t, 0.5, canvasW, canvasH);
+            var b1 = _state.Battlers[0]; b1.Hp = 120000; b1.MaxHp = 120000; _state.Battlers[0] = b1;
+            _state.GameTime = 50.0; host.Fire(ModEvent.Update); AdvanceDraw(view, ref t, 2.0, canvasW, canvasH);
+
+            Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: true, out _, out _, out _), Is.True);
+            Assert.That(FFXU.Runtime.UI.ModFontRegistry.CachedWatermarkCount, Is.EqualTo(1));
+            Assert.That(ReferenceEquals(FFXU.Runtime.UI.ModFontRegistry.ResolveWatermarkAsset("cinzel"), wmAsset), Is.True,
+                "watermark SDF atlas must be cached and reused across battles, bosses, and look switches");
+
+            // Teardown / quit: ModHudView.Dispose() must free cached SDF atlases (no leaked FontAssets on quit).
+            view.Dispose();
+            Assert.That(FFXU.Runtime.UI.ModFontRegistry.CachedWatermarkCount, Is.EqualTo(0),
+                "ModHudView.Dispose() must release cached watermark SDF atlases");
+            Assert.That(FFXU.Runtime.UI.ModFontRegistry.CachedDefinitionCount, Is.EqualTo(0),
+                "ModHudView.Dispose() must release cached mod SDF definitions");
+            Assert.That(wmAsset == null, Is.True,
+                "cached watermark FontAsset must be destroyed on ModHudView.Dispose()");
+        }
+
+        [Test]
+        public void UnderLayerPooledLabelRefreshesFillAndRingMetricsWhenSwitchingBetweenWatermarkAndNormal()
+        {
+            const string lua = @"
+local mode = 0
+ffxu.on('update', function()
+  mode = mode + 1
+  if mode == 1 then
+    ffxu.draw.group('g', { anchor = 'top', show = 'battle', width = 600, height = 100, y = 100, visible = true, fade = 0 })
+    ffxu.draw.text('wm', { group = 'g', text = 'FINAL FORM', font = 'cinzel', size = 30, letter_spacing = 0, align = 'left', x = 0, y = 40, color = 0xE0304E, watermark = true, opacity = 0.28, visible = true })
+  elseif mode == 2 then
+    ffxu.draw.update('wm', { visible = false })
+    ffxu.draw.float('g', { value = 9999, kind = 'overkill', overkill_style = 0, scale = 1.0 })
+  elseif mode == 3 then
+    ffxu.draw.update('wm', { text = 'O', visible = true })
+  end
+end)";
+            WriteMod("wm-reuse", 14, lua);
+            var host = CreateHost(includeBundledBossBars: false);
+            Assert.That(host.Find("wm-reuse").Running, Is.True, host.Find("wm-reuse").Error);
+            var view = new ModHudView(host);
+            var root = new VisualElement();
+            const float canvasW = 1920f, canvasH = 1080f; // s = 1.0 so watermark size 30 == Look D OVERKILL WordPxTo (30)
+            view.AttachForTest(root, canvasW, canvasH);
+            SetBattleState(0u);
+
+            // Step 1: allocate _underLabels[0] as a watermark (size=30, ls=0, align=left); pl.Fill is skipped & hidden.
+            double t = 1.0;
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, canvasW, canvasH);
+            Assert.That(view.TryGetActiveLabelForTest("FINAL FORM", underLayer: true, out _, out var wmFill, out _), Is.True);
+            Assert.That(wmFill.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+            // Step 2: hide watermark and trigger Look D OVERKILL (size=30, ls=0, align=left) -> 'O' reuses _underLabels[0].
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, canvasW, canvasH);
+            AdvanceDraw(view, ref t, 1.0, canvasW, canvasH); // kt = 1.0s -> Look D OVERKILL letters active
+            Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var ovStroke, out var ovFill, out _), Is.True);
+            Assert.That(ovFill.style.display.value, Is.EqualTo(DisplayStyle.Flex));
+            Assert.That(ovFill.style.fontSize.value.value, Is.EqualTo(ovStroke.style.fontSize.value.value).Within(0.05f),
+                "reused underLayer PooledLabel switching watermark->normal must refresh pl.Fill fontSize even when size matches");
+            Assert.That(ovFill.style.unityTextAlign.value, Is.EqualTo(ovStroke.style.unityTextAlign.value),
+                "reused underLayer PooledLabel switching watermark->normal must refresh pl.Fill alignment");
+
+            // Step 3: wait for OVERKILL float to expire, then reuse _underLabels[0] as a watermark with text='O' (matching Step 2's pl.Text).
+            AdvanceDraw(view, ref t, 4.0, canvasW, canvasH);
+            host.Fire(ModEvent.Update);
+            view.TickDrawForTest(t, canvasW, canvasH);
+            Assert.That(view.TryGetActiveLabelForTest("O", underLayer: true, out var wmStroke2, out _, out _), Is.True);
+            Assert.That(view.TryGetActiveWatermarkCopiesForTest("O", out var ringCopies), Is.True);
+            Assert.That(wmStroke2.text, Is.EqualTo("O"));
+            for (int ri = 0; ri < ringCopies.Length; ri++)
+            {
+                Assert.That(ringCopies[ri].text, Is.EqualTo("O"),
+                    $"reused underLayer PooledLabel switching normal->watermark must refresh ring copy {ri} text (not keep stale 'FINAL FORM')");
+            }
+
+            view.Dispose();
+        }
     }
 }
