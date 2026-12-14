@@ -1520,13 +1520,28 @@ namespace FFXU.Runtime.Media
             try { _stock = Import(); }
             catch (Exception e)
             {
-                // lane B347: the ask never began (no thread runs): the gate must not stay shut on it. Asked again once, as a
-                // read that failed once is
-                Debug.LogWarning($"ffx: movies: {MovieName}: its stock file could not be asked for ({e.GetBaseException().Message})");
+                // lane B347: the ask never began (no thread runs): the gate must not stay shut on it. Asked again once,
+                // and failed on the second throw (matching a read that fails twice), so the watchdog does not retry a third time
                 _stock = null;
                 _ask = null;
-                _asks.Ended(again: _watch.AskAgain());
+                string why = e.GetBaseException().Message;
+                if (StockStartFailed(_asks, _watch))
+                {
+                    Debug.LogWarning($"ffx: movies: {MovieName}: its stock file could not be asked for ({why}), asked for twice; ending the movie");
+                    _failed = true;
+                }
+                else
+                    Debug.LogWarning($"ffx: movies: {MovieName}: its stock file could not be asked for ({why}); asking for it again");
             }
+        }
+
+        /// <summary>Lane B347: an ask whose read failed to start (<see cref="AskStock"/>): frees the gate, asks again once
+        /// (<see cref="NoPictureWatch.AskAgain"/>), and returns true when the movie has failed (asked twice, no more tries).</summary>
+        internal static bool StockStartFailed(OneAsk asks, NoPictureWatch watch)
+        {
+            bool again = watch.AskAgain();
+            asks.Ended(again);
+            return !again;
         }
 
         /// <summary>Lane B347: a movie open this many wall seconds with no read of its stock file going on, no replacement, no
