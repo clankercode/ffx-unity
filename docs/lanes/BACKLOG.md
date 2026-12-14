@@ -3566,3 +3566,32 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 - **Build 185 held (2026-12-15):** full EditMode runs since build 184 fail 3 of 4 times in different ways (a hang then
   an audio-thread segfault; `table[-1]` in `GameInput.ControlOf` from a negative binding action; SIGABRT). Guard
   1d3fa4b3c makes the binding lookups safe; the writer is B363 editmode-corruption's job (Opus high).
+- **B364 guard-targets closed, no change (2026-12-15):** owner report 1015 (`mtgz02`, Guard lists only Auron). Guard
+  targets its user alone by the game's own data: `flags_target` byte `+0x1a` = `0x8d`, bits 2-3 = 3 ("the user"),
+  like Defend, Sentinel and Copycat (19 of 320 commands). Guard puts status 0x1000 on its user, and `MsGetGuardChr`
+  then sends hits on allies to that member. FFXU shows the game's list unchanged. Optional UI lane (owner's call):
+  self-only picks confirm at once without the one-entry list. Report kept in `.scratch/landed/guard-targets/`.
+- **Sinspawn Genais (1919, build 177):** build 177 (`421348c1`) did not yet contain B338 bossbar-kill-overkill
+  (42331d239); recheck on build 184 or later (owner check).
+- **B362 blitz-sleep-marker landed e49392a46** (6be2806fe; agy Neon review: land, no blocking follow-ups). Each
+  player's sleep ticks (`v95`) ride the blitz snapshot (FXBZ v3, size tests both sides); a sleeping player's radar
+  marker and arrow draw at 65% in both looks. `--blitz-exhibition` picks the opponent for live runs. Owner check 327.
+  Follow-up (optional): poison (`v70`/`v226`/`v281`) and wither (`v71`-`v76`/`v227`) are separate Atel arrays; the
+  game's own minimap ignores them.
+- **B354 ground-effects landed add6fbba9** (94595a5b1; agy Neon review: land, global `_ffx_effect_copy` cleared after
+  effect passes). RWTT ground shatter and 7 special VSP forms (Leaping Swing, Double Reaper and kin), Z-clears, NClip
+  culling, alpha clip; textured petrify shards. Native 574/0/4, sweep 3/3, Vulkan + OpenGL live. Owner check 329.
+- **B360 results-gear landed 683e787ad** (7113a7d11; agy Neon review: land, fix 49d426014 + dab3ea134: sell prices
+  read from the game's `arms_rate.bin` at boot, no shop visit needed). Battle results show slot dots and sell value
+  per won item. Follow-up: a file mod that overrides `arms_rate.bin` reaches battle results only after a weapon shop
+  opens once. Owner check 330.
+- **B363 editmode-corruption landed e612bf0a9** (a4894c7d4; Opus-medium review: land, fix 6d9b84f8c). The build-185
+  EditMode crashes were a test (`ResumeControlTests`, B42) re-running `GameInput`'s static constructor; compiled
+  code kept the freed arrays. Tests only: the check reads the initialiser's IL, a census bans static-constructor
+  re-runs in FFXU code, and `StaticTablesGuard` fails any test that swaps GameInput's tables. 3 full runs 4131/0,
+  review run 4154/0. Open: the MessageViewBare 1440 B allocation flake has another cause.
+- **B366 blitz-diagonals landed bc9705d92** (77786a515; agy Neon review: land with follow-ups, no fixes). The owner's
+  odd diagonals are the game's Manual B mode (`PlayerSetDirFix(0, 0)`: camera-relative, yaw re-latched on a turn over
+  0.349 rad); Manual A (`PlayerSetDirFix(1, 0)`) gives exact 45°. FFXU input and the radar frame are right (32/32 live,
+  0.0° arrow error). Added: 5 EditMode tests, `--blitz-diagonals` probe, read-only `GameInput` test hooks. Owner
+  check 331. Follow-up B368 blitz-mode-badge: mode label + Manual B camera-forward mark, Lua `movement`, probe gate.

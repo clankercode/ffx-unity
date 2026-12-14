@@ -2336,6 +2336,32 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Aeons, Abilities, Sphere Grid and Arena footers the keys shown are your device's, and they change at once when
      you switch between keyboard and pad or rebind a key.
      Result:
+327. **Blitzball radar: a sleeping player's marker is darkened** (B362 blitz-sleep-marker, e49392a46). In a blitzball
+     match, land or take a sleep tech (Nap Shot, Nap Tackle, Nap Pass, e.g. against the Al Bhed Psyches): the
+     sleeping player's radar dot (or keeper square) and heading arrow darken at once in both looks (F7), still
+     readable, and brighten back to full team colour as soon as he wakes.
+     Result:
+328. **Sinspawn Genais: bar empties on the kill, overkill shows** (recheck of report 1919, build 177 had no B338 yet).
+     On the airship deck (`ssbt02`), kill Sinspawn Genais (ideally with an overkill): its boss bar drops to empty on
+     the killing blow and the overkill animation plays.
+     Result:
+
+329. **Leaping Swing / Double Reaper ground effect drawn right** (B354 ground-effects, add6fbba9). In battle on Sin
+     (`sins02`), let Gemini use Leaping Swing or Double Reaper and play a few turns after it ends, in both looks (F7)
+     and also at 21:9, MSAA 4× and 50% render scale + FSR1: the floor lifts into textured blue slabs with a seamless
+     collar, no grey polygon and no edge marks after the move. Kill an Iron Giant (or a petrified fiend): its shards
+     are textured grey. Cast Water and summon Ifrit: ordinary magic and summons look as before.
+     Result:
+330. **Battle results: slot dots and sell value for won equipment** (B360 results-gear, 683e787ad). Win a battle that
+     drops equipment without having opened a shop first: each "Equipment won" row shows the field menu's slot dots
+     (`●`/`○`) and its sell value right-aligned by the owner (`9,999 G`, `10k G`, `123k G`, `1.2M G`); hovering the row
+     shows the exact gil.
+     Result:
+331. **Blitzball diagonals: Manual A gives 45°** (B366 blitz-diagonals, bc9705d92; no product change). Your diagonals
+     were the game's own Manual B mode, which steers relative to the orbiting camera. In a match, when your team has the
+     ball, press Triangle (`V` on keyboard), pick Movement › Manual A, then hold Left+Down and Left+Up: the radar
+     arrow and your swimmer move at 45°. The game keeps the choice for later matches. (B368 adds a mode label.)
+     Result:
 332. **Primer Helper mod: every save's primers, the missing ones, one-click learn** (B365 primer-scan, 184742cad). Turn on
      **Primer Helper** in Settings › Mods (and **Allow cheat mods** to learn). On a save that lacks primers, use
      the compilation sphere: the game's own list still stops at slot 199, but the **Al Bhed Primers** panel at the
@@ -2346,7 +2372,6 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      primer known the panel says **All 26 primers known.** Esc › Mods has the same buttons and toggles the window
      anywhere. After learning, quick-save and reload: the letters stay and Al Bhed lines read in full.
      Result:
-
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

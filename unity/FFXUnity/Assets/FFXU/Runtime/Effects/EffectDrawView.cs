@@ -15,11 +15,30 @@ namespace FFXU.Runtime.Effects
     {
         public const int PassMain = 0, PassDtt = 1, PassAfterPost = 2;
         public const string FrameBufferName = "FrameBuffer";
+        /// <summary>Lane B354: second screen-copy target name used by <c>pppCreateD3D11FrameBufferData</c> (<c>0x20000000</c>).</summary>
+        public const string D3D11FrameBufferName = "D3D11FrameBuffer";
+        /// <summary>Lane B354: Render World To Texture top-down battlefield floor snapshot (<c>movie_disp2</c>).</summary>
+        public const string RwttTextureName = "RWTT";
+        public static bool IsFrameBuffer(string texture) => texture == FrameBufferName || texture == D3D11FrameBufferName;
         /// <summary>Lane B163: the texture the game's texture-video draws sample (flags 0x40000): the open
         /// <c>*_480</c> movie's picture (<see cref="Media.TextureVideo"/>), not a file texture.</summary>
         public const string VideoTextureName = "VideoTexture";
         /// <summary>Lane B163: the colour form of a texture-video draw: the picture times the vertex colour, opaque.</summary>
         public const int VideoForm = 4;
+        /// <summary>Lane B354: <c>VSP_GROUND_SPECIAL</c> (<c>0x80000000</c>, <c>VfxGroundSpecialShader.fx</c>): RWTT where <c>|worldY| &gt; 0.1</c>, scene copy otherwise.</summary>
+        public const int GroundSpecialForm = 5;
+        /// <summary>Lane B354: <c>VSP_PERS_Z_BUF_CLEAR</c> (<c>0x10000000</c>, <c>VfxPersZClearShader.fx</c>): perspective mesh clearing depth to far.</summary>
+        public const int PersZClearForm = 6;
+        /// <summary>Lane B354: <c>VSP_Z_BUF_CLEAR</c> (<c>0x40000000</c>, <c>VfxZClearShader.fx</c>): clip-space quad clearing depth.</summary>
+        public const int ZClearForm = 7;
+        /// <summary>Lane B354: <c>VSP_GRAY_SCALE</c> (<c>0x4000</c>, <c>VfxGrayScaleShader.fx</c>): textured grayscale shatter mesh.</summary>
+        public const int GrayScaleForm = 8;
+        /// <summary>Lane B354: <c>VSP_NOISE_BLUR</c> (<c>0x20000000</c>) / <c>VSP_NOISE_BLUR_ADDITIVE</c> (<c>0x08000000</c>): clip-space textured with 2x vertex colour.</summary>
+        public const int ClipSpaceTexForm = 9;
+        /// <summary>Lane B354: <c>VSP_SCREEN_FILTER</c> (<c>0x10000</c>, <c>VfxScreenFilterShader.fx</c>): clip-space screen copy with 1x vertex colour.</summary>
+        public const int ClipSpaceScreenFilterForm = 10;
+        /// <summary>Lane B354: <c>VSP_DTT_SPECIAL</c> (<c>0x1000</c>, <c>VfxDttSpecialShader.fx</c>): textured with 1x vertex colour and unit texture alpha.</summary>
+        public const int DttSpecialForm = 11;
 
         public struct Draw
         {
@@ -330,14 +349,22 @@ namespace FFXU.Runtime.Effects
         {
             public int Form, Mask, U, V;
             public CompareFunction Test;
+            public CullMode Cull;
+            public float AlphaClip;
             public bool Write, Textured;
             public BlendMode Src, Dst, SrcAlpha, DstAlpha;
             public BlendOp Op, AlphaOp;
+            public bool IsDepthClear => Form == PersZClearForm || Form == ZClearForm;
+            public bool IsGroundSpecial => Form == GroundSpecialForm;
+            public bool NeedsScreenCopy => Form == GroundSpecialForm;
+            public bool IgnoresVertexColour => Form == GroundSpecialForm || Form == PersZClearForm || Form == ZClearForm;
             public bool Equals(Look o) => Form == o.Form && Mask == o.Mask && U == o.U && V == o.V && Test == o.Test &&
+                Cull == o.Cull && AlphaClip == o.AlphaClip &&
                 Write == o.Write && Textured == o.Textured && Src == o.Src && Dst == o.Dst && SrcAlpha == o.SrcAlpha &&
                 DstAlpha == o.DstAlpha && Op == o.Op && AlphaOp == o.AlphaOp;
             public override bool Equals(object o) => o is Look other && Equals(other);
-            public override int GetHashCode() => HashCode.Combine(Form, Mask, U, V, (int)Test, Write ? 1 : 0, (int)Src, (int)Dst);
+            public override int GetHashCode() => HashCode.Combine(Form, Mask, U, V,
+                (int)Test | ((int)Cull << 4) | (Write ? 128 : 0), AlphaClip, (int)Src, (int)Dst);
         }
 
         public static int Blend(uint flags) => (flags & 16) != 0 ? 2 : (flags & 2) != 0 ? 1 : 0;
@@ -346,19 +373,74 @@ namespace FFXU.Runtime.Effects
         {
             uint flags = ShaderFlags.Contains(d.Flags) ? d.Flags : d.Flags & 8;
             bool video = d.Texture == VideoTextureName;
+            // lane B354: exclusive special VSP shaders in vfxShader_fx.txt omit bit 0x8 (VSP_ENABLE_TEXTURE)
+            // even though their pixel shaders sample TextureSampler (or CCTexture / FrameBuffer / RWTT), and
+            // override depth test/write/cull/alpha-clip states directly in their .fx passes.
+            bool groundSpecial = (flags & 0x80000000u) != 0;
+            bool zClear = (flags & 0x40000000u) != 0;
+            bool persZClear = (flags & 0x10000000u) != 0;
+            bool noiseBlur = (flags & 0x20000000u) != 0;
+            bool noiseBlurAdd = (flags & 0x08000000u) != 0;
+            bool screenFilter = (flags & 0x00010000u) != 0;
+            bool grayScale = (flags & 0x00004000u) != 0;
+            bool dttSpecial = (flags & 0x00001000u) != 0;
+            bool depthClear = zClear || persZClear;
+            bool specialTextured = groundSpecial || grayScale || noiseBlur || noiseBlurAdd || screenFilter || dttSpecial;
             // lane B163: a texture-video draw's flags carry no texture bit (0x40000), yet its shader samples the movie
-            bool textured = (flags & 8) != 0 || video, framebuffer = d.Texture == FrameBufferName;
-            var result = new Look { Textured = textured || framebuffer, Test = (flags & 0x800) != 0 ? CompareFunction.Always : CompareFunction.LessEqual,
-                Write = (flags & 0x40) != 0, Mask = 15, U = d.AddressU, V = d.AddressV,
-                Src = BlendMode.SrcAlpha, Dst = BlendMode.OneMinusSrcAlpha, SrcAlpha = BlendMode.One, DstAlpha = BlendMode.OneMinusSrcAlpha };
-            if (framebuffer) return result;
+            bool textured = !depthClear && ((flags & 8u) != 0 || video || specialTextured);
+            bool framebuffer = !depthClear && IsFrameBuffer(d.Texture);
+            bool testAlways = (flags & 0x800u) != 0 || depthClear || noiseBlur || noiseBlurAdd || screenFilter;
+            bool writeDepth = (flags & 0x40u) != 0 || groundSpecial || depthClear || screenFilter;
+            // D3D11 NClip VFX passes set CullMode=FRONT, FrontCounterClockwise=false (cull CW, keep CCW).
+            // World and camera are both X-mirrored (preserving screen winding), and AppendPrimitives swaps (b, c),
+            // turning D3D11 CW into Unity CCW (back), so CullMode.Back (matching ClassicMaterials.StateOf).
+            CullMode cull = (flags & 0x8000u) != 0 ? CullMode.Back : CullMode.Off;
+            // Exact DXBC alpha-clip thresholds across VfxZWriteAlphaTestShader (0x100048: 0.03),
+            // VfxETNBledingZWriteShader / VfxETNBlendingZWriteLightShader (0x248 / 0x20248: 0.01),
+            // and VfxETNBledingShader (0x208: 0.003); 0x8248 (NClip) and 0x249 (ZMat) have no discard.
+            float alphaClip = (flags & 0x100000u) != 0 ? 0.03f
+                : (flags == 0x248u || flags == 0x20248u) ? 0.01f
+                : flags == 0x208u ? 0.003f
+                : 0f;
+            int specialForm = groundSpecial ? GroundSpecialForm
+                : persZClear ? PersZClearForm
+                : zClear ? ZClearForm
+                : grayScale ? GrayScaleForm
+                : (noiseBlur || noiseBlurAdd) ? ClipSpaceTexForm
+                : screenFilter ? ClipSpaceScreenFilterForm
+                : dttSpecial ? DttSpecialForm
+                : -1;
+            var result = new Look {
+                Form = specialForm >= 0 ? specialForm : 0,
+                Textured = textured || framebuffer,
+                Test = testAlways ? CompareFunction.Always : CompareFunction.LessEqual,
+                Cull = cull,
+                AlphaClip = alphaClip,
+                Write = writeDepth,
+                Mask = depthClear ? 0 : 15,
+                U = d.AddressU, V = d.AddressV,
+                Src = (groundSpecial || screenFilter || dttSpecial) ? BlendMode.One : BlendMode.SrcAlpha,
+                Dst = (groundSpecial || screenFilter) ? BlendMode.Zero
+                    : noiseBlurAdd ? BlendMode.One
+                    : BlendMode.OneMinusSrcAlpha,
+                SrcAlpha = BlendMode.One,
+                DstAlpha = (groundSpecial || screenFilter) ? BlendMode.Zero : BlendMode.OneMinusSrcAlpha
+            };
+            if (framebuffer && !noiseBlur && !noiseBlurAdd && !screenFilter && !dttSpecial) return result;
             int fallback = Blend(d.Flags);
-            if (fallback != 0) { result.Dst = BlendMode.One; result.Op = fallback == 2 ? BlendOp.ReverseSubtract : BlendOp.Add; }
+            if (!groundSpecial && !depthClear && !screenFilter && !noiseBlurAdd && !dttSpecial && fallback != 0)
+            {
+                result.Dst = BlendMode.One;
+                result.Op = fallback == 2 ? BlendOp.ReverseSubtract : BlendOp.Add;
+            }
             if (blends == null || d.BlendAt < 0) return result;
             int at = d.BlendAt;
-            result.Form = video ? VideoForm : textured ? ((flags & 16) != 0 || d.Technique == 1 ? 1 : 0) : ((flags & 2) != 0 ? 2 : 3);
+            result.Form = specialForm >= 0 ? specialForm
+                : video ? VideoForm
+                : textured ? ((flags & 16) != 0 || d.Technique == 1 ? 1 : 0)
+                : ((flags & 2) != 0 ? 2 : 3);
             int mask = blends[at + 7]; // D3D uses R=1, B=4; Unity uses R=8, B=2.
-            result.Mask = ((mask & 1) << 3) | ((mask & 2) << 1) | ((mask & 4) >> 1) | ((mask & 8) >> 3);
+            result.Mask = depthClear ? 0 : (((mask & 1) << 3) | ((mask & 2) << 1) | ((mask & 4) >> 1) | ((mask & 8) >> 3));
             if (blends[at] == 0)
             {
                 result.Src = result.SrcAlpha = BlendMode.One; result.Dst = result.DstAlpha = BlendMode.Zero;
