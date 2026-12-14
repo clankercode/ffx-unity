@@ -22,7 +22,10 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_battle_end_gear(IntPtr g, [Out] byte[] buffer, uint cap);
 
-        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noReserveGear;
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern uint ffxu_battle_scene(IntPtr g);
+
+        private bool _noBattleView, _noSpoilModels, _noBattleAeons, _noEndGear, _noReserveGear, _noBattleScene;
 
         /// <summary>Lane B284: the u16s <see cref="BattleReserveGear"/> fills (weapon, armour for characters 0..7).</summary>
         public const int ReserveGearLength = 16;
@@ -124,6 +127,21 @@ namespace FFXU.Interop
             catch (EntryPointNotFoundException)
             {
                 _noEndGear = true;
+                return 0;
+            }
+        }
+
+        /// <summary>Lane B320: <c>MsGetBattleScene</c> (<c>field &lt;&lt; 16 | formation</c>), 0 outside battle or with an older library.</summary>
+        public uint BattleScene()
+        {
+            if (_game == IntPtr.Zero || _noBattleScene) return 0;
+            try
+            {
+                return ffxu_battle_scene(_game);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                _noBattleScene = true;
                 return 0;
             }
         }

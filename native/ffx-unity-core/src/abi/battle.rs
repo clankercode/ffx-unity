@@ -127,6 +127,13 @@ pub unsafe extern "C" fn ffxu_battle_end_gear(g: *mut Game, out: *mut u8, cap: u
     i32::try_from(count).unwrap_or(0)
 }
 
+/// Lane B320: `MsGetBattleScene` (`field << 16 | formation`, 0 outside battle
+/// or without a game), kept apart from `ffxu_battle_view`'s bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_battle_scene(g: *mut Game) -> u32 {
+    unsafe { with_game(g, |_| crate::battle::view().scene) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_battler_name(
     g: *mut Game,
