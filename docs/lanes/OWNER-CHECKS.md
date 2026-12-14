@@ -2180,6 +2180,12 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      where the game allows no overkill (the threshold then reads 0). The boss-bars mod looks as in 177.
      Result:
 
+297. **Cid's tears** (B324 cid-tears, 216ca7e58). Load your save 470 (Calm Lands side, before the scene) and play
+     into the Airship Bridge scene where Cid talks with Yuna, at ×1 and ×2, in both looks (F7): Cid's eyes and brows
+     should show him crying as in the original game. Rikku and Tidus blink cleanly in both looks. The high-detail
+     field models (Settings › Graphics) keep their own smooth blinks and don't get the crying face (a follow-up).
+     Result:
+
 ## Done
 
 89. **Switch the progress builds to IL2CPP?** (lane B78 `il2cpp`; landed 45fafb49; build 065). A decision, not a
