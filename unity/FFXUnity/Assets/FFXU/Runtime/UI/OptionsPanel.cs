@@ -346,10 +346,10 @@ namespace FFXU.Runtime.UI
                     if (EscMusicOverridden) return;
                     _prefs.PauseMusicInEscMenu = !_prefs.PauseMusicInEscMenu;
                     EscMusicChanged?.Invoke();
-                }, "esc-music");
+                }, commandLine: EscMusicOverridden);
             Ui.Label(_pages[AudioPage], "ui-copy", "At a game speed above 1×, Normal keeps the music and the room's ambience at their own tempo and pitch. "
                 + "Voices and sound effects always follow the game. A movie's soundtrack has its music mixed in, so it plays at the movie's speed. "
-                + "Music in the Esc menu keeps background music and ambience playing while voices, sound effects and movies pause.");
+                + "Keeps playing leaves background music and ambience playing in the Esc menu while voices, sound effects and movies pause.");
             // lane B318 (speed-16x): a button per speed instead of the left/right cycle (the owner, 2026-12-14: "we should
             // have buttons for 1/4x, 1/2x, 1x, 1.5x, 2x, 3x, 4x, 8x, 12x, 16x. Easier with buttons"). The buttons are
             // UserSettings.Speeds, the speed keys' list; the marked one is the entry nearest the saved speed.

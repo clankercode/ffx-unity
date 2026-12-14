@@ -489,5 +489,51 @@ namespace FFXU.Tests
             Assert.That(events, Is.EqualTo(new[] { "listener:False", "mask:None" }),
                 "AudioListener.pause = false must run BEFORE clearing ignoreListenerPause");
         }
+
+        [Test]
+        public void EscMusicCommandLineOverrideMarksRowFixedAndIgnoresUnknownValue()
+        {
+            const string Row = "Music in the Esc menu";
+            try
+            {
+                OptionsPanel.EscMusicArgForTest = "pause";
+                _go = new GameObject("AudioPause CLI override test");
+                var ui = _go.AddComponent<Ui>();
+                _view = new PauseView(new VisualElement(), ui);
+                _view.OpenForTest();
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(OptionsPanel.AudioPage);
+
+                var rows = _view.Options.PageRowsForTest(OptionsPanel.AudioPage);
+                var entry = rows.First(r => r.Name == Row);
+                Assert.That(entry.CommandLine, Is.True, "valid --esc-music override must set row.CommandLine");
+                Assert.That(entry.Greyed, Is.True, "valid --esc-music override must carry pc-binding-fixed");
+                Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, Row, out string text), Is.True);
+                Assert.That(text, Does.Contain("(command line)"));
+                Assert.That(text, Does.Contain("Pauses (this run)"));
+
+                _view.Dispose(); _view = null;
+                UnityEngine.Object.DestroyImmediate(_go); _go = null;
+
+                OptionsPanel.EscMusicArgForTest = "bogus";
+                _go = new GameObject("AudioPause CLI bogus test");
+                ui = _go.AddComponent<Ui>();
+                _view = new PauseView(new VisualElement(), ui);
+                _view.OpenForTest();
+                _view.Options.Show(null, null);
+                _view.Options.SetCategory(OptionsPanel.AudioPage);
+
+                rows = _view.Options.PageRowsForTest(OptionsPanel.AudioPage);
+                entry = rows.First(r => r.Name == Row);
+                Assert.That(entry.CommandLine, Is.False, "unknown --esc-music value must not lock the row");
+                Assert.That(entry.Greyed, Is.False, "unknown --esc-music value must not grey the row");
+                Assert.That(_view.Options.TryRowTextForTest(OptionsPanel.AudioPage, Row, out text), Is.True);
+                Assert.That(text, Does.Not.Contain("(command line)"));
+            }
+            finally
+            {
+                OptionsPanel.EscMusicArgForTest = null;
+            }
+        }
     }
 }
