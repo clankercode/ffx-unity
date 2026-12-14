@@ -1107,5 +1107,72 @@ namespace FFXU.Tests
             Assert.That(SphereGridStock.Classify(new BoardSphere { ItemId = 0x204f, Behaviour = 1, Range = 0x20, Special = 11 }).Color,
                 Is.EqualTo(SphereGridIconAtlas.GlyphColor(0x0d)));
         }
+
+        [Test]
+        public void SphereGridStockHandlesMultiWordPrefixFallbackFullWidthKeysAndAccentedLatin()
+        {
+            // 1. Romance-style multi-word prefix on basic activators ("Orbe de ") where other spheres omit the
+            //    preposition ("Orbe Def. física", "Orbe Def. mágica", "Orbe especial"): must fall back to the
+            //    first-word prefix ("Orbe ") instead of leaving the prefix attached and colliding tags.
+            var esBoard = new SphereGridBoard();
+            esBoard.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            esBoard.AddSphere(0x2046, 0, 10, 1, 0x0103, 1, 0);
+            esBoard.AddSphere(0x2047, 1, 10, 1, 0x020c, 1, 0);
+            esBoard.AddSphere(0x204c, 5, 2, 1, 0, 0x20, 8);
+            esBoard.AddSphere(0x2055, 0x0f, 3, 2, 0, 1, 6);
+            esBoard.AddSphere(0x2058, 0x16, 4, 2, 0, 1, 17);
+            esBoard.AddSphere(0x205a, 0x18, 2, 2, 0, 1, 19);
+            esBoard.AddSphere(0x205c, 0x1a, 1, 2, 0, 1, 21);
+            var esText = BuildUiText("sp", "Defensa +3", "Puntería +3");
+            var esKernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(esText)!;
+            esKernel[0x2046] = "Orbe de vigor";
+            esKernel[0x2047] = "Orbe de magia";
+            esKernel[0x204c] = "Orbe especial";
+            esKernel[0x2055] = "Orbe de VIT";
+            esKernel[0x2058] = "Orbe Def. física";
+            esKernel[0x205a] = "Orbe Def. mágica";
+            esKernel[0x205c] = "Orbe de Evasión";
+
+            SphereGridStock.FindCommonSphereAffix(esText, esBoard, out string esPre, out string esSuf);
+            Assert.That(esSuf, Is.EqualTo(""));
+            string espTag = SphereGridStock.ShortTag(esKernel[0x204c], in esBoard.Spheres[2], esPre, esSuf);
+            string vitTag = SphereGridStock.ShortTag(esKernel[0x2055], in esBoard.Spheres[3], esPre, esSuf);
+            string defFTag = SphereGridStock.ShortTag(esKernel[0x2058], in esBoard.Spheres[4], esPre, esSuf);
+            string defMTag = SphereGridStock.ShortTag(esKernel[0x205a], in esBoard.Spheres[5], esPre, esSuf);
+            string evaTag = SphereGridStock.ShortTag(esKernel[0x205c], in esBoard.Spheres[6], esPre, esSuf);
+            Assert.That(espTag, Is.EqualTo("esp"), "must strip first-word prefix when preposition is absent");
+            Assert.That(vitTag, Is.EqualTo("VIT"), "must strip full multi-word prefix including preposition");
+            Assert.That(defFTag, Is.EqualTo("DefF"));
+            Assert.That(defMTag, Is.EqualTo("DefM"));
+            Assert.That(defFTag, Is.Not.EqualTo(defMTag), "physical and magic defense tags must never collide");
+            Assert.That(evaTag, Is.EqualTo("Eva"), "accented Latin single words must abbreviate to 3 chars like ASCII Latin");
+
+            // 2. Full-width CJK key spheres (U+FF2C/FF56/FF0E/FF11..FF14): ExtractKeyTag must recognize full-width
+            //    digits and full-width dot/letters so JP/KR/CH key chips render compactly as "Lv1".."Lv4".
+            var key1 = new BoardSphere { ItemId = 0x2051, Behaviour = 2, Special = 1 };
+            var key4 = new BoardSphere { ItemId = 0x2054, Behaviour = 2, Special = 4 };
+            Assert.That(SphereGridStock.ShortTag("Ｌｖ．１キー珠", in key1, "", "珠"), Is.EqualTo("Lv1"));
+            Assert.That(SphereGridStock.ShortTag("Ｌｖ．４關鍵光球", in key4, "", "光球"), Is.EqualTo("Lv4"));
+
+            // 3. Wide CJK stems still keep up to 4 characters intact (distinct from Latin accents).
+            var statCjk = new BoardSphere { ItemId = 0x2058, Behaviour = 2, Special = 17 };
+            Assert.That(SphereGridStock.ShortTag("物理防御珠", in statCjk, "", "珠"), Is.EqualTo("物理防御"));
+            Assert.That(SphereGridStock.ShortTag("물리방어구", in statCjk, "", "구"), Is.EqualTo("물리방어"));
+
+            // 4. FindCommonSphereAffix intersects all ordinary activators, not just the first two.
+            var allBoard = new SphereGridBoard();
+            allBoard.ResetSynthetic(gridKind: 0, joinedMask: 0x01);
+            allBoard.AddSphere(0x2046, 0, 5, 1, 0x0103, 1, 0);
+            allBoard.AddSphere(0x2047, 1, 5, 1, 0x020c, 1, 0);
+            allBoard.AddSphere(0x2048, 2, 5, 1, 0x00d0, 1, 0);
+            var allText = BuildUiText("en", "Defense +3", "Accuracy +3");
+            var allKernel = (Dictionary<int, string>)typeof(UiText).GetField("_kernel", Any)!.GetValue(allText)!;
+            allKernel[0x2046] = "Alpha Bonus Orb";
+            allKernel[0x2047] = "Beta Bonus Orb";
+            allKernel[0x2048] = "Gamma Orb";
+            SphereGridStock.FindCommonSphereAffix(allText, allBoard, out string allPre, out string allSuf);
+            Assert.That(allPre, Is.EqualTo(""));
+            Assert.That(allSuf, Is.EqualTo(" Orb"), "must intersect across all ordinary activators");
+        }
     }
 }

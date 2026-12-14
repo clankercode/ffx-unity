@@ -194,7 +194,9 @@ namespace FFXU.Runtime.UI.SphereGrid
         /// <summary>
         /// Discovers the shared sphere word prefix or suffix across the game's runtime sphere item names
         /// (e.g. English <c>" Sphere"</c>, Japanese <c>"スフィア"</c>, French <c>"Sphère "</c>, German
-        /// <c>"-Sphäroid"</c>) without hardcoding any game strings.
+        /// <c>"-Sphäroid"</c>) without hardcoding any game strings. Intersects all ordinary activators
+        /// (falling back to all board spheres if fewer than two ordinary activators have names) so accidental
+        /// extra characters shared by only two names are never mistaken for the common affix.
         /// </summary>
         internal static void FindCommonSphereAffix(UiText? text, SphereGridBoard board, out string prefix, out string suffix)
         {
@@ -202,35 +204,48 @@ namespace FFXU.Runtime.UI.SphereGrid
             suffix = "";
             if (text == null || board == null) return;
 
-            // Prefer ordinary activators (Power/Mana/Speed/Ability/Fortune) first since they share the canonical
-            // sphere noun in every language; fall back to any sphere entries present on the board.
-            string? first = null;
-            string? second = null;
             int n = Math.Min(board.SphereCount, SphereGridBoard.MaxSpheres);
-            for (int pass = 0; pass < 2 && second == null; pass++)
+            for (int pass = 0; pass < 2; pass++)
             {
+                string? first = null;
+                string suf = "";
+                string pre = "";
+                int distinctCount = 0;
                 for (int i = 0; i < n; i++)
                 {
                     BoardSphere sp = board.Spheres[i];
                     if (pass == 0 && !sp.IsOrdinaryActivator) continue;
                     string name = SafeKernelName(text, sp.ItemId);
                     if (string.IsNullOrEmpty(name)) continue;
-                    if (first == null) first = name;
+                    if (first == null)
+                    {
+                        first = name;
+                        distinctCount = 1;
+                    }
                     else if (!string.Equals(first, name, StringComparison.Ordinal))
                     {
-                        second = name;
-                        break;
+                        if (distinctCount == 1)
+                        {
+                            suf = CommonBoundarySuffix(first, name);
+                            pre = CommonBoundaryPrefix(first, name);
+                        }
+                        else
+                        {
+                            if (suf.Length > 0) suf = CommonBoundarySuffix(suf, name);
+                            if (pre.Length > 0) pre = CommonBoundaryPrefix(pre, name);
+                        }
+                        distinctCount++;
                     }
                 }
+                if (distinctCount >= 2)
+                {
+                    if (suf.Length >= pre.Length && suf.Length >= 2)
+                        suffix = suf;
+                    else if (pre.Length >= 2)
+                        prefix = pre;
+                    return;
+                }
             }
-            if (first == null || second == null) return;
-
-            string suf = CommonBoundarySuffix(first, second);
-            string pre = CommonBoundaryPrefix(first, second);
-            if (suf.Length >= pre.Length && suf.Length >= 2)
-                suffix = suf;
-            else if (pre.Length >= 2)
-                prefix = pre;
         }
 
         /// <summary>
@@ -248,16 +263,15 @@ namespace FFXU.Runtime.UI.SphereGrid
             {
                 stem = stem.Substring(0, stem.Length - commonSuffix.Length).Trim();
             }
-            else if (commonPrefix.Length > 0 && stem.Length > commonPrefix.Length
-                && stem.StartsWith(commonPrefix, StringComparison.OrdinalIgnoreCase))
+            else if (commonPrefix.Length > 0)
             {
-                stem = stem.Substring(commonPrefix.Length).Trim();
+                stem = StripCommonPrefix(stem, commonPrefix);
             }
             stem = stem.TrimEnd('.', '-', ' ');
             if (stem.Length == 0)
                 stem = fullName.Trim();
 
-            // Key spheres: extract the level token + digit (e.g. "Lv. 1 Key" -> "Lv1", "Lv1キー" -> "Lv1").
+            // Key spheres: extract the level token + digit (e.g. "Lv. 1 Key" -> "Lv1", "Ｌｖ．１キー" -> "Lv1").
             if (sp.IsKeySphere)
             {
                 string? keyTag = ExtractKeyTag(stem);
@@ -290,42 +304,87 @@ namespace FFXU.Runtime.UI.SphereGrid
                 }
             }
 
-            // Non-ASCII / CJK single stem > 4 chars: keep first 4 characters intact.
-            if (ContainsNonAscii(stem))
+            // Wide / CJK single stem > 4 chars: keep first 4 characters intact.
+            if (ContainsWideScript(stem))
                 return stem.Substring(0, Math.Min(4, stem.Length));
 
-            // Single Latin word > 4 chars (e.g. "Strength" -> "Str", "Return" -> "Ret", "Special" -> "Spe").
+            // Single Latin word > 4 chars (including accented Latin letters): first 3 chars.
             return stem.Substring(0, 3);
+        }
+
+        private static string StripCommonPrefix(string stem, string commonPrefix)
+        {
+            if (stem.Length > commonPrefix.Length
+                && stem.StartsWith(commonPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return stem.Substring(commonPrefix.Length).Trim();
+            }
+
+            // Multi-word activator prefixes (e.g. Spanish "Esfera de ") may include a preposition that
+            // other spheres omit ("Esfera Def. física"). Fall back to earlier word boundaries inside the
+            // discovered prefix so the sphere noun itself is still stripped cleanly.
+            for (int i = commonPrefix.Length - 2; i >= 2; i--)
+            {
+                char ch = commonPrefix[i];
+                if (ch != ' ' && ch != '-') continue;
+                int subLen = i + 1;
+                if (stem.Length > subLen
+                    && string.Compare(stem, 0, commonPrefix, 0, subLen, StringComparison.OrdinalIgnoreCase) == 0)
+                {
+                    return stem.Substring(subLen).Trim();
+                }
+            }
+            return stem;
+        }
+
+        private static char FoldFullWidthAscii(char c)
+        {
+            if (c >= '\uFF01' && c <= '\uFF5E') return (char)(c - 0xFEE0);
+            if (c == '\u3000') return ' ';
+            return c;
         }
 
         private static string? ExtractKeyTag(string stem)
         {
             int digitIdx = -1;
+            char digitCh = '\0';
             for (int i = 0; i < stem.Length; i++)
             {
-                if (stem[i] >= '0' && stem[i] <= '9')
+                char fc = FoldFullWidthAscii(stem[i]);
+                if (fc >= '0' && fc <= '9')
                 {
                     digitIdx = i;
+                    digitCh = fc;
                     break;
                 }
             }
             if (digitIdx < 0) return null;
 
-            // Scan backwards from the digit over spaces/dots/hyphens to find the preceding token (e.g. "Lv", "Niv", "St").
+            // Scan backwards from the digit over ASCII/full-width spaces/dots/hyphens to find the preceding token
+            // (e.g. "Lv", "Niv", "nv", "Ｌｖ").
             int end = digitIdx - 1;
-            while (end >= 0 && (stem[end] == ' ' || stem[end] == '.' || stem[end] == '-')) end--;
+            while (end >= 0)
+            {
+                char fc = FoldFullWidthAscii(stem[end]);
+                if (fc == ' ' || fc == '.' || fc == '-') end--;
+                else break;
+            }
             if (end >= 0)
             {
                 int start = end;
-                while (start > 0 && char.IsLetter(stem[start - 1])) start--;
+                while (start > 0 && char.IsLetter(FoldFullWidthAscii(stem[start - 1]))) start--;
                 int len = end - start + 1;
                 if (len > 0)
                 {
                     int take = Math.Min(3, len);
-                    return stem.Substring(start, take) + stem[digitIdx];
+                    char[] buf = new char[take + 1];
+                    for (int k = 0; k < take; k++)
+                        buf[k] = FoldFullWidthAscii(stem[start + k]);
+                    buf[take] = digitCh;
+                    return new string(buf);
                 }
             }
-            return stem[digitIdx].ToString();
+            return digitCh.ToString();
         }
 
         private static string CommonBoundarySuffix(string a, string b)
@@ -374,10 +433,10 @@ namespace FFXU.Runtime.UI.SphereGrid
             return "";
         }
 
-        private static bool ContainsNonAscii(string s)
+        private static bool ContainsWideScript(string s)
         {
             for (int i = 0; i < s.Length; i++)
-                if (s[i] > 127) return true;
+                if (s[i] >= '\u1100') return true;
             return false;
         }
     }
