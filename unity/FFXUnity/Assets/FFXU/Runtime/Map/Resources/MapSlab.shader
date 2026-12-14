@@ -19,6 +19,7 @@ Shader "Hidden/FFXU/Map/Slab"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma target 3.5
+            #pragma multi_compile _ FFXU_MAP_FOG
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "../MapCommon.hlsl"
             CBUFFER_START(UnityPerMaterial)
@@ -42,6 +43,10 @@ Shader "Hidden/FFXU/Map/Slab"
             Targets Frag(Varyings i)
             {
                 if (_Side < .5 && i.colour.r > .5) discard; // the player cannot stand here
+                #ifdef FFXU_MAP_FOG
+                float fogVis = MapFogVisibility(MapFogReveal(i.world.xz));
+                if (fogVis < .01) discard;
+                #endif
                 float3 n = normalize(cross(ddx(i.world), ddy(i.world)) + float3(0, 1e-6, 0));
                 if (_Side < .5 && n.y < 0) n = -n;
                 float3 col;
@@ -60,6 +65,10 @@ Shader "Hidden/FFXU/Map/Slab"
                     col = lerp(_Colour2.rgb * .9, _MapBack.rgb, fall * fall);
                     shown = 1 - fall;
                 }
+                #ifdef FFXU_MAP_FOG
+                col = lerp(_MapBack.rgb, col, fogVis);
+                shown *= fogVis;
+                #endif
                 Targets o;
                 o.colour = float4(MapLinear(col), 1);
                 o.aux = float4(MapOctEncode(n), i.pixel.y, shown);
