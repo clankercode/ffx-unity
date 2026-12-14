@@ -239,6 +239,92 @@ namespace FFXU.Tests
             }
         }
 
+        [Test]
+        public void BareKeyHintHasWhiteFillClassicStyleNoRebuildAndClearsOnHide()
+        {
+            GameObject host = null;
+            try
+            {
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: false, pinned: false);
+                using var panel = new HintPanel(1600, 900);
+                host = new GameObject("Bare key hint visual and lifecycle test");
+                var view = new MessageView(panel.Root, host.AddComponent<Ui>());
+
+                view.ShowForTest(Swim, 400, 400, bare: true);
+                panel.Layout();
+                Assert.That(view.KeyHintForTest(15, out var badges, out var words), Is.True);
+
+                // Words in a bare heavy window must have a visible bright white fill (not pitch-black stroke only)
+                var fill = words[0].parent.Q<Label>(className: "message-fill");
+                Assert.That(fill, Is.Not.Null, "bare heavy key-hint words need a sibling .message-fill overlay");
+                Assert.That(fill.resolvedStyle.display, Is.EqualTo(DisplayStyle.Flex), "the white fill is visible");
+                Assert.That(fill.resolvedStyle.color.r, Is.GreaterThan(0.9f), "the fill is bright white, not black");
+                Assert.That(fill.text, Is.EqualTo("Surface"));
+
+                // Same text in a brand-new string instance (as FfxGame.MessageText returns every update): no rebuild
+                Label firstBadge = badges[0];
+                string freshCopy = new string(Swim.ToCharArray());
+                view.ShowForTest(freshCopy, 400, 400, bare: true);
+                Assert.That(view.KeyHintForTest(15, out var badgesAfter, out _), Is.True);
+                Assert.That(badgesAfter[0], Is.SameAs(firstBadge),
+                    "unchanged text in a new string must not tear down and rebuild key badges");
+
+                // Tick updates badges on a device change without a new Render
+                ButtonGlyphs.UseForTest(PromptDevice.Xbox);
+                view.Tick(1f / 60f);
+                Assert.That(Texts(badgesAfter), Is.EqualTo(new[] { "X", "A" }),
+                    "Tick refreshes key badges immediately when the device changes");
+
+                // Classic look applies the square classic badge style
+                FFXU.Runtime.Looks.LiveLook.ResetForTest(classic: true, pinned: false);
+                view.Tick(1f / 60f);
+                panel.Layout();
+                Assert.That(badgesAfter[0].resolvedStyle.borderTopLeftRadius, Is.EqualTo(0f).Within(0.01f),
+                    "Classic look uses square key badges");
+                Assert.That(badgesAfter[0].resolvedStyle.color.r, Is.GreaterThan(0.95f));
+                Assert.That(badgesAfter[0].resolvedStyle.color.b, Is.GreaterThan(0.95f));
+
+                // Hiding the window clears KeyHintForTest
+                view.ShowForTest(null, 0, 0);
+                Assert.That(view.KeyHintForTest(15, out _, out _), Is.False,
+                    "a hidden window must not report an active key hint");
+            }
+            finally
+            {
+                FFXU.Runtime.Looks.LiveLook.ForgetForTest();
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [TestCase(1600, 900, TestName = "BottomRightMargin_16x9_100pct")]
+        [TestCase(985, 554, TestName = "BottomRightMargin_16x9_162pct")]
+        [TestCase(2133, 900, TestName = "BottomRightMargin_21x9_100pct")]
+        [TestCase(1600, 1200, TestName = "BottomRightMargin_4x3_100pct")]
+        [TestCase(985, 738, TestName = "BottomRightMargin_4x3_162pct")]
+        public void BottomRightSwimHintKeepsCleanEdgeMarginAcrossAspectsAndScales(int width, int height)
+        {
+            GameObject host = null;
+            try
+            {
+                using var panel = new HintPanel(width, height);
+                host = new GameObject("Swim hint placement test");
+                var view = new MessageView(panel.Root, host.AddComponent<Ui>());
+                view.ShowForTest(Swim, 400, 400, bare: true);
+                panel.Layout();
+                Assert.That(view.BoundsForTest(15, out var box, out var viewSize), Is.True);
+                float rightGap = viewSize.x - box.xMax;
+                float bottomGap = viewSize.y - box.yMax;
+                Assert.That(rightGap, Is.InRange(20f, 40f), $"right margin at {width}x{height} (box={box})");
+                Assert.That(bottomGap, Is.InRange(20f, 40f), $"bottom margin at {width}x{height} (box={box})");
+                Assert.That(box.xMin, Is.GreaterThan(0f));
+                Assert.That(box.yMin, Is.GreaterThan(0f));
+            }
+            finally
+            {
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
         /// <summary>An editor panel with the game's theme, sheet and font, laid out as a frame does.</summary>
         private sealed class HintPanel : IDisposable
         {
