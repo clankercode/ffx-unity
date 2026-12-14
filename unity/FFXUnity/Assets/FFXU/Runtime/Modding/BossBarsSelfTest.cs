@@ -36,7 +36,7 @@ namespace FFXU.Modding
         private string _mode = "";
         private string _folder = "", _bundled = "", _stores = "", _shots = "", _shotTag = "";
         private int _costSeconds, _clipSeconds;
-        private bool _doAttack, _doSensor, _doPeers, _forceClassic;
+        private bool _doAttack, _doSensor, _doPeers, _doPhases, _forceClassic;
         private bool _started, _finish;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -60,6 +60,7 @@ namespace FFXU.Modding
             test._doAttack = GameSettings.HasFlag(cmdArgs, "boss-bars-attack");
             test._doSensor = GameSettings.HasFlag(cmdArgs, "boss-bars-sensor");
             test._doPeers = GameSettings.HasFlag(cmdArgs, "boss-bars-peers");
+            test._doPhases = GameSettings.HasFlag(cmdArgs, "boss-bars-phases");
             test._forceClassic = test._mode == "classic" || GameSettings.HasFlag(cmdArgs, "boss-bars-classic");
             try { test.PrepareFolders(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -252,7 +253,7 @@ namespace FFXU.Modding
                         yield break;
                     }
                 }
-                Debug.Log($"ffx selftest boss-bars: boss bar live hp={hp0}/{maxHp0} fill={fill0:F3} chip={chip0:F3} groups={mods.HudView.ShownGroups} bars={mods.HudView.ShownBars} plates={mods.HudView.ShownPlates}");
+                Debug.Log($"ffx selftest boss-bars: boss bar live hp={hp0}/{maxHp0} fill={fill0:F3} chip={chip0:F3} glass={(HudGlassBackdrop.Texture != null ? "yes" : "no")} groups={mods.HudView.ShownGroups} bars={mods.HudView.ShownBars} plates={mods.HudView.ShownPlates}");
             }
             else if (expectFiends)
             {
@@ -337,6 +338,12 @@ namespace FFXU.Modding
                 }
             }
 
+            // Optional multi-form phase progression (e.g. Yunalesca forms 1 -> 2 -> 3 Final Form via Supercharge + AutoBattle)
+            if (_doPhases && expectBoss)
+            {
+                yield return CaptureBossPhases(host, mods, deadline);
+            }
+
             // Optional A/B/A/B cost measurement
             var costLines = new List<string>();
             if (_costSeconds > 0)
@@ -347,6 +354,79 @@ namespace FFXU.Modding
 
             Finish(true, $"{_mode} ok (classic={LiveLook.Classic}, groups={mods.HudView.ShownGroups}, bars={mods.HudView.ShownBars}, plates={mods.HudView.ShownPlates})"
                 + (costLines.Count > 0 ? " | cost " + string.Join(" | ", costLines) : ""));
+        }
+
+        private IEnumerator CaptureBossPhases(GameHost host, ModRuntime mods, double deadline)
+        {
+            const int F2Supercharge = 0x3c;
+            const int F4AutoBattle = 0x3e;
+            int lastMax = 0;
+            mods.HudView.TryGetBarState(ModId, "boss_blade", out _, out _, out _, out lastMax, out _);
+            int stage = 1;
+            int targetStages = 1;
+            foreach (var b in mods.Host.HudBars)
+                if (b.ModId == ModId && b.Id == "boss_blade") { targetStages = Math.Max(1, b.Stages); break; }
+
+            while (stage < targetStages && Time.realtimeSinceStartupAsDouble < deadline - 15.0)
+            {
+                host.Game.SetSpeed(8.0);
+                double nextTap = 0.0;
+                int nextMax = lastMax;
+                double phaseDeadline = Math.Min(deadline - 10.0, Time.realtimeSinceStartupAsDouble + 90.0);
+                while (Time.realtimeSinceStartupAsDouble < phaseDeadline)
+                {
+                    var snap = host.View.Current;
+                    if (snap != null && !snap.World.Battle) break;
+                    if (mods.HudView.TryGetBarState(ModId, "boss_blade", out _, out _, out int hpCur, out int maxCur, out _)
+                        && maxCur > lastMax && hpCur > 0)
+                    {
+                        nextMax = maxCur;
+                        break;
+                    }
+                    double now = Time.realtimeSinceStartupAsDouble;
+                    if (snap != null && now >= nextTap)
+                    {
+                        nextTap = now + 0.45;
+                        if (!snap.Boosters.Powerup) host.Tap(F2Supercharge);
+                        else if (!snap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
+                        else SelfTestInput.TapIfIdle(host, ConfirmKey, 2);
+                    }
+                    yield return null;
+                }
+                if (nextMax <= lastMax)
+                {
+                    Debug.LogWarning($"ffx selftest boss-bars: phase {stage + 1} did not trigger within timeout (lastMax={lastMax})");
+                    break;
+                }
+                lastMax = nextMax;
+                stage++;
+                // Turn off AutoBattle so the phase settles at a command window, then return to 1x speed
+                double settleEnd = Time.realtimeSinceStartupAsDouble + 30.0;
+                double offTap = 0.0;
+                while (Time.realtimeSinceStartupAsDouble < settleEnd)
+                {
+                    var snap = host.View.Current;
+                    if (snap == null || !snap.World.Battle) break;
+                    if (snap.Boosters.AutoBattle)
+                    {
+                        double now = Time.realtimeSinceStartupAsDouble;
+                        if (now >= offTap) { offTap = now + 0.5; host.Tap(F4AutoBattle); }
+                    }
+                    else if (snap.Menus.BattleWindow != 0)
+                    {
+                        break;
+                    }
+                    yield return null;
+                }
+                host.Game.SetSpeed(1.0);
+                // Let the 2.6 s phase refill climb finish so the full phase blade + gems + watermark show cleanly
+                yield return new WaitForSecondsRealtime(3.2f);
+                mods.HudView.TryGetBarState(ModId, "boss_blade", out float pf, out float pc, out int php, out int pmax, out _);
+                Debug.Log($"ffx selftest boss-bars: phase {stage}/{targetStages} live hp={php}/{pmax} fill={pf:F3} chip={pc:F3} glass={(HudGlassBackdrop.Texture != null ? "yes" : "no")}");
+                yield return Shot($"{_shotTag}-p{stage}");
+            }
+            host.Game.SetSpeed(1.0);
+            if (host.View.Current is { } endSnap && endSnap.Boosters.AutoBattle) host.Tap(F4AutoBattle);
         }
 
         private static ProfilerRecorder Recorder(string name)
