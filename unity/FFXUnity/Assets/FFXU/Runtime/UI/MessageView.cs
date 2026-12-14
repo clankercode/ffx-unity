@@ -1101,10 +1101,11 @@ namespace FFXU.Runtime.UI
 
         /// <summary>
         /// Lane B361: places a key-hint block inside <paramref name="view"/> with a clean margin
-        /// (<see cref="KeyHintMargin"/>) from every edge. Bottom-right hints (<c>x &gt;= 320 &amp;&amp; y &gt;= 300</c>,
-        /// such as Baaj's swim hint at <c>(400, 400)</c> and Salvage Ship's dive hint) anchor bottom-right in
-        /// <paramref name="view"/> so they keep a tidy corner margin at 16:9, 21:9 and 4:3 and at every Interface
-        /// scale; other hints keep their game anchor clamped by <see cref="KeyHintMargin"/>.
+        /// (<see cref="KeyHintMargin"/>) from every edge. Bottom-right hints
+        /// (<c>x &gt;= 320 &amp;&amp; y &gt;= 300</c>, such as Baaj's swim hint at <c>(400, 400)</c> and Salvage
+        /// Ship's dive hint) anchor bottom-right in <paramref name="view"/> so they keep a tidy corner margin at
+        /// 16:9, 21:9 and 4:3 and at every Interface scale; other hints keep their game anchor clamped by
+        /// <see cref="KeyHintMargin"/>.
         /// </summary>
         internal static Vector2 AnchorKeyHint(
             Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect, bool borderless)
@@ -2408,7 +2409,9 @@ namespace FFXU.Runtime.UI
                 if (KeyShown && _keyRows != null && version != _keyVersion) LabelKeys(version);
             }
 
-            /// <summary>The words take the body's face, size and heavy-fill state; the badges follow Classic look.</summary>
+            /// <summary>
+            /// The words take the body's face, size and heavy-fill state; the badges follow Classic look.
+            /// </summary>
             internal void SyncKeyStyle()
             {
                 if (!KeyShown) return;
