@@ -442,10 +442,34 @@ pub fn unlock_airship(save: &mut impl AirshipSave, mask: u32) -> Result<AirshipU
     Ok(AirshipUnlock { mask_asked: mask, mask_before, mask_after, added, already })
 }
 
+/// Dev-only test helper (not exposed to Lua mods): clears only the 9 discoverable bits in `v3` and the 3 matching
+/// password-deciphered bits in `v5` so live self-tests on pre-unlocked developer saves (e.g. devsave 108) can verify
+/// real `0x000 -> 0x004 -> 0x7f5` unlocks end-to-end without touching Sin/Highbridge/Penance or visited flags.
+pub fn clear_airship_discoverable(save: &mut impl AirshipSave) {
+    let raw_after = save.dest_flags() & !(AIRSHIP_DISCOVERABLE_MASK as u16);
+    save.set_dest_flags(raw_after);
+    let pw_mask = airship_password_v5_mask(AIRSHIP_DISCOVERABLE_MASK);
+    let pw_after = save.password_flags() & !pw_mask;
+    save.set_password_flags(pw_after);
+}
+
 /// Why airship destinations can't be unlocked now, or `None` when they can.
 #[must_use]
 pub fn gate_airship(src: &impl Source) -> Option<&'static str> {
     gate_inner(src, "not in battle", true)
+}
+
+/// Dev-only frame-boundary job that clears discoverable airship flags for `--selftest-airship-helper`.
+pub(crate) fn run_airship_clear_for_test(exec: &mut ffx_host::exec::Exec) -> String {
+    if let Some(why) = gate_airship(exec.arena()) {
+        return json!({ "ok": false, "error": why }).to_string();
+    }
+    let save = &mut ExecSave(&mut *exec);
+    let before = u32::from(save.dest_flags()) & AIRSHIP_DISCOVERABLE_MASK;
+    clear_airship_discoverable(save);
+    let after = u32::from(save.dest_flags()) & AIRSHIP_DISCOVERABLE_MASK;
+    eprintln!("ffx cheats: dev clear airship discoverable: before=0x{before:03x} after=0x{after:03x}");
+    json!({ "ok": true, "mask_before": before, "mask_after": after }).to_string()
 }
 
 /// The airship-unlock job: the gate, then writes `v3` (and `v5` for password entries) on the game thread.
@@ -1036,6 +1060,10 @@ mod tests {
         // Idempotent repeat reports already found
         let u2 = unlock_airship(&mut s, 1 << 2).unwrap();
         assert_eq!((u2.added, u2.already), (0, 1 << 2));
+        // Dev test clear removes only discoverable bits and preserves Sin/Highbridge/Penance + visited bits
+        clear_airship_discoverable(&mut s);
+        assert_eq!(s.dest_flags(), (1 << 1) | (1 << 3) | (1 << 11));
+        assert_eq!(s.password_flags(), 0x0001);
     }
 
     #[test]

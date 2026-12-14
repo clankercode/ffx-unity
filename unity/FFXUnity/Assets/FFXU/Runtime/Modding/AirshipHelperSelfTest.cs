@@ -37,7 +37,7 @@ namespace FFXU.Modding
         private static readonly Key[] Arrows = { Key.UpArrow, Key.DownArrow, Key.LeftArrow, Key.RightArrow };
 
         private string _folder = "", _bundled = "", _shotsDir = "", _prefix = "airship-helper";
-        private bool _shotOnly, _done, _walking, _loggedActors, _navRoutineStarted;
+        private bool _shotOnly, _done, _walking, _loggedActors, _navRoutineStarted, _clearedForTest;
         private double _started, _nextTap;
         private int _lastLoggedMap = -1, _stopIndex, _navStep;
         private readonly bool[] _arrows = new bool[4];
@@ -121,6 +121,22 @@ namespace FFXU.Modding
                 return;
             }
 
+            if (!_shotOnly && !_clearedForTest && s.World.Map != 0 && s.World.Map != 23 && s.World.Map != 348
+                && s.World.PlayerControl && !s.World.MapChange)
+            {
+                if (game.AirshipDestinations() > 0)
+                {
+                    if (game.DevClearAirshipDestinations() > 0)
+                    {
+                        _clearedForTest = true;
+                        Debug.Log("ffx selftest airship-helper: queued dev clear of discoverable destinations before entering hiku21");
+                    }
+                    return;
+                }
+                _clearedForTest = true;
+            }
+            if (!_shotOnly && _clearedForTest && game.AirshipDestinations() > 0) return;
+
             if (CheckStall(s, now)) return;
             DriveToNavMap(host, game, s, now);
         }
@@ -166,11 +182,16 @@ namespace FFXU.Modding
                 yield break;
             }
 
-            // 1. Cheat mods OFF -> refusal toast, flags unchanged
+            // 1. Cheat mods OFF -> refusal toast, flags unchanged (and must start at 0x000 after dev clear)
             bool savedAllow = UserSettings.Current.AllowCheatMods;
             UserSettings.Current.AllowCheatMods = false;
             yield return null;
             int maskBefore = game.AirshipDestinations();
+            if (maskBefore != 0)
+            {
+                Finish(false, $"expected initial discoverable mask 0x000 after dev clear, got 0x{maskBefore:x3}");
+                yield break;
+            }
             int listIdx = FindItemIndex(win, ModItemKind.List);
             if (listIdx < 0) { Finish(false, "no destination list in helper window"); yield break; }
             rt.Host.Click(win, listIdx, 2); // select search_2 (Omega Ruins, bit 2)
@@ -296,18 +317,11 @@ namespace FFXU.Modding
             }
             yield return new WaitForSecondsRealtime(0.4f);
 
-            // Scroll to the newly unlocked bottom of the destination list (Up wraps from row 0 to the last row,
-            // which after Unlock All is a newly unlocked Search/Password destination; if Up didn't move, scroll Down).
-            var listW1Before = WindowMessage(host.View.Current, 1);
-            ulong listW1Hash = listW1Before != null ? BytesHash(listW1Before) : 0;
-            yield return TapKey(host, UpScan, 0.35f);
-            var listW1AfterUp = WindowMessage(host.View.Current, 1);
-            if (listW1Before != null && listW1AfterUp != null && BytesHash(listW1AfterUp) == listW1Hash)
-            {
-                for (int step = 0; step < 20; step++)
-                    yield return TapKey(host, DownScan, 0.12f);
-            }
-            yield return new WaitForSecondsRealtime(0.4f);
+            // Scroll to the bottom of the destination list (Down clamps at the last entry: Omega Ruins, map 258,
+            // which was locked at maskBefore=0x000 before our cheat unlocked it).
+            for (int step = 0; step < 28; step++)
+                yield return TapKey(host, DownScan, 0.18f);
+            yield return new WaitForSecondsRealtime(0.45f);
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-06-list-unlocked.png"));
 
             // 6. Fly to the highlighted newly unlocked destination

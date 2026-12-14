@@ -161,3 +161,27 @@ pub unsafe extern "C" fn ffxu_unlock_airship_destinations_result(
 ) -> i32 {
     unsafe { ffxu_grant_ap_result(g, ticket, buf, cap) }
 }
+
+/// Dev-only test seam (not exposed to Lua mods): queues clearing the 9 discoverable airship bits so self-tests on
+/// pre-unlocked developer saves (e.g. devsave 108) can test `0x000 -> 0x004 -> 0x7f5` live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_dev_clear_airship_destinations(g: *mut Game) -> i64 {
+    unsafe {
+        with_game(g, |g| {
+            let Some(ticket) = cheats::open_ticket() else {
+                g.fail("too many grants are waiting for the game");
+                return 0;
+            };
+            let queued = g.enqueue_boundary_job(move |exec| {
+                let out = cheats::run_airship_clear_for_test(exec);
+                cheats::close_ticket(ticket, out.clone());
+                Ok(format!("dev clear airship: {out}"))
+            });
+            if !queued {
+                cheats::close_ticket(ticket, r#"{"ok":false,"error":"the game is not running"}"#.into());
+                return 0;
+            }
+            ticket
+        })
+    }
+}

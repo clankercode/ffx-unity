@@ -29,6 +29,9 @@ namespace FFXU.Interop
         [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern int ffxu_unlock_airship_destinations_result(IntPtr g, long ticket, [Out] byte[] buf, uint cap);
 
+        [DllImport(NativeMethods.Library, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        private static extern long ffxu_dev_clear_airship_destinations(IntPtr g);
+
         /// <summary>The most one grant may give a member.</summary>
         public const uint GrantApMax = 99_999_999;
         /// <summary>Valid standard inventory item IDs and per-slot cap.</summary>
@@ -97,6 +100,14 @@ namespace FFXU.Interop
         /// <summary>The ticket's JSON once the game thread ran it (see the header for its fields).</summary>
         public GrantState UnlockAirshipDestinationsResult(long ticket, out string json) =>
             ReadCheatResult(ticket, ffxu_unlock_airship_destinations_result, out json);
+
+        /// <summary>Dev-only self-test seam (not exposed to Lua mods): clears only the 9 discoverable airship bits.</summary>
+        public long DevClearAirshipDestinations()
+        {
+            if (_game == IntPtr.Zero) return 0;
+            try { return ffxu_dev_clear_airship_destinations(_game); }
+            catch (EntryPointNotFoundException) { return 0; }
+        }
 
         private delegate int CheatResultFn(IntPtr g, long ticket, byte[] buf, uint cap);
 

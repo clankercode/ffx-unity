@@ -53,4 +53,7 @@ int64_t ffxu_unlock_airship_destinations(ffxu_game *g, uint32_t mask);
  * "already"}), written into buf when it fits cap with its NUL. */
 int32_t ffxu_unlock_airship_destinations_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
 
+/* Dev-only self-test seam (not exposed to Lua mods): clears only the 9 discoverable airship bits. */
+int64_t ffxu_dev_clear_airship_destinations(ffxu_game *g);
+
 #endif
