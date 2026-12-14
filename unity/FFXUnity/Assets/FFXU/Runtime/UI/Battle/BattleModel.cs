@@ -912,7 +912,7 @@ namespace FFXU.Runtime.UI.Battle
             if (v.InBattle) { _overkills = v.Overkills; _overkillAp = v.OverkillAp; }
         }
 
-        public void Update(BattleEnd e, BattleView v)
+        public void Update(BattleEnd e, BattleView v, bool removeMissing = false)
         {
             Open = e.Open;
             if (!Open)
@@ -929,6 +929,18 @@ namespace FFXU.Runtime.UI.Battle
             }
             Overkills = _overkills; OverkillAp = _overkillAp;
             GilWon = e.GilWon; GilLeft = Math.Min(e.GilLeft, e.GilWon); GilStep = e.GilStep; GearFull = e.GearFull;
+            if (removeMissing)
+            {
+                int write = 0;
+                for (int i = 0; i < Count; i++)
+                {
+                    bool keep = false;
+                    foreach (var row in e.Rows)
+                        if (row.Kind is not (0 or 5) && row.Character == Members[i].Character) { keep = true; break; }
+                    if (keep) Members[write++] = Members[i];
+                }
+                Count = write;
+            }
             // a row the game draws joins the list; it stays when the game's own row has gone
             foreach (var row in e.Rows)
             {
