@@ -363,17 +363,10 @@ namespace FFXU.Tests
         [Test]
         public void AUiTickThatFailsTwiceSwitchesTheInputOff()
         {
-            string src = Source("UI/Ui.cs");
-            string late = Between(src, "private void LateUpdate()", "private void TickPickups(");
-            int again = late.IndexOf("if (_reportedFailure)", StringComparison.Ordinal);
-            Assert.That(again, Is.GreaterThanOrEqualTo(0));
-            Assert.That(late.Substring(again, 600), Does.Contain("GameHost.Instance?.DisableAutoInput();"),
-                "a view after the failing line may never tick again: nobody could let its hold go");
-
             var host = Host(false);
             var run = new AutoInputHold("the test run");
             run.Sync(host, true);
-            LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input is switched off \(the UI's tick failed two ticks running\); it comes back once the UI's tick has run clean for a second$"));
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input is switched off \(the UI's tick failed two ticks running\); it comes back after 60 clean ticks$"));
             LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input dropped \(the test run\): nothing ticks to let it go$"));
             host.DisableAutoInput();
             Assert.That(host.AutoInputHeld, Is.False);
@@ -383,6 +376,40 @@ namespace FFXU.Tests
         }
 
         // ---- the review: the switch is for ticks that fail in a row, and it is not for good ----
+
+        [Test]
+        public void TheUiTickSwitchesTheInputOffOnlyWhenTicksFailInARow()
+        {
+            // the UI's tick has no game here: its wiring is read from the source, as the other wiring above is
+            string late = Between(Source("UI/Ui.cs"), "private void LateUpdate()", "private void TickPickups(");
+            // every tick tells the host it began, before any of its work and before its early returns (a load's
+            // StartupPackPending frames are clean ticks): the host counts the clean ticks of the come-back
+            int tries = late.IndexOf("            try\n            {\n", StringComparison.Ordinal);
+            int began = late.IndexOf("GameHost.Instance?.UiTickBegan();", StringComparison.Ordinal);
+            Assert.That(tries, Is.GreaterThanOrEqualTo(0));
+            Assert.That(began, Is.GreaterThan(tries), "the UI's tick tells the host it began");
+            var before = new List<string>();
+            foreach (string line in late.Substring(tries, began - tries).Split('\n'))
+                if (!line.TrimStart().StartsWith("//")) before.Add(line.Trim());
+            Assert.That(string.Join("\n", before).Trim(), Is.EqualTo("try\n{"), "nothing of the tick runs before that");
+
+            int catches = late.LastIndexOf("catch (Exception e)", StringComparison.Ordinal);
+            Assert.That(catches, Is.GreaterThanOrEqualTo(0), "the tick has a catch of its own");
+            string caught = late.Substring(catches); // the tick's catch is the last one in it
+            Assert.That(caught, Does.Contain("failed.UiTickFailed() && !failed.AutoInputOff"),
+                "the switch is the host's count of ticks that failed in a row, while the input is not switched off already");
+            Assert.That(Between(caught, "catch (Exception e)", "DisableAutoInput();"), Does.Not.Contain("_reportedFailure"),
+                "not the once-only flag the battle's followers share with the tick: one of theirs, then the tick's first, is no pair");
+            int rule = caught.IndexOf("failed.UiTickFailed()", StringComparison.Ordinal);
+            int logged = caught.IndexOf("Debug.LogException(e);", rule, StringComparison.Ordinal);
+            int off = caught.IndexOf("DisableAutoInput();", StringComparison.Ordinal);
+            Assert.That(rule, Is.GreaterThanOrEqualTo(0));
+            Assert.That(logged, Is.GreaterThan(rule), "the tick that switches the input off is logged, whoever logged an earlier failure");
+            Assert.That(off, Is.GreaterThan(logged), "and the switch comes after it, inside the same branch");
+            Assert.That(caught, Does.Contain("if (_reportedFailure) return;"), "a failure that stands alone is still logged once, as before");
+            Assert.That(Between(caught, "if (_reportedFailure) return;", "\n            }\n"), Does.Not.Contain("DisableAutoInput"),
+                "a failure that stands alone switches nothing off");
+        }
 
         [Test]
         public void OnlyUiTicksThatFailInARowSwitchTheInputOff()
@@ -418,7 +445,7 @@ namespace FFXU.Tests
             Assert.That(host.UiTickFailed(), Is.False, "the first of a pair");
             host.UiTickBegan(); // fails too
             Assert.That(host.UiTickFailed(), Is.True, "the tick before it failed and none ran cleanly between");
-            LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input is switched off \(the UI's tick failed two ticks running\); it comes back once the UI's tick has run clean for a second$"));
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input is switched off \(the UI's tick failed two ticks running\); it comes back after 60 clean ticks$"));
             LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input dropped \(the test run\): nothing ticks to let it go$"));
             host.DisableAutoInput();
             Assert.That(host.AutoInputOff, Is.True, "two in a row switch it off");
@@ -426,7 +453,7 @@ namespace FFXU.Tests
         }
 
         [Test]
-        public void ASwitchedOffHostComesBackAfterASecondOfCleanTicksAndARunTakesItsHoldAgain()
+        public void ASwitchedOffHostComesBackAfterSixtyCleanTicksAndARunTakesItsHoldAgain()
         {
             var host = Host(false);
             var run = new AutoInputHold("the test run");
@@ -451,9 +478,9 @@ namespace FFXU.Tests
             for (int i = 1; i < GameHost.AutoInputRecoveryTicks; i++)
             {
                 host.UiTickBegan();
-                Assert.That(host.AutoInputOff, Is.True, $"{i} clean ticks are not a second yet");
+                Assert.That(host.AutoInputOff, Is.True, $"{i} clean ticks are not sixty yet");
             }
-            LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input is allowed again \(the UI's tick has run clean since it was switched off\)$"));
+            LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input is allowed again \(the UI's tick has run clean for its last 60 ticks\)$"));
             host.UiTickBegan();
             Assert.That(host.AutoInputOff, Is.False);
 

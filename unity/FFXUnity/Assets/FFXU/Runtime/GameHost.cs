@@ -649,13 +649,14 @@ namespace FFXU.Runtime
         /// Lane B332: FFXU's own input is switched off and every hold goes: for the UI's tick failing two ticks running
         /// (<see cref="UiTickFailed"/>). A failure that goes on keeps the views after its line from ever ticking, so a run of FFXU's own
         /// input there could never let its hold go. One tick that fails and then ticks that run, now and then, switch nothing off: the
-        /// views all tick again. It is not for good either: once the tick has run clean for a second the input is allowed again
-        /// (<see cref="EnableAutoInput"/>), and a run that still goes takes its hold again on its next tick.
+        /// views all tick again. It is not for good either: once the tick has run clean for <see cref="AutoInputRecoveryTicks"/> ticks
+        /// the input is allowed again (<see cref="EnableAutoInput"/>), and a run that still goes takes its hold again on its next tick.
         /// </summary>
         internal void DisableAutoInput()
         {
+            // the count is in the line, so the log says what will happen whatever the frame rate is
             if (!_autoInputOff) Debug.Log("ffx input: FFXU's own input is switched off (the UI's tick failed two ticks running); " +
-                "it comes back once the UI's tick has run clean for a second");
+                "it comes back after " + AutoInputRecoveryTicks + " clean ticks");
             _autoInputOff = true;
             DropAutoInput();
         }
@@ -667,19 +668,20 @@ namespace FFXU.Runtime
         {
             if (!_autoInputOff) return;
             _autoInputOff = false;
-            Debug.Log("ffx input: FFXU's own input is allowed again (the UI's tick has run clean since it was switched off)");
+            Debug.Log("ffx input: FFXU's own input is allowed again (the UI's tick has run clean for its last " +
+                AutoInputRecoveryTicks + " ticks)");
         }
         /// <summary>
         /// Lane B332 review: the UI's ticks that must begin after the last failed one, without one failing, before switched-off input
-        /// comes back (about a second at 60 fps).
+        /// comes back (a second at 60 fps; a frame count, not a clock, so it is the same in a test as in the game).
         /// </summary>
         internal const int AutoInputRecoveryTicks = 60;
         private int _uiTicks;
         private int _uiFailedTick = -1;
         /// <summary>
-        /// Lane B332 review: a tick of the UI begins (<c>Ui.LateUpdate</c>, once a frame while the game runs). While FFXU's own input
-        /// is switched off it comes back after <see cref="AutoInputRecoveryTicks"/> ticks in a row have begun without one failing
-        /// (<see cref="UiTickFailed"/>).
+        /// Lane B332 review: a tick of the UI begins (<c>Ui.LateUpdate</c>, first thing in its try, once a frame while the game
+        /// runs). While FFXU's own input is switched off it comes back once <see cref="AutoInputRecoveryTicks"/> ticks have begun after
+        /// the last one that failed (<see cref="UiTickFailed"/>). Allocates nothing.
         /// </summary>
         internal void UiTickBegan()
         {
