@@ -101,7 +101,7 @@ namespace FFXU.Runtime
         /// <summary>Whether the list plays at 1× (Settings › Game, "Flickering lights at normal speed"; read every frame).</summary>
         internal static bool On => Forced ?? (Argument != null ? UserSettings.Switch(Argument, true) : UserSettings.Current.AlwaysAtOne);
 
-        /// <summary>Whether the classic effect <paramref name="id"/> is on the list (null: no id).</summary>
+        /// <summary>Whether the classic effect <paramref name="id"/> is on the hand list (null: no id).</summary>
         internal static bool Effect(string? id)
         {
             if (id == null) return false;
@@ -112,6 +112,23 @@ namespace FFXU.Runtime
                 _effects = set;
             }
             return _effects.Contains(id);
+        }
+
+        /// <summary>
+        /// Lane B331: whether <paramref name="id"/> is a map's field-program effect (<c>&lt;level&gt;-fp&lt;n&gt;</c>),
+        /// never a battle spell (<c>magic-*</c>) or unowned draw. Zero allocations.
+        /// </summary>
+        internal static bool IsFieldProgram(string? id)
+        {
+            if (id == null || id.Length < 5 || id.StartsWith("magic-", StringComparison.Ordinal)) return false;
+            int at = id.LastIndexOf("-fp", StringComparison.Ordinal);
+            if (at <= 0 || at + 3 >= id.Length) return false;
+            for (int i = at + 3; i < id.Length; i++)
+            {
+                char ch = id[i];
+                if (ch < '0' || ch > '9') return false;
+            }
+            return true;
         }
     }
 }
