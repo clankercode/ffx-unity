@@ -76,6 +76,11 @@ namespace FFXU.Runtime.UI
         /// <summary>Real time (ticks) the game ran since the numbers were last read (<see cref="PopClock"/>).</summary>
         private PopClock _popClock;
         private bool _popFast;
+        /// <summary>
+        /// Lane B330: the numbers are timed, the battle's screen being shown. Under the game's own menu they are not
+        /// read and hold, as under a pause: they come back as they were, not aged for a time nobody saw them.
+        /// </summary>
+        private bool _popTimed;
         private int _popMap = -1, _popLook = -1;
         private string _popLevel = null;
         /// <summary>For the checks: a drawn damage number's battler, text, visibility and placed position/box.</summary>
@@ -299,7 +304,7 @@ namespace FFXU.Runtime.UI
         /// Lane B330: reads the game's numbers for a new snapshot (<see cref="TrackNumbers"/>) after what ends them: a
         /// room change or the battle's end (its results or the field again) clears every number, the Classic/Remastered
         /// switch FFXU's copies. Under the game's own menu (<paramref name="battle"/> false) nothing is drawn, as
-        /// before; what is tracked waits for the menu to close.
+        /// before; what is tracked waits for the menu to close, its clock held (<see cref="_popTimed"/>).
         /// </summary>
         internal void ReadPops(Snapshot s, bool fast, bool battle, float alpha, bool cut)
         {
@@ -307,6 +312,7 @@ namespace FFXU.Runtime.UI
             if (Looks.LiveLook.Revision != _popLook) { _popLook = Looks.LiveLook.Revision; DropLingering(); }
             if (!s.World.Battle || s.Menus.BattleEnd.Open) ClearPops();
             _popCount = 0;
+            _popTimed = battle;
             if (!battle) return;
             TrackNumbers(s, fast, _popClock.Take(), alpha, cut);
             _popCount = _tracked.Count;
@@ -465,7 +471,8 @@ namespace FFXU.Runtime.UI
         /// <summary>
         /// Lane B330: one frame of <see cref="Place"/>: the real clock of the numbers FFXU times. It runs while the
         /// game's updates keep coming (<paramref name="update"/> is the snapshot's); with none for
-        /// <see cref="PopClock.Hold"/> (paused, loading, held) the numbers hold, as the game's own do.
+        /// <see cref="PopClock.Hold"/> (paused, loading, held) the numbers hold, as the game's own do, and under the
+        /// game's own menu too (<see cref="_popTimed"/>).
         /// </summary>
         internal void TickPops(long update, float dt)
         {
@@ -476,8 +483,9 @@ namespace FFXU.Runtime.UI
                 _allocOpen = true;
             }
             NumbersBefore();
+            // under the game's own menu the clock is not ticked: the numbers hold from its last read
             if (_tracked.Count == 0) _popClock.Reset();
-            else _popClock.Tick(update, dt);
+            else if (_popTimed) _popClock.Tick(update, dt);
             NumbersAfter();
         }
 

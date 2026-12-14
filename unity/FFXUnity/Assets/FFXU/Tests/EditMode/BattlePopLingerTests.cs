@@ -407,6 +407,26 @@ namespace FFXU.Tests
         }
 
         [Test]
+        public void UnderTheGamesOwnMenuTheNumbersHold()
+        {
+            var rig = new Rig(4f);
+            rig.Hits.Add(new Hit(rig.Next, Foe, 321));
+            rig.Update();
+            Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen");
+            float age = rig.Hud.PopAge(0);
+            rig.Snap.Menus.EscMenu = true;
+            rig.Update();
+            Assert.That(rig.Hud.VisibleNumbers, Is.Zero, "the game's menu: no number drawn, as before");
+            // half a second of drawn frames: the game goes on handing its frames with its menu open
+            rig.RunTo(rig.Time + 0.5f);
+            rig.Snap.Menus.EscMenu = false;
+            rig.Update();
+            Assert.That(rig.TextAt(0), Is.EqualTo("321"), "the menu closed: the number is back");
+            Assert.That(rig.Hud.PopAge(0), Is.InRange(age - 0.01f, age + 1.6f),
+                "it held while the menu was open, as the game's own numbers do: at most the clock's grace of 0.05 s, not half a second");
+        }
+
+        [Test]
         public void ANumberKeepsItsAgeWhenTheSpeedRises()
         {
             var rig = new Rig(1f);
