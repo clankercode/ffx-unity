@@ -488,5 +488,37 @@ namespace FFXU.Tests.EditMode
             Assert.That(shaderSrc, Does.Contain("SV_Depth"),
                 "ClassicScreenEffects.shader must provide an SV_Depth CopyDepth pass for raster depth isolation");
         }
+
+        [Test]
+        public void EffectPassesClearGlobalEffectCopyAfterDrawing()
+        {
+            // Lane B354 review: ClassicEffect.shader's Form 5 (VfxGroundSpecialShader) references _ffx_effect_copy
+            // outside FFX_FRAME_BUFFER, so every ClassicEffect variant binds _ffx_effect_copy in Vulkan descriptor sets.
+            // Both GeometryPass and ScreenPass must reset _ffx_effect_copy to Texture2D.blackTexture after drawing so
+            // a transient RenderGraph copy handle is never left bound when RenderGraph recycles it as activeColorTexture
+            // (which triggers a Vulkan read-write feedback hazard and RADV DCC 8x8 tile corruption on subsequent frames).
+            string passPath = Path.Combine(Application.dataPath, "FFXU/Runtime/Effects/EffectRenderPasses.cs");
+            string src = File.ReadAllText(passPath);
+
+            int geomStart = src.IndexOf("private sealed class GeometryPass", StringComparison.Ordinal);
+            int geomEnd = src.IndexOf("private sealed class CopyDepthData", geomStart, StringComparison.Ordinal);
+            Assert.That(geomStart, Is.GreaterThan(0));
+            Assert.That(geomEnd, Is.GreaterThan(geomStart));
+            string geomBlock = src.Substring(geomStart, geomEnd - geomStart);
+            Assert.That(geomBlock, Does.Contain("defaultResources.blackTexture"),
+                "GeometryPass must reset _ffx_effect_copy to defaultResources.blackTexture after DrawPass");
+            Assert.That(geomBlock, Does.Contain("SetGlobalTexture(CopyId, p.Black)"),
+                "GeometryPass must clear _ffx_effect_copy after DrawPass so transient RenderGraph handles cannot dangle");
+
+            int screenStart = src.IndexOf("private sealed class ScreenPass", StringComparison.Ordinal);
+            int screenEnd = src.IndexOf("private static void Quad(", screenStart, StringComparison.Ordinal);
+            Assert.That(screenStart, Is.GreaterThan(0));
+            Assert.That(screenEnd, Is.GreaterThan(screenStart));
+            string screenBlock = src.Substring(screenStart, screenEnd - screenStart);
+            Assert.That(screenBlock, Does.Contain("defaultResources.blackTexture"),
+                "ScreenPass must reset _ffx_effect_copy to defaultResources.blackTexture after drawing");
+            Assert.That(screenBlock, Does.Contain("SetGlobalTexture(CopyId, p.Black)"),
+                "ScreenPass must clear _ffx_effect_copy after drawing so transient RenderGraph handles cannot dangle");
+        }
     }
 }

@@ -194,7 +194,7 @@ namespace FFXU.Runtime.Effects
                 renderPassEvent = ev;
                 requiresIntermediateTexture = true;
             }
-            private sealed class Data { public EffectDrawView Draw; public int Pass; public TextureHandle Copy; public int CopyW, CopyH; }
+            private sealed class Data { public EffectDrawView Draw; public int Pass; public TextureHandle Copy, Black; public int CopyW, CopyH; }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
             {
                 var draw = EffectsRuntime.Instance.Draw;
@@ -223,7 +223,13 @@ namespace FFXU.Runtime.Effects
                 pass.Draw = draw; pass.Pass = _kind; pass.Copy = copy; pass.CopyW = copyW; pass.CopyH = copyH;
                 builder.SetRenderAttachment(target, 0, AccessFlags.ReadWrite);
                 builder.SetRenderAttachmentDepth(depth, AccessFlags.ReadWrite);
-                if (copy.IsValid()) { builder.UseTexture(copy); builder.AllowGlobalStateModification(true); }
+                if (copy.IsValid())
+                {
+                    pass.Black = graph.defaultResources.blackTexture;
+                    builder.UseTexture(copy);
+                    builder.UseTexture(pass.Black);
+                    builder.AllowGlobalStateModification(true);
+                }
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
                     if (p.Copy.IsValid())
@@ -232,6 +238,10 @@ namespace FFXU.Runtime.Effects
                         FrameBufferSample.Bind(ctx.cmd, p.CopyW, p.CopyH, p.Draw.Capture.Update);
                     }
                     p.Draw.DrawPass(ctx.cmd, p.Pass);
+                    // Clear _ffx_effect_copy so a transient RenderGraph copy handle cannot linger into a later
+                    // pass or frame where RenderGraph recycles it as activeColorTexture (Vulkan RADV DCC hazard).
+                    if (p.Copy.IsValid())
+                        ctx.cmd.SetGlobalTexture(CopyId, p.Black);
                 });
             }
         }
@@ -290,7 +300,7 @@ namespace FFXU.Runtime.Effects
                 public Color Colour;
                 public int Blend;
                 public Mesh Grid;
-                public TextureHandle Copy;
+                public TextureHandle Copy, Black;
             }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer data)
             {
@@ -332,14 +342,17 @@ namespace FFXU.Runtime.Effects
             {
                 using var builder = graph.AddRasterRenderPass<Data>(label, out var pass);
                 pass.Mat = _mat; pass.Colour = colour; pass.Blend = blend; pass.Grid = grid; pass.Copy = source;
+                pass.Black = graph.defaultResources.blackTexture;
                 builder.SetRenderAttachment(target, 0, grid == null ? AccessFlags.WriteAll : AccessFlags.ReadWrite);
                 builder.AllowGlobalStateModification(true);
                 builder.UseTexture(source);
+                builder.UseTexture(pass.Black);
                 builder.SetRenderFunc(static (Data p, RasterGraphContext ctx) =>
                 {
                     ctx.cmd.SetGlobalTexture(CopyId, p.Copy);
                     if (p.Grid != null) ctx.cmd.DrawMesh(p.Grid, Matrix4x4.identity, p.Mat, 0, p.Blend);
                     else Quad(ctx.cmd, p.Mat, p.Colour, p.Blend);
+                    ctx.cmd.SetGlobalTexture(CopyId, p.Black);
                 });
             }
             private static void Quad(RasterCommandBuffer cmd, Material mat, Color color, int pass)
