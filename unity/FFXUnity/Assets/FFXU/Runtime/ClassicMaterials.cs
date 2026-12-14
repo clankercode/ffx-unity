@@ -279,6 +279,8 @@ namespace FFXU.Runtime
             Keyword(m, "FFX_REFRACTION", refract);
             // the shader's blended character output (its own alpha; lane B40 named it for the lenses)
             Keyword(m, "FFX_CHAR_GLASS", blended || coverage);
+            // lane B324: character texture animation overlay layers (faces, eyes, tears, mouths, glowing parts)
+            Keyword(m, "FFX_CHAR_CTA", character && (x.Switches.Contains("CHR_TEXTURE_ANIMATION") || x.Switches.Contains("CHR_TEXTURE_ANIMATION_UV")));
             if (water)
             {
                 m.SetVector("_UVSets", new Vector4(UV(x, "TEXCOORD0"), UV(x, "TEXCOORD4"), UV(x, "TEXCOORD6"), UV(x, "TEXCOORD7", 1)));

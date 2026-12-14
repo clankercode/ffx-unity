@@ -28,8 +28,20 @@ use std::path::{Path, PathBuf};
 use ffx_phyre::cluster::Cluster;
 use serde_json::{Value, json};
 
-/// The side file's format.
+/// The map side file's format.
 pub const FORMAT: u64 = 1;
+/// The character side file's format (`<chr>.texanim.json`).
+pub const CHAR_FORMAT: u64 = 2;
+
+/// One `Mat_CTA` target of a character model (`PMeshInstance` index `mesh`,
+/// material-set slot `mat`, glTF material index `material`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharTarget {
+    pub mesh: u32,
+    pub mat: u32,
+    pub material: usize,
+    pub anim_id: String,
+}
 
 /// One `PSpriteAnimationInfo`.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,14 +142,143 @@ pub fn asset_list(header: &[u8]) -> Vec<String> {
 /// the animation file, each a texture's or `None`.
 #[must_use]
 pub fn frame_files(list: &[String]) -> Vec<Option<String>> {
+    frame_files_before(list, "/textureanimation.ags.phyre")
+}
+
+/// The archive paths a character's `TextureAnimationManager` texture set holds:
+/// the asset list's entries before `/textureanimationchar.ags.phyre`, each a
+/// texture's archive path or `None`.
+#[must_use]
+pub fn char_frame_files(list: &[String]) -> Vec<Option<String>> {
+    frame_files_before(list, "/textureanimationchar.ags.phyre")
+}
+
+fn frame_files_before(list: &[String], marker: &str) -> Vec<Option<String>> {
     let is = |f: &str, end: &str| f.to_ascii_lowercase().ends_with(end);
-    let Some(end) = list.iter().position(|f| is(f, "/textureanimation.ags.phyre")) else {
+    let Some(end) = list.iter().position(|f| is(f, marker)) else {
         return Vec::new();
     };
     list[..end]
         .iter()
         .map(|f| is(f, ".dds.phyre").then(|| f.trim_start_matches('/').to_ascii_lowercase()))
         .collect()
+}
+
+/// Each `Mat_CTA` target of a character `.dae.phyre` model: `(mesh, mat)` as
+/// `TextureAnimationManager::addAnimatedMaterials` indexes them (`PMeshInstance`
+/// cursor index and `m_materialSet` slot index) paired with its glTF material
+/// index (the export's material order: `PMesh.m_defaultMaterials` first, then
+/// `PMeshInstance.m_materialSet`).
+#[must_use]
+pub fn char_cta_targets(model: &[u8]) -> Vec<CharTarget> {
+    let Ok(c) = Cluster::parse(model) else {
+        return Vec::new();
+    };
+    let (Ok(pointers), Ok(arrays)) = (c.pointer_fixups(model), c.array_fixups(model)) else {
+        return Vec::new();
+    };
+    let (Some(meshes), Some(_), Some(o_default)) = (
+        list_of(&c, "PMesh"),
+        list_of(&c, "PMeshSegment"),
+        c.member_offset("PMesh", "m_defaultMaterials"),
+    ) else {
+        return Vec::new();
+    };
+    let mut known: Vec<(usize, u32)> = Vec::new();
+    let tex_anim_id = |list: usize, obj: u32| -> Option<String> {
+        let range = c.lists.get(list)?.arrays();
+        let f = arrays.get(list)?.iter().find(|f| {
+            f.object() == obj && is_field(&c, f.member(), "PMaterial", "m_texAnimID", 0)
+        })?;
+        let text = model.get(range.start + f.0[3] as usize..range.end)?;
+        let text = &text[..text.iter().position(|&b| b == 0).unwrap_or(text.len())];
+        (!text.is_empty()).then(|| String::from_utf8_lossy(text).into_owned())
+    };
+    // First register PMesh.m_defaultMaterials in the exact order ffx_phyre::Model::parse uses.
+    for m in 0..c.lists[meshes].count {
+        if let Some(fixups) = pointers.get(meshes) {
+            for f in fixups {
+                if f.object() == m && f.member() == 0x8000_0000 | (o_default + 4) {
+                    let key = (f.target_list() as usize, f.target());
+                    if !known.contains(&key) {
+                        known.push(key);
+                    }
+                }
+            }
+        }
+    }
+    let Some(instances) = list_of(&c, "PMeshInstance") else {
+        return Vec::new();
+    };
+    let field = |i: u32, member: &str| {
+        pointers[instances]
+            .iter()
+            .find(|f| f.object() == i && is_field(&c, f.member(), "PMeshInstance", member, 0))
+    };
+    let mut out = Vec::new();
+    for i in 0..c.lists[instances].count {
+        let Some(ms) = field(i, "m_materialSet") else {
+            continue;
+        };
+        let has_mesh = field(i, "m_mesh").is_some();
+        let set_list = ms.target_list() as usize;
+        let set_obj = ms.target();
+        let set_off = ms.target_offset();
+        let Some(fixups) = pointers.get(set_list) else {
+            continue;
+        };
+        for f in fixups {
+            if f.object() != set_obj || f.member() != 0x8000_0000 | (set_off + 4) {
+                continue;
+            }
+            let key = (f.target_list() as usize, f.target());
+            let gltf_mat = if let Some(pos) = known.iter().position(|&k| k == key) {
+                pos
+            } else if has_mesh {
+                known.push(key);
+                known.len() - 1
+            } else {
+                continue;
+            };
+            if let Some(id) = tex_anim_id(key.0, key.1)
+                && id.contains("Mat_CTA")
+            {
+                out.push(CharTarget {
+                    mesh: i,
+                    mat: f.count(),
+                    material: gltf_mat,
+                    anim_id: id,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The character side file's JSON: the ordered texture archive paths (indexed
+/// as `TextureAnimationManager`'s character texture set) and every `Mat_CTA`
+/// target mapping `(mesh, mat)` to its glTF material index.
+#[must_use]
+pub fn char_side_file(files: &[Option<String>], targets: &[CharTarget]) -> Value {
+    let textures: Vec<Value> = files
+        .iter()
+        .map(|f| match f {
+            Some(p) => json!(p),
+            None => Value::Null,
+        })
+        .collect();
+    let rows: Vec<Value> = targets
+        .iter()
+        .map(|t| {
+            json!({
+                "mesh": t.mesh,
+                "mat": t.mat,
+                "material": t.material,
+                "name": t.anim_id,
+            })
+        })
+        .collect();
+    json!({"format": CHAR_FORMAT, "kind": "char", "textures": textures, "targets": rows})
 }
 
 /// Each exported material's `m_texAnimID`, in the export's material order
@@ -271,6 +412,48 @@ impl crate::Importer {
             return;
         }
         if let Some(doc) = self.texture_animations(path) {
+            let _ = crate::write_atomic(&out, doc.to_string().as_bytes(), current);
+        }
+    }
+
+    /// The character texture animations (`textureanimationchar.ags.phyre`) of
+    /// the character model at `path`, as [`char_side_file`]; `None` when its
+    /// folder has no character animation file, no textures or no `Mat_CTA`
+    /// targets.
+    #[must_use]
+    pub fn char_texture_animations(&self, path: &str) -> Option<Value> {
+        let (folder, file) = path.rsplit_once("/mdl/d3d11/")?;
+        let ags = format!("{folder}/mdl/d3d11/textureanimationchar.ags.phyre");
+        if !self.has(&ags) {
+            return None;
+        }
+        let stem = file.strip_suffix(".dae.phyre")?;
+        let list = asset_list(&self.read(&format!("{folder}/{stem}.ahwin32")).ok()?);
+        let files = char_frame_files(&list);
+        if !files.iter().any(Option::is_some) {
+            return None;
+        }
+        let targets = char_cta_targets(&self.read(path).ok()?);
+        if targets.is_empty() {
+            return None;
+        }
+        Some(char_side_file(&files, &targets))
+    }
+
+    /// Writes `<chr>.texanim.json` beside `glb` for characters with
+    /// `textureanimationchar.ags.phyre` and `Mat_CTA` targets.
+    pub(crate) fn write_char_texture_animations(&self, path: &str, glb: &Path) {
+        let out = side_path(glb);
+        let current = || {
+            std::fs::read(&out)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .is_some_and(|v| v["format"].as_u64() == Some(CHAR_FORMAT))
+        };
+        if current() {
+            return;
+        }
+        if let Some(doc) = self.char_texture_animations(path) {
             let _ = crate::write_atomic(&out, doc.to_string().as_bytes(), current);
         }
     }
@@ -444,5 +627,83 @@ mod tests {
         assert!(models > 100 && driven > 300, "{models} models, {driven} materials driven");
         assert_eq!(renamed, 4, "znkd08's and znkd09's two screens");
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// On the player's game (skips without `FFX_GAME_DIR`): Cid (`n257`) and
+    /// every character model with `textureanimationchar.ags.phyre` in the archive.
+    #[test]
+    fn char_texture_animations_of_the_players_archive() {
+        let Some(dir) = crate::test_support::game_dir(
+            "ffx_import::texanim::char_texture_animations_of_the_players_archive",
+        ) else {
+            return;
+        };
+        let imp = crate::Importer::open(&dir).unwrap();
+
+        // Cid (n257): 11 animation textures (n0..n10) and 1 Mat_CTA face target on material 3.
+        let n257_path = "ffx_data/gamedata/ps3data/chr/npc/n257/mdl/d3d11/n257.dae.phyre";
+        let n257_doc = imp.char_texture_animations(n257_path).unwrap();
+        assert_eq!(n257_doc["format"], CHAR_FORMAT);
+        assert_eq!(n257_doc["kind"], "char");
+        let n257_tex = n257_doc["textures"].as_array().unwrap();
+        assert_eq!(n257_tex.len(), 11, "{n257_doc}");
+        let n257_targets = n257_doc["targets"].as_array().unwrap();
+        assert_eq!(n257_targets.len(), 1, "{n257_doc}");
+        assert_eq!(n257_targets[0]["mesh"], 0);
+        assert_eq!(n257_targets[0]["material"], 3);
+
+        let (mut total, mut with_targets, mut without_targets, mut total_textures, mut total_targets) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        let (mut uv_mode_targets, mut missing_tex, mut out_of_range) = (0usize, 0usize, 0usize);
+        let mut samples_no_targets = Vec::new();
+        for ags in imp.list("/mdl/d3d11/textureanimationchar.ags.phyre") {
+            total += 1;
+            let folder = ags.rsplit_once("/mdl/d3d11/").unwrap().0;
+            let stem = folder.rsplit('/').next().unwrap();
+            let path = format!("{folder}/mdl/d3d11/{stem}.dae.phyre");
+            if !imp.has(&path) {
+                continue;
+            }
+            let Some(doc) = imp.char_texture_animations(&path) else {
+                without_targets += 1;
+                if samples_no_targets.len() < 10 {
+                    samples_no_targets.push(stem.to_string());
+                }
+                continue;
+            };
+            let bytes = imp.read(&path).unwrap();
+            let Ok(model) = ffx_phyre::Model::parse(&bytes) else {
+                continue;
+            };
+            with_targets += 1;
+            let texs = doc["textures"].as_array().unwrap();
+            for t in texs {
+                if let Some(p) = t.as_str() {
+                    total_textures += 1;
+                    if !imp.has(p) {
+                        missing_tex += 1;
+                    }
+                }
+            }
+            for tgt in doc["targets"].as_array().unwrap() {
+                total_targets += 1;
+                let mi = usize::try_from(tgt["material"].as_u64().unwrap()).unwrap();
+                if mi >= model.materials.len() {
+                    out_of_range += 1;
+                } else if let Some(eff) = model.materials[mi].effect.as_deref()
+                    && let Some(fx) = imp.effect_extras(eff)
+                    && fx["ffx_switches"].get("CHR_TEXTURE_ANIMATION_UV").is_some()
+                {
+                    uv_mode_targets += 1;
+                }
+            }
+        }
+        eprintln!(
+            "char texanim census: {total} files, {with_targets} with Mat_CTA targets ({without_targets} without: {samples_no_targets:?}), {total_textures} textures, {total_targets} targets ({uv_mode_targets} UV-mode), {missing_tex} missing tex, {out_of_range} out-of-range mats"
+        );
+        assert!(total > 400, "{total}");
+        assert!(with_targets > 350, "{with_targets}");
+        assert_eq!(missing_tex, 0);
+        assert_eq!(out_of_range, 0);
     }
 }
