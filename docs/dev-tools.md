@@ -835,7 +835,9 @@ tools/test-box.sh (not published) fetch <stamp>/data/ab1
 
 A damage number's age and life are game ticks (30 a second, a life of 30, the fade over the last 5), so above ×1 it
 used to leave the screen in a fraction of its ×1 time (measured on test-box: 950 ms at ×1, 468 at ×2, 269 at ×4, one
-frame at ×8). At ×1 and below nothing changed. Above ×1 `BattleHudView` times every number (the digits, and the
+frame at ×8; with the rule and the GPU to the run: 984 ms at ×1, 1052 at ×2, 1012 at ×4, 1207 at ×8, of which the
+number's own clock is 0.94-1.0 s at every speed and the rest a stalled game thread). At ×1 and below nothing
+changed. Above ×1 `BattleHudView` times every number (the digits, and the
 words MP, Miss, Immune and Overkill) on FFXU's real clock, and once the game drops a number it keeps its own copy
 until the clock reaches the number's life: the 29 ticks the number has at ×1. A new number of the same text is
 another number, stacking over the copies; at most 32 copies, the oldest going first; a room change or the battle's
@@ -858,9 +860,13 @@ tools/test-box.sh (not published) run --exclusive --timeout 240 -- --devsave=7 -
 - The PASS/FAIL line ends in `lives=.. closed=.. short=.. first=..ms clock=..ms held=..ms min=..ms mean=..ms
   max=..ms speed=..`. The first number must reach the minimum, so a run above ×1 fails where numbers leave at the
   game's pace.
-- One `ffx dmg: ALLOC life=1 frames=.. bytes=..` line comes before the first LIFE line: what the numbers' code
-  allocated from the first number's second frame (its label is built by then) to its last, counted by the player's
-  `AllocCounter` on the battle view's reading, clock and placing of numbers. Once the label is built it is 0.
+- One `ffx dmg: ALLOC life=1 frames=.. changed=.. bytes=.. steady=.. bytes=.. busy=.. at=[..]` line comes before
+  the first LIFE line: what the numbers' code allocated from the first number's second frame (its label is built by
+  then) to its last, frame by frame, counted by the player's `AllocCounter` (the collector's total over every
+  thread) on the battle view's reading, clock and placing of numbers. A `changed` frame made a label, set its text
+  or hid it (a number born or gone; a label's first hide costs one allocation, UI Toolkit's, later ones none); a
+  `steady` frame did none of that and allocates nothing. `busy` counts the steady frames with bytes (another
+  thread's) and `at` lists the first as `frame:bytes:number`.
 
 ## Sound buses at game speed
 

@@ -181,7 +181,7 @@ namespace FFXU.Runtime.UI
             bool fast = Effects.UpdateCursor.Steps(speed);
             ReadPops(s, fast, battle, GameHost.Instance?.View.Alpha ?? 1f, GameHost.Instance?.View.Cut ?? true);
             bool any = _popCount != 0;
-            for (int i = 0; i < _pops.Count; i++) if (!any || !_pops[i].Drawn) Ui.Show(_pops[i].Label, false);
+            for (int i = 0; i < _pops.Count; i++) if (!any || !_pops[i].Drawn) HidePop(_pops[i]);
             NumbersAfter();
         }
 
@@ -189,26 +189,78 @@ namespace FFXU.Runtime.UI
         internal const int MaxLingering = 32;
 
         /// <summary>
-        /// Lane B330, for the damage-number check (<c>--selftest-damage-numbers</c>): on, the numbers' own code (their
-        /// reading in <see cref="Render"/>, <see cref="TickPops"/> and <see cref="PlaceFollowers"/>) adds what it
-        /// allocated (<see cref="AllocCounter"/>) to <see cref="AllocatedBytes"/> and counts its frames in
-        /// <see cref="AllocFrames"/>; the bytes read -1 in a build that cannot count. Off (the game), none of it runs.
+        /// Lane B330, for the damage-number check (<c>--selftest-damage-numbers</c>): on, the numbers' own code (its
+        /// clock in <see cref="TickPops"/>, its reading in <see cref="Render"/> and its placing in
+        /// <see cref="PlaceFollowers"/>) adds what it allocated (<see cref="AllocCounter"/>: the collector's total
+        /// over every thread) to <see cref="Tally"/>, one count per frame, closed by the next clock tick. A frame
+        /// that changed a label, making it, setting its text or hiding it (a number born or gone), counts in
+        /// <see cref="AllocChangedFrames"/>; every other, once built, in <see cref="AllocSteadyFrames"/>, and the
+        /// first of those with bytes are kept in <see cref="BusyFrames"/>. The bytes read -1 in a build that cannot
+        /// count. Off (the game), none of it runs.
         /// </summary>
         internal bool CountAllocations;
-        /// <summary>With <see cref="CountAllocations"/>: bytes the numbers' code allocated so far (-1: not measurable).</summary>
-        internal long AllocatedBytes;
-        /// <summary>With <see cref="CountAllocations"/>: the frames in which numbers were placed.</summary>
-        internal int AllocFrames;
-        private long _allocMark;
+        internal int AllocFrames, AllocChangedFrames, AllocSteadyFrames, AllocBusy;
+        internal long AllocChangedBytes, AllocSteadyBytes;
+        /// <summary>
+        /// The first steady frames with bytes (at most <see cref="BusyKept"/>), for a look at when: the frame in the
+        /// count, its bytes, and the first number then (1000 while the game still listed it, plus its age in tenths
+        /// of a clock tick).
+        /// </summary>
+        internal const int BusyKept = 8;
+        internal readonly int[] BusyFrames = new int[BusyKept], BusyBytes = new int[BusyKept], BusyStates = new int[BusyKept];
+        private long _allocMark, _allocFrame;
+        private bool _allocChanged, _allocOpen;
+
+        /// <summary>Lane B330: the numbers' allocation count so far (see <see cref="CountAllocations"/>).</summary>
+        internal AllocTally Tally => new AllocTally(AllocFrames, AllocChangedFrames, AllocChangedBytes, AllocSteadyFrames, AllocSteadyBytes, AllocBusy);
+
+        /// <summary>Lane B330: the numbers' allocation count at one moment; the difference of two is what passed between them.</summary>
+        internal readonly struct AllocTally
+        {
+            /// <summary>The frames counted.</summary>
+            public readonly int Frames;
+            /// <summary>Of them, the frames that changed a label (made, set its text or hid it: a number born or gone), and their bytes.</summary>
+            public readonly int ChangedFrames;
+            public readonly long ChangedBytes;
+            /// <summary>Of them, the other frames (no label changed), their bytes, and how many of them held any.</summary>
+            public readonly int SteadyFrames;
+            public readonly long SteadyBytes;
+            public readonly int Busy;
+
+            internal AllocTally(int frames, int changedFrames, long changedBytes, int steadyFrames, long steadyBytes, int busy)
+            {
+                Frames = frames; ChangedFrames = changedFrames; ChangedBytes = changedBytes;
+                SteadyFrames = steadyFrames; SteadyBytes = steadyBytes; Busy = busy;
+            }
+        }
 
         private void NumbersBefore() { if (CountAllocations) _allocMark = AllocCounter.TotalBytes(); }
 
         private void NumbersAfter()
         {
             if (!CountAllocations) return;
-            long allocated = AllocCounter.Since(_allocMark);
-            if (allocated >= 0) { if (AllocatedBytes >= 0) AllocatedBytes += allocated; }
-            else AllocatedBytes = -1;
+            if (AllocCounter.Available) _allocFrame += AllocCounter.Since(_allocMark);
+        }
+
+        /// <summary>Lane B330: the frame's count goes into <see cref="Tally"/> (see <see cref="CountAllocations"/>).</summary>
+        private void CloseAllocFrame()
+        {
+            long bytes = _allocFrame;
+            bool changed = _allocChanged;
+            _allocFrame = 0;
+            _allocChanged = false;
+            AllocFrames++;
+            if (changed) { AllocChangedFrames++; AllocChangedBytes += bytes; return; }
+            AllocSteadyFrames++;
+            AllocSteadyBytes += bytes;
+            if (bytes <= 0) return;
+            AllocBusy++;
+            if (AllocBusy > BusyKept) return;
+            int k = AllocBusy - 1;
+            var p = _tracked.Count != 0 ? _tracked[0] : null;
+            BusyFrames[k] = AllocFrames;
+            BusyBytes[k] = (int)System.Math.Min(bytes, int.MaxValue);
+            BusyStates[k] = p == null ? -1 : (p.Live ? 1000 : 0) + (int)(p.Real * 10f);
         }
 
         /// <summary>
@@ -312,7 +364,7 @@ namespace FFXU.Runtime.UI
                 order.Add(p);
             }
             for (int i = 0; i < count; i++)
-                if (_popOf[i] is { } live) live.Update(ActorOf(s, live.Battler), numbers[i]);
+                if (_popOf[i] is { } live && live.Update(ActorOf(s, live.Battler), numbers[i])) _allocChanged |= CountAllocations;
             for (int i = 0; i < order.Count; i++)
             {
                 var p = order[i];
@@ -324,6 +376,16 @@ namespace FFXU.Runtime.UI
             for (int i = 0; i < order.Count; i++) order[i].Drawn = true;
             _popOrder = drawn;
             _tracked = order;
+        }
+
+        /// <summary>
+        /// Hides a number's label. Lane B330: a label hidden for the first time allocates once (UI Toolkit's; later
+        /// hides of it nothing), so for the allocation count that frame changed a label, as one that made it did.
+        /// </summary>
+        private void HidePop(Pop p)
+        {
+            if (CountAllocations && p.Label.style.display.value != DisplayStyle.None) _allocChanged = true;
+            Ui.Show(p.Label, false);
         }
 
         /// <summary>Lane B330: a pop shows no number any more (it stays made, for the next one).</summary>
@@ -341,6 +403,7 @@ namespace FFXU.Runtime.UI
             UiOrder.PlaceUnderBattleModal(label); // over battle HUD, under Scan / Esc menu / toasts / bug report
             var pop = new Pop(label) { Tracked = true };
             _pops.Add(pop);
+            if (CountAllocations) _allocChanged = true; // lane B330: a label was made in this frame
             return pop;
         }
 
@@ -371,6 +434,12 @@ namespace FFXU.Runtime.UI
         /// </summary>
         internal void TickPops(long update, float dt)
         {
+            // lane B330: the allocation count of the frame just ended, then the next one's
+            if (CountAllocations)
+            {
+                if (_allocOpen) CloseAllocFrame();
+                _allocOpen = true;
+            }
             NumbersBefore();
             if (_tracked.Count == 0) _popClock.Reset();
             else _popClock.Tick(update, dt);
@@ -728,7 +797,6 @@ namespace FFXU.Runtime.UI
                 p.Label.style.top = pos.y;
             }
             NumbersAfter();
-            if (CountAllocations) AllocFrames++;
         }
 
         /// <summary>
@@ -1103,9 +1171,10 @@ namespace FFXU.Runtime.UI
                 Label.style.opacity = Mathf.Clamp01((Life - age) / 5f);
             }
 
-            /// <summary>The game's number as listed, so still <see cref="Live"/> (lane B330: at its age on the clock).</summary>
-            internal void Update(Actor a, BattleNumber n)
+            /// <summary>The game's number as listed, so still <see cref="Live"/> (lane B330: at its age on the clock); true when its text was set.</summary>
+            internal bool Update(Actor a, BattleNumber n)
             {
+                bool setText = false;
                 Battler = n.Battler;
                 Ps2X = n.X;
                 Ps2Y = n.Y;
@@ -1117,6 +1186,7 @@ namespace FFXU.Runtime.UI
                     Value = n.Value; Word = n.Word; Digits = n.Digits;
                     string word = n.Word switch { 0x3a => "MP", 0x3b => "Miss", 0x3c => "Immune", 0x3d => "Overkill", _ => "" };
                     Label.text = n.Digits == 0 ? word : word.Length == 0 ? n.Value.ToString() : $"{n.Value} {word}";
+                    setText = true;
                 }
                 HasActor = a != null;
                 if (a != null)
@@ -1129,6 +1199,7 @@ namespace FFXU.Runtime.UI
                 AgeRise = age * 1.2f;
                 Label.style.opacity = Mathf.Clamp01((n.Life - age) / 5f);
                 Label.style.color = n.Colour == 1 ? new Color(.64f, 1f, .69f) : new Color(1f, .93f, .80f);
+                return setText;
             }
         }
 

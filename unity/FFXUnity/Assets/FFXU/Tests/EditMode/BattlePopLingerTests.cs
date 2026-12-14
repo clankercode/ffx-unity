@@ -472,19 +472,18 @@ namespace FFXU.Tests
             rig.Update();
             Assert.That(rig.RunUntil(() => rig.Snap.Effects.Numbers.Count == 0), Is.True, "a copy on screen, its label built");
             rig.Hud.CountAllocations = true;
-            // the counter covers every thread of the editor: what another thread allocated falls into one window,
-            // not into all three (as Allocations.Least reasons)
-            var windows = new List<long>();
-            for (int i = 0; i < 3; i++)
-            {
-                long before = rig.Hud.AllocatedBytes;
-                rig.RunTo(rig.Time + 0.1f);
-                windows.Add(rig.Hud.AllocatedBytes - before);
-            }
+            var before = rig.Hud.Tally;
+            rig.RunTo(rig.Time + 0.5f);
+            var after = rig.Hud.Tally;
             Assert.That(rig.Hud.VisibleNumbers, Is.EqualTo(1), "the copy still on screen");
-            long least = long.MaxValue;
-            foreach (long bytes in windows) least = Math.Min(least, bytes);
-            Assert.That(least, Is.Zero, "six frames with a copy on screen, by the player's counter (the windows read " + string.Join(", ", windows) + ")");
+            int changed = after.ChangedFrames - before.ChangedFrames, steady = after.SteadyFrames - before.SteadyFrames, busy = after.Busy - before.Busy;
+            long bytes = after.SteadyBytes - before.SteadyBytes;
+            Assert.That(steady, Is.GreaterThanOrEqualTo(20), "the frames were counted, so the rest is not empty");
+            Assert.That(changed, Is.Zero, "no label was made, written or hidden: nothing was born or gone");
+            // the counter covers every thread of the editor, so a stray byte of another thread's can land in a frame;
+            // measured here, 30 steady frames read 0 (Allocations.Least reasons the same way)
+            Assert.That(busy, Is.Zero, "every steady frame empty, by the collector's own count (" + bytes + " B in " + busy + " of " + steady
+                + " frames); the numbers' code allocating in a steady frame would fill them all");
         }
     }
 }
