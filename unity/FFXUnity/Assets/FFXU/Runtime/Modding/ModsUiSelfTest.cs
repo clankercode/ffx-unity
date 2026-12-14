@@ -29,6 +29,7 @@ namespace FFXU.Modding
     internal sealed class ModsUiSelfTest : MonoBehaviour
     {
         private string _modsFolder = "", _shotsDir = "", _clipDir = "", _prefix = "";
+        private float? _uiScale;
         private bool _started, _done;
         private int _pending;
         private readonly SelfTestInput _input = new SelfTestInput("FFXU mods-ui keyboard", "FFXU mods-ui pad");
@@ -48,6 +49,7 @@ namespace FFXU.Modding
             test._clipDir = string.IsNullOrEmpty(clip) ? ""
                 : Path.IsPathRooted(clip) ? clip : Path.Combine(Paths.Data, clip);
             test._prefix = GameSettings.Arg("mods-ui-prefix") ?? "";
+            test._uiScale = InterfaceScale.Parse(GameSettings.Arg("mods-ui-scale"));
             try { test.PrepareModsFolder(); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -136,7 +138,13 @@ namespace FFXU.Modding
             }
             for (int i = 0; i < 6; i++) yield return null;
 
-            Debug.Log($"ffx selftest mods-ui: {Screen.width}x{Screen.height}, classic={FFXU.Runtime.Looks.LiveLook.Classic}, cards={ModsPage.Cards.Count}");
+            if (_uiScale is float uiScale)
+            {
+                UserSettings.Current.UiScale = uiScale;
+                ui.SetScale(uiScale);
+                for (int i = 0; i < 3; i++) yield return null;
+            }
+            Debug.Log($"ffx selftest mods-ui: {Screen.width}x{Screen.height}, uiScale={UserSettings.Current.UiScale:0.##}, classic={FFXU.Runtime.Looks.LiveLook.Classic}, cards={ModsPage.Cards.Count}");
 
             // Open Settings.
             ui.Pause.OpenSettings();
@@ -247,25 +255,33 @@ namespace FFXU.Modding
             // Enter toggles boss-bars OFF while panel stays open -> amber warning appears in place!
             yield return _input.Tap(Key.Enter);
             yield return WaitSeconds(0.28);
-            if (boss.IsEnabled || !boss.Expanded || boss.WarnClip.style.display.value != DisplayStyle.Flex || ModsPage.Version != versionBefore)
+            var bossMod = mods.Host.Find("boss-bars");
+            if (boss.IsEnabled || !boss.Expanded || boss.WarnClip.style.display.value != DisplayStyle.Flex || ModsPage.Version != versionBefore
+                || bossMod == null || bossMod.Running || bossMod.DeclaredSettings.Count == 0)
             {
-                Finish(false, $"off-mod warning check failed (enabled={boss.IsEnabled}, expanded={boss.Expanded}, warn={boss.WarnClip.style.display.value}, ver={ModsPage.Version}/{versionBefore})");
+                Finish(false, $"off-mod warning check failed (enabled={boss.IsEnabled}, expanded={boss.Expanded}, warn={boss.WarnClip.style.display.value}, running={bossMod?.Running}, defs={bossMod?.DeclaredSettings.Count}, ver={ModsPage.Version}/{versionBefore})");
                 yield break;
             }
             yield return CaptureStill($"{_prefix}mods-off-warning.png");
 
-            // Enter toggles boss-bars back ON -> warning disappears; Left collapses.
+            // Enter toggles boss-bars back ON -> warning disappears; Esc closes the drawer first before leaving rows.
             yield return _input.Tap(Key.Enter);
             yield return WaitSeconds(0.28);
-            if (!boss.IsEnabled || boss.WarnClip.style.display.value != DisplayStyle.None)
+            bossMod = mods.Host.Find("boss-bars");
+            if (!boss.IsEnabled || boss.WarnClip.style.display.value != DisplayStyle.None || bossMod == null || !bossMod.Running)
             {
-                Finish(false, $"re-enable boss-bars failed (enabled={boss.IsEnabled}, warn={boss.WarnClip.style.display.value})");
+                Finish(false, $"re-enable boss-bars failed (enabled={boss.IsEnabled}, running={bossMod?.Running}, warn={boss.WarnClip.style.display.value})");
                 yield break;
             }
-            yield return _input.Tap(Key.LeftArrow);
+            yield return _input.Tap(Key.DownArrow); // into hp_visibility inside drawer
+            yield return _input.Tap(Key.Escape);    // 1st Esc closes drawer and focuses card header
             yield return WaitSeconds(0.28);
-            if (boss.Expanded) { Finish(false, "keyboard Left did not collapse boss-bars"); yield break; }
-            Debug.Log("ffx selftest mods-ui: ok   keyboard-only walk of Settings › Mods passed");
+            if (boss.Expanded || options.FocusedModCardForTest != boss || options.FocusedModSettingKeyForTest != null || ui.Pause.Screen != "Options")
+            {
+                Finish(false, $"Esc inside mod drawer did not close drawer first (expanded={boss.Expanded}, screen={ui.Pause.Screen}, setting={options.FocusedModSettingKeyForTest})");
+                yield break;
+            }
+            Debug.Log("ffx selftest mods-ui: ok   keyboard-only walk & Esc-closes-drawer on Settings › Mods passed");
 
             // 3. Pad walk of Settings › Mods.
             yield return _input.TapPad(GamepadButton.DpadRight);
@@ -291,6 +307,102 @@ namespace FFXU.Modding
             yield return WaitSeconds(0.22);
             if (!boss.IsEnabled) { Finish(false, "pad South did not toggle boss-bars back on"); yield break; }
             Debug.Log("ffx selftest mods-ui: ok   pad walk of Settings › Mods passed");
+
+            // 3b. Hand-driven live reaction checks across 5 migrated Settings rows (Look, Shadows, Game speed, VSync, mod on/off).
+            // (boss-bars on/off live Running toggle was verified in steps 2 and 3 above.)
+            // VSync (Display page)
+            ui.Pause.SetCategoryForTest(OptionsPanel.DisplayPage);
+            yield return null;
+            int vsyncBefore = QualitySettings.vSyncCount;
+            bool vsyncPrefBefore = UserSettings.Current.VSync;
+            if (!options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "VSync", 1))
+            {
+                Finish(false, "could not focus/step Display › VSync");
+                yield break;
+            }
+            yield return null;
+            if (UserSettings.Current.VSync == vsyncPrefBefore || QualitySettings.vSyncCount != (UserSettings.Current.VSync ? 1 : 0))
+            {
+                Finish(false, $"VSync live reaction failed (pref={UserSettings.Current.VSync}, vSyncCount={QualitySettings.vSyncCount}, was={vsyncBefore})");
+                yield break;
+            }
+            options.FocusAndStepRowForTest(OptionsPanel.DisplayPage, "VSync", -1);
+            yield return null;
+
+            // Shadows & Look (Graphics page)
+            ui.Pause.SetCategoryForTest(OptionsPanel.GraphicsPage);
+            yield return null;
+            if (!FFXU.Runtime.Looks.LiveLook.Classic)
+            {
+                var rp = GraphicsSettings.currentRenderPipeline;
+                if (rp == null || !rp.name.EndsWith("(runtime)", StringComparison.Ordinal))
+                {
+                    Finish(false, $"ApplyGraphics did not create runtime URP copy in player build (pipeline='{rp?.name}')");
+                    yield break;
+                }
+                var shadowBefore = FFXU.Runtime.Looks.ShadowSettings.Quality;
+                if (!options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Shadows", -1))
+                {
+                    Finish(false, "could not focus/step Graphics › Shadows");
+                    yield break;
+                }
+                yield return null;
+                if (FFXU.Runtime.Looks.ShadowSettings.Quality == shadowBefore)
+                {
+                    Finish(false, $"Shadows live reaction failed (stayed {shadowBefore})");
+                    yield break;
+                }
+                options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Shadows", 1);
+                yield return null;
+            }
+            if (!FFXU.Runtime.Looks.LiveLook.Pinned)
+            {
+                bool lookBefore = FFXU.Runtime.Looks.LiveLook.Classic;
+                if (!options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Look", 1))
+                {
+                    Finish(false, "could not focus/step Graphics › Look");
+                    yield break;
+                }
+                yield return null;
+                yield return null;
+                if (FFXU.Runtime.Looks.LiveLook.Classic == lookBefore)
+                {
+                    Finish(false, $"Look live reaction failed (classic stayed {lookBefore})");
+                    yield break;
+                }
+                options.TryRowEnabledForTest(OptionsPanel.GraphicsPage, "Shadows", out bool shadowsEn, out bool shadowsGrey);
+                if (FFXU.Runtime.Looks.LiveLook.Classic && (shadowsEn || !shadowsGrey))
+                {
+                    Finish(false, $"Look -> Classic did not disable/grey Shadows (en={shadowsEn}, grey={shadowsGrey})");
+                    yield break;
+                }
+                options.FocusAndStepRowForTest(OptionsPanel.GraphicsPage, "Look", -1);
+                yield return null;
+                yield return null;
+            }
+
+            // Game speed (Game page)
+            ui.Pause.SetCategoryForTest(OptionsPanel.GamePage);
+            yield return null;
+            double speedBefore = host.Game.Speed;
+            if (!options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Game speed", 1))
+            {
+                Finish(false, "could not focus/step Game › Game speed");
+                yield break;
+            }
+            yield return null;
+            if (Math.Abs(host.Game.Speed - speedBefore) < 0.01)
+            {
+                Finish(false, $"Game speed live reaction failed (speed stayed {host.Game.Speed})");
+                yield break;
+            }
+            options.FocusAndStepRowForTest(OptionsPanel.GamePage, "Game speed", -1);
+            yield return null;
+            Debug.Log($"ffx selftest mods-ui: ok   5 migrated rows reacted live (VSync, Shadows/URP runtime copy, Look, Game speed, boss-bars on/off)");
+
+            // Return to Mods page for idle allocation check and optional clip.
+            ui.Pause.SetCategoryForTest(OptionsPanel.ModsPageIndex);
+            for (int f = 0; f < 5; f++) yield return null;
 
             // 4. Measure idle per-frame allocation on open Mods page (after animations settle).
             yield return WaitSeconds(0.3);
