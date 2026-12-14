@@ -841,5 +841,148 @@ end)
             Assert.That(wm1.Visible, Is.True);
             Assert.That(wm1.Color, Is.EqualTo(HudHeraldStyle.Crimson));
         }
+
+        // ---- 10. Blade clipping rule (chip, glow, fills, sparks strictly inside blade, points included) & fiend/glass
+
+        [Test]
+        public void ChipGlowFillsAndSparksStayStrictlyInsideTaperedBladeAtEveryScaleAndAspect()
+        {
+            var blade = new Vector2[6];
+            var scratch = new Vector2[16];
+            var clipped = new Vector2[16];
+            var yClip = new Vector2[16];
+
+            // Test across 720p, 1080p, 4:3 (960p), 1440p, 4K scales and narrow/wide widths
+            var cases = new[]
+            {
+                (scale: 0.667f, width: 480f), // 720p narrow
+                (scale: 0.889f, width: 720f), // 4:3 1280x960
+                (scale: 1.000f, width: 980f), // 1080p full Herald
+                (scale: 1.333f, width: 980f), // 1440p
+                (scale: 2.000f, width: 980f), // 4K
+            };
+            // Include the exact Geneaux hit (2911/3000 = 0.9703 -> 1.0) inside the right tapered point,
+            // plus low HP inside the left point, mid-bar hits, and full-bar drops
+            var spans = new[]
+            {
+                (fill: 0.9703f, chip: 1.0000f),
+                (fill: 0.9900f, chip: 1.0000f),
+                (fill: 0.0000f, chip: 0.0250f),
+                (fill: 0.4500f, chip: 0.6800f),
+                (fill: 0.0000f, chip: 1.0000f),
+            };
+
+            foreach (var c in cases)
+            {
+                float s = c.scale;
+                float x0 = 100f * s, y0 = 77f * s, w = c.width * s, h = 16f * s;
+                float x1 = x0 + w, y1 = y0 + h, tip = 16f * s;
+                HudGeom.Blade(blade, x0, x1, y0, y1, tip, 0f);
+
+                foreach (var sp in spans)
+                {
+                    float fx = x0 + w * sp.fill;
+                    float cx = x0 + w * sp.chip;
+
+                    // 1. Clipped ember chip & its 4-stop vertical bands stay strictly inside the blade (points included)
+                    int cn = HudGeom.ClipBandX(blade, 6, fx, cx, scratch, clipped);
+                    Assert.That(cn, Is.GreaterThanOrEqualTo(3), $"chip [{sp.fill},{sp.chip}] at s={s} must produce polygon");
+                    for (int i = 0; i < cn; i++)
+                        Assert.That(HudGeom.PointInBlade(clipped[i], x0, x1, y0, y1, tip), Is.True,
+                            $"chip vertex {clipped[i]} escaped blade [{x0},{x1}]x[{y0},{y1}] tip={tip}");
+
+                    float ya = y0 + h * 0.15f, yb = y0 + h * 0.70f;
+                    foreach (var band in new[] { (y0, ya), (ya, yb), (yb, y1) })
+                    {
+                        int yn = HudGeom.ClipBandY(clipped, cn, band.Item1, band.Item2, scratch, yClip);
+                        for (int i = 0; i < yn; i++)
+                            Assert.That(HudGeom.PointInBlade(yClip[i], x0, x1, y0, y1, tip), Is.True,
+                                $"ember band vertex {yClip[i]} escaped blade");
+                    }
+
+                    // 2. Clipped ember glow bands stay strictly inside the blade
+                    for (int k = 1; k <= 3; k++)
+                    {
+                        float g = 2.2f * k * s;
+                        int gn = HudGeom.ClipBandX(blade, 6, Mathf.Max(x0, fx - g), Mathf.Min(x1, cx + g), scratch, clipped);
+                        for (int i = 0; i < gn; i++)
+                            Assert.That(HudGeom.PointInBlade(clipped[i], x0, x1, y0, y1, tip), Is.True,
+                                $"chip glow vertex {clipped[i]} escaped blade");
+                    }
+
+                    // 3. Clipped main fill and lead edge stay strictly inside the blade
+                    if (sp.fill > 0f)
+                    {
+                        int fn = HudGeom.ClipBandX(blade, 6, x0 - 1f, Mathf.Max(fx, x0 + 1f), scratch, clipped);
+                        for (int i = 0; i < fn; i++)
+                            Assert.That(HudGeom.PointInBlade(clipped[i], x0, x1, y0, y1, tip), Is.True,
+                                $"fill vertex {clipped[i]} escaped blade");
+
+                        int ln = HudGeom.ClipBandX(blade, 6, fx - 2.5f * s, fx + 2.5f * s, scratch, clipped);
+                        for (int i = 0; i < ln; i++)
+                            Assert.That(HudGeom.PointInBlade(clipped[i], x0, x1, y0, y1, tip), Is.True,
+                                $"lead edge vertex {clipped[i]} escaped blade");
+                    }
+
+                    // 4. Every clipped chip spark (center + entire halo disc) stays strictly inside the blade across time
+                    for (int tStep = 0; tStep < 6; tStep++)
+                    {
+                        double now = tStep * 0.17;
+                        for (int k = 0; k < HudSparks.ChipSparkCount; k++)
+                        {
+                            if (!HudGeom.TryClipChipSparkToBlade(k, now, fx, cx, x0, x1, y0, y1, tip, s,
+                                out float sx, out float sy, out float sr, out float haloR, out float sa, out _))
+                                continue;
+                            Assert.That(sa, Is.GreaterThan(0f));
+                            Assert.That(sr, Is.LessThanOrEqualTo(haloR + 0.001f));
+                            Assert.That(HudGeom.PointInBlade(new Vector2(sx, sy), x0, x1, y0, y1, tip), Is.True);
+                            Assert.That(HudGeom.PointInBlade(new Vector2(sx, sy - haloR), x0, x1, y0, y1, tip), Is.True,
+                                $"spark top ({sx},{sy - haloR}) escaped blade");
+                            Assert.That(HudGeom.PointInBlade(new Vector2(sx, sy + haloR), x0, x1, y0, y1, tip), Is.True,
+                                $"spark bottom ({sx},{sy + haloR}) escaped blade");
+                            Assert.That(HudGeom.PointInBlade(new Vector2(sx - haloR, sy), x0, x1, y0, y1, tip), Is.True,
+                                $"spark left ({sx - haloR},{sy}) escaped blade");
+                            Assert.That(HudGeom.PointInBlade(new Vector2(sx + haloR, sy), x0, x1, y0, y1, tip), Is.True,
+                                $"spark right ({sx + haloR},{sy}) escaped blade");
+                        }
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void BundledBossBarsUsesCinzelFiendPlatesAndFrostedGlassInBothLooks()
+        {
+            var host = CreateHost(includeBundledBossBars: true);
+            Assert.That(host.Find("boss-bars").Running, Is.True, host.Find("boss-bars").Error);
+
+            // Classic look must keep frosted glass track on the boss bar when track_glass is enabled
+            _state.Classic = true;
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Sinspawn Geneaux", MonsterId = 0x1000 + 102, Hp = 3000, MaxHp = 3000, Revealed = true, Targetable = true, OnScreen = true, X = 0.5f, Y = 0.45f, Depth = 10f });
+            host.Fire(ModEvent.BattleStart);
+            ModHudBar blade = null;
+            foreach (var b in host.HudBars) if (b.Id == "boss_blade") { blade = b; break; }
+            Assert.That(blade, Is.Not.Null);
+            Assert.That(blade.Track, Is.EqualTo(ModHudTrackStyle.Glass), "Classic look must preserve frosted glass track when track_glass=true");
+            Assert.That(blade.RimColor, Is.EqualTo(HudHeraldStyle.RimSteel));
+
+            // Ordinary fiends use Cinzel Bold 12.5 px names, Barlow Bold 14.5 px HP, Ink theme, steel rim
+            _state.Classic = false;
+            SetBattleState(0u,
+                new ModBattler { Index = 20, Enemy = true, Name = "Floating Eye", MonsterId = 0x1000 + 10, Hp = 140, MaxHp = 140, Revealed = true, Targetable = true, OnScreen = true, X = 0.4f, Y = 0.5f, Depth = 10f },
+                new ModBattler { Index = 21, Enemy = true, Name = "White Element", MonsterId = 0x1000 + 11, Hp = 390, MaxHp = 390, Revealed = true, Targetable = true, OnScreen = true, X = 0.6f, Y = 0.45f, Depth = 12f });
+            host.Fire(ModEvent.BattleStart);
+            Assert.That(host.HudPlates.Count, Is.EqualTo(2));
+            foreach (var p in host.HudPlates)
+            {
+                Assert.That(p.Style, Is.EqualTo(ModHudPlateStyle.Ink));
+                Assert.That(p.FontName, Is.EqualTo(HudHeraldStyle.FiendNameFont));
+                Assert.That(p.NameSize, Is.EqualTo(HudHeraldStyle.FiendNameSize).Within(0.01f));
+                Assert.That(p.FontNum, Is.EqualTo(HudHeraldStyle.FiendHpFont));
+                Assert.That(p.HpSize, Is.EqualTo(HudHeraldStyle.FiendHpSize).Within(0.01f));
+                Assert.That(p.RimColor, Is.EqualTo(HudHeraldStyle.RimSteel));
+            }
+        }
     }
 }

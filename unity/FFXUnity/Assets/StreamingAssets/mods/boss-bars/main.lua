@@ -46,7 +46,7 @@ local function is_classic()
 end
 
 local function track_style()
-  if not cfg("track_glass", true) or is_classic() then
+  if not cfg("track_glass", true) then
     return "solid"
   end
   return cfg("track_tint", false) and "tinted_glass" or "glass"
@@ -186,7 +186,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     keep_for_floats = true,
     slide = 0.25,
     is_boss_band = true,
-    scrim = not classic,
+    scrim = true,
     owns = { battler = lead.slot, kind = "all", priority = 10 },
   })
   boss_group_created = true
@@ -324,10 +324,10 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     track = trk,
     tint_color = theme_pal[2],
     rim_color = final_form and CRIMSON_RIM or STEEL_RIM,
-    rim_width = 1.2,
-    rim_alpha = 0.90,
+    rim_width = 1.0,
+    rim_alpha = 0.78,
     chip = true,
-    chip_sparks = not classic,
+    chip_sparks = true,
     lead_edge = true,
     top_sheen = true,
     left_shade = true,
@@ -498,7 +498,7 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
     keep_for_floats = true,
     slide = 0.25,
     is_boss_band = true,
-    scrim = not classic,
+    scrim = true,
     owns = { battler = bosses[1].slot, kind = "all", priority = 10 },
   })
   boss_group_created = true
@@ -635,7 +635,7 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
       rim_glow_color = fill_pal[1],
       rim_glow = (is_primary and b.hp > 0) and 0.85 or 0,
       chip = true,
-      chip_sparks = not classic,
+      chip_sparks = true,
       lead_edge = true,
       top_sheen = true,
       left_shade = true,
@@ -836,10 +836,10 @@ local function sync_fiends(hp_vis_mode)
         value = f.max_hp > 0 and (f.hp / f.max_hp) or 0,
         show_name = show_name,
         show_hp = show_hp and hp_vis,
-        font_name = "rubik",
+        font_name = "cinzel",
         font_num = "barlow",
-        name_size = 13.5,
-        hp_size = 16,
+        name_size = 12.5,
+        hp_size = 14.5,
         fill = fill_pal,
         rim_color = STEEL_RIM,
         chip = true,
@@ -1058,7 +1058,7 @@ ffxu.ui.settings({
   {
     key = "track_glass",
     label = "Frosted glass track",
-    description = "Blur the live scene behind the empty HP bar track (Remastered).",
+    description = "Blur the live scene behind the empty HP bar track.",
     kind = "bool",
     default = true,
     on_change = on_setting_change,

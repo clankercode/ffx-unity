@@ -75,8 +75,63 @@ namespace FFXU.Modding
         /// <summary>Half-height of a tapered blade at x (narrows to 0 at points x0/x1).</summary>
         public static float HalfHeightAt(float x0, float x1, float x, float tip, float halfH)
         {
-            if (tip <= 0f) return x >= x0 && x <= x1 ? halfH : 0f;
+            if (x < x0 || x > x1) return 0f;
+            if (tip <= 0f) return halfH;
             return halfH * Mathf.Clamp01(Mathf.Min(x - x0, x1 - x) / tip);
+        }
+
+        /// <summary>True when <paramref name="pt"/> lies inside the tapered blade polygon (points included).</summary>
+        public static bool PointInBlade(Vector2 pt, float x0, float x1, float y0, float y1, float tip, float eps = 0.02f)
+        {
+            if (pt.x < x0 - eps || pt.x > x1 + eps) return false;
+            float cx = Mathf.Clamp(pt.x, x0, x1);
+            float ym = (y0 + y1) * 0.5f;
+            float hh = HalfHeightAt(x0, x1, cx, tip, (y1 - y0) * 0.5f);
+            return Mathf.Abs(pt.y - ym) <= hh + eps;
+        }
+
+        /// <summary>
+        /// Computes a deterministic ember chip spark clipped strictly inside the blade polygon (including tapered tips),
+        /// returning false when the chip slice at that spark's X is too narrow to hold the spark and its halo inside.
+        /// </summary>
+        public static bool TryClipChipSparkToBlade(int index, double nowSec, float fx, float cx,
+            float x0, float x1, float y0, float y1, float tip, float s,
+            out float outX, out float outY, out float outR, out float outHaloR, out float outAlpha, out bool outHot)
+        {
+            outX = outY = outR = outHaloR = outAlpha = 0f;
+            outHot = false;
+            float lo = Mathf.Max(x0, fx);
+            float hi = Mathf.Min(x1, cx);
+            if (hi - lo <= 1f) return false;
+
+            var raw = HudSparks.ChipSparkInBlade(index, nowSec, lo, hi, y0, y1, s);
+            if (raw.A <= 0.01f) return false;
+
+            float x = Mathf.Clamp(raw.X, lo, hi);
+            float ym = (y0 + y1) * 0.5f;
+            float halfH = (y1 - y0) * 0.5f;
+            float hh = HalfHeightAt(x0, x1, x, tip, halfH);
+            if (hh < 1.2f) return false;
+
+            float r = Mathf.Min(Mathf.Max(0.75f, raw.R), hh * 0.55f);
+            float haloR = Mathf.Min(raw.R * 2.0f, hh * 0.95f);
+            // Ensure horizontal span of the halo also fits inside the tapered slopes at x +/- haloR
+            float hhL = HalfHeightAt(x0, x1, x - haloR, tip, halfH);
+            float hhR = HalfHeightAt(x0, x1, x + haloR, tip, halfH);
+            float safeH = Mathf.Min(hh, Mathf.Min(hhL, hhR));
+            if (safeH < 0.8f) return false;
+            haloR = Mathf.Min(haloR, safeH);
+            r = Mathf.Min(r, haloR);
+            float yRange = Mathf.Max(0f, safeH - haloR);
+            float y = Mathf.Clamp(raw.Y, ym - yRange, ym + yRange);
+
+            outX = x;
+            outY = y;
+            outR = r;
+            outHaloR = haloR;
+            outAlpha = raw.A;
+            outHot = raw.Hot;
+            return true;
         }
 
         /// <summary>Clips convex polygon <paramref name="poly"/> (<paramref name="count"/> verts) to vertical band [a, b].</summary>
@@ -421,6 +476,17 @@ namespace FFXU.Modding
             float x = x0 + CU[i] * (x1 - x0) + CD[i] * p * s;
             float y = yTop - (2f + p * 20f) * s;
             return new Spark(x, y, CR[i] * s, CA[i] * fade, CH[i]);
+        }
+
+        /// <summary>Ember spark drifting upward inside the blade's vertical span [y0, y1] (clipped by caller to blade slopes).</summary>
+        public static Spark ChipSparkInBlade(int i, double nowSec, float x0, float x1, float y0, float y1, float s)
+        {
+            double t = nowSec / CP[i] + CPh[i];
+            float p = (float)(t - Math.Floor(t));
+            float fade = Mathf.Min(1f, p * 5f) * (1f - p);
+            float x = x0 + CU[i] * (x1 - x0) + CD[i] * 0.35f * p * s;
+            float y = Mathf.Lerp(y1 - 1.5f * s, y0 + 1.5f * s, p);
+            return new Spark(x, y, CR[i] * 0.85f * s, CA[i] * fade, CH[i]);
         }
 
         public static Shard ShatterShard(int i, double tzSec, float x0, float spread, float ym, float s)
