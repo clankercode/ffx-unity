@@ -62,7 +62,6 @@ namespace FFXU.Modding
         }
 
         private readonly Dictionary<int, Track> _tracks = new Dictionary<int, Track>();
-        private readonly Dictionary<int, string> _boneNames = new Dictionary<int, string>();
         private readonly List<Renderer> _renderers = new List<Renderer>(16);
         private readonly List<string> _lines = new List<string>();
         private bool _measuring;
@@ -196,33 +195,30 @@ namespace FFXU.Modding
             Finish(pass, (pass ? "followers on the drawn head" : why.ToString()) + $"; report {_report}");
         }
 
-        private string BoneName(int element)
-        {
-            if (!_boneNames.TryGetValue(element, out var name)) _boneNames[element] = name = "SkeletonNode_" + element;
-            return name;
-        }
-
         private Transform? FindSkinBone(StateView3D world, ushort slot, int element, out bool hasBounds, out Bounds bounds)
         {
             hasBounds = false;
             bounds = default;
             _renderers.Clear();
             if (!world.Renderers(slot, _renderers)) return null;
-            string want = BoneName(element);
             Transform? found = null;
+            bool foundPrimary = false;
             for (int r = 0; r < _renderers.Count; r++)
             {
                 var ren = _renderers[r];
                 if (ren == null || !ren.enabled) continue;
                 if (!hasBounds) { bounds = ren.bounds; hasBounds = true; }
                 else bounds.Encapsulate(ren.bounds);
-                if (found == null && ren is SkinnedMeshRenderer skin)
+                if (!foundPrimary && ren is SkinnedMeshRenderer skin)
                 {
                     var bones = skin.bones;
                     if (bones != null)
                         for (int k = 0; k < bones.Length; k++)
-                            if (bones[k] != null && string.Equals(bones[k].name, want, StringComparison.Ordinal))
-                            { found = bones[k]; break; }
+                            if (bones[k] != null && StateView3D.BoneDriver.TryParseSkeletonElement(bones[k].name, out int e, out bool isPrimary) && e == element)
+                            {
+                                if (isPrimary) { found = bones[k]; foundPrimary = true; break; }
+                                if (found == null) found = bones[k];
+                            }
                 }
             }
             return found;

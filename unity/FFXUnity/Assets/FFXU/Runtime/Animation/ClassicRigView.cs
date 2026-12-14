@@ -70,9 +70,7 @@ namespace FFXU.Runtime.Animation
         {
             if (bone != null && Bones != null && Bones.TryMappedElement(bone, out element))
                 return element >= 0;
-            const string prefix = "SkeletonNode_";
-            if (bone != null && bone.name.StartsWith(prefix, StringComparison.Ordinal)
-                && int.TryParse(bone.name.AsSpan(prefix.Length), out element))
+            if (bone != null && StateView3D.BoneDriver.TryParseSkeletonElement(bone.name, out element))
                 return true;
             element = -1;
             return false;

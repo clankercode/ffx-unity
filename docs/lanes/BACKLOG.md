@@ -3341,3 +3341,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   native clippy/build/install, native 633/0/2, compile, EditMode 23/0/1. Owner check 289. Follow-ups: (a) Lua
   overkill threshold → B328 lua-overkill (owner: always readable, plus whether Sensor is on, gated helpers ok); (b) `SensorSelfTest.FieldReady` can start a battle before the
   field settles on a saturated x-left.
+- **B325 yunalesca-eyes landed 2d54b9469** (e07acfa29; agy Neon lane, agy Neon review: land, 3 fixes: parser
+  overflow + primary flag ae185deea, dual-skeleton map collisions e87abc0b9, last hardcoded `SkeletonNode_` lookups
+  d44afeae9; test 4081e11d5). Yunalesca (`m130`) keeps her eyes and tongue on a second skeleton `SkeletonNode2_*`;
+  FFXU parsed only `SkeletonNode_`, so those 25 joints stayed under the floor. `TryParseSkeletonElement` now reads
+  `SkeletonNode<digits>_<n>` everywhere bones are mapped, primary first. Census: 872 `chr/` models, only `m130` has
+  a numbered copy. Owner check 290. No follow-ups.
