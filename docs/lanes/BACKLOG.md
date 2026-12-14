@@ -3093,6 +3093,8 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
 
 ## Multiplayer (notes from ffx-multiplayer, not started here)
 
+- **Visible fiends off by default** (ffx-multiplayer, 2026-12-14, mod main a047f03): the multiplayer mod's visible
+  fiends start off; Hunt still forces them on. No FFXU change.
 - **Batch 33: late per-turn hash compare follows the host's battle** (ffx-multiplayer, 2026-12-13, mod main e2f0857;
   no wire change). A guest's late compare waits ≤180 s with no host End, closes 60 s after End, caps at 240 s, and
   stops on host change; the overworld fiend flee/overkill toast waits for results to close. Only once FFXU hashes.
@@ -3463,3 +3465,13 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   plays out over the dead bar and plate; four Overkill looks in Settings › Mods › Boss bars. POSTLAND OK (Unity check,
   EditMode `BossBar|Modding|HudAnim|BattleInfo|Lua`). Follow-up: pre-warm 8 `_underLabels` in `ModHudView.Attach()`
   to drop the one-time 3-5 ms spike on the first look-D overkill of a session. Owner check 305. B340 builds on it.
+- **B342 xboss-hold-release landed 742177472** (a79ac4cbb; agy Neon review: land, 3 fix commits): the x-boss hold
+  lock (fd 7) is let go as soon as the player exits, the remote runner is capped, and the queue skips holders whose
+  player has gone. POSTLAND OK (batch 5). Tooling only, no owner check.
+- **B346 tint-glass-default landed 5e803befd** (03706c806; lead quick review): boss bars' "Tint glass to boss" is on
+  by default (row, `cfg` fallback, `mod.toml`); saved choices are kept. POSTLAND OK (batch 5, Unity check + EditMode
+  `BossBar|Modding|HudAnim`). Owner check 306.
+- **B347 movie-ask-stuck** (started 21:5x, Opus medium): owner's "missing" BMB_us/SIN_us after the Overdrive Sin
+  fight (build 179). A movie closed mid-read (a quick load at 0.5 s) parks its read in `MovieView._left`, and
+  `AskStock()` drops it without `_asks.Ended()`: the one-ask gate stays live, so no later movie is ever asked for
+  (name card, ended at 10 s). From B226 movie-watch (2871994f9, 12-11), in every build since.

@@ -2220,6 +2220,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      Settings › Mods › Boss bars › Overkill style through all four looks.
      Result:
 
+306. **Boss bars tint their glass by default** (B346 tint-glass-default, 5e803befd). In a boss fight, Remastered:
+     the bar's frosted track is washed with the boss's colour without touching Settings. Settings › Mods › Boss bars ›
+     Tint glass to boss off gives plain frosted glass.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand
