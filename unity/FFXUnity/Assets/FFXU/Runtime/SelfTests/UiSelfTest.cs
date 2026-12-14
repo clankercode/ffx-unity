@@ -29,7 +29,7 @@ namespace FFXU.Runtime.UI
         private float _gamePageScale;
         private double _clickedSpeed = -1;
         private uint _rateFrom; // lane B318: 3 s of the run's own speed, for the log's update rate
-        private double _rateAt;
+        private double _rateAt, _rateTicks;
         private int _rateFrames;
         private UnityEngine.InputSystem.Keyboard _uxKeyboard;
         private UnityEngine.InputSystem.LowLevel.KeyboardState _keysNone, _keysEscape, _keysB;
@@ -529,20 +529,30 @@ namespace FFXU.Runtime.UI
                 // Lane B318 (speed-16x): then 3 s of the run's own speed for the log (x1, x3 and x16 compared: --speed=)
                 if (SpeedStep(ui, host, now))
                 {
-                    _phase = 23; _rateFrom = s.Update; _rateAt = now; _rateFrames = Time.frameCount;
+                    _phase = 23; _rateFrom = s.Update; _rateAt = now; _rateFrames = Time.frameCount; _rateTicks = LastTicks(host, s);
                     host.Game?.Timing(); // opens the host's timing window for the same 3 s
                 }
                 return;
             }
             if (now - _rateAt < 3) return;
             double seconds = now - _rateAt;
-            double rate = (s.Update - _rateFrom) / seconds;
+            // above x1 an update (FFXApplication_animate) runs several of the game's ticks: the rate is in ticks
+            double updates = (s.Update - _rateFrom) / seconds;
+            double ticks = (LastTicks(host, s) - _rateTicks) / seconds;
             double frames = (Time.frameCount - _rateFrames) / seconds;
-            Debug.Log($"ffx selftest: game update rate {rate:F1} updates a second at x{UserSettings.SpeedNumber(host.Game.Speed)} "
-                + $"({rate / 30:0.00}x of the 30 at x1), {frames:F0} frames a second drawn, {rate / Math.Max(0.001, frames):0.00} updates a frame, in {s.World.Level}");
+            Debug.Log($"ffx selftest: game update rate {ticks:F1} ticks a second at x{UserSettings.SpeedNumber(host.Game.Speed)} "
+                + $"({ticks / 30:0.00}x of the 30 at x1), {updates:F1} updates a second with {ticks / Math.Max(0.001, updates):0.0} ticks each, "
+                + $"{frames:F0} frames a second drawn, in {s.World.Level}");
             // the host's own split of the window: what the game thread spent per update (its work, its waits, the limiter's sleep)
             if (host.Game?.Timing() is { Length: > 0 } timing) Debug.Log($"ffx selftest: host timing over the window: {timing}");
-            Finish(true, $"the speed step applied, saved, named and hid its notice; {rate:F1} updates a second at x{UserSettings.SpeedNumber(host.Game.Speed)}");
+            Finish(true, $"the speed step applied, saved, named and hid its notice; {ticks:F1} ticks a second at x{UserSettings.SpeedNumber(host.Game.Speed)}");
+        }
+
+        /// <summary>The game's logic ticks (<c>Sg_MainLoop</c> calls) so far: the native record's at its newest snapshot, else the clock's.</summary>
+        private static double LastTicks(GameHost host, Snapshot s)
+        {
+            var t = host.Game?.State.SnapshotTicks;
+            return t is { Length: > 0 } ? t[t.Length - 1] : s.GameTime * 30;
         }
 
         /// <summary>
