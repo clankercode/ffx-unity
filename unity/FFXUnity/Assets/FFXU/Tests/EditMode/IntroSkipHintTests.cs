@@ -298,5 +298,59 @@ namespace FFXU.Tests
             }
             Assert.That(bestHidden, Is.EqualTo(0L), "steady hidden frames must allocate 0 B/frame");
         }
+
+        [Test]
+        public void CurtainAndSkipHintDoNotPingPongAndStayBelowBugReports()
+        {
+            var root = new VisualElement();
+            var curtain = UiOrder.MarkFront(new VisualElement { name = "opening" });
+            var menu = UiOrder.MarkFront(new VisualElement { name = "pause-layer" });
+            var hint = UiOrder.MarkFront(new VisualElement { name = IntroSkipHintView.LayerName });
+            root.Add(curtain);
+            root.Add(menu);
+            root.Add(hint);
+
+            // Frame 1: curtain rises behind intro-skip-hint-safe; hint stays immediately after curtain.
+            Assert.That(UiOrder.ForwardUnder(curtain, IntroSkipHintView.LayerName), Is.True);
+            Assert.That(UiOrder.PlaceAfter(hint, curtain), Is.False, "hint is already immediately after curtain");
+            Assert.That(root.IndexOf(curtain), Is.LessThan(root.IndexOf(hint)), "hint paints above boot curtain");
+
+            // Frame 2..N: zero moves on either side (no BringToFront ping-pong).
+            Assert.That(UiOrder.ForwardUnder(curtain, IntroSkipHintView.LayerName), Is.False);
+            Assert.That(UiOrder.PlaceAfter(hint, curtain), Is.False);
+
+            // When BugReports opens on top, PlaceAfter(hint, curtain) keeps hint under BugReports.
+            var report = UiOrder.AddFront(root, new VisualElement { name = "pc-report-layer" });
+            Assert.That(UiOrder.PlaceAfter(hint, curtain), Is.False);
+            Assert.That(root.IndexOf(hint), Is.LessThan(root.IndexOf(report)), "hint never climbs over BugReports");
+        }
+
+        [Test]
+        public void QueuedStartTapIsClearedImmediatelyOnPhaseExitAndNeverLeaksToTitle()
+        {
+            var input = new GameInput();
+            var controller = new IntroSkipHintController();
+
+            // Enter IntroMap (0x15d) and queue a Start skip tap via TapUpdatesIfIdle.
+            Assert.That(controller.SyncPhase(IntroSkipPhase.IntroMap, OpeningView.LoopDemoMap), Is.False);
+            Assert.That(input.TapUpdatesIfIdle(IntroSkipRules.StartScan, 3, 10.0), Is.True);
+            // Spamming Start again before the tap completes must not stack a second tap.
+            Assert.That(input.TapUpdatesIfIdle(IntroSkipRules.StartScan, 3, 10.01), Is.False);
+
+            // While still on IntroMap (update 100), Start is held down.
+            Assert.That(input.StepPacedTap(IntroSkipRules.StartScan, 100, 10.02, focused: true, paused: false), Is.True);
+
+            // Phase ends (MapChange or arrival at Title 0x17) before the 3-update hold expires (update 101):
+            // SyncPhase signals phase exit, ClearTap drops the Start tap immediately so Title never sees Start.
+            bool left = controller.SyncPhase(IntroSkipPhase.None, PcMenuRouting.TitleMap);
+            Assert.That(left, Is.True);
+            input.ClearTap(IntroSkipRules.StartScan);
+
+            for (long u = 101; u <= 110; u++)
+            {
+                Assert.That(input.StepPacedTap(IntroSkipRules.StartScan, u, 10.02 + (u - 100) * 0.03, focused: true, paused: false),
+                    Is.False, $"cleared Start tap must never leak into Title at update {u}");
+            }
+        }
     }
 }

@@ -164,7 +164,8 @@ namespace FFXU.Runtime.UI
             int bit = GameInput.ControlOf(UserSettings.Current, StartPadBit, true);
             if (bit == 0) return false;
             var ctrl = GameInput.PadButton(pad, bit);
-            return ctrl != null && ctrl.wasPressedThisFrame;
+            return ctrl != null && ctrl.wasPressedThisFrame
+                && !FfxuKeys.IsPadBlocked((ushort)bit, ctrl.isPressed, ctrl.wasPressedThisFrame, Time.frameCount);
         }
     }
 
@@ -405,7 +406,7 @@ namespace FFXU.Runtime.UI
                 && !movie.Playback.skip_rejected
                 && (s == null || s.World.Map != IntroSkipRules.NoSkipMovieMap);
             bool noticeShowing = opening != null && opening.NoticeShowing;
-            bool autoSkipLogo = opening != null && opening.AutoSkippingLogo;
+            bool autoSkipLogo = opening != null && opening.WillAutoSkipLogo(host);
             int map = s != null ? s.World.Map : 0;
             bool battle = s != null && s.World.Battle;
             bool mapChange = s != null && s.World.MapChange;
@@ -502,6 +503,7 @@ namespace FFXU.Runtime.UI
                     int bit = bits[i];
                     var ctrl = GameInput.PadButton(pad, bit);
                     if (ctrl == null || !ctrl.wasPressedThisFrame) continue;
+                    if (FfxuKeys.IsPadBlocked((ushort)bit, ctrl.isPressed, ctrl.wasPressedThisFrame, Time.frameCount)) continue;
                     bool opensMenu = bit == IntroSkipRules.SelectPadBit && selectOpensMenu;
                     var kind = IntroSkipRules.ClassifyPadButton(phase, bit, boundStartPad, opensMenu);
                     if (kind == IntroInputKind.Skip)
@@ -569,10 +571,11 @@ namespace FFXU.Runtime.UI
                 }
                 else if (phase == IntroSkipPhase.IntroMap && !mapChange)
                 {
-                    // Queue a short update-paced Start tap so a fast 1-frame press at high FPS is never missed by the
-                    // 30 Hz native core. Cleared immediately on phase exit so it cannot leak into the Title menu.
-                    host.TapUpdates(IntroSkipRules.StartScan, 3);
-                    _startSkipQueued = true;
+                    // Queue a single update-paced Start tap so a fast 1-frame press at high FPS is never missed by the
+                    // 30 Hz native core, without stacking multiple taps if Start is spammed. Cleared immediately on
+                    // phase exit so it cannot leak into the Title menu.
+                    if (host.TapUpdatesIfIdle(IntroSkipRules.StartScan, 3))
+                        _startSkipQueued = true;
                 }
                 // For IntroSkipPhase.Movie, MovieView.LateUpdate handles SkipMovie / PadMovieSkipPressed via MovieView.Skip().
                 ApplyVisual(0f, false);
@@ -597,7 +600,7 @@ namespace FFXU.Runtime.UI
         }
 
         /// <summary>Updates opacity, classic/remastered styling, and visibility once per frame. Zero allocation.</summary>
-        internal void TickVisual(double now, bool classic, bool curtainUp)
+        internal void TickVisual(double now, bool classic, VisualElement? bootCurtain)
         {
             if (_classicApplied != classic)
             {
@@ -614,7 +617,7 @@ namespace FFXU.Runtime.UI
                     _mouseDeviceOverride ?? ButtonGlyphs.Current,
                     FfxuKeys.KeyOf(FfxuAction.SkipMovie),
                     _controller.MouseFmvHint);
-                if (curtainUp) UiOrder.Forward(_layer);
+                if (bootCurtain != null) UiOrder.PlaceAfter(_layer, bootCurtain);
             }
             else
             {

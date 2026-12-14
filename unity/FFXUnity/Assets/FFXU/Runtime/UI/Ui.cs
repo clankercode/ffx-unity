@@ -521,7 +521,7 @@ namespace FFXU.Runtime.UI
         internal void ReadIntroSkipInput(GameHost host, FfxGame game)
         {
             if (_introSkipHint == null) return;
-            bool blocked = (Stopped is { Open: true }) || (Pause is { Blocking: true })
+            bool blocked = host.StartupPackPending || (Stopped is { Open: true }) || (Pause is { Blocking: true })
                 || (NameEntry is { Open: true }) || _saveScreen != 0 || _menuSaves || _stoppedSaves
                 || RoomMap.MapView.Active || StateOverlay.FullOpen || BugReports.Active || host.Captured;
             _introSkipHint.ReadInput(host, game, _opening, blocked, Time.realtimeSinceStartupAsDouble);
@@ -594,7 +594,7 @@ namespace FFXU.Runtime.UI
                     Flash.Poll(game, now);
                     _opening.Tick(host, game, Flash, now);
                 }
-                _introSkipHint?.TickVisual(now, Looks.LiveLook.Classic, !PictureUp);
+                _introSkipHint?.TickVisual(now, Looks.LiveLook.Classic, !PictureUp ? _bootCurtain : null);
                 if (!_warmUpStarted)
                 {
                     // Pick the boot language once: the warm-up spans many frames, and UserSettings.Effective() allocates.

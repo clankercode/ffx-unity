@@ -39,8 +39,8 @@ namespace FFXU.Runtime.UI
             "saves-layer",       // AnywhereLoadView (Saves page and confirm prompts)
             "char-rename-layer", // CharacterRenameView (Rename characters page)
             "save-notice-safe",     // Ui._noticeLayer (save toast and F7 look toast)
-            "intro-skip-hint-safe", // IntroSkipHintView (lane B323: intro/FMV skip hint)
             "opening",              // OpeningView (boot curtain)
+            "intro-skip-hint-safe", // IntroSkipHintView (lane B323: intro/FMV skip hint, over boot curtain during notice)
             "pc-report-layer",   // BugReports (Insert)
             "atel-view-layer",   // AtelView
             "launcher-layer",    // DebugLauncher
@@ -232,6 +232,27 @@ namespace FFXU.Runtime.UI
         {
             var parent = e?.parent;
             if (parent == null || parent.IndexOf(e) == parent.childCount - 1) return false;
+            e.BringToFront();
+            return true;
+        }
+
+        /// <summary>
+        /// Brings <paramref name="e"/> to the front unless it is already last or immediately behind
+        /// <paramref name="aboveName"/> at the end (so a boot curtain and the skip hint above it never ping-pong).
+        /// </summary>
+        internal static bool ForwardUnder(VisualElement e, string aboveName)
+        {
+            var parent = e?.parent;
+            if (parent == null) return false;
+            int last = parent.childCount - 1;
+            int idx = parent.IndexOf(e);
+            if (idx < 0 || idx == last) return false;
+            if (parent[last].name == aboveName)
+            {
+                if (idx == last - 1) return false;
+                e.PlaceBehind(parent[last]);
+                return true;
+            }
             e.BringToFront();
             return true;
         }
