@@ -60,8 +60,8 @@ const LEVEL_CAP: u8 = 99;
 
 /// `g_SphereGrid` running (`g_AbmapRunning`, 1 while the sphere grid screen runs).
 const SPHERE_GRID_RUNNING: u32 = 0x01a8_5f70;
-/// `g_SaveMachineState` (1..=6 a save being written, 0x15..=0x1b the Al Bhed merge) and `g_SaveScreenState` /
-/// `g_SaveScreenIsSave` (the game's save screen open): the same reads as load anywhere's refusal (`abi::saves`).
+/// `g_SaveMachineState` (1..=6 a save being written, 0xb..=0x11 a save being loaded, 0x15..=0x1b the Al Bhed merge)
+/// and `g_SaveScreenState` / `g_SaveScreenIsSave` (the game's save screen open).
 const SAVE_MACHINE_STATE: u32 = 0x00ce_72e8;
 const SAVE_SCREEN_STATE: u32 = 0x00cc_b994;
 const SAVE_SCREEN_IS_SAVE: u32 = 0x00cc_b99c;
@@ -335,12 +335,12 @@ fn gate_inner(src: &impl Source, battle_reason: &'static str) -> Option<&'static
     if read_u32(src, SPHERE_GRID_RUNNING).is_some_and(|v| v != 0) {
         return Some("not while the sphere grid is open");
     }
-    // a save sphere's screen, or a save on its way to disk: the save would be taken mid-change
-    if read_u32(src, SAVE_MACHINE_STATE).is_some_and(|v| matches!(v, 1..=6 | 0x15..=0x1b))
+    // a save sphere's screen, a save being written/loaded, or an Al Bhed merge: don't mutate save data mid-transfer
+    if read_u32(src, SAVE_MACHINE_STATE).is_some_and(|v| matches!(v, 1..=6 | 0xb..=0x11 | 0x15..=0x1b))
         || (read_u32(src, SAVE_SCREEN_STATE).is_some_and(|v| v != 0)
             && read_u32(src, SAVE_SCREEN_IS_SAVE).is_some_and(|v| v == 1))
     {
-        return Some("not while the save screen is open or a save is written");
+        return Some("not while the save screen is open or a save is written or loaded");
     }
     if read_u32(src, JUMP_REQUEST).is_some_and(|v| v != 0) {
         return Some("not during a room change");
@@ -719,6 +719,17 @@ mod tests {
         let mut f = Fake::field();
         f.put32(SAVE_SCREEN_STATE, 1);
         assert_eq!(gate(&f), None, "a load screen state with no save");
+        // active load states of SaveDataMachine_Update (0xb..=0x11) must be refused; 0xa is idle after load
+        for state in [0xbu32, 0xe, 0x11] {
+            let mut f = Fake::field();
+            f.put32(SAVE_MACHINE_STATE, state);
+            assert!(gate(&f).unwrap().contains("save"), "load machine state {state:#x}");
+            assert!(gate_items(&f).unwrap().contains("save"), "item gate load machine state {state:#x}");
+        }
+        let mut f = Fake::field();
+        f.put32(SAVE_MACHINE_STATE, 0xa);
+        assert_eq!(gate(&f), None, "idle after load");
+        assert_eq!(gate_items(&f), None, "item gate idle after load");
     }
 
     #[test]
@@ -757,6 +768,9 @@ mod tests {
         assert!(check_item_request(&[(0x2046, 100)]).is_err());
         assert!(check_item_request(&[(0x1fff, 1)]).is_err());
         assert!(check_item_request(&[(0x2070, 1)]).is_err());
+        assert!(check_item_request(&[(0xa000, 1)]).is_err()); // key item
+        assert!(check_item_request(&[(0x5000, 1)]).is_err()); // equipment
+        assert!(check_item_request(&[(0x2046, u32::MAX)]).is_err()); // negative as u32
         let too_many = vec![(0x2046, 1); MAX_GRANT_ITEMS + 1];
         assert!(check_item_request(&too_many).is_err());
     }
