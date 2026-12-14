@@ -377,7 +377,7 @@ namespace FFXU.Tests
             LogAssert.Expect(LogType.Log, new Regex(@"^ffx input: FFXU's own input dropped \(the test run\): nothing ticks to let it go$"));
             host.DisableAutoInput();
             Assert.That(host.AutoInputHeld, Is.False);
-            Assert.That(_told.Last, Is.False, "the game is told the focus the window really has");
+            Assert.That(_told[_told.Count - 1], Is.False, "the game is told the focus the window really has");
             Assert.That(host.HoldAutoInput(new object(), true), Is.False, "no hold is taken again this session");
         }
     }
