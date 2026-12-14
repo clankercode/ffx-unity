@@ -67,6 +67,7 @@ namespace FFXU.Runtime.UI
                 {
                     w.Body.style.visibility = hide ? Visibility.Hidden : StyleKeyword.Null;
                     w.Fill.style.visibility = hide ? Visibility.Hidden : StyleKeyword.Null; // lane B200: and its fill
+                    w.Keys.style.visibility = hide ? Visibility.Hidden : StyleKeyword.Null; // lane B361: key-hint block
                 }
         }
         /// <summary>
@@ -1095,6 +1096,32 @@ namespace FFXU.Runtime.UI
                 Mathf.Clamp(top, 8, Mathf.Max(8, view.y - size.y - 8)));
         }
 
+        /// <summary>Lane B361: corner/edge margin for key-hint blocks (matches .intro-skip-hint's 28 pt).</summary>
+        internal const float KeyHintMargin = 28f;
+
+        /// <summary>
+        /// Lane B361: places a key-hint block inside <paramref name="view"/> with a clean margin
+        /// (<see cref="KeyHintMargin"/>) from every edge. Bottom-right hints
+        /// (<c>x &gt;= 320 &amp;&amp; y &gt;= 300</c>, such as Baaj's swim hint at <c>(400, 400)</c> and Salvage
+        /// Ship's dive hint) anchor bottom-right in <paramref name="view"/> so they keep a tidy corner margin at
+        /// 16:9, 21:9 and 4:3 and at every Interface scale; other hints keep their game anchor clamped by
+        /// <see cref="KeyHintMargin"/>.
+        /// </summary>
+        internal static Vector2 AnchorKeyHint(
+            Vector2 view, Vector2 size, int x, int y, ushort anchor, float windowAspect, bool borderless)
+        {
+            float mX = Mathf.Min(KeyHintMargin, Mathf.Max(0f, (view.x - size.x) * 0.5f));
+            float mY = Mathf.Min(KeyHintMargin, Mathf.Max(0f, (view.y - size.y) * 0.5f));
+            float maxX = Mathf.Max(mX, view.x - size.x - mX);
+            float maxY = Mathf.Max(mY, view.y - size.y - mY);
+            if (x >= 320 && y >= 300)
+                return new Vector2(maxX, maxY);
+            var raw = borderless
+                ? AnchorBorderless(view, size, x, y, anchor, windowAspect)
+                : Anchor(view, size, x, y);
+            return new Vector2(Mathf.Clamp(raw.x, mX, maxX), Mathf.Clamp(raw.y, mY, maxY));
+        }
+
         internal const float EdgeMargin = 8f;
         internal const float PartyClearanceGap = 12f;
         private const float DefaultMinWidth = 280f;
@@ -1693,7 +1720,9 @@ namespace FFXU.Runtime.UI
                     GameVerticalPadding(frame.Kind, pitchView,
                         BareHere(snap.World.Battle, frame, layout.Options.Length)));
                 w.SetBodyText(w.Pitched ? w.PitchTag + parts.Body : parts.Body);
-                Ui.Show(w.BodyWrap, parts.Body.Length != 0);
+                // Lane B361: a text that only names keys is a block of key badges, not marked-up letters
+                bool keyHint = w.SetKeyHint(layout.Options.Length == 0 ? decoded : null, ButtonGlyphs.Version);
+                Ui.Show(w.BodyWrap, parts.Body.Length != 0 && !keyHint);
                 Ui.Show(w.Rows.Root, layout.Options.Length > 0);
                 w.Options = layout.Options;
                 // Lane B154: in a blitzball match a hover never moves the game's cursor (the play menu runs on a
@@ -1724,10 +1753,11 @@ namespace FFXU.Runtime.UI
                 w.Borderless = !OldPlace && !blitz
                     && IsBorderlessLabel(snap.World.Battle, m.Window, frame, layout.Options.Length);
                 bool movie = FFXU.Runtime.Media.MovieView.Instance is { IsActive: true };
-                w.SetSubtitle(IsSubtitleWindow(bare, pitched, blitz, w.PointAnchor, w.Borderless, movie));
+                w.SetSubtitle(!keyHint && IsSubtitleWindow(bare, pitched, blitz, w.PointAnchor, w.Borderless, movie));
                 var (subMult, subPx) = SubtitleScaleNow();
                 _lastSubMult = subMult; _lastSubPx = subPx;
                 w.SyncSubtitleScale(subMult, subPx);
+                w.SyncKeyStyle();
                 if (w.Borderless)
                 {
                     w.UseFrameRect = false;
@@ -1840,6 +1870,17 @@ namespace FFXU.Runtime.UI
         internal bool MoreWantedForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreWanted;
         internal bool MoreDrawnForTest(int window) => _windows.TryGetValue(window, out var w) && w.MoreDrawn;
 
+        /// <summary>
+        /// Lane B361, for tests and the swim-hint self-test: window <paramref name="id"/>'s key badges and the
+        /// labels of its words (one per line) while it is drawn as a key hint (<see cref="Window.SetKeyHint"/>).
+        /// </summary>
+        internal bool KeyHintForTest(int id, out Label[] badges, out Label[] words)
+        {
+            badges = null;
+            words = null;
+            return _windows.TryGetValue(id, out var w) && w.Shown && w.KeyHint(out badges, out words);
+        }
+
         internal void ShowForTest(string text, int x, int y, bool bare = false)
         {
             _testLine = text; _testX = x; _testY = y; _testBare = bare;
@@ -1874,17 +1915,19 @@ namespace FFXU.Runtime.UI
                 : ("", layout.Body);
             w.SetSpeaker(parts.Item1, nameStyle);
             w.SetBodyText(parts.Item2);
-            Ui.Show(w.BodyWrap, layout.Body.Length != 0);
+            bool keyHint = w.SetKeyHint(line, ButtonGlyphs.Version);
+            Ui.Show(w.BodyWrap, layout.Body.Length != 0 && !keyHint);
             Ui.Show(w.Rows.Root, false);
             Ui.Show(w.Panel, true);
             w.Seen = true; w.State = 2; w.Openness = 1;
             w.SetBare(_testBare);
-            w.SetSubtitle(_testBare);
+            w.SetSubtitle(_testBare && !keyHint);
             var (subMult, subPx) = SubtitleScaleNow();
             _lastSubMult = subMult; _lastSubPx = subPx;
             w.SyncSubtitleScale(subMult, subPx);
             w.SetMore(HasMorePages(_testLine));
             w.SyncBand();
+            w.SyncKeyStyle();
             w.Fade.Update(2, 1, 1 / 30.0);
             w.Draw();
             w.ShowMore(true);
@@ -1911,6 +1954,11 @@ namespace FFXU.Runtime.UI
                 if (!w.Shown) continue;
                 w.Fade.Advance(seconds);
                 w.Draw();
+                if (w.KeyShown)
+                {
+                    w.RefreshKeyLabels(ButtonGlyphs.Version);
+                    w.SyncKeyStyle();
+                }
                 w.ShowMore(Time.realtimeSinceStartupAsDouble % MoreBlink < MoreBlink * 0.5);
                 if (!w.Seen && !w.Fade.Visible) w.HideNow();
             }
@@ -2273,6 +2321,134 @@ namespace FFXU.Runtime.UI
                 Place();
             }
 
+            /// <summary>
+            /// Lane B361: the body as a key hint. A <paramref name="raw"/> whose every line is one button icon and
+            /// words (<see cref="KeyHintRows.Parse"/>) is drawn as a block: each line's key a badge, its words beside
+            /// it, all from one left edge. Any other text (null too) is the rich text in <see cref="Body"/> again.
+            /// <paramref name="version"/> (<see cref="ButtonGlyphs.Version"/>) re-labels the badges when the device
+            /// or a binding changed. Says whether the block is shown.
+            /// </summary>
+            internal bool SetKeyHint(string raw, int version)
+            {
+                if (!string.Equals(raw, _keyRaw, StringComparison.Ordinal))
+                {
+                    _keyRaw = raw;
+                    _keyRows = raw == null ? null : KeyHintRows.Parse(raw);
+                    _keyBuilt = false;
+                }
+                if (_keyRows == null)
+                {
+                    if (KeyShown) { Ui.Show(Keys, false); KeyShown = false; }
+                    return false;
+                }
+                if (!_keyBuilt) BuildKeys(version);
+                else if (version != _keyVersion) LabelKeys(version);
+                if (!KeyShown) { Ui.Show(Keys, true); KeyShown = true; }
+                SyncKeyStyle();
+                return true;
+            }
+            private string _keyRaw = "";
+            private KeyHintRows _keyRows;
+            private bool _keyBuilt;
+            private int _keyVersion = -1;
+            private int _keyClassic = -1, _keyHeavy = -1;
+            internal bool KeyShown { get; private set; }
+            internal readonly VisualElement Keys, KeyColumn, WordColumn;
+            private readonly List<Label> _keyBadges = new(), _keyWords = new(), _keyFills = new();
+
+            private void BuildKeys(int version)
+            {
+                _keyBuilt = true;
+                _keyHeavy = -1;
+                KeyColumn.Clear();
+                WordColumn.Clear();
+                _keyBadges.Clear();
+                _keyWords.Clear();
+                _keyFills.Clear();
+                for (int i = 0; i < _keyRows.Count; i++)
+                {
+                    var badge = new Label { name = "message-key", pickingMode = PickingMode.Ignore };
+                    badge.enableRichText = false;
+                    badge.AddToClassList("message-key");
+                    KeyColumn.Add(badge);
+                    _keyBadges.Add(badge);
+                    var wrap = new VisualElement { name = "message-key-word-wrap", pickingMode = PickingMode.Ignore };
+                    wrap.AddToClassList("message-key-word-wrap");
+                    WordColumn.Add(wrap);
+                    Label words = Ui.Label(wrap, "ui-copy", _keyRows[i].Words);
+                    words.name = "message-key-text";
+                    words.AddToClassList("message-key-text");
+                    words.enableRichText = false;
+                    _keyWords.Add(words);
+                    var fill = new Label(_keyRows[i].Words)
+                    {
+                        name = "message-key-fill",
+                        enableRichText = false,
+                        pickingMode = PickingMode.Ignore,
+                    };
+                    fill.AddToClassList("ui-copy");
+                    fill.AddToClassList("message-fill");
+                    fill.AddToClassList("message-key-fill");
+                    Ui.Show(fill, Heavy);
+                    wrap.Add(fill);
+                    _keyFills.Add(fill);
+                }
+                LabelKeys(version);
+            }
+
+            private void LabelKeys(int version)
+            {
+                _keyVersion = version;
+                for (int i = 0; i < _keyRows.Count; i++)
+                    Ui.Text(_keyBadges[i], _keyRows.Label(i, UserSettings.Current, ButtonGlyphs.Current));
+            }
+
+            /// <summary>Updates badges when the device or bindings change between game updates (0 B steady).</summary>
+            internal void RefreshKeyLabels(int version)
+            {
+                if (KeyShown && _keyRows != null && version != _keyVersion) LabelKeys(version);
+            }
+
+            /// <summary>
+            /// The words take the body's face, size and heavy-fill state; the badges follow Classic look.
+            /// </summary>
+            internal void SyncKeyStyle()
+            {
+                if (!KeyShown) return;
+                int classic = FFXU.Runtime.Looks.LiveLook.Classic ? 1 : 0;
+                if (classic != _keyClassic)
+                {
+                    _keyClassic = classic;
+                    Keys.EnableInClassList("message-keys-classic", classic != 0);
+                }
+                int heavy = Heavy ? 1 : 0;
+                bool heavyChanged = heavy != _keyHeavy;
+                _keyHeavy = heavy;
+                for (int i = 0; i < _keyWords.Count; i++)
+                {
+                    Label words = _keyWords[i];
+                    Label fill = _keyFills[i];
+                    if (!words.style.unityFontDefinition.Equals(Body.style.unityFontDefinition))
+                        words.style.unityFontDefinition = Body.style.unityFontDefinition;
+                    if (!words.style.fontSize.Equals(Body.style.fontSize))
+                        words.style.fontSize = Body.style.fontSize;
+                    if (!fill.style.unityFontDefinition.Equals(Body.style.unityFontDefinition))
+                        fill.style.unityFontDefinition = Body.style.unityFontDefinition;
+                    if (!fill.style.fontSize.Equals(Body.style.fontSize))
+                        fill.style.fontSize = Body.style.fontSize;
+                    if (heavyChanged)
+                        Ui.Show(fill, heavy != 0);
+                }
+            }
+
+            /// <summary>Lane B361, for tests and the self-test: the block's badges and its word labels.</summary>
+            internal bool KeyHint(out Label[] badges, out Label[] words)
+            {
+                badges = _keyBadges.ToArray();
+                words = _keyWords.ToArray();
+                return KeyShown;
+            }
+
             internal void SyncTight()
             {
                 // Lane B154: a corner-placed window (a name tag, a small menu) or a plateless one is as wide as its
@@ -2316,6 +2492,17 @@ namespace FFXU.Runtime.UI
                 _speaker.enableRichText = false;
                 Ui.Show(_speaker, false);
                 Panel.Add(BodyWrap);
+                // Lane B361: a key hint's rows (SetKeyHint), drawn in place of the body's text
+                Keys = new VisualElement { name = "message-keys", pickingMode = PickingMode.Ignore };
+                Keys.AddToClassList("message-keys");
+                KeyColumn = new VisualElement { name = "message-key-column", pickingMode = PickingMode.Ignore };
+                KeyColumn.AddToClassList("message-key-column");
+                WordColumn = new VisualElement { name = "message-key-words", pickingMode = PickingMode.Ignore };
+                WordColumn.AddToClassList("message-key-words");
+                Keys.Add(KeyColumn);
+                Keys.Add(WordColumn);
+                Ui.Show(Keys, false);
+                Panel.Add(Keys);
                 Body = Ui.Label(BodyWrap);
                 Body.enableRichText = true;
                 // lane B200: the fill over the body's stroke (Remastered bare lines), a sibling in BodyWrap (a child of
@@ -2434,6 +2621,7 @@ namespace FFXU.Runtime.UI
                 SetSubtitle(false);
                 SyncSubtitleScale(1f, -1f);
                 SetMore(false);
+                SetKeyHint(null, -1);
                 _subtitleInput = null;
                 SetSpeaker("", 0);
                 ResetOpening();
@@ -2477,12 +2665,14 @@ namespace FFXU.Runtime.UI
                 var view = Root.layout.size;
                 if (!Seen || !float.IsFinite(size.x + size.y + view.x + view.y)) return;
                 float windowAspect = CurrentWindowAspect();
-                var at = Borderless
-                    ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect)
-                    : UseFrameRect
-                        ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
-                        : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
-                        : Anchor(view, size, X, Y);
+                var at = KeyShown && !UseFrameRect
+                    ? AnchorKeyHint(view, size, X, Y, FrameAnchor, windowAspect, Borderless)
+                    : Borderless
+                        ? AnchorBorderless(view, size, X, Y, FrameAnchor, windowAspect)
+                        : UseFrameRect
+                            ? AnchorFrame(view, size, FrameX0, FrameY0, FrameX1, FrameY1, FrameAnchor)
+                            : IsBlitzAnchor(PointAnchor) ? AnchorPoint(view, size, X, Y, PointAnchor)
+                            : Anchor(view, size, X, Y);
                 // lane B167: a right-anchored bare name tag kept a little off its row's first digit
                 // (lane B216: both looks)
                 if (!Borderless && !UseFrameRect && IsBlitzAnchor(PointAnchor))

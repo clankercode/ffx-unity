@@ -6,8 +6,8 @@
 use super::with_game;
 use crate::game::Game;
 
-/// Copies the newest update's blitzball record ("FXBZ" v2, 800 bytes) into
-/// `out` (`cap` at least 800) and returns 800 while a match or the team menus
+/// Copies the newest update's blitzball record ("FXBZ" v3, 848 bytes) into
+/// `out` (`cap` at least 848) and returns 848 while a match or the team menus
 /// (`bltz0200`, lane B180) run, or 0 without a game, without enough room, or
 /// otherwise.
 #[unsafe(no_mangle)]
@@ -55,9 +55,9 @@ pub unsafe extern "C" fn ffxu_blitz_name(g: *mut Game, dict: u32, entry: u32, bu
     }
 }
 
-// Lane B180: the wire record is the 800 bytes `ffx_unity_blitz.h` and `BlitzState.WireBytes` (C#) read; v1's
-// 384 bytes stay at its start.
-const _: () = assert!(crate::blitz::BYTES == 800 && crate::blitz::BYTES_V1 == 384);
+// Lane B180: the wire record is the bytes `ffx_unity_blitz.h` and `BlitzState.WireBytes` (C#) read; v1's
+// 384 bytes stay at its start and v2's 800 (lane B362: v3 adds the sleep block 800..848).
+const _: () = assert!(crate::blitz::BYTES == 848 && crate::blitz::BYTES_V1 == 384 && crate::blitz::BYTES_V2 == 800);
 
 /// Lane B283: turns auto Tech Copy on (1) or off (0, the default). With it on, FFXU holds the game's Confirm (the C key
 /// in the keyboard state the game reads) while a blitzball Tech Copy window is in its second half, until the game
@@ -86,18 +86,20 @@ mod tests {
     use crate::blitz::{encode, BlitzState, BYTES};
 
     #[test]
-    fn the_wire_record_is_800_bytes() {
-        assert_eq!(BYTES, 800);
-        assert_eq!(std::mem::size_of::<[u8; BYTES]>(), 800);
+    fn the_wire_record_is_848_bytes() {
+        assert_eq!(BYTES, 848);
+        assert_eq!(std::mem::size_of::<[u8; BYTES]>(), 848);
         let b = encode(&BlitzState::default());
-        assert_eq!(std::mem::size_of_val(&b), 800);
+        assert_eq!(std::mem::size_of_val(&b), 848);
         // the record says its own size and version, as the C# decoder checks them
         assert_eq!(usize::from(u16::from_le_bytes([b[6], b[7]])), std::mem::size_of_val(&b));
-        assert_eq!(u16::from_le_bytes([b[4], b[5]]), 2);
+        assert_eq!(u16::from_le_bytes([b[4], b[5]]), 3);
         // v1's last field (the stat rows, i16[4][16] at 256) ends where v2's block starts
         assert_eq!(256 + std::mem::size_of::<[[i16; 16]; 4]>(), 384);
         // v2's set-up stats (i16[8][16] at 524) end before the window messages (780..788)
         assert_eq!(524 + std::mem::size_of::<[[i16; 16]; 8]>(), 780);
+        // v3's status bytes (800..816) and sleep ticks end where the record does
+        assert_eq!(800 + std::mem::size_of::<[u8; 16]>() + std::mem::size_of::<[u16; 16]>(), 848);
     }
 
     #[test]
@@ -115,5 +117,16 @@ mod tests {
         // SAFETY: a null game is accepted; `out` has `cap` writable bytes.
         let n = unsafe { ffxu_blitz_state(std::ptr::null_mut(), out.as_mut_ptr(), cap) };
         assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn refuses_v2_buffer_null_out_and_null_game() {
+        let mut out = [0u8; BYTES];
+        let v2_cap = u32::try_from(crate::blitz::BYTES_V2).unwrap_or(0);
+        let v3_cap = u32::try_from(BYTES).unwrap_or(0);
+        // SAFETY: null game and null out are refused cleanly; `out` has `v3_cap` writable bytes.
+        assert_eq!(unsafe { ffxu_blitz_state(std::ptr::null_mut(), out.as_mut_ptr(), v2_cap) }, 0);
+        assert_eq!(unsafe { ffxu_blitz_state(std::ptr::null_mut(), std::ptr::null_mut(), v3_cap) }, 0);
+        assert_eq!(unsafe { ffxu_blitz_state(std::ptr::null_mut(), out.as_mut_ptr(), v3_cap) }, 0);
     }
 }

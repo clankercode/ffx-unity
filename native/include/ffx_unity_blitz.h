@@ -18,13 +18,13 @@ extern "C" {
 
 typedef struct ffxu_game ffxu_game;
 
-/* ffxu_blitz_state (lane B154; v2 lane B180): copies the newest update's
- * record ("FXBZ", version 2, 800 bytes, little-endian) into out (cap >= 800)
- * while a match or the team menus (bltz0200, room 347) run, returning 800;
+/* ffxu_blitz_state (lane B154; v2 lane B180; v3 lane B362): copies the newest update's
+ * record ("FXBZ", version 3, 848 bytes, little-endian) into out (cap >= 848)
+ * while a match or the team menus (bltz0200, room 347) run, returning 848;
  * returns 0 without a game, without enough room, or otherwise.
  *
- * Layout (800 bytes, little-endian; variable numbers are bltz0000's):
- *    0 u32 magic "FXBZ"        4 u16 version (2)        6 u16 bytes (800)
+ * Layout (848 bytes, little-endian; variable numbers are bltz0000's):
+ *    0 u32 magic "FXBZ"        4 u16 version (3)        6 u16 bytes (848)
  *    8 u32 update             12 u16 flags:
  *                                0x01 active (a match script runs)
  *                                0x02 menu (v203: a decision window is up, the clock waits)
@@ -90,6 +90,10 @@ typedef struct ffxu_game ffxu_game;
  *  797 u8  last_player (the last copy's learner, dictionary 26; 0xff none or a miss)
  *  798 u8  state (0x01 window open, 0x02 FFXU holds Confirm, 0x04 auto Tech Copy on)
  *  799 u8  phase (v219: 1 the window's first half, 2 its second, 3 over)
+ * v3 (lane B362):
+ *  800 u8[16] status (0x01 asleep: v95[s] > 0, the sleep techs' tick countdown, which
+ *                   the game's own minimap and its control check read)
+ *  816 u16[16] sleep (v95[s]: the ticks left asleep, 800 when put to sleep, 0 awake)
  */
 int32_t ffxu_blitz_state(ffxu_game *g, uint8_t *out, uint32_t cap);
 
