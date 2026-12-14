@@ -396,10 +396,10 @@ namespace FFXU.Runtime.SelfTests
                         _nextTap = now + 0.8;
                         Debug.Log($"ffx selftest name-entry: title choice clicked (map={s.World.Map} body='{ui.Messages.Body.Replace('\n', ' ')}')");
                     }
-                    else if (s.Messages.Exists(m => m.State != 0 && m.Choice >= 0 && m.Text.Length > 0))
+                    else if (s.Messages.Exists(m => m.State != 0 && m.Choice >= 0 && m.Text.Length > 0)
+                        && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                     {
                         _nextTap = now + 0.8;
-                        host.TapUpdates(ConfirmScan, 2);
                         Debug.Log($"ffx selftest name-entry: title sub-choice confirmed (map={s.World.Map})");
                     }
                 }
@@ -412,10 +412,9 @@ namespace FFXU.Runtime.SelfTests
             {
                 ReleaseArrows(game);
                 if (Math.Abs(game.Speed - 8.0) > 1e-6) game.SetSpeed(8.0);
-                if (now >= _nextTap && HasWaitingPlainMessage(s))
+                if (now >= _nextTap && HasWaitingPlainMessage(s) && SelfTestInput.TapIfIdle(host, ConfirmScan, 1))
                 {
                     _nextTap = now + 0.35;
-                    host.TapUpdates(ConfirmScan, 1);
                 }
                 return;
             }
@@ -441,10 +440,9 @@ namespace FFXU.Runtime.SelfTests
                     game.SetSpeed(2.0);
                     // Walk forward along the highway toward the fans/kids and tap talk.
                     Hold(host, 0, true);
-                    if (now >= _nextTap)
+                    if (now >= _nextTap && SelfTestInput.TapIfIdle(host, FieldTalkScan, 2))
                     {
                         _nextTap = now + 0.35;
-                        host.TapUpdates(FieldTalkScan, 2);
                     }
                 }
             }
@@ -475,10 +473,9 @@ namespace FFXU.Runtime.SelfTests
                     else if (m.Window == 1) w1 = m.Text;
                 }
 
-                if (w0 != null && now >= _nextTap)
+                if (w0 != null && now >= _nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
                     _nextTap = now + 0.5;
-                    host.TapUpdates(ConfirmScan, 2);
                     Debug.Log("ffx selftest name-entry: hiku2100 Confirm password note (w0)");
                     return;
                 }
@@ -494,9 +491,9 @@ namespace FFXU.Runtime.SelfTests
                         return;
                     }
                     if (now - _w1ReadyAt < 0.45) return;
+                    if (!SelfTestInput.TapIfIdle(host, ScanCode.Of(Key.DownArrow)!.Value, 2)) return;
                     _navStep = 1;
                     _nextTap = now + 0.55;
-                    host.TapUpdates(ScanCode.Of(Key.DownArrow)!.Value, 2);
                     Debug.Log("ffx selftest name-entry: hiku2100 Down -> Input");
                     return;
                 }
@@ -509,19 +506,17 @@ namespace FFXU.Runtime.SelfTests
                         Debug.Log($"ffx selftest name-entry: hiku2100 help changed (w1 len={w1.Length})");
                         return;
                     }
-                    if (now >= _nextTap)
+                    if (now >= _nextTap && SelfTestInput.TapIfIdle(host, ScanCode.Of(Key.DownArrow)!.Value, 2))
                     {
                         _nextTap = now + 0.55;
-                        host.TapUpdates(ScanCode.Of(Key.DownArrow)!.Value, 2);
                         Debug.Log("ffx selftest name-entry: hiku2100 retry Down -> Input");
                     }
                     return;
                 }
-                if (_navStep == 2 && now >= _nextTap)
+                if (_navStep == 2 && now >= _nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
                     _navStep = 3;
                     _nextTap = now + 0.6;
-                    host.TapUpdates(ConfirmScan, 2);
                     Debug.Log("ffx selftest name-entry: hiku2100 Confirm Input");
                     return;
                 }
@@ -550,17 +545,21 @@ namespace FFXU.Runtime.SelfTests
                         {
                             if (_navStep == 0)
                             {
-                                _navStep = 1;
-                                _nextTap = now + 0.35;
-                                host.TapUpdates(ScanCode.Of(Key.DownArrow)!.Value, 2);
-                                Debug.Log("ffx selftest name-entry: Save Sphere Down -> Board airship");
+                                if (SelfTestInput.TapIfIdle(host, ScanCode.Of(Key.DownArrow)!.Value, 2))
+                                {
+                                    _navStep = 1;
+                                    _nextTap = now + 0.35;
+                                    Debug.Log("ffx selftest name-entry: Save Sphere Down -> Board airship");
+                                }
                             }
                             else
                             {
-                                _navStep = 0;
-                                _nextTap = now + 1.0;
-                                host.TapUpdates(ConfirmScan, 2);
-                                Debug.Log("ffx selftest name-entry: Save Sphere Confirm Board airship");
+                                if (SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
+                                {
+                                    _navStep = 0;
+                                    _nextTap = now + 1.0;
+                                    Debug.Log("ffx selftest name-entry: Save Sphere Confirm Board airship");
+                                }
                             }
                         }
                         return;
@@ -588,10 +587,9 @@ namespace FFXU.Runtime.SelfTests
                     var dest = _npcStops[_npcStopIndex++];
                     StartCoroutine(WalkToPoint(host, dest, _npcStopIndex));
                 }
-                else if (now >= _nextTap)
+                else if (now >= _nextTap && SelfTestInput.TapIfIdle(host, FieldTalkScan, 2))
                 {
                     _nextTap = now + 0.45;
-                    host.TapUpdates(FieldTalkScan, 2);
                 }
                 return;
             }
@@ -599,10 +597,10 @@ namespace FFXU.Runtime.SelfTests
             // On hiku0800 (map 194): walk ONLY to Cid (id=8449, kind=2) and talk to open hiku2100 (map 382).
             if (!s.World.PlayerControl || s.World.MapChange || s.World.SceneLoading)
             {
-                if (!s.World.MapChange && !s.World.SceneLoading && now >= _nextTap && HasWaitingPlainMessage(s))
+                if (!s.World.MapChange && !s.World.SceneLoading && now >= _nextTap && HasWaitingPlainMessage(s)
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 1))
                 {
                     _nextTap = now + 0.35;
-                    host.TapUpdates(ConfirmScan, 1);
                 }
                 return;
             }
@@ -635,10 +633,9 @@ namespace FFXU.Runtime.SelfTests
                 var dest = _npcStops[_npcStopIndex++];
                 StartCoroutine(WalkToPoint(host, dest, _npcStopIndex));
             }
-            else if (now >= _nextTap)
+            else if (now >= _nextTap && SelfTestInput.TapIfIdle(host, FieldTalkScan, 2))
             {
                 _nextTap = now + 0.45;
-                host.TapUpdates(FieldTalkScan, 2);
             }
         }
 
@@ -678,10 +675,9 @@ namespace FFXU.Runtime.SelfTests
                 if (Ui.Instance?.NameEntry.Open == true) break;
                 double now = Time.realtimeSinceStartupAsDouble;
                 if (!s.World.PlayerControl || !PlayerAt(s, out var p)) { Steer(host, Vector3.zero, side); break; }
-                if (tapTalk && now >= nextTalk)
+                if (tapTalk && now >= nextTalk && SelfTestInput.TapIfIdle(host, FieldTalkScan, 2))
                 {
                     nextTalk = now + 0.35;
-                    host.TapUpdates(FieldTalkScan, 2);
                 }
                 float distToGoal = Flat(goal - p).magnitude;
                 if (distToGoal < 10f)

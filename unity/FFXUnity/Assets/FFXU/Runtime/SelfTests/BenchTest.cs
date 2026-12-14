@@ -617,9 +617,9 @@ namespace FFXU.Runtime
         {
             if (world.StoneLook.HasRawStone)
                 return true;
-            if (s.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor && now >= _nextTap)
+            if (s.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor && now >= _nextTap
+                && SelfTestInput.TapIfIdle(host, 0x2f, 1)) // Triangle: defend so Basilisk casts Stone Gaze promptly
             {
-                host.TapUpdates(0x2f, 1); // Triangle: defend so Basilisk casts Stone Gaze promptly
                 _nextTap = now + 0.35;
             }
             return false;

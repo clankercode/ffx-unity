@@ -542,7 +542,7 @@ namespace FFXU.Runtime.SelfTests
                 if (AnyBattlerHurt(cs) && cs.Menus.BattleWindow != 0 && BattleData.Shared.View.ActingActor == BattleView.NoActor) break;
                 if (cs.Messages.Count > 0)
                 {
-                    if (now >= nextTap) { host.TapUpdates(ConfirmScan); nextTap = now + 0.35; }
+                    if (now >= nextTap && SelfTestInput.TapIfIdle(host, ConfirmScan)) nextTap = now + 0.35;
                     yield return null;
                     continue;
                 }
@@ -567,9 +567,8 @@ namespace FFXU.Runtime.SelfTests
                     {
                         if (b.Exists && b.Index < BattleHudView.FirstMonster && !b.Dead && b.MaxHp > 0 && b.Index != actor) { victim = b.Index; break; }
                     }
-                    if (victim >= 0)
+                    if (victim >= 0 && SelfTestInput.TapIfIdle(host, ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan))
                     {
-                        host.TapUpdates(ui.Battle.Commands.Cursor > 0 ? UpScan : ConfirmScan);
                         nextTap = now + 0.35;
                     }
                 }
@@ -599,9 +598,9 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"timed out returning to field after battle win ({diag})");
                     yield break;
                 }
-                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.5)
+                if (cs != null && (cs.World.Battle || cs.Menus.BattleEnd.Open) && now - lastTap > 0.5
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan, 2))
                 {
-                    host.TapUpdates(ConfirmScan, 2);
                     lastTap = now;
                 }
                 yield return null;
@@ -653,9 +652,9 @@ namespace FFXU.Runtime.SelfTests
                     Finish(false, $"Items page never opened (open={page.Open}, {ItemsModel.Describe(page.State)})");
                     yield break;
                 }
-                if (now - lastConfirm > 0.9 && host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) == 0)
+                if (now - lastConfirm > 0.9 && host.View.Current is { } cs && (cs.Menus.MainMask & (1u << 3)) == 0
+                    && SelfTestInput.TapIfIdle(host, ConfirmScan))
                 {
-                    host.TapUpdates(ConfirmScan);
                     lastConfirm = now;
                 }
                 yield return null;
