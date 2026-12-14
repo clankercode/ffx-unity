@@ -36,6 +36,7 @@
   - **How a warp works.** First choice, a save pack: one given to the run (`--cloister-warp-pack=name:PATH[,name:PATH]`, read only) or one kept in FFXU's data folder (`debug/cloister-warps/<name>.pack`), loaded through the native save load (as the Saves page loads; the game takes it from free control in the field). It lands exactly where the pack was made, in a state the game itself saved. Otherwise the nearest developer save and a walk over the room's walk mesh (lane B38's routes and walker, confirming dialogs on the way): Kilika from save 18, Djose 46, Macalania 58, Bevelle 71, Zanarkand 98. On arrival the warp keeps a pack of the room, so the next warp there is a load. Besaid has no developer save on the way (saves 8 and 9 are at story 134 and 200; the cloister needs 154-163): stand in its first room once from your own save and choose Keep this cloister. Not the native map jump: `ffxu_request_map_jump` (used by the Room Graph) sets no story flag itself (only the target room's own event runs), so a cloister warp still uses a save pack or a walk to reach a state the game made itself. The kept packs are made by the player's own game in their data folder and are never shipped.
   - **The skips** are the cloister skip's own (`CloisterView.PickChoice`, the offer panel's choices 1 and 2), and the job checks the game after: the room left, the story at or past the trial's done value, the speed back at 1×, and the Anima bit set with the sphere (no other bit changed) or the bits unchanged without it. A trial already done in the save, or "with sphere" where the panel greys it, fails at once with the reason.
   - `--selftest-debug-launcher --devsave=7 --language=en --assume-focus [--launcher-cloisters=besaid,macalania] [--cloister-warp-pack=besaid:PATH] [--launcher-shots=DIR]` presses `~` on a virtual keyboard (the launcher must open and hold the input, list its six entries, close on a second `~` and give the input back, and open again on a third), chooses Test helper, shows the Cloisters tab, and runs Warp + skip (with Destruction Sphere, or no Destruction Sphere when suffixed with `:no-sphere`, e.g. `kilika:no-sphere`) for each cloister listed, checking the bits as above (the next warp starts from wherever the game then stands: Besaid's skip ends in the Valefor scene and movie). Pictures with `--launcher-shots`: `launcher.png`, `helper-cloisters.png`, `after-<name>.png`. Each step fails after 5 s without progress; the run after `--selftest-timeout` (420 s). Besaid needs a pack (`--cloister-warp-pack`, a copy in the run's own folder, used through that run's data folder and deleted after); without one its warp must refuse at once with a red line, and the check expects that.
+  - `--selftest-cloister=prize|skip|manual|none|probe|reach` (`Runtime/UI/Cloister/CloisterSelfTest.cs`, dev builds only): runs a cloister skip choice after optional `--cloister-walk=MAP[,...]`, verifying story (`--cloister-expect-story=N`, `--cloister-max-story=N`), destination room (`--cloister-expect-room=N`), Anima bits, restored speed, and optionally waiting up to S seconds for a post-skip battle to start (`--cloister-expect-battle=S`, capturing `battle.png` alongside `panel.png`/`end.png` under `--cloister-shots=DIR`). For Zanarkand (`--devsave=98 --cloister-walk=320`), the skip stops at `dome0200` (room `317`, story `2775`) so Spectral Keeper still plays. `--cloister-expect-room`, `--cloister-max-story` and `--cloister-expect-battle` take a whole number of at least 1; any other value fails the run at once (never "no check"). Each cloister has its own developer save. Bevelle's skip needs save 71: `--devsave=71 --selftest-cloister=skip --cloister-walk=306 --cloister-expect-room=226` (room `306->226`, no battle). Save 98 is Zanarkand's. `--cloister-menu-confirm` (with `--cloister-linger`) logs the game's open menu slots (`linger: game menu slots 0x0->0x20000`) and presses Confirm about once a second while a menu slot or the Sphere Grid is open during the linger, which is what a player does at the battle results. The scene after Spectral Keeper fades to black and opens the battle results (menu `0x40010100`, slot `0x11`) for the player to confirm, so a linger after `--battle-win` without the flag ends at story 2780; with it the run logs `room 320->318 story 2780->2785`.
   - `--selftest-cloister-manual [--devsave=7 | --loadpack=PATH] [--cloister-site=kilika|macalania|djose] --language=en --assume-focus --mute` (lane B139): with `--devsave=7`, opens the Besaid Beach save sphere's ordinary choice window, navigates rows with arrow keys, cancels via keyboard, clicks the window and presses `LeftArrow`, then verifies zero hidden focusable UI Toolkit controls, no stale text focus, `Esc` (PC menu open/close), `M` (room map open/close), and pad `Start` (pause/unpause). It then warps to the cloister (default `kilika`, or starts directly there with `--loadpack`), chooses "Play it myself" at the cloister offer via arrow keys + `Enter`, interacts with a cloister sphere/pedestal choice window via arrow keys + `Enter`, presses `LeftArrow`, and verifies `Esc`, `M`, pad `Start`, zero hidden focusable controls, zero stale text focus, and zero Unity `"Layout update is struggling"` warnings. Fails after 5 s without game updates; the whole run gets 300 s (`--selftest-timeout=S`), and each line carries `[t=...s]` since start-up. Dev builds only.
 - **Room graph and room warp** (lanes B64/B66/B72/B137; `~` › **Room graph**, dev builds only, `Runtime/Debug/RoomGraph/README.md`): full-screen 3D (default) and 2D graph of Spira's field rooms linked by script exits, usable with mouse, keyboard, or gamepad. The 3D view draws stylized Spira plateaus on a dedicated layer (layer 29) and URP Base camera (`depth = 50`, zero work when closed or in 2D) while the game keeps running underneath; **Tab**, pad **LB** (`L1`), or the top-bar button switches between 3D and 2D while keeping the shared selection and open details card. Opening the graph selects the current room (gold beacon + hover card); arrows/WASD/D-pad/left stick pick the nearest room within ±45° in screen space across regions while following near the edge, mouse left/middle-drag pans on the ground plane and right-drag / `Q`/`E` / right stick orbit in 3D with map-viewer "grab the world" directions (in 2D left/middle-drag or right stick pans), wheel (toward pointer), triggers or PageUp/PageDown (numpad `+`/`-`) smoothly zoom across **Spira** → **Region** → **Room** levels (`-` stays the FPS display's key), `F`/pad West fits all of Spira, `C`/pad RB centres on the current room (R3 stays the room map's), and `/` or pad North focuses search. Each exit's Atel `story_progress` condition (`ffx_import::exits::exit_conditions`) is evaluated against the live save into **Open**, **Locked** (crimson), or **Unknown** (never guessed), alongside live save visit/airship flags (`ffxu_room_graph_save_state`) and native warp refusals (`ffxu_map_jump_refused_rooms`). Enter/Space/pad South (or a click) pins the details card with a **Warp here** button (plus an entrance picker only when script exits know more than one entrance for that room; otherwise entrance 0) and a notice that the room's own event runs as if you walked in and can change story progress (the only undo is a save from before the warp, since the game rewrites its autosave on arrival). Pressing **Warp here** closes the graph, releases input at once, queues `ffxu_request_map_jump` (`AtelSetEventJump2` on the game thread at the frame boundary), and tracks arrival (room change within 10 s and leader control regained, or a red banner if stalled for 5 s).
   - `--selftest-room-graph --devsave=7 --assume-focus [--room-graph-shots=DIR] [--graph-keys|--graph-pad|--room-graph-cost]` checks the 3D default view, Spira/Region/Room zoom levels, Tab 3D↔2D switch, cache, and pictures (default), keyboard-only 3D navigation (`--graph-keys`), virtual gamepad 3D navigation (`--graph-pad`), or 1080p frame-work profiling (`--room-graph-cost`).
@@ -1421,6 +1422,20 @@ tools/native.sh install-unity" (the player also logs that warning once per run).
 - `--capture-cost=S` (either mode): S seconds each of the mod off, on, off, on in the battle (only this mod is switched):
   the mods' own time and allocations, main-thread work minus waits, render thread and GPU (mean, p95, p99).
 
+`--selftest-boss-bars=boss|fiends|classic|cost|shot --devsave=N --battle=F,G,N --mods --assume-focus [--boss-bars-shots=DIR]
+[--boss-bars-shot-tag=NAME] [--boss-bars-attack] [--boss-bars-sensor] [--boss-bars-peers] [--boss-bars-clip=S]
+[--boss-bars-cost=S]` (lane B320) runs the bundled `boss-bars` mod (API 14) alongside `encounters` in an isolated folder
+and checks:
+- `boss` / `classic`: the Herald boss bar group and blade appear with live HP, `boss-bars` claims the boss battler and
+  suppresses `encounters`'s floating HP bar, and no per-frame Lua handler is registered (`classic` switches to Classic look);
+- `fiends`: ordinary enemy head-anchored plates appear over living fiends;
+- `--boss-bars-sensor`: toggles Settings › Mods › HP visibility to `Only with Sensor/Scan` live, verifies fill/numbers
+  hide while the frame/name/phase marks stay visible, and captures `TAG-sensor.png`;
+- `--boss-bars-attack` / `--boss-bars-clip=S`: executes an attack in battle to verify HP drain and chip trail, and
+  optionally captures S seconds of consecutive 60 fps frames (`TAG-clip/0000.jpg...`);
+- `--boss-bars-cost=S`: A/B/A/B measurement (S seconds each of `boss-bars` off, on, off, on) of mod CPU/alloc, frame GC
+  alloc, main-thread work minus waits, render thread, and GPU frame time.
+
 ### Followers on the drawn model (lane B146)
 
 `--selftest-follow-smooth --devsave=51 --battle=34,0,4` measures, in a battle with the game's auto-battle keeping
@@ -1677,8 +1692,9 @@ name splits (B250's rule). A line of words, a choice row, a pen-moved table, a n
 after it is never split.
 Lane B282 (the owner, 2026-12-13: "scaling for just subtitles (on top of UI scaling)"): Settings › Interface ›
 "Subtitle size" (beside "Subtitle background" and "Subtitle speaker") scales subtitle text from 50% to 200%
-(default 100%, saved in `UserSettings.SubtitleScale`; `--subtitle-scale=N` overrides for one run and greys the row;
-Confirm or Reset returns to 100%). One helper (`SubtitleScale`) multiplies `InterfaceScale` by the subtitle setting,
+(default 140% since lane B322, saved in `UserSettings.SubtitleScale`; `--subtitle-scale=N` overrides for one run and
+greys the row; Confirm or Reset returns to the default). One helper (`SubtitleScale`) multiplies `InterfaceScale` by the
+subtitle setting,
 clamps to what fits (`MaxCombinedScale = 2.0`, `MinCharsAcross = 24`, 8 px physical floor), and snaps scaled font sizes
 and coordinates to whole physical pixels. Only plateless subtitle windows (`MessageView.IsSubtitleWindow`: bare lines
 excluding blitzball 2D-aligned stat names/pitched logs and non-movie 2D route-map labels) scale; menus, plated dialogue
@@ -1687,6 +1703,23 @@ boxes, choices, tutorials, shops and HUD keep their size. `--selftest-subtitle-s
 `--subtitle-scales=50,100,200`, `--subtitle-ui-scales=100,162`, `--subtitle-looks=remastered,classic`,
 `--subtitle-battle=F,G,N`, `--subtitle-skip-movie`, `--subtitle-with-band`, `--subtitle-reveal-skip`) and measures
 steady-state frame work and GC allocation.
+Lane B322 (the owner, 2026-12-14: "set default subtitle size to 140%"): the default of Subtitle size is 140%
+(`SubtitleScale.Default`; it was 100%). 100% is a size of its own (`SubtitleScale.Unscaled`): it draws exactly as
+before and `--subtitle-scale=100` still pins it. A `settings.json` saved before the change that still holds the old
+default 100% moves to 140% once (`UserSettings.SubtitleScaleVersion`, as `MovieFrameGenVersion` does); any other saved
+value stays, and 100% picked after the move stays too. `--subtitle-window=WxH` takes the field and battle pictures in a window of that shape (4:3: `960x720`).
+`--selftest-subtitle-scale=cost` also measures the default
+(140%) beside 100%, 200% and 50%.
+
+Lane B322, part 2 (the owner, 2026-12-14: the cutscene skip keeps its speed and its taps while another window has the
+focus; the player's own keys still wait for it). `--selftest-cutscene-skip --skip-unfocused` loses the window's focus
+right after the skip starts and keeps it unfocused for the whole skip (`--skip-plant-hold` plants the old behaviour,
+a refused hold, which the check must fail; `--skip-plant-cap` keeps the unfocused frame limit during the
+skip, to measure what it costs); the tap proof is
+`--devsave=7 --selftest-cutscene-skip=choice --choice-worker=7 --skip-unfocused`, where only the skip's tap brings the
+choice up (the plain scenes of devsaves 6 and 22 have no line that waits for Confirm); with `--background=save` the run also has the background frame limit,
+which the skip lifts for an unfocused window and gives back after it. The rules and their reasons are in
+`Runtime/UI/README.md` (the cutscene skip section).
 
 Lane B283 (the owner: auto Tech Copy). Settings › Game › Blitzball › "Auto Tech Copy: Off / On" (off by default,
 `UserSettings.BlitzAutoTechCopy`; `--blitz-auto-techcopy=on|off`, or the bare flag for On, overrides it for one run
@@ -1906,6 +1939,11 @@ filters) across cutscene plans:
 
 - **`--selftest-petrify=party|monster|probe`** (`Runtime/SelfTests/PetrifySelfTest.cs`): enters a battle (`--battle=30,0,4` on `--devsave=45` for Djose Highroad's two Basilisks, or `--battle=6,0,0` on `--devsave=105` with Rikku/Lulu for monster petrify/shatter), verifies `ActorStoneLook` reads the game's HSV pass and Petrify status, captures wide and close-up Remastered and Classic pictures (`--petrify-shots=DIR`), checks Soft/Esuna cure clearing (`--petrify-cure`), checks `--petrify-speed=N` (e.g. `2` or `4`), and verifies Remastered `StoneCrumble` chunks + zero ragdolls on shatter (`--petrify-shatter`). `--no-petrify-look` disables B193 for before pictures. `BenchTest` also accepts `--bench-wait-petrify` with `--bench=battle --devsave=45 --battle=30,0,4` to start its 10 s VSync-off window once a party member is petrified.
 - Tests: `tools/unity.sh test EditMode "Battle|Status|Petrif|Material"`.
+
+## Actor status colour pulses check (lane B326)
+
+- **`--selftest-status-tint=all|natural|spell`** (`Runtime/SelfTests/StatusTintSelfTest.cs`): enters a battle (`--battle=6,0,0 --devsave=7` for `all`/`spell`, or `--battle=70,0,1 --devsave=105` for `natural`), verifies `ActorStoneLook` decodes and smoothly interpolates `"AHS2"` actor shade-colour pulses across ×1/×2/×4/×8 (Zombie green, Berserk red, Curse dark, alternating Berserk+Zombie wave, Petrify-over-Zombie priority, and neutral cure) or live spell shade tints in both Remastered and Classic looks, and captures trough/peak/wide stills (`--status-tint-shots=DIR`) plus 60 fps clip frames (`--status-tint-clip`). `--no-status-tint` disables B326 shade tint for before pictures.
+- Tests: `tools/unity.sh test EditMode "StatusTint|PetrifyLook"` and `tools/native.sh test linux -p ffx-unity-core --test actor_status_tint`.
 
 ## Repeat runs and the focus flap (`tools/repeat-run.sh`, `--focus-drop`; lane B212)
 

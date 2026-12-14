@@ -307,7 +307,15 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
         /// VBF path to one of the three <c>256×128</c> HD reel symbol sheets (<paramref name="sheetIndex"/> <c>0..2</c>)
         /// for <paramref name="magicId"/>, falling back to <c>magic_0697</c> for unknown ids.
         /// </summary>
-        internal static string TexturePath(int magicId, int sheetIndex)
+        internal static string TexturePath(int magicId, int sheetIndex) => TexturePath(magicId, sheetIndex, 1);
+
+        /// <summary>
+        /// Language-aware VBF path to one of the three <c>256×128</c> HD reel symbol sheets (<paramref name="sheetIndex"/>
+        /// <c>0..2</c>) for <paramref name="magicId"/> and <paramref name="language"/> (<c>World.Language</c>).
+        /// Uses <c>tex_cn/</c> for <c>magic_0697</c>/<c>magic_0698</c> in Chinese, matching
+        /// <c>graphicDrawUIElementAfterSet</c> (<c>0x00906420</c>).
+        /// </summary>
+        internal static string TexturePath(int magicId, int sheetIndex, int language)
         {
             int idx = sheetIndex >= 0 && sheetIndex < SheetFiles.Length ? sheetIndex : 0;
             string file = SheetFiles[idx];
@@ -322,11 +330,18 @@ namespace FFXU.Runtime.UI.Battle.Overdrive
                 case 694:
                 case 695:
                 case 696:
+                    return $"ffx_data/gamedata/ps3data/magic/magic_{magicId:D4}/tex/d3d11/{file}";
                 case 697:
                 case 698:
-                    return $"ffx_data/gamedata/ps3data/magic/magic_{magicId:D4}/tex/d3d11/{file}";
+                {
+                    string texDir = LocalizedAssets.UseChineseMagicTextures(magicId, language) ? "tex_cn" : "tex";
+                    return $"ffx_data/gamedata/ps3data/magic/magic_{magicId:D4}/{texDir}/d3d11/{file}";
+                }
                 default:
-                    return "ffx_data/gamedata/ps3data/magic/magic_0697/tex/d3d11/" + file;
+                {
+                    string texDir = LocalizedAssets.UseChineseMagicTextures(FallbackMagicId, language) ? "tex_cn" : "tex";
+                    return $"ffx_data/gamedata/ps3data/magic/magic_0697/{texDir}/d3d11/{file}";
+                }
             }
         }
     }
