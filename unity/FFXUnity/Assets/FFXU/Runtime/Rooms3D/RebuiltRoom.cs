@@ -205,7 +205,7 @@ namespace FFXU.Runtime.Rooms3D
             }
             if (classic) { SetDrawing(false, "Classic look"); return; }
             if (ForceFlat) { SetDrawing(false, "flat forced (a check)"); return; }
-            if (!layersDrawn) { SetDrawing(false, "2D layers unlinked"); return; }
+            if (!layersDrawn) { SetDrawing(false, "2D layers hidden"); return; }
             int scene = s.Layers.Valid ? s.Layers.Scene : 0;
             if (_data == null || !_data.Cameras.TryGetValue(scene, out var sc)) { SetDrawing(false, $"no camera for scene {scene}"); return; }
             if (s.Camera.Squeezed != _squeezed || Mathf.Abs(s.Camera.MapPan - _mapPan) > 1e-4f)
@@ -219,6 +219,13 @@ namespace FFXU.Runtime.Rooms3D
             if (scene != Scene) ShowScene(scene);
             SetDrawing(true, "");
         }
+
+        /// <summary>
+        /// Review (lane B341): turns off an already-drawing rebuild (planes, walk-mesh floor, flat-layer reassignment,
+        /// and SSAO suppression) without advancing load/build work, used when 2D layers hide on a camera-less or
+        /// UI-overlay frame where <see cref="Tick"/> is not called.
+        /// </summary>
+        internal void Hide(string why) => SetDrawing(false, why);
 
         /// <summary>The plane of each flat layer follows the flat one's shown flag (O(1), zero C++ material reads at rest).</summary>
         public void Follow(Renderer flat, bool on)
