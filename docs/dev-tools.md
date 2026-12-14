@@ -1803,7 +1803,9 @@ Lane B344 (owner reports 1010 + 1542: a faster cutscene skip and a "Skip cutscen
 its Confirm comes from the native pacer (`native/ffx-unity-core/src/cutscene_skip.rs`, exports
 `ffxu_cutscene_skip_presses` / `ffxu_cutscene_skip_choice_seen` in `ffx_unity_msg_skip.h`): one press per game update
 it can read (down one update, up the next), never on an update a choice or number entry is open
-(`g_AtelMsgWindows +0x1d & 0x62` and the other choice signs), and the per-page message lock is waived while it runs.
+(`g_AtelMsgWindows +0x1d & 0x62` and the other choice signs), never in the title/boot room or a Blitzball match, and
+never while C# holds it (`ffxu_set_cutscene_skip_ui_hold`: a movie or FFXU's own UI); the per-page message lock is
+waived while it runs.
 `--selftest-cutscene-skip=button --devsave=N [--skip-shot=PATH]` checks the button: hidden for the scene's first 4 s
 with the mouse moving, shown in the lower left after, clicked once, the skip at ×16 to control and back to 1.5×.
 `--skip-cutscene-button=on|off` overrides Settings › Graphics › Movies › "Skip cutscene button". The rules are in

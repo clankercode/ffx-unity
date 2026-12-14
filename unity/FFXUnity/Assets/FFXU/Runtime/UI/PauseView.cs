@@ -758,7 +758,8 @@ namespace FFXU.Runtime.UI
             double? currentSpeed = game != null ? game.Speed : (double?)null;
             bool cancelled = _skip.Cancel(_setSpeed, reason, _clearTap, currentSpeed);
             if (cancelled) Shown(_skipNotice, false);
-            if (cancelled && game != null && game.IsRunning) game.SetCutsceneSkipActive(false); // lane B344: the pacer stops now
+            // lane B344: the pacer stops now (also with the game stopped: the flag outlives a game otherwise)
+            if (cancelled && game != null) game.SetCutsceneSkipActive(false);
             SyncSkipInput();
             return cancelled;
         }
@@ -902,6 +903,7 @@ namespace FFXU.Runtime.UI
             bool uiBlocked = _open || host.Captured || PcMenuRouting.Claimed || game.SaveScreen != 0
                 || Ui.Instance?.Cloister?.SkipActive == true;
             uint hiddenMessages = s != null && PickupToasts.Active ? game.PickupHidden(s.Update) : 0u;
+            game.SetCutsceneSkipUiHold(movieActive || uiBlocked); // lane B344 review: no press under FFXU's screens
             // lane B344: the native pacer's presses for this skip and its choice check on the game's own update
             long nativePresses = game.CutsceneSkipPresses();
             bool nativeChoice = nativePresses >= 0 && game.CutsceneSkipChoiceSeen();

@@ -41,3 +41,10 @@ pub extern "C" fn ffxu_cutscene_skip_presses(_: *mut Game) -> u32 {
 pub extern "C" fn ffxu_cutscene_skip_choice_seen(_: *mut Game) -> i32 {
     i32::from(crate::cutscene_skip::choice_seen())
 }
+
+/// Lane B344 review: 1 while FFXU's skip sees a movie or one of its own screens owning input (save screen, a captured
+/// host, the PC menu, the cloister skip): the pacer presses nothing then, from the next update. Safe with NULL `g`.
+#[unsafe(no_mangle)]
+pub extern "C" fn ffxu_set_cutscene_skip_ui_hold(_: *mut Game, hold: i32) {
+    crate::cutscene_skip::set_ui_hold(hold != 0);
+}

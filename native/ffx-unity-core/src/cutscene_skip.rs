@@ -25,7 +25,7 @@
 //!
 //! Off (no skip running) the observer returns after one atomic load: no guest reads and no key.
 
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use ffx_host::arena::Arena;
@@ -55,6 +55,10 @@ const MENU_MAIN_MASK: u32 = 0x0184_08ec;
 const MENU_OPEN: u32 = 0x0134_0824;
 const PAUSE_ON: u32 = 0x0134_0828;
 const ESC_MENU: u32 = 0x00cc_c870;
+/// `g_CurrentMapNo` (`u16`): the title (0x17), the project-logo/boot map (0x15c) and the Blitzball match (62, whose
+/// HUD windows read as open messages) are never pressed, as C#'s skip stops on them (review of lane B344).
+const CURRENT_MAP: u32 = crate::cloister::CURRENT_MAP;
+const NEVER_PRESS_MAPS: [u16; 3] = [0x17, 0x15c, 62];
 
 /// `g_AtelMsgWindows +0x1d` bits for a choice (`0x20`/`0x02`) and a number entry (`0x40`).
 pub const MODE_CHOICE_OR_NUMBER: u8 = 0x62;
@@ -136,7 +140,9 @@ pub fn sample<S: Source>(src: &S, hidden: u32) -> Sample {
     let esc = u32_at(src, ESC_MENU);
     let esc_up = esc != 0
         && (u8_at(src, esc.wrapping_add(0x70)) != 0 || u32_at(src, esc.wrapping_add(0xe4)).cast_signed() >= 0);
+    let map = u16_at(src, CURRENT_MAP);
     s.blocked = bank != 0
+        || NEVER_PRESS_MAPS.contains(&map)
         || u8_at(src, BTL_STATUS) != 0
         || u8_at(src, BATTLE_PENDING) != 0
         || u32_at(src, MENU_MAIN_MASK) != 0
@@ -153,9 +159,19 @@ pub struct Pacer {
     active: bool,
     held: bool,
     presses: u32,
+    generation: u64,
 }
 
 impl Pacer {
+    /// The skip generation this update belongs to (`started` bumps it): a skip that started since the pacer's last
+    /// update counts its presses from 0, even when C# cancelled and restarted inside one update.
+    pub fn begin(&mut self, generation: u64) {
+        if self.generation != generation {
+            self.generation = generation;
+            self.presses = 0;
+        }
+    }
+
     /// One update: whether Confirm is down for the game's next update. A press is one update down and at least one
     /// up, so every press the game reads is a new edge; the count starts again when a skip starts and stays after it
     /// ends (C#'s check reads it then).
@@ -196,6 +212,17 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 static PRESSES: AtomicU32 = AtomicU32::new(0);
 /// A choice or number entry was open on the last update the skip ran.
 static CHOICE_SEEN: AtomicBool = AtomicBool::new(false);
+/// Bumped by `started`: the observer writes its count and choice flag only for the skip it began the update in, so a
+/// cancel and restart inside one update never carries the old skip's presses into the new one.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// C#'s own reasons not to press (a movie, FFXU's save screen, a captured host, the PC menu, the cloister skip),
+/// pushed every Unity frame the skip runs: the pacer refuses on them at once rather than a Unity frame later.
+static UI_HOLD: AtomicBool = AtomicBool::new(false);
+
+/// C#'s skip sees a movie or an FFXU screen that owns input (`true`) or not (`false`).
+pub fn set_ui_hold(hold: bool) {
+    UI_HOLD.store(hold, Ordering::Release);
+}
 
 /// The key held for the game now, if any (read by the platform's keyboard state).
 #[must_use]
@@ -224,6 +251,7 @@ pub fn choice_seen() -> bool {
 /// A skip starts (`msg_skip::set_cutscene_skip_active` false to true): the count and the choice flag C# reads belong to
 /// the new skip from now on (the pacer's own count starts again on its first update of it).
 pub fn started() {
+    GENERATION.fetch_add(1, Ordering::AcqRel);
     CHOICE_SEEN.store(false, Ordering::Release);
     PRESSES.store(0, Ordering::Release);
 }
@@ -234,6 +262,8 @@ pub fn reset() {
     LIVE.store(false, Ordering::Release);
     CHOICE_SEEN.store(false, Ordering::Release);
     PRESSES.store(0, Ordering::Release);
+    UI_HOLD.store(false, Ordering::Release);
+    GENERATION.fetch_add(1, Ordering::AcqRel);
     *tracker().lock().unwrap_or_else(PoisonError::into_inner) = Pacer::default();
 }
 
@@ -245,19 +275,25 @@ pub fn observe(shared: &Arc<Shared>) {
         if !active && !LIVE.load(Ordering::Acquire) {
             return;
         }
+        let generation = GENERATION.load(Ordering::Acquire);
         let s = if active {
             let Some(arena) = weak.upgrade() else { return };
             let hidden = crate::abi::pickups::hidden_windows(snap.update);
             // a read that fails is never a press
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sample(&arena, hidden)))
-                .unwrap_or(Sample { blocked: true, ..Sample::default() })
+            let mut s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sample(&arena, hidden)))
+                .unwrap_or(Sample { blocked: true, ..Sample::default() });
+            s.blocked |= UI_HOLD.load(Ordering::Acquire);
+            s
         } else {
             Sample::default()
         };
         let mut t = tracker().lock().unwrap_or_else(PoisonError::into_inner);
+        t.begin(generation);
         let press = t.step(active, s);
-        PRESSES.store(t.presses(), Ordering::Release);
-        CHOICE_SEEN.store(active && s.choice, Ordering::Release);
+        if GENERATION.load(Ordering::Acquire) == generation {
+            PRESSES.store(t.presses(), Ordering::Release);
+            CHOICE_SEEN.store(active && s.choice, Ordering::Release);
+        }
         LIVE.store(active, Ordering::Release);
         hold(press);
     }));
@@ -407,5 +443,32 @@ mod tests {
         assert!(!sample(&f, 0).blocked, "an Esc menu object that is down");
         f.put(0x0500_0070, &[1]);
         assert!(sample(&f, 0).blocked, "the Esc menu up");
+    }
+
+    #[test]
+    fn the_title_boot_and_blitzball_match_maps_are_never_pressed() {
+        for map in NEVER_PRESS_MAPS {
+            let f = Fake::default();
+            f.window(0, 2, MODE_WAITING, 0);
+            f.put(CURRENT_MAP, &map.to_le_bytes());
+            assert!(sample(&f, 0).blocked, "map {map}");
+        }
+        let f = Fake::default();
+        f.window(0, 2, MODE_WAITING, 0);
+        f.put(CURRENT_MAP, &70u16.to_le_bytes());
+        assert!(!sample(&f, 0).blocked, "a field map");
+    }
+
+    #[test]
+    fn a_restart_inside_one_update_starts_a_fresh_count() {
+        // the pacer counted 3 presses for the old skip; C# cancels and starts again before the next update
+        let mut p = Pacer { generation: 1, presses: 3, ..Pacer::default() };
+        let plain = Sample { waiting: 1, ..Sample::default() };
+        p.active = true;
+        p.begin(1);
+        assert_eq!(p.presses(), 3, "same skip: the count stays");
+        p.begin(2);
+        assert!(p.step(true, plain));
+        assert_eq!(p.presses(), 1, "only the new skip's press");
     }
 }

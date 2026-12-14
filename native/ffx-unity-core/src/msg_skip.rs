@@ -206,6 +206,8 @@ pub fn voice_x1_ms(win: u32, closed: bool) -> i32 {
 /// Clears per-session window tracking on game stop/restart (keeps setting).
 pub fn reset() {
     TRACE_TAIL.store(0, Ordering::Relaxed);
+    // review of lane B344: a skip a stopped game ended (C# could not push false) never runs into the next game
+    CUTSCENE_SKIP_ACTIVE.store(false, Ordering::Release);
     *lock() = Tracker::new();
 }
 
