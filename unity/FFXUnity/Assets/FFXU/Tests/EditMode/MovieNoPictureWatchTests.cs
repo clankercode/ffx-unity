@@ -795,6 +795,22 @@ namespace FFXU.Tests.EditMode
             Assert.That(asks.TakeTurn(), Is.True, "next movie asks freely");
         }
 
+        [Test]
+        public void MovieCloseTestZeroStockAsksBlamesTheGateNotTheRead()
+        {
+            string afterReload = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: true, asks: 0, stops: 0);
+            Assert.That(afterReload, Does.Contain("gate").And.Contain("never asked"));
+            Assert.That(afterReload, Does.Not.Contain("read was slow").And.Not.Contain("left alone"));
+            string reloadOnly = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: false, reloaded: true, asks: 0, stops: 0);
+            Assert.That(reloadOnly, Does.Contain("gate").And.Contain("never asked"));
+            string slowOnly = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: false, asks: 0, stops: 0);
+            Assert.That(slowOnly, Does.Contain("gate").And.Contain("never asked"));
+            string interrupted = MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: false, asks: 2, stops: 1);
+            Assert.That(interrupted, Does.Contain("read was slow").And.Contain("left alone"));
+            Assert.That(MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: true, reloaded: true, asks: 1, stops: 0), Is.Empty);
+            Assert.That(MovieCloseTest.StockAskFault("LCI_us.webm", slowImport: false, reloaded: false, asks: 0, stops: 0), Is.Empty);
+        }
+
         // lane B226: what the native side tells of a read
 
         [Test]
