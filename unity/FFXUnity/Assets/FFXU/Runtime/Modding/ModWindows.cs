@@ -83,9 +83,11 @@ namespace FFXU.Modding
             _safe = new VisualElement { name = "mod-windows-safe", pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_safe, root);
             UiOrder.PlaceUnderGameUi(_safe);
-            _overPassword = new VisualElement { name = "mod-windows-password", pickingMode = PickingMode.Ignore };
+            _overPassword = new VisualElement { name = UiOrder.PasswordOverlayLayerName, pickingMode = PickingMode.Ignore };
             SafeArea.Attach(_overPassword, root);
             UiOrder.PlaceUnderFront(_overPassword);
+            if (ui.NameEntry?.Layer is { } neLayer && neLayer.parent == root)
+                UiOrder.PlaceAfter(_overPassword, neLayer);
             foreach (var v in _views.Values) v.Root.RemoveFromHierarchy();
             _views.Clear();
             _version = -1;
@@ -120,6 +122,8 @@ namespace FFXU.Modding
             if (!Attach()) return;
             _hidden = hidden || (_nameEntryOpen && !_passwordOpen);
             _passwordActive = _passwordOpen && !hidden;
+            if (_passwordActive && _overPassword != null && Ui.Instance?.NameEntry?.Layer is { } neLayer)
+                UiOrder.PlaceAfter(_overPassword, neLayer);
             double dt = 0.0;
             if (!double.IsNaN(_lastNow)) dt = paused ? 0.0 : Math.Max(0.0, Math.Min(0.25, now - _lastNow));
             _lastNow = now;
@@ -339,6 +343,7 @@ namespace FFXU.Modding
                     var root = v.Root;
                     root.RegisterCallback<PointerEnterEvent>(_ => { _hover = v; SyncHover(); });
                     root.RegisterCallback<PointerLeaveEvent>(_ => { if (_hover == v) { _hover = null; SyncHover(); } });
+                    root.RegisterCallback<PointerUpEvent>(_ => { if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick(); });
                     _views[w] = v;
                     w.LayoutDirty = true;
                     w.Dirty = true;
@@ -549,6 +554,7 @@ namespace FFXU.Modding
             if (!_views.TryGetValue(w, out var v)) return;
             int index = v.Items.IndexOf(e);
             if (index >= 0) _host.Click(w, index, row);
+            if (_passwordActive) Ui.Instance?.NameEntry?.RestoreFocusAfterOverlayClick();
         }
 
         // ---- content -------------------------------------------------------------------------------------------------
@@ -786,6 +792,7 @@ namespace FFXU.Modding
 
         private void Keys()
         {
+            if (_nameEntryOpen) return;
             if (_hover == null || !_hover.Shown || !_hover.Window.WantsKeys || Keyboard.current is not { } k) return;
             if (!k.anyKey.wasPressedThisFrame) return;
             var w = _hover.Window;
