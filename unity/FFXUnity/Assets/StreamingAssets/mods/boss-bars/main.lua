@@ -51,7 +51,7 @@ local function track_style()
   if not cfg("track_glass", true) then
     return "solid"
   end
-  return cfg("track_tint", false) and "tinted_glass" or "glass"
+  return cfg("track_tint", true) and "tinted_glass" or "glass"
 end
 
 local function overkill_style_idx()
@@ -1112,7 +1112,7 @@ ffxu.ui.settings({
     label = "Tint glass to boss",
     description = "Wash the frosted glass track with the boss's colour.",
     kind = "bool",
-    default = false,
+    default = true,
     on_change = on_setting_change,
   },
   {
