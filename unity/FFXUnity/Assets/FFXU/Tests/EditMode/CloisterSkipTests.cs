@@ -398,5 +398,17 @@ namespace FFXU.Tests
                 Assert.That(err, Does.Contain("--cloister-expect-room=" + bad).And.Contain("at least 1"), $"value '{bad}'");
             }
         }
+
+        [Test]
+        public void MenuConfirmTapIsDueOnlyWhileAGameMenuOrTheGridIsOpen()
+        {
+            // B321 review: --cloister-menu-confirm presses Confirm only while a game menu slot or the Sphere Grid is open,
+            // and at most once a second.
+            Assert.That(CloisterSelfTest.MenuTapDue(0, false, 10, 0), Is.False, "nothing open: nothing to answer");
+            Assert.That(CloisterSelfTest.MenuTapDue(0x2, false, 9.99, 10), Is.False, "the last tap was under a second ago");
+            Assert.That(CloisterSelfTest.MenuTapDue(0x2, false, 10, 10), Is.True, "a slot is open and the second is over");
+            Assert.That(CloisterSelfTest.MenuTapDue(0, true, 10, 10), Is.True, "the grid alone (Zanarkand after the boss)");
+            Assert.That(CloisterSelfTest.MenuTapDue(0x400_0002, true, 11, 10), Is.True, "both");
+        }
     }
 }
