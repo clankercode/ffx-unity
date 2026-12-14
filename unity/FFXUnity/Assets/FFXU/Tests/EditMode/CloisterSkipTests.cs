@@ -366,5 +366,19 @@ namespace FFXU.Tests
             Assert.That(offer.Update(wayOut1550, true, blocked, 12.0), Is.False);
             Assert.That(offer.Update(wayOut1550, true, blocked, 12.5), Is.True, "offer appears at 1550 after battle + cutscene + F7");
         }
+
+        [Test]
+        public void PostSkipTargetRejectsChamberOfTheFaythAndAcceptsBossRoom()
+        {
+            // B321: Zanarkand skip must land in dome0200 (room 317, story 2775) before Spectral Keeper,
+            // never in dome0300 (room 318, story 2785/2790) past the boss.
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(317, 2775, 317, 2775, 2779, out string err), Is.True, err);
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(318, 2785, 317, 2775, 2779, out err), Is.False);
+            Assert.That(err, Does.Contain("317").And.Contain("318"));
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(317, 2785, 317, 2775, 2779, out err), Is.False);
+            Assert.That(err, Does.Contain("2779").And.Contain("2785"));
+            Assert.That(CloisterSelfTest.ValidatePostSkipTarget(317, 2767, 317, 2775, 2779, out err), Is.False);
+            Assert.That(err, Does.Contain("2775").And.Contain("2767"));
+        }
     }
 }
