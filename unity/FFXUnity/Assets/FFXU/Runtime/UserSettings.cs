@@ -106,6 +106,10 @@ namespace FFXU.Runtime
         // the bus plays in real time at every game speed; true ("Game speed"): it follows the game, through the same
         // time-stretch as the voices. Command line: --music-speed=normal|game, --ambience-speed=normal|game.
         public bool MusicAtGameSpeed, AmbienceAtGameSpeed;
+        // lane B356 (esc-music): "Music in the Esc menu" on the Audio page. False (the default, "Keeps playing"):
+        // music and ambience keep playing under the Esc menu while voice, effects and movie pause; true ("Pauses"):
+        // everything pauses. Command line: --esc-music=play|pause.
+        public bool PauseMusicInEscMenu;
         public double Speed = 1;
         public string TextLanguage = "", VoiceLanguage = "";
         public int[] Keys = Array.Empty<int>(), PadButtons = Array.Empty<int>();
@@ -456,6 +460,7 @@ namespace FFXU.Runtime
             run.LightningDodgeAtOne = Switch(arg("lightning-dodge-1x"), LightningDodgeAtOne);
             run.MusicAtGameSpeed = BusSpeed(arg("music-speed"), MusicAtGameSpeed);
             run.AmbienceAtGameSpeed = BusSpeed(arg("ambience-speed"), AmbienceAtGameSpeed);
+            run.PauseMusicInEscMenu = ParsePauseMusicInEscMenu(arg("esc-music")) ?? PauseMusicInEscMenu;
             run.SkipIntro = flag("skip-opening") || Switch(arg("skip-intro"), automated || SkipIntro);
             run.SkipFmvButton = Switch(arg("skip-fmv"), SkipFmvButton);
             run.AutoSkipTutorials = Switch(arg("tutorial-skip"), !automated && AutoSkipTutorials);
@@ -490,6 +495,13 @@ namespace FFXU.Runtime
         /// <summary>A bus speed override: "game" follows the game's speed, "normal" plays in real time (1×).</summary>
         internal static bool BusSpeed(string value, bool fallback) =>
             value?.ToLowerInvariant() switch { "game" => true, "normal" or "1" or "1x" => false, _ => fallback };
+        /// <summary>Lane B356: <c>--esc-music=play|pause</c> (true pauses music in the Esc menu; false keeps playing; null unknown/absent).</summary>
+        internal static bool? ParsePauseMusicInEscMenu(string value) => value?.Trim().ToLowerInvariant() switch
+        {
+            "pause" or "pauses" or "paused" or "stop" or "off" or "false" => true,
+            "play" or "plays" or "keep" or "keeps" or "on" or "true" => false,
+            _ => null,
+        };
         internal static bool Switch(string value, bool fallback) =>
             value is "on" or "On" or "ON" ? true : value is "off" or "Off" or "OFF" ? false : bool.TryParse(value, out bool parsed) ? parsed : fallback;
         private static string LanguageOverride(string value, string fallback, string[] allowed)
