@@ -2065,10 +2065,10 @@ namespace FFXU.Modding
         private void AddThreeStopPoly(Vector2[] pts, int n, float y0, float y1, float midStop, uint topRgb, uint midRgb, uint botRgb, float alpha)
         {
             float ym = y0 + (y1 - y0) * midStop;
-            int tn = HudGeom.ClipBandY(pts, n, y0, ym, _polyB, _polyD);
-            if (tn >= 3) AddVertGradientPoly(_polyD, tn, y0, ym, HudGeom.Rgb(topRgb, alpha), HudGeom.Rgb(midRgb, alpha));
-            int bn = HudGeom.ClipBandY(pts, n, ym, y1, _polyB, _polyD);
-            if (bn >= 3) AddVertGradientPoly(_polyD, bn, ym, y1, HudGeom.Rgb(midRgb, alpha), HudGeom.Rgb(botRgb, alpha));
+            int tn = HudGeom.ClipBandY(pts, n, y0, ym, _polyB, _polyE);
+            if (tn >= 3) AddVertGradientPoly(_polyE, tn, y0, ym, HudGeom.Rgb(topRgb, alpha), HudGeom.Rgb(midRgb, alpha));
+            int bn = HudGeom.ClipBandY(pts, n, ym, y1, _polyB, _polyE);
+            if (bn >= 3) AddVertGradientPoly(_polyE, bn, ym, y1, HudGeom.Rgb(midRgb, alpha), HudGeom.Rgb(botRgb, alpha));
         }
 
         /// <summary>Exact 4-stop ember chip fill (BarRenderer.HpBars.cs line 802), strictly clipped to <paramref name="pts"/>.</summary>
@@ -2077,12 +2077,12 @@ namespace FFXU.Modding
             float h = y1 - y0;
             float ya = y0 + h * 0.15f;
             float yb = y0 + h * 0.70f;
-            int n0 = HudGeom.ClipBandY(pts, n, y0, ya, _polyB, _polyD);
-            if (n0 >= 3) AddVertGradientPoly(_polyD, n0, y0, ya, HudGeom.Rgb(ColChipTop, alpha), HudGeom.Rgb(ColChipMid, alpha));
-            int n1 = HudGeom.ClipBandY(pts, n, ya, yb, _polyB, _polyD);
-            if (n1 >= 3) AddConvexPoly(_polyD, n1, HudGeom.Rgb(ColChipMid, alpha));
-            int n2 = HudGeom.ClipBandY(pts, n, yb, y1, _polyB, _polyD);
-            if (n2 >= 3) AddVertGradientPoly(_polyD, n2, yb, y1, HudGeom.Rgb(ColChipMid, alpha), HudGeom.Rgb(ColChipBot, alpha));
+            int n0 = HudGeom.ClipBandY(pts, n, y0, ya, _polyB, _polyE);
+            if (n0 >= 3) AddVertGradientPoly(_polyE, n0, y0, ya, HudGeom.Rgb(ColChipTop, alpha), HudGeom.Rgb(ColChipMid, alpha));
+            int n1 = HudGeom.ClipBandY(pts, n, ya, yb, _polyB, _polyE);
+            if (n1 >= 3) AddConvexPoly(_polyE, n1, HudGeom.Rgb(ColChipMid, alpha));
+            int n2 = HudGeom.ClipBandY(pts, n, yb, y1, _polyB, _polyE);
+            if (n2 >= 3) AddVertGradientPoly(_polyE, n2, yb, y1, HudGeom.Rgb(ColChipMid, alpha), HudGeom.Rgb(ColChipBot, alpha));
         }
 
         private void AddRect(float x0, float y0, float x1, float y1, Color32 col)
