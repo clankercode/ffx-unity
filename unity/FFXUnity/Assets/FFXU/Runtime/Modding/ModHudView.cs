@@ -103,6 +103,7 @@ namespace FFXU.Modding
             internal Label Label;
             internal int Top = -1, Height = -1, Width = -1;
             internal uint Color = uint.MaxValue;
+            internal bool MetricsReady;
         }
 
         private sealed class PooledLabel
@@ -252,9 +253,14 @@ namespace FFXU.Modding
         private HudOverlayCanvas _frontCanvas;
         private int _hudVersion = -1;
         private long _lastFloatSeq;
-        private double _lastNow = double.NaN;
+        private double _lastWallNow = double.NaN;
+        private double _animNow;
+        private bool _wasBattle;
+        private int _lastMap = -1;
         private float _canvasW, _canvasH;
         private bool _canvasHadContent, _frontHadContent;
+
+        public double AnimNow => _animNow;
 
         internal int ShownGroups { get; private set; }
         internal int ShownBars { get; private set; }
@@ -289,11 +295,59 @@ namespace FFXU.Modding
             return true;
         }
 
-        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now)
+        private double AdvanceClock(double wallNow, bool paused, out double dt)
+        {
+            if (double.IsNaN(_lastWallNow))
+            {
+                _lastWallNow = wallNow;
+                _animNow = wallNow;
+                dt = 0.0;
+                return _animNow;
+            }
+            double rawDt = Math.Max(0.0, Math.Min(0.25, wallNow - _lastWallNow));
+            _lastWallNow = wallNow;
+            if (paused)
+            {
+                dt = 0.0;
+                return _animNow;
+            }
+            dt = rawDt;
+            _animNow += rawDt;
+            return _animNow;
+        }
+
+        private static bool IsBattleOnly(ModShow show) =>
+            (show & ModShow.Battle) != 0 && (show & (ModShow.Field | ModShow.Menus)) == 0;
+
+        private void HandleTransitions(bool battle, int map)
+        {
+            bool leftBattle = _wasBattle && !battle;
+            bool mapChanged = _lastMap >= 0 && map > 0 && map != _lastMap;
+            _wasBattle = battle;
+            if (map > 0) _lastMap = map;
+            if (!leftBattle && !mapChanged) return;
+
+            _detached.ClearBattleOnly();
+            foreach (var gs in _groups.Values)
+            {
+                if (IsBattleOnly(gs.Model.Show))
+                {
+                    gs.Fade.Reset();
+                    gs.EverShown = false;
+                    gs.Alpha = 0f;
+                    gs.Shown = false;
+                    gs.FollowPlaced = false;
+                    gs.HasLastHead = false;
+                    gs.Channels.Clear();
+                }
+            }
+        }
+
+        internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused = false)
         {
             if (!Attach()) return;
-            double dt = double.IsNaN(_lastNow) ? 0.0 : Math.Max(0.0, Math.Min(0.25, now - _lastNow));
-            _lastNow = now;
+            HandleTransitions(battle, s.World.Map);
+            double animNow = AdvanceClock(now, paused, out double dt);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
 
@@ -302,14 +356,31 @@ namespace FFXU.Modding
             if (_canvasW <= 1f || _canvasH <= 1f) { _canvasW = Screen.width; _canvasH = Screen.height; }
             if (_canvasW <= 1f || _canvasH <= 1f) return;
 
-            ConsumeFloats(now);
-            if (modelsDirty) DetachAndRemoveGoneModels(now);
-            PruneDetached(now);
+            ConsumeFloats(animNow, battle);
+            if (modelsDirty) DetachAndRemoveGoneModels(animNow, battle);
+            PruneDetached(animNow);
 
             _canvas.Clear();
             _frontCanvas.Clear();
             for (int i = 0; i < _labels.Count; i++) _labels[i].Used = false;
             for (int i = 0; i < _underLabels.Count; i++) _underLabels[i].Used = false;
+
+            if (paused && hidden)
+            {
+                for (int i = 0; i < _labels.Count; i++)
+                    if (_labels[i].Container.style.display != DisplayStyle.None)
+                        _labels[i].Container.style.display = DisplayStyle.None;
+                for (int i = 0; i < _underLabels.Count; i++)
+                    if (_underLabels[i].Container.style.display != DisplayStyle.None)
+                        _underLabels[i].Container.style.display = DisplayStyle.None;
+                HudGlassBackdrop.EndFrameCheck();
+                ShownGroups = 0;
+                ShownBars = 0;
+                ShownPlates = 0;
+                if (_canvasHadContent) { _canvas.MarkDirtyRepaint(); _canvasHadContent = false; }
+                if (_frontHadContent) { _frontCanvas.MarkDirtyRepaint(); _frontHadContent = false; }
+                return;
+            }
 
             float scale = Mathf.Max(0.35f, _canvasH / 1080f);
             bool anyGlass = false;
@@ -333,13 +404,13 @@ namespace FFXU.Modding
                 gs.Scale = scale;
                 gs.Shown = false;
                 bool showPlace = !hidden && Wanted(g.Show, battle, gameMenu);
-                double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, now) : 0.0;
+                double keep = g.KeepForFloats ? MaxChannelRemainingWithChildren(gs, animNow) : 0.0;
                 bool wantShow = HudFadeAnim.ShouldHold(showPlace, g.Visible, hidden, g.KeepForFloats, keep, gs.EverShown);
-                gs.Alpha = gs.Fade.Update(wantShow, g.Ending || !showPlace || !g.Visible, now, g.FadeDuration, g.HoldDuration, keep);
+                gs.Alpha = gs.Fade.Update(wantShow, g.Ending || !showPlace || !g.Visible, animNow, g.FadeDuration, g.HoldDuration, keep);
                 if (gs.Alpha > 0.002f) gs.EverShown = true;
-                if (g.ShakeSeq != gs.SeenShakeSeq) { gs.SeenShakeSeq = g.ShakeSeq; gs.ShakeStart = now; }
-                if (g.SwapSeq != gs.SeenSwapSeq) { gs.SeenSwapSeq = g.SwapSeq; gs.SwapStart = now; }
-                ComputeShake(gs, now);
+                if (g.ShakeSeq != gs.SeenShakeSeq) { gs.SeenShakeSeq = g.ShakeSeq; gs.ShakeStart = animNow; }
+                if (g.SwapSeq != gs.SeenSwapSeq) { gs.SeenSwapSeq = g.SwapSeq; gs.SwapStart = animNow; }
+                ComputeShake(gs, animNow);
 
                 if (gs.Alpha <= 0.002f) { gs.FollowPlaced = false; continue; }
 
@@ -444,7 +515,7 @@ namespace FFXU.Modding
                 for (int i = placed - 1; i >= 0; i--)
                 {
                     var gs = _followGroups[_followOut[i].Slot];
-                    DrawGroup(gs, now, dt, gs.Alpha * gs.FollowAlpha, ref anyGlass, ref shownBars, ref shownPlates);
+                    DrawGroup(gs, animNow, dt, gs.Alpha * gs.FollowAlpha, ref anyGlass, ref shownBars, ref shownPlates);
                 }
             }
 
@@ -453,7 +524,7 @@ namespace FFXU.Modding
             {
                 var g = groups[i];
                 if (g.Follow >= 0 || !_groups.TryGetValue(g, out var gs) || !gs.Shown) continue;
-                DrawGroup(gs, now, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
+                DrawGroup(gs, animNow, dt, gs.Alpha, ref anyGlass, ref shownBars, ref shownPlates);
             }
 
             // Pass 4: draw detached floats that outlived removed bars/groups
@@ -464,7 +535,8 @@ namespace FFXU.Modding
                 {
                     ref var e = ref _detached.At(i);
                     if (!e.Active || e.Channel == null) continue;
-                    DrawFloatChannel(e.Channel, e.DrawnRect, e.Scale, e.DefAx, e.DefAy, now, 1f, ref detachedCacheIdx);
+                    if (!Wanted(e.Show, battle, gameMenu)) continue;
+                    DrawFloatChannel(e.Channel, e.DrawnRect, e.Scale, e.DefAx, e.DefAy, animNow, 1f, ref detachedCacheIdx);
                 }
             }
 
@@ -1590,9 +1662,13 @@ namespace FFXU.Modding
                 float baseAx = (l.AnchorX == 0f && l.AnchorY == 0f) ? defAx : (l.AnchorX < 0f ? gr.xMax + l.AnchorX * s : gr.x + l.AnchorX * s);
                 float restAy = (l.AnchorX == 0f && l.AnchorY == 0f) ? defAy : gr.y + l.AnchorY * s;
                 float ay = restAy + l.Dy * us;
-                int ci = (cacheIdx++) % _floatCachedVals.Length;
-                int signedVal = l.Kind == ModHudFloatKind.Heal ? Math.Abs(l.Value) : -Math.Abs(l.Value);
-                string txt = HudTextFormat.CachedSignedDelta(signedVal, ref _floatCachedVals[ci], ref _floatCachedStrs[ci]);
+                string txt = l.Text;
+                if (txt == null)
+                {
+                    int ci = (cacheIdx++) % _floatCachedVals.Length;
+                    int signedVal = l.Kind == ModHudFloatKind.Heal ? Math.Abs(l.Value) : -Math.Abs(l.Value);
+                    txt = HudTextFormat.CachedSignedDelta(signedVal, ref _floatCachedVals[ci], ref _floatCachedStrs[ci]);
+                }
 
                 if (l.Kind == ModHudFloatKind.Overkill)
                 {
@@ -1902,6 +1978,7 @@ namespace FFXU.Modding
             ApplyLabelMetrics(pl.Fill, text, fontDef, size, ls, ta, maxW,
                 textChanged, fontChanged, sizeChanged, lsChanged, alignChanged, maxWChanged);
 
+            bool wasGrad = pl.HasGrad;
             bool colChanged = pl.Color != rgb || pl.ColorMid != colorMid || pl.ColorLow != colorLow || pl.ColorBot != colorBot || pl.HasGrad != gradient;
             if (colChanged)
             {
@@ -1931,14 +2008,15 @@ namespace FFXU.Modding
                 }
                 if (pl.GradWrap.style.display != DisplayStyle.Flex) pl.GradWrap.style.display = DisplayStyle.Flex;
 
-                bool needSlices = colChanged || textChanged || fontChanged || sizeChanged || lsChanged || alignChanged || maxWChanged
+                bool sliceMetricsChanged = textChanged || fontChanged || sizeChanged || lsChanged || alignChanged || maxWChanged || !wasGrad;
+                bool needSlices = colChanged || sliceMetricsChanged
                     || Mathf.Abs(pl.GradLineH - lineH) > 0.75f || Mathf.Abs(pl.GradWidth - estW) > 1f;
                 if (needSlices)
                 {
                     pl.GradLineH = lineH;
                     pl.GradWidth = estW;
-                    UpdateGradientSlices(pl, text, ModFontRegistry.Resolve(font), size, ls, ta, maxW,
-                        rgb, colorMid, colorLow, colorBot, estW, lineH);
+                    UpdateGradientSlices(pl, text, font, size, ls, ta, maxW,
+                        rgb, colorMid, colorLow, colorBot, estW, lineH, sliceMetricsChanged);
                 }
             }
             else
@@ -1965,9 +2043,9 @@ namespace FFXU.Modding
             return measuredW;
         }
 
-        private static void UpdateGradientSlices(PooledLabel pl, string text, StyleFontDefinition fontDef,
+        private static void UpdateGradientSlices(PooledLabel pl, string text, string font,
             float size, float ls, TextAnchor align, float maxW, uint c0, uint c1, uint c2, uint c3,
-            float estW, float lineH)
+            float estW, float lineH, bool metricsChanged)
         {
             int topPx = Mathf.Max(1, Mathf.RoundToInt(lineH * 0.20f));
             int botPx = Mathf.Max(topPx + 4, Mathf.RoundToInt(lineH * 0.80f));
@@ -1987,6 +2065,9 @@ namespace FFXU.Modding
                 pl.GradWrap.Add(clip);
                 pl.Slices.Add(new GradSlice { Clip = clip, Label = lbl });
             }
+
+            StyleFontDefinition fontDef = default;
+            bool fontResolved = false;
 
             for (int i = 0; i < pl.Slices.Count; i++)
             {
@@ -2018,8 +2099,13 @@ namespace FFXU.Modding
                 uint col = HudHeraldStyle.SampleFourStop(t, c0, c1, c2, c3);
                 if (sl.Color != col) { sl.Color = col; sl.Label.style.color = (Color)HudGeom.Rgb(col, 1f); }
 
-                ApplyLabelMetrics(sl.Label, text, fontDef, size, ls, align, maxW,
-                    true, true, true, true, true, true);
+                if (metricsChanged || !sl.MetricsReady)
+                {
+                    if (!fontResolved) { fontDef = ModFontRegistry.Resolve(font); fontResolved = true; }
+                    sl.MetricsReady = true;
+                    ApplyLabelMetrics(sl.Label, text, fontDef, size, ls, align, maxW,
+                        true, true, true, true, true, true);
+                }
             }
         }
 
@@ -2211,7 +2297,7 @@ namespace FFXU.Modding
             }
         }
 
-        private void DetachAndRemoveGoneModels(double now)
+        private void DetachAndRemoveGoneModels(double now, bool battle)
         {
             _goneGroups.Clear();
             foreach (var g in _groups.Keys) if (!ContainsRef(_host.HudGroups, g)) _goneGroups.Add(g);
@@ -2220,15 +2306,17 @@ namespace FFXU.Modding
                 var g = _goneGroups[i];
                 if (_groups.TryGetValue(g, out var gs))
                 {
-                    bool modRunning = _host.Find(g.ModId) is { Running: true };
-                    if (modRunning && g.KeepForFloats && gs.Channels.Count > 0)
+                    var mod = _host.Find(g.ModId);
+                    bool sameGen = mod is { Running: true } && mod.HudClearSeq == g.ClearSeq;
+                    bool keepHere = battle || !IsBattleOnly(g.Show);
+                    if (sameGen && keepHere && g.KeepForFloats && gs.Channels.Count > 0)
                     {
                         foreach (var kv in gs.Channels)
                         {
                             var ch = kv.Value;
                             if (ch.Remaining(now) <= 0.0) continue;
                             ResolveChannelAnchor(gs, kv.Key, ch, out float ax, out float ay);
-                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now, g.Id, kv.Key);
+                            _detached.Detach(g.ModId, ch, gs.DrawnRect, gs.Scale, ax, ay, now, g.Id, kv.Key, g.Show, g.ClearSeq);
                         }
                     }
                     string key = g.ModId + "\0" + g.Id;
@@ -2245,12 +2333,13 @@ namespace FFXU.Modding
             for (int i = 0; i < _detached.Capacity; i++)
             {
                 ref var e = ref _detached.At(i);
-                if (e.Active && _host.Find(e.ModId) is not { Running: true })
+                if (!e.Active) continue;
+                if (_host.Find(e.ModId) is not { Running: true } mod || mod.HudClearSeq != e.ClearSeq)
                     e = default;
             }
         }
 
-        private void ConsumeFloats(double now)
+        private void ConsumeFloats(double now, bool battle)
         {
             var list = _host.HudFloats;
             for (int i = 0; i < list.Count; i++)
@@ -2261,22 +2350,31 @@ namespace FFXU.Modding
                 string key = string.IsNullOrEmpty(f.Channel) ? "default" : f.Channel;
                 if (!_groupsByKey.TryGetValue(f.ModId + "\0" + f.GroupId, out var gs))
                 {
-                    // Group already removed: refine an in-flight detached float on promote, else preserve a new orphan float.
-                    if (_host.Find(f.ModId) is { Running: true })
+                    // Group already removed: refine an in-flight detached float on promote, else preserve a new orphan float in battle.
+                    if (_host.Find(f.ModId) is { Running: true } mod)
                     {
-                        if (f.Promote && _detached.TryPromote(f.ModId, f.GroupId, key, f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now))
+                        if (f.Promote)
+                        {
+                            _detached.TryPromote(f.ModId, f.GroupId, key, f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now);
                             continue;
+                        }
+                        if (!battle) continue;
                         var orphan = new HudFloatChannel();
-                        orphan.Spawn(f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now, f.Promote);
+                        orphan.Spawn(f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now, false);
                         float sc = _canvasH > 1f ? Mathf.Max(0.35f, _canvasH / 1080f) : 1f;
                         float cx = _canvasW > 1f ? _canvasW * 0.5f : 640f;
                         float cy = _canvasH > 1f ? _canvasH * 0.25f : 220f;
-                        _detached.Detach(f.ModId, orphan, new Rect(cx - 200f * sc, cy, 400f * sc, 60f * sc), sc, cx, cy, now, f.GroupId, key);
+                        _detached.Detach(f.ModId, orphan, new Rect(cx - 200f * sc, cy, 400f * sc, 60f * sc), sc, cx, cy, now, f.GroupId, key, ModShow.Battle, mod.HudClearSeq);
                     }
                     continue;
                 }
                 if (!gs.Channels.TryGetValue(key, out var ch))
                 {
+                    if (f.Promote)
+                    {
+                        _detached.TryPromote(f.ModId, f.GroupId, key, f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now);
+                        continue;
+                    }
                     if (gs.Channels.Count >= MaxChannelsPerGroup)
                     {
                         key = "default";
@@ -2710,14 +2808,18 @@ namespace FFXU.Modding
         }
 
         /// <summary>EditMode-safe model/float sync &amp; detachment step without needing a UIDocument.</summary>
-        public void SyncAndConsumeForTest(double now)
+        public void SyncAndConsumeForTest(double now, bool battle = true, int map = -1)
         {
+            HandleTransitions(battle, map);
             bool modelsDirty = _hudVersion != _host.HudVersion;
             if (modelsDirty) SyncAddModels();
-            ConsumeFloats(now);
-            if (modelsDirty) DetachAndRemoveGoneModels(now);
+            ConsumeFloats(now, battle);
+            if (modelsDirty) DetachAndRemoveGoneModels(now, battle);
             PruneDetached(now);
         }
+
+        /// <summary>EditMode-safe pausable real-time clock step.</summary>
+        public double StepClockForTest(double wallNow, bool paused) => AdvanceClock(wallNow, paused, out _);
 
         public int DetachedFloatCount(double now) => _detached.ActiveCount(now);
 

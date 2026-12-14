@@ -654,9 +654,9 @@ namespace FFXU.Modding
         public void Reset() { _alpha = 0.0; _last = _hideAt = double.NaN; }
         public float Alpha => (float)_alpha;
 
-        /// <summary>True while a group should keep rendering: either normally wanted, or holding past battle-end / hide for live floats.</summary>
+        /// <summary>True while a group should keep rendering: in its allowed place, either visible or holding while live floats remain.</summary>
         public static bool ShouldHold(bool showPlace, bool visible, bool hidden, bool keepForFloats, double keepSec, bool everShown) =>
-            (showPlace && visible) || (!hidden && keepForFloats && keepSec > 0.0 && everShown);
+            showPlace && (visible || (!hidden && keepForFloats && keepSec > 0.0 && everShown));
 
         public float Update(bool show, bool ending, double now, double fadeDur, double holdDur, double keepSec = 0.0)
         {
@@ -865,12 +865,14 @@ namespace FFXU.Modding
         public readonly int OverkillStyle;
         public readonly float BaseScale;
         public readonly float AnchorX, AnchorY;
+        public readonly string Text;
 
         public HudFloatSample(int value, float dy, float alpha, float scale, float glow, ModHudFloatKind kind,
-            float kt, int overkillStyle, float baseScale, float ax, float ay)
+            float kt, int overkillStyle, float baseScale, float ax, float ay, string text = null)
         {
             Value = value; Dy = dy; Alpha = alpha; Scale = scale; Glow = glow; Kind = kind;
             Kt = kt; OverkillStyle = overkillStyle; BaseScale = baseScale; AnchorX = ax; AnchorY = ay;
+            Text = text;
         }
     }
 
@@ -891,6 +893,7 @@ namespace FFXU.Modding
             public ModHudFloatKind Kind;
             public int OverkillStyle;
             public float BaseScale, AnchorX, AnchorY;
+            public string CachedText;
             public bool Used;
         }
 
@@ -960,10 +963,15 @@ namespace FFXU.Modding
                     _s[newest].OverkillStyle = overkillStyle;
                 }
                 if (Math.Abs(value) > Math.Abs(_s[newest].Value))
+                {
                     _s[newest].Value = value;
+                    _s[newest].CachedText = FormatSlotText(value, _s[newest].Kind);
+                }
                 return;
             }
-            if (newest >= 0 && !promote && now - _s[newest].Last <= MergeSec)
+            // A promote-only trigger must never spawn a duplicate float when no live kill slot matched.
+            if (promote) return;
+            if (newest >= 0 && now - _s[newest].Last <= MergeSec)
             {
                 bool newestIsHeal = _s[newest].Kind == ModHudFloatKind.Heal;
                 bool incomingIsHeal = kind == ModHudFloatKind.Heal;
@@ -979,6 +987,7 @@ namespace FFXU.Modding
                         _s[newest].KillAt = now;
                         _s[newest].OverkillStyle = overkillStyle;
                     }
+                    _s[newest].CachedText = FormatSlotText(_s[newest].Value, _s[newest].Kind);
                     return;
                 }
             }
@@ -1016,8 +1025,17 @@ namespace FFXU.Modding
                 BaseScale = baseScale > 0f ? baseScale : 1f,
                 AnchorX = ax,
                 AnchorY = ay,
+                CachedText = FormatSlotText(value, kind),
                 Used = true,
             };
+        }
+
+        private static string FormatSlotText(int value, ModHudFloatKind kind)
+        {
+            int signedVal = kind == ModHudFloatKind.Heal ? Math.Abs(value) : -Math.Abs(value);
+            int dummy = int.MinValue;
+            string s = null;
+            return HudTextFormat.CachedSignedDelta(signedVal, ref dummy, ref s);
         }
 
         public double Remaining(double now)
@@ -1077,7 +1095,7 @@ namespace FFXU.Modding
                 ? ov.ScaleAt(kt)
                 : 1f + (ScalePeak - 1f) * HudGeom.EaseOutCubic(p / 0.35);
             float glow = s.Kind == ModHudFloatKind.Overkill ? a : 0.55f * a;
-            sample = new HudFloatSample(s.Value, dy, a, scale, glow, s.Kind, kt, s.OverkillStyle, s.BaseScale, s.AnchorX, s.AnchorY);
+            sample = new HudFloatSample(s.Value, dy, a, scale, glow, s.Kind, kt, s.OverkillStyle, s.BaseScale, s.AnchorX, s.AnchorY, s.CachedText);
             return a > 0.002f || (s.Kind == ModHudFloatKind.Overkill && ov.HasWordActor && ov.WordAlphaAt(kt) > 0.002f);
         }
 
@@ -1109,6 +1127,8 @@ namespace FFXU.Modding
             public HudFloatChannel Channel;
             public Rect DrawnRect;
             public float Scale, DefAx, DefAy;
+            public ModShow Show;
+            public int ClearSeq;
             public bool Active;
         }
 
@@ -1118,7 +1138,7 @@ namespace FFXU.Modding
         public ref Entry At(int index) => ref _entries[index];
 
         public void Detach(string modId, HudFloatChannel channel, Rect drawnRect, float scale, float defAx, float defAy, double now,
-            string groupId = "", string channelKey = "")
+            string groupId = "", string channelKey = "", ModShow show = ModShow.Battle, int clearSeq = 0)
         {
             if (channel == null || channel.Remaining(now) <= 0.0) return;
             int pick = -1;
@@ -1144,6 +1164,8 @@ namespace FFXU.Modding
                 Scale = scale > 0f ? scale : 1f,
                 DefAx = defAx,
                 DefAy = defAy,
+                Show = show,
+                ClearSeq = clearSeq,
                 Active = true,
             };
         }
@@ -1180,6 +1202,15 @@ namespace FFXU.Modding
             for (int i = 0; i < MaxDetached; i++)
             {
                 if (_entries[i].Active && string.Equals(_entries[i].ModId, modId, StringComparison.Ordinal))
+                    _entries[i] = default;
+            }
+        }
+
+        public void ClearBattleOnly()
+        {
+            for (int i = 0; i < MaxDetached; i++)
+            {
+                if (_entries[i].Active && (_entries[i].Show & ModShow.Field) == 0 && (_entries[i].Show & ModShow.Menus) == 0)
                     _entries[i] = default;
             }
         }

@@ -227,6 +227,7 @@ namespace FFXU.Modding
         public int SwapSeq;
         public bool SwapPromo;
         public float SwapDuration = 0.4f;
+        public int ClearSeq;
         public int DirtyVersion;
     }
 
