@@ -3380,3 +3380,11 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   `~/served-html/ffxu/boss-bars/`. Follow-ups: mods alloc 12 KB/frame (Lua proxies) toward 0; BFA's twin helper
   names cut short in 220 px plates; epithet "MOTHER OF THE ETERNAL CALM"; owner's call on tier colours and the
   mod's size/place; Yojimbo still uncaptured (no developer save). B328 lua-overkill builds on API 14.
+- **B322 subtitle-skip-focus landed 2a411c6f2** (045f75f91; owner bugs; glm54 lane, glm54 review: land with
+  follow-ups, 4 fixes: a failed/stopped host drops the auto-input hold 9368e713f, key gate in
+  `GameInput.KeyThisFrame` + Poll wiring test 3594ba732, "limit lifted" logged only when a lift is in force
+  9a3042006, README 96dbf63a4). Subtitles default to 140% (an old 100% moves once); a cutscene skip keeps going
+  while unfocused (`HoldAutoInput`), player input still gated. Whole EditMode 3667/0/38, 21/21 planted faults
+  caught, sweep 3/3, cost flat. Owner checks 213 and 259 updated. Follow-ups: devsave 7 `=choice` ends at Control
+  not Choice (self-test exits 1); `CloisterView` and Blitz Tech Copy's held key still wait for focus (same class as
+  bug 1321, the Sphere Grid sweep: use the hold); a failed host leaves the skip's speed raised (older).

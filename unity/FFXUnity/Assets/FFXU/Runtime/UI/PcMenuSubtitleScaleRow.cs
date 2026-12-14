@@ -8,9 +8,10 @@ namespace FFXU.Runtime.UI
 {
     /// <summary>
     /// One line: the name, a semi-logarithmic slider over <see cref="SubtitleScale.ToPosition"/> (50%-200%, 100% at
-    /// the exact middle), a Reset button (returns to 100%), and the value label. Left/Right, the pad, the mouse wheel
-    /// and dragging step <see cref="SubtitleScale.Stops"/> and apply live at once; Confirm (Enter/pad A) resets to
-    /// 100%. When <c>--subtitle-scale</c> pins the run, the row is greyed and read-only and shows <c>(command line)</c>.
+    /// the exact middle), a Reset button (returns to the default, <see cref="SubtitleScale.Default"/>), and the value
+    /// label. Left/Right, the pad, the mouse wheel and dragging step <see cref="SubtitleScale.Stops"/> and apply live at
+    /// once; Confirm (Enter/pad A) resets to the default too. When <c>--subtitle-scale</c> pins the run, the row is greyed
+    /// and read-only and shows <c>(command line)</c>.
     /// </summary>
     internal sealed class PcMenuSubtitleScaleRow
     {
@@ -28,6 +29,8 @@ namespace FFXU.Runtime.UI
         internal bool Pinned => _pinned;
         internal string ValueText => _value.text;
         internal float Position => _slider.value;
+        /// <summary>Tests (lane B322): whether the Reset button can be pressed (it has nothing to do at the default).</summary>
+        internal bool ResetEnabledForTest => _reset.enabledSelf;
 
         internal PcMenuSubtitleScaleRow(
             VisualElement parent, string name, Func<float> read, Func<float> readUiScale, Action<float> write, bool pinned)
@@ -47,7 +50,7 @@ namespace FFXU.Runtime.UI
             _slider.AddToClassList("pc-audio-slider");
             _slider.RegisterValueChangedCallback(e => Dragged(e.newValue));
             Root.Add(_slider);
-            _reset = new Button(Reset) { text = "Reset", tooltip = "Reset to 100%" };
+            _reset = new Button(Reset) { text = "Reset", tooltip = "Reset to " + SubtitleScale.Percent(SubtitleScale.Default) };
             _reset.AddToClassList("pc-scale-reset");
             Root.Add(_reset);
             _value = new Label { enableRichText = false, pickingMode = PickingMode.Ignore };
@@ -72,7 +75,7 @@ namespace FFXU.Runtime.UI
             Refresh();
         }
 
-        /// <summary>Left/Right on keyboard/pad or mouse wheel: next stop, applied live. Confirm (0) resets to 100%.</summary>
+        /// <summary>Left/Right on keyboard/pad or mouse wheel: next stop, applied live. Confirm (0) resets to the default.</summary>
         internal void Step(int direction)
         {
             if (_pinned) return;
@@ -91,7 +94,8 @@ namespace FFXU.Runtime.UI
             Refresh();
         }
 
-        /// <summary>Resets Subtitle size to 100% (no-op when pinned by the command line or already 100%).</summary>
+        /// <summary>Resets Subtitle size to the default 140% (no-op when pinned by the command line or already there:
+        /// 100% is a size the player can pick and keep, lane B322).</summary>
         internal void Reset()
         {
             if (_pinned) return;
