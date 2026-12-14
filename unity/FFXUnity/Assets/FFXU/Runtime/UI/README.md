@@ -991,10 +991,11 @@ exception that tripped the switch, then
 `ffx input: FFXU's own input is switched off (the UI's tick failed two ticks running)`, and later
 `ffx input: FFXU's own input is allowed again`.
 
-Owners: the cutscene skip (`PauseView`, B322), every goal of the Sphere Grid driver (`SphereGridView.Pump`), the
-cloister skip (`CloisterView.Tick`, `CloisterRules.SendsInput`), auto Tech Copy (`Ui`, while the match record says
-the core holds Confirm), the opening's logo skip with Skip intro (`OpeningView`) and a load's way out of the game's
-menus (`SaveController.TickPending`).
+Owners, each through its own `AutoInputHold`: the cutscene skip (`PauseView`; taken by an edge of its
+own in B322), every goal of the Sphere Grid driver (`SphereGridView.Pump`), the cloister skip
+(`CloisterView.Tick`, `CloisterRules.SendsInput`), auto Tech Copy (`Ui`, while the match record says the
+core holds Confirm), the opening's logo skip with Skip intro (`OpeningView`) and a load's way out of the
+game's menus (`SaveController.TickPending`).
 
 A run is input sent long after the player's last action at the window (a sweep takes up to two minutes, a skip or a
 Tech Copy needs no click at all). The answer to a click (a list's walk to a row, a tab or a button's one tap) is

@@ -522,6 +522,25 @@ namespace FFXU.Tests
                 "a bug report's F12 line tells a switched-off host from a sweep that merely stopped");
         }
 
+        // ---- the review: a host that dropped a hold is asked again by the one view that kept an edge of its own ----
+
+        [Test]
+        public void TheCutsceneSkipTakesItsHoldAgainAfterTheHostDroppedIt()
+        {
+            // the skip (lane B322) kept its own edge, a bool: a hold the host dropped while the skip goes on (its tick
+            // failed twice running: FFXU's own input is switched off for a while, then allowed again) was never asked
+            // for again, and the skip's Confirm taps stopped for good in an unfocused window
+            string src = Source("UI/PauseView.cs");
+            string sync = Between(src, "private void SyncSkipInput()", "/// <summary>\n        /// Lane B196:");
+            Assert.That(sync, Does.Contain("_skipInput.Sync(_host, _skip.Active && _host != null);"),
+                "asked each tick through AutoInputHold, which asks again after the host dropped it");
+            Assert.That(src, Does.Contain("private readonly AutoInputHold _skipInput = new(\"the cutscene skip\");"));
+            Assert.That(src, Does.Not.Contain("HoldAutoInput(_skipOwner"), "no edge of the own kind is left");
+            Assert.That(src, Does.Contain("internal bool SkipInputHeld => _skipInput.Held;"), "the live check reads the same hold");
+            Assert.That(Count(src, "_skipInput.Release();"), Is.EqualTo(1), "and the view's end lets it go");
+            Assert.That(Count(src, "SyncSkipInput();"), Is.EqualTo(3), "the skip's tick, its start and its cancel ask");
+        }
+
         // ---- cost: a hold that stays asks nothing of the frame ----
 
         [Test]
