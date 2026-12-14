@@ -1,0 +1,268 @@
+// FFXU (lane B361, swim-hint): the swim hint's rows per device, a rebound key, and its left-aligned block.
+using System;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TextCore.Text;
+using UnityEngine.UIElements;
+using FFXU.Runtime.UI;
+using FFXU.Runtime.UI.Text;
+
+namespace FFXU.Tests
+{
+    [TestFixture]
+    public sealed class KeyHintTests
+    {
+        // Baaj's swim hint as the game sends it (lane B361's live log, developer save 104): a blank line, the
+        // default colour, Square then Cross one on each line, the help's own codes {09:30} and {0a:41} around them.
+        private const string Swim = "{09:30}\n{0a:41}{0b:33}: Surface\n{0b:32}: Dive{0a:41}";
+        private const string SwimWords = "{0b:33}: Surface\n{0b:32}: Dive";
+
+        [TearDown]
+        public void ResetBindings()
+        {
+            ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+            FFXU.Runtime.GameInput.ResetBindings();
+        }
+
+        private static string[] Texts(Label[] labels)
+        {
+            var texts = new string[labels.Length];
+            for (int i = 0; i < labels.Length; i++) texts[i] = labels[i].text;
+            return texts;
+        }
+
+        [Test]
+        public void TheSwimHintIsKeyRowsAndASentenceWithAKeyIsNot()
+        {
+            KeyHintRows rows = KeyHintRows.Parse(Swim);
+            Assert.That(rows, Is.Not.Null);
+            Assert.That(rows.Count, Is.EqualTo(2));
+            Assert.That(rows[0].Code, Is.EqualTo((byte)'3'), "Square");
+            Assert.That(rows[0].Words, Is.EqualTo(": Surface"));
+            Assert.That(rows[1].Code, Is.EqualTo((byte)'2'), "Cross");
+            Assert.That(rows[1].Words, Is.EqualTo(": Dive"));
+
+            // a sentence with a key in it, two keys on a line, another code, a long line, nothing: text, not a hint
+            Assert.That(KeyHintRows.Parse("Press {0b:32} to dive."), Is.Null, "words before the key");
+            Assert.That(KeyHintRows.Parse("{0b:31}: Confirm    {0b:32}: Back"), Is.Null, "two keys on a line");
+            Assert.That(KeyHintRows.Parse("{0b:33}: Surface{01}{0b:32}: Dive"), Is.Null, "another code");
+            Assert.That(KeyHintRows.Parse("{0b:33}: " + new string('w', KeyHintRows.MaxLineChars + 1)), Is.Null,
+                "a long line");
+            Assert.That(KeyHintRows.Parse("{0b:5a}: No such icon"), Is.Null, "a code FFXU does not know");
+            Assert.That(KeyHintRows.Parse("{0a:42}{0b:33}: Surface"), Is.Null, "a colour that is not the default");
+            Assert.That(MessageView.Clean(Swim), Is.EqualTo("[Z]: Surface\n[X]: Dive"), "the text as it was drawn");
+            Assert.That(KeyHintRows.Parse(""), Is.Null);
+            Assert.That(KeyHintRows.Parse("\n \n"), Is.Null);
+
+            // leading and trailing blanks are not lines; the words are trimmed
+            KeyHintRows arrows = KeyHintRows.Parse("{0b:44}: Go down.  \n\n{0b:48}: Go up.");
+            Assert.That(arrows, Is.Not.Null);
+            Assert.That(arrows.Count, Is.EqualTo(2));
+            Assert.That(arrows[0].Words, Is.EqualTo(": Go down."));
+            Assert.That(arrows[1].Words, Is.EqualTo(": Go up."));
+        }
+
+        [Test]
+        public void TheSwimHintNamesTheKeysOfTheKeyboardAndOfEachPad()
+        {
+            var prefs = new FFXU.Runtime.UserSettings();
+            KeyHintRows rows = KeyHintRows.Parse(Swim);
+            Assert.That(rows.Plain(0, prefs, PromptDevice.Keyboard), Is.EqualTo("[Z]: Surface"));
+            Assert.That(rows.Plain(1, prefs, PromptDevice.Keyboard), Is.EqualTo("[X]: Dive"));
+            Assert.That(rows.Plain(0, prefs, PromptDevice.Xbox), Is.EqualTo("[X]: Surface"));
+            Assert.That(rows.Plain(1, prefs, PromptDevice.Xbox), Is.EqualTo("[A]: Dive"));
+            Assert.That(rows.Plain(0, prefs, PromptDevice.PlayStation), Is.EqualTo("[□]: Surface"));
+            Assert.That(rows.Plain(1, prefs, PromptDevice.PlayStation), Is.EqualTo("[×]: Dive"));
+        }
+
+        [Test]
+        public void TheSwimHintFollowsAReboundKey()
+        {
+            var prefs = new FFXU.Runtime.UserSettings();
+            KeyHintRows rows = KeyHintRows.Parse(Swim);
+            Assert.That(rows.Plain(0, prefs, PromptDevice.Keyboard), Is.EqualTo("[Z]: Surface"), "the default first");
+            FFXU.Runtime.GameInput.Bind(prefs, 0x2c, 0x13, false);    // Square: Z onto R
+            FFXU.Runtime.GameInput.Bind(prefs, 0x2d, 0x2f, false);    // Cross: X onto V
+            FFXU.Runtime.GameInput.Bind(prefs, 0x1000, 0x8000, true); // the pad's Cross onto Y
+            Assert.That(rows.Plain(0, prefs, PromptDevice.Keyboard), Is.EqualTo("[R]: Surface"));
+            Assert.That(rows.Plain(1, prefs, PromptDevice.Keyboard), Is.EqualTo("[V]: Dive"));
+            Assert.That(rows.Plain(1, prefs, PromptDevice.Xbox), Is.EqualTo("[Y]: Dive"));
+            Assert.That(rows.Plain(1, prefs, PromptDevice.PlayStation), Is.EqualTo("[Δ]: Dive"));
+        }
+
+        [Test]
+        public void ASwimHintWindowIsDrawnAsKeyBadgesThatFollowTheDevice()
+        {
+            GameObject host = null;
+            MessageView view = null;
+            try
+            {
+                using var panel = new HintPanel(1600, 900);
+                host = new GameObject("Swim hint badges test");
+                view = new MessageView(panel.Root, host.AddComponent<Ui>());
+                view.ShowForTest(Swim, 256, 448);
+                panel.Layout();
+                Assert.That(view.KeyHintForTest(15, out var badges, out var words), Is.True,
+                    "the swim hint is drawn as a block of key badges");
+                Assert.That(Texts(badges), Is.EqualTo(new[] { "Z", "X" }), "the keyboard's keys for Square and Cross");
+                Assert.That(Texts(words), Is.EqualTo(new[] { ": Surface", ": Dive" }));
+                Assert.That(badges[0].ClassListContains("message-key"), Is.True, "a badge, the intro skip hint's look");
+
+                ButtonGlyphs.UseForTest(PromptDevice.Xbox);
+                view.ShowForTest(Swim, 256, 448);
+                Assert.That(Texts(badges), Is.EqualTo(new[] { "X", "A" }), "the same labels on an Xbox pad");
+                ButtonGlyphs.UseForTest(PromptDevice.PlayStation);
+                view.ShowForTest(Swim, 256, 448);
+                Assert.That(Texts(badges), Is.EqualTo(new[] { "□", "×" }), "and on a PlayStation pad");
+                FFXU.Runtime.GameInput.Bind(FFXU.Runtime.UserSettings.Current, 0x2c, 0x13, false);
+                ButtonGlyphs.UseForTest(PromptDevice.Keyboard);
+                view.ShowForTest(Swim, 256, 448);
+                Assert.That(Texts(badges), Is.EqualTo(new[] { "R", "X" }), "Square rebound onto R");
+            }
+            finally
+            {
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void ASwimHintBlockIsLeftAligned()
+        {
+            GameObject host = null;
+            MessageView view = null;
+            try
+            {
+                using var panel = new HintPanel(1600, 900);
+                host = new GameObject("Swim hint alignment test");
+                view = new MessageView(panel.Root, host.AddComponent<Ui>());
+                view.ShowForTest(Swim, 256, 448);
+                panel.Layout();
+                Assert.That(view.KeyHintForTest(15, out var badges, out var words), Is.True);
+                Assert.That(badges.Length, Is.EqualTo(2));
+                Assert.That(badges[0].worldBound.width, Is.GreaterThan(0f), "the block is laid out");
+                Assert.That(badges[1].worldBound.xMin, Is.EqualTo(badges[0].worldBound.xMin).Within(0.5f),
+                    "the keys start at one left edge");
+                Assert.That(words[1].worldBound.xMin, Is.EqualTo(words[0].worldBound.xMin).Within(0.5f),
+                    "and the words at one");
+                Assert.That(words[0].worldBound.xMin, Is.GreaterThanOrEqualTo(badges[0].worldBound.xMax),
+                    "each line's words follow its key");
+                Assert.That(badges[1].worldBound.yMin, Is.GreaterThanOrEqualTo(badges[0].worldBound.yMax - 0.5f),
+                    "one line under the other");
+                Assert.That(view.BoundsForTest(15, out var box, out _), Is.True);
+                Assert.That(badges[0].worldBound.xMin - box.xMin, Is.InRange(0f, 40f),
+                    "the block begins at the window's left edge, not centred or at its right");
+                Assert.That(badges[0].worldBound.yMin - box.yMin, Is.InRange(0f, 40f));
+
+                // Keys whose names differ in width (a pad's Options and Cross): the words still start at one place.
+                const string menu = "{0b:38}: Menu\n{0b:32}: Dive";
+                ButtonGlyphs.UseForTest(PromptDevice.PlayStation);
+                view.ShowForTest(menu, 256, 448);
+                panel.Layout();
+                Assert.That(view.KeyHintForTest(15, out badges, out words), Is.True);
+                Assert.That(Texts(badges), Is.EqualTo(new[] { "Options", "×" }));
+                Assert.That(badges[0].worldBound.width, Is.GreaterThan(badges[1].worldBound.width + 20f));
+                Assert.That(badges[1].worldBound.xMin, Is.EqualTo(badges[0].worldBound.xMin).Within(0.5f));
+                Assert.That(words[1].worldBound.xMin, Is.EqualTo(words[0].worldBound.xMin).Within(0.5f),
+                    "a wide key pushes every line's words alike");
+            }
+            finally
+            {
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        [Test]
+        public void OtherTextKeepsItsRichButtons()
+        {
+            GameObject host = null;
+            MessageView view = null;
+            try
+            {
+                host = new GameObject("Swim hint scope test");
+                view = new MessageView(new VisualElement(), host.AddComponent<Ui>());
+                view.ShowForTest("Press {0b:32} to dive.", 256, 448);
+                Assert.That(view.KeyHintForTest(15, out _, out _), Is.False, "a sentence is not a key hint");
+                Assert.That(view.BodyTextForTest(15), Does.Contain("<b>X</b>"),
+                    "its key is drawn in the text as before");
+
+                // the same window, reused: the block goes when its text is no longer a hint
+                view.ShowForTest(Swim, 256, 448);
+                Assert.That(view.KeyHintForTest(15, out _, out _), Is.True);
+                view.ShowForTest("Tidus", 256, 448);
+                Assert.That(view.KeyHintForTest(15, out _, out _), Is.False, "the block is gone from a reused window");
+            }
+            finally
+            {
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+            }
+        }
+
+        /// <summary>An editor panel with the game's theme, sheet and font, laid out as a frame does.</summary>
+        private sealed class HintPanel : IDisposable
+        {
+            private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
+                | BindingFlags.NonPublic;
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly MethodInfo _updatePhase;
+            private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
+            private readonly FontAsset _font;
+
+            internal readonly VisualElement Root;
+
+            internal HintPanel(int width, int height)
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null,
+                    new[] { typeof(ScriptableObject) }, null);
+                _panel = create.Invoke(null, new object[] { _owner });
+                var panelAsm = _panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = panelAsm.GetField("m_VisualTreeUpdater", Any).GetValue(_panel);
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null,
+                    new[] { phaseType }, null);
+                _phaseStyles = Enum.Parse(phaseType, "Styles");
+                _phaseLayout = Enum.Parse(phaseType, "Layout");
+                _phaseTransform = Enum.Parse(phaseType, "TransformClip");
+                Root = (VisualElement)panelAsm.GetProperty("visualTree", Any).GetValue(_panel);
+                Root.AddToClassList("ui-game");
+                Root.style.width = width;
+                Root.style.height = height;
+                var theme = Resources.Load<ThemeStyleSheet>("GameUiTheme");
+                if (theme != null) Root.styleSheets.Add(theme);
+                var sheet = Resources.Load<StyleSheet>("ffxu");
+                Assert.That(sheet, Is.Not.Null, "the UI sheet is a resource");
+                Root.styleSheets.Add(sheet);
+                var font = Resources.Load<Font>("Lato-Regular");
+                if (font != null)
+                {
+                    _font = FontAsset.CreateFontAsset(font);
+                    if (_font != null)
+                        Root.style.unityFontDefinition = new StyleFontDefinition(FontDefinition.FromSDFFont(_font));
+                }
+            }
+
+            /// <summary>Styles, layout and clipping, twice, as a frame's panel update does.</summary>
+            internal void Layout()
+            {
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_panel is IDisposable d) d.Dispose();
+                UnityEngine.Object.DestroyImmediate(_owner);
+                if (_font != null) UnityEngine.Object.DestroyImmediate(_font);
+            }
+        }
+    }
+}
