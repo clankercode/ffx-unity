@@ -153,7 +153,7 @@ namespace FFXU.Runtime.UI
                 if (r.width > 1f && r.height > 1f) into.Add(new HudKeepOut(r, HudAvoidDir.Down, screenEdge: true));
             }
             var menu = Ui.Instance?.Battle;
-            if (menu != null)
+            if (menu != null && menu.PanelOpen)
             {
                 AddKeepOut(layer, menu.Panel, HudAvoidDir.Up, into);
                 AddKeepOut(layer, menu.TabsElement, HudAvoidDir.Up, into);

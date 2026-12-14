@@ -4,11 +4,14 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using FFXU.Modding;
 using FFXU.Runtime.Allocation;
+using FFXU.Runtime.RoomMap;
 using FFXU.Runtime.UI;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.UIElements;
 
 namespace FFXU.Tests.EditMode
 {
@@ -637,6 +640,159 @@ namespace FFXU.Tests.EditMode
                     Assert.That(HudAvoidance.Intersects(r, bossBand), Is.False,
                         $"fiend {i} overlaps boss band at {physW}x{physH}@{panelScale:F2}");
                 }
+            }
+        }
+
+        private sealed class TestUiPanel : IDisposable
+        {
+            private const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            private readonly ScriptableObject _owner;
+            private readonly object _panel;
+            private readonly object _updater;
+            private readonly MethodInfo _updatePhase;
+            private readonly object _phaseStyles, _phaseLayout, _phaseTransform;
+            internal readonly VisualElement Root;
+
+            internal TestUiPanel(int width, int height)
+            {
+                _owner = ScriptableObject.CreateInstance<PanelSettings>();
+                var uiAsm = typeof(VisualElement).Assembly;
+                var panelType = uiAsm.GetType("UnityEngine.UIElements.Panel");
+                var create = panelType.GetMethod("CreateEditorPanel", Any, null, new[] { typeof(ScriptableObject) }, null);
+                _panel = create.Invoke(null, new object[] { _owner });
+                var panelAsm = _panel.GetType();
+                var phaseType = uiAsm.GetType("UnityEngine.UIElements.VisualTreeUpdatePhase");
+                _updater = panelAsm.GetField("m_VisualTreeUpdater", Any).GetValue(_panel);
+                _updatePhase = _updater.GetType().GetMethod("UpdateVisualTreePhase", Any, null, new[] { phaseType }, null);
+                _phaseStyles = Enum.Parse(phaseType, "Styles");
+                _phaseLayout = Enum.Parse(phaseType, "Layout");
+                _phaseTransform = Enum.Parse(phaseType, "TransformClip");
+                Root = (VisualElement)panelAsm.GetProperty("visualTree", Any).GetValue(_panel);
+                Root.style.width = width;
+                Root.style.height = height;
+            }
+
+            internal void Layout()
+            {
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    _updatePhase.Invoke(_updater, new[] { _phaseStyles });
+                    _updatePhase.Invoke(_updater, new[] { _phaseLayout });
+                    _updatePhase.Invoke(_updater, new[] { _phaseTransform });
+                }
+            }
+
+            public void Dispose()
+            {
+                if (_panel is IDisposable d) d.Dispose();
+                UnityEngine.Object.DestroyImmediate(_owner);
+            }
+        }
+
+        [Test]
+        public void HiddenElementsAncestorsAndSameFrameHidesEmitNoKeepOut()
+        {
+            using var panel = new TestUiPanel(1600, 900);
+            var layer = new VisualElement();
+            layer.style.position = Position.Absolute;
+            layer.style.left = 0; layer.style.top = 0; layer.style.right = 0; layer.style.bottom = 0;
+            panel.Root.Add(layer);
+
+            var cmdPanel = new VisualElement();
+            cmdPanel.style.position = Position.Absolute;
+            cmdPanel.style.left = 24; cmdPanel.style.bottom = 24; cmdPanel.style.width = 340; cmdPanel.style.height = 220;
+            var tabs = new VisualElement();
+            tabs.style.width = 240; tabs.style.height = 28;
+            cmdPanel.Add(tabs);
+            layer.Add(cmdPanel);
+
+            var helpBox = new VisualElement();
+            helpBox.style.position = Position.Absolute;
+            helpBox.style.left = 24; helpBox.style.bottom = 250; helpBox.style.width = 340; helpBox.style.height = 48;
+            layer.Add(helpBox);
+
+            panel.Layout();
+            Assert.That(HudAvoidance.TryElementRect(tabs, layer, out _), Is.True, "visible tabs emit a keep-out");
+            Assert.That(HudAvoidance.TryElementRect(helpBox, layer, out _), Is.True, "visible help box emits a keep-out");
+
+            // 1. Same-frame visibility: Hidden on helpBox (before UI Toolkit Styles pass runs) must immediately return false
+            helpBox.style.visibility = Visibility.Hidden;
+            Assert.That(HudAvoidance.TryElementRect(helpBox, layer, out _), Is.False,
+                "help box hidden via inline visibility must emit no keep-out on the same frame");
+
+            // 2. Same-frame display: None on parent cmdPanel must immediately suppress child tabs (no 1-frame ghost)
+            cmdPanel.style.display = DisplayStyle.None;
+            Assert.That(HudAvoidance.TryElementRect(tabs, layer, out _), Is.False,
+                "tabs inside hidden command panel must emit no keep-out on the same frame");
+
+            // 3. Ancestor opacity == 0 after layout must suppress child tabs even though child's own opacity is 1
+            cmdPanel.style.display = DisplayStyle.Flex;
+            cmdPanel.style.opacity = 0f;
+            panel.Layout();
+            Assert.That(HudAvoidance.TryElementRect(tabs, layer, out _), Is.False,
+                "tabs inside transparent ancestor must emit no keep-out");
+
+            // 4. Steady-state TryElementRect allocates 0 bytes
+            cmdPanel.style.opacity = 1f;
+            panel.Layout();
+            if (AllocCounter.Available)
+            {
+                for (int i = 0; i < 4; i++) HudAvoidance.TryElementRect(tabs, layer, out _);
+                long before = AllocCounter.TotalBytes();
+                for (int i = 0; i < 120; i++) HudAvoidance.TryElementRect(tabs, layer, out _);
+                long alloc = AllocCounter.TotalBytes() - before;
+                Assert.That(alloc, Is.EqualTo(0), $"TryElementRect must allocate 0 bytes (allocated {alloc} B)");
+            }
+        }
+
+        [Test]
+        public void OffMinimapCornerPlaceholderEmitsNoKeepOut()
+        {
+            using var panel = new TestUiPanel(1600, 900);
+            var layer = new VisualElement();
+            layer.style.position = Position.Absolute;
+            layer.style.left = 0; layer.style.top = 0; layer.style.right = 0; layer.style.bottom = 0;
+            panel.Root.Add(layer);
+
+            // Mirror MapView.BuildUi: _corner stays display:flex/opacity:1 while _picture is hidden (minimap off).
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            var corner = new VisualElement();
+            corner.style.position = Position.Absolute;
+            corner.style.right = 22; corner.style.top = 22; corner.style.width = 180; corner.style.height = 180;
+            var pictureType = typeof(MapView).GetNestedType("Picture", any);
+            var picture = (VisualElement)Activator.CreateInstance(pictureType, nonPublic: true);
+            picture.style.display = DisplayStyle.None;
+            layer.Add(corner);
+            layer.Add(picture);
+            panel.Layout();
+
+            var go = new GameObject("MapViewTest");
+            var prevInstance = MapView.Instance;
+            try
+            {
+                var mv = go.AddComponent<MapView>();
+                typeof(MapView).GetProperty("Instance", any).SetValue(null, mv);
+                typeof(MapView).GetField("_corner", any).SetValue(mv, corner);
+                typeof(MapView).GetField("_picture", any).SetValue(mv, picture);
+                typeof(MapView).GetField("_shown", any).SetValue(mv, 0f);
+
+                var keepOuts = new List<HudKeepOut>();
+                HudAvoidance.CollectChromeKeepOuts(layer, battle: false, includeMinimap: true, keepOuts);
+                Assert.That(keepOuts.Count, Is.EqualTo(0),
+                    "minimap corner placeholder must emit no keep-out when the minimap is off (_shown == 0)");
+
+                // When minimap IS shown, CollectChromeKeepOuts emits the minimap keep-out
+                picture.style.display = DisplayStyle.Flex;
+                panel.Layout();
+                typeof(MapView).GetField("_shown", any).SetValue(mv, 1f);
+                HudAvoidance.CollectChromeKeepOuts(layer, battle: false, includeMinimap: true, keepOuts);
+                Assert.That(keepOuts.Count, Is.EqualTo(1),
+                    "visible minimap must emit a keep-out when includeMinimap is true");
+            }
+            finally
+            {
+                typeof(MapView).GetProperty("Instance", any).SetValue(null, prevInstance);
+                UnityEngine.Object.DestroyImmediate(go);
             }
         }
     }
