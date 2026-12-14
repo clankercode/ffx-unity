@@ -190,6 +190,7 @@ namespace FFXU.Runtime.UI
         private int _ownTaps;
         private long _nativePresses;
         private uint _nativeAt;
+        private int _buttonStartFrame = -1;
 
         internal bool Active { get; private set; }
         internal double SavedSpeed { get; private set; } = 1.0;
@@ -302,10 +303,15 @@ namespace FFXU.Runtime.UI
             Action<double>? setSpeed,
             Action<int>? clearTap = null,
             Func<double>? clock = null,
-            bool tutorialOnly = false)
+            bool tutorialOnly = false,
+            bool fromButton = false,
+            int frame = -1)
         {
             if (Active)
             {
+                // Review finding 7: a button click and Ctrl+Shift+Right in the same frame must not cancel each other.
+                if (fromButton || (frame >= 0 && frame == _buttonStartFrame))
+                    return TriggerResult.Ignored;
                 Cancel(setSpeed, StopReason.UserCancel, clearTap, currentSpeed);
                 return TriggerResult.Cancelled;
             }
@@ -314,6 +320,7 @@ namespace FFXU.Runtime.UI
                 return skipMovie != null && skipMovie() ? TriggerResult.SkippedMovie : TriggerResult.Ignored;
             if (!CanStartInEngine(s, false, false)) return TriggerResult.Ignored;
             Active = true;
+            _buttonStartFrame = fromButton && frame >= 0 ? frame : -1;
             _tutorialOnly = tutorialOnly;
             SavedSpeed = currentSpeed > 0 ? currentSpeed : 1.0;
             LastStop = StopReason.None;
@@ -352,6 +359,7 @@ namespace FFXU.Runtime.UI
         {
             if (!Active) return false;
             Active = false;
+            _buttonStartFrame = -1;
             _tutorialOnly = false;
             LastStop = reason;
             _hasControlSince = false;
