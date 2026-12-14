@@ -434,8 +434,8 @@ namespace FFXU.Runtime
             UpdateObjects(view, s);
             BenchProbe.End("objects/total", objectsProbe);
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
-            // lane B193: read current update's HSV/Petrify before BeforeActors (RagdollDirector) checks IsSlotPetrified
-            _stoneLook.Read(host.Game, view.Decoded, s.Update);
+            // lane B193/B326: read current + previous update's HSV/Petrify and shade tint before BeforeActors (RagdollDirector) checks IsSlotPetrified
+            _stoneLook.Read(host.Game, view.Decoded, s.Update, view.Previous?.Update ?? s.Update);
             BeforeActors?.Invoke(this, view);
             long actorsProbe = BenchProbe.Begin();
             UpdateActors(view);
@@ -1826,9 +1826,10 @@ namespace FFXU.Runtime
             public Animation.IRigView View => RetargetView != null ? RetargetView : MappedView != null && !Looks.LiveLook.Classic ? MappedView : this;
             /// <summary>Lane B22: the hidden models last applied to <see cref="Instance"/>'s submeshes.</summary>
             public ulong HiddenApplied;
-            /// <summary>Lane B193: last HSV pass and Remastered stone surface values applied to <see cref="Instance"/>.</summary>
+            /// <summary>Lane B193/B326: last HSV pass, Remastered stone surface, and shade tint values applied to <see cref="Instance"/>.</summary>
             public Vector4 HsvApplied = ActorStoneLook.DefaultHsv;
             public Vector4 StoneApplied;
+            public Vector4 TintApplied = ActorStoneLook.DefaultTint;
             public BodyOverride? Override;
             public ActorFader? Fader;
             public ActorNode(GameObject root, ushort id, string gameModel, string visualModel, string poolKey) : base(root)
@@ -1891,7 +1892,7 @@ namespace FFXU.Runtime
             {
                 _hidden.Read(game, view.Decoded, drawnState.Update);
                 if (!_noVfxActors) _vfxActors.Read(game, view.Decoded, drawnState.Update);
-                _stoneLook.Read(game, view.Decoded, drawnState.Update);
+                _stoneLook.Read(game, view.Decoded, drawnState.Update, view.Previous?.Update ?? drawnState.Update);
             }
             uint gameUpdate = view.Current?.Update ?? 0;
             int magic = view.Current?.Effects.Magic ?? 0;
@@ -2134,7 +2135,7 @@ namespace FFXU.Runtime
                 int stoneHolder = (!Looks.LiveLook.Classic && inBattle && a.Parent >= 0 && _stoneLook.HasActiveTransitions && !ActorGroup.Disabled)
                     ? ActorGroup.HolderOf(snapActors, a.Slot, UI.Battle.BattleData.Shared.View)
                     : -1;
-                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, stoneHolder);
+                _stoneLook.Apply(a.Slot, n.Instance, inBattle, Looks.LiveLook.Classic, f.Alpha, view.Cut, ref n.HsvApplied, ref n.StoneApplied, ref n.TintApplied, stoneHolder);
                 var bones = n.Bones!;
                 if (bones.BoneCount > 0)
                     _poseBatch.Enqueue(bones, a, f.Previous, view.Decoded, actorAlpha, over,
@@ -2818,11 +2819,12 @@ namespace FFXU.Runtime
             n.Fader = null;
             if (n.Instance == null) { Destroy(n.Root); return; }
             Effects.ClothView.ResetBindings(n.Instance);
-            if (!ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied))
+            if (!ActorStoneLook.IsDefault(n.HsvApplied, n.StoneApplied, n.TintApplied))
             {
                 ActorStoneLook.ResetModel(n.Instance);
                 n.HsvApplied = ActorStoneLook.DefaultHsv;
                 n.StoneApplied = Vector4.zero;
+                n.TintApplied = ActorStoneLook.DefaultTint;
             }
             if (n.Override != null) { n.Override = null; n.Bones!.Rest(); }
             n.Root.SetActive(false); n.Bones!.Invalidate();

@@ -276,3 +276,13 @@ skipped, no footprint pool) and `--fx-list-quads` (where each small classic draw
 - Checks: `PetrifyLookTests` (EditMode); `--selftest-petrify=party --devsave=45 --battle=30,0,4 --petrify-cure --petrify-shots=DIR`
   and `--selftest-petrify=monster --devsave=N --battle=F,G,N --petrify-shots=DIR` (`--no-petrify-look`
   for before shots).
+
+**Actor shade-colour pulses — Zombie, Berserk, Curse, and `Ch_SetShadeCol` (lane B326):**
+- Extends `native/ffx-unity-core/src/actor_hsv.rs` (`"AHS2"`, 32 B/entry, `FLAG_TINT_ACTIVE = 16`, 8-update ring)
+  with zero new hooks by reading `Ch +0x330/+0x33c/+0x348` (`FADE_SHADE_COL`) multiplied by `Ch +0x360` when
+  `Ch +0x360 != +0x364` (excluding walkmesh `light` at `+0x36c` so field lighting stays exact).
+- `ActorStoneLook` interpolates `_FfxuActorTint` between exact `previousUpdate` and `currentUpdate` on
+  `ClassicCharacter` and `ClassicCloth` (`ClassicSurface.hlsl`) in both Classic and Remastered across ×1..×4,
+  with zero-work steady state when neutral `(1,1,1)`.
+- Checks: `StatusTintTests` (EditMode), `actor_status_tint` (native), and
+  `--selftest-status-tint=all|natural --status-tint-shots=DIR [--status-tint-clip]` (`--no-status-tint` for before shots).

@@ -7,10 +7,10 @@
 use super::{Buf, with_game};
 use crate::game::Game;
 
-/// The active characters' HSV pass state and Petrify (stone) status as of
-/// `update` (the snapshot the caller draws; negative: the newest), in
-/// `crate::actor_hsv::encode_into`'s encoding; 0 with an empty buffer when
-/// none was recorded for that update.
+/// The active characters' HSV pass state, dynamic shade colour tint, and Petrify
+/// (stone) status as of `update` (the snapshot the caller draws; negative: the
+/// newest), in `crate::actor_hsv::encode_into`'s `"AHS2"` encoding; 0 with an
+/// empty buffer when none was recorded for that update.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn ffxu_actor_hsv(g: *mut Game, update: i64, out: *mut Buf) -> i32 {
     unsafe {
@@ -22,6 +22,32 @@ pub unsafe extern "C" fn ffxu_actor_hsv(g: *mut Game, update: i64, out: *mut Buf
             };
             *out = Buf::from_slice(&g.actor_hsv);
             i32::from(!out.ptr.is_null())
+        })
+    }
+}
+
+/// Development self-test only (lane B326): queues setting battle actor `actor`'s
+/// status flags (`+0x606`, `+0xdce`, `+0x616`) on the game main thread via
+/// `op_et_astatus_effect_off` and `MsStatusEffectCheck`. Refused unless both
+/// `ffxu_enable_dev_battle_win` was called at start and `--selftest-status-tint`
+/// is present.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ffxu_dev_set_battle_status(
+    g: *mut Game,
+    actor: u32,
+    status1: u32,
+    stone: u32,
+    status2: u32,
+) -> i32 {
+    unsafe {
+        with_game(g, |g| {
+            #[allow(clippy::cast_possible_truncation)]
+            i32::from(g.dev_set_battle_status(
+                actor,
+                status1 as u16,
+                stone as u8,
+                status2 as u16,
+            ))
         })
     }
 }
