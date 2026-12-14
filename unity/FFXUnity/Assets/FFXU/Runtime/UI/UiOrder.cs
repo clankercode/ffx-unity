@@ -31,6 +31,9 @@ namespace FFXU.Runtime.UI
         internal const string NameEntryLayerName = "name-entry-layer";
         /// <summary>Safe-area layer for API 17 <c>show = "password"</c> mod windows sitting beside the airship password dialog.</summary>
         internal const string PasswordOverlayLayerName = "mod-windows-password";
+        /// <summary>Safe-area layer for API 18 <c>show = "sphere"</c> mod windows (lane B365), while the compilation sphere's own screen is up:
+        /// under the front tier (the Esc menu, toasts), above the game's own save panel and its dimmer.</summary>
+        internal const string SphereOverlayLayerName = "mod-windows-sphere";
 
         /// <summary>
         /// Every front-tier layer on the game UI root, in one place. Elements with these names (or marked with

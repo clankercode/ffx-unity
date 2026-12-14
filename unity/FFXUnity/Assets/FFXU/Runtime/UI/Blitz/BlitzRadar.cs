@@ -71,6 +71,56 @@ namespace FFXU.Runtime.UI.Blitz
         private static readonly Color32 PassRing = new Color32(120, 255, 170, 255);
         private static readonly Color32 PoolEdge = new Color32(170, 220, 255, 150);
         internal static readonly Color32 PoolFill = new Color32(20, 60, 110, 90);
+        /// <summary>Lane B368: faint inner rim wedge and pointer tick showing Manual B's camera-forward "Up" direction.</summary>
+        private static readonly Color32 ManualBWedgeFill = new Color32(220, 240, 255, 48);
+        private static readonly Color32 ManualBTickFill = new Color32(232, 246, 255, 195);
+        /// <summary>Half-angle (radians) of the Manual B camera-forward rim wedge (~14 deg, ~28 deg total).</summary>
+        internal const float ManualBWedgeHalfArc = 0.24f;
+        // Lane B368: cached mode badge strings (0 Auto, 1 Manual A, 2 Manual B) — zero per-frame allocation.
+        private static readonly string[] ModeLabels = { "Auto", "Manual A", "Manual B" };
+
+        /// <summary>Lane B368: cached display label for <see cref="BlitzState.Movement"/>, empty for unknown values.</summary>
+        internal static string ModeText(byte movement) =>
+            movement < ModeLabels.Length ? ModeLabels[movement] : "";
+
+        /// <summary>
+        /// Lane B368: camera ground-plane forward yaw (radians, <c>atan2(target.z - eye.z, target.x - eye.x)</c>,
+        /// matching <c>Sg_CameraGetYaw</c> and <see cref="BlitzState.Yaw"/>), or <c>float.NaN</c> when degenerate.
+        /// </summary>
+        internal static float CameraFlatYaw(Vector3 eye, Vector3 target)
+        {
+            float dx = target.x - eye.x, dz = target.z - eye.z;
+            if (dx * dx + dz * dz < 1e-6f || float.IsNaN(dx + dz) || float.IsInfinity(dx + dz)) return float.NaN;
+            return Mathf.Atan2(dz, dx);
+        }
+
+        /// <summary>
+        /// Lane B368: whether the Manual B camera-forward rim cue is drawn (only in Manual B, not the tutorial,
+        /// with a finite camera yaw).
+        /// </summary>
+        internal static bool ShowManualBCue(BlitzState? state) =>
+            state != null && state.Active && !state.Tutorial && state.Movement == BlitzState.MovementManualB && state.HasCameraYaw;
+
+        /// <summary>
+        /// Lane B368: unit direction on the radar plot (UIElements space: +x right, +y down) where pressing Up steers
+        /// in Manual B for a given game camera yaw (radians) and pool attack axis.
+        /// </summary>
+        internal static Vector2 ManualBForwardDir(float cameraYaw, Vector2 attack)
+        {
+            if (float.IsNaN(cameraYaw) || float.IsInfinity(cameraYaw)) return Vector2.zero;
+            var h = FFXU.Runtime.Cameras.CameraMath.HeadingDirection(cameraYaw);
+            return ScreenHeading(h.x, h.y, attack);
+        }
+
+        /// <summary>
+        /// Lane B368: Manual B's "Up" rim angle in UIElements screen space (radians, <c>atan2(screenY, screenX)</c>:
+        /// right = 0, down = +pi/2, left = pi, up = -pi/2), or <c>float.NaN</c> when <paramref name="cameraYaw"/> is not finite.
+        /// </summary>
+        internal static float ManualBForwardAngle(float cameraYaw, Vector2 attack)
+        {
+            var d = ManualBForwardDir(cameraYaw, attack);
+            return d.sqrMagnitude > 1e-8f ? Mathf.Atan2(d.y, d.x) : float.NaN;
+        }
 
         /// <summary>
         /// A sleeping swimmer's marker (lane B362): his team's colour at this share of its channels, the same dot or
@@ -92,12 +142,12 @@ namespace FFXU.Runtime.UI.Blitz
         }
 
         private readonly VisualElement _parent, _box, _plot;
-        private readonly Label _score, _clock;
+        private readonly Label _score, _clock, _mode;
         private readonly byte[] _buffer = new byte[BlitzState.WireBytes];
         internal readonly BlitzState State = new BlitzState();
         private bool _shown;
         private uint _lastUpdate = uint.MaxValue;
-        private int _scoreKey = -1, _clockKey = -1;
+        private int _scoreKey = -1, _clockKey = -1, _modeKey = -1;
         private Vector2 _layoutParentSize;
         // the pool's extent on the ground plane: the whole sphere from the start, grown if a swimmer goes past it
         internal PoolBounds Bounds;
@@ -230,9 +280,19 @@ namespace FFXU.Runtime.UI.Blitz
             _score = Ui.Label(head, "blitz-radar-score");
             _score.enableRichText = true; // each number in its team's colour
             _clock = Ui.Label(head, "blitz-radar-clock");
+            // lane B368: movement mode badge in the empty bottom-left corner outside the pool circle
+            var foot = new VisualElement { name = "blitz-radar-foot", pickingMode = PickingMode.Ignore };
+            foot.AddToClassList("blitz-radar-foot");
+            _box.Add(foot);
+            _mode = Ui.Label(foot, "blitz-radar-mode");
+            Ui.Show(_mode, false);
             _parent.RegisterCallback<GeometryChangedEvent>(e => ApplyLayout(e.newRect.size));
             Ui.Show(_box, false);
         }
+
+        internal string ModeLabelTextForTest => _mode.text;
+        internal bool ModeLabelShownForTest => _mode.style.display != DisplayStyle.None;
+        internal void RefreshLabelsForTest() => UpdateLabels();
 
         /// <summary>The self-test's cost hook: Stopwatch ticks spent in <see cref="Render"/> and the plot's drawing.</summary>
         internal static Action<long>? RenderCost;
@@ -394,6 +454,7 @@ namespace FFXU.Runtime.UI.Blitz
                 if (!was && State.Active) { Bounds = PoolBounds.WholePool(); Attack = DefaultAttack; Headings.Reset(); Facings.Reset(); }
                 if (State.Active)
                 {
+                    State.CameraYaw = CameraFlatYaw(s.Camera.Eye, s.Camera.Target);
                     Attack = ResolveAttack(State, Attack, PlayerIsTeamB);
                     for (int i = 0; i < BlitzState.Slots; i++)
                         if (Drawn(i) && State.HasSlot(i))
@@ -445,6 +506,13 @@ namespace FFXU.Runtime.UI.Blitz
             {
                 _clockKey = left;
                 _clock.text = left < 0 ? "" : ClockText(left) + " left";
+            }
+            int modeKey = State.Tutorial || State.Movement >= ModeLabels.Length ? -1 : State.Movement;
+            if (modeKey != _modeKey)
+            {
+                _modeKey = modeKey;
+                _mode.text = modeKey < 0 ? "" : ModeLabels[modeKey];
+                Ui.Show(_mode, modeKey >= 0);
             }
         }
 
@@ -563,6 +631,45 @@ namespace FFXU.Runtime.UI.Blitz
             State.Active && State.PassMenu && State.PassTarget < BlitzState.Slots && Drawn(State.PassTarget)
             && State.HasSlot(State.PassTarget) && State.PassTarget != State.Holder ? State.PassTarget : -1;
 
+        private static void DrawManualBCue(Painter2D p, Vector2 center, float poolR, float size, float midAngle)
+        {
+            const int steps = 8;
+            float innerR = Math.Max(1f, poolR * 0.84f);
+            float a0 = midAngle - ManualBWedgeHalfArc;
+            float a1 = midAngle + ManualBWedgeHalfArc;
+            p.fillColor = ManualBWedgeFill;
+            p.BeginPath();
+            for (int i = 0; i <= steps; i++)
+            {
+                float a = a0 + (a1 - a0) * (i / (float)steps);
+                var pt = new Vector2(center.x + Mathf.Cos(a) * poolR, center.y + Mathf.Sin(a) * poolR);
+                if (i == 0) p.MoveTo(pt); else p.LineTo(pt);
+            }
+            for (int i = steps; i >= 0; i--)
+            {
+                float a = a0 + (a1 - a0) * (i / (float)steps);
+                p.LineTo(new Vector2(center.x + Mathf.Cos(a) * innerR, center.y + Mathf.Sin(a) * innerR));
+            }
+            p.ClosePath();
+            p.Fill();
+
+            // Small crisp pointer tick on the rim at the exact camera-forward angle
+            var dir = new Vector2(Mathf.Cos(midAngle), Mathf.Sin(midAngle));
+            var perp = new Vector2(-dir.y, dir.x);
+            float outLen = Math.Min(PlotInset - 1f, Math.Max(3.5f, size * 0.015f));
+            float inLen = Math.Max(4.5f, size * 0.018f);
+            float halfW = Math.Max(3.5f, size * 0.014f);
+            var tip = center + dir * (poolR + outLen);
+            var root = center + dir * Math.Max(1f, poolR - inLen);
+            p.fillColor = ManualBTickFill;
+            p.BeginPath();
+            p.MoveTo(tip);
+            p.LineTo(root + perp * halfW);
+            p.LineTo(root - perp * halfW);
+            p.ClosePath();
+            p.Fill();
+        }
+
         private void DrawNow(MeshGenerationContext context)
         {
             var rect = _plot.contentRect;
@@ -582,6 +689,12 @@ namespace FFXU.Runtime.UI.Blitz
             // goal markers along the rim: opponents' goal (score here) on the left edge, ours on the right edge
             DrawGoalBar(p, center, poolR, size, Mathf.PI, Theirs);
             DrawGoalBar(p, center, poolR, size, 0f, Ours);
+            // lane B368: in Manual B only, show which way "Up" steers right now on the rim (under the dots)
+            if (ShowManualBCue(State))
+            {
+                float cueAngle = ManualBForwardAngle(State.CameraYaw, Attack);
+                if (!float.IsNaN(cueAngle)) DrawManualBCue(p, center, poolR, size, cueAngle);
+            }
 
             float dot = Math.Max(3.5f, size * 0.036f);
             var attack = Attack;
