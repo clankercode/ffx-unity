@@ -280,7 +280,24 @@ namespace FFXU.Modding
                 yield break;
             }
             int showPwIdx = FindButtonIndex(win, "Show passwords");
-            if (showPwIdx >= 0) rt.Host.Click(win, showPwIdx);
+            if (showPwIdx < 0)
+            {
+                Finish(false, "no Show passwords button on airship password screen helper");
+                yield break;
+            }
+            if (!rt.ScreenPoint(win, showPwIdx, 0, out var pwBtnAt))
+            {
+                Finish(false, "Show passwords button has no screen bounds on airship password screen");
+                yield break;
+            }
+            string picked = rt.PickedAt(pwBtnAt);
+            if (!picked.Contains("mod-windows-password", StringComparison.Ordinal) || !picked.Contains("Button", StringComparison.Ordinal))
+            {
+                Finish(false, $"password helper button blocked by another layer: picked '{picked}'");
+                yield break;
+            }
+            Debug.Log($"ffx selftest airship-helper: password helper hit-test ok: '{picked}'");
+            rt.Host.Click(win, showPwIdx);
             yield return new WaitForSecondsRealtime(0.4f);
             Debug.Log($"ffx selftest airship-helper: password screen open, helper shown='{rt.DrawnTitle(ModId, ModId)}'");
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-05-password-screen.png"));
@@ -346,8 +363,89 @@ namespace FFXU.Modding
                 yield break;
             }
             yield return new WaitForSecondsRealtime(0.7f);
+            if (rt.IsWindowShown(ModId, ModId))
+            {
+                Finish(false, $"airship-helper window stayed open after landing on map {landed.World.Map}");
+                yield break;
+            }
             yield return CaptureShot(Path.Combine(_shotsDir, $"{_prefix}-07-flew-unlocked.png"));
-            Finish(true, $"full ok: mask=0x{game.AirshipDestinations():x3}, landed map={landed.World.Map} ({landed.World.Level}), helperHiddenAfterLanding={!rt.IsWindowShown(ModId, ModId)}");
+
+            // 7. Save after unlock, clear live flags to 0x000, reload the save, verify 0x7f5 returns and plays cleanly
+            int landedMap = landed.World.Map;
+            string landedLevel = landed.World.Level;
+            var ui = Ui.Instance;
+            if (ui == null) { Finish(false, "Ui.Instance missing before save+reload check"); yield break; }
+            waitUntil = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (Time.realtimeSinceStartupAsDouble < waitUntil && game.SaveAvailability != 1) yield return null;
+            if (game.SaveAvailability != 1) { Finish(false, $"save unavailable after landing on map {landedMap}"); yield break; }
+            long seqBefore = ui.SaveLibrary.Read().Find(e => !e.Stock)?.sequence ?? 0;
+            ui.SaveHere(game);
+            waitUntil = Time.realtimeSinceStartupAsDouble + 15.0;
+            while (Time.realtimeSinceStartupAsDouble < waitUntil
+                && (ui.SaveBusy || (ui.SaveLibrary.Read().Find(e => !e.Stock)?.sequence ?? 0) <= seqBefore))
+                yield return null;
+            long seqAfter = ui.SaveLibrary.Read().Find(e => !e.Stock)?.sequence ?? 0;
+            if (ui.SaveBusy || seqAfter <= seqBefore)
+            {
+                Finish(false, $"quick save after unlock did not finish (busy={ui.SaveBusy}, seq={seqBefore}->{seqAfter})");
+                yield break;
+            }
+            if (game.DevClearAirshipDestinations() <= 0)
+            {
+                Finish(false, "failed to queue dev clear before reload check");
+                yield break;
+            }
+            waitUntil = Time.realtimeSinceStartupAsDouble + 5.0;
+            while (Time.realtimeSinceStartupAsDouble < waitUntil && game.AirshipDestinations() != 0) yield return null;
+            if (game.AirshipDestinations() != 0)
+            {
+                Finish(false, $"expected 0x000 before reload, got 0x{game.AirshipDestinations():x3}");
+                yield break;
+            }
+            ui.Pause.Open(host, game, false);
+            waitUntil = Time.realtimeSinceStartupAsDouble + 5.0;
+            while (Time.realtimeSinceStartupAsDouble < waitUntil && !ui.Pause.Blocking) yield return null;
+            if (!ui.Pause.Blocking || ui.Pause.SavesPage == null || !ui.Pause.SavesPage(true))
+            {
+                Finish(false, "could not open Esc > Saves page to reload unlocked save");
+                yield break;
+            }
+            var page = ui.OwnedSaves;
+            waitUntil = Time.realtimeSinceStartupAsDouble + 10.0;
+            while (Time.realtimeSinceStartupAsDouble < waitUntil && (!ui.SavesPageOpen || !page.Listed || !page.SelectForTest(false, false, "")))
+                yield return null;
+            if (!ui.SavesPageOpen || !page.Listed)
+            {
+                Finish(false, "Saves page did not list the quick save after unlock");
+                yield break;
+            }
+            page.Submit();
+            if (!page.Confirming)
+            {
+                Finish(false, "reloading unlocked quick save did not prompt for confirmation");
+                yield break;
+            }
+            page.Accept();
+            waitUntil = Time.realtimeSinceStartupAsDouble + 45.0;
+            while (Time.realtimeSinceStartupAsDouble < waitUntil)
+            {
+                var cur = host.View.Current;
+                if (cur != null && !ui.SaveBusy && ui.OwnedSaveKind == 0 && !ui.Pause.Blocking
+                    && cur.World.Map == landedMap && cur.World.PlayerControl && !cur.World.MapChange && !cur.World.SceneLoading
+                    && game.AirshipDestinations() == (int)FfxGame.AirshipDiscoverableMask)
+                    break;
+                yield return null;
+            }
+            int reloadedMask = game.AirshipDestinations();
+            var reloadedSnap = host.View.Current;
+            if (reloadedMask != (int)FfxGame.AirshipDiscoverableMask || reloadedSnap == null
+                || reloadedSnap.World.Map != landedMap || !reloadedSnap.World.PlayerControl)
+            {
+                Finish(false, $"save+reload check failed: mask=0x{reloadedMask:x3} map={reloadedSnap?.World.Map} ctrl={reloadedSnap?.World.PlayerControl}");
+                yield break;
+            }
+            Debug.Log($"ffx selftest airship-helper: save+reload ok: cleared=0x000 reloaded=0x{reloadedMask:x3} map={landedMap} ({landedLevel}) ctrl={reloadedSnap.World.PlayerControl}");
+            Finish(true, $"full ok: mask=0x{reloadedMask:x3}, landed map={landedMap} ({landedLevel}), save+reload ok, helperHiddenAfterLanding={!rt.IsWindowShown(ModId, ModId)}");
         }
 
         private static bool IsNewlyUnlockedDiscoverable(int map, int maskBefore)
