@@ -461,9 +461,46 @@ ffxu.ui.settings({
             ModHudBar blade = null;
             foreach (var b in host.HudBars) if (b.Id == "boss_blade") blade = b;
             Assert.That(blade.Stages, Is.EqualTo(2));
+            Assert.That(blade.Ticks, Is.EqualTo(new[] { 0.25f, 0.75f }), "multi-form blade skips center notch under phase gems");
             Assert.That(host.HudPlates.Count, Is.EqualTo(2), "both Yu Pagodas appear as helper plates");
             Assert.That(host.HudPlates[0].Name, Is.EqualTo("Yu Pagoda (left)"));
             Assert.That(host.HudPlates[1].Name, Is.EqualTo("Yu Pagoda (right)"));
+        }
+
+        [Test]
+        public void FollowLayoutStaysWithinViewportAcrossAspectRatiosAndRealTimeClockIgnoresGameSpeed()
+        {
+            var viewports = new[] { (1920f, 1080f), (1280f, 800f), (1440f, 1080f), (2560f, 1080f) };
+            var inputs = new HudFollowLayout.Input[4];
+            var outputs = new HudFollowLayout.Output[4];
+            var hud = new Rect[1];
+            foreach (var (w, h) in viewports)
+            {
+                hud[0] = new Rect(0, h * 0.78f, w, h * 0.22f);
+                var bossBand = new Rect(w * 0.2f, h * 0.12f, w * 0.6f, h * 0.11f);
+                for (int i = 0; i < 4; i++)
+                    inputs[i] = new HudFollowLayout.Input { Slot = i, HeadX = w * (0.15f + 0.22f * i), HeadY = h * 0.55f, Width = 200f * (h / 1080f), Height = 26f * (h / 1080f), Depth = 10f + i };
+                int n = HudFollowLayout.Place(inputs, 4, hud, 1, true, bossBand, w, h, 8f, 8f, ModHudOverlap.Stack, ModHudAvoidHud.MoveUp, 0.4f, 1f, outputs);
+                Assert.That(n, Is.EqualTo(4), $"all 4 fiends placed at {w}x{h}");
+                for (int i = 0; i < n; i++)
+                {
+                    Assert.That(outputs[i].Rect.xMin, Is.GreaterThanOrEqualTo(0f));
+                    Assert.That(outputs[i].Rect.xMax, Is.LessThanOrEqualTo(w + 0.5f));
+                    Assert.That(outputs[i].Rect.yMin, Is.GreaterThanOrEqualTo(0f));
+                    Assert.That(outputs[i].Rect.Overlaps(hud[0]), Is.False);
+                }
+            }
+
+            // Real-time clock invariance: chip hold (0.60s) and drain (0.50s) depend ONLY on real seconds, not game speed
+            var a1x = new HudBarAnim();
+            var a4x = new HudBarAnim();
+            a1x.Update(1f, 0.0, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            a4x.Update(1f, 0.0, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            a1x.Update(0.4f, 1.0, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            a4x.Update(0.4f, 1.0, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            var f1 = a1x.Update(0.4f, 1.85, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            var f4 = a4x.Update(0.4f, 1.85, true, HudBarAnim.DefaultChipHold, HudBarAnim.DefaultChipDrain, HudBarAnim.DefaultHealDur);
+            Assert.That(f4.Chip, Is.EqualTo(f1.Chip).Within(1e-5f));
         }
 
         // ---- 6. Zero per-frame heap allocation check on steady-state host animation ---------------------------------

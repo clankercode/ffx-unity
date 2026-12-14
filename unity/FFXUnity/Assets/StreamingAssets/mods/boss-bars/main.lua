@@ -12,6 +12,7 @@ local st = model.new()
 local GOLD_EPITHET   = 0xE8CF96
 local GOLD_RULE      = 0xD4B06A
 local GOLD_RIM       = 0xC8A45E
+local STEEL_RIM      = 0xC8D0E8
 local CRIMSON_EPITHET = 0xFF9098
 local CRIMSON_RULE   = 0xB82A3C
 local CRIMSON_RIM    = 0xC2283C
@@ -164,7 +165,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
 
   local od = model.od_for(st, lead.slot)
   local od_open = od and od.has and od.open
-  local bar_y = ffxu.state.battle_help and 148 or 78
+  local bar_y = 116
   local classic = is_classic()
 
   -- Main group
@@ -315,7 +316,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     fill = fill_pal,
     track = trk,
     tint_color = theme_pal[2],
-    rim_color = final_form and CRIMSON_RIM or GOLD_RIM,
+    rim_color = final_form and CRIMSON_RIM or STEEL_RIM,
     rim_width = 1.2,
     rim_alpha = 0.90,
     chip = true,
@@ -325,6 +326,7 @@ local function sync_boss_lead_row(bosses, gtitles, ending, hp_vis_mode, want_num
     left_shade = true,
     critical_pulse = (tier == "critical"),
     notches = true,
+    ticks = (lead.stages > 1) and { 0.25, 0.75 } or { 0.25, 0.5, 0.75 },
     stage = lead.stage,
     stages = lead.stages,
     final_form = final_form,
@@ -469,7 +471,7 @@ local function sync_boss_peers(bosses, gtitles, ending, hp_vis_mode, want_number
     if od and od.has and od.open then any_od = true break end
   end
 
-  local bar_y = ffxu.state.battle_help and 148 or 78
+  local bar_y = 116
   local classic = is_classic()
   local title = gtitles and gtitles.title or bosses[1].name
   local subtitle = gtitles and gtitles.subtitle or ""
