@@ -18,10 +18,9 @@ namespace FFXU.Runtime.SelfTests
     /// <summary>
     /// <c>--selftest-swim-hint</c>: from a developer save in water (Baaj's hall, developer save 104), swims
     /// forward, diving and surfacing, until the game's swim hint (a message window that names buttons) is open,
-    /// then logs its text and
-    /// layout rects and takes a picture per device (keyboard, Xbox, PlayStation). It passes when the hint is a
-    /// block of key badges with the device's keys, left-aligned. <c>--swim-hint-dump</c> also logs every message
-    /// window and the elements in the lower right of the view.
+    /// then logs its text and layout rects and takes a picture per device (keyboard, Xbox, PlayStation). It passes
+    /// when the hint is a block of key badges with the device's keys, left-aligned. <c>--swim-hint-dump</c> also
+    /// logs every message window and the elements in the lower right of the view.
     /// <c>--swim-hint-seconds=S</c> bounds the swim. With <c>--swim-hint-dump</c> every text in the lower half of
     /// the view is logged when it changes, and the scene (control, battle, place) every 2 s.
     /// </summary>
@@ -130,10 +129,11 @@ namespace FFXU.Runtime.SelfTests
 
                 // The hint: a window whose text names buttons, fully open for a moment.
                 bool open = m.State == 2 && raw.Contains("{0b:") && _openSince.TryGetValue(m.Window, out double since)
-                    && now - since >= 0.6 && ui.Messages.OpacityForTest(m.Window) >= 0.9f;
+                    && now - since >= 0.3 && ui.Messages.OpacityForTest(m.Window) >= 0.9f;
                 if (_hintWindow >= 0 || !open) continue;
                 _hintWindow = m.Window;
                 _hintSince = now;
+                Release();
                 Debug.Log($"{Tag}u={s.Update} hint window {m.Window}: raw=\"{Escaped(raw)}\" {bounds}");
                 Dump(ui, AreaOf(ui, m.Window), s.Update, m.Window);
             }
@@ -181,9 +181,13 @@ namespace FFXU.Runtime.SelfTests
             for (int i = 0; i < e.childCount; i++) Walk(e[i], area, depth + 1, ref lines);
         }
 
-        /// <summary>Keyboard, Xbox, PlayStation: labels follow the device; a picture is logged, then taken.</summary>
+        /// <summary>
+        /// Keyboard, Xbox, PlayStation. A device switch is drawn on a later game update, so each picture waits
+        /// until the badges name that device's keys (six frames at most); then it is logged and taken.
+        /// </summary>
         private void CaptureDevices(Ui ui, Snapshot s, double now)
         {
+            PromptDevice device;
             if (!_capturing)
             {
                 _capturing = true;
@@ -192,14 +196,15 @@ namespace FFXU.Runtime.SelfTests
                 ButtonGlyphs.UseForTest(Devices[0]);
                 Debug.Log($"{Tag}u={s.Update} hint open {now - _hintSince:F2} s: the labels per device follow");
             }
-            if (++_settle < 4) return;
-            string device = DeviceNames[_device];
-            string block = Describe(ui, Devices[_device], out bool ok);
+            device = Devices[_device];
+            if (!DrawnFor(ui, device) && ++_settle <= 6) return;
+            string name = DeviceNames[_device];
+            string block = Describe(ui, device, out bool ok);
             _blocksOk &= ok;
-            Debug.Log($"{Tag}u={s.Update} device={device} {Placed(ui, _hintWindow)} {block}");
+            Debug.Log($"{Tag}u={s.Update} device={name} {Placed(ui, _hintWindow)} {block}");
             Dump(ui, AreaOf(ui, _hintWindow), s.Update, _hintWindow);
-            ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"swim-hint-{device}.png"));
-            Debug.Log($"{Tag}u={s.Update} shot swim-hint-{device}.png");
+            ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"swim-hint-{name}.png"));
+            Debug.Log($"{Tag}u={s.Update} shot swim-hint-{name}.png");
             if (++_device >= Devices.Length)
             {
                 Finish(_blocksOk, _blocksOk
@@ -209,6 +214,22 @@ namespace FFXU.Runtime.SelfTests
             }
             ButtonGlyphs.UseForTest(Devices[_device]);
             _settle = 0;
+        }
+
+        /// <summary>
+        /// Whether the hint's badges already name this device's keys (Square, Cross): a switch is drawn an update
+        /// later, and a picture taken sooner shows the device before.
+        /// </summary>
+        private bool DrawnFor(Ui ui, PromptDevice device) =>
+            ui.Messages.KeyHintForTest(_hintWindow, out var badges, out _) && badges.Length == 2
+            && badges[0].text == ButtonGlyphs.Label(GameButton.Square, device)
+            && badges[1].text == ButtonGlyphs.Label(GameButton.Cross, device);
+
+        /// <summary>Every key this check held is let go: the game gets the key-up, the player floats.</summary>
+        private void Release()
+        {
+            if (GameHost.Instance is not { } host) return;
+            foreach (int scan in new List<int>(_held.Keys)) Hold(host, scan, false);
         }
 
         /// <summary>
@@ -354,8 +375,7 @@ namespace FFXU.Runtime.SelfTests
         {
             if (_done) return;
             _done = true;
-            if (GameHost.Instance is { } host)
-                foreach (int scan in new List<int>(_held.Keys)) Hold(host, scan, false);
+            Release();
             string line = $"ffx selftest: swim-hint {(ok ? "PASS" : "FAIL")}: {detail} (pictures in {_dir})";
             if (ok) Debug.Log(line); else Debug.LogError(line);
             StartCoroutine(Quit(ok));
