@@ -184,6 +184,7 @@ namespace FFXU.Runtime.UI
         /// <summary>Lane B217: the bottom-right autosave indicator (for self-tests and checks).</summary>
         internal AutosaveChocobo Autosave => _opening?.Autosave;
         private BoosterView _boosters;
+        internal BoosterView Boosters => _boosters;
         private PickupFeed _pickups;
         internal PickupFeed Pickups => _pickups;
         private bool? _pickupToasts;
@@ -852,14 +853,30 @@ namespace FFXU.Runtime.UI
         /// left stick move; C confirms. Enter, Space and the pad's South button stay with UI Toolkit, which already
         /// turns them into a submit on the focused list or button: handling them here as well submitted twice (the
         /// second submit cancelled the confirmation the first one opened).</summary>
+        private MenuRepeatDirections _saveRepeat, _stoppedRepeat;
+
         private void NavigateSaves()
         {
             var k = Keyboard.current;
             var p = Gamepad.current;
-            bool up = k?.upArrowKey.wasPressedThisFrame == true || p?.dpad.up.wasPressedThisFrame == true || p?.leftStick.up.wasPressedThisFrame == true;
-            bool down = k?.downArrowKey.wasPressedThisFrame == true || p?.dpad.down.wasPressedThisFrame == true || p?.leftStick.down.wasPressedThisFrame == true;
-            bool left = k?.leftArrowKey.wasPressedThisFrame == true || p?.dpad.left.wasPressedThisFrame == true || p?.leftStick.left.wasPressedThisFrame == true;
-            bool right = k?.rightArrowKey.wasPressedThisFrame == true || p?.dpad.right.wasPressedThisFrame == true || p?.leftStick.right.wasPressedThisFrame == true;
+            int heldMask = GameInput.HeldPadDirMask(p);
+            int freshMask = GameInput.FreshPadDirMask(p);
+            if (k != null)
+            {
+                if (k.upArrowKey.isPressed) heldMask |= 1;
+                if (k.downArrowKey.isPressed) heldMask |= 2;
+                if (k.leftArrowKey.isPressed) heldMask |= 4;
+                if (k.rightArrowKey.isPressed) heldMask |= 8;
+                if (k.upArrowKey.wasPressedThisFrame) freshMask |= 1;
+                if (k.downArrowKey.wasPressedThisFrame) freshMask |= 2;
+                if (k.leftArrowKey.wasPressedThisFrame) freshMask |= 4;
+                if (k.rightArrowKey.wasPressedThisFrame) freshMask |= 8;
+            }
+            int stepped = _saveRepeat.StepMask(heldMask, freshMask, Time.realtimeSinceStartupAsDouble);
+            bool up = (stepped & 1) != 0;
+            bool down = (stepped & 2) != 0;
+            bool left = (stepped & 4) != 0;
+            bool right = (stepped & 8) != 0;
             bool confirm = k?.cKey.wasPressedThisFrame == true;
             if (up || down || left || right || confirm) _saves.Navigate(up, down, left, right, confirm);
         }
@@ -1271,11 +1288,25 @@ namespace FFXU.Runtime.UI
             Stopped.ScrollReport(pages);
         }
 
-        private static PauseView.MenuKeys ReadStoppedKeys(out bool playStation)
+        private PauseView.MenuKeys ReadStoppedKeys(out bool playStation)
         {
             var k = Keyboard.current;
             var p = Gamepad.current;
             int pad = GameInput.PressedPad(p);
+            int heldMask = GameInput.HeldPadDirMask(p);
+            int freshMask = GameInput.FreshPadDirMask(p) | (pad & 0x0f);
+            if (k != null)
+            {
+                if (k.upArrowKey.isPressed || k.wKey.isPressed) heldMask |= 1;
+                if (k.downArrowKey.isPressed || k.sKey.isPressed) heldMask |= 2;
+                if (k.leftArrowKey.isPressed) heldMask |= 4;
+                if (k.rightArrowKey.isPressed) heldMask |= 8;
+                if (k.upArrowKey.wasPressedThisFrame || k.wKey.wasPressedThisFrame) freshMask |= 1;
+                if (k.downArrowKey.wasPressedThisFrame || k.sKey.wasPressedThisFrame) freshMask |= 2;
+                if (k.leftArrowKey.wasPressedThisFrame) freshMask |= 4;
+                if (k.rightArrowKey.wasPressedThisFrame) freshMask |= 8;
+            }
+            int stepped = _stoppedRepeat.StepMask(heldMask, freshMask, Time.realtimeSinceStartupAsDouble);
             playStation = p is UnityEngine.InputSystem.DualShock.DualShockGamepad;
             bool escape = k?.escapeKey.wasPressedThisFrame == true;
             bool view = p?.selectButton.wasPressedThisFrame == true;
@@ -1287,10 +1318,10 @@ namespace FFXU.Runtime.UI
                 Settings = settings,
                 Pad = pad,
                 Back = escape || pad == 8192 || k?.xKey.wasPressedThisFrame == true || k?.backspaceKey.wasPressedThisFrame == true || PcMenuRouting.MouseBack,
-                Up = pad == 1 || k?.upArrowKey.wasPressedThisFrame == true || k?.wKey.wasPressedThisFrame == true,
-                Down = pad == 2 || k?.downArrowKey.wasPressedThisFrame == true || k?.sKey.wasPressedThisFrame == true,
-                Left = pad == 4 || k?.leftArrowKey.wasPressedThisFrame == true,
-                Right = pad == 8 || k?.rightArrowKey.wasPressedThisFrame == true,
+                Up = (stepped & 1) != 0,
+                Down = (stepped & 2) != 0,
+                Left = (stepped & 4) != 0,
+                Right = (stepped & 8) != 0,
                 Confirm = pad == 4096 || k?.enterKey.wasPressedThisFrame == true || k?.spaceKey.wasPressedThisFrame == true || k?.cKey.wasPressedThisFrame == true,
                 Toggle = pad == 32768 || k?.tabKey.wasPressedThisFrame == true,
                 AnyKey = k?.anyKey.wasPressedThisFrame == true,

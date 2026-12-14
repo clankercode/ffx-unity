@@ -438,5 +438,243 @@ namespace FFXU.Tests
             }
             Assert.That(leakedPages.ToString(), Is.EqualTo(""), "focusable control(s) under a field-menu page:");
         }
+
+        [Test]
+        public void TriangleMenuBackButtonShowsOnMainAndPlainPagesAndSendsCancelWithHold()
+        {
+            var root = new VisualElement();
+            var field = new FieldMenuView(root, null);
+            try
+            {
+                var btn = field.BackButton;
+                Assert.That(btn, Is.Not.Null);
+                Assert.That(btn.name, Is.EqualTo("field-back-btn"));
+                Assert.That(btn.focusable, Is.False, "Back button must not take focus from the game");
+                Assert.That(field.BackShown, Is.False, "hidden before first render");
+
+                int taps = 0, lastScan = 0, lastUpdates = 0;
+                field.BackTapForTest = (scan, updates) => { taps++; lastScan = scan; lastUpdates = updates; };
+                Assert.That(field.ClickBackForTest(1.0), Is.False, "refused while closed");
+                Assert.That(taps, Is.EqualTo(0));
+
+                var s = Snap();
+                s.Menus.MainMask = 2u; // top-level Triangle menu
+                field.Render(s, null, new UiText());
+                Assert.That(field.MainOpen, Is.True);
+                Assert.That(field.BackShown, Is.True);
+                Assert.That(btn.style.display.value, Is.Not.EqualTo(DisplayStyle.None));
+
+                Assert.That(field.ClickBackForTest(10.0), Is.True);
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(lastScan, Is.EqualTo(PcMenuRouting.CancelScan));
+                Assert.That(lastUpdates, Is.EqualTo(2));
+
+                // Fast double-click within hold window sends one Cancel, not two.
+                Assert.That(field.ClickBackForTest(10.1), Is.False);
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(field.ClickBackForTest(10.5), Is.True);
+                Assert.That(taps, Is.EqualTo(2));
+
+                // Look sync toggles classic class.
+                FFXU.Runtime.Looks.LiveLook.Set(true, "test");
+                field.SyncLook();
+                Assert.That(btn.ClassListContains("field-back-classic"), Is.True);
+                FFXU.Runtime.Looks.LiveLook.Set(false, "test");
+                field.SyncLook();
+                Assert.That(btn.ClassListContains("field-back-classic"), Is.False);
+
+                // Plain FieldMenuPage (Config, bit 10) has no own Back button -> lower-right Back stays shown and acts.
+                s.Menus.MainMask = 2u | (1u << 10);
+                field.Render(s, null, new UiText());
+                Assert.That(field.MainOpen, Is.False);
+                Assert.That(field.BackShown, Is.True);
+                Assert.That(field.ClickBackForTest(11.0), Is.True);
+                Assert.That(taps, Is.EqualTo(3));
+
+                // Styled page with its own Back button (Items, bit 3) hides the shared button to avoid duplicates.
+                s.Menus.MainMask = 2u | (1u << 3);
+                field.Render(s, null, new UiText());
+                Assert.That(field.BackShown, Is.False);
+                Assert.That(btn.style.display.value, Is.EqualTo(DisplayStyle.None));
+
+                // Closed menu hides the button and refuses clicks.
+                s.Menus.MainMask = 0u;
+                field.Render(s, null, new UiText());
+                Assert.That(field.BackShown, Is.False);
+                Assert.That(field.ClickBackForTest(12.0), Is.False);
+                Assert.That(taps, Is.EqualTo(3));
+            }
+            finally
+            {
+                field.Dispose();
+            }
+        }
+
+        [Test]
+        public void SphereGridToolbarHasBackButtonThatSendsCancelWhenOpen()
+        {
+            var root = new VisualElement();
+            var grid = new SphereGridView(root);
+            try
+            {
+                var btn = grid.BackButton;
+                Assert.That(btn, Is.Not.Null);
+                Assert.That(btn.name, Is.EqualTo("sphere-back-btn"));
+                Assert.That(btn.focusable, Is.False);
+                Assert.That(root.Q("sphere-toolbar")?.Q<Button>("sphere-back-btn"), Is.SameAs(btn));
+
+                int taps = 0, lastScan = 0;
+                grid.BackTapForTest = (scan, _) => { taps++; lastScan = scan; };
+                Assert.That(grid.ClickBackForTest(1.0), Is.False, "refused while Sphere Grid is closed");
+
+                var s = Snap();
+                s.Menus.MainMask = 2u | (1u << FieldMenuView.SphereGridBit);
+                s.SphereGrid.Open = true;
+                grid.Render(s, new UiText(), true);
+                Assert.That(grid.Open, Is.True);
+
+                Assert.That(grid.ClickBackForTest(5.0), Is.True);
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(lastScan, Is.EqualTo(PcMenuRouting.CancelScan));
+
+                Assert.That(grid.ClickBackForTest(5.1), Is.False, "debounced inside hold");
+                Assert.That(taps, Is.EqualTo(1));
+            }
+            finally
+            {
+                grid.Dispose();
+            }
+        }
+
+        [Test]
+        public void BackButtonHiddenDuringNameEntryShopBattleSavesAndNeverDoubleCancels()
+        {
+            var go = new UnityEngine.GameObject("FieldMenu Back review test");
+            var root = new VisualElement();
+            var field = new FieldMenuView(root, null);
+            try
+            {
+                var host = go.AddComponent<FFXU.Runtime.GameHost>();
+                host.ForceFocusForTest(true);
+                var text = new UiText();
+
+                // Hidden during Name Entry (0x4000) and Shop (0x1000 / 0x2000), even if another menu bit is set.
+                var s = Snap();
+                s.Menus.MainMask = 2u | CutsceneSkip.NameEntryMask;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.False, "Back button must stay hidden during name entry");
+
+                s.Menus.MainMask = 2u | 0x1000u;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.False, "Back button must stay hidden during weapon shop");
+
+                s.Menus.MainMask = 2u | 0x2000u;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.False, "Back button must stay hidden during item shop");
+
+                // Hidden during battle, saves, Esc menu, and cutscenes.
+                s.Menus.MainMask = 2u;
+                s.World.Battle = true;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.False, "Back button must stay hidden in battle");
+                s.World.Battle = false;
+
+                s.Menus.SaveState = 1;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.False, "Back button must stay hidden during save screen");
+                s.Menus.SaveState = 0;
+
+                s.Menus.EscMenu = true;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.False, "Back button must stay hidden during Esc menu");
+                s.Menus.EscMenu = false;
+
+                s.Menus.MainMask = 0u;
+                s.World.PlayerControl = false;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.False, "Back button must stay hidden during cutscene");
+
+                // Open top-level Triangle menu.
+                s.Menus.MainMask = 2u;
+                field.Render(s, null, text);
+                Assert.That(field.BackShown, Is.True);
+                Assert.That(field.BackButton.pickingMode, Is.EqualTo(PickingMode.Position));
+
+                // Clicking Back while blocked (e.g. NameEntry / Saves / Pause) must not send Cancel.
+                Assert.That(field.ClickBackForTest(10.0), Is.True);
+                field.Pump(host, s, blocked: true, now: 10.0);
+                Assert.That(host.IsScanTapBusy(PcMenuRouting.CancelScan), Is.False, "blocked Pump must not send Cancel");
+
+                // If Cancel is already queued/busy (e.g. Esc/MouseBack on the same frame), clicking Back must not queue a second Cancel.
+                host.TapUpdates(PcMenuRouting.CancelScan, 2);
+                Assert.That(field.ClickBackForTest(11.0), Is.True);
+                field.Pump(host, s, blocked: false, now: 11.0);
+                int presses = CountQueuedCancelPresses(host.Input);
+                Assert.That(presses, Is.EqualTo(1), "Back button must not queue a second Cancel while one is already active");
+            }
+            finally
+            {
+                field.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void SphereGridBackButtonRespectsBlockedStatesAndNeverDoubleCancels()
+        {
+            var go = new UnityEngine.GameObject("SphereGrid Back review test");
+            var root = new VisualElement();
+            var grid = new SphereGridView(root);
+            try
+            {
+                var host = go.AddComponent<FFXU.Runtime.GameHost>();
+                host.ForceFocusForTest(true);
+
+                var s = Snap();
+                s.Menus.MainMask = 2u | (1u << FieldMenuView.SphereGridBit);
+                s.SphereGrid.Open = true;
+                grid.Render(s, new UiText(), true);
+                Assert.That(grid.Open, Is.True);
+
+                // While blocked (e.g. Pause/NameEntry/Saves), clicking Back + Pump must NOT send Cancel to the game.
+                grid.ClickBackForTest(10.0);
+                grid.Pump(host, s, blocked: true, now: 10.0);
+                Assert.That(host.IsScanTapBusy(PcMenuRouting.CancelScan), Is.False,
+                    "Sphere Grid Back button must not fire Cancel when Pump is blocked");
+
+                // When unblocked, clicking Back + Pump sends one Cancel.
+                grid.ClickBackForTest(11.0);
+                grid.Pump(host, s, blocked: false, now: 11.0);
+                Assert.That(host.IsScanTapBusy(PcMenuRouting.CancelScan), Is.True,
+                    "Sphere Grid Back button must send Cancel when unblocked");
+
+                // While that Cancel is still busy, clicking Back again after hold window must not queue a second Cancel.
+                grid.ClickBackForTest(12.0);
+                grid.Pump(host, s, blocked: false, now: 12.0);
+                int presses = CountQueuedCancelPresses(host.Input);
+                Assert.That(presses, Is.EqualTo(1), "Sphere Grid Back button must not double-queue Cancel");
+            }
+            finally
+            {
+                grid.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        private static int CountQueuedCancelPresses(FFXU.Runtime.GameInput input)
+        {
+            int presses = 0;
+            bool wasDown = false;
+            long upd = 100;
+            double now = 50.0;
+            for (int step = 0; step < 30; step++)
+            {
+                bool down = input.StepPacedTap(PcMenuRouting.CancelScan, upd++, now, focused: true, paused: false);
+                if (down && !wasDown) presses++;
+                wasDown = down;
+                now += 0.05;
+            }
+            return presses;
+        }
     }
 }

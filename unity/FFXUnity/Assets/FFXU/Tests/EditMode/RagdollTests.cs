@@ -223,6 +223,517 @@ namespace FFXU.Tests
             rig.Destroy();
         }
 
+        // ---- lane B345: the joints about the rest pose (a body that falls curled unfolds) ---------------------------
+
+        /// <summary>
+        /// The humanoid bent the way a low-HP kneel bends it (FFX-2 Rikku's and Yuna's weak pose, or a hit): the spine and
+        /// chest folded forward, the head down, the thighs up, the knees and elbows bent. Returns each bone's local rest
+        /// (the straight humanoid, as <c>BoneDriver</c> keeps it) taken before the bend.
+        /// </summary>
+        private static List<Matrix4x4> Curl(List<Transform> bones)
+        {
+            var rest = new List<Matrix4x4>(bones.Count);
+            foreach (var t in bones) rest.Add(Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+            foreach (var t in bones)
+            {
+                float side = t.localPosition.x < 0 ? -1 : 1;
+                switch (t.name)
+                {
+                    case "spine": t.localRotation = Quaternion.Euler(55, 0, 0); break;
+                    case "chest": t.localRotation = Quaternion.Euler(50, 0, 0); break;
+                    case "neck": t.localRotation = Quaternion.Euler(30, 0, 0); break;
+                    case "thigh": t.localRotation = Quaternion.Euler(-100, 0, 0); break;
+                    case "shin": t.localRotation = Quaternion.Euler(120, 0, 0); break;
+                    case "arm": t.localRotation = Quaternion.Euler(0, 0, side < 0 ? 80 : -80); break;
+                    case "forearm": t.localRotation = Quaternion.Euler(0, side < 0 ? 100 : -100, 0); break;
+                }
+            }
+            return rest;
+        }
+
+        /// <summary>
+        /// The curled humanoid let go and left for <paramref name="seconds"/>: its bend and spread then. On a floor (gravity
+        /// and contacts) or adrift (no gravity, no floor: only the joints themselves can unfold it).
+        /// </summary>
+        private static (float Over, string Worst, float Mean, float Spread, float Stretch, float Fastest, float Lowest, bool FromRest) CurledFall(bool legacy, float seconds,
+            bool floored = true)
+        {
+            bool was = RagdollRig.LegacyFallRest;
+            RagdollRig.LegacyFallRest = legacy;
+            try
+            {
+                using var scene = new Scene();
+                var k = Humanoid();
+                var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+                var holder = new GameObject("holder"); scene.Owned.Add(holder);
+                holder.transform.position = new Vector3(0, 2, 0);
+                if (floored)
+                {
+                    var floor = new GameObject("floor"); scene.Owned.Add(floor);
+                    var box = floor.AddComponent<BoxCollider>(); box.size = new Vector3(400, 10, 400); box.center = new Vector3(0, -5, 0);
+                }
+                var bones = Bones(k, holder.transform, scene);
+                var rest = Curl(bones);
+                var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+                if (!floored) foreach (var part in rig.Parts) if (part.Body != null) part.Body.useGravity = false;
+                var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+                rig.Sample(before, turn);
+                rig.Pose(before, turn, 1f / 30, 50);
+                Physics.SyncTransforms();
+                float most = 0;
+                for (int step = 0; step < (int)(60 * seconds); step++)
+                {
+                    rig.Ease(RagdollClock.Step);
+                    Physics.Simulate(RagdollClock.Step);
+                    if (step % 2 == 1) rig.Stepped();
+                    most = Mathf.Max(most, rig.Stretch());
+                }
+                rig.Bend(out float mean, out _, out _);
+                float over = rig.Over(out int worst);
+                var r = (over, rig.PartName(worst), mean, rig.Spread(), most, rig.Fastest(), rig.Lowest(), rig.FromRest);
+                rig.Destroy();
+                return r;
+            }
+            finally { RagdollRig.LegacyFallRest = was; }
+        }
+
+        [Test]
+        public void ABodyThatFallsCurledUnfoldsTowardsItsRestPose()
+        {
+            // lane B345 (owner, build 171: "rikku's ragdoll when she's on low health stays curled up ... like she has rigor
+            // mortis"): the joints were made about the pose the body fell in, so a low-HP kneel became every joint's rest
+            // and the trunk's 18° kept it folded for good. Made about the rest pose, its limits eased from the fall's, the
+            // body unfolds: the trunk within its limit of the rest pose, the body lying about as long as it stands
+            var now = CurledFall(false, 5f);
+            Debug.Log($"B345 curled fall, joints about the rest pose: most past its limits {now.Over:F1}° ({now.Worst}), mean bend {now.Mean:F1}°, spread {now.Spread:F2}, "
+                + $"stretch {now.Stretch:F2}, fastest {now.Fastest:F2}, lowest {now.Lowest:F2}");
+            Assert.That(now.FromRest, Is.True, "the joints were made about the rest pose");
+            Assert.That(now.Over, Is.LessThan(8f), $"every joint unfolded to within its limits of the rest pose (the solver's give; worst {now.Worst})");
+            Assert.That(now.Spread, Is.GreaterThan(.55f), "it lies out, not balled up (knees and elbows stay at their limits)");
+            Assert.That(now.Stretch, Is.LessThan(1.5f), "no joint pulled apart as it unfolded");
+            Assert.That(now.Fastest, Is.LessThan(4f), "at rest");
+            Assert.That(now.Lowest, Is.InRange(-1.5f, 1.5f), "on the floor");
+        }
+
+        [Test]
+        public void JointsMadeAboutTheFallPoseKeepACurledBodyCurled()
+        {
+            // the cause, kept as a check, with nothing but the joints to act (no gravity, no floor): made about the fall
+            // pose (--ragdoll-rest=fall, the build before B345) the curl is every joint's rest and it stays folded; made
+            // about the rest pose the eased limits unfold it. On a floor the contacts flatten both partly, so the floor
+            // alone can't tell them apart (the self-check's census measures both in the game)
+            var legacy = CurledFall(true, 4f, floored: false);
+            var now = CurledFall(false, 4f, floored: false);
+            Debug.Log($"B345 curled body adrift, joints about the fall pose: most past its limits {legacy.Over:F1}° ({legacy.Worst}), spread {legacy.Spread:F2}; "
+                + $"about the rest pose: {now.Over:F1}° ({now.Worst}), {now.Spread:F2} (stretch {now.Stretch:F2})");
+            Assert.That(legacy.FromRest, Is.False);
+            Assert.That(legacy.Over, Is.GreaterThan(30f), $"about the fall pose the curl stays, well past the joints' limits ({legacy.Worst})");
+            Assert.That(now.Over, Is.LessThan(8f), $"about the rest pose every joint unfolds to within its limits ({now.Worst})");
+            Assert.That(now.Spread, Is.GreaterThan(legacy.Spread), "and it lies longer");
+            Assert.That(now.Stretch, Is.LessThan(1.5f), "no joint pulled apart as it unfolded");
+        }
+
+        [Test]
+        public void TheFallPoseNeverStartsOutsideAJointsLimits()
+        {
+            // the curled pose is past the plan's limits about the rest pose: they start wide enough to hold it (no snap at the
+            // fall) and narrow to the plan's over the ease time
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var rest = Curl(bones);
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            Assert.That(rig.FromRest && rig.Easing, Is.True, "a curled fall eases its limits");
+            rig.Bend(out _, out _, out float bentMost);
+            int widened = 0;
+            for (int b = 0; b < rig.Parts.Length; b++)
+            {
+                var joint = rig.Parts[b].Joint;
+                if (joint == null) continue;
+                var delta = Quaternion.Inverse(rig.Parts[b].RestTurn)
+                    * (Quaternion.Inverse(rig.Parts[plan.Bodies[b].Parent].Body.rotation) * rig.Parts[b].Body.rotation);
+                RagdollRig.SwingTwist(delta, joint.axis, out float swing, out float twist);
+                Assert.That(joint.angularYLimit.limit, Is.GreaterThanOrEqualTo(Mathf.Min(swing, 177f) - 1e-3f), $"body {b}: swing holds the fall's {swing:F0}°");
+                Assert.That(joint.highAngularXLimit.limit, Is.GreaterThanOrEqualTo(Mathf.Min(twist, 177f) - 1e-3f), $"body {b}: twist holds the fall's {twist:F0}°");
+                if (joint.angularYLimit.limit > plan.Bodies[b].Swing + 1e-3f || joint.highAngularXLimit.limit > plan.Bodies[b].Twist + 1e-3f) widened++;
+            }
+            Assert.That(widened, Is.GreaterThan(0), $"some joint widened (bent at most {bentMost:F0}°)");
+            // the bones were left as they were drawn
+            Assert.That(bones.First(t => t.name == "spine").localRotation.eulerAngles.x, Is.EqualTo(55f).Within(.01f));
+            for (int i = 0; i < 80; i++) rig.Ease(RagdollClock.Step);
+            Assert.That(rig.Easing, Is.False);
+            for (int b = 0; b < rig.Parts.Length; b++)
+                if (rig.Parts[b].Joint is { } j)
+                {
+                    Assert.That(j.angularYLimit.limit, Is.EqualTo(plan.Bodies[b].Swing).Within(1e-3f), $"body {b} swing back to the plan's");
+                    Assert.That(j.highAngularXLimit.limit, Is.EqualTo(plan.Bodies[b].Twist).Within(1e-3f), $"body {b} twist back to the plan's");
+                }
+            rig.Destroy();
+        }
+
+        [Test]
+        public void AStraightFallAboutTheRestPoseEasesNothing()
+        {
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var rest = new List<Matrix4x4>();
+            foreach (var t in bones) rest.Add(Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            Assert.That(rig.FromRest, Is.True);
+            Assert.That(rig.Easing, Is.False, "no joint is past its limits at the rest pose");
+            rig.Bend(out float mean, out _, out float most);
+            Assert.That(most, Is.LessThan(.5f), "at the rest pose no joint is bent");
+            Assert.That(rig.Spread(), Is.EqualTo(1f).Within(.01f));
+            rig.Destroy();
+        }
+
+        // ---- lane B345: under water --------------------------------------------------------------------------------
+
+        [Test]
+        public void TheMediumComesFromTheBattlesOwnUnderwaterFlag()
+        {
+            // the battle's own flag (FXBV header byte 50, bit 1: MsBattleWater), the one the underwater look reads; never a room list
+            Assert.That(RagdollMedium.For(-1).Water, Is.False, "an older library without the bits: air");
+            Assert.That(RagdollMedium.For(0).Water, Is.False, "a dry battle");
+            Assert.That(RagdollMedium.For(FFXU.Runtime.UI.Battle.BattleView.WaterBattle).Water, Is.True, "an underwater battle");
+            Assert.That(RagdollMedium.For(FFXU.Runtime.UI.Battle.BattleView.WaterBattle | FFXU.Runtime.UI.Battle.BattleView.WaterMap).Water, Is.True);
+            Assert.That(RagdollMedium.For(FFXU.Runtime.UI.Battle.BattleView.WaterField).Water, Is.False, "the field's water bit alone is no underwater battle");
+            Assert.That(RagdollMedium.For(FFXU.Runtime.UI.Battle.BattleView.WaterEvent | FFXU.Runtime.UI.Battle.BattleView.WaterMap).Water, Is.False);
+            Assert.That(RagdollMedium.For(0, "water").Water, Is.True, "--ragdoll-medium=water");
+            Assert.That(RagdollMedium.For(FFXU.Runtime.UI.Battle.BattleView.WaterBattle, "air").Water, Is.False, "--ragdoll-medium=air");
+            Assert.That(RagdollMedium.For(FFXU.Runtime.UI.Battle.BattleView.WaterBattle, "auto").Water, Is.True, "anything else: the flag");
+            // under water: much more drag, almost no weight, a drift that fades out, a hover height off the floor
+            var air = RagdollMedium.Air; var water = RagdollMedium.Under;
+            Assert.That(water.LinearDamping, Is.GreaterThan(3 * air.LinearDamping));
+            Assert.That(water.AngularDamping, Is.GreaterThan(air.AngularDamping));
+            Assert.That(water.Weight, Is.InRange(0f, .1f), "near-neutral buoyancy");
+            Assert.That(water.Hover, Is.InRange(.4f, 1.2f), "the hips float about a body's height off the floor");
+            Assert.That(water.Fade(0), Is.EqualTo(1f));
+            Assert.That(water.Fade(water.Settle), Is.EqualTo(0f), "the drift is gone once settled");
+            Assert.That(water.Settle, Is.LessThan(15f), "it settles well before a battle ends");
+            Assert.That(air.Lift(0, 0, 18, 0, RagdollDirector.Gravity), Is.EqualTo(0f), "air adds nothing to gravity");
+        }
+
+        /// <summary>The straight humanoid let go at <paramref name="height"/> through <paramref name="medium"/>, the director's float applied each step.</summary>
+        private static (float Hips, float Lowest, float Fastest, float Drift, float LowestEver, float HighestEver) Floated(in RagdollMedium medium, float height,
+            float seconds, int seed = 0)
+        {
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            holder.transform.position = new Vector3(0, height, 0);
+            holder.transform.rotation = Quaternion.Euler(0, 30, 80);
+            var floor = new GameObject("floor"); scene.Owned.Add(floor);
+            var box = floor.AddComponent<BoxCollider>(); box.size = new Vector3(400, 10, 400); box.center = new Vector3(0, -5, 0);
+            var bones = Bones(k, holder.transform, scene);
+            var rest = new List<Matrix4x4>();
+            foreach (var t in bones) rest.Add(Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            rig.SetMedium(medium);
+            var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+            rig.Sample(before, turn);
+            rig.Pose(before, turn, 1f / 30, 50);
+            Physics.SyncTransforms();
+            var body = new RagdollBody { Battler = seed, Rig = rig };
+            var start = rig.Hips(1); start.y = 0;
+            float lowestEver = float.MaxValue, highestEver = float.MinValue;
+            for (int step = 0; step < (int)(60 * seconds); step++)
+            {
+                body.Age += RagdollClock.Step;
+                rig.Ease(RagdollClock.Step);
+                if (medium.Water) RagdollDirector.Float(body, rig, medium, rig.Parts[0].Body.position.y);
+                Physics.Simulate(RagdollClock.Step);
+                if (step % 2 == 1) rig.Stepped();
+                if (step > 60) { lowestEver = Mathf.Min(lowestEver, rig.Lowest()); highestEver = Mathf.Max(highestEver, rig.Parts[0].Body.position.y); }
+            }
+            rig.Stepped(); rig.Stepped();
+            var end = rig.Hips(1); var flat = end; flat.y = 0;
+            var r = (end.y, rig.Lowest(), rig.Fastest(), (flat - start).magnitude, lowestEver, highestEver);
+            rig.Destroy();
+            return r;
+        }
+
+        [Test]
+        public void UnderWaterABodyFloatsDriftsAndSettlesInsteadOfFallingToTheFloor()
+        {
+            // lane B345 (owner, build 168: "underwater ragdolls should like float around kinda like they're in space")
+            float size = 18;
+            var water = Floated(RagdollMedium.Under, 6, 14f);
+            var air = Floated(RagdollMedium.Air, 6, 4f);
+            Debug.Log($"B345 under water: hips {water.Hips:F1} above the floor, lowest {water.Lowest:F1} (lowest after the first second {water.LowestEver:F1}, "
+                + $"hips at most {water.HighestEver:F1}), fastest {water.Fastest:F2}, drifted {water.Drift:F1}; in air: hips {air.Hips:F1}, lowest {air.Lowest:F1}");
+            Assert.That(air.Lowest, Is.InRange(-1.5f, 1.5f), "in air it lies on the floor");
+            Assert.That(water.Lowest, Is.GreaterThan(1.5f), "under water it hangs off the floor");
+            float rest = RagdollMedium.Under.RestHeight(size, 0, RagdollDirector.Gravity);
+            Assert.That(water.Hips, Is.EqualTo(rest).Within(.1f * size), "at the height the spring and what is left of its weight hold it");
+            Assert.That(water.HighestEver, Is.LessThan(1.6f * size), "never floats up out of the battle");
+            Assert.That(water.Drift, Is.InRange(1f, .5f * size), "it drifted a little, and stayed near where it fell");
+            Assert.That(water.Fastest, Is.LessThan(1.2f), "settled once the drift has faded");
+        }
+
+        [Test]
+        public void UnderWaterABodySettlesAtTheHeightItsWeightLeavesItWhateverItsSize()
+        {
+            // lane B345 review: the settled band is about where the body really rests (the spring's target less the droop
+            // of its 4% weight, ~2.4 units), so a small model settles and sleeps too; once settled it stays so at the edge
+            var w = RagdollMedium.Under; float g = RagdollDirector.Gravity;
+            foreach (float size in new[] { 8f, 12f, 18f, 30f })
+            {
+                float rest = w.RestHeight(size, 0, g);
+                Assert.That(w.Lift(rest, 0, size, 0, g), Is.EqualTo(0f).Within(1e-3f), $"size {size}: no net force where it rests");
+                Assert.That(w.Settled(false, rest, 0, size, 0, g), Is.True, $"size {size}: settles where it rests");
+                Assert.That(w.Settled(false, w.HoverHeight(size, 0) + .2f * size, 0, size, 0, g), Is.False, $"size {size}: not settled well off it");
+                float edge = rest + .25f * size;
+                Assert.That(w.Settled(false, edge, 0, size, 0, g), Is.False, $"size {size}: does not settle at the band's edge");
+                Assert.That(w.Settled(true, edge, 0, size, 0, g), Is.True, $"size {size}: once settled, stays so at the edge");
+                Assert.That(w.Settled(true, rest, .3f * size, size, 0, g), Is.False, $"size {size}: woken by a push");
+            }
+        }
+
+        [Test]
+        public void TheLowHpRuleSplitsATurnIntoSwingAndTwistAsTheJointLimitsIt()
+        {
+            // lane B345 review: a turn is measured as the joint limits it (twist about its axis, swing of the rest), so a
+            // trunk 20° past its swing limit reads 20° past, not 20 less its twist limit
+            var axis = Vector3.up;
+            RagdollRig.SwingTwist(Quaternion.AngleAxis(50, Vector3.right), axis, out float swing, out float twist);
+            Assert.That(swing, Is.EqualTo(50f).Within(.01f)); Assert.That(twist, Is.EqualTo(0f).Within(.01f));
+            RagdollRig.SwingTwist(Quaternion.AngleAxis(70, axis), axis, out swing, out twist);
+            Assert.That(swing, Is.EqualTo(0f).Within(.01f)); Assert.That(twist, Is.EqualTo(70f).Within(.01f));
+            var both = Quaternion.AngleAxis(40, Vector3.forward) * Quaternion.AngleAxis(30, axis);
+            RagdollRig.SwingTwist(both, axis, out swing, out twist);
+            Assert.That(swing, Is.EqualTo(40f).Within(.01f)); Assert.That(twist, Is.EqualTo(30f).Within(.01f));
+            // the negative of a quaternion is the same turn
+            var neg = new Quaternion(-both.x, -both.y, -both.z, -both.w);
+            RagdollRig.SwingTwist(neg, axis, out float s2, out float t2);
+            Assert.That(s2, Is.EqualTo(40f).Within(.01f)); Assert.That(t2, Is.EqualTo(30f).Within(.01f));
+        }
+
+        [Test]
+        public void BodiesUnderWaterFloatAtDifferentHeightsSoTheyNeverStack()
+        {
+            var size = 18f;
+            // each body lying gets the smallest number free, whoever the fighters are (Tidus, Kimahri and Rikku are
+            // battlers 0, 3 and 6: by battler they would all float at one height)
+            var bodies = new List<RagdollBody>();
+            for (int i = 0; i < 3; i++) bodies.Add(new RagdollBody { Battler = 3 * i, Seed = RagdollDirector.FreeSeed(bodies) });
+            Assert.That(bodies.Select(x => x.Seed), Is.EqualTo(new[] { 0, 1, 2 }));
+            bodies.RemoveAt(1);
+            Assert.That(RagdollDirector.FreeSeed(bodies), Is.EqualTo(1), "a revived body's number goes to the next to fall");
+            var heights = bodies.Select(x => RagdollMedium.Under.HoverHeight(size, x.Seed)).Append(RagdollMedium.Under.HoverHeight(size, 1)).ToArray();
+            Assert.That(heights.Distinct().Count(), Is.EqualTo(3), "the three afloat at once at three heights");
+            Assert.That(heights.Max() - heights.Min(), Is.GreaterThanOrEqualTo(.2f * size - 1e-3f), "a tenth of a body apart");
+            Assert.That(RagdollMedium.Air.HoverHeight(size, 1), Is.EqualTo(0f));
+            // the drift differs per body, and is smooth (no jump from one step to the next)
+            var d0 = RagdollMedium.Under.DriftAt(3, 0); var d1 = RagdollMedium.Under.DriftAt(3, 1);
+            Assert.That((d0 - d1).magnitude, Is.GreaterThan(1e-3f));
+            Assert.That((RagdollMedium.Under.DriftAt(3 + RagdollClock.Step, 0) - d0).magnitude, Is.LessThan(.01f));
+        }
+
+        [Test]
+        public void FloatingAndEasingAllocateNothing()
+        {
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            holder.transform.position = new Vector3(0, 6, 0);
+            var bones = Bones(k, holder.transform, scene);
+            var rest = Curl(bones);
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            rig.SetMedium(RagdollMedium.Under);
+            var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+            rig.Sample(before, turn);
+            rig.Pose(before, turn, 1f / 30, 50);
+            var body = new RagdollBody { Battler = 1, Rig = rig };
+            var medium = RagdollMedium.Under;
+            // warm once, then none
+            rig.Ease(RagdollClock.Step); RagdollDirector.Float(body, rig, medium, 6);
+            Allocations.None("easing the limits and floating, a step", () =>
+            {
+                body.Age += RagdollClock.Step;
+                rig.Ease(RagdollClock.Step);
+                RagdollDirector.Float(body, rig, medium, rig.Parts[0].Body.position.y);
+                rig.Bend(out _, out _, out _);
+            });
+            rig.Destroy();
+        }
+
+        [Test]
+        public void RestPoseAppliesAndRestoresBoneScaleForScaledAndMirroredBones()
+        {
+            // B345 review: RestPlaces must apply each bone's rest localScale and restore the fall pose's localScale.
+            // A non-unit localScale in the fall pose (e.g. a squashed/scaled bone) must not corrupt RestSpread,
+            // and a negative-determinant rest matrix (decomposed by StateView3D.Pose into Rotation * (-|S|)) must
+            // apply its negative Scale too so child positions are not flipped upside down.
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+
+            var baseHolder = new GameObject("base"); scene.Owned.Add(baseHolder);
+            var baseBones = Bones(k, baseHolder.transform, scene);
+            var rest = new List<Matrix4x4>(baseBones.Count);
+            foreach (var t in baseBones) rest.Add(Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+            var baseRig = new RagdollRig(plan, baseBones, baseHolder.transform, false, 70, null, rest);
+            float expectedSpread = baseRig.RestSpread;
+            baseRig.Destroy();
+
+            // 1. Fall pose has scaled thighs and spine (while rest is unit scale): RestSpread must match the true rest
+            // pose and the fall pose's localScale must be restored afterwards.
+            var holder = new GameObject("scaled-fall"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var fallThighScale = new Vector3(1f, 0.25f, 1f);
+            var fallSpineScale = new Vector3(1f, 0.25f, 1f);
+            foreach (var t in bones.Where(t => t.name == "thigh")) t.localScale = fallThighScale;
+            var spine = bones.First(t => t.name == "spine");
+            spine.localScale = fallSpineScale;
+
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            Assert.That(rig.FromRest, Is.True);
+            Assert.That(rig.RestSpread, Is.EqualTo(expectedSpread).Within(1e-3f),
+                "fall-pose localScale must not distort the rest pose's RestSpread");
+            foreach (var t in bones.Where(t => t.name == "thigh"))
+                Assert.That(t.localScale, Is.EqualTo(fallThighScale), "fall-pose thigh localScale restored");
+            Assert.That(spine.localScale, Is.EqualTo(fallSpineScale), "fall-pose spine localScale restored");
+            rig.Destroy();
+
+            // 2. A single-axis mirrored rest matrix (-1, 1, 1) on spine: StateView3D.Pose decomposes it into a 180° X
+            // rotation paired with scale (-1, -1, -1). Applying Rotation without Scale flips the upper body upside down
+            // onto the hips and shrinks RestSpread; applying Scale keeps the upper body upright.
+            var mirrorHolder = new GameObject("mirrored-rest"); scene.Owned.Add(mirrorHolder);
+            var mirrorBones = Bones(k, mirrorHolder.transform, scene);
+            int spineIdx = mirrorBones.FindIndex(t => t.name == "spine");
+            var mirroredRest = new List<Matrix4x4>(rest);
+            mirroredRest[spineIdx] = Matrix4x4.TRS(mirrorBones[spineIdx].localPosition, Quaternion.identity, new Vector3(-1f, 1f, 1f));
+            var mirrorRig = new RagdollRig(plan, mirrorBones, mirrorHolder.transform, false, 70, null, mirroredRest);
+            Assert.That(mirrorRig.FromRest, Is.True);
+            Assert.That(mirrorRig.RestSpread, Is.EqualTo(expectedSpread).Within(0.1f),
+                "mirrored rest matrix must keep its paired negative Scale during RestPlaces");
+            Assert.That(mirrorBones[spineIdx].localScale, Is.EqualTo(Vector3.one), "original fall localScale restored");
+            mirrorRig.Destroy();
+        }
+
+        [Test]
+        public void WideningSplitsSwingAndTwistAndEasingWakesSleepingBodies()
+        {
+            // B345 review: Widen() must widen SwingFrom from the fall pose's swing and TwistFrom from its twist
+            // independently (matching Over() and PhysX's ConfigurableJoint limits), rather than widening TwistFrom
+            // by the full swing angle and allowing limbs/spine to corkscrew during the ease window. Easing must also
+            // wake sleeping bodies so narrowing limits still unfold a body that settled gently early.
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var holder = new GameObject("holder"); scene.Owned.Add(holder);
+            var bones = Bones(k, holder.transform, scene);
+            var rest = new List<Matrix4x4>(bones.Count);
+            foreach (var t in bones) rest.Add(Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale));
+
+            // Bend a shin 100° at the knee (pure swing around X, ~0° twist about the vertical shin axis).
+            int bentBody = Array.FindIndex(plan.Bodies, b => b.Parent >= 0 && bones[b.Lead].name == "shin");
+            Assert.That(bentBody, Is.GreaterThan(0), "plan has a jointed shin body");
+            bones[plan.Bodies[bentBody].Lead].localRotation = Quaternion.Euler(100f, 0f, 0f);
+            var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+            Assert.That(rig.FromRest && rig.Easing, Is.True);
+            var joint = rig.Parts[bentBody].Joint!;
+            var bodyPlan = plan.Bodies[bentBody];
+            Assert.That(joint.angularYLimit.limit, Is.GreaterThan(bodyPlan.Swing + 30f),
+                "swing limit widened to hold the 100° knee bend");
+            Assert.That(joint.highAngularXLimit.limit, Is.LessThanOrEqualTo(bodyPlan.Twist + 10f),
+                $"pure swing bend must not widen twist limit (expected near {bodyPlan.Twist}°, got {joint.highAngularXLimit.limit:F1}°)");
+
+            // Force every part to sleep mid-ease (adrift, no gravity) and verify Ease wakes them so limits unfold the rig.
+            foreach (var part in rig.Parts) part.Body.useGravity = false;
+            var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+            rig.Sample(before, turn);
+            rig.Pose(before, turn, 1f / 30, 50);
+            Physics.SyncTransforms();
+            for (int step = 0; step < 15; step++) { rig.Ease(RagdollClock.Step); Physics.Simulate(RagdollClock.Step); }
+            foreach (var part in rig.Parts) { part.Body.linearVelocity = Vector3.zero; part.Body.angularVelocity = Vector3.zero; part.Body.Sleep(); }
+            Assert.That(rig.Easing, Is.True, "still mid-ease when put to sleep");
+            for (int step = 0; step < 60 * 3; step++) { rig.Ease(RagdollClock.Step); Physics.Simulate(RagdollClock.Step); }
+            Assert.That(rig.Over(out int worst), Is.LessThan(10f), $"sleeping body woke and unfolded during ease (worst {rig.PartName(worst)})");
+            rig.Destroy();
+        }
+
+        [Test]
+        public void RestHeightStaysNonNegativeAndTwoUnderwaterBodiesSettleAndTearDownCleanly()
+        {
+            // B345 review: RestHeight must never go negative for small models (negative rest height is below the floor
+            // and leaves Settled unreachable), and a second body dying while a first is settling must take a distinct
+            // seed, stay finite, and leave no active bodies in PhysX when torn down awake.
+            var w = RagdollMedium.Under; float g = RagdollDirector.Gravity;
+            Assert.That(w.RestHeight(2f, 0, g), Is.GreaterThanOrEqualTo(0f), "small model rest height stays at or above the floor");
+
+            using var scene = new Scene();
+            var k = Humanoid();
+            var plan = RagdollPlan.Build(k.Parents.ToArray(), k.Bind, k.Skin, 18f);
+            var floor = new GameObject("floor"); scene.Owned.Add(floor);
+            var box = floor.AddComponent<BoxCollider>(); box.size = new Vector3(400, 10, 400); box.center = new Vector3(0, -5, 0);
+
+            RagdollBody Spawn(string name, Vector3 at, List<RagdollBody> active)
+            {
+                var holder = new GameObject(name); scene.Owned.Add(holder);
+                holder.transform.position = at;
+                var bones = Bones(k, holder.transform, scene);
+                var rest = Curl(bones);
+                var rig = new RagdollRig(plan, bones, holder.transform, false, 70, null, rest);
+                rig.SetMedium(w);
+                var before = new Vector3[plan.Bodies.Length]; var turn = new Quaternion[plan.Bodies.Length];
+                rig.Sample(before, turn);
+                rig.Pose(before, turn, 1f / 30, 50);
+                Physics.SyncTransforms();
+                return new RagdollBody { Battler = active.Count, Rig = rig, Floor = 0f, Seed = RagdollDirector.FreeSeed(active) };
+            }
+
+            var bodies = new List<RagdollBody>();
+            var first = Spawn("first", new Vector3(-20, 6, 0), bodies);
+            bodies.Add(first);
+            // Step first body halfway through settle (4 s), then second body dies while first is still settling.
+            for (int step = 0; step < 60 * 4; step++)
+            {
+                first.Age += RagdollClock.Step;
+                first.Rig!.Ease(RagdollClock.Step);
+                RagdollDirector.Float(first, first.Rig, w, first.Rig.Parts[0].Body.position.y - first.Floor);
+                Physics.Simulate(RagdollClock.Step);
+                Assert.That(first.Rig.Validate(), Is.True);
+            }
+            var second = Spawn("second", new Vector3(20, 6, 0), bodies);
+            bodies.Add(second);
+            Assert.That(second.Seed, Is.Not.EqualTo(first.Seed), "second body takes a distinct hover seed");
+            for (int step = 0; step < 60 * 2; step++)
+            {
+                foreach (var b in bodies)
+                {
+                    b.Age += RagdollClock.Step;
+                    b.Rig!.Ease(RagdollClock.Step);
+                    RagdollDirector.Float(b, b.Rig, w, b.Rig.Parts[0].Body.position.y - b.Floor);
+                }
+                Physics.Simulate(RagdollClock.Step);
+                foreach (var b in bodies) Assert.That(b.Rig!.Validate(), Is.True);
+            }
+            // Lowering the floor while a body is settled must drop its Floor, unsettle it, and wake its rigidbodies.
+            first.Settled = true;
+            foreach (var part in first.Rig!.Parts) part.Body.Sleep();
+            RagdollDirector.LowerFloor(bodies, -4f);
+            Assert.That(first.Floor, Is.EqualTo(-4f));
+            Assert.That(first.Settled, Is.False, "lowering the floor unsettles a settled underwater body");
+            Assert.That(first.Rig.Parts.Any(p => !p.Body.IsSleeping()), Is.True, "lowering the floor wakes the rig");
+
+            // Battle/room end while both bodies are awake and drifting: teardown removes both from PhysX immediately.
+            var firstPos = first.Rig!.Parts[0].Body.position;
+            var secondPos = second.Rig!.Parts[0].Body.position;
+            foreach (var b in bodies) { AllFinite(b.Rig!, "awake underwater teardown"); b.Rig!.Destroy(); b.Rig = null; }
+            Physics.SyncTransforms();
+            Assert.That(Physics.OverlapSphere(firstPos, 30f).All(c => c == box), Is.True, "first body removed from PhysX");
+            Assert.That(Physics.OverlapSphere(secondPos, 30f).All(c => c == box), Is.True, "second body removed from PhysX");
+        }
+
         // ---- time: physics on the game's clock ----------------------------------------------------------------------
 
         /// <summary>

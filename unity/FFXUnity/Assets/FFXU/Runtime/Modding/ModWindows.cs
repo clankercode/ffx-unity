@@ -39,16 +39,29 @@ namespace FFXU.Modding
             internal TextElement Pin;
             /// <summary>The window's size when it was last laid out (0 before the first layout).</summary>
             internal float W, H;
+            /// <summary>Lane B349: temporally eased avoidance offset in the parent layer's local coordinates.</summary>
+            internal Vector2 AvoidOffset;
+            internal Vector2 AppliedAvoidOffset;
+            internal bool AvoidPlaced;
+            internal bool HasAppliedAvoid;
+            internal Rect PlacedLocal;
         }
 
         private readonly ModHost _host;
         private readonly Dictionary<ModWindow, View> _views = new Dictionary<ModWindow, View>();
         private readonly List<ModWindow> _gone = new List<ModWindow>();
         private readonly Dictionary<string, Texture2D> _images = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
+        private readonly List<HudKeepOut> _keepOuts = new List<HudKeepOut>(32);
+        private readonly HudKeepOut[] _keepOutArr = new HudKeepOut[32];
+        private readonly List<Rect> _placedAnchored = new List<Rect>(8);
+        private readonly List<Rect> _placedFollow = new List<Rect>(16);
         private VisualElement _safe, _full;
         private int _version = -1;
         private bool _hidden;
         private View _hover;
+        private double _lastNow = double.NaN;
+        private float _frameMotion = 1f;
+        private int _anchoredShown;
 
         /// <summary>The windows shown now (for the self-test).</summary>
         internal int Shown { get; private set; }
@@ -80,32 +93,183 @@ namespace FFXU.Modding
         /// <param name="hidden">FFXU's overlays are hidden (the Esc menu, a movie, the map, a save screen, the name entry).</param>
         internal void Tick(Snapshot s, bool hidden, bool battle, bool gameMenu)
         {
+            double now = Time.realtimeSinceStartupAsDouble;
+            TickAnchored(s, hidden, battle, gameMenu, now, false);
+            TickFollow(s, hidden, battle, gameMenu, null);
+        }
+
+        /// <summary>
+        /// Lane B349 pass 1 (before <see cref="ModHudView"/>): updates screen-anchored windows (such as the left-side
+        /// encounter counter and capture helper panel), avoiding standing HUD chrome (minimap, FPS HUD, booster badges,
+        /// battle HUD) and earlier anchored windows with the shared smooth <see cref="HudAvoidance"/> rule.
+        /// </summary>
+        internal void TickAnchored(Snapshot s, bool hidden, bool battle, bool gameMenu, double now, bool paused)
+        {
             if (!Attach()) return;
             _hidden = hidden;
+            double dt = 0.0;
+            if (!double.IsNaN(_lastNow)) dt = paused ? 0.0 : Math.Max(0.0, Math.Min(0.25, now - _lastNow));
+            _lastNow = now;
+            _frameMotion = HudAvoidance.EaseAlpha(dt);
+
             if (_version != _host.WindowsVersion) Relist();
             int shown = 0;
+            _placedAnchored.Clear();
             var windows = _host.Windows;
             for (int i = 0; i < windows.Count; i++)
             {
                 var w = windows[i];
-                if (!_views.TryGetValue(w, out var v)) continue;
+                if (w.Follow >= 0 || !_views.TryGetValue(w, out var v)) continue;
                 bool want = !hidden && Wanted(w.Show, battle, gameMenu);
-                if (want && w.Follow >= 0 && IsBarWindowSuppressed(w)) want = false;
                 if (want && w.LayoutDirty) Layout(v);
                 if (want && w.Dirty) Content(v);
-                if (want && w.Follow >= 0) want = Follow(v, s);
-                else if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
+                if (want && w.Anchor == ModAnchor.UnderMinimap) UnderMinimap(v);
                 if (want != v.Shown)
                 {
                     v.Shown = want;
                     v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None;
-                    if (!want) HidePin(v);
+                    if (!want) { v.AvoidPlaced = false; v.AvoidOffset = default; v.HasAppliedAvoid = false; v.AppliedAvoidOffset = default; v.PlacedLocal = default; }
+                    SyncHover();
+                }
+                if (want)
+                {
+                    if (w.AvoidHud)
+                    {
+                        AvoidAnchored(v, battle);
+                    }
+                    else
+                    {
+                        var wb = v.Root.worldBound;
+                        if (wb.width > 1f && wb.height > 1f) _placedAnchored.Add(wb);
+                    }
+                    shown++;
+                }
+            }
+            _anchoredShown = shown;
+        }
+
+        /// <summary>
+        /// Lane B349 pass 2 (after <see cref="ModHudView"/>): places battler-following windows (<c>ronso-hint</c>,
+        /// <c>encounters</c> HP bars, user follow windows), smoothly avoiding battle HUD, anchored mod windows,
+        /// <see cref="ModHudView"/> boss/fiend bars, and earlier follow windows.
+        /// </summary>
+        internal void TickFollow(Snapshot s, bool hidden, bool battle, bool gameMenu, ModHudView hudView)
+        {
+            if (!Attach()) return;
+            int shown = _anchoredShown;
+            _placedFollow.Clear();
+            var windows = _host.Windows;
+            for (int i = 0; i < windows.Count; i++)
+            {
+                var w = windows[i];
+                if (w.Follow < 0 || !_views.TryGetValue(w, out var v)) continue;
+                bool want = !hidden && Wanted(w.Show, battle, gameMenu);
+                if (want && IsBarWindowSuppressed(w)) want = false;
+                if (want && w.LayoutDirty) Layout(v);
+                if (want && w.Dirty) Content(v);
+                if (want) want = Follow(v, s, battle, hudView);
+                if (want != v.Shown)
+                {
+                    v.Shown = want;
+                    v.Root.style.display = want ? DisplayStyle.Flex : DisplayStyle.None;
+                    if (!want) { HidePin(v); v.AvoidPlaced = false; v.AvoidOffset = default; }
                     SyncHover();
                 }
                 if (want) shown++;
             }
             Shown = shown;
             Keys();
+        }
+
+        /// <summary>
+        /// Lane B349: appends live keep-out rectangles of all shown screen-anchored mod windows in
+        /// <paramref name="dstLayer"/>'s local coordinates so fiend bars and follow windows smoothly avoid them.
+        /// </summary>
+        internal void CollectAnchoredKeepOuts(VisualElement dstLayer, List<HudKeepOut> into)
+        {
+            if (dstLayer == null || into == null) return;
+            var windows = _host.Windows;
+            for (int i = 0; i < windows.Count; i++)
+            {
+                var w = windows[i];
+                if (w.Follow >= 0 || !_views.TryGetValue(w, out var v) || !v.Shown) continue;
+                if (!HudAvoidance.TryElementRect(v.Root, dstLayer, out Rect r)) continue;
+                HudAvoidDir dir = w.Anchor switch
+                {
+                    ModAnchor.TopLeft or ModAnchor.Left or ModAnchor.BottomLeft => HudAvoidDir.Right,
+                    ModAnchor.TopRight or ModAnchor.Right or ModAnchor.BottomRight or ModAnchor.UnderMinimap => HudAvoidDir.Left,
+                    ModAnchor.Top => HudAvoidDir.Down,
+                    ModAnchor.Bottom => HudAvoidDir.Up,
+                    _ => HudAvoidDir.Vertical,
+                };
+                into.Add(new HudKeepOut(r, dir, screenEdge: dir != HudAvoidDir.Vertical));
+            }
+        }
+
+        internal static Rect AnchoredBaseRect(ModAnchor anchor, Rect layoutRect)
+        {
+            bool under = anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)anchor % 3, row = under ? 0 : (int)anchor / 3;
+            float bx = layoutRect.x - (col == 1 ? layoutRect.width * 0.5f : 0f);
+            float by = layoutRect.y - (row == 1 ? layoutRect.height * 0.5f : 0f);
+            return new Rect(bx, by, layoutRect.width, layoutRect.height);
+        }
+
+        internal static Translate AnchoredTranslate(ModAnchor anchor, Vector2 size, Vector2 offset)
+        {
+            bool under = anchor == ModAnchor.UnderMinimap;
+            int col = under ? 0 : (int)anchor % 3, row = under ? 0 : (int)anchor / 3;
+            Length tx = col == 1
+                ? (Mathf.Abs(offset.x) < 0.01f ? Length.Percent(-50) : new Length(-size.x * 0.5f + offset.x))
+                : new Length(offset.x);
+            Length ty = row == 1
+                ? (Mathf.Abs(offset.y) < 0.01f ? Length.Percent(-50) : new Length(-size.y * 0.5f + offset.y))
+                : new Length(offset.y);
+            return new Translate(tx, ty);
+        }
+
+        private void AvoidAnchored(View v, bool battle)
+        {
+            var w = v.Window;
+            var layer = w.Full ? _full : _safe;
+            if (layer == null || layer.layout.width <= 1f || layer.layout.height <= 1f) return;
+            // v.Root.layout is the un-translated Yoga rect in layer-local coordinates (never mutates when style.translate changes).
+            var ly = v.Root.layout;
+            if (float.IsNaN(ly.width) || float.IsNaN(ly.height) || ly.width <= 1f || ly.height <= 1f) return;
+
+            var baseRect = AnchoredBaseRect(w.Anchor, ly);
+            _keepOuts.Clear();
+            HudAvoidance.CollectChromeKeepOuts(layer, battle, includeMinimap: w.Anchor != ModAnchor.UnderMinimap, _keepOuts);
+            for (int i = 0; i < _placedAnchored.Count; i++)
+                _keepOuts.Add(new HudKeepOut(layer.WorldToLocal(_placedAnchored[i]), HudAvoidDir.Down, screenEdge: false));
+
+            int kc = Math.Min(_keepOuts.Count, _keepOutArr.Length);
+            for (int i = 0; i < kc; i++) _keepOutArr[i] = _keepOuts[i];
+
+            const float inset = 8f, gap = 8f;
+            float margin = HudAvoidance.DefaultMargin(gap);
+            var viewport = new Rect(inset, inset, Math.Max(0f, layer.layout.width - 2f * inset), Math.Max(0f, layer.layout.height - 2f * inset));
+            Vector2 targetOff = HudAvoidance.Resolve(baseRect, new ReadOnlySpan<HudKeepOut>(_keepOutArr, 0, kc),
+                viewport, gap, margin, v.AvoidOffset.y, v.AvoidPlaced);
+            Vector2 newOff = HudAvoidance.StepOffset(v.AvoidOffset, targetOff, v.AvoidPlaced, _frameMotion);
+            if (Mathf.Abs(newOff.x - targetOff.x) < 0.05f) newOff.x = targetOff.x;
+            if (Mathf.Abs(newOff.y - targetOff.y) < 0.05f) newOff.y = targetOff.y;
+            var clamped = HudAvoidance.ClampToViewport(new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height), viewport);
+            newOff = new Vector2(clamped.x - baseRect.x, clamped.y - baseRect.y);
+
+            bool settledDiff = newOff == targetOff
+                && (Mathf.Abs(newOff.x - v.AppliedAvoidOffset.x) > 1e-4f || Mathf.Abs(newOff.y - v.AppliedAvoidOffset.y) > 1e-4f);
+            if (!v.HasAppliedAvoid || settledDiff
+                || Mathf.Abs(newOff.x - v.AppliedAvoidOffset.x) > 0.05f || Mathf.Abs(newOff.y - v.AppliedAvoidOffset.y) > 0.05f)
+            {
+                v.Root.style.translate = AnchoredTranslate(w.Anchor, new Vector2(ly.width, ly.height), newOff);
+                v.AppliedAvoidOffset = newOff;
+                v.HasAppliedAvoid = true;
+            }
+            v.AvoidOffset = newOff;
+            v.AvoidPlaced = true;
+            v.PlacedLocal = new Rect(baseRect.x + newOff.x, baseRect.y + newOff.y, baseRect.width, baseRect.height);
+            _placedAnchored.Add(layer.LocalToWorld(v.PlacedLocal));
         }
 
         private static bool Wanted(ModShow show, bool battle, bool gameMenu) =>
@@ -183,7 +347,7 @@ namespace FFXU.Modding
             if (layer == null) return;
             const float margin = 16f;
             float x = margin, y = margin;
-            var corner = Runtime.RoomMap.MapView.Corner;
+            var corner = Runtime.RoomMap.MapView.MinimapShown ? Runtime.RoomMap.MapView.Corner : null;
             if (corner != null && corner.resolvedStyle.display != DisplayStyle.None && corner.worldBound.width > 0f)
             {
                 float bottom = corner.worldBound.yMax;
@@ -209,6 +373,10 @@ namespace FFXU.Modding
         {
             var w = v.Window;
             w.LayoutDirty = false;
+            v.AvoidOffset = default;
+            v.AvoidPlaced = false;
+            v.AppliedAvoidOffset = default;
+            v.HasAppliedAvoid = false;
             var layer = w.Full ? _full : _safe;
             if (v.Root.parent != layer) layer.Add(v.Root);
             var st = v.Root.style;
@@ -236,7 +404,7 @@ namespace FFXU.Modding
                 st.translate = new Translate(0, 0);
                 st.marginLeft = 0; st.marginTop = 0;
             }
-            var hints = w.Follow >= 0 ? UsageHints.DynamicTransform : UsageHints.None;
+            var hints = w.Follow >= 0 || w.AvoidHud ? UsageHints.DynamicTransform : UsageHints.None;
             if (v.Root.usageHints != hints) v.Root.usageHints = hints;
             ModWindowFrame.Apply(v.Root, w.Bare, w.Width);
             st.height = w.Height > 0 ? new StyleLength(w.Height) : auto;
@@ -491,7 +659,7 @@ namespace FFXU.Modding
 
         // ---- following a battler ---------------------------------------------------------------------------------------
 
-        private bool Follow(View v, Snapshot s)
+        private bool Follow(View v, Snapshot s, bool battle, ModHudView hudView)
         {
             // Lane B248 (the owner, 2026-12-10: "the monster's HP is off the top of the screen"): the window is kept whole
             // inside its layer. Lane B272 (the owner, 2026-12-13, maca02): hide when the battler is hidden by the battle
@@ -500,6 +668,8 @@ namespace FFXU.Modding
             if (b is not { OnScreen: true } at || v.Root.parent is not { } layer || layer.layout.width <= 0f)
             {
                 HidePin(v);
+                v.AvoidPlaced = false;
+                v.AvoidOffset = default;
                 return false;
             }
             float rootW = layer.layout.width, rootH = layer.layout.height, insetX = 0, insetY = 0;
@@ -510,16 +680,35 @@ namespace FFXU.Modding
                 insetX = -_safe.layout.x; insetY = -_safe.layout.y;
             }
             if (v.Root.layout.width > 0f && v.Root.layout.height > 0f) { v.W = v.Root.layout.width; v.H = v.Root.layout.height; }
-            // Lane B252: FFXU's own battle HUD at the top centre (the camera toolbar) is kept clear
-            var keepOut = FFXU.Runtime.UI.Battle.BattleCameraBar.DrawnBound;
-            if (keepOut.width > 0f) keepOut = layer.WorldToLocal(keepOut);
+
+            // Lane B349: shared smooth keep-out avoidance against battle HUD, anchored mod windows, boss/fiend bars,
+            // and earlier follow windows (zero allocations; skipped when the mod opted out with avoid_hud = false).
+            int kc = 0;
+            if (v.Window.AvoidHud)
+            {
+                _keepOuts.Clear();
+                HudAvoidance.CollectChromeKeepOuts(layer, battle, includeMinimap: false, _keepOuts);
+                CollectAnchoredKeepOuts(layer, _keepOuts);
+                hudView?.CollectDrawnKeepOuts(layer, _keepOuts);
+                for (int i = 0; i < _placedFollow.Count; i++)
+                    _keepOuts.Add(new HudKeepOut(layer.WorldToLocal(_placedFollow[i]), HudAvoidDir.Vertical, screenEdge: false));
+                kc = Math.Min(_keepOuts.Count, _keepOutArr.Length);
+                for (int i = 0; i < kc; i++) _keepOutArr[i] = _keepOuts[i];
+            }
+
             var p = FollowPlacement.Place(true, at.X * rootW + insetX + v.Window.X, at.Y * rootH + insetY + v.Window.Y,
-                at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height, keepOut);
-            if (!p.Shown) { HidePin(v); return false; }
+                at.X + v.Window.X / rootW, at.Y + v.Window.Y / rootH, v.W, v.H, layer.layout.width, layer.layout.height,
+                new ReadOnlySpan<HudKeepOut>(_keepOutArr, 0, kc), v.AvoidOffset, v.AvoidPlaced, _frameMotion, out Vector2 newOff);
+            if (!p.Shown) { HidePin(v); v.AvoidPlaced = false; v.AvoidOffset = default; return false; }
+            v.AvoidOffset = newOff;
+            v.AvoidPlaced = true;
+            if (v.W > 0f && v.H > 0f) _placedFollow.Add(layer.LocalToWorld(new Rect(p.X, p.Y, v.W, v.H)));
+
             // review B270: a translate, not left/top (see Layout): no layout pass and no new geometry as the battler moves
             var st = v.Root.style;
             var t = st.translate.value;
-            if (st.translate.keyword != StyleKeyword.Undefined || t.x.value != p.X || t.y.value != p.Y) st.translate = new Translate(p.X, p.Y);
+            if (st.translate.keyword != StyleKeyword.Undefined || Mathf.Abs(t.x.value - p.X) > 0.05f || Mathf.Abs(t.y.value - p.Y) > 0.05f)
+                st.translate = new Translate(p.X, p.Y);
             PlacePin(v, p, layer);
             return true;
         }

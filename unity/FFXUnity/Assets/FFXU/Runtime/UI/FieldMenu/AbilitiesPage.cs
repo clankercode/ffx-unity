@@ -61,10 +61,16 @@ namespace FFXU.Runtime.UI.FieldMenu
         private double _lastWheelAt;
         private int _listScrollOverride = -1;
         private int _targetScrollOverride = -1;
+        private int _hoveredIndex = -1;
         private int _lastCursor = -1;
         private byte _lastChr = 0xff;
         private int _lastTargetCursor = -1;
         private bool _lastTargetOpen;
+        private Snapshot? _lastSnap;
+        private IAbilitiesText? _lastText;
+        private bool _lastClassic;
+        private string? _lastLanguage;
+        private int _lastGlyphVersion;
 
         /// <summary>Main-thread cost hooks for the self-test (stopwatch ticks per Render / Pump).</summary>
         internal static Action<long>? RenderCost;
@@ -76,6 +82,7 @@ namespace FFXU.Runtime.UI.FieldMenu
         public MenuList? Rows => null;
         /// <summary>Lane B150's member strip goes atop the panel (a click switches member with the game's L1/R1).</summary>
         public VisualElement? StripHost => _stripHost;
+        public bool HasOwnBackButton => true;
         /// <summary>The picker's "use on whom" cards are drawn over the page (the page's own target list is hidden).</summary>
         internal bool PickerCards => _pickerCards;
         /// <summary>The picker's member strip is attached (the page's own member buttons are hidden).</summary>
@@ -92,12 +99,37 @@ namespace FFXU.Runtime.UI.FieldMenu
         internal VisualElement TargetElement(int slot) => _targets[slot].Root;
         internal Button TabButton(int slot) => _tabButtons[slot];
         internal Button BackButton => _back;
+        internal Label DescriptionLabelForTest => _description;
+        internal Label DetailNameLabelForTest => _detailName;
+        internal int HoveredIndexForTest => _hoveredIndex;
+        internal void SetHoverAbilityForTest(int index) => SetHoverAbility(index);
+        internal void ClearHoverAbilityForTest() => ClearHoverAbility();
 
-        internal bool ClickCellForTest(int index) => _visible && _driver.ClickCell(index, _state, Now);
-        internal bool ClickTabForTest(int tab) => _visible && _driver.ClickTab(tab, _state, Now);
+        internal bool ClickCellForTest(int index)
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.ClickCell(index, _state, Now);
+        }
+        internal bool ClickTabForTest(int tab)
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.ClickTab(tab, _state, Now);
+        }
         internal bool ClickTargetForTest(int row) => _visible && _driver.ClickTarget(row, _state, Now);
-        internal bool ClickMemberForTest(int pos) => _visible && _driver.ClickMember(pos, _state, Now);
-        internal bool ClickBackForTest() => _visible && _driver.RequestCancel(_state, Now);
+        internal bool ClickMemberForTest(int pos)
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.ClickMember(pos, _state, Now);
+        }
+        internal bool ClickBackForTest()
+        {
+            if (!_visible) return false;
+            ClearHoverAbility();
+            return _driver.RequestCancel(_state, Now);
+        }
         internal bool WheelForTest(int scan) => _visible && _driver.Tap(scan, _state, Now);
 
         private static double Now => Time.realtimeSinceStartupAsDouble;
@@ -164,10 +196,13 @@ namespace FFXU.Runtime.UI.FieldMenu
             // full one has (it was a line of its own above the grid, and the panel grew by its height).
             _emptyLabel = Ui.Label(listRow, "abilities-empty", "");
             _grid = Box(listRow, "abilities-grid");
+            _grid.RegisterCallback<PointerLeaveEvent>(_ => ClearHoverAbility());
             for (int i = 0; i < _cells.Length; i++)
             {
                 var c = new Cell(_grid, i);
                 RegisterPointer(c.Root, () => OnCell(c.Index), c);
+                c.Root.RegisterCallback<PointerEnterEvent>(_ => { if (c.Index >= 0) SetHoverAbility(c.Index); });
+                c.Root.RegisterCallback<PointerLeaveEvent>(_ => { if (c.Index >= 0 && _hoveredIndex == c.Index) ClearHoverAbility(); });
                 _cells[i] = c;
             }
             _listScrollBar = new MenuScrollBar(listRow, "abilities-scroll-track", "abilities-scroll-track",
@@ -253,7 +288,8 @@ namespace FFXU.Runtime.UI.FieldMenu
             int clamped = ListWindow.Step(line, 0, _model.ListWindow.TotalLines, _model.ListWindow.VisibleLines);
             if (clamped == _listScrollOverride) return;
             _listScrollOverride = clamped;
-            _hasKey = false;
+            _hoveredIndex = -1;
+            RefreshHover();
         }
 
         private void SeekTargetLine(int line)
@@ -324,12 +360,14 @@ namespace FFXU.Runtime.UI.FieldMenu
 
             if (_state.Cursor != _lastCursor || _state.Chr != _lastChr)
             {
+                _hoveredIndex = -1;
                 _lastCursor = _state.Cursor;
                 _lastChr = _state.Chr;
                 _listScrollOverride = -1;
             }
             if (_state.TargetCursor != _lastTargetCursor || _state.TargetOpen != _lastTargetOpen)
             {
+                if (_state.TargetOpen) _hoveredIndex = -1;
                 _lastTargetCursor = _state.TargetCursor;
                 _lastTargetOpen = _state.TargetOpen;
                 _targetScrollOverride = -1;
@@ -338,7 +376,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             bool classic = Looks.LiveLook.Classic;
             _layer.EnableInClassList("abilities-classic", classic);
             ulong key = AbilitiesModel.ChangeKey(_state, s, classic, text.Language, Text.ButtonGlyphs.Version,
-                _listScrollOverride, _targetScrollOverride);
+                _listScrollOverride, _targetScrollOverride, _hoveredIndex);
             // the picker renders first each update: what it shows decides the page's own target list and buttons
             var picker = _ui?.Field?.Picker;
             bool cards = picker is { CardsOpen: true }, strip = picker is { StripOpen: true };
@@ -347,7 +385,12 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_visible && _hasKey && key == _key && !pickerChanged) return;
             _hasKey = true; _key = key;
             _text.Bind(text, s);
-            _model.Build(_state, s, _text, _listScrollOverride, _targetScrollOverride);
+            _lastSnap = s;
+            _lastText = _text;
+            _lastClassic = classic;
+            _lastLanguage = text.Language;
+            _lastGlyphVersion = Text.ButtonGlyphs.Version;
+            _model.Build(_state, s, _text, _listScrollOverride, _targetScrollOverride, _hoveredIndex);
             if (!_model.Visible) { Hide(); return; }
             Apply(log: true);
         }
@@ -357,7 +400,13 @@ namespace FFXU.Runtime.UI.FieldMenu
         {
             _layer.EnableInClassList("abilities-classic", classic);
             _state.CopyFrom(state);
-            _model.Build(_state, snapshot, text);
+            _hoveredIndex = -1;
+            _lastSnap = snapshot;
+            _lastText = text;
+            _lastClassic = classic;
+            _lastLanguage = null;
+            _lastGlyphVersion = 0;
+            _model.Build(_state, snapshot, text, _listScrollOverride, _targetScrollOverride, _hoveredIndex);
             if (!_model.Visible)
             {
                 _visible = false; _hasKey = false;
@@ -365,6 +414,32 @@ namespace FFXU.Runtime.UI.FieldMenu
                 return;
             }
             Apply(log: false);
+        }
+
+        private void SetHoverAbility(int index)
+        {
+            if (!_visible || _state.TargetOpen) return;
+            if (index < 0 || index >= _state.RowCount) index = -1;
+            if (index == _hoveredIndex) return;
+            _hoveredIndex = index;
+            RefreshHover();
+        }
+
+        private void ClearHoverAbility()
+        {
+            if (_hoveredIndex < 0) return;
+            _hoveredIndex = -1;
+            RefreshHover();
+        }
+
+        private void RefreshHover()
+        {
+            if (!_visible || _lastText == null) { _hasKey = false; return; }
+            _key = AbilitiesModel.ChangeKey(_state, _lastSnap, _lastClassic, _lastLanguage, _lastGlyphVersion,
+                _listScrollOverride, _targetScrollOverride, _hoveredIndex);
+            _hasKey = true;
+            _model.Build(_state, _lastSnap, _lastText, _listScrollOverride, _targetScrollOverride, _hoveredIndex);
+            if (_model.Visible) Apply(log: false);
         }
 
         public void Pump(GameHost host, Snapshot s, bool blocked, double now)
@@ -483,7 +558,8 @@ namespace FFXU.Runtime.UI.FieldMenu
         private void Hide()
         {
             _visible = false; _hasKey = false; _pickerCards = false; _pickerStrip = false;
-            _listScrollOverride = -1; _targetScrollOverride = -1;
+            _listScrollOverride = -1; _targetScrollOverride = -1; _hoveredIndex = -1;
+            _lastSnap = null; _lastText = null;
             _lastCursor = -1; _lastChr = 0xff; _lastTargetCursor = -1; _lastTargetOpen = false;
             _driver.Reset();
             _taps.ClearAll(null);
@@ -491,19 +567,21 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (_logged) { _logged = false; Debug.Log("ffx: abilities: closed"); }
         }
 
-        private void OnCell(int index) { if (_visible && index >= 0) _driver.ClickCell(index, _state, Now); }
+        private void OnCell(int index) { if (_visible && index >= 0) { ClearHoverAbility(); _driver.ClickCell(index, _state, Now); } }
         private void OnTarget(int row) { if (_visible && row >= 0) _driver.ClickTarget(row, _state, Now); }
-        private void OnBack() { if (_visible) _driver.RequestCancel(_state, Now); }
+        private void OnBack() { if (_visible) { ClearHoverAbility(); _driver.RequestCancel(_state, Now); } }
 
         private void OnTab(int slot)
         {
             if (!_visible || _tabCategory[slot] < 0) return;
+            ClearHoverAbility();
             _driver.ClickTab(_tabCategory[slot], _state, Now);
         }
 
         private void StepMember(int dir)
         {
             if (!_visible || _state.Members <= 1) return;
+            ClearHoverAbility();
             int pos = (_state.PlayerPos + dir + _state.Members) % _state.Members;
             _driver.ClickMember(pos, _state, Now);
         }
@@ -517,6 +595,7 @@ namespace FFXU.Runtime.UI.FieldMenu
             if (now - _lastWheelAt < 0.06) return;
             _lastWheelAt = now;
             _listScrollOverride = -1;
+            ClearHoverAbility();
             if (e.delta.y > 0.01f) _driver.Tap(AbilitiesDriver.ScanDown, _state, now);
             else if (e.delta.y < -0.01f) _driver.Tap(AbilitiesDriver.ScanUp, _state, now);
         }

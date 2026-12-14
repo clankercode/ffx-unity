@@ -156,6 +156,8 @@ double ffxu_set_speed(ffxu_game *g, double speed);
 double ffxu_speed(ffxu_game *g);
 /* The speed the game runs at now: ffxu_speed, or a full-screen movie's cap below it. */
 double ffxu_speed_running(ffxu_game *g);
+/* Process-wide menu directional hold-repeat speed preset (0 Normal, 1 Fast [default], 2 Fastest; lane B359). */
+int32_t ffxu_set_menu_repeat_speed(int32_t preset);
 /* ffxu_minigame_state (lane B163): whether one of the game's timed mini-games runs in the newest update,
  * from the game's own markers (native/ffx-unity-core/src/minigame.rs), so the frontend can run it at x1.
  * Low byte: 0 none, 1 a field worker polls the raw pad in a loop (the Jecht Shot), 2 an Overdrive window is open, 3 a map where the game's speed booster stays off (blitzball,
@@ -224,6 +226,8 @@ double ffxu_movie_heard(double *rate);
  * lets it go on (0): voices, music and a movie's stream resume from where
  * they stopped. Returns 1 when there was an output to hold. */
 int ffxu_audio_set_paused(int on);
+/* Per-bus pause bitmask (bit b holds bus b: 0 music, 1 ambience, 2 voice, 3 effects, 4 movie). Returns 1 when ready. */
+int ffxu_audio_set_paused_buses(uint32_t mask);
 /* Allows the game mix's time-stretch at speeds other than 1x (the default),
  * or turns it off (the mix as it is at every speed). Process-wide. */
 int32_t ffxu_audio_set_stretch(int32_t on);

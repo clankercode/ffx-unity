@@ -258,10 +258,12 @@ namespace FFXU.Modding
             Look();
             Pickups();
             if (_host.Handles(ModEvent.Frame)) _host.Fire(ModEvent.Frame, Time.unscaledDeltaTime);
+            bool hidden = WindowsHidden(s);
             _windows ??= _host.Windows.Count > 0 ? new ModWindows(_host) : null;
-            _windows?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu);
+            _windows?.TickAnchored(s, hidden, _state.Battle, mainMenu, now, _state.Paused);
             _hudView ??= _host.HudGroups.Count > 0 ? new ModHudView(_host) : null;
-            _hudView?.Tick(s, WindowsHidden(s), _state.Battle, mainMenu, now, _state.Paused);
+            _hudView?.Tick(s, hidden, _state.Battle, mainMenu, now, _state.Paused, _windows);
+            _windows?.TickFollow(s, hidden, _state.Battle, mainMenu, _hudView);
         }
 
         private static long Bytes() => AllocCounter.TotalBytes();
