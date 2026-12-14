@@ -702,7 +702,7 @@ namespace FFXU.Modding
             }
 
             // Phase Gems seat on top edge
-            if (b.Stages > 1) DrawPhaseGems(b, bs, now, x0 + w * 0.5f, y0 - 1f * s, s, alpha);
+            if (b.Stages > 1) DrawPhaseGems(b, bs, now, x0 + w * 0.5f, y0 + 1f * s, s, alpha);
 
             // 0-HP Shatter shards
             if (bs.Phase.Shattering(now))
@@ -734,8 +734,8 @@ namespace FFXU.Modding
             _polyC[3] = new Vector2(cx + sw, cy);
             _polyC[4] = new Vector2(cx + sw - 10f * s, cy + 9f * s);
             _polyC[5] = new Vector2(cx - sw + 10f * s, cy + 9f * s);
-            AddConvexPoly(_polyC, 6, HudGeom.Rgb(ColTrack, 0.92f * alpha));
-            AddPolyOutline(_polyC, 6, Mathf.Max(1f, s), HudGeom.Rgb(ColRim, 0.60f * alpha));
+            AddConvexPoly(_polyC, 6, HudGeom.Rgb(ColTrack, 0.94f * alpha));
+            AddPolyOutline(_polyC, 6, Mathf.Max(1.2f, 1.2f * s), HudGeom.Rgb(ColRim, 0.85f * alpha));
 
             double pt = bs.Phase.Since(now);
             bool active = bs.Phase.Active(now);
@@ -785,7 +785,7 @@ namespace FFXU.Modding
                 {
                     float r = 6.5f * s;
                     DrawDiamond(gx, cy, r, HudGeom.Rgb(0x0B0E18, alpha));
-                    DrawDiamondOutline(gx, cy, r, Mathf.Max(1f, 1.1f * s), HudGeom.Rgb(gc.Rim, 0.80f * alpha));
+                    DrawDiamondOutline(gx, cy, r, Mathf.Max(1.3f, 1.4f * s), HudGeom.Rgb(HudGeom.MixRgb(gc.Rim, 0xFFFFFF, 0.25f), 0.95f * alpha));
                 }
             }
         }
@@ -1252,8 +1252,8 @@ namespace FFXU.Modding
             // Inner quadratic Bezier curl
             if (curls)
             {
-                float cw = Mathf.Max(1f, 1.2f * s);
-                Color32 cc = HudGeom.Rgb(rgb, 0.72f * alpha);
+                float cw = Mathf.Max(1.2f, 1.4f * s);
+                Color32 cc = HudGeom.Rgb(rgb, 0.86f * alpha);
                 Vector2 q0 = new Vector2(xa + sg * 22f * s, ry);
                 Vector2 c0 = new Vector2(xa + sg * 32f * s, ry - 9f * s);
                 Vector2 q1 = new Vector2(xa + sg * 42f * s, ry - 4f * s);
@@ -1316,7 +1316,8 @@ namespace FFXU.Modding
                     float ax = (l.AnchorX == 0f && l.AnchorY == 0f) ? defAx : (l.AnchorX < 0f ? gr.xMax + l.AnchorX * s : gr.x + l.AnchorX * s);
                     float ay = ((l.AnchorX == 0f && l.AnchorY == 0f) ? defAy : gr.y + l.AnchorY * s) + l.Dy * sc * s;
                     int ci = cacheIdx++ % _floatCachedVals.Length;
-                    string txt = HudTextFormat.CachedSignedDelta(l.Value, ref _floatCachedVals[ci], ref _floatCachedStrs[ci]);
+                    int signedVal = l.Kind == ModHudFloatKind.Heal ? Math.Abs(l.Value) : -Math.Abs(l.Value);
+                    string txt = HudTextFormat.CachedSignedDelta(signedVal, ref _floatCachedVals[ci], ref _floatCachedStrs[ci]);
 
                     if (l.Kind == ModHudFloatKind.Overkill)
                     {
@@ -1488,11 +1489,11 @@ namespace FFXU.Modding
             for (int i = 0; i < text.Length; i++)
             {
                 char c = text[i];
-                sum += (c == ' ' || c == ',' || c == '.' || c == ':' || c == '/') ? size * 0.32f
-                     : (c >= '0' && c <= '9') ? size * 0.52f
-                     : (c == 'I' || c == 'i' || c == 'l') ? size * 0.36f
-                     : (c == 'W' || c == 'M') ? size * 0.82f
-                     : size * 0.62f;
+                sum += (c == ' ' || c == ',' || c == '.' || c == ':' || c == '/') ? size * 0.25f
+                     : (c >= '0' && c <= '9') ? size * 0.46f
+                     : (c == 'I' || c == 'i' || c == 'l') ? size * 0.34f
+                     : (c == 'W' || c == 'M') ? size * 0.80f
+                     : size * 0.60f;
             }
             return sum + Math.Max(0, text.Length - 1) * ls;
         }
@@ -1712,17 +1713,21 @@ namespace FFXU.Modding
             }
         }
 
+        private static bool IsCcw(Vector2[] pts, int n) =>
+            ((pts[1].x - pts[0].x) * (pts[2].y - pts[0].y) - (pts[1].y - pts[0].y) * (pts[2].x - pts[0].x)) < 0f;
+
         private void AddConvexPoly(Vector2[] pts, int n, Color32 col)
         {
             if (n < 3 || col.a == 0 || _canvas.VertCount + n > MaxVerts || _canvas.IndexCount + (n - 2) * 3 > MaxIndices) return;
             int v0 = _canvas.VertCount;
+            bool flip = IsCcw(pts, n);
             for (int i = 0; i < n; i++)
                 _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(pts[i].x, pts[i].y, Vertex.nearZ), tint = col };
             for (int i = 1; i < n - 1; i++)
             {
                 _canvas.Indices[_canvas.IndexCount++] = (ushort)v0;
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + i);
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + i + 1);
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i + 1 : i));
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i : i + 1));
             }
         }
 
@@ -1731,6 +1736,7 @@ namespace FFXU.Modding
             if (n < 3 || _canvas.VertCount + n > MaxVerts || _canvas.IndexCount + (n - 2) * 3 > MaxIndices) return;
             float inv = Math.Abs(y1 - y0) > 1e-4f ? 1f / (y1 - y0) : 0f;
             int v0 = _canvas.VertCount;
+            bool flip = IsCcw(pts, n);
             for (int i = 0; i < n; i++)
             {
                 float t = Mathf.Clamp01((pts[i].y - y0) * inv);
@@ -1743,8 +1749,8 @@ namespace FFXU.Modding
             for (int i = 1; i < n - 1; i++)
             {
                 _canvas.Indices[_canvas.IndexCount++] = (ushort)v0;
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + i);
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + i + 1);
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i + 1 : i));
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i : i + 1));
             }
         }
 
@@ -1753,6 +1759,7 @@ namespace FFXU.Modding
             if (n < 3 || _canvas.VertCount + n > MaxVerts || _canvas.IndexCount + (n - 2) * 3 > MaxIndices) return;
             float inv = Math.Abs(x1 - x0) > 1e-4f ? 1f / (x1 - x0) : 0f;
             int v0 = _canvas.VertCount;
+            bool flip = IsCcw(pts, n);
             for (int i = 0; i < n; i++)
             {
                 float t = Mathf.Clamp01((pts[i].x - x0) * inv);
@@ -1765,8 +1772,8 @@ namespace FFXU.Modding
             for (int i = 1; i < n - 1; i++)
             {
                 _canvas.Indices[_canvas.IndexCount++] = (ushort)v0;
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + i);
-                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + i + 1);
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i + 1 : i));
+                _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? i : i + 1));
             }
         }
 
@@ -1794,13 +1801,14 @@ namespace FFXU.Modding
         private void AddTri(Vector2 a, Vector2 b, Vector2 c, Color32 col)
         {
             if (col.a == 0 || _canvas.VertCount + 3 > MaxVerts || _canvas.IndexCount + 3 > MaxIndices) return;
+            bool flip = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 0f;
             int v0 = _canvas.VertCount;
             _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(a.x, a.y, Vertex.nearZ), tint = col };
             _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(b.x, b.y, Vertex.nearZ), tint = col };
             _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(c.x, c.y, Vertex.nearZ), tint = col };
             _canvas.Indices[_canvas.IndexCount++] = (ushort)v0;
-            _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 1);
-            _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 2);
+            _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? 2 : 1));
+            _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + (flip ? 1 : 2));
         }
 
         private void AddLine(float x0, float y0, float x1, float y1, float width, Color32 col) =>
@@ -1814,10 +1822,11 @@ namespace FFXU.Modding
             if (len < 1e-4f) return;
             float nx = -dy / len * width * 0.5f, ny = dx / len * width * 0.5f;
             int v0 = _canvas.VertCount;
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x0 + nx, y0 + ny, Vertex.nearZ), tint = c0 };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1 + nx, y1 + ny, Vertex.nearZ), tint = c1 };
-            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1 - nx, y1 - ny, Vertex.nearZ), tint = c1 };
+            // Clockwise in Y-down UI space: (p0 - n) -> (p1 - n) -> (p1 + n) -> (p0 + n)
             _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x0 - nx, y0 - ny, Vertex.nearZ), tint = c0 };
+            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1 - nx, y1 - ny, Vertex.nearZ), tint = c1 };
+            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x1 + nx, y1 + ny, Vertex.nearZ), tint = c1 };
+            _canvas.Verts[_canvas.VertCount++] = new Vertex { position = new Vector3(x0 + nx, y0 + ny, Vertex.nearZ), tint = c0 };
             _canvas.Indices[_canvas.IndexCount++] = (ushort)v0; _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 1); _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 2);
             _canvas.Indices[_canvas.IndexCount++] = (ushort)v0; _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 2); _canvas.Indices[_canvas.IndexCount++] = (ushort)(v0 + 3);
         }

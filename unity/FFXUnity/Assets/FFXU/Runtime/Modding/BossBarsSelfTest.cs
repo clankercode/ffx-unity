@@ -222,9 +222,10 @@ namespace FFXU.Modding
                     Finish(false, $"boss group not shown (rect={bossRect}, alpha={bossAlpha:F2}, groups={mods.Host.HudGroups.Count})");
                     yield break;
                 }
-                if (!mods.HudView.TryGetBarState(ModId, "boss_blade", out float fill0, out float chip0, out int hp0, out int maxHp0, out bool hideFill0))
+                string mainBladeId = _doPeers ? "peer_1_blade" : "boss_blade";
+                if (!mods.HudView.TryGetBarState(ModId, mainBladeId, out float fill0, out float chip0, out int hp0, out int maxHp0, out bool hideFill0))
                 {
-                    Finish(false, "boss_blade bar missing");
+                    Finish(false, $"{mainBladeId} bar missing");
                     yield break;
                 }
                 if (maxHp0 <= 0 || hp0 <= 0 || hideFill0)
@@ -273,7 +274,8 @@ namespace FFXU.Modding
                 for (int i = 0; i < 15; i++) yield return null;
                 if (expectBoss)
                 {
-                    if (!mods.HudView.TryGetBarState(ModId, "boss_blade", out _, out _, out _, out _, out bool hf) || !hf)
+                    string checkBladeId = _doPeers ? "peer_1_blade" : "boss_blade";
+                    if (!mods.HudView.TryGetBarState(ModId, checkBladeId, out _, out _, out _, out _, out bool hf) || !hf)
                     {
                         Finish(false, $"expected HideFill=true under Only with Sensor/Scan (got {hf})");
                         yield break;
@@ -288,7 +290,8 @@ namespace FFXU.Modding
             if (_doAttack || _clipSeconds > 0)
             {
                 int beforeHp = 0;
-                if (expectBoss) mods.HudView.TryGetBarState(ModId, "boss_blade", out _, out _, out beforeHp, out _, out _);
+                string atkBladeId = _doPeers ? "peer_1_blade" : "boss_blade";
+                if (expectBoss) mods.HudView.TryGetBarState(ModId, atkBladeId, out _, out _, out beforeHp, out _, out _);
 
                 int clipDur = _clipSeconds > 0 ? _clipSeconds : 0;
                 string clipDir = clipDur > 0 ? Path.Combine(_shots, _shotTag + "-clip") : null;
@@ -309,7 +312,7 @@ namespace FFXU.Modding
                     bool sawDrop = false;
                     while (Time.realtimeSinceStartupAsDouble < hitDeadline)
                     {
-                        if (expectBoss && mods.HudView.TryGetBarState(ModId, "boss_blade", out float fNow, out float cNow, out int hpNow, out _, out _))
+                        if (expectBoss && mods.HudView.TryGetBarState(ModId, atkBladeId, out float fNow, out float cNow, out int hpNow, out _, out _))
                         {
                             if (hpNow < beforeHp)
                             {
