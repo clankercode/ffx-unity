@@ -1237,6 +1237,69 @@ fn run_game(
 mod tests {
     use super::*;
 
+    /// A game without a host (nothing started): `set_speed` then only stores the request and publishes it to a movie's
+    /// cap and the mix's stretch.
+    fn unstarted_game() -> Game {
+        Game {
+            bridge: Arc::new(Bridge::default()),
+            shared: Arc::default(),
+            outcome: Arc::default(),
+            thread: None,
+            started: Instant::now(),
+            boot_speed: Arc::new(Mutex::new(1.0)),
+            error: String::new(),
+            held: Vec::new(),
+            texanim: Vec::new(),
+            layer_state: Vec::new(),
+            dream: Vec::new(),
+            shatter: Vec::new(),
+            parts: Vec::new(),
+            vfx_actors: Vec::new(),
+            actor_hsv: Vec::new(),
+            atel_workers: Vec::new(),
+            shop: Vec::new(),
+            arena: Vec::new(),
+            equipment: Vec::new(),
+            items: Vec::new(),
+            status_page: Vec::new(),
+            overdrive_menu: Vec::new(),
+            fx: Vec::new(),
+            fx_topologies: Arc::default(),
+            cloth: Vec::new(),
+            snapshots: None,
+            inbox: Arc::default(),
+            boundary: Arc::default(),
+            results: Arc::default(),
+            dev_battle_win: false,
+        }
+    }
+
+    /// Lane B318 (speed-16x): the game takes ×0.25 to ×16. The clamp is the host clock's own range
+    /// (`ffx_host::clock::SPEEDS`, raised to 16 by the carried patch
+    /// `docs/upstream/ffx-host-clock-speed-16.patch`; without that patch this stops at 8), so ×16 is kept and anything
+    /// above comes back as ×16.
+    #[test]
+    fn set_speed_keeps_16_and_clamps_what_is_above_it() {
+        static SPEED: Mutex<()> = Mutex::new(());
+        let _turn = SPEED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(*ffx_host::clock::SPEEDS.end(), 16.0, "the carried patch ffx-host-clock-speed-16 is missing");
+        let mut g = unstarted_game();
+        assert_eq!(g.set_speed(16.0), 16.0);
+        assert_eq!(*g.boot_speed.lock().unwrap_or_else(std::sync::PoisonError::into_inner), 16.0);
+        assert_eq!(g.speed(), 16.0, "the menu steps from what was asked");
+        assert_eq!(g.set_speed(20.0), 16.0);
+        assert_eq!(g.set_speed(12.0), 12.0);
+        assert_eq!(g.set_speed(0.5), 0.5);
+        assert_eq!(g.set_speed(0.1), 0.25);
+        assert_eq!(g.set_speed(f64::NAN), 1.0);
+        assert_eq!(g.set_speed(f64::INFINITY), 16.0);
+        // what a movie's cap and the mix's stretch follow is the request asked for
+        let _ = g.set_speed(12.0);
+        assert_eq!(crate::media::requested_speed(), 12.0);
+        assert_eq!(crate::stretch::requested(), 12.0);
+        let _ = g.set_speed(1.0);
+    }
+
     #[test]
     fn stop_times_out_and_consumes_a_handle_with_a_stuck_thread() {
         let (release, stuck) = std::sync::mpsc::channel::<()>();

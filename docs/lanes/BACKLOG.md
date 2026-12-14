@@ -3322,3 +3322,15 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   Follow-ups: (a) timed re-taps in self-tests outside `Runtime/SelfTests` (60 sites in 19 files) and in 5
   non-self-test files (9 sites); (b) the rule can't see a `TapUpdates` wrapped in a helper, lambda or local
   function; (c) `--selftest-popin --devsave=8` fails at x1 and x2 on ffxu-dev itself (builds 169 and 170 too).
+- **B318 speed-16x landed 28c8ff3da** (6bc3d5fac; agy Neon lane, agy Neon review: land, 3 fixes: wheel through
+  `PickChoice` 09bda6145, pc-menu spacing + `UiSelfTest` scale settle + `CutsceneSkipSelfTest` ×8 clamp a61f49c9f,
+  native ×12/×16 stretch tests b49dc6859). Speeds ¼× to 16× incl. ×3/×12/×16, ten buttons in Settings › Game; the
+  native clock and audio stretch go to ×16; the cutscene skip stays at ×8. Owner check 287. Follow-ups: (a) heavy
+  field rooms (bsil00, ~7-8 ms/tick, 9-tick cap) top out near ×3.1-4.4 at ×12/×16; (b) `TextureVideo` at ×16 and
+  real pad navigation of `PcMenuChoiceRow` are left to the owner check.
+- **B323 intro-skip-hint landed 16dae2651** (f3b438a1c; agy Neon lane, agy Neon review: land, 5 fixes in fbb9ae3f9
+  and 48790d47c: boot curtain/hint z-order ping-pong (`UiOrder.ForwardUnder`/`PlaceAfter`), 1-frame auto-skip race
+  on Skip intro On, start-up pack and pad guards, timing 0.25/5.0/0.5 s, refresh on 0x15c→0x15d, self-test scale and
+  FMV modes). A hint names the real skip input on non-skip presses during the intro phases; withheld presses never
+  reach the Title. 0 B/frame steady state. Post-land compile + EditMode 335/335. Owner check 288. Follow-up: if PC
+  `PostReset` ever re-enters 0x17→0x15c→0x15d in-process (not WM_CLOSE), the map-based detection already covers it.
