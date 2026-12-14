@@ -19,6 +19,8 @@ namespace FFXU.Modding
         private const int MaxGlassVerts = 256;
         private const int MaxGlassIndices = 512;
         private const int MaxFollowInputs = 16;
+        private const int MaxChannelsPerGroup = 8;
+        private const int MaxPooledLabels = 256;
 
         // Herald palette constants
         private const uint ColGold = 0xF3B53A, ColCrimson = 0xE0304E, ColRim = 0x8E93B4, ColRimDead = 0x6E7186;
@@ -1409,6 +1411,7 @@ namespace FFXU.Modding
                 if (!_labels[i].Used) { pl = _labels[i]; break; }
             if (pl == null)
             {
+                if (_labels.Count >= MaxPooledLabels) return;
                 var l = new Label { pickingMode = PickingMode.Ignore, enableRichText = false, usageHints = UsageHints.DynamicTransform };
                 l.style.position = Position.Absolute;
                 l.style.left = 0; l.style.top = 0;
@@ -1672,7 +1675,18 @@ namespace FFXU.Modding
                 _lastFloatSeq = f.Seq;
                 if (!_groupsByKey.TryGetValue(f.ModId + "\0" + f.GroupId, out var gs)) continue;
                 string key = string.IsNullOrEmpty(f.Channel) ? "default" : f.Channel;
-                if (!gs.Channels.TryGetValue(key, out var ch)) gs.Channels[key] = ch = new HudFloatChannel();
+                if (!gs.Channels.TryGetValue(key, out var ch))
+                {
+                    if (gs.Channels.Count >= MaxChannelsPerGroup)
+                    {
+                        key = "default";
+                        if (!gs.Channels.TryGetValue(key, out ch)) gs.Channels[key] = ch = new HudFloatChannel();
+                    }
+                    else
+                    {
+                        gs.Channels[key] = ch = new HudFloatChannel();
+                    }
+                }
                 ch.Spawn(f.Value, f.Kind, f.OverkillStyle, f.Scale, f.X, f.Y, now);
             }
             _host.ClearConsumedFloats(_lastFloatSeq);

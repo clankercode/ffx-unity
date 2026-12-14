@@ -543,5 +543,74 @@ ffxu.ui.settings({
             long alloc = AllocCounter.TotalBytes() - before;
             Assert.That(alloc, Is.EqualTo(0), $"steady-state 120-frame host HUD tick must allocate 0 bytes (allocated {alloc} B)");
         }
+
+        // ---- 7. API 14 untrusted-mod safety, caps, isolation & reload cleanup ---------------------------------------
+
+        [Test]
+        public void Api14SafetyCapsRejectNaNBadSettingsIsolateFloatsAndClearOnReload()
+        {
+            // NaN in claim and bad setting key must fail cleanly without corrupting state
+            WriteMod("badkey", 14, @"
+ffxu.ui.settings({ { key = 'bad=key\n[sec]', label = 'X', kind = 'bool', default = true } })
+");
+            WriteMod("badnan", 14, @"
+ffxu.ui.claim(0/0, 'all', 10)
+");
+            WriteMod("mod_a", 14, @"
+ffxu.draw.group('ga', { anchor = 'top', show = 'battle', width = 400, height = 80, owns = { battler = 20, kind = 'all', priority = 20 } })
+ffxu.draw.bar('ba', { group = 'ga', ticks = { 0/0, 0.5, 2.0 } })
+ffxu.draw.float('ga', { value = 777, kind = 'hit' })
+-- Float targeting non-existent group is ignored
+local bad = ffxu.draw.float('missing_group', { value = 555, kind = 'hit' })
+ffxu.log('missing=' .. tostring(bad))
+");
+            WriteMod("mod_b", 14, @"
+ffxu.draw.group('gb', { anchor = 'top', show = 'battle', width = 400, height = 80 })
+for i = 1, 25 do
+  ffxu.draw.float('gb', { value = i, kind = 'hit' })
+end
+");
+            var host = CreateHost();
+            Assert.That(host.Find("badkey").Running, Is.False, "unsafe setting key must be rejected");
+            Assert.That(host.Find("badnan").Running, Is.False, "NaN battler in claim must be rejected");
+            Assert.That(host.Find("mod_a").Running, Is.True, host.Find("mod_a").Error);
+            Assert.That(host.Find("mod_b").Running, Is.True, host.Find("mod_b").Error);
+
+            // mod_a's NaN tick clamped to 0, never NaN
+            Assert.That(float.IsNaN(host.HudBars[0].Ticks[0]), Is.False);
+            Assert.That(host.HudBars[0].Ticks[0], Is.EqualTo(0f));
+            Assert.That(host.HudBars[0].Ticks[2], Is.EqualTo(1f));
+            Assert.That(_services.LogsByMod["mod_a"], Does.Contain("missing=false"));
+
+            // mod_b spamming 25 floats must cap at MaxHudFloatsPerMod (16) and never evict mod_a's float
+            int aFloats = 0, bFloats = 0;
+            foreach (var f in host.HudFloats)
+            {
+                if (f.ModId == "mod_a") aFloats++;
+                else if (f.ModId == "mod_b") bFloats++;
+            }
+            Assert.That(aFloats, Is.EqualTo(1), "mod_b spamming floats must not evict mod_a's pending float");
+            Assert.That(bFloats, Is.EqualTo(ModHost.MaxHudFloatsPerMod));
+
+            // Reloading mod_a with an empty script clears its claims and HUD elements
+            Assert.That(host.Claims.AnyClaim(20, ModClaimKind.All, out string owner, out _), Is.True);
+            Assert.That(owner, Is.EqualTo("mod_a"));
+            File.WriteAllText(Path.Combine(_modsDir, "mod_a", "main.lua"), "-- empty after reload\n");
+            host.Reload("mod_a");
+            Assert.That(host.Claims.AnyClaim(20, ModClaimKind.All, out _, out _), Is.False, "claim must not survive mod reload");
+            foreach (var g in host.HudGroups) Assert.That(g.ModId, Is.Not.EqualTo("mod_a"));
+
+            // ModFontRegistry caches by canonical resource so arbitrary untrusted font names cannot grow it
+            FFXU.Runtime.UI.ModFontRegistry.ClearCache();
+            for (int i = 0; i < 64; i++) FFXU.Runtime.UI.ModFontRegistry.Resolve("untrusted_font_" + i);
+            Assert.That(FFXU.Runtime.UI.ModFontRegistry.CachedDefinitionCount, Is.LessThanOrEqualTo(1));
+
+            // Group with owns = false or field-only show must not keep an active battle claim
+            WriteMod("fieldonly", 14, @"
+ffxu.draw.group('gf', { anchor = 'top', show = 'field', width = 200, height = 40, owns = { battler = 21, kind = 'all', priority = 50 } })
+");
+            host.LoadAll(_modsDir, _bundledDir);
+            Assert.That(host.Claims.AnyClaim(21, ModClaimKind.All, out _, out _), Is.False, "field-only group must not hold an active battle claim");
+        }
     }
 }

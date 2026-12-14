@@ -13,7 +13,7 @@ namespace FFXU.Modding
 {
     public sealed partial class ModHost
     {
-        public const int MaxHudGroups = 24, MaxHudBars = 32, MaxHudPlates = 32, MaxHudTexts = 64, MaxHudFloats = 32, MaxModSettings = 32;
+        public const int MaxHudGroups = 24, MaxHudBars = 32, MaxHudPlates = 32, MaxHudTexts = 64, MaxHudFloats = 64, MaxHudFloatsPerMod = 16, MaxModSettings = 32;
 
         public sealed partial class Mod
         {
@@ -208,6 +208,7 @@ namespace FFXU.Modding
         {
             UiCall(m, "draw.float");
             string groupId = ValidateHudId(a.AsType(0, "float", DataType.String).String, "ffxu.draw.float");
+            if (FindGroup(m, groupId) == null) return DynValue.False;
             var spec = a.AsType(1, "float", DataType.Table).Table;
             int val = (int)Clamp(Number(spec, "value", 0), -99999999, 99999999);
             if (val == 0) return DynValue.False;
@@ -217,7 +218,15 @@ namespace FFXU.Modding
             float x = (float)Clamp(Number(spec, "x", 0), -4000, 4000);
             float y = (float)Clamp(Number(spec, "y", 0), -4000, 4000);
             string ch = Clip(Text(spec, "channel", "default"), 32);
-            if (_hudFloats.Count >= MaxHudFloats) _hudFloats.RemoveAt(0);
+            int modFloats = 0, firstModIdx = -1;
+            for (int i = 0; i < _hudFloats.Count; i++)
+            {
+                if (_hudFloats[i].ModId != m.Id) continue;
+                if (firstModIdx < 0) firstModIdx = i;
+                modFloats++;
+            }
+            if (modFloats >= MaxHudFloatsPerMod && firstModIdx >= 0) _hudFloats.RemoveAt(firstModIdx);
+            else if (_hudFloats.Count >= MaxHudFloats) return DynValue.False;
             _hudFloats.Add(new ModHudFloatTrigger
             {
                 ModId = m.Id, GroupId = groupId, Channel = ch, X = x, Y = y, Value = val,
@@ -294,12 +303,12 @@ namespace FFXU.Modding
                     g.OwnsBattler = (int)Clamp(Number(owns.Table, "battler", -1), -1, 31);
                     g.OwnsKind = ParseClaimKind(Text(owns.Table, "kind", "all"));
                     g.OwnsPriority = (int)Clamp(Number(owns.Table, "priority", 10), 1, 100);
-                    _claims.Set(m.Id, "group:" + g.Id, g.OwnsBattler, g.OwnsKind, g.OwnsPriority, g.Visible && !g.Ending);
+                    _claims.Set(m.Id, "group:" + g.Id, g.OwnsBattler, g.OwnsKind, g.OwnsPriority, g.Visible && !g.Ending && (g.Show & ModShow.Battle) != 0);
                 }
             }
             else if (g.OwnsBattler >= 0 && g.OwnsKind != ModClaimKind.None)
             {
-                _claims.Set(m.Id, "group:" + g.Id, g.OwnsBattler, g.OwnsKind, g.OwnsPriority, g.Visible && !g.Ending);
+                _claims.Set(m.Id, "group:" + g.Id, g.OwnsBattler, g.OwnsKind, g.OwnsPriority, g.Visible && !g.Ending && (g.Show & ModShow.Battle) != 0);
             }
             g.DirtyVersion++;
         }
@@ -353,7 +362,11 @@ namespace FFXU.Modding
             {
                 int n = Math.Min(ticks.Table.Length, 12);
                 if (b.Ticks.Length != n) b.Ticks = new float[n];
-                for (int i = 0; i < n; i++) b.Ticks[i] = (float)Clamp(ticks.Table.Get(i + 1).CastToNumber() ?? 0, 0, 1);
+                for (int i = 0; i < n; i++)
+                {
+                    double raw = ticks.Table.Get(i + 1).CastToNumber() ?? 0;
+                    b.Ticks[i] = (float)Clamp(double.IsNaN(raw) ? 0 : raw, 0, 1);
+                }
             }
             var gems = t.Get("gems");
             if (gems.Type == DataType.Table)
@@ -466,9 +479,19 @@ namespace FFXU.Modding
         private DynValue ClaimCall(Mod m, CallbackArguments a)
         {
             UiCall(m, "claim");
-            int battler = (int)Clamp(a.AsType(0, "claim", DataType.Number).Number, 0, 31);
+            double rawBattler = a.AsType(0, "claim", DataType.Number).Number;
+            if (double.IsNaN(rawBattler) || double.IsInfinity(rawBattler))
+                throw new ScriptRuntimeException("ffxu.ui.claim: battler must be a finite number");
+            int battler = (int)Clamp(rawBattler, 0, 31);
             string kindStr = a.Count > 1 && !a[1].IsNil() ? a.AsType(1, "claim", DataType.String).String : "all";
-            int priority = a.Count > 2 && !a[2].IsNil() ? (int)Clamp(a.AsType(2, "claim", DataType.Number).Number, 1, 100) : 10;
+            int priority = 10;
+            if (a.Count > 2 && !a[2].IsNil())
+            {
+                double rawPrio = a.AsType(2, "claim", DataType.Number).Number;
+                if (double.IsNaN(rawPrio) || double.IsInfinity(rawPrio))
+                    throw new ScriptRuntimeException("ffxu.ui.claim: priority must be a finite number");
+                priority = (int)Clamp(rawPrio, 1, 100);
+            }
             var kind = ParseClaimKind(kindStr);
             if (kind == ModClaimKind.None) throw new ScriptRuntimeException("ffxu.ui.claim: kind must be \"hp\", \"od\", or \"all\"");
             _claims.Set(m.Id, "explicit:" + battler, battler, kind, priority, true);
@@ -478,13 +501,18 @@ namespace FFXU.Modding
         private DynValue UnclaimCall(Mod m, CallbackArguments a)
         {
             UiCall(m, "unclaim");
-            int battler = (int)Clamp(a.AsType(0, "unclaim", DataType.Number).Number, 0, 31);
+            double rawBattler = a.AsType(0, "unclaim", DataType.Number).Number;
+            if (double.IsNaN(rawBattler) || double.IsInfinity(rawBattler))
+                throw new ScriptRuntimeException("ffxu.ui.unclaim: battler must be a finite number");
+            int battler = (int)Clamp(rawBattler, 0, 31);
             return DynValue.NewBoolean(_claims.Remove(m.Id, "explicit:" + battler));
         }
 
         private DynValue ClaimedCall(Mod m, CallbackArguments a)
         {
-            int battler = (int)Clamp(a.AsType(0, "claimed", DataType.Number).Number, 0, 31);
+            double rawBattler = a.AsType(0, "claimed", DataType.Number).Number;
+            if (double.IsNaN(rawBattler) || double.IsInfinity(rawBattler)) return DynValue.Nil;
+            int battler = (int)Clamp(rawBattler, 0, 31);
             string kindStr = a.Count > 1 && !a[1].IsNil() ? a.AsType(1, "claimed", DataType.String).String : "hp";
             var kind = ParseClaimKind(kindStr);
             if (_claims.AnyClaim(battler, kind, out string owner, out int prio))
@@ -532,8 +560,8 @@ namespace FFXU.Modding
                 var rt = row.Table;
                 string key = Text(rt, "key", "");
                 string label = Clip(Text(rt, "label", key), 48);
-                if (string.IsNullOrEmpty(key) || key.Length > 64)
-                    throw new ScriptRuntimeException($"ffxu.ui.settings: entry {i} must have a key");
+                if (!IsSafeSettingKey(key))
+                    throw new ScriptRuntimeException($"ffxu.ui.settings: entry {i} key must be 1 to 64 ASCII letters, digits, '_' or '-'");
                 string kindStr = Text(rt, "kind", "bool");
                 var def = new ModSettingDef
                 {
@@ -556,19 +584,23 @@ namespace FFXU.Modding
                     var lbls = rt.Get("labels");
                     for (int k = 1; k <= ch.Table.Length && k <= 16; k++)
                     {
-                        string v = ch.Table.Get(k).ToPrintString();
+                        string v = Clip(ch.Table.Get(k).ToPrintString(), 48);
                         def.Choices.Add(v);
-                        string lv = lbls.Type == DataType.Table && !lbls.Table.Get(k).IsNil() ? lbls.Table.Get(k).ToPrintString() : v;
+                        string lv = lbls.Type == DataType.Table && !lbls.Table.Get(k).IsNil() ? Clip(lbls.Table.Get(k).ToPrintString(), 48) : v;
                         def.ChoiceLabels.Add(lv);
                     }
-                    def.DefaultValue = Text(rt, "default", def.Choices[0]);
+                    string defChoice = Clip(Text(rt, "default", def.Choices[0]), 48);
+                    def.DefaultValue = def.Choices.Contains(defChoice) ? defChoice : def.Choices[0];
                 }
                 else if (kindStr == "int")
                 {
                     def.Kind = ModSettingKind.Int;
-                    def.Min = (int)Number(rt, "min", 0);
-                    def.Max = (int)Number(rt, "max", 100);
-                    def.Step = Math.Max(1, (int)Number(rt, "step", 1));
+                    int lo = (int)Clamp(Number(rt, "min", 0), -1000000, 1000000);
+                    int hi = (int)Clamp(Number(rt, "max", 100), -1000000, 1000000);
+                    if (hi < lo) { int tmp = lo; lo = hi; hi = tmp; }
+                    def.Min = lo;
+                    def.Max = hi;
+                    def.Step = Math.Max(1, (int)Clamp(Number(rt, "step", 1), 1, 1000000));
                     def.DefaultValue = (long)(int)Clamp(Number(rt, "default", def.Min), def.Min, def.Max);
                 }
                 else throw new ScriptRuntimeException($"ffxu.ui.settings: unknown kind '{kindStr}' (bool, choice, int)");
@@ -706,7 +738,7 @@ namespace FFXU.Modding
                     else if (v is long l) sb.Append(def.Key).Append(" = ").Append(l.ToString(CultureInfo.InvariantCulture)).Append('\n');
                     else if (v is int iv) sb.Append(def.Key).Append(" = ").Append(iv.ToString(CultureInfo.InvariantCulture)).Append('\n');
                     else if (v is double d) sb.Append(def.Key).Append(" = ").Append(d.ToString(CultureInfo.InvariantCulture)).Append('\n');
-                    else if (v is string s) sb.Append(def.Key).Append(" = \"").Append(s.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append("\"\n");
+                    else if (v is string s) sb.Append(def.Key).Append(" = \"").Append(s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "").Replace("\n", "\\n")).Append("\"\n");
                 }
                 File.WriteAllText(Path.Combine(SettingsFolder, m.Id + ".toml"), sb.ToString());
             }
@@ -748,6 +780,18 @@ namespace FFXU.Modding
             if (string.IsNullOrEmpty(id) || id.Length > 64)
                 throw new ScriptRuntimeException($"{who}: id must be 1 to 64 characters");
             return id;
+        }
+
+        private static bool IsSafeSettingKey(string key)
+        {
+            if (string.IsNullOrEmpty(key) || key.Length > 64) return false;
+            for (int i = 0; i < key.Length; i++)
+            {
+                char c = key[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+                if (!ok) return false;
+            }
+            return true;
         }
 
         private static ModHudGroup FindGroup(Mod m, string id) { for (int i = 0; i < m.HudGroups.Count; i++) if (m.HudGroups[i].Id == id) return m.HudGroups[i]; return null; }
