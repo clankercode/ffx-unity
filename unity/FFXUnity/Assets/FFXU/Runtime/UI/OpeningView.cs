@@ -44,6 +44,12 @@ namespace FFXU.Runtime.UI
         /// window: while the view sends them it holds the host's auto-input, so they go in an unfocused window too.</summary>
         private readonly AutoInputHold _input = new("the opening's logo skip");
         internal void Dispose() { _input.Release(); _autosave.Dispose(); }
+        /// <summary>
+        /// Lane B332 review: a tick this view does not get (the PC menu is up: <c>Ui</c> keeps the view from ticking
+        /// while <c>Pause.Blocking</c>) lets the logo skip's hold go: nothing would send the logo's Start until the menu
+        /// closes. The view's next tick takes the hold again if the logo is still being skipped.
+        /// </summary>
+        internal void NotTicked() => _input.Release();
 
         /// <summary>Lane B235: whether the boot curtain should cover the window. The curtain lives on Ui's panel
         /// (sort order 10), above MovieView (5) and SkipFmvButton (7): while a movie is showing its picture or still
