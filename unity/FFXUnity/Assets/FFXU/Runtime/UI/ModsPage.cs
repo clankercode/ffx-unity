@@ -1,21 +1,64 @@
-// FFXU (lane B62, lua-mods): the rows of Settings › Mods, filled by the mod loader (FFXU.Modding).
+// FFXU (lane B62, lua-mods; lane B357, mods-ui): the cards and rows of Settings › Mods, filled by the mod loader (FFXU.Modding).
 using System;
 using System.Collections.Generic;
 
 namespace FFXU.Runtime.UI
 {
     /// <summary>
-    /// What Settings › Mods lists below its own "Lua mods" switch: one row per mod and the loader's buttons. The loader
-    /// (the <c>FFXU.Modding</c> assembly, docs/modding.md) sets them; the options page draws them as its other rows and
-    /// knows nothing else about mods, so the core never depends on the loader. A row's <see cref="Note"/> (its last
-    /// error) is a line under it. Read on the main thread only.
+    /// What Settings › Mods lists below its own "Lua mods" / "Mod actions" / "Allow cheat mods" controls: one
+    /// <see cref="ModCard"/> per mod (checkbox, name, version, optional description, error state, collapsible settings)
+    /// and the loader's footer action rows (Reload all mods, Mods folder). The loader (<c>FFXU.Modding</c>) fills them;
+    /// the options page draws them and knows nothing else about mods, so the core never depends on the loader.
+    /// Read on the main thread only.
     /// </summary>
     public static class ModsPage
     {
+        public enum SettingKind : byte { Bool, Choice, Int }
+
+        public sealed class ModSetting
+        {
+            public string Key = "";
+            public string Label = "";
+            public string Description = "";
+            public SettingKind Kind;
+            /// <summary>Choice labels (for Choice) or Off/On labels (for Bool).</summary>
+            public string[] Labels = Array.Empty<string>();
+            /// <summary>Reads the active choice index (Bool: 0=Off, 1=On; Choice: 0..N-1).</summary>
+            public Func<int> ReadIndex = () => 0;
+            /// <summary>Applies a chosen index directly.</summary>
+            public Action<int> WriteIndex = _ => { };
+            /// <summary>Reads the formatted text value (used by Int steppers and tests).</summary>
+            public Func<string> ReadText = () => "";
+            /// <summary>Steps by -1 or +1.</summary>
+            public Action<int> Step = _ => { };
+        }
+
+        public sealed class ModCard
+        {
+            public string Id = "";
+            public string Name = "";
+            public string Version = "";
+            public string Description = "";
+            /// <summary>True when the mod's checkbox is checked (enabled).</summary>
+            public Func<bool> IsEnabled = () => false;
+            /// <summary>True when the mod is currently running.</summary>
+            public Func<bool> IsRunning = () => false;
+            /// <summary>Optional compact status tag on the card header (e.g. file counts or "next start"), or null/"".</summary>
+            public Func<string> StatusBadge;
+            /// <summary>The mod's last error (cached string), or null/"" when healthy.</summary>
+            public Func<string> Error;
+            /// <summary>Toggles the mod on/off in place (must not bump <see cref="Version"/>).</summary>
+            public Action Toggle = () => { };
+            /// <summary>Declared settings for this mod (empty when the mod declares none).</summary>
+            public IReadOnlyList<ModSetting> Settings = Array.Empty<ModSetting>();
+            /// <summary>Goes up when this card's own metadata or <see cref="Settings"/> list changes in place.</summary>
+            public int SettingsRevision;
+        }
+
         public sealed class Row
         {
             public string Name = "";
-            /// <summary>The value as shown ("On", "Off", "Error").</summary>
+            /// <summary>The value as shown ("On", "Off", "Error", "Reload", "Open").</summary>
             public Func<string> Read = () => "";
             /// <summary>One step back (-1) or forward (+1); a button takes either.</summary>
             public Action<int> Change = _ => { };
@@ -24,28 +67,58 @@ namespace FFXU.Runtime.UI
             public Func<string> Note;
         }
 
+        private static readonly List<ModCard> CardList = new List<ModCard>();
+        private static readonly List<Row> FooterList = new List<Row>();
         private static readonly List<Row> List = new List<Row>();
+
+        public static IReadOnlyList<ModCard> Cards => CardList;
+        public static IReadOnlyList<Row> FooterRows => FooterList;
         public static IReadOnlyList<Row> Rows => List;
+
         /// <summary>A line at the top of the page (how many mods, the folder), or "" for none. Cached by the loader.</summary>
         public static string Status { get; private set; } = "";
-        /// <summary>Goes up when the rows change (an open page rebuilds).</summary>
+        /// <summary>Goes up only when the set of mods (or footer rows) changes: the page reconciles cards and animates the difference.</summary>
         public static int Version { get; private set; }
+        /// <summary>Goes up when an existing card's state or settings change in place (does NOT bump <see cref="Version"/>).</summary>
+        public static int CardStateVersion { get; private set; }
 
-        /// <summary>Replaces every row and the status line.</summary>
+        /// <summary>Replaces the mod cards, footer action rows, and status line (called when the set of mods changes).</summary>
+        public static void SetCards(IEnumerable<ModCard> cards, IEnumerable<Row> footerRows, string status)
+        {
+            CardList.Clear();
+            FooterList.Clear();
+            List.Clear();
+            if (cards != null) CardList.AddRange(cards);
+            if (footerRows != null) FooterList.AddRange(footerRows);
+            Status = status ?? "";
+            Version++;
+            CardStateVersion++;
+        }
+
+        /// <summary>Notifies an open Mods page that one or more existing cards updated their state or settings in place.</summary>
+        public static void NotifyCardStateChanged()
+        {
+            CardStateVersion++;
+        }
+
+        /// <summary>Legacy flat-row setter (kept for older callers and tests).</summary>
         public static void Set(IEnumerable<Row> rows, string status)
         {
+            CardList.Clear();
+            FooterList.Clear();
             List.Clear();
             if (rows != null) List.AddRange(rows);
             Status = status ?? "";
             Version++;
+            CardStateVersion++;
         }
 
-        /// <summary>Only the status line (the rows stay).</summary>
+        /// <summary>Only the status line (the cards stay; does NOT bump <see cref="Version"/>).</summary>
         public static void SetStatus(string status)
         {
             if (status == Status) return;
             Status = status ?? "";
-            Version++;
+            CardStateVersion++;
         }
     }
 }
