@@ -528,6 +528,67 @@ namespace FFXU.Tests
                 Assert.That(btn.enableRichText, Is.False, $"Button '{btn.text}' must disable rich text to block markup injection");
         }
 
+        [Test]
+        public void BackClosesOpenModDrawerBeforeLeavingRowsAndSettings()
+        {
+            ModsPage.SetCards(new[]
+            {
+                new ModsPage.ModCard
+                {
+                    Id = "boss-bars",
+                    Name = "Boss bars",
+                    IsEnabled = () => true,
+                    IsRunning = () => true,
+                    Settings = new[]
+                    {
+                        new ModsPage.ModSetting
+                        {
+                            Key = "hp_visibility",
+                            Label = "HP visibility",
+                            Kind = ModsPage.SettingKind.Choice,
+                            Labels = new[] { "Show all HP", "Only with Sensor/Scan" },
+                            ReadIndex = () => 0,
+                        },
+                    },
+                },
+            }, Array.Empty<ModsPage.Row>(), "1 running");
+
+            _view.SelectHome(PauseView.HomeRow.Settings);
+            _view.SetCategoryForTest(OptionsPanel.ModsPageIndex);
+            var options = _view.Options;
+            options.Tick(true, 1.0);
+
+            // Enter rows -> Boss bars -> expand -> Down into inner setting.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Right = true }); // Lua mods
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Allow cheat mods
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // Boss bars
+            _view.HandleOpenInput(new PauseView.MenuKeys { Right = true }); // expand
+            _view.HandleOpenInput(new PauseView.MenuKeys { Down = true });  // hp_visibility
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+            Assert.That(options.FocusedModSettingKeyForTest, Is.EqualTo("hp_visibility"));
+
+            // 1st Back (Esc / pad B / mouse-back) closes the open drawer and focuses the card header.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(_view.Screen, Is.EqualTo("Options"));
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.False, "Back from inside a mod drawer must close the drawer first");
+            Assert.That(options.FocusedModCardForTest, Is.SameAs(options.ModCardsForTest[0]), "focus returns to the card header");
+            Assert.That(options.FocusedModSettingKeyForTest, Is.Null);
+
+            // Expand again (focused on card header, as after mouse click) -> Back closes drawer first.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Right = true });
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.True);
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(options.ModCardsForTest[0].Expanded, Is.False, "Back on an expanded card header must close its drawer first");
+            Assert.That(options.FocusedRowIndexForTest, Is.GreaterThanOrEqualTo(0), "focus stays on card header in rows");
+
+            // Next Back leaves rows to category rail; final Back returns to Home.
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(_view.Screen, Is.EqualTo("Options"));
+            Assert.That(options.FocusedRowIndexForTest, Is.EqualTo(-1), "second Back returns to category rail");
+            _view.HandleOpenInput(new PauseView.MenuKeys { Back = true });
+            Assert.That(_view.Screen, Is.EqualTo("Home"), "third Back closes Settings back to Home");
+        }
+
         private sealed class StubServices : IModServices
         {
             public void Log(string modId, string text, bool error) { }
