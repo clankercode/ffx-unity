@@ -772,4 +772,89 @@ fi
 kill "$p_game10" "$p_live10" 2>/dev/null || true
 wait "$p_game10" "$p_live10" 2>/dev/null || true
 
-printf 'xboss hold queue test: PASS (10 cases)\n'
+# --------------------------------------------------------------------------------
+# Case 11: Stale-holder eviction never deletes a newer live holder's .holder and
+# never allows two exclusive holders in at once.
+# --------------------------------------------------------------------------------
+c11=$tmp/case11
+mkdir -p "$c11/home/.ffxu-mp-hold.q" "$c11/tmc-state"
+mpq11=$c11/queue.md
+printf '%s\n' '- 10:00 mp1 HOLDS 24 (test hold)' > "$mpq11"
+
+# 11a: While _xboss_read_holder is scanning an old stale holder, a new live holder replaces .holder.
+# _xboss_read_holder must NOT unlink the new holder's .holder.
+sleep 30 &
+p_old11=$!; bg_pids+=("$p_old11")
+sleep 30 &
+p_new11=$!; bg_pids+=("$p_new11")
+_xboss_pid_info "$p_old11"; old11_start=$_xboss_proc_start
+_xboss_pid_info "$p_new11"; new11_start=$_xboss_proc_start
+cat > "$c11/home/.ffxu-mp-hold.q/.holder" <<EOF
+$p_old11 $old11_start old-stale-holder
+acquired=$(($(date +%s) - 30))
+data_dir=$c11/old/data
+EOF
+(
+    # shellcheck disable=SC1090
+    . "$helper"
+    _xboss_entry_exited_past_grace() {
+        _xboss_stale_reason="tmc state-40.json exited 20s ago"
+        # Simulate another holder taking the lock and replacing .holder mid-scan.
+        printf '%s %s new-live-holder\nacquired=%s\n' "$p_new11" "$new11_start" "$(date +%s)" > "$c11/home/.ffxu-mp-hold.q/.holder"
+        return 0
+    }
+    _xboss_read_holder "$c11/home/.ffxu-mp-hold.q"
+)
+if [[ ! -f $c11/home/.ffxu-mp-hold.q/.holder ]] || ! grep -q '^'"$p_new11 $new11_start new-live-holder"'$' "$c11/home/.ffxu-mp-hold.q/.holder"; then
+    printf 'FAIL case 11a: stale-holder eviction deleted or clobbered newer live .holder (%s)\n' \
+        "$(cat "$c11/home/.ffxu-mp-hold.q/.holder" 2>/dev/null || echo MISSING)" >&2
+    exit 1
+fi
+kill "$p_old11" "$p_new11" 2>/dev/null || true
+wait "$p_old11" "$p_new11" 2>/dev/null || true
+rm -f -- "$c11/home/.ffxu-mp-hold.q/.holder"
+
+# 11b: Even when .holder is evicted as stale (its tmc exited past grace), a second exclusive waiter
+# cannot enter while fd 7 is still locked by the first holder.
+order11=$c11/order.txt
+data11="$c11/h0/data"
+HOME=$c11/home FFXU_MP_QUEUE_FILE=$mpq11 FFXU_XBOSS_HOLD_POLL=0.05 FFXU_XBOSS_HOLD_DATA_DIR=$data11 \
+    "$tmp/worker.sh" "$helper" normal stuck-fd7-holder "$order11" "$c11/h0.started" "$c11/h0.release" \
+    > "$c11/h0.out" 2> "$c11/h0.err" &
+p_h11=$!; bg_pids+=("$p_h11")
+wait_for_file "$c11/h0.started"
+
+now11=$(date +%s)
+# Waiter 1 sees .holder evicted past grace (grace=0, ended_epoch >= acquired).
+cat > "$c11/tmc-state/state-40.json" <<EOF
+{"game":"ffxu","phase":"exited","exit_code":0,"launched_epoch":$now11,"ended_epoch":$now11,"argv":["/player","--data-dir=$data11"]}
+EOF
+HOME=$c11/home FFXU_MP_QUEUE_FILE=$mpq11 FFXU_XBOSS_TMC_STATE_DIR="$c11/tmc-state" \
+    FFXU_XBOSS_HOLD_POLL=0.05 FFXU_XBOSS_HOLD_GRACE=0 FFXU_XBOSS_HOLD_LOG_EVERY=1 \
+    "$tmp/worker.sh" "$helper" normal waiter-exclusive "$order11" "$c11/w1.started" "$c11/w1.release" \
+    > "$c11/w1.out" 2> "$c11/w1.err" &
+p_w11=$!; bg_pids+=("$p_w11")
+
+for _ in $(seq 1 60); do
+    grep -q 'stuck holder skipped:' "$c11/w1.err" 2>/dev/null && break
+    sleep 0.05
+done
+grep -q 'stuck holder skipped:.*kernel flock still held' "$c11/w1.err" || {
+    printf 'FAIL case 11b: waiter did not report skipped stale holder:\n%s\n' "$(cat "$c11/w1.err")" >&2; exit 1
+}
+sleep 0.15
+if [[ -e $c11/w1.started ]]; then
+    printf 'FAIL case 11b: second exclusive holder entered while fd 7 was still held!\n' >&2
+    exit 1
+fi
+: > "$c11/h0.release"
+wait_for_file "$c11/w1.started"
+: > "$c11/w1.release"
+wait "$p_h11" "$p_w11"
+mapfile -t got11 < "$order11"
+if [[ "${got11[*]}" != "stuck-fd7-holder waiter-exclusive" ]]; then
+    printf 'FAIL case 11b: got (%s), want (stuck-fd7-holder waiter-exclusive)\n' "${got11[*]}" >&2
+    exit 1
+fi
+
+printf 'xboss hold queue test: PASS (11 cases)\n'

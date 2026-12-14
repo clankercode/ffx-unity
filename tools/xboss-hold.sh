@@ -344,14 +344,36 @@ _xboss_take_ticket() {
 }
 
 _xboss_write_holder() {
-    local qdir=$1 note=$2 tmp
-    tmp="$qdir/.holder.tmp.${_XBOSS_HOLD_PID}"
+    local qdir=$1 note=$2 tmp cfd
+    mkdir -p -- "$qdir"
     if [[ -z ${_XBOSS_HOLD_ACQUIRED:-} ]]; then
         _XBOSS_HOLD_ACQUIRED=$(date +%s 2>/dev/null || echo 0)
     fi
+    exec {cfd}>"$qdir/.counter.lock"
+    flock -x "$cfd" 7>&-
+    tmp="$qdir/.holder.tmp.${_XBOSS_HOLD_PID}"
     _xboss_write_entry_body "$note" acquired "$_XBOSS_HOLD_ACQUIRED" > "$tmp"
     mv -f -- "$tmp" "$qdir/.holder"
+    flock -u "$cfd" 7>&-
+    exec {cfd}>&-
     _XBOSS_HOLD_HOLDER_FILE="$qdir/.holder"
+}
+
+_xboss_remove_holder_if_matches() {
+    local qdir=$1 want_pid=$2 want_start=$3
+    [[ -f $qdir/.holder ]] || return 1
+    local cfd hpid="" hstart="" hnote="" removed=1
+    exec {cfd}>"$qdir/.counter.lock"
+    flock -x "$cfd" 7>&-
+    if [[ -f $qdir/.holder ]] && { IFS=' ' read -r hpid hstart hnote < "$qdir/.holder"; } 2>/dev/null; then
+        if [[ $hpid == "$want_pid" && $hstart == "$want_start" ]]; then
+            rm -f -- "$qdir/.holder" 2>/dev/null || true
+            removed=0
+        fi
+    fi
+    flock -u "$cfd" 7>&-
+    exec {cfd}>&-
+    return "$removed"
 }
 
 xboss_hold_set_player_pid() {
@@ -375,14 +397,17 @@ _xboss_read_holder() {
         return 0
     fi
     if ! _xboss_pid_alive "$_xboss_entry_pid" "$_xboss_entry_start"; then
-        rm -f -- "$qdir/.holder" "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
+        _xboss_remove_holder_if_matches "$qdir" "$_xboss_entry_pid" "$_xboss_entry_start" || true
+        rm -f -- "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
             "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.tmc" 2>/dev/null || true
         return 0
     fi
     if _xboss_entry_exited_past_grace "$qdir" "$_xboss_entry_pid" "$_xboss_entry_start" \
         "$_xboss_entry_data_dir" "$_xboss_entry_player_pid" "$_xboss_entry_player_start" "$_xboss_entry_min_epoch"; then
-        _xboss_stale_holder="${_xboss_entry_note:-pid-$_xboss_entry_pid} (pid $_xboss_entry_pid, $_xboss_stale_reason)"
-        rm -f -- "$qdir/.holder" "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
+        if _xboss_remove_holder_if_matches "$qdir" "$_xboss_entry_pid" "$_xboss_entry_start"; then
+            _xboss_stale_holder="${_xboss_entry_note:-pid-$_xboss_entry_pid} (pid $_xboss_entry_pid, $_xboss_stale_reason)"
+        fi
+        rm -f -- "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.pid" \
             "$qdir/.dead.${_xboss_entry_pid}.${_xboss_entry_start}.tmc" 2>/dev/null || true
         return 0
     fi
@@ -407,13 +432,8 @@ xboss_hold_cleanup() {
             "$_XBOSS_HOLD_QDIR/.dead.${_XBOSS_HOLD_PID}.${_XBOSS_HOLD_START:-0}.pid" \
             "$_XBOSS_HOLD_QDIR/.dead.${_XBOSS_HOLD_PID}.${_XBOSS_HOLD_START:-0}.tmc" 2>/dev/null || true
     fi
-    if [[ -n ${_XBOSS_HOLD_HOLDER_FILE:-} && -f $_XBOSS_HOLD_HOLDER_FILE ]]; then
-        local hpid="" hstart="" hnote=""
-        if { IFS=' ' read -r hpid hstart hnote < "$_XBOSS_HOLD_HOLDER_FILE"; } 2>/dev/null; then
-            if [[ $hpid == "${_XBOSS_HOLD_PID:-}" && $hstart == "${_XBOSS_HOLD_START:-}" ]]; then
-                rm -f -- "$_XBOSS_HOLD_HOLDER_FILE" 2>/dev/null || true
-            fi
-        fi
+    if [[ -n ${_XBOSS_HOLD_HOLDER_FILE:-} && -f $_XBOSS_HOLD_HOLDER_FILE && -n ${_XBOSS_HOLD_QDIR:-} ]]; then
+        _xboss_remove_holder_if_matches "$_XBOSS_HOLD_QDIR" "${_XBOSS_HOLD_PID:-}" "${_XBOSS_HOLD_START:-}" || true
     fi
     _XBOSS_HOLD_HOLDER_FILE=""
     _XBOSS_HOLD_ACQUIRED=""
