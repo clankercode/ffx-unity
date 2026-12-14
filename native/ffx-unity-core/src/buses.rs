@@ -350,8 +350,9 @@ pub struct BusMix {
     expect: usize,
     /// The per-bus pause mask active for the planned block (lane B356).
     paused_mask: u32,
-    /// Optional per-bus emit target when bringing a bus's ring buffer back in line after a partial pause.
-    align_want: [Option<usize>; COUNT],
+    /// Optional signed per-bus frame delta (`ref_q - ring_queued[b]`) applied to the actual emitted count `e`
+    /// when bringing a bus's ring buffer back in line after a partial pause (lane B356).
+    align_delta: [Option<isize>; COUNT],
     /// The last block ran at a speed other than 1×.
     engaged: bool,
     /// Silence for priming a lane.
@@ -394,7 +395,7 @@ impl BusMix {
             rate: 1.0,
             expect: BLOCK,
             paused_mask: 0,
-            align_want: [None; COUNT],
+            align_delta: [None; COUNT],
             engaged: false,
             zeros: vec![0.0; 2 * PRIME_MAX],
             sum_checked: 0,
@@ -413,7 +414,7 @@ impl BusMix {
         }
         self.carry = 0.0;
         self.paused_mask = 0;
-        self.align_want = [None; COUNT];
+        self.align_delta = [None; COUNT];
         self.engaged = false;
     }
 
@@ -470,7 +471,7 @@ impl BusMix {
         let rate = Self::effective(rate);
         self.rate = rate;
         self.paused_mask = mask;
-        self.align_want = [None; COUNT];
+        self.align_delta = [None; COUNT];
         for (b, l) in self.lanes.iter_mut().enumerate() {
             if paused(b) {
                 continue;
@@ -495,8 +496,12 @@ impl BusMix {
             } else if l.realtime || (rate == 1.0 && !l.stretching && ring_queued[b] != ref_q) {
                 let reserve = if l.realtime && rate != 1.0 { RESERVE } else { 0 };
                 if ring_queued[b] != ref_q {
-                    let want = (ref_q + e).saturating_sub(ring_queued[b]).min(MAX_BLOCK);
-                    self.align_want[b] = Some(want);
+                    let mag = isize::try_from(ring_queued[b].abs_diff(ref_q).min(MAX_BLOCK)).unwrap_or(isize::MAX);
+                    let delta = if ref_q >= ring_queued[b] { mag } else { -mag };
+                    let want = usize::try_from((isize::try_from(e).unwrap_or(0) + delta).max(0))
+                        .unwrap_or(0)
+                        .min(MAX_BLOCK);
+                    self.align_delta[b] = Some(delta);
                     self.planned[b] = (want + reserve).saturating_sub(l.frames()).min(MAX_BLOCK);
                 } else {
                     self.planned[b] = (e + reserve).saturating_sub(l.frames());
@@ -610,11 +615,11 @@ impl BusMix {
         let rate = self.rate;
         let held: [bool; COUNT] = std::array::from_fn(|b| {
             (self.paused_mask & (1u32 << b)) != 0
-                || (!self.lanes[b].realtime && self.align_want[b].is_none() && self.planned[b] == 0)
+                || (!self.lanes[b].realtime && self.planned[b] == 0 && self.lanes[b].frames() == 0)
         });
         // a 1× block with nothing held anywhere comes out as the sum of its buses: checked below
         let exact = self.paused_mask == 0
-            && self.align_want.iter().all(Option::is_none)
+            && self.align_delta.iter().all(Option::is_none)
             && held.iter().all(|&h| !h)
             && rate == 1.0
             && self.lanes.iter().all(|l| l.frames() == 0 && !l.stretching);
@@ -697,7 +702,7 @@ impl BusMix {
             self.lanes
                 .iter()
                 .enumerate()
-                .filter(|&(b, l)| !held[b] && self.align_want[b].is_none() && !l.idle && l.realtime == realtime)
+                .filter(|&(b, l)| !held[b] && self.align_delta[b].is_none() && !l.idle && l.realtime == realtime)
                 .map(|(_, l)| l.frames())
                 .min()
         };
@@ -711,7 +716,10 @@ impl BusMix {
                 l.level_out = 0.0;
                 continue;
             }
-            let eb = self.align_want[b].map_or(e, |w| if l.idle { w } else { w.min(l.frames()) });
+            let eb = self.align_delta[b].map_or(e, |d| {
+                let want = usize::try_from((isize::try_from(e).unwrap_or(0) + d).max(0)).unwrap_or(0);
+                if l.idle { want.min(MAX_BLOCK) } else { want.min(l.frames()) }
+            });
             if l.idle {
                 self.bus_out[b].resize(2 * eb, 0.0);
                 l.level_out = 0.0;
@@ -1062,6 +1070,40 @@ mod tests {
                 }
                 assert!(music_frames >= out_frames && music_frames - out_frames <= RESERVE + 2 * MAX_PERIOD,
                     "×{rate}: music {music_frames}, out {out_frames}");
+            }
+        });
+    }
+
+    /// Lane B356 review: after a partial pause leaves real-time music/ambience ring buffers out of step with stretched
+    /// buses at >1× speed, realigning against the actual emitted WSOLA count converges to exact lockstep in 1 block.
+    #[test]
+    fn realtime_bus_realigns_in_one_block_at_2x_despite_wsola_variance() {
+        with_settings(true, true, || {
+            let mut m = BusMix::new();
+            let mut feed = Feed::new([220.0, 330.0, 150.0, 990.0, 440.0]);
+            for _ in 0..20 {
+                let plan = m.plan(2.0);
+                let bufs = feed.block(&plan).clone();
+                m.push(&bufs);
+            }
+            let mut ring_queued = [3800usize, 3800, 4560, 4560, 4560];
+            for step in 0..10 {
+                let plan = m.plan_paused(2.0, 0, &ring_queued);
+                let bufs = feed.block(&plan).clone();
+                m.push(&bufs);
+                for (q, out) in ring_queued.iter_mut().zip(&m.bus_out) {
+                    *q += out.len() / 2;
+                }
+                assert_eq!(
+                    ring_queued[MUSIC], ring_queued[MOVIE],
+                    "step {step}: music ring ({}) should lock to movie ring ({})",
+                    ring_queued[MUSIC], ring_queued[MOVIE]
+                );
+                assert_eq!(
+                    ring_queued[AMBIENCE], ring_queued[MOVIE],
+                    "step {step}: ambience ring ({}) should lock to movie ring ({})",
+                    ring_queued[AMBIENCE], ring_queued[MOVIE]
+                );
             }
         });
     }
