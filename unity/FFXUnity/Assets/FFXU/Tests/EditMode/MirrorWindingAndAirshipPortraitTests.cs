@@ -232,5 +232,59 @@ namespace FFXU.Tests.EditMode
                 $"mirrored frustum bounds disagreed: direct {byDirect.center} vs rotation {byRot.center}");
             Assert.That(Vector3.Distance(byDirect.size, byRot.size), Is.LessThan(1e-2f));
         }
+
+        [Test]
+        public void MirroredRootDegenerateMatrixMatchesFieldTransformIdentityFallback()
+        {
+            // Sheared near-coplanar rows with tiny negative normalized determinant (-1e-7):
+            // GameStateView.FieldTransform falls back to Basis.Identity (det +1), so RootScale must stay positive.
+            const float d = 0.001f;
+            var world = new float[]
+            {
+                d,       0f, 0f,           0f,
+                0f,      d,  0f,           0f,
+                d,       0f, -1e-7f * d,   0f,
+                0f,      0f, 0f,           1f,
+            };
+            var root = GameStateView.FieldTransform(world);
+            Assert.That(root.Basis.Determinant(), Is.GreaterThan(0f), "FieldTransform falls back to identity");
+            var scale = StateView3D.RootScale(world);
+            Assert.That(scale.x, Is.GreaterThan(0f));
+            Assert.That(scale.y, Is.GreaterThan(0f));
+            Assert.That(scale.z, Is.GreaterThan(0f));
+        }
+
+        [Test]
+        public void InterpolatesRejectsThreeAxisReflectionFlip()
+        {
+            var prev = new Actor { Id = 1, Slot = 0, World = GameWorld(Vector3.one, 0.3f, Vector3.zero) };
+            var cur = new Actor { Id = 1, Slot = 0, World = GameWorld(-Vector3.one, 0.3f, Vector3.zero) };
+            // Both have identical extracted Rotation (angle 0) because GetRotationQuaternion negates all columns on det < 0.
+            Assert.That(Quaternion.Angle(GameStateView.FieldTransform(prev.World).Rotation, GameStateView.FieldTransform(cur.World).Rotation), Is.LessThan(1e-3f));
+            var view = new GameStateView();
+            Assert.That(view.Interpolates(prev, cur), Is.False, "reflection flip must not interpolate through zero scale");
+        }
+
+        [Test]
+        public void AllEightAxisSignCombinationsKeepPositivePaddedBoundsAndMatchBasis()
+        {
+            float[] signs = { -1f, 1f };
+            var local = new Bounds(new Vector3(5f, -3f, 8f), new Vector3(4f, 6f, 10f));
+            foreach (float sx in signs)
+                foreach (float sy in signs)
+                    foreach (float sz in signs)
+                    {
+                        var world = GameWorld(new Vector3(sx * 2f, sy * 3f, sz * 4f), 0.7f, new Vector3(10f, -20f, 30f));
+                        var root = GameStateView.FieldTransform(world);
+                        var scale = StateView3D.RootScale(world);
+                        var byDirect = GameStateView.PaddedActorBounds(root.Origin, in root.Basis, scale, local);
+                        var byRot = GameStateView.PaddedActorBounds(root.Origin, root.Rotation, scale, local);
+                        Assert.That(byDirect.size.x, Is.GreaterThan(0f));
+                        Assert.That(byDirect.size.y, Is.GreaterThan(0f));
+                        Assert.That(byDirect.size.z, Is.GreaterThan(0f));
+                        Assert.That(Vector3.Distance(byDirect.center, byRot.center), Is.LessThan(1e-2f), $"sign ({sx},{sy},{sz})");
+                        Assert.That(Vector3.Distance(byDirect.size, byRot.size), Is.LessThan(1e-2f), $"sign ({sx},{sy},{sz})");
+                    }
+        }
     }
 }

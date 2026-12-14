@@ -212,7 +212,8 @@ public sealed class GameStateView
         var a = FieldTransform(previous.World);
         var b = FieldTransform(current.World);
         return Vector3.Distance(a.Origin, b.Origin) <= WarpDistance * Scale * Span
-            && Quaternion.Angle(a.Rotation, b.Rotation) <= Mathf.Min(WarpDegrees * Span, 179f);
+            && Quaternion.Angle(a.Rotation, b.Rotation) <= Mathf.Min(WarpDegrees * Span, 179f)
+            && !PoseBlend.OtherHand(StateView3D.RootScale(previous.World), StateView3D.RootScale(current.World));
     }
 
     // ---- spaces ----------------------------------------------------------------

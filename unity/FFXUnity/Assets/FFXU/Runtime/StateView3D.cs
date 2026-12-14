@@ -2287,11 +2287,19 @@ namespace FFXU.Runtime
             // Lane B339: GameStateView.FieldTransform preserves the reflection in its Basis, whose GetRotationQuaternion
             // negates all three columns so R(q) = -Basis (det +1). Carrying the negative determinant sign onto all three
             // scale components recovers R(q) * diag(-sx, -sy, -sz) = +Basis * diag(sx, sy, sz) for every reflection.
+            // Use the normalised determinant with FieldTransform's 1e-5 fallback threshold so degenerate/sheared matrices
+            // whose FieldTransform fell back to Basis.Identity (det +1) stay positive here too.
             Vector3 r0 = new(world[0], world[1], world[2]);
             Vector3 r1 = new(world[4], world[5], world[6]);
             Vector3 r2 = new(world[8], world[9], world[10]);
-            float det = Vector3.Dot(Vector3.Cross(r0, r1), r2);
-            return float.IsFinite(det) && det < 0f ? new Vector3(-sx, -sy, -sz) : new Vector3(sx, sy, sz);
+            float l0 = r0.magnitude, l1 = r1.magnitude, l2 = r2.magnitude;
+            if (l0 > 1e-6f && l1 > 1e-6f && l2 > 1e-6f)
+            {
+                float normDet = Vector3.Dot(Vector3.Cross(r0 / l0, r1 / l1), r2 / l2);
+                if (float.IsFinite(normDet) && normDet <= -1e-5f)
+                    return new Vector3(-sx, -sy, -sz);
+            }
+            return new Vector3(sx, sy, sz);
         }
         /// <summary>The time a frame's character placement and posing takes, in milliseconds (a running average).</summary>
         public double PoseMs { get; private set; }
