@@ -31,6 +31,7 @@ namespace FFXU.Modding
         private sealed class GroupState
         {
             internal ModHudGroup Model;
+            internal GroupState Parent;
             internal readonly HudFadeAnim Fade = new HudFadeAnim();
             internal Rect DrawnRect, EasedRect;
             internal bool HasEased, Shown;
@@ -180,6 +181,7 @@ namespace FFXU.Modding
         private long _lastFloatSeq;
         private double _lastNow = double.NaN;
         private float _canvasW, _canvasH;
+        private bool _canvasHadContent;
 
         internal int ShownGroups { get; private set; }
         internal int ShownBars { get; private set; }
@@ -365,7 +367,12 @@ namespace FFXU.Modding
             ShownGroups = shownGroups;
             ShownBars = shownBars;
             ShownPlates = shownPlates;
-            _canvas.MarkDirtyRepaint();
+            bool hasContent = _canvas.VertCount > 0 || _canvas.GlassVertCount > 0;
+            if (hasContent || _canvasHadContent)
+            {
+                _canvas.MarkDirtyRepaint();
+                _canvasHadContent = hasContent;
+            }
         }
 
         private void DrawGroup(GroupState gs, double now, double dt, float alpha, ref bool anyGlass, ref int shownBars, ref int shownPlates)
@@ -1492,7 +1499,7 @@ namespace FFXU.Modding
         private Rect PlaceAnchoredGroup(GroupState gs, float s, double dt)
         {
             var g = gs.Model;
-            if (!string.IsNullOrEmpty(g.ParentId) && _groupsByKey.TryGetValue(g.ModId + "\0" + g.ParentId, out var parent) && parent.Shown)
+            if (gs.Parent is { Shown: true } parent)
             {
                 float pw = g.Width > 0f ? g.Width * s : parent.DrawnRect.width;
                 float ph = g.Height * s;
@@ -1617,7 +1624,19 @@ namespace FFXU.Modding
                 gs.Bars.Clear();
                 gs.Plates.Clear();
                 gs.Texts.Clear();
+                gs.Parent = null;
                 _groupsByKey[g.ModId + "\0" + g.Id] = gs;
+            }
+            for (int i = 0; i < _host.HudGroups.Count; i++)
+            {
+                var g = _host.HudGroups[i];
+                if (!string.IsNullOrEmpty(g.ParentId)
+                    && _groups.TryGetValue(g, out var gs)
+                    && _groupsByKey.TryGetValue(g.ModId + "\0" + g.ParentId, out var parent)
+                    && !ReferenceEquals(parent, gs))
+                {
+                    gs.Parent = parent;
+                }
             }
 
             _goneBars.Clear();

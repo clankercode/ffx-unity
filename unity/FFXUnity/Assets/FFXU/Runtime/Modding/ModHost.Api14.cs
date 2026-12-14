@@ -250,7 +250,11 @@ namespace FFXU.Modding
         private void ApplyGroupSpec(Mod m, ModHudGroup g, Table t, bool isNew)
         {
             var where = new Where("ffxu.draw.group");
-            if (!t.Get("parent").IsNil()) g.ParentId = Clip(Text(t, "parent", ""), 64);
+            if (!t.Get("parent").IsNil())
+            {
+                string nextParent = Clip(Text(t, "parent", ""), 64);
+                if (!string.Equals(g.ParentId, nextParent, StringComparison.Ordinal)) { g.ParentId = nextParent; if (!isNew) HudVersion++; }
+            }
             if (!t.Get("anchor").IsNil()) g.Anchor = (ModHudAnchor)Choice(t, "anchor", HudAnchorNames, 0, where);
             if (!t.Get("show").IsNil()) g.Show = Show(t);
             if (!t.Get("x").IsNil()) g.X = (float)Clamp(Number(t, "x", g.X), -4000, 4000);
@@ -316,7 +320,11 @@ namespace FFXU.Modding
         private void ApplyBarSpec(ModHudBar b, Table t, bool isNew)
         {
             var where = new Where("ffxu.draw.bar");
-            if (!t.Get("group").IsNil()) b.GroupId = Clip(Text(t, "group", b.GroupId), 64);
+            if (!t.Get("group").IsNil())
+            {
+                string nextGroup = Clip(Text(t, "group", b.GroupId), 64);
+                if (!string.Equals(b.GroupId, nextGroup, StringComparison.Ordinal)) { b.GroupId = nextGroup; if (!isNew) HudVersion++; }
+            }
             if (!t.Get("shape").IsNil()) b.Shape = (ModHudBarShape)Choice(t, "shape", BarShapeNames, 0, where);
             if (!t.Get("x").IsNil()) b.X = (float)Clamp(Number(t, "x", b.X), -4000, 4000);
             if (!t.Get("y").IsNil()) b.Y = (float)Clamp(Number(t, "y", b.Y), -4000, 4000);
@@ -393,7 +401,11 @@ namespace FFXU.Modding
         private void ApplyPlateSpec(ModHudPlate p, Table t, bool isNew)
         {
             var where = new Where("ffxu.draw.plate");
-            if (!t.Get("group").IsNil()) p.GroupId = Clip(Text(t, "group", p.GroupId), 64);
+            if (!t.Get("group").IsNil())
+            {
+                string nextGroup = Clip(Text(t, "group", p.GroupId), 64);
+                if (!string.Equals(p.GroupId, nextGroup, StringComparison.Ordinal)) { p.GroupId = nextGroup; if (!isNew) HudVersion++; }
+            }
             if (!t.Get("style").IsNil()) p.Style = (ModHudPlateStyle)Choice(t, "style", PlateStyleNames, 0, where);
             if (!t.Get("x").IsNil()) p.X = (float)Clamp(Number(t, "x", p.X), -4000, 4000);
             if (!t.Get("y").IsNil()) p.Y = (float)Clamp(Number(t, "y", p.Y), -4000, 4000);
@@ -439,7 +451,11 @@ namespace FFXU.Modding
         private void ApplyTextSpec(ModHudText x, Table t, bool isNew)
         {
             var where = new Where("ffxu.draw.text");
-            if (!t.Get("group").IsNil()) x.GroupId = Clip(Text(t, "group", x.GroupId), 64);
+            if (!t.Get("group").IsNil())
+            {
+                string nextGroup = Clip(Text(t, "group", x.GroupId), 64);
+                if (!string.Equals(x.GroupId, nextGroup, StringComparison.Ordinal)) { x.GroupId = nextGroup; if (!isNew) HudVersion++; }
+            }
             if (!t.Get("text").IsNil()) x.Text = Clip(Text(t, "text", x.Text), 200);
             if (!t.Get("old_text").IsNil()) x.OldText = Clip(Text(t, "old_text", x.OldText), 200);
             if (!t.Get("suffix").IsNil()) x.Suffix = Clip(Text(t, "suffix", x.Suffix), 64);
