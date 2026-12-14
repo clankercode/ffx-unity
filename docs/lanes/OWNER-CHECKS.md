@@ -2372,6 +2372,11 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      primer known the panel says **All 26 primers known.** Esc › Mods has the same buttons and toggles the window
      anywhere. After learning, quick-save and reload: the letters stay and Al Bhed lines read in full.
      Result:
+333. **Blitzball mode label on the radar** (B368 blitz-mode-badge, 9ec42255e). In a match the radar now names the
+     movement mode (`Auto`, `Manual A`, `Manual B`) in a dark pill beside it, in both looks (F7). In Manual B a faint
+     wedge on the radar's rim shows which way Up steers right now (the camera's forward). Switch modes with Triangle
+     (`V`) › Movement: is the label easy to read over the bright pool, and does the wedge match where Up swims?
+     Result:
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

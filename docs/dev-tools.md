@@ -1896,11 +1896,13 @@ through the game's Set Mark menu, and the second half can then show Tech Copy wi
   puts a swimmer to sleep or wakes him (and captures `real-sleep` once with `--blitz-shots`); `--blitz-exhibition=TEAM`
   picks Exhibition -> opponent row `TEAM` in `bltz0200` (e.g. `2` = Al Bhed Psyches, whose starting lineup carries Nap
   Shot, Nap Pass and Nap Tackle).
-- `--blitz-diagonals` (with `--selftest-blitz`, lane B366): switches the match through Manual A (`v215 = 1`, pool/minimap-relative)
-  and Manual B (`v215 = 2`, camera-relative; restrict with `--blitz-diagonals-mode=1|2`) via the game's Triangle menu,
-  holds each of the 8 directions for 1 s on keyboard arrows and gamepad left stick, and logs input sent (`GameInput`),
-  camera yaw, holder `Yaw`, actual pool displacement on the radar, and the drawn radar arrow angle (`diag: ...`). From
-  developer save 24:
+- `--blitz-diagonals` (with `--selftest-blitz`, lane B366, tightened in lane B368): switches the match through Manual A
+  (`v215 = 1`, pool/minimap-relative) and Manual B (`v215 = 2`, camera-relative; restrict with
+  `--blitz-diagonals-mode=1|2`) via the game's Triangle menu, holds each of the 8 directions for 1 s on keyboard arrows
+  and gamepad left stick, asserts `|err(arrow-exp)| <= 2°` on every Manual A direction, and logs input sent
+  (`GameInput`), camera yaw, holder `Yaw`, actual pool displacement on the radar, the drawn radar arrow angle, and the
+  radar's mode label and Manual B rim cue angle (`diag: ...`). With `--blitz-shots=DIR`, also captures the radar in
+  Auto, Manual A, and Manual B in both Remastered and Classic looks. From developer save 24:
   `--devsave=24 --assume-focus --mute --selftest-blitz --blitz-diagonals --blitz-drill=0 --blitz-warp=62,0
   --blitz-warp-story=440 --blitz-speed=8 --blitz-match-speed=1 --blitz-seconds=240`.
 - `--blitz-talk=MAP:WORKER|MAP@X;Y;Z,...` takes each story step once, when the player has control in that map.

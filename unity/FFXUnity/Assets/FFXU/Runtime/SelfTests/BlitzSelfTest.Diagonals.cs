@@ -15,35 +15,39 @@ namespace FFXU.Runtime.SelfTests
 {
     internal sealed partial class BlitzSelfTest
     {
+        internal const float ManualAMaxArrowErrDeg = 2f;
+
+        /// <summary>Lane B368: Manual A probe gate — every direction's radar arrow must sit within 2° of expected.</summary>
+        internal static bool ManualAArrowWithinTolerance(bool hasArrow, float errArrowVsExpected) =>
+            hasArrow && !float.IsNaN(errArrowVsExpected) && Mathf.Abs(errArrowVsExpected) <= ManualAMaxArrowErrDeg;
+
         private readonly struct DirSpec
         {
             public readonly string Name;
             public readonly Key[] Keys;
             public readonly Vector2 Stick;
-            public readonly GamepadButton[] Dpad;
             // Expected screen angle in UIElements space (deg, atan2(screenY, screenX): R=0, DR=45, D=90, DL=135, L=180, UL=-135, U=-90, UR=-45)
             public readonly float ExpectedRadarDeg;
 
-            public DirSpec(string name, Key[] keys, Vector2 stick, GamepadButton[] dpad, float expectedRadarDeg)
+            public DirSpec(string name, Key[] keys, Vector2 stick, float expectedRadarDeg)
             {
                 Name = name;
                 Keys = keys;
                 Stick = stick;
-                Dpad = dpad;
                 ExpectedRadarDeg = expectedRadarDeg;
             }
         }
 
         private static readonly DirSpec[] EightDirs =
         {
-            new DirSpec("U",  new[] { Key.UpArrow },                     new Vector2( 0f,  1f),                new[] { GamepadButton.DpadUp },                           -90f),
-            new DirSpec("UR", new[] { Key.UpArrow, Key.RightArrow },     new Vector2( 0.7071f,  0.7071f),      new[] { GamepadButton.DpadUp, GamepadButton.DpadRight },  -45f),
-            new DirSpec("R",  new[] { Key.RightArrow },                  new Vector2( 1f,  0f),                new[] { GamepadButton.DpadRight },                          0f),
-            new DirSpec("DR", new[] { Key.DownArrow, Key.RightArrow },   new Vector2( 0.7071f, -0.7071f),      new[] { GamepadButton.DpadDown, GamepadButton.DpadRight }, 45f),
-            new DirSpec("D",  new[] { Key.DownArrow },                   new Vector2( 0f, -1f),                new[] { GamepadButton.DpadDown },                          90f),
-            new DirSpec("DL", new[] { Key.DownArrow, Key.LeftArrow },    new Vector2(-0.7071f, -0.7071f),      new[] { GamepadButton.DpadDown, GamepadButton.DpadLeft }, 135f),
-            new DirSpec("L",  new[] { Key.LeftArrow },                   new Vector2(-1f,  0f),                new[] { GamepadButton.DpadLeft },                         180f),
-            new DirSpec("UL", new[] { Key.UpArrow, Key.LeftArrow },      new Vector2(-0.7071f,  0.7071f),      new[] { GamepadButton.DpadUp, GamepadButton.DpadLeft },  -135f),
+            new DirSpec("U",  new[] { Key.UpArrow },                     new Vector2( 0f,  1f),           -90f),
+            new DirSpec("UR", new[] { Key.UpArrow, Key.RightArrow },     new Vector2( 0.7071f,  0.7071f), -45f),
+            new DirSpec("R",  new[] { Key.RightArrow },                  new Vector2( 1f,  0f),             0f),
+            new DirSpec("DR", new[] { Key.DownArrow, Key.RightArrow },   new Vector2( 0.7071f, -0.7071f),  45f),
+            new DirSpec("D",  new[] { Key.DownArrow },                   new Vector2( 0f, -1f),              90f),
+            new DirSpec("DL", new[] { Key.DownArrow, Key.LeftArrow },    new Vector2(-0.7071f, -0.7071f), 135f),
+            new DirSpec("L",  new[] { Key.LeftArrow },                   new Vector2(-1f,  0f),             180f),
+            new DirSpec("UL", new[] { Key.UpArrow, Key.LeftArrow },      new Vector2(-0.7071f,  0.7071f),-135f),
         };
 
         private static float ScreenDeg(Vector2 screenDir) =>
@@ -51,9 +55,8 @@ namespace FFXU.Runtime.SelfTests
 
         private static float CameraFlatYawDeg(Snapshot s)
         {
-            Vector3 d = s.Camera.Target - s.Camera.Eye;
-            if (d.x * d.x + d.z * d.z < 1e-6f) return float.NaN;
-            return Mathf.Atan2(d.z, d.x) * Mathf.Rad2Deg;
+            float rad = BlitzRadar.CameraFlatYaw(s.Camera.Eye, s.Camera.Target);
+            return float.IsNaN(rad) ? float.NaN : rad * Mathf.Rad2Deg;
         }
 
         private static string SentKeysText(GameInput input)
@@ -64,13 +67,6 @@ namespace FFXU.Runtime.SelfTests
             if (input.SentKeyForTest(0xcb)) s += "L";
             if (input.SentKeyForTest(0xcd)) s += "R";
             return s.Length > 0 ? s : "-";
-        }
-
-        private static GamepadState MakeDpadState(GamepadButton[] buttons)
-        {
-            var st = new GamepadState();
-            for (int i = 0; i < buttons.Length; i++) st = st.WithButton(buttons[i], true);
-            return st;
         }
 
         private static bool HasBlockingMessage(Snapshot s)
@@ -172,7 +168,7 @@ namespace FFXU.Runtime.SelfTests
                     if (!st.HolderKnown || !st.HolderIsOurs || s.World.Fading) continue;
                     if (st.Movement == wantMode)
                     {
-                        if (s.World.PlayerControl) yield break;
+                        if (wantMode == BlitzState.MovementAuto || s.World.PlayerControl) yield break;
                         continue;
                     }
                     if (unchecked(s.Update - lastTri) >= 24)
@@ -189,6 +185,51 @@ namespace FFXU.Runtime.SelfTests
             }
         }
 
+        /// <summary>
+        /// Lane B368: captures the current radar state in both Remastered and Classic looks while holding pause so the
+        /// two looks show the exact same frame. No-op unless <c>--blitz-shots</c> is set.
+        /// </summary>
+        private IEnumerator CaptureModePictures(GameHost host, BlitzRadar radar, string modeSlug)
+        {
+            if (_shots == null) yield break;
+            bool classic0 = FFXU.Runtime.Looks.LiveLook.Classic;
+            bool held = host.HoldPause(this, true);
+            try
+            {
+                if (held) { yield return null; yield return null; }
+                bool[] looks = FFXU.Runtime.Looks.LiveLook.Switchable ? new[] { false, true } : new[] { classic0 };
+                foreach (bool classic in looks)
+                {
+                    if (FFXU.Runtime.Looks.LiveLook.Classic != classic)
+                        FFXU.Runtime.Looks.LiveLook.Set(classic, "blitz self-test");
+                    for (int i = 0; i < 12; i++) yield return null;
+                    yield return new WaitForEndOfFrame();
+                    string look = FFXU.Runtime.Looks.LiveLook.Classic ? "classic" : "remastered";
+                    string path = System.IO.Path.Combine(_shots, $"{_shot++:D3}-mode-{modeSlug}-{look}.png");
+                    if (Shoot(path))
+                    {
+                        float cueRad = BlitzRadar.ShowManualBCue(radar.State)
+                            ? BlitzRadar.ManualBForwardAngle(radar.State.CameraYaw, radar.Attack)
+                            : float.NaN;
+                        Log(string.Format(CultureInfo.InvariantCulture,
+                            "mode-shot {0} look={1} size={2}x{3} movement={4} label='{5}' cue={6} camYaw={7:F1}deg cueDeg={8:F1}deg radar={9}",
+                            path, look, Screen.width, Screen.height, radar.State.Movement, radar.ModeLabelTextForTest,
+                            BlitzRadar.ShowManualBCue(radar.State),
+                            radar.State.HasCameraYaw ? radar.State.CameraYaw * Mathf.Rad2Deg : float.NaN,
+                            float.IsNaN(cueRad) ? float.NaN : cueRad * Mathf.Rad2Deg,
+                            radar.Box.worldBound));
+                    }
+                }
+            }
+            finally
+            {
+                if (FFXU.Runtime.Looks.LiveLook.Classic != classic0)
+                    FFXU.Runtime.Looks.LiveLook.Set(classic0, "blitz self-test");
+                if (held) host.HoldPause(this, false);
+            }
+            yield return null;
+        }
+
         private IEnumerator DiagonalsDrill(GameHost host, Ui ui)
         {
             var radar = ui.Blitz;
@@ -202,17 +243,38 @@ namespace FFXU.Runtime.SelfTests
             yield return null;
 
             string? modeArg = GameSettings.Arg("blitz-diagonals-mode");
-            int[] modes = modeArg == "1" ? new[] { 1 } : modeArg == "2" ? new[] { 2 } : new[] { 1, 2 };
+            bool shotsOnly = string.Equals(modeArg, "shots", StringComparison.OrdinalIgnoreCase);
+            int[] modes = shotsOnly ? new[] { 1, 2 }
+                : modeArg == "1" ? new[] { 1 }
+                : modeArg == "2" ? new[] { 2 }
+                : new[] { 1, 2 };
             string[] devices = { "kb", "pad-stick" };
             int measured = 0;
-            int total = modes.Length * devices.Length * EightDirs.Length;
+            int manualAFailures = 0;
+            int total = shotsOnly ? 0 : modes.Length * devices.Length * EightDirs.Length;
 
             try
             {
+                // Lane B368: when --blitz-shots is set, capture Auto (mode 0) in both looks first.
+                if (_shots != null)
+                {
+                    yield return WaitForControlMode(host, ui, BlitzState.MovementAuto, 45.0);
+                    if (radar.State.Active && radar.State.Movement == BlitzState.MovementAuto)
+                        yield return CaptureModePictures(host, radar, "auto");
+                }
+
                 foreach (int mode in modes)
                 {
                     string modeName = mode == 1 ? "ManualA" : "ManualB";
+                    string modeSlug = mode == 1 ? "manual-a" : "manual-b";
                     Log($"diag: === mode {mode} ({modeName}) ===");
+                    if (_shots != null)
+                    {
+                        yield return WaitForControlMode(host, ui, mode, 45.0);
+                        if (radar.State.Active && radar.State.Movement == mode)
+                            yield return CaptureModePictures(host, radar, modeSlug);
+                    }
+                    if (shotsOnly) continue;
                     foreach (string dev in devices)
                     {
                         for (int di = 0; di < EightDirs.Length; di++)
@@ -257,8 +319,7 @@ namespace FFXU.Runtime.SelfTests
                                 while (true)
                                 {
                                     if (dev == "kb") input.Press(spec.Keys);
-                                    else if (dev == "pad-stick") input.SendPad(new GamepadState { leftStick = spec.Stick });
-                                    else input.SendPad(MakeDpadState(spec.Dpad));
+                                    else input.SendPad(new GamepadState { leftStick = spec.Stick });
 
                                     yield return null;
                                     double elapsed = Time.realtimeSinceStartupAsDouble - holdStart;
@@ -311,7 +372,6 @@ namespace FFXU.Runtime.SelfTests
                                 }
                                 float moveDx = distSteady >= 2f ? dxSteady : dxFull;
                                 float moveDz = distSteady >= 2f ? dzSteady : dzFull;
-                                float moveGameDeg = Mathf.Atan2(moveDz, moveDx) * Mathf.Rad2Deg;
                                 Vector2 moveRadarVec = BlitzRadar.ScreenHeading(moveDx, moveDz, radar.Attack);
                                 float moveRadarDeg = ScreenDeg(moveRadarVec);
 
@@ -325,9 +385,11 @@ namespace FFXU.Runtime.SelfTests
                                 float errMoveVsExpected = Mathf.DeltaAngle(spec.ExpectedRadarDeg, moveRadarDeg);
                                 float errArrowVsMove = Mathf.DeltaAngle(moveRadarDeg, arrowRadarDeg);
                                 float camYaw1 = CameraFlatYawDeg(s1);
+                                bool cueShown = BlitzRadar.ShowManualBCue(st1);
+                                float cueDeg = cueShown ? BlitzRadar.ManualBForwardAngle(st1.CameraYaw, radar.Attack) * Mathf.Rad2Deg : float.NaN;
 
                                 Log(string.Format(CultureInfo.InvariantCulture,
-                                    "diag: mode={0}({1}) dev={2} dir={3} holder={4} sent=[keys:{5} pad:0x{6:x4} lx:{7} ly:{8} turn:{9}] "
+                                    "diag: mode={0}({1}) label='{27}' cue={28}({29:F1}deg) dev={2} dir={3} holder={4} sent=[keys:{5} pad:0x{6:x4} lx:{7} ly:{8} turn:{9}] "
                                     + "camYaw={10:F1}->{11:F1} attack=({12:F0},{13:F0}) "
                                     + "gameYaw={14:F1}deg arrowRadar={15:F1}deg moveRadar={16:F1}deg expRadar={17:F1}deg "
                                     + "err(arrow-exp={18:+0.0;-0.0;0.0} move-exp={19:+0.0;-0.0;0.0} arrow-move={20:+0.0;-0.0;0.0}) "
@@ -337,7 +399,16 @@ namespace FFXU.Runtime.SelfTests
                                     camYaw0, camYaw1, radar.Attack.x, radar.Attack.y,
                                     gameYawDeg, arrowRadarDeg, moveRadarDeg, spec.ExpectedRadarDeg,
                                     errArrowVsExpected, errMoveVsExpected, errArrowVsMove,
-                                    moveDx, moveDz, distSteady, distFull, startUpdate, s1.Update));
+                                    moveDx, moveDz, distSteady, distFull, startUpdate, s1.Update,
+                                    radar.ModeLabelTextForTest, cueShown, cueDeg));
+
+                                if (mode == BlitzState.MovementManualA && !ManualAArrowWithinTolerance(hasArrow, errArrowVsExpected))
+                                {
+                                    manualAFailures++;
+                                    Log(string.Format(CultureInfo.InvariantCulture,
+                                        "diag: FAIL mode=1(ManualA) dev={0} dir={1}: |err(arrow-exp)|={2:F2}deg > {3:F1}deg (hasArrow={4})",
+                                        dev, spec.Name, Mathf.Abs(errArrowVsExpected), ManualAMaxArrowErrDeg, hasArrow));
+                                }
 
                                 measured++;
                                 ok = true;
@@ -352,7 +423,10 @@ namespace FFXU.Runtime.SelfTests
                 input.ReleasePad();
             }
 
-            Finish(measured == total, $"diagonals probe: {measured}/{total} directions measured");
+            bool pass = measured == total && manualAFailures == 0;
+            Finish(pass, shotsOnly
+                ? "diagonals mode shots captured"
+                : $"diagonals probe: {measured}/{total} directions measured, {manualAFailures} Manual A angle failure(s)");
         }
     }
 }
