@@ -367,7 +367,7 @@ namespace FFXU.Runtime
 
         private static bool IsCidFacingCamera(StateView3D world, ushort slot)
         {
-            var cam = Camera.main;
+            var cam = UnityEngine.Camera.main;
             var root = world.ActorRoot(slot);
             if (cam == null || root == null) return false;
             Vector3 head = root.position + Vector3.up * 14f;
