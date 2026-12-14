@@ -959,6 +959,7 @@ namespace FFXU.Runtime.UI
 
         internal void Dispose()
         {
+            _portraits.Dispose();
             _cameraBar.Dispose();
             _overdrive.Dispose();
             if (Current == this) Current = null;
