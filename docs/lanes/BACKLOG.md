@@ -3357,3 +3357,9 @@ Every check that waits on the owner is also listed in `docs/lanes/OWNER-CHECKS.m
   at story 2780 is the game's battle results (`MenuOpen 0x40010100`): Confirm goes on to 2785/2790. New self-test
   flag `--cloister-menu-confirm` (8ceccbc2c); Bevelle devsave 71 documented (9d39da22a). Owner check 291.
   Not checked: a real-solve control (no Zanarkand site for `--selftest-cloister-manual`, no devsave at 2775).
+- **B316 x2-low-hp landed 19640b006** (5aff1c2cc; agy Neon lane, agy Neon review: land with follow-ups, 3 fixes:
+  B172 mod clips on split-pelvis rigs f7edf473f, `BindDetachedBodyBranches` tolerance in shown-skeleton space +
+  decoy guard 75a9bbf2d, a non-unit leg-ratio test). Split-pelvis rigs get a `Pelvis` bone (rig map format 3):
+  302 of 312 person rigs; FFX-2 Yuna/Rikku keep hips and legs together at low HP. Cost flat, sweep 3/3. Owner
+  check 292. Follow-up: Yuna's braid (`Cloth.0`) drapes forward over her chest in the deep low-HP kneel
+  (`ClothChainDriver` side preservation, not retargeting).
