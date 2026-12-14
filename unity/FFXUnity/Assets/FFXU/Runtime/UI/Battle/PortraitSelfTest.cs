@@ -32,6 +32,8 @@ namespace FFXU.Runtime.UI.Battle
     internal sealed class PortraitSelfTest : MonoBehaviour
     {
         private int _phase, _frame;
+        private int _jumpMap = -1, _jumpEntrance;
+        private bool _jumpRequested, _captureTarget;
         private double _started, _entered, _readySince = -1, _progressAt;
         private uint _lastUpdate;
         private string _dir = "", _label = "";
@@ -67,6 +69,13 @@ namespace FFXU.Runtime.UI.Battle
             _label = (GameSettings.Arg("battle") ?? "3,0,0").Replace(',', '-');
             _summon = GameSettings.Flag("portrait-summon") || GameSettings.Arg("portrait-summon") != null;
             _aeon = int.TryParse(GameSettings.Arg("portrait-summon"), out int aeon) ? Math.Max(0, aeon) : 0;
+            _captureTarget = GameSettings.Flag("portrait-target");
+            if (GameSettings.Arg("portrait-map-jump") is { Length: > 0 } jumpArg)
+            {
+                var jp = jumpArg.Split(',');
+                if (jp.Length == 2 && int.TryParse(jp[0], out int jm) && int.TryParse(jp[1], out int je))
+                { _jumpMap = jm; _jumpEntrance = je; }
+            }
             _started = Time.realtimeSinceStartupAsDouble;
             BattlePortraits.ToneLog = Debug.Log;
             BattlePortraits.AllLarge = GameSettings.Flag("portrait-large");
@@ -150,6 +159,16 @@ namespace FFXU.Runtime.UI.Battle
                 case 0 when s.World.Battle && GameSettings.Arg("battle") == "here" && _frame > 30:
                     _phase = 1; _entered = now; break;
                 case 0 when FieldReady(s, now) && _frame > 30 && GameSettings.Arg("battle") != "here":
+                    if (_jumpMap >= 0 && s.World.Map != _jumpMap)
+                    {
+                        if (!_jumpRequested)
+                        {
+                            _jumpRequested = true;
+                            if (!host.Game.RequestMapJump(_jumpMap, _jumpEntrance))
+                            { Finish(false, $"cannot jump to map {_jumpMap}: {host.Game.LastError}"); break; }
+                        }
+                        break;
+                    }
                     string[] parts = (GameSettings.Arg("battle") ?? "3,0,0").Split(',');
                     if (parts.Length != 3 || !int.TryParse(parts[0], out int field) || !int.TryParse(parts[1], out int group) || !int.TryParse(parts[2], out int formation))
                     { Finish(false, "use --battle=FIELD,GROUP,FORMATION"); break; }
@@ -167,6 +186,12 @@ namespace FFXU.Runtime.UI.Battle
                     && (!_summon || Aeon(s, data) is int aeon && aeon >= 0 && hud.Portraits.Ready(hud.Portraits.CellOf(aeon))):
                     _phase = 2; _entered = now;
                     StartCoroutine(Save(s, hud, data));
+                    break;
+                // dismiss intro battle dialogue (e.g., Evrae on hiku15) before the first command menu opens
+                case 1 when s.World.Battle && s.Messages.Count > 0 && now >= _nextTap && unchecked(s.Update - _tapAt) >= 10:
+                    host.TapUpdates(Confirm, 1);
+                    _tapAt = s.Update;
+                    _nextTap = now + 0.4;
                     break;
                 // --portrait-summon: the Summon row, then the first aeon; one press at a time, a row confirmed once
                 // the cursor has been seen on it twice (as the pose check)
@@ -266,6 +291,15 @@ namespace FFXU.Runtime.UI.Battle
             {
                 yield return MeasureCost(hud, _costSeconds);
                 if (_finish) yield break;
+            }
+            if (_captureTarget && GameHost.Instance is { } host)
+            {
+                host.TapUpdates(Confirm, 2);
+                double until = Time.realtimeSinceStartupAsDouble + 1.5;
+                while (Time.realtimeSinceStartupAsDouble < until) yield return null;
+                yield return new WaitForEndOfFrame();
+                ScreenCapture.CaptureScreenshot(Path.Combine(_dir, $"{_label}-target.png"));
+                yield return null;
             }
             Finish(missing == 0, $"battle {_label}: {saved} avatar(s) saved, {missing} without a picture, in {_dir}");
         }

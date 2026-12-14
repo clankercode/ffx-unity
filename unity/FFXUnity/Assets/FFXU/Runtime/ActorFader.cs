@@ -55,6 +55,10 @@ namespace FFXU.Runtime
 
         /// <summary>Live cloned fade materials currently owned by this fader (for lifecycle checks).</summary>
         internal int CloneCount { get; private set; }
+        /// <summary>Whether the actor depth pre-pass gate is currently enabled on this fader's clones.</summary>
+        internal bool DepthOn => _depthSlot >= 0 && _depthOn;
+        /// <summary>The bound actor depth pre-pass texture, or null when inactive.</summary>
+        internal Texture? DepthTexture => _depthSlot >= 0 ? ActorFadeDepth.Texture(_depthSlot) : null;
 
         /// <summary>
         /// The opacity the game asks for this frame. With a paired previous actor, interpolate its alpha to the

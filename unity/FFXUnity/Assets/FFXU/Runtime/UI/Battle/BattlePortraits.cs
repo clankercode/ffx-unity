@@ -70,6 +70,7 @@ namespace FFXU.Runtime.UI.Battle
         {
             public ClassicLibrary.Instance? Model;
             public double Built, First;
+            public int MirrorRevision = -1;
             // a person's head, from the skeleton as it was bound: the lowest and the highest bone of its top
             // (-2: not looked for yet, -1: not found), and the body's size when it was first framed
             public int Head = -2, Crown = -1;
@@ -221,6 +222,8 @@ namespace FFXU.Runtime.UI.Battle
             StateView3D.Instance?.ClearPortraitSlots();
             Release();
             _lists.Clear();
+            _airshipMap = null;
+            _airshipDraws.Clear();
             ResetOffscreenSkins();
         }
 
@@ -452,6 +455,8 @@ namespace FFXU.Runtime.UI.Battle
             StateView3D.Instance?.ClearPortraitSlots();
             Release();
             _lists.Clear();
+            _airshipMap = null;
+            _airshipDraws.Clear();
             ResetOffscreenSkins();
             if (any) Version++;
         }
@@ -919,6 +924,131 @@ namespace FFXU.Runtime.UI.Battle
         }
 
         /// <summary>
+        /// Lane B339: the game's CTB icon type (<c>MsGetRamChrIconType</c>, actor <c>+0x5c2</c>) that draws the airship
+        /// icon (<c>0x1d3</c>) in <c>TODrawBtlCtbParts</c> (Cid in every airship battle: Evrae, Sin Left/Right Fin).
+        /// </summary>
+        internal const int AirshipIconType = 0x17;
+        private const float AirshipMaxPartExtent = 3000f;
+        private ClassicLibrary.Instance? _airshipMap;
+        private double _airshipBuilt = -100;
+        private readonly List<Draw> _airshipDraws = new(64);
+        internal bool HasAirshipCache => _airshipMap != null || _airshipDraws.Count > 0;
+
+        /// <summary>True iff <paramref name="b"/> is an enemy-side battler whose game CTB icon type is the airship (<see cref="AirshipIconType"/>).</summary>
+        internal static bool IsAirshipBattler(BattlerInfo? b) =>
+            b != null && b.Monster && b.IconType == AirshipIconType;
+
+        /// <summary>Why an airship battler (<c>IconType == 0x17</c>) cannot be drawn yet, or null when ready.</summary>
+        internal static string? AirshipBlockReason(bool hasActor, bool actorVisible, bool hasMap)
+        {
+            if (!hasActor) return "no actor";
+            if (!actorVisible) return "hidden";
+            if (!hasMap) return "no airship";
+            return null;
+        }
+
+        internal IReadOnlyList<Draw> AirshipDrawsFor(ClassicLibrary.Instance map, double now) => AirshipDrawsOf(map, now);
+
+        /// <summary>True iff a map part's world bounds belong to the airship itself rather than a sky dome or horizon skirt.</summary>
+        internal static bool IsAirshipMapPart(Bounds bounds, bool isSkirt)
+        {
+            if (isSkirt) return false;
+            Vector3 sz = bounds.size;
+            if (!float.IsFinite(sz.x) || !float.IsFinite(sz.y) || !float.IsFinite(sz.z)) return false;
+            float max = Mathf.Max(sz.x, Mathf.Max(sz.y, sz.z));
+            return max > 1e-3f && max <= AirshipMaxPartExtent;
+        }
+
+        /// <summary>Frames the whole airship side-on to its longest horizontal axis with a subtle 3/4 bow angle and gentle elevation.</summary>
+        internal static bool AimAirship(Bounds box, Vector3 cameraPos, out Vector3 centre, out Vector3 direction, out float radius)
+        {
+            centre = box.center;
+            direction = Vector3.right;
+            radius = 0f;
+            Vector3 sz = box.size;
+            if (!float.IsFinite(sz.x + sz.y + sz.z) || Mathf.Max(sz.x, Mathf.Max(sz.y, sz.z)) <= 1e-3f)
+                return false;
+
+            bool longZ = sz.z >= sz.x;
+            Vector3 raw;
+            if (longZ)
+            {
+                float side = cameraPos.x < centre.x ? -1f : 1f;
+                raw = new Vector3(side, 0.24f, -0.28f);
+            }
+            else
+            {
+                float side = cameraPos.z < centre.z ? -1f : 1f;
+                raw = new Vector3(-0.28f, 0.24f, side);
+            }
+            direction = raw.normalized;
+
+            Vector3 right = Vector3.Cross(Vector3.up, direction).normalized;
+            Vector3 camUp = Vector3.Cross(direction, right).normalized;
+            Vector3 e = box.extents;
+            float projRight = e.x * Mathf.Abs(right.x) + e.y * Mathf.Abs(right.y) + e.z * Mathf.Abs(right.z);
+            float projUp = e.x * Mathf.Abs(camUp.x) + e.y * Mathf.Abs(camUp.y) + e.z * Mathf.Abs(camUp.z);
+            radius = Mathf.Max(projRight, projUp) * 0.92f;
+            return radius > 1e-3f && float.IsFinite(radius);
+        }
+
+        private List<Draw> AirshipDrawsOf(ClassicLibrary.Instance map, double now)
+        {
+            if (ReferenceEquals(_airshipMap, map) && now - _airshipBuilt < 2
+                && !CachedDraws.Stale(_airshipDraws, DrawRendererOf, DrawMaterialOf))
+                return _airshipDraws;
+
+            _airshipMap = map;
+            _airshipBuilt = now;
+            _airshipDraws.Clear();
+            var parts = map.Parts;
+            for (int p = 0; p < parts.Count; p++)
+            {
+                var part = parts[p];
+                if (part.Renderer == null || part.Mesh == null) continue;
+                if (part.Meta.DobjKind == 1) continue; // sky dome shell
+                if (!IsAirshipMapPart(part.Renderer.bounds, isSkirt: false)) continue;
+                part.Renderer.GetSharedMaterials(_materials);
+                int count = Mathf.Min(_materials.Count, part.Mesh.subMeshCount);
+                for (int i = 0; i < count; i++)
+                {
+                    var material = _materials[i];
+                    if (material == null) continue;
+                    int pass = material.FindPass("UniversalForward");
+                    _airshipDraws.Add(new Draw
+                    {
+                        Renderer = part.Renderer,
+                        Material = material,
+                        Submesh = i,
+                        Pass = pass < 0 ? 0 : pass,
+                        Queue = material.renderQueue,
+                    });
+                }
+            }
+            SortDrawsByQueue(_airshipDraws);
+            _materials.Clear();
+            return _airshipDraws;
+        }
+
+        private static bool AirshipBounds(List<Draw> draws, out Bounds combined)
+        {
+            combined = default;
+            bool any = false;
+            Renderer? last = null;
+            for (int i = 0; i < draws.Count; i++)
+            {
+                var r = draws[i].Renderer;
+                if (r == null || ReferenceEquals(r, last) || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                last = r;
+                var b = r.bounds;
+                if (!IsAirshipMapPart(b, isSkirt: false)) continue;
+                if (!any) { combined = b; any = true; }
+                else combined.Encapsulate(b);
+            }
+            return any;
+        }
+
+        /// <summary>
         /// Lane B92: why a battler cannot be drawn into its CTB avatar cell yet, or null when ready to frame and draw.
         /// Never checks <see cref="BattlerInfo.Shown"/> (<c>+0xdd2</c>, <c>STAT_EXIST_FLAG</c>), which minion scripts
         /// such as Sinspawn Echuilles's Sinscales clear so defeating the boss ends the battle; visibility comes from
@@ -943,7 +1073,8 @@ namespace FFXU.Runtime.UI.Battle
             bool isMonster, culled = false, isReserve = false;
             int holderSlot = -1;
             ClassicLibrary.Instance? model;
-            DrawList list;
+            DrawList? list = null;
+            List<Draw>? overrideDraws = null;
             Vector3 centre, direction;
             float radius, close;
             if (c.Battler >= 0 && c.Battler < 8 && v.FindReserve(c.Battler) is { } reserve)
@@ -971,36 +1102,60 @@ namespace FFXU.Runtime.UI.Battle
                 if (b == null || b.Slot < 0) return Skip(ref c, "no battler");
                 isMonster = b.Monster;
                 holderSlot = b.Slot;
-                model = world.ActorModel((ushort)b.Slot);
-                bool hasModel = model != null && model.Parts.Count > 0;
-                bool modelActive = hasModel && model!.Root.activeInHierarchy;
                 Actor? actor = null;
                 foreach (var a in s.Actors) if (a.Slot == b.Slot) { actor = a; break; }
                 bool actorVisible = actor != null && PortraitVisible(b, actor, s.Effects.Magic);
-                if (BlockReason(b, hasModel, modelActive, actor != null, actorVisible, true, 1.0) is { } preWhy)
-                    return Skip(ref c, preWhy);
-                culled = !GameStateView.Drawn(actor!);
-                // lane B191: a part of a bigger monster (Sinspawn Gui's head) whose own model is only an anchor on the
-                // body it is bound to: its picture is that body, framed on the part's place
-                if (isMonster && BoundBody(world, s, v, actor!, model!) is { } body)
+                // lane B339: Cid's airship battler (IconType 0x17) uses a 1-triangle dummy actor (m149) while the live
+                // Fahrenheit airship is already in the battle map; draw the map's airship parts side-on instead, and
+                // never fall back to the dummy actor while the map is absent or still loading.
+                if (IsAirshipBattler(b))
                 {
-                    list = ListOf(body.Model, now);
-                    SyncListMapped(list, world.RigView((ushort)body.Slot));
-                    if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } bodyWhy)
-                        return Skip(ref c, bodyWhy);
-                    if (!AimPart(actor!, b, model!, body.Model, out centre, out direction, out radius)) return Skip(ref c, "no framing");
-                    close = 0;
-                    holderSlot = -1;
+                    if (AirshipBlockReason(actor != null, actorVisible, world.MapInstance is { Parts: { Count: > 0 } }) is { } shipWhy)
+                        return Skip(ref c, shipWhy);
+                    var shipDraws = AirshipDrawsOf(world.MapInstance!, now);
+                    var camPos = UnityEngine.Camera.main != null ? UnityEngine.Camera.main.transform.position : Vector3.right;
+                    if (shipDraws.Count > 0 && AirshipBounds(shipDraws, out var shipBox)
+                        && AimAirship(shipBox, camPos, out centre, out direction, out radius))
+                    {
+                        overrideDraws = shipDraws;
+                        close = 0;
+                        holderSlot = -1;
+                        _path = "airship";
+                        _box = shipBox.size;
+                        _headIn = new Vector3(float.NaN, 0, 0);
+                    }
+                    else return Skip(ref c, "no airship");
                 }
                 else
                 {
-                    list = ListOf(model!, now);
-                    var rig = world.RigView((ushort)b.Slot);
-                    SyncListMapped(list, rig);
-                    // a model is skinned when a camera first draws it: its first frames have nothing to show
-                    if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
-                        return Skip(ref c, postWhy);
-                    if (!Aim(actor!, b, model!, list, rig, out centre, out direction, out radius, out close)) return Skip(ref c, "no framing");
+                    model = world.ActorModel((ushort)b.Slot);
+                    bool hasModel = model != null && model.Parts.Count > 0;
+                    bool modelActive = hasModel && model!.Root.activeInHierarchy;
+                    if (BlockReason(b, hasModel, modelActive, actor != null, actorVisible, true, 1.0) is { } preWhy)
+                        return Skip(ref c, preWhy);
+                    culled = !GameStateView.Drawn(actor!);
+                    // lane B191: a part of a bigger monster (Sinspawn Gui's head) whose own model is only an anchor on the
+                    // body it is bound to: its picture is that body, framed on the part's place
+                    if (isMonster && BoundBody(world, s, v, actor!, model!) is { } body)
+                    {
+                        list = ListOf(body.Model, now);
+                        SyncListMapped(list, world.RigView((ushort)body.Slot));
+                        if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } bodyWhy)
+                            return Skip(ref c, bodyWhy);
+                        if (!AimPart(actor!, b, model!, body.Model, out centre, out direction, out radius)) return Skip(ref c, "no framing");
+                        close = 0;
+                        holderSlot = -1;
+                    }
+                    else
+                    {
+                        list = ListOf(model!, now);
+                        var rig = world.RigView((ushort)b.Slot);
+                        SyncListMapped(list, rig);
+                        // a model is skinned when a camera first draws it: its first frames have nothing to show
+                        if (BlockReason(b, true, true, true, true, list.Draws.Count > 0, now - list.First) is { } postWhy)
+                            return Skip(ref c, postWhy);
+                        if (!Aim(actor!, b, model!, list, rig, out centre, out direction, out radius, out close)) return Skip(ref c, "no framing");
+                    }
                 }
             }
             c.Close = close; c.Path = _path; c.Box = _box; c.HeadIn = _headIn;
@@ -1045,7 +1200,7 @@ namespace FFXU.Runtime.UI.Battle
             _studioDirs[1] = (-c.Direction + .30f * Vector3.up - .60f * right).normalized;
             _studioDirs[2] = Vector4.zero;
             cmd.SetGlobalVectorArray(LightDirs, _studioDirs);
-            var draws = list.Draws;
+            var draws = overrideDraws ?? list!.Draws;
             int heldDrawCount = 0;
             // lane B108: draw any active held weapons/props with their holder in the same canvas slot (framing stays
             // strictly on the holder's own model so long weapons never shrink or shift the face)
@@ -1353,14 +1508,15 @@ namespace FFXU.Runtime.UI.Battle
                 }
                 _lists.Add(list = new DrawList { Model = model, Built = -100, First = now });
             }
-            // materials may be replaced under us (other looks): look again now and then, and at once when one of the
-            // kept materials or renderers was destroyed meanwhile (a fade's clone, a look switch: lane B130, CachedDraws)
-            if (now - list.Built < 2)
+            // materials may be replaced under us (other looks, SkinMirrorCull): look again now and then, and at once
+            // when a material was swapped by SkinMirrorCull or destroyed meanwhile (lane B130, CachedDraws)
+            if (now - list.Built < 2 && list.MirrorRevision == SkinMirrorCull.MaterialRevision)
             {
                 if (!CachedDraws.Stale(list.Draws, DrawRendererOf, DrawMaterialOf)) return list;
                 CachedDraws.CountRebuild("battle portraits");
             }
             list.Built = now;
+            list.MirrorRevision = SkinMirrorCull.MaterialRevision;
             list.Draws.Clear();
             foreach (var part in model.Parts)
             {
