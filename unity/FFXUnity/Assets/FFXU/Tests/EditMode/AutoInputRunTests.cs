@@ -392,13 +392,18 @@ namespace FFXU.Tests
             var host = Host(false);
             var run = new AutoInputHold("the test run");
             run.Sync(host, true);
-            run.Sync(host, false);
             long before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
             for (int i = 0; i < 20000; i++) run.Sync(host, true); // held, and asked to stay so
-            for (int i = 0; i < 20000; i++) run.Sync(host, false); // not held, and asked to stay so
-            long bytes = FFXU.Runtime.Allocation.AllocCounter.Since(before);
+            long heldBytes = FFXU.Runtime.Allocation.AllocCounter.Since(before);
             Assert.That(run.Held, Is.True, "still held by the run");
-            Assert.That(bytes, Is.LessThan(1024), $"40,000 asks of an unchanged hold allocated {bytes} B");
+            Assert.That(heldBytes, Is.LessThan(1024), $"20,000 asks of an unchanged hold allocated {heldBytes} B");
+
+            run.Sync(host, false);
+            before = FFXU.Runtime.Allocation.AllocCounter.TotalBytes();
+            for (int i = 0; i < 20000; i++) run.Sync(host, false); // not held, and asked to stay so
+            long freeBytes = FFXU.Runtime.Allocation.AllocCounter.Since(before);
+            Assert.That(run.Held, Is.False, "still let go");
+            Assert.That(freeBytes, Is.LessThan(1024), $"20,000 asks of an unchanged release allocated {freeBytes} B");
         }
     }
 }
