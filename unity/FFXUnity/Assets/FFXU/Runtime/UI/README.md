@@ -487,8 +487,11 @@ the damage numbers, and `BattleMenuView.Cover` hides the target marks.
   number of the same text is another number, stacking over the copies (draw
   order: the copies, the oldest first, then the game's numbers). At most 32
   copies, the oldest going first; a room change or the battle's end clears all;
-  the look switch ends the copies. At ×1 and below a number is the game's own,
-  dropped when the game drops it. `BattlePopLingerTests` covers the rule.
+  the look switch ends the copies. The clock holds while the game gives no update
+  for 0.05 s or twice the longest gap between two updates it has seen (about
+  0.1 s at ×8), and under the game's own menu. At ×1 and below a number is the
+  game's own, dropped when the game drops it. `BattlePopLingerTests` covers the
+  rule.
 
 - **Names.** A battler's name is the battle actor's own (the one
   `MsBtlReadMonster` copied in), decoded in the player's language. The game
