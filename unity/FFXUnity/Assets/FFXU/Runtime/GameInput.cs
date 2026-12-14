@@ -26,6 +26,7 @@ namespace FFXU.Runtime
         private readonly bool[] _eventKeySawPress = new bool[256];
         private readonly bool[] _frameRepressed = new bool[256];
         private readonly bool[] _frameSubframe = new bool[256];
+        private Keyboard _eventKeyboard;
         private bool _hasEventKeyTransitions;
         private bool _hasFrameKeyTransitions;
         private bool _hasPendingKeyTransitions;
@@ -59,6 +60,7 @@ namespace FFXU.Runtime
         {
             if (_disposed) return;
             _disposed = true;
+            _eventKeyboard = null;
             InputSystem.onEvent -= OnInputEvent;
             ActiveEventSubscriptions--;
         }
@@ -69,7 +71,26 @@ namespace FFXU.Runtime
             if (!eventPtr.IsA<StateEvent>() && !eventPtr.IsA<DeltaStateEvent>()) return;
             if (device is Keyboard kb)
             {
-                if (kb != Keyboard.current) return;
+                if (!kb.enabled) return;
+                if (!ReferenceEquals(kb, _eventKeyboard))
+                {
+                    // InputSystem.onEvent fires before ProcessEvent updates Keyboard.current and applies the event,
+                    // so key.isPressed is still kb's exact pre-event state. Only switch keyboards when an unwithheld
+                    // key actually changes state, so idle background keyboards never clobber the active one.
+                    bool anyChanged = false;
+                    foreach (var key in kb.allKeys)
+                    {
+                        if (OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
+                        if (!InputControlExtensions.ReadValueFromEvent(key, eventPtr, out float v)) continue;
+                        if ((v >= 0.5f) != key.isPressed) { anyChanged = true; break; }
+                    }
+                    if (!anyChanged) return;
+                    Array.Clear(_eventKeyLast, 0, _eventKeyLast.Length);
+                    foreach (var key in kb.allKeys)
+                        if (!OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int source)
+                            _eventKeyLast[source] = key.isPressed;
+                    _eventKeyboard = kb;
+                }
                 foreach (var key in kb.allKeys)
                 {
                     if (OwnKey(key.keyCode) || ScanCode.Of(key.keyCode) is not int source) continue;
@@ -161,8 +182,8 @@ namespace FFXU.Runtime
         private static bool _hasWithholdPending;
         private static ushort _withholdPadButtonsPending;
         private static bool _blockHeldPending;
-        /// <summary>Keeps the player's <paramref name="scan"/> key from the game until it is let go (the press that
-        /// completes the operations menu's double tap).</summary>
+        /// <summary>Keeps the player's <paramref name="scan"/> key from the game until it is let go (for views that
+        /// consume a game key press themselves, e.g. Confirm during a grid walk or Sphere Grid shortcuts).</summary>
         internal static void WithholdUntilReleased(int scan) { if ((uint)scan < 256) { WithholdPending[scan] = true; _hasWithholdPending = true; } }
         /// <summary>Keeps the player's pad button bit(s) in <paramref name="mask"/> from the game until released.</summary>
         internal static void WithholdPadButtonUntilReleased(ushort mask) { _withholdPadButtonsPending |= mask; }
@@ -727,6 +748,9 @@ namespace FFXU.Runtime
                 foreach (var key in keyboard.allKeys)
                     if (!OwnKey(key.keyCode) && ScanCode.Of(key.keyCode) is int source)
                     {
+                        // Lane B343: a previously withheld/blocked key that was released during this frame (even if
+                        // re-pressed before frame end) is no longer the withheld press.
+                        if (_eventKeySawRelease[source]) _blockedKeys[source] = false;
                         // An arrow pressed with Ctrl+Shift stays withheld until released (no stray cursor move after).
                         if (chord && IsArrow(key.keyCode))
                         {
@@ -734,7 +758,7 @@ namespace FFXU.Runtime
                             _eventKeySawPress[source] = false;
                             _eventKeySawRelease[source] = false;
                         }
-                        // lane B26: a press the operations menu took (its double tap) stays withheld until released
+                        // Keep a key a view consumed itself (e.g. Confirm during a grid walk, Cloister offer, Sphere Grid) withheld until released.
                         if (WithholdPending[source])
                         {
                             WithholdPending[source] = false;
@@ -1246,9 +1270,12 @@ namespace FFXU.Runtime
                 if (active)
                 {
                     var raw = ReadPad(_pads[i]);
+                    // Lane B343: clear any previously blocked button that was released during this frame (even if
+                    // re-pressed before frame end), before applying this frame's new withholds.
+                    _blockedPads[i].Buttons &= (ushort)~sawRel;
                     if (withholdPad != 0) _blockedPads[i].Buttons |= (ushort)(raw.Buttons & withholdPad);
                     next = FilterPad(raw, ref _blockedPads[i]);
-                    ushort unblocked = (ushort)~_blockedPads[i].Buttons;
+                    ushort unblocked = (ushort)~(_blockedPads[i].Buttons | withholdPad);
                     ushort repressRaw = (ushort)(raw.Buttons & sawRel & sawPrs & unblocked);
                     ushort subframeRaw = (ushort)(~raw.Buttons & sawPrs & unblocked);
                     ushort repressMapped = repressRaw != 0 ? RemapPadButtons(repressRaw) : (ushort)0;
@@ -1257,6 +1284,7 @@ namespace FFXU.Runtime
                 }
                 else
                 {
+                    _blockedPads[i].Buttons &= (ushort)~sawRel;
                     if (withholdPad != 0) _blockedPads[i].Buttons |= (ushort)(ReadPad(_pads[i]).Buttons & withholdPad);
                     _padRepressMask[i] = 0;
                     _padRepressPending[i] = 0;

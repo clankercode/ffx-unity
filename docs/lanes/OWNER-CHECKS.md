@@ -2203,6 +2203,79 @@ The newest build is in `/data/progress/ffxu/` (run its `ffx.sh`).
      doubled, and holding Down repeats at the same real-time pace as at ×1.
      Result:
 
+303. **FFX-2 hair is solid over the scene** (B336 x2-hair-see-through, 498a8ff0a). With FFX-2 Yuna and Rikku on, in
+     Bevelle's Inquisition (`bvyt05`) or the Airship Bridge (`hiku08`), both looks: turn the camera round their hair
+     over railings, wall trim, bright sky and other party members, and open the Party Picker. The hair stays solid with
+     soft tips and never shows holes into the background.
+     Result:
+
+304. **Speaker names on their own line** (B337 speaker-names-2, 08772f6c8). Remastered, Settings › Interface ›
+     Subtitle speaker set to Tinted, Badge, then Gold: in a fayth talk (`bvyt13`, or `znkd05`/`znkd07`) and the
+     Gagazet cutscene (`mtgz02`), the speaker's name sits on its own styled line above the text (inline in Legacy).
+     Party lines, boxed tutorials, choices and route-map labels look as before.
+     Result:
+
+305. **Boss kill and overkill play out on the bar** (B338 bossbar-kill-overkill, 42331d239). Kill and overkill a boss
+     and a few fiends in Remastered and Classic: the killing damage plays out over the emptied bar and plate. Cycle
+     Settings › Mods › Boss bars › Overkill style through all four looks.
+     Result:
+
+306. **Boss bars tint their glass by default** (B346 tint-glass-default, 5e803befd). In a boss fight, Remastered:
+     the bar's frosted track is washed with the boss's colour without touching Settings. Settings › Mods › Boss bars ›
+     Tint glass to boss off gives plain frosted glass.
+     Result:
+
+307. **`\` is one tap** (B343 ops-tap-regression, 8afa6266b). In the field: one press of `\` opens the operations
+     menu, one press (or Esc, pad B, mouse back, the X) closes it; holding `\` doesn't flicker. It doesn't open over
+     the Esc menu, save screens, room map, F12, name entry or a bug report; Settings › Controls shows it fixed.
+     Result:
+
+308. **Sin's fins, Gemini B and the airship in the CTB bar** (B339 sin-airship, 3b577de47). Sin's Right Fin is drawn
+     upright and solid outside the airship, not inside-out; mirrored fiends such as Gemini B face left/right, not
+     upside down. In every fight on the airship with Cid (Evrae, Sin's fins, Sin's head, Overdrive Sin) his CTB
+     slot shows the Fahrenheit. Both looks.
+     Result:
+
+309. **FINAL FORM is soft all over** (B340 final-form-blur, 4dce11290). In a multi-form boss (Yunalesca), FINAL
+     FORM behind the last form is blurred all over like the PC boss-bars reference, with no crisp front letters;
+     boss subtitles keep even letter spacing. Both looks.
+     Result:
+
+310. **Mod sections and grant buttons** (grant-ap-spheres, your request; review fixes 7c242c30e). With the bundled
+     grant-ap mod and cheat mods allowed: the mod actions page shows collapsible sections with inline buttons;
+     grants refuse while a save is loading; clicking a button while the filter box has focus moves focus off it.
+     Result:
+
+311. **Spectral Keeper's arena is clear** (B341 keeper-battlefield, 8e5e6d4c9). Fight Spectral Keeper from the
+     Zanarkand cloister in both looks: the stone cloister floor is gone; the blue spiral arena, all 6 glyph
+     circles, the Glyph Mines, the boss and the party are drawn. After the fight the cloister is back, and ordinary
+     2D rooms (Besaid beach, the Farplane gates) look as before, also after F7.
+     Result:
+
+312. **Movies after a load over a movie** (B347 movie-ask-stuck, 112fd255e). Load a save (or quick-load) while a
+     movie is starting; then reach the next movie (the Sin fights: BMB, SIN): it plays its picture, not a name card
+     that ends after 10 s. The fix covers every movie in the session, not only the next one.
+     Result:
+
+313. **Sphere grid labels and inspector** (B348 sphere-grid-labels, 479e18ed3). Open the Sphere Grid at 1920x1080
+     and at an ultrawide size (panel scale 0.80) on a save with nodes unlocked by several characters, both looks: no
+     loose box floats beside the character; the lower-left "Unlocked by" chips stay on one line; a hovered node shows
+     one hover card; an adjacent node shows Move Here, Move & Sweep and Activate on one row, none clipped.
+     Result:
+
+314. **Battle HUD pieces keep clear of each other** (B349 hud-overlaps, 3f51b9320). In Sin (Exoray A over the command
+     menu) and in Calm Lands with boss-bars, capture-helper and encounters on, both looks, 16:9 and 21:9, minimap on
+     and off: Exoray A's bar is steady (no jitter); Capture sits top left clear of fiend bars and party HP with names;
+     Encounters stays off the minimap.
+     Result:
+
+315. **Menu Back buttons, scroll bars and hover descriptions** (B350 menu-chrome, ada948170). In the Triangle menu and
+     Config, both looks, 1280x720 or ultrawide: the lower-right "‹ Back" (and Back in the Sphere Grid toolbar) works;
+     Esc › Settings, Rename and Operations have thin scroll bars with no clipped columns; hovering rows in Overdrive,
+     Items, Abilities and Shop previews their description and puts it back after a click, scroll or moving off,
+     without moving the game cursor.
+     Result:
+
 ## Done
 
 291. **Zanarkand cloister skip lands you at Spectral Keeper** (B321 zanarkand-cloister, 0c1f5f322). Enter the Zanarkand

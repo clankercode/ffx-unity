@@ -48,7 +48,7 @@ namespace FFXU.Runtime.UI
         private readonly List<Row> _rows = new();
         private readonly CursorIntent _intent = new();
         private readonly bool _horizontal;
-        private int _cursor = -1, _scope, _attempts, _shownRows, _columns, _hovered = -1, _distance = -1, _stalls;
+        private int _cursor = -1, _scope, _attempts, _shownRows, _columns, _hovered = -1, _pointerRow = -1, _distance = -1, _stalls;
         private double _lastRequest;
         private uint _sentAt;
         private bool _waiting;
@@ -61,6 +61,11 @@ namespace FFXU.Runtime.UI
         /// for views where hover highlights visually via CSS only and clicks select/confirm.
         /// </summary>
         internal bool HoverSelects { get; set; } = true;
+        /// <summary>
+        /// Lane B350: optional purely visual hover callback (local row index, or -1 on leave) for views where
+        /// <see cref="HoverSelects"/> is false and hovering previews descriptions/details without sending game taps.
+        /// </summary>
+        internal Action<int> HoverChanged { get; set; }
         /// <summary>
         /// The game's index of the first row shown (a list shown a window at a time), so the walk counts in the
         /// game's own entries. Set before <see cref="Present"/>.
@@ -234,7 +239,7 @@ namespace FFXU.Runtime.UI
         internal void Present(IReadOnlyList<string> text, int cursor, int scope, IReadOnlyList<bool> enabled, Action<int, bool> local,
             IReadOnlyList<string> counts, IReadOnlyList<bool> greyed, IReadOnlyList<int> icons = null)
         {
-            if (_scope != scope) _hovered = -1;
+            if (_scope != scope) { _hovered = -1; _pointerRow = -1; }
             if (_scope != scope || (cursor < 0 && AbsoluteCursor < 0)) _intent.Clear();
             _scope = scope;
             _cursor = cursor;
@@ -247,6 +252,12 @@ namespace FFXU.Runtime.UI
                 row.Text.enableRichText = RichText;
                 // A hover picks only when the pointer itself moves (lane B21): rows that move or change under a still
                 // pointer (a list opening, a help line growing) send it an enter but no move, so they don't pick.
+                row.Element.RegisterCallback<PointerEnterEvent>(e =>
+                {
+                    if (e.pointerType != PointerType.mouse) return;
+                    _pointerRow = i;
+                    HoverChanged?.Invoke(i);
+                });
                 row.Element.RegisterCallback<PointerMoveEvent>(e =>
                 {
                     if (!HoverSelects || e.pointerType != PointerType.mouse) return;
@@ -255,7 +266,14 @@ namespace FFXU.Runtime.UI
                     _hovered = i;
                     Select(i, false);
                 });
-                row.Element.RegisterCallback<PointerLeaveEvent>(e => { if (e.pointerType == PointerType.mouse && _hovered == i) _hovered = -1; });
+                row.Element.RegisterCallback<PointerLeaveEvent>(e =>
+                {
+                    if (e.pointerType == PointerType.mouse)
+                    {
+                        if (_hovered == i) _hovered = -1;
+                        if (_pointerRow == i) { _pointerRow = -1; HoverChanged?.Invoke(-1); }
+                    }
+                });
                 row.Element.RegisterCallback<PointerDownEvent>(e =>
                 {
                     if (e.pointerType == PointerType.touch && row.Touch < 0) row.Touch = e.pointerId;

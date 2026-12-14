@@ -21,4 +21,18 @@ int64_t ffxu_grant_ap(ffxu_game *g, uint32_t mask, uint32_t amount);
  * buf when it fits cap with its NUL. */
 int32_t ffxu_grant_ap_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
 
+/* Grant items: adds amount (1..99) of each item_ids[i] (0x2000..0x206f, count
+ * 1..16) to the party inventory on the game thread at the next frame boundary
+ * through the game's MsSaveItemUse (capped at 99 per slot, into the first free
+ * slot when absent). Refused on the game thread in battle, with a game menu or
+ * the sphere grid open, during a room change, while saving, or with no game
+ * loaded. Returns a ticket (> 0), or 0 with ffxu_last_error set. */
+int64_t ffxu_grant_items(ffxu_game *g, const uint32_t *item_ids, const uint32_t *amounts, uint32_t count);
+
+/* -2 while pending, -1 for an unknown ticket, else the JSON's length
+ * ({"ok", "error"?, "items": [{"item", "asked", "added", "dropped",
+ * "count_before", "count_after"} or {"item", "error"}]}), written into buf
+ * when it fits cap with its NUL. */
+int32_t ffxu_grant_items_result(ffxu_game *g, int64_t ticket, char *buf, uint32_t cap);
+
 #endif

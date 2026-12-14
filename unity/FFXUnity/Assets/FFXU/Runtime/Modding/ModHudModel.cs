@@ -227,6 +227,7 @@ namespace FFXU.Modding
         public int SwapSeq;
         public bool SwapPromo;
         public float SwapDuration = 0.4f;
+        public int ClearSeq;
         public int DirtyVersion;
     }
 
@@ -341,7 +342,7 @@ namespace FFXU.Modding
         public float Size = 16f, SuffixSize = 15f;
         public float LetterSpacing;
         public int Align; // 0 left, 1 center, 2 right
-        public float X, Y, MaxWidth, MinScale = 0.8f;
+        public float X, Y, MaxWidth, PlateMargin, MinScale = 0.8f;
         public bool Visible = true;
         public bool Uppercase;
         public uint Color = 0xF4F5F9, ColorMid = 0, ColorLow = 0, ColorBottom = 0, SuffixColor = 0xBCC0D8;
@@ -375,6 +376,7 @@ namespace FFXU.Modding
         public ModHudFloatKind Kind;
         public int OverkillStyle; // 0 D Crimson Radiance, 1 A Gilded Break, 2 B Crimson Shatter, 3 C Radiant
         public float Scale;
+        public bool Promote;
         public long Seq;
     }
 }

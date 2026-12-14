@@ -223,7 +223,7 @@ namespace FFXU.Runtime.Field.ClickToMove
                 yield return WaitFrames(3);
 
                 string? uiErr = null;
-                // the operations menu (\ \)
+                // the operations menu (\)
                 if (Operations.OperationsMenu.Instance is { } ops)
                 {
                     ops.Show(host);

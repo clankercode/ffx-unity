@@ -71,7 +71,7 @@ namespace FFXU.Runtime.UI
         private static readonly string[] EncounterRows = { "Encounters    None", "Encounters    Normal", "Encounters    Frequent" };
         private static readonly string[] AutoRows = { "Auto battle    Off", "Auto battle    On" };
         /// <summary>Lane B290: the Mods page's keys (the filter box shows with many actions).</summary>
-        private static readonly string[] ModsHelp = { "[Esc] Back    [↑↓] Select    [Enter] Run    [Tab] Filter", "[B] Back    [D-pad] Select    [A] Run    [Y] Filter", "[○] Back    [D-pad] Select    [×] Run    [△] Filter" };
+        private static readonly string[] ModsHelp = { "[Esc] Back    [↑↓] Select    [←→] Button / Fold    [Enter] Run    [Tab] Filter", "[B] Back    [D-pad] Select    [A] Run    [Y] Filter", "[○] Back    [D-pad] Select    [×] Run    [△] Filter" };
         private static readonly string[] KeyboardHelp = { "[Esc] Close    [↑↓] Select    [Enter] Confirm", "[Esc] Back    [↑↓] Select    [←→] Change    [Enter] Confirm" };
         private static readonly string[] PadHelp = { "[View] Close    [D-pad] Select    [A] Confirm", "[B] Back    [D-pad] Select or change    [A] Confirm" };
         private static readonly string[] PlayStationHelp = { "[Share] Close    [D-pad] Select    [×] Confirm", "[○] Back    [D-pad] Select or change    [×] Confirm" };
@@ -284,7 +284,7 @@ namespace FFXU.Runtime.UI
         /// The menus' symbols Lato lacks: UI Toolkit draws them from its text settings' fallback font, which FFXU does
         /// not hold, so they are warmed by drawing them once in the hidden warm-up tree (<see cref="_warmGlyphs"/>).
         /// </summary>
-        internal const string FallbackGlyphs = "▸␣▲△▶▼◀◂◆★✓✚";
+        internal const string FallbackGlyphs = "▸▾␣▲△▶▼◀◂◆★✓✚";
 
         /// <summary>
         /// Lane B263: additional Lato glyphs used by runtime-decoded game text (kernel strings, item/ability/gear
@@ -1153,7 +1153,7 @@ namespace FFXU.Runtime.UI
             }
             if (i.Settings) { _mods.Hide(); _modsFromOptions = false; ShowOptions(); return; }
             if (i.Back) { if (!_mods.Back()) Back(); return; }
-            _mods.Navigate(i.Up, i.Down, i.Confirm, i.Toggle);
+            _mods.Navigate(i.Up, i.Down, i.Left, i.Right, i.Confirm, i.Toggle);
         }
 
         /// <summary>This menu's shared sound-hold owner (lane B81).</summary>
