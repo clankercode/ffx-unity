@@ -181,6 +181,7 @@ public sealed class RealDataIsolation
         SafeArea.SetLayout(UiLayout.FullWidth);
         SkipFmvButton.ForcedEnabled = null;
         OptionsPanel.SkipFmvArgForTest = null;
+        OptionsPanel.EscMusicArgForTest = null;
         OptionsPanel.MessageSkipArgForTest = null;
         OptionsPanel.ApShareArgForTest = null;
         OptionsPanel.ApShareFlagForTest = false;

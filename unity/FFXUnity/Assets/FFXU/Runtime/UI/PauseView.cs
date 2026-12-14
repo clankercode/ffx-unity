@@ -220,6 +220,7 @@ namespace FFXU.Runtime.UI
             _options = new OptionsPanel(pages, ui);
             _mods = new ModActionsView(pages, ui); // lane B290
             _options.OpenModActions = () => OpenMods(true);
+            _options.EscMusicChanged = RefreshAudioHold; // lane B356
             // The selection recolours rows (background, border, label): with DynamicColor that is a colour update, not a
             // new mesh, so moving the cursor does not allocate in the repaint.
             foreach (var list in new[] { _menu.Root, _categories.Root })
@@ -847,9 +848,9 @@ namespace FFXU.Runtime.UI
             {
                 if (_skip.Active) CancelSkip(game, CutsceneSkip.StopReason.Ui);
                 host.CapturePcMenu(true);
-                // Shared sound hold (lane B81): pauses Unity's listener and holds the native mix in place without
-                // releasing another holder (e.g. Pause while minimized).
-                AudioPause.Hold(_audioOwner, true);
+                // Shared per-bus sound hold (lanes B81, B356): pauses voice, effects and movie (or everything when
+                // "Music in the Esc menu" is set to Pauses) without releasing another holder (e.g. Pause while minimized).
+                AudioPause.Hold(_audioOwner, EscMenuAudioMask());
                 _audioHeld = true;
                 PcMenuCore.Pause(host, true);
                 _background.Start();
@@ -1161,9 +1162,17 @@ namespace FFXU.Runtime.UI
         /// <summary>The menu holds the game's sound (it took a hold and has not let it go).</summary>
         private bool _audioHeld;
 
+        private static AudioBusMask EscMenuAudioMask() =>
+            OptionsPanel.EscMusicPausedForRun() ? AudioBusMask.All : AudioBusMask.NonMusic;
+
+        private void RefreshAudioHold()
+        {
+            if (_open && _audioHeld) AudioPause.Hold(_audioOwner, EscMenuAudioMask());
+        }
+
         private void ReleaseAudio()
         {
-            AudioPause.Hold(_audioOwner, false);
+            AudioPause.Hold(_audioOwner, AudioBusMask.None);
             _audioHeld = false;
         }
 

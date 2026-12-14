@@ -13,6 +13,22 @@ using static FFXU.Interop.NativeMethods;
 
 namespace FFXU.Interop
 {
+    /// <summary>Per-bus native audio pause bitmask (lane B356, matches <c>buses::*</c> in the native core).</summary>
+    [Flags]
+    public enum AudioBusMask : uint
+    {
+        None = 0,
+        Music = 1u << 0,
+        Ambience = 1u << 1,
+        Voice = 1u << 2,
+        Effects = 1u << 3,
+        Movie = 1u << 4,
+        /// <summary>Voice, effects and movie: held under the Esc menu when "Music in the Esc menu" is "Keeps playing".</summary>
+        NonMusic = Voice | Effects | Movie,
+        /// <summary>Every bus: held by "Pause while minimized" or by the Esc menu when set to "Pauses".</summary>
+        All = Music | Ambience | Voice | Effects | Movie,
+    }
+
     /// <summary>Main-thread face of the native game. Only AudioPull may run on the audio thread.</summary>
     public sealed partial class FfxGame : IDisposable
     {
@@ -395,15 +411,20 @@ namespace FFXU.Interop
         /// a stock movie's picture clock. Cheap (no JSON).</summary>
         public static double MovieHeard(out double rate) => ffxu_movie_heard(out rate);
 
-        /// <summary>The player's pause (the Esc menu) holds the game's sound in place, or lets it go on: voices, music and
-        /// a movie's stream resume from where they stopped (the native mix keeps playing under Unity's listener pause,
-        /// which does not stop an <c>OnAudioFilterRead</c> source).</summary>
-        public static bool SetAudioPaused(bool on)
+        /// <summary>Per-bus native sound hold (lane B356): pauses only the buses named in <paramref name="mask"/>
+        /// (5 ms fade out, held in place, 5 ms fade in on resume) while unpaused buses continue without dipping.
+        /// One FFI call; falls back to whole-mix pause if an older plug-in lacks <c>ffxu_audio_set_paused_buses</c>.</summary>
+        public static bool SetAudioPaused(AudioBusMask mask)
         {
             // the Esc menu calls this with or without a game (and its tests without a plugin): never fail the menu
-            try { return ffxu_audio_set_paused(on ? 1 : 0) != 0; }
+            try { return ffxu_audio_set_paused_buses((uint)(mask & AudioBusMask.All)) != 0; }
             catch (DllNotFoundException) { return false; }
-            catch (EntryPointNotFoundException) { return false; }
+            catch (EntryPointNotFoundException)
+            {
+                try { return ffxu_audio_set_paused(mask != AudioBusMask.None ? 1 : 0) != 0; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
         }
         /// <summary>Allows the mix's time-stretch at speeds other than 1× (the default) or turns it off (process-wide).</summary>
         public static bool SetAudioStretch(bool on) => ffxu_audio_set_stretch(on ? 1 : 0) != 0;
