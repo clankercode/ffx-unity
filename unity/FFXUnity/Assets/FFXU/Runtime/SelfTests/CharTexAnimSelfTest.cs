@@ -7,8 +7,10 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using FFXU.Api;
+using FFXU.Runtime.Allocation;
 using FFXU.Runtime.Looks;
 using FFXU.Runtime.UI;
+using Unity.Profiling;
 using UnityEngine;
 
 namespace FFXU.Runtime
@@ -39,6 +41,11 @@ namespace FFXU.Runtime
         private int _endFrame = 5200;
         private double _censusSeconds;
         private double _censusStarted = -1;
+        private double _benchSeconds;
+        private bool _benchStarted;
+        private string? _shotModel;
+        private bool _shotModelCaptured;
+        private bool _overlaysHidden;
         private double _started;
         private double _lastProgressAt;
         private uint _lastUpdate;
@@ -81,6 +88,9 @@ namespace FFXU.Runtime
                 _speed = spd;
             if (double.TryParse(GameSettings.Arg("char-texanim-census-sec") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out double cs) && cs > 0)
                 _censusSeconds = cs;
+            if (double.TryParse(GameSettings.Arg("char-texanim-bench-sec") ?? "", NumberStyles.Float, CultureInfo.InvariantCulture, out double bs) && bs > 0)
+                _benchSeconds = bs;
+            _shotModel = GameSettings.Arg("char-texanim-shot-model");
             _captureFrame = GameSettings.Int("char-texanim-capture-frame", -1);
             _endFrame = GameSettings.Int("char-texanim-end-frame", 5200);
             _started = _lastProgressAt = Time.realtimeSinceStartupAsDouble;
@@ -109,7 +119,11 @@ namespace FFXU.Runtime
             var s = host.View.Current;
             if (host.Game is not { } game || s == null || StateView3D.Instance is not { } world) return;
 
-            HideOverlays();
+            if (!_overlaysHidden)
+            {
+                HideOverlays();
+                _overlaysHidden = true;
+            }
 
             int eventFrame = (int)s.World.EventFrame;
             if (s.Update != _lastUpdate || eventFrame != _lastEventFrame)
@@ -126,6 +140,19 @@ namespace FFXU.Runtime
 
             string level = s.World.Level ?? "";
 
+            // Cost benchmark mode (--char-texanim-bench-sec=S): uncapped mainWork / render / gpu / AllocCounter in current room (or hiku08 if save 470).
+            if (_benchSeconds > 0 && (level.IndexOf("hiku08", StringComparison.OrdinalIgnoreCase) >= 0 || (level.Length > 0 && level.IndexOf("titl", StringComparison.OrdinalIgnoreCase) < 0 && level.IndexOf("zkrn", StringComparison.OrdinalIgnoreCase) < 0)))
+            {
+                ReleaseWalk(game);
+                if (world.ModelsPending != 0 || world.CharTexAnim.Loading) return;
+                if (!_benchStarted)
+                {
+                    _benchStarted = true;
+                    StartCoroutine(RunBench(host, world, level, _benchSeconds));
+                }
+                return;
+            }
+
             // General room census mode (--char-texanim-census-sec=S): observe CTA in the loaded room in both looks.
             if (_censusSeconds > 0)
             {
@@ -141,8 +168,23 @@ namespace FFXU.Runtime
                 bool wantClassic = (now - _censusStarted) >= _censusSeconds * 0.5;
                 if (LiveLook.Classic != wantClassic) LiveLook.Set(wantClassic, "char-texanim-selftest");
                 ObserveActors(s, world, eventFrame, out _, out _, out _, out _);
+                if (!string.IsNullOrEmpty(_shotModel) && !_shotModelCaptured && !world.CharTexAnim.Loading)
+                {
+                    for (int i = 0; i < s.Actors.Count; i++)
+                    {
+                        var a = s.Actors[i];
+                        if (string.Equals(a.Model, _shotModel, StringComparison.OrdinalIgnoreCase)
+                            && world.CharTexAnim.TryGetSlotSummary(a.Slot, out int mt, out _, out _)
+                            && (mt >= 1 || (now - _censusStarted) >= 2.0))
+                        {
+                            _shotModelCaptured = true;
+                            StartCoroutine(CaptureCharacterCloseUps(host, world, a.Slot, _shotModel!, eventFrame, $"tex{mt}"));
+                            return;
+                        }
+                    }
+                }
                 if (now - _censusStarted >= _censusSeconds)
-                    Finish(true, $"census in {level}: transitions={_totalTransitions}; ctaModels=[{string.Join(",", _ctaModelsSeen)}]");
+                    Finish(true, $"census in {level}: transitions={_totalTransitions}; ctaModels=[{string.Join(",", _ctaModelsSeen)}]; shots={_capturedCount}");
                 return;
             }
 
@@ -252,6 +294,22 @@ namespace FFXU.Runtime
                 }
             }
 
+            if (!string.IsNullOrEmpty(_shotModel) && !_shotModelCaptured && world.ModelsPending == 0 && !cta.Loading)
+            {
+                for (int i = 0; i < s.Actors.Count; i++)
+                {
+                    var a = s.Actors[i];
+                    if (string.Equals(a.Model, _shotModel, StringComparison.OrdinalIgnoreCase)
+                        && cta.TryGetSlotSummary(a.Slot, out int mt, out _, out _)
+                        && mt >= 1 && eventFrame >= 100)
+                    {
+                        _shotModelCaptured = true;
+                        StartCoroutine(CaptureCharacterCloseUps(host, world, a.Slot, _shotModel!, eventFrame, $"tex{mt}"));
+                        return;
+                    }
+                }
+            }
+
             // Finish once we pass _endFrame (or captured our matched before-frame) or control returns to the player.
             if ((_captureFrame >= 0 && _capturedMain)
                 || eventFrame >= _endFrame
@@ -346,6 +404,119 @@ namespace FFXU.Runtime
             if (!wasPaused) game?.SetPaused(false);
             _lastProgressAt = Time.realtimeSinceStartupAsDouble;
             _busy = false;
+        }
+
+        private IEnumerator CaptureCharacterCloseUps(GameHost host, StateView3D world, ushort slot, string model, int eventFrame, string label)
+        {
+            _busy = true;
+            var game = host.Game;
+            bool wasPaused = game?.IsPaused ?? false;
+            game?.SetPaused(true);
+
+            Debug.Log($"ffx selftest char-texanim: capturing {model} '{label}' at ef={eventFrame} slot={slot} cta={world.CharTexAnim.DescribeSlot(slot)}");
+
+            LiveLook.Set(false, "char-texanim-selftest");
+            SetFaceCloseUp(world, slot);
+            for (int i = 0; i < 4; i++) yield return null;
+            yield return SaveShot($"{model}-{_tag}-{label}-closeup-remastered-f{eventFrame}.png");
+
+            LiveLook.Set(true, "char-texanim-selftest");
+            SetFaceCloseUp(world, slot);
+            for (int i = 0; i < 5; i++) yield return null;
+            yield return SaveShot($"{model}-{_tag}-{label}-closeup-classic-f{eventFrame}.png");
+
+            world.CloseUp = null;
+            LiveLook.Set(false, "char-texanim-selftest");
+            for (int i = 0; i < 2; i++) yield return null;
+            if (!wasPaused) game?.SetPaused(false);
+            _lastProgressAt = Time.realtimeSinceStartupAsDouble;
+            _busy = false;
+        }
+
+        private static ProfilerRecorder TryRecorder(string name)
+        {
+            foreach (var cat in new[] { ProfilerCategory.Internal, ProfilerCategory.Render })
+            {
+                var r = ProfilerRecorder.StartNew(cat, name, 1);
+                if (r.Valid) return r;
+                r.Dispose();
+            }
+            return default;
+        }
+
+        private static double RecorderMs(ProfilerRecorder r) =>
+            r.Valid && r.Count > 0 && r.LastValue > 0 ? r.LastValue * 1e-6 : -1.0;
+
+        private static string StatMs(List<double> v)
+        {
+            if (v.Count == 0) return "n/a";
+            v.Sort();
+            double sum = 0;
+            for (int i = 0; i < v.Count; i++) sum += v[i];
+            double mean = sum / v.Count;
+            double p95 = v[Math.Min(v.Count - 1, (int)(v.Count * 0.95))];
+            return $"mean={mean:F3}ms p95={p95:F3}ms (n={v.Count})";
+        }
+
+        private IEnumerator RunBench(GameHost host, StateView3D world, string level, double seconds)
+        {
+            _busy = true;
+            var game = host.Game;
+            if (game != null && Math.Abs(game.Speed - _speed) > 0.05) game.SetSpeed(_speed);
+            LiveLook.Set(false, "char-texanim-selftest");
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = -1;
+
+            var main = TryRecorder("CPU Main Thread Frame Time");
+            var wait = TryRecorder("CPU Main Thread Present Wait Time");
+            var gfxWait = TryRecorder("Gfx.WaitForPresentOnGfxThread");
+            var render = TryRecorder("CPU Render Thread Frame Time");
+            var gpu = TryRecorder("GPU Frame Time");
+            try
+            {
+                // Warmup 2 seconds so caches/pipelines settle.
+                double warmEnd = Time.realtimeSinceStartupAsDouble + 2.0;
+                while (Time.realtimeSinceStartupAsDouble < warmEnd) yield return null;
+
+                var gap = new List<double>(4096);
+                var work = new List<double>(4096);
+                var renderMs = new List<double>(4096);
+                var gpuMs = new List<double>(4096);
+                bool allocOk = AllocCounter.Available;
+                long allocStart = AllocCounter.TotalBytes();
+                int activeCtaSlots = 0;
+
+                double end = Time.realtimeSinceStartupAsDouble + seconds;
+                while (Time.realtimeSinceStartupAsDouble < end)
+                {
+                    yield return null;
+                    gap.Add(Time.unscaledDeltaTime * 1000.0);
+                    double m = RecorderMs(main);
+                    if (m > 0) work.Add(Math.Max(0.0, m - Math.Max(Math.Max(RecorderMs(wait), 0.0), Math.Max(RecorderMs(gfxWait), 0.0))));
+                    double r = RecorderMs(render);
+                    if (r > 0) renderMs.Add(r);
+                    double g = RecorderMs(gpu);
+                    if (g > 0) gpuMs.Add(g);
+                    if (world.CharTexAnim.ActiveSlotCount > activeCtaSlots)
+                        activeCtaSlots = world.CharTexAnim.ActiveSlotCount;
+                }
+                long allocTotal = allocOk ? AllocCounter.Since(allocStart) : -1;
+                string allocStr = allocOk && allocTotal >= 0 && gap.Count > 0
+                    ? $"{allocTotal / (double)gap.Count:F1} B/frame ({allocTotal} B total)"
+                    : AllocCounter.NotMeasurable;
+                string summary = $"bench in {level} ({seconds:F1}s uncapped, cta={(CharacterTextureAnimations.Disabled ? "off" : "on")}, maxActiveSlots={activeCtaSlots}, frames={gap.Count}): "
+                    + $"mainWork {StatMs(work)}; render {StatMs(renderMs)}; gpu {StatMs(gpuMs)}; gap {StatMs(gap)}; alloc {allocStr}";
+                Finish(true, summary);
+            }
+            finally
+            {
+                if (main.Valid) main.Dispose();
+                if (wait.Valid) wait.Dispose();
+                if (gfxWait.Valid) gfxWait.Dispose();
+                if (render.Valid) render.Dispose();
+                if (gpu.Valid) gpu.Dispose();
+                _busy = false;
+            }
         }
 
         private IEnumerator SaveShot(string filename)
